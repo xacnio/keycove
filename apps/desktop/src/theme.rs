@@ -158,6 +158,26 @@ fn focus_ring() -> Vec<BoxShadow> {
     vec![ring(alpha(ACCENT_TEXT, 1.), 3.5), ring(alpha(BG, 1.), 1.5)]
 }
 
+/// A row of a side menu: icon, label and room for a count, roomy like Shotcove's.
+pub fn nav_row(id: impl Into<SharedString>, glyph: &str, label: &'static str, on: bool) -> Stateful<Div> {
+    tabbable(div().id(id.into()))
+        .h(px(34.))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .gap(px(11.))
+        .px(px(12.))
+        .rounded(px(11.))
+        .text_size(px(13.5))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(rgb(if on { TEXT } else { DIM }))
+        .cursor_pointer()
+        .when(on, |row| row.bg(rgb(SELECTED)))
+        .when(!on, |row| row.hover(|style| style.bg(rgb(HOVER)).text_color(rgb(TEXT))))
+        .child(icon(glyph, if on { ACCENT_TEXT } else { MUTE }, 15.))
+        .child(div().flex_1().min_w_0().child(label))
+}
+
 /// Makes a control reachable with Tab; Enter and Space then click it.
 pub fn tabbable(element: Stateful<Div>) -> Stateful<Div> {
     element

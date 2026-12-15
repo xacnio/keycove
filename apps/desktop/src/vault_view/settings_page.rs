@@ -382,21 +382,7 @@ impl VaultView {
         };
         let entry = |section: Section| {
             let on = section == current;
-            theme::tabbable(div().id(SharedString::from(format!("settings-{}", section.id()))))
-                .h(px(32.))
-                .flex()
-                .items_center()
-                .gap(px(9.))
-                .px(px(10.))
-                .rounded(px(6.))
-                .text_size(px(12.5))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(if on { TEXT } else { DIM }))
-                .cursor_pointer()
-                .when(on, |row| row.bg(rgb(theme::SELECTED)))
-                .when(!on, |row| row.hover(|style| style.bg(rgb(theme::HOVER)).text_color(rgb(TEXT))))
-                .child(icon(section.glyph(), if on { ACCENT_TEXT } else { MUTE }, 14.))
-                .child(section.label())
+            theme::nav_row(SharedString::from(format!("settings-{}", section.id())), section.glyph(), section.label(), on)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.settings_page.section = section;
                     cx.notify();
@@ -409,11 +395,11 @@ impl VaultView {
             .gap(px(20.))
             .child(
                 div()
-                    .w(px(180.))
+                    .w(px(210.))
                     .flex_shrink_0()
                     .flex()
                     .flex_col()
-                    .gap(px(2.))
+                    .gap(px(3.))
                     .child(div().pb(px(10.)).text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child("Ayarlar"))
                     .children(Section::ALL.map(entry)),
             )

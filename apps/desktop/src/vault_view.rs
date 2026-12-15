@@ -500,6 +500,9 @@ impl Render for VaultView {
     }
 }
 
+/// The sidebar's width, panel and margin together.
+const SIDEBAR: f32 = 248.;
+
 /// A page title with an optional count and actions on the right.
 fn page_title(title: impl Into<SharedString>, count: Option<usize>) -> gpui::Div {
     div()
@@ -522,107 +525,116 @@ impl VaultView {
             let on = self.category == category;
             // Prefixed: element ids are only unique along their ancestors' ids, and a bare
             // "trash" here shared its focus handle with the detail pane's trash button.
-            theme::tabbable(div().id(SharedString::from(format!("nav-{id}"))))
-                .h(px(30.))
-                .flex()
-                .items_center()
-                .gap(px(9.))
-                .px(px(9.))
-                .rounded(px(6.))
-                .text_size(px(12.5))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(if on { TEXT } else { DIM }))
-                .cursor_pointer()
-                .when(on, |row| row.bg(rgb(theme::SELECTED)))
-                .when(!on, |row| row.hover(|style| style.bg(rgb(theme::HOVER)).text_color(rgb(TEXT))))
-                .child(icon(glyph, if on { ACCENT_TEXT } else { MUTE }, 15.))
-                .child(div().flex_1().child(label))
+            theme::nav_row(SharedString::from(format!("nav-{id}")), glyph, label, on)
                 .children(count.map(|count| {
                     div()
-                        .font_family(MONO)
-                        .text_size(px(10.5))
-                        .text_color(rgb(MUTE))
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(if on { DIM } else { MUTE }))
                         .child(count.to_string())
                 }))
                 .on_click(cx.listener(move |this, _, _, cx| this.set_category(category, cx)))
         };
         let group = |label: &'static str| {
             div()
-                .px(px(9.))
-                .pt(px(14.))
-                .pb(px(5.))
-                .text_size(px(11.))
+                .px(px(12.))
+                .pt(px(16.))
+                .pb(px(6.))
+                .text_size(px(12.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(rgb(MUTE))
                 .child(label)
         };
+        let (sync_text, synced) = self.sync_status();
+        // A floating panel, as in Shotcove: inset from the window's edges, with its own corners.
         div()
-            .w(px(200.))
+            .w(px(SIDEBAR - 12.))
+            .ml(px(12.))
+            .mb(px(12.))
             .flex_shrink_0()
-            .h_full()
+            .rounded(px(20.))
+            .overflow_hidden()
             .bg(rgb(theme::SIDEBAR))
-            .border_r_1()
+            .border_1()
             .border_color(rgb(theme::LINE))
-            .px(px(8.))
-            .pt(px(10.))
             .flex()
             .flex_col()
-            .gap(px(1.))
-            .child(nav("all", "Grid", "Tüm öğeler", Category::All, Some(self.count(Category::All))))
-            .child(nav("fav", "Star", "Favoriler", Category::Favorites, Some(self.count(Category::Favorites))))
-            .child(group("Kategoriler"))
-            .child(nav("login", "User", "Girişler", Category::Kind(ItemKind::Login), Some(self.count(Category::Kind(ItemKind::Login)))))
-            .child(nav("otp", "Clock", "Doğrulayıcı", Category::Authenticator, Some(self.count(Category::Authenticator))))
-            .child(nav("passkey", "Passkey", "Passkey", Category::Kind(ItemKind::Passkey), Some(self.count(Category::Kind(ItemKind::Passkey)))))
-            .child(nav("card", "Card", "Kartlar", Category::Kind(ItemKind::Card), Some(self.count(Category::Kind(ItemKind::Card)))))
-            .child(nav("identity", "Identity", "Kimlikler", Category::Kind(ItemKind::Identity), Some(self.count(Category::Kind(ItemKind::Identity)))))
-            .child(nav("note", "Note", "Notlar", Category::Kind(ItemKind::Note), Some(self.count(Category::Kind(ItemKind::Note)))))
-            .child(group("Araçlar"))
-            .child(nav("generator", "Sparkle", "Üretici", Category::Generator, None))
-            .child(nav("audit", "ShieldCheck", "Güvenlik denetimi", Category::Audit, None))
-            .child(nav("trash", "Trash", "Çöp kutusu", Category::Trash, Some(self.count(Category::Trash))))
-            .child(nav("settings", "Gear", "Ayarlar", Category::Settings, None))
             .child(
                 div()
-                    .mt_auto()
-                    .mx(px(-8.))
-                    .px(px(17.))
-                    .py(px(12.))
-                    .border_t_1()
-                    .border_color(rgb(theme::LINE))
+                    .id("sidebar-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px(px(8.))
+                    .pt(px(8.))
+                    .pb(px(4.))
                     .flex()
                     .flex_col()
-                    .gap(px(7.))
-                    .text_size(px(11.5))
-                    .text_color(rgb(DIM))
+                    .gap(px(3.))
+                    .child(nav("all", "Grid", "Tüm öğeler", Category::All, Some(self.count(Category::All))))
+                    .child(nav("fav", "Star", "Favoriler", Category::Favorites, Some(self.count(Category::Favorites))))
+                    .child(group("Kategoriler"))
+                    .child(nav("login", "User", "Girişler", Category::Kind(ItemKind::Login), Some(self.count(Category::Kind(ItemKind::Login)))))
+                    .child(nav("otp", "Clock", "Doğrulayıcı", Category::Authenticator, Some(self.count(Category::Authenticator))))
+                    .child(nav("passkey", "Passkey", "Passkey", Category::Kind(ItemKind::Passkey), Some(self.count(Category::Kind(ItemKind::Passkey)))))
+                    .child(nav("card", "Card", "Kartlar", Category::Kind(ItemKind::Card), Some(self.count(Category::Kind(ItemKind::Card)))))
+                    .child(nav("identity", "Identity", "Kimlikler", Category::Kind(ItemKind::Identity), Some(self.count(Category::Kind(ItemKind::Identity)))))
+                    .child(nav("note", "Note", "Notlar", Category::Kind(ItemKind::Note), Some(self.count(Category::Kind(ItemKind::Note)))))
+                    .child(group("Araçlar"))
+                    .child(nav("generator", "Sparkle", "Üretici", Category::Generator, None))
+                    .child(nav("audit", "ShieldCheck", "Güvenlik denetimi", Category::Audit, None))
+                    .child(nav("trash", "Trash", "Çöp kutusu", Category::Trash, Some(self.count(Category::Trash)))),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .p(px(8.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    // Where the vault lives and whether it syncs, in a card of its own.
                     .child(
                         div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(icon("ShieldCheck", MUTE, 13.))
-                            .child("Yerel kasa · şifreli"),
-                    )
-                    .child({
-                        let (text, on) = self.sync_status();
-                        div()
                             .id("sync-status")
+                            .px(px(12.))
+                            .py(px(10.))
+                            .rounded(px(14.))
+                            .bg(rgb(theme::BG))
+                            .border_1()
+                            .border_color(rgb(theme::LINE))
                             .flex()
-                            .items_center()
-                            .gap(px(8.))
+                            .flex_col()
+                            .gap(px(7.))
+                            .text_size(px(12.))
                             .cursor_pointer()
-                            .hover(|style| style.text_color(rgb(TEXT)))
+                            .hover(|style| style.border_color(rgb(theme::LINE_STRONG)))
                             .child(
                                 div()
-                                    .size(px(6.))
-                                    .mx(px(3.5))
-                                    .rounded_full()
-                                    .bg(rgb(if on { theme::SUCCESS } else { MUTE })),
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(9.))
+                                    .text_color(rgb(DIM))
+                                    .child(icon("ShieldCheck", theme::SUCCESS, 14.))
+                                    .child("Yerel kasa · şifreli"),
                             )
-                            .when(!on, |row| row.text_color(rgb(MUTE)))
-                            .child(text)
-                            .on_click(cx.listener(|this, _, _, cx| this.set_category(Category::Settings, cx)))
-                    }),
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(9.))
+                                    .text_color(rgb(if synced { DIM } else { MUTE }))
+                                    .child(
+                                        div()
+                                            .size(px(7.))
+                                            .mx(px(3.5))
+                                            .rounded_full()
+                                            .bg(rgb(if synced { theme::SUCCESS } else { MUTE })),
+                                    )
+                                    .child(sync_text),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.set_category(Category::Settings, cx))),
+                    )
+                    .child(nav("settings", "Gear", "Ayarlar", Category::Settings, None)),
             )
     }
 
