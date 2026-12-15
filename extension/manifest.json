@@ -1,0 +1,56 @@
+{
+  "manifest_version": 3,
+  "name": "Keycove",
+  "version": "0.1.0",
+  "description": "Keycove parola yöneticisi: girişleri doldurur, kaydeder, doğrulayıcı kodlarını getirir.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtZVPq5spvTM2Q+MrZR/NaGPu027rbXP+SFWjSgka0EMaOSrZnmTkWdrVDZisy5AGARXqfSWNiKzdFm6QXFp+ENkJI4XbQ2hi7vHN+22tjzjoOe3DKqUt06OdGN05GrTLpML+/CyB/XmZPrd+iB3kzngxj+514uPvvHuU5bbhYiWmcf27bCL1dEv+KKRuMcIMKT5EozhY8KBz7u/NWk/TLQ/Rh/Aty9SzBkKFoSVIZmnbfSnpEHeeI2Ur7l/mJCFehNEbuok3U0ha7Le5KtQbsTs/Mm0tqSNWJY5MMLzdKi2tk9R/7Ksg/rrxFKyPMcQlTZgzKR1SsXzQSXBUhbcbBQIDAQAB",
+  "minimum_chrome_version": "116",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Keycove",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": [
+    "nativeMessaging",
+    "storage",
+    "activeTab",
+    "tabs"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "all_frames": true,
+      "run_at": "document_idle"
+    }
+  ],
+  "commands": {
+    "fill": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+L"
+      },
+      "description": "Bu sayfadaki girişi doldur"
+    }
+  }
+}

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="ui.css">
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <div class="logo"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#061a16" stroke-width="2.4" stroke-linecap="round"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.3-9.3"/><path d="m17 6 3 3"/><path d="m15 8 2 2"/></svg></div>
+    <div class="brand">Keycove</div>
+    <div id="site" class="site mute"></div>
+  </header>
+  <main id="main"><div class="notice mute">Bağlanıyor…</div></main>
+  <footer id="footer" hidden>
+    <div class="gen card">
+      <div class="gen-head"><span>Parola üretici</span><button id="regen" class="ghost small" title="Yenile">↻</button></div>
+      <div id="password" class="mono password"></div>
+      <button id="copy" class="small">Kopyala</button>
+    </div>
+  </footer>
+  <script src="popup.js" type="module"></script>
+</body>
+</html>

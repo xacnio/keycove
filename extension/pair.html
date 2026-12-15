@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <title>Keycove'a bağlan</title>
+  <link rel="stylesheet" href="ui.css">
+  <style>
+    body { display: grid; place-items: center; min-height: 100vh; }
+    .box { width: 320px; padding: 26px 22px; text-align: center; display: grid; gap: 12px; justify-items: center; }
+    h1 { margin: 0; font-size: 17px; }
+    p { margin: 0; color: var(--dim); font-size: 12.5px; line-height: 1.5; }
+    .code { font-size: 30px; font-weight: 700; letter-spacing: .08em; color: var(--accent); padding: 10px 18px; border-radius: 12px;
+      background: rgba(0,0,0,.3); border: 1px solid rgba(79,240,176,.35); }
+    .status { font-size: 12px; }
+    .ok { color: var(--accent); }
+    .bad { color: var(--danger); }
+  </style>
+</head>
+<body>
+  <div class="box card">
+    <div class="logo" style="width:44px;height:44px;border-radius:13px"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#061a16" stroke-width="2.4" stroke-linecap="round"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.3-9.3"/><path d="m17 6 3 3"/><path d="m15 8 2 2"/></svg></div>
+    <h1>Keycove'a bağlan</h1>
+    <p>Keycove uygulamasında bir onay penceresi açılacak. Oradaki kod bununla aynıysa <b>Onayla</b>'ya bas.</p>
+    <div id="code" class="code mono">——</div>
+    <div id="status" class="status mute">Onay bekleniyor…</div>
+    <button id="retry" hidden>Yeniden dene</button>
+  </div>
+  <script src="pair.js" type="module"></script>
+</body>
+</html>
