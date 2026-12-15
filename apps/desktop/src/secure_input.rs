@@ -33,7 +33,7 @@ impl SecureInput {
         Self {
             secret: SecretBytes::zeroed(0),
             chars: 0,
-            focus: cx.focus_handle(),
+            focus: cx.focus_handle().tab_stop(true),
             placeholder: placeholder.into(),
             invalid: false,
         }
