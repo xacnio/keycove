@@ -73,6 +73,38 @@ impl Overview {
     }
 }
 
+/// A display name for a site: `https://accounts.google.com/x` → `Google`,
+/// `www.example.co.uk` → `Example`.
+pub fn site_name(url: &str) -> String {
+    let host = url
+        .split("://")
+        .last()
+        .unwrap_or(url)
+        .split(['/', '?', '#', ':', '@'])
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches('.');
+    if host.parse::<std::net::Ipv4Addr>().is_ok() || !host.contains('.') {
+        return host.to_owned();
+    }
+    let labels: Vec<&str> = host.split('.').collect();
+    const SECOND_LEVEL: &[&str] = &[
+        "co", "com", "org", "net", "gov", "edu", "ac", "gen", "web", "biz", "info", "k12", "bel", "av",
+        "dr", "pol", "tsk", "name", "tv",
+    ];
+    let count = labels.len();
+    let name = if count >= 3 && labels[count - 1].len() == 2 && SECOND_LEVEL.contains(&labels[count - 2]) {
+        labels[count - 3]
+    } else {
+        labels[count - 2]
+    };
+    let mut chars = name.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
 /// Usernames and URLs are less sensitive than passwords but still personal: wipe them when the
 /// vault locks.
 impl Drop for Overview {
@@ -176,4 +208,19 @@ pub struct PastPassword {
 
 fn is_false(value: &bool) -> bool {
     !*value
+}
+
+#[cfg(test)]
+mod site_name_tests {
+    use super::site_name;
+
+    #[test]
+    fn names_sites() {
+        assert_eq!(site_name("https://accounts.google.com/signin"), "Google");
+        assert_eq!(site_name("https://www.example.co.uk/login"), "Example");
+        assert_eq!(site_name("https://www.turkiye.gov.tr"), "Turkiye");
+        assert_eq!(site_name("github.com"), "Github");
+        assert_eq!(site_name("http://192.168.1.1:8080/"), "192.168.1.1");
+        assert_eq!(site_name("localhost"), "localhost");
+    }
 }

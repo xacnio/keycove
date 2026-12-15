@@ -231,22 +231,44 @@ impl UnlockedVault {
     }
 
     pub fn add(&mut self, overview: Overview, details: &Details) -> Result<ItemId> {
-        let id = ItemId::generate()?;
-        let item_key = Key::generate()?;
-        let revision = 1;
-        let sealed_key = seal_key(&self.vault_key, &item_key, &self.item_key_context(id))?;
-        let (sealed_overview, sealed_details) =
-            self.seal_content(id, revision, &item_key, &overview, details)?;
-        self.conn.execute(
-            "INSERT INTO items (id, revision, item_key, overview, details) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![&id.as_bytes()[..], revision, sealed_key, sealed_overview, sealed_details],
-        )?;
+        let (id, row) = self.seal_new(&overview, details)?;
+        insert(&self.conn, id, &row)?;
         self.entries.push(Entry {
             id,
-            revision,
+            revision: 1,
             overview,
         });
         Ok(id)
+    }
+
+    /// Adds many items in one transaction: all of them are stored, or none.
+    pub fn add_many(&mut self, items: Vec<(Overview, Details)>) -> Result<Vec<ItemId>> {
+        let mut sealed = Vec::with_capacity(items.len());
+        for (overview, details) in &items {
+            sealed.push(self.seal_new(overview, details)?);
+        }
+        let tx = self.conn.transaction()?;
+        for (id, row) in &sealed {
+            insert(&tx, *id, row)?;
+        }
+        tx.commit()?;
+        let ids: Vec<ItemId> = sealed.iter().map(|(id, _)| *id).collect();
+        for ((overview, _details), id) in items.into_iter().zip(&ids) {
+            self.entries.push(Entry {
+                id: *id,
+                revision: 1,
+                overview,
+            });
+        }
+        Ok(ids)
+    }
+
+    fn seal_new(&self, overview: &Overview, details: &Details) -> Result<(ItemId, SealedRow)> {
+        let id = ItemId::generate()?;
+        let item_key = Key::generate()?;
+        let key = seal_key(&self.vault_key, &item_key, &self.item_key_context(id))?;
+        let (overview, details) = self.seal_content(id, 1, &item_key, overview, details)?;
+        Ok((id, SealedRow { key, overview, details }))
     }
 
     /// Decrypts one item's secrets. Drop the result as soon as it is no longer shown.
@@ -303,6 +325,13 @@ impl UnlockedVault {
         }
         self.entries.retain(|entry| entry.id != id);
         Ok(())
+    }
+
+    /// Checks the current password (and Secret Key) without changing anything. Costs one key
+    /// derivation.
+    pub fn verify_password(&self, password: &SecretBytes, secret_key: &AccountSecretKey) -> Result<bool> {
+        let unlock_key = derive_unlock_key(password, secret_key, &self.header.salt, self.header.kdf)?;
+        Ok(open_key(&unlock_key, &self.header.wrapped_vault_key, &self.header.vault_key_context()).is_ok())
     }
 
     /// Re-wraps the vault key under a new password with a fresh salt. Items are untouched.
@@ -396,6 +425,20 @@ fn context(purpose: &str, parts: &[&[u8]]) -> Vec<u8> {
         out.extend_from_slice(part);
     }
     out
+}
+
+struct SealedRow {
+    key: Vec<u8>,
+    overview: Vec<u8>,
+    details: Vec<u8>,
+}
+
+fn insert(conn: &Connection, id: ItemId, row: &SealedRow) -> Result<()> {
+    conn.execute(
+        "INSERT INTO items (id, revision, item_key, overview, details) VALUES (?1, 1, ?2, ?3, ?4)",
+        params![&id.as_bytes()[..], row.key, row.overview, row.details],
+    )?;
+    Ok(())
 }
 
 fn connect(path: &Path, create: bool) -> Result<Connection> {
@@ -529,6 +572,30 @@ mod tests {
         let loaded = vault.details(id).unwrap();
         assert_eq!(loaded, details);
         assert_eq!(loaded.password.unwrap().expose(), "s3cret\"with\\escapes");
+    }
+
+    #[test]
+    fn verifies_the_current_password() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vault.kcvault");
+        let (vault, secret_key) = Vault::create_with(&path, &password("pw"), FAST).unwrap();
+        assert!(vault.verify_password(&password("pw"), &secret_key).unwrap());
+        assert!(!vault.verify_password(&password("nope"), &secret_key).unwrap());
+    }
+
+    #[test]
+    fn add_many_stores_everything() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vault.kcvault");
+        let (mut vault, secret_key) = Vault::create_with(&path, &password("pw"), FAST).unwrap();
+        let items: Vec<_> = (0..50).map(|n| login(&format!("Site {n}"), &format!("pw{n}"))).collect();
+        let ids = vault.add_many(items).unwrap();
+        assert_eq!(ids.len(), 50);
+        drop(vault.lock());
+
+        let vault = Vault::open(&path).unwrap().unlock(&password("pw"), &secret_key).unwrap();
+        assert_eq!(vault.entries().len(), 50);
+        assert_eq!(vault.details(ids[42]).unwrap().password.unwrap().expose(), "pw42");
     }
 
     #[test]

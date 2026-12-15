@@ -5,6 +5,7 @@ mod encoding;
 mod error;
 pub mod generator;
 mod id;
+pub mod import;
 pub mod model;
 mod secret_string;
 pub mod totp;
