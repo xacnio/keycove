@@ -1,0 +1,20 @@
+[package]
+name = "keycove-crypto"
+description = "Keycove cryptographic primitives: key derivation, sealing, hybrid post-quantum KEM, protected memory"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize", "parallel"] }
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc", "zeroize"] }
+hkdf = "0.13"
+sha2 = { version = "0.11", default-features = false }
+getrandom = "0.4"
+x-wing = { version = "0.1", features = ["getrandom", "zeroize"] }
+zeroize = "1.9"
+subtle = "2.6"
+region = "4"
+unicode-normalization = "0.1"
+thiserror = "2"
