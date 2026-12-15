@@ -550,6 +550,7 @@ impl VaultView {
         div()
             .w(px(SIDEBAR - 12.))
             .ml(px(12.))
+            .mt(px(12.))
             .mb(px(12.))
             .flex_shrink_0()
             .rounded(px(20.))
