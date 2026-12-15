@@ -70,6 +70,9 @@ pub enum Request {
     },
     /// A new password with the default rules.
     Generate,
+    /// Puts text on the clipboard through the app, which keeps it out of clipboard history and
+    /// clears it after the user's timeout.
+    Copy { text: SecretString },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -224,6 +227,16 @@ mod tests {
         let mut buffer = (MAX_FRAME as u32 + 1).to_le_bytes().to_vec();
         buffer.extend_from_slice(&[0; 8]);
         assert!(read_frame(&mut &buffer[..]).is_err());
+    }
+
+    #[test]
+    fn parses_copy_requests() {
+        let envelope: Envelope =
+            serde_json::from_str(r#"{"id":4,"client":"c1","token":"ab","type":"copy","text":"123456"}"#).unwrap();
+        match envelope.request {
+            Request::Copy { text } => assert_eq!(text.expose(), "123456"),
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]

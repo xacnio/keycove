@@ -275,6 +275,16 @@ impl VaultView {
 
     /// Copies a secret, marks the item used and wipes the clipboard after the configured time.
     fn copy(&mut self, text: &str, what: &str, cx: &mut Context<Self>) {
+        let seconds = self.copy_and_clear(text, cx);
+        if let Some(id) = self.selected
+            && let Some(vault) = self.vault.as_mut() {
+                let _ = vault.edit_overview(id, |overview| overview.used_at = Some(keycove_core::now_ms()));
+            }
+        self.notify_toast(format!("{what} kopyalandı · {seconds} sn sonra panodan silinecek"), cx);
+    }
+
+    /// Copies with the clipboard protections and schedules the wipe. Returns the delay.
+    fn copy_and_clear(&mut self, text: &str, cx: &mut Context<Self>) -> u32 {
         let token = crate::platform::copy_secret(text, cx);
         let seconds = self.settings.clipboard_seconds;
         cx.spawn(async move |_, cx| {
@@ -282,11 +292,13 @@ impl VaultView {
             let _ = cx.update(|cx| crate::platform::clear_clipboard_if_unchanged(token, cx));
         })
         .detach();
-        if let Some(id) = self.selected
-            && let Some(vault) = self.vault.as_mut() {
-                let _ = vault.edit_overview(id, |overview| overview.used_at = Some(keycove_core::now_ms()));
-            }
-        self.notify_toast(format!("{what} kopyalandı · {seconds} sn sonra panodan silinecek"), cx);
+        seconds
+    }
+
+    /// A copy the browser extension asked for (a 2FA code or a generated password).
+    pub(super) fn copy_from_browser(&mut self, text: &str, cx: &mut Context<Self>) {
+        let seconds = self.copy_and_clear(text, cx);
+        self.notify_toast(format!("Tarayıcıdan kopyalandı · {seconds} sn sonra panodan silinecek"), cx);
     }
 
     fn open_editor(&mut self, id: Option<ItemId>, window: &mut Window, cx: &mut Context<Self>) {

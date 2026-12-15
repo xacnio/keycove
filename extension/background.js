@@ -177,6 +177,12 @@ async function handle(message, sender) {
       const reply = await call({ type: "totp", url, item: String(message.item) });
       return reply.type === "code" ? { code: reply.code, remaining: reply.remaining } : { error: reply.code, message: reply.message };
     }
+    case "copy": {
+      // Only the popup copies; a page must not fill the clipboard through Keycove.
+      if (fromPage) return { error: "denied" };
+      const reply = await call({ type: "copy", text: String(message.text || "") });
+      return reply.type === "ok" ? { ok: true } : { error: reply.code, message: reply.message };
+    }
     case "generate": {
       const reply = await call({ type: "generate" });
       return reply.type === "generated" ? { password: reply.password } : { error: reply.code, message: reply.message };

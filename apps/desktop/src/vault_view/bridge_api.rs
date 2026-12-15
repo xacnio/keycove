@@ -125,6 +125,13 @@ impl VaultView {
                 Ok(password) => Response::Generated { password },
                 Err(error) => Response::error(ErrorCode::Failed, error.to_string()),
             },
+            Request::Copy { text } => {
+                if text.is_empty() || text.len() > 4096 {
+                    return Response::error(ErrorCode::BadRequest, "kopyalanacak metin yok");
+                }
+                self.copy_from_browser(text.expose(), cx);
+                Response::Ok
+            }
             _ => Response::error(ErrorCode::BadRequest, "beklenmeyen istek"),
         }
     }

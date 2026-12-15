@@ -114,11 +114,18 @@ main.addEventListener("click", async (event) => {
   if (totpChip) {
     const reply = await send({ op: "totp", item: totpChip.dataset.totp });
     if (reply.code) {
-      await navigator.clipboard.writeText(reply.code);
+      await copyText(reply.code);
       totpChip.textContent = `${reply.code} ✓`;
     }
   }
 });
+
+// The app copies: it keeps secrets out of clipboard history and wipes them after its timeout.
+// Without the app, fall back to the browser clipboard.
+async function copyText(text) {
+  const reply = await send({ op: "copy", text });
+  if (!reply.ok) await navigator.clipboard.writeText(text);
+}
 
 async function generate() {
   const reply = await send({ op: "generate" });
@@ -128,7 +135,7 @@ async function generate() {
 document.getElementById("regen").addEventListener("click", generate);
 document.getElementById("copy").addEventListener("click", async (event) => {
   if (!passwordView.textContent) return;
-  await navigator.clipboard.writeText(passwordView.textContent);
+  await copyText(passwordView.textContent);
   event.target.textContent = "Kopyalandı ✓";
   setTimeout(() => (event.target.textContent = "Kopyala"), 1500);
 });
