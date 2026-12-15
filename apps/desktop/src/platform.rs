@@ -158,7 +158,8 @@ pub fn session_locked() -> bool {
     false
 }
 
-/// Keeps crash dumps (which would hold decrypted memory) from being written or sent.
+/// Keeps crash dumps (which would hold decrypted memory) from being written or sent, and stops
+/// other programs of the same user from opening this process to read its memory.
 pub fn harden_process() {
     #[cfg(windows)]
     if let Ok(exe) = std::env::current_exe() {
@@ -169,6 +170,61 @@ pub fn harden_process() {
         unsafe {
             let _ = WerAddExcludedApplication(windows::core::PCWSTR(wide.as_ptr()), false);
         }
+    }
+    #[cfg(windows)]
+    if let Err(error) = restrict_process_access() {
+        eprintln!("keycove: process access not restricted: {error}");
+    }
+}
+
+/// Replaces the process DACL: the user may only query, wait for and end Keycove; SYSTEM keeps
+/// full access. A program running as the same user can no longer open it with memory read or
+/// write rights, inject a thread or duplicate its handles (KeePass does the same). The owner can
+/// still rewrite the DACL, so this raises the bar rather than closing the door.
+#[cfg(windows)]
+fn restrict_process_access() -> Result<(), String> {
+    use windows::Win32::Foundation::{BOOL, HLOCAL, LocalFree};
+    use windows::Win32::Security::Authorization::{
+        ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1, SE_KERNEL_OBJECT,
+        SetSecurityInfo,
+    };
+    use windows::Win32::Security::{
+        ACL, DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, PROTECTED_DACL_SECURITY_INFORMATION,
+        PSECURITY_DESCRIPTOR,
+    };
+    use windows::Win32::System::Threading::GetCurrentProcess;
+    use windows::core::HSTRING;
+
+    // PROCESS_TERMINATE | PROCESS_QUERY_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION |
+    // SYNCHRONIZE: taskkill and Task Manager can still end Keycove, and the browser bridge can
+    // check which program owns the pipe. None of these reach memory.
+    let sid = keycove_bridge::pipe::user_sid().map_err(|error| error.to_string())?;
+    let sddl = HSTRING::from(format!("D:P(A;;0x101401;;;{sid})(A;;GA;;;SY)"));
+    // SAFETY: the descriptor is freed with LocalFree; the DACL points into it and is used before.
+    unsafe {
+        let mut descriptor = PSECURITY_DESCRIPTOR::default();
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(&sddl, SDDL_REVISION_1, &mut descriptor, None)
+            .map_err(|error| error.message())?;
+        let mut present = BOOL::default();
+        let mut defaulted = BOOL::default();
+        let mut dacl: *mut ACL = std::ptr::null_mut();
+        let result = GetSecurityDescriptorDacl(descriptor, &mut present, &mut dacl, &mut defaulted)
+            .map_err(|error| error.message())
+            .and_then(|()| {
+                SetSecurityInfo(
+                    GetCurrentProcess(),
+                    SE_KERNEL_OBJECT,
+                    DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                    None,
+                    None,
+                    Some(dacl),
+                    None,
+                )
+                .ok()
+                .map_err(|error| error.message())
+            });
+        let _ = LocalFree(HLOCAL(descriptor.0));
+        result
     }
 }
 

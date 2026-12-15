@@ -55,7 +55,8 @@ mod imp {
     }
 
     /// The current user's SID as `S-1-5-21-…`.
-    fn user_sid() -> std::io::Result<String> {
+    /// The current user's SID in string form (`S-1-5-21-…`).
+    pub fn user_sid() -> std::io::Result<String> {
         // SAFETY: the token handle is closed; buffers are sized from the first call.
         unsafe {
             let mut token = HANDLE::default();
@@ -206,6 +207,8 @@ mod imp {
 
 #[cfg(windows)]
 pub use imp::{Server, connect, pipe_name};
+#[cfg(windows)]
+pub use imp::user_sid;
 
 #[cfg(not(windows))]
 pub struct Server;
