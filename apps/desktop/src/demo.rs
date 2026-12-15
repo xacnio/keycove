@@ -13,6 +13,17 @@ pub fn enabled() -> bool {
     std::env::var_os("KEYCOVE_DEMO").is_some() && std::env::var_os("KEYCOVE_DATA_DIR").is_some()
 }
 
+/// Demo runs are screenshots beside a real copy: no tray and no single-instance claim, unless
+/// `KEYCOVE_DEMO_SHELL` asks to test exactly those.
+pub fn isolated() -> bool {
+    enabled() && std::env::var_os("KEYCOVE_DEMO_SHELL").is_none()
+}
+
+/// Off screen and never taking the foreground (or sending the input GPUI uses to take it).
+pub fn quiet() -> bool {
+    enabled() && std::env::var_os("KEYCOVE_OFFSCREEN").is_some()
+}
+
 /// Which screen to start on: `setup`, `lock`, or a vault page (`all`, `otp`, `generator`, `card`).
 pub fn screen() -> String {
     std::env::var("KEYCOVE_DEMO").unwrap_or_default()

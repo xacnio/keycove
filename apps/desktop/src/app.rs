@@ -15,6 +15,7 @@ use keycove_core::vault::{UnlockedVault, Vault};
 use keycove_crypto::AccountSecretKey;
 use std::time::{Duration, Instant};
 
+mod background;
 mod browser;
 mod join;
 
@@ -51,11 +52,14 @@ pub struct Keycove {
     last_input: Instant,
     pending_pair: Option<browser::PendingPair>,
     pair_serial: u64,
+    /// The notification-area icon; without one, closing the window quits.
+    tray: Option<crate::shell::Tray>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl Keycove {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(launch: crate::shell::Launch, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let hidden = launch.hidden;
         let mut app = Self {
             phase: Phase::Broken(SharedString::default()),
             busy: false,
@@ -64,10 +68,12 @@ impl Keycove {
             last_input: Instant::now(),
             pending_pair: None,
             pair_serial: 0,
+            tray: None,
             _subscriptions: Vec::new(),
         };
         app.start_ticker(window, cx);
         app.start_bridge(window, cx);
+        app.start_background(launch, window, cx);
         #[cfg(debug_assertions)]
         if crate::demo::enabled() {
             let screen = crate::demo::screen();
@@ -95,8 +101,11 @@ impl Keycove {
             match Vault::open(&store::vault_path()) {
                 Ok(vault) => {
                     app.show_unlock(Some(vault), window, cx);
-                    // At launch, offer Hello right away (not after an idle lock).
-                    app.unlock_with_hello(window, cx);
+                    // At launch, offer Hello right away (not after an idle lock, nor when starting
+                    // hidden with Windows: it comes when the window is opened from the tray).
+                    if !hidden {
+                        app.unlock_with_hello(window, cx);
+                    }
                 }
                 Err(error) => app.phase = Phase::Broken(error.to_string().into()),
             }
@@ -328,6 +337,7 @@ impl Keycove {
         let view = cx.new(|cx| VaultView::new(vault, settings, window, cx));
         self.last_input = Instant::now();
         self.phase = Phase::Open(view);
+        self.sync_tray();
         cx.notify();
     }
 
@@ -346,6 +356,7 @@ impl Keycove {
             }
         };
         self.show_unlock(vault, window, cx);
+        self.sync_tray();
         cx.notify();
     }
 
@@ -360,6 +371,7 @@ impl Keycove {
                 let slept = now.duration_since(last_tick).is_ok_and(|gap| gap > Duration::from_secs(30));
                 last_tick = now;
                 let alive = this.update_in(cx, |this, window, cx| {
+                    this.sync_tray();
                     if let Phase::Open(view) = &this.phase {
                         let (limit, with_system) = view.update(cx, |view, cx| {
                             view.tick(cx);

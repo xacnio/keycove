@@ -27,6 +27,9 @@ pub(super) struct State {
     hello_enabled: bool,
     hello_busy: bool,
     hello_message: Option<(SharedString, bool)>,
+    /// Read from the registry once; the registry is the truth.
+    autostart: bool,
+    autostart_error: Option<SharedString>,
 }
 
 struct Preview {
@@ -75,6 +78,8 @@ impl State {
                 hello_enabled: crate::hello::is_enabled(),
                 hello_busy: false,
                 hello_message: None,
+                autostart: crate::platform::autostart_enabled(),
+                autostart_error: None,
             },
             subscriptions,
         )
@@ -335,6 +340,7 @@ impl VaultView {
                     .child(self.render_hello(cx))
                     .child(self.render_browsers(cx))
                     .child(self.render_security(cx))
+                    .child(self.render_background(cx))
                     .child(self.render_password(cx))
                     .child(self.render_backup(cx))
                     .child(render_about()),
@@ -406,6 +412,71 @@ impl VaultView {
                             .into_any_element(),
                     ],
                 ))
+                .into_any_element(),
+        )
+    }
+
+    fn toggle_autostart(&mut self, cx: &mut Context<Self>) {
+        let page = &mut self.settings_page;
+        let on = !page.autostart;
+        match crate::platform::set_autostart(on) {
+            Ok(()) => {
+                page.autostart = on;
+                page.autostart_error = None;
+            }
+            Err(error) => page.autostart_error = Some(error.into()),
+        }
+        cx.notify();
+    }
+
+    fn render_background(&self, cx: &mut Context<Self>) -> AnyElement {
+        let page = &self.settings_page;
+        let row = |id: &'static str, on: bool, label: &'static str, hint: &'static str| {
+            div()
+                .id(id)
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .py(px(6.))
+                .cursor_pointer()
+                .child(toggle(on))
+                .child(
+                    div()
+                        .flex_1()
+                        .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child(label))
+                        .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(hint)),
+                )
+        };
+        section(
+            "Monitor",
+            "Arka planda çalışma",
+            "Pencereyi kapatınca Keycove bildirim alanında (saatin yanında) açık kalabilir.",
+            div()
+                .flex()
+                .flex_col()
+                .child(
+                    row(
+                        "close-to-tray",
+                        self.settings.close_to_tray,
+                        "Kapatınca simge olarak çalışmaya devam et",
+                        "Tarayıcı eklentisi ve otomatik kilit çalışmaya devam eder. Tamamen kapatmak için simgeye sağ tıklayıp Çıkış'ı seç.",
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.set_setting(cx, |settings| settings.close_to_tray = !settings.close_to_tray)
+                    })),
+                )
+                .child(
+                    row(
+                        "autostart",
+                        page.autostart,
+                        "Windows açılınca başlat",
+                        "Oturum açınca Keycove kilitli olarak bildirim alanında başlar; pencere açılmaz.",
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_autostart(cx))),
+                )
+                .children(page.autostart_error.as_ref().map(|error| {
+                    div().pt(px(4.)).text_size(px(12.)).text_color(rgb(DANGER)).child(error.clone())
+                }))
                 .into_any_element(),
         )
     }

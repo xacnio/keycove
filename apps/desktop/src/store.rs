@@ -66,6 +66,8 @@ pub struct Settings {
     pub reveal_seconds: u32,
     /// Lock when Windows locks or the computer sleeps.
     pub lock_with_system: bool,
+    /// Closing the window keeps Keycove running in the notification area.
+    pub close_to_tray: bool,
 }
 
 impl Default for Settings {
@@ -75,6 +77,7 @@ impl Default for Settings {
             clipboard_seconds: 30,
             reveal_seconds: 15,
             lock_with_system: true,
+            close_to_tray: true,
         }
     }
 }

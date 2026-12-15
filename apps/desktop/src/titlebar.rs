@@ -93,6 +93,6 @@ pub fn titlebar(
         .child(
             control("close", 0xc42b1cff)
                 .child(icon("WindowClose", DIM, 16.))
-                .on_click(|_, window, _| window.remove_window()),
+                .on_click(|_, window, _| crate::platform::request_close(window)),
         )
 }

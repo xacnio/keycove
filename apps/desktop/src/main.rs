@@ -10,6 +10,7 @@ mod generator_view;
 mod hello;
 mod platform;
 mod secure_input;
+mod shell;
 mod store;
 mod theme;
 mod titlebar;
@@ -22,9 +23,15 @@ use gpui::{
 
 fn main() {
     platform::harden_process();
+    // A second launch only brings the running copy forward.
+    let Some(launch) = shell::claim() else {
+        return;
+    };
+    platform::refresh_autostart();
+    let hidden = launch.hidden;
     Application::new()
         .with_assets(theme::Assets)
-        .run(|cx: &mut App| {
+        .run(move |cx: &mut App| {
             gpui_component::init(cx);
             gpui_component::Theme::change(gpui_component::ThemeMode::Dark, None, cx);
             {
@@ -46,7 +53,7 @@ fn main() {
             let mut bounds = Bounds::centered(None, size(px(1080.), px(700.)), cx);
             // Demo runs open off screen and unfocused, so screenshots do not disturb the desktop.
             #[cfg(debug_assertions)]
-            let quiet = demo::enabled() && std::env::var_os("KEYCOVE_OFFSCREEN").is_some();
+            let quiet = demo::quiet();
             #[cfg(not(debug_assertions))]
             let quiet = false;
             if quiet {
@@ -62,18 +69,19 @@ fn main() {
                         traffic_light_position: None,
                     }),
                     window_decorations: cfg!(target_os = "linux").then_some(gpui::WindowDecorations::Client),
-                    focus: !quiet,
+                    focus: !quiet && !hidden,
+                    show: !hidden,
                     ..Default::default()
                 },
                 |window, cx| {
                     theme::set_glass(platform::frost(window));
                     platform::exclude_from_capture(window);
-                    let root = cx.new(|cx| app::Keycove::new(window, cx));
+                    let root = cx.new(|cx| app::Keycove::new(launch, window, cx));
                     cx.new(|cx| gpui_component::Root::new(root, window, cx))
                 },
             )
             .expect("open the Keycove window");
-            if !quiet {
+            if !quiet && !hidden {
                 cx.activate(true);
             }
         });

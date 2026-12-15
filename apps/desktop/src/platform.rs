@@ -131,9 +131,206 @@ pub fn set_registry_default(key: &str, value: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Brings the window to the front (for the browser asking to unlock or pair).
+/// Shows the window if it was hidden in the tray or minimized, and brings it to the front.
 pub fn bring_to_front(window: &gpui::Window) {
+    show(window);
+    #[cfg(debug_assertions)]
+    if crate::demo::quiet() {
+        return;
+    }
     window.activate_window();
+}
+
+/// Shows a hidden or minimized window without taking the foreground.
+pub fn show(window: &Window) {
+    #[cfg(windows)]
+    if let Some(hwnd) = hwnd(window) {
+        use windows::Win32::UI::WindowsAndMessaging::{IsIconic, SW_RESTORE, SW_SHOW, ShowWindowAsync};
+        // SAFETY: the window belongs to this thread. Asynchronous, because a synchronous show
+        // repaints while GPUI holds the window.
+        unsafe {
+            let command = if IsIconic(hwnd).as_bool() { SW_RESTORE } else { SW_SHOW };
+            let _ = ShowWindowAsync(hwnd, command);
+        }
+    }
+    let _ = window;
+}
+
+/// Hides the window to the tray. Returns false where that is not possible.
+pub fn hide(window: &Window) -> bool {
+    #[cfg(windows)]
+    if let Some(hwnd) = hwnd(window) {
+        use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, ShowWindow};
+        // SAFETY: the window belongs to this thread.
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+        }
+        return true;
+    }
+    let _ = window;
+    false
+}
+
+/// True while the window sits in the tray.
+pub fn is_hidden(window: &Window) -> bool {
+    #[cfg(windows)]
+    if let Some(hwnd) = hwnd(window) {
+        use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
+        // SAFETY: a read-only query.
+        return unsafe { !IsWindowVisible(hwnd).as_bool() };
+    }
+    let _ = window;
+    false
+}
+
+/// Closes the window the way Alt+F4 does, so the close handler decides (tray or quit).
+pub fn request_close(window: &mut Window) {
+    #[cfg(windows)]
+    if let Some(hwnd) = hwnd(window) {
+        use windows::Win32::Foundation::{LPARAM, WPARAM};
+        use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
+        // SAFETY: posting to our own window.
+        unsafe {
+            let _ = PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+        return;
+    }
+    window.remove_window();
+}
+
+/// Side of a small icon (the notification area's) at the system DPI.
+pub fn small_icon_size() -> u32 {
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON};
+        // SAFETY: a read-only query.
+        let side = unsafe { GetSystemMetrics(SM_CXSMICON) };
+        u32::try_from(side).ok().filter(|side| *side > 0).unwrap_or(16)
+    }
+    #[cfg(not(windows))]
+    16
+}
+
+/// Native menus (the tray's) follow the app's dark look instead of the light default.
+#[cfg(windows)]
+pub fn dark_menus() {
+    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    use windows::core::{PCSTR, w};
+    // SAFETY: uxtheme exports SetPreferredAppMode (ordinal 135) and FlushMenuThemes (136) since
+    // Windows 10 1903 with these signatures; earlier builds have AllowDarkModeForApp(BOOL) at 135,
+    // which a non-zero argument also turns on.
+    unsafe {
+        let Ok(uxtheme) = LoadLibraryW(w!("uxtheme.dll")) else {
+            return;
+        };
+        if let Some(set_mode) = GetProcAddress(uxtheme, PCSTR(135 as *const u8)) {
+            let set_mode: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(set_mode);
+            const FORCE_DARK: i32 = 2;
+            set_mode(FORCE_DARK);
+        }
+        if let Some(flush) = GetProcAddress(uxtheme, PCSTR(136 as *const u8)) {
+            let flush: unsafe extern "system" fn() = std::mem::transmute(flush);
+            flush();
+        }
+    }
+}
+
+#[cfg(windows)]
+const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+#[cfg(windows)]
+const RUN_VALUE: &str = "Keycove";
+
+/// The command Windows runs at sign-in: this executable, hidden in the tray.
+#[cfg(windows)]
+fn autostart_command() -> Option<String> {
+    let exe = std::env::current_exe().ok()?;
+    Some(format!("\"{}\" {}", exe.display(), crate::shell::BACKGROUND_ARGUMENT))
+}
+
+#[cfg(windows)]
+fn read_run_value() -> Option<String> {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
+    use windows::core::HSTRING;
+    let (key, name) = (HSTRING::from(RUN_KEY), HSTRING::from(RUN_VALUE));
+    let mut size = 0u32;
+    // SAFETY: the first call asks for the size, the second fills a buffer of that size.
+    unsafe {
+        RegGetValueW(HKEY_CURRENT_USER, &key, &name, RRF_RT_REG_SZ, None, None, Some(&mut size)).ok().ok()?;
+        let mut buffer = vec![0u16; (size as usize).div_ceil(2)];
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            &key,
+            &name,
+            RRF_RT_REG_SZ,
+            None,
+            Some(buffer.as_mut_ptr().cast()),
+            Some(&mut size),
+        )
+        .ok()
+        .ok()?;
+        let end = buffer.iter().position(|unit| *unit == 0).unwrap_or(buffer.len());
+        Some(String::from_utf16_lossy(&buffer[..end]))
+    }
+}
+
+/// Whether Keycove starts when the user signs in to Windows.
+pub fn autostart_enabled() -> bool {
+    #[cfg(debug_assertions)]
+    if crate::demo::enabled() {
+        return false;
+    }
+    #[cfg(windows)]
+    return read_run_value().is_some();
+    #[cfg(not(windows))]
+    false
+}
+
+/// Adds or removes the sign-in entry under HKCU\…\Run.
+pub fn set_autostart(on: bool) -> Result<(), String> {
+    // A development build would leave Windows starting a file in target\debug.
+    if cfg!(debug_assertions) {
+        return Err("Geliştirme sürümünde Windows ile başlatma kapalı".into());
+    }
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegDeleteKeyValueW, RegSetKeyValueW};
+        use windows::core::HSTRING;
+        let (key, name) = (HSTRING::from(RUN_KEY), HSTRING::from(RUN_VALUE));
+        if !on {
+            // SAFETY: valid strings. A missing value already means off.
+            let _ = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, &key, &name) };
+            return Ok(());
+        }
+        let command = autostart_command().ok_or("Uygulamanın yolu bulunamadı")?;
+        let wide: Vec<u16> = command.encode_utf16().chain([0]).collect();
+        // SAFETY: the buffer and its byte length describe the same NUL-terminated string.
+        let status = unsafe {
+            RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                &key,
+                &name,
+                REG_SZ.0,
+                Some(wide.as_ptr().cast()),
+                (wide.len() * 2) as u32,
+            )
+        };
+        status.ok().map_err(|error| format!("Başlangıç kaydı yazılamadı: {}", error.message()))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = on;
+        Err("Bu sistemde desteklenmiyor".into())
+    }
+}
+
+/// After the folder moved, points the sign-in entry at this copy.
+pub fn refresh_autostart() {
+    #[cfg(all(windows, not(debug_assertions)))]
+    if let (Some(current), Some(wanted)) = (read_run_value(), autostart_command())
+        && current != wanted
+    {
+        let _ = set_autostart(true);
+    }
 }
 
 /// True while Windows shows the lock screen (Win+L, screen saver lock, switching user).
