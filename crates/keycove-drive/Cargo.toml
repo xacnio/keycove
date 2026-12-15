@@ -1,0 +1,21 @@
+[package]
+name = "keycove-drive"
+description = "Keycove Google Drive transport: OAuth sign-in and the hidden app folder"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+keycove-crypto.workspace = true
+keycove-core.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+zeroize = "1.9"
+# aws-lc-rs: rustls' provider with the hybrid post-quantum key exchange (X25519MLKEM768).
+ureq = { version = "3.6", default-features = false, features = ["rustls"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12", "logging", "prefer-post-quantum"] }
+
+[dev-dependencies]
+webpki-roots = "1"
