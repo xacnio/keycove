@@ -11,6 +11,7 @@ publish = false
 [workspace.dependencies]
 keycove-crypto = { path = "crates/keycove-crypto" }
 keycove-core = { path = "crates/keycove-core" }
+keycove-bridge = { path = "crates/keycove-bridge" }
 
 [patch.crates-io]
 # Shotcove's GPUI 0.2.2 with its startup, memory and window-control fixes.

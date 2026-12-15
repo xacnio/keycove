@@ -1,0 +1,264 @@
+//! The browser bridge.
+//!
+//! ```text
+//! extension ⇄ (native messaging) ⇄ keycove-host.exe ⇄ (named pipe) ⇄ Keycove app
+//! ```
+//!
+//! The extension speaks JSON [`Envelope`]s. The host relays them unchanged to the app over a
+//! pipe only the current Windows user can open, after each end has checked that the other is
+//! the Keycove executable from the same folder. The app answers with a [`Reply`].
+//!
+//! An extension must be paired first: it asks with [`Request::Pair`], the app shows the code
+//! the extension displays, and if the user approves, the extension receives a random token.
+//! The app keeps only the token's SHA-256 and refuses every other request without it.
+
+pub mod pipe;
+
+use keycove_core::SecretString;
+use serde::{Deserialize, Serialize};
+use std::io::{Read, Write};
+use zeroize::Zeroizing;
+
+/// Name the browsers know the native host by.
+pub const HOST_NAME: &str = "com.keycove.host";
+/// Largest message accepted (the native messaging limit towards the host is 4 GiB; nothing we
+/// send comes close to this).
+pub const MAX_FRAME: usize = 1024 * 1024;
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Envelope {
+    /// Echoed back so the extension can match replies.
+    pub id: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+    #[serde(flatten)]
+    pub request: Request,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Request {
+    /// Ask the user to pair this extension. `code` is shown in both places.
+    Pair { client: String, browser: String, code: String },
+    /// Locked or unlocked, and whether this client is paired.
+    Status,
+    /// Bring Keycove to the front so the user can unlock it.
+    Unlock,
+    /// Start Keycove if it is not running (answered by the host).
+    Launch,
+    /// Logins for a page, without secrets.
+    List { url: String },
+    /// Username, password and current code of one login, for filling `url`.
+    Fill { url: String, item: String },
+    /// The current authenticator code of one item.
+    Totp { url: String, item: String },
+    /// Whether a login typed on a page is new, a changed password, or already saved.
+    Check {
+        url: String,
+        username: SecretString,
+        password: SecretString,
+    },
+    /// Store a login typed on a page (or update the password of a matching one).
+    Save {
+        url: String,
+        #[serde(default)]
+        title: String,
+        username: SecretString,
+        password: SecretString,
+    },
+    /// A new password with the default rules.
+    Generate,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Reply {
+    pub id: u64,
+    #[serde(flatten)]
+    pub response: Response,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Response {
+    Paired { token: String },
+    Status { state: VaultState, paired: bool },
+    Ok,
+    Logins { items: Vec<LoginSummary> },
+    Credentials {
+        username: Option<SecretString>,
+        password: Option<SecretString>,
+        totp: Option<SecretString>,
+    },
+    Code { code: SecretString, remaining: u32 },
+    Checked { state: SaveState },
+    Saved { item: String, updated: bool },
+    Generated { password: SecretString },
+    Error { code: ErrorCode, message: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VaultState {
+    Setup,
+    Locked,
+    Unlocked,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SaveState {
+    /// No login for this site and username.
+    New,
+    /// Saved with a different password.
+    Changed,
+    /// Already saved as typed.
+    Same,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorCode {
+    NotRunning,
+    NotPaired,
+    Denied,
+    Locked,
+    NotFound,
+    WrongSite,
+    BadRequest,
+    Failed,
+}
+
+impl Response {
+    pub fn error(code: ErrorCode, message: impl Into<String>) -> Self {
+        Response::Error {
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LoginSummary {
+    pub id: String,
+    pub title: String,
+    pub username: String,
+    pub has_totp: bool,
+    pub favorite: bool,
+}
+
+/// Reads one length-prefixed frame (u32, little-endian, as native messaging uses on x86).
+/// The buffer is wiped when dropped. `Ok(None)` at a clean end of stream.
+pub fn read_frame(reader: &mut impl Read) -> std::io::Result<Option<Zeroizing<Vec<u8>>>> {
+    let mut length = [0u8; 4];
+    match reader.read_exact(&mut length) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
+        Err(error) => return Err(error),
+    }
+    let length = u32::from_le_bytes(length) as usize;
+    if length > MAX_FRAME {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "frame too large"));
+    }
+    let mut frame = Zeroizing::new(vec![0u8; length]);
+    reader.read_exact(&mut frame)?;
+    Ok(Some(frame))
+}
+
+pub fn write_frame(writer: &mut impl Write, frame: &[u8]) -> std::io::Result<()> {
+    let length = u32::try_from(frame.len())
+        .ok()
+        .filter(|length| *length as usize <= MAX_FRAME)
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, "frame too large"))?;
+    writer.write_all(&length.to_le_bytes())?;
+    writer.write_all(frame)?;
+    writer.flush()
+}
+
+/// Serialises a reply into a buffer that is wiped after use.
+pub fn encode(reply: &Reply) -> Zeroizing<Vec<u8>> {
+    // Size first so the buffer never reallocates and leaves copies of secrets behind.
+    let mut counter = Counter(0);
+    let _ = serde_json::to_writer(&mut counter, reply);
+    let mut out = Zeroizing::new(Vec::with_capacity(counter.0));
+    let _ = serde_json::to_writer(&mut *out, reply);
+    out
+}
+
+struct Counter(usize);
+
+impl Write for Counter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 += buf.len();
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Lowercase hex, for tokens.
+pub fn to_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frames_round_trip() {
+        let mut buffer = Vec::new();
+        write_frame(&mut buffer, b"{\"id\":1}").unwrap();
+        write_frame(&mut buffer, b"").unwrap();
+        let mut reader = &buffer[..];
+        assert_eq!(&read_frame(&mut reader).unwrap().unwrap()[..], b"{\"id\":1}");
+        assert_eq!(&read_frame(&mut reader).unwrap().unwrap()[..], b"");
+        assert!(read_frame(&mut reader).unwrap().is_none());
+    }
+
+    #[test]
+    fn rejects_huge_frames() {
+        let mut buffer = (MAX_FRAME as u32 + 1).to_le_bytes().to_vec();
+        buffer.extend_from_slice(&[0; 8]);
+        assert!(read_frame(&mut &buffer[..]).is_err());
+    }
+
+    #[test]
+    fn parses_extension_messages() {
+        let envelope: Envelope = serde_json::from_str(
+            r#"{"id":3,"client":"c1","token":"ab","type":"fill","url":"https://github.com","item":"00ff"}"#,
+        )
+        .unwrap();
+        assert_eq!(envelope.id, 3);
+        assert!(matches!(envelope.request, Request::Fill { ref item, .. } if item == "00ff"));
+
+        let save: Envelope = serde_json::from_str(
+            r#"{"id":4,"type":"save","url":"https://x.com","username":"me","password":"p\"w"}"#,
+        )
+        .unwrap();
+        let Request::Save { password, .. } = save.request else { panic!() };
+        assert_eq!(password.expose(), "p\"w");
+    }
+
+    #[test]
+    fn encodes_replies() {
+        let reply = Reply {
+            id: 9,
+            response: Response::Credentials {
+                username: Some(SecretString::new("me")),
+                password: Some(SecretString::new("s3cr\"et")),
+                totp: None,
+            },
+        };
+        let json = encode(&reply);
+        let text = std::str::from_utf8(&json).unwrap();
+        assert_eq!(
+            text,
+            r#"{"id":9,"type":"credentials","username":"me","password":"s3cr\"et","totp":null}"#
+        );
+        assert_eq!(json.len(), json.capacity());
+    }
+}
