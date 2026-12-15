@@ -114,36 +114,38 @@
   shadow.innerHTML = `<style>
     :host { all: initial; }
     * { box-sizing: border-box; font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
-    .button { position: fixed; width: 22px; height: 22px; border-radius: 7px; border: 0; padding: 0; cursor: pointer;
-      pointer-events: auto; display: none; place-items: center;
-      background: linear-gradient(135deg, #4ff0b0, #3cc8ff); box-shadow: 0 2px 8px rgba(60,200,255,.35); }
-    .button svg { width: 13px; height: 13px; }
+    .button { position: fixed; width: 22px; height: 22px; border-radius: 6px; border: 0; padding: 0; cursor: pointer;
+      pointer-events: auto; display: none; place-items: center; background: #6d5efc; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
+    .button:hover { background: #7d70fd; }
+    .button svg { width: 14px; height: 14px; }
     .menu { position: fixed; width: 300px; max-height: 340px; overflow: auto; display: none; pointer-events: auto;
-      background: rgba(22,24,31,.97); color: #eef0f5; border: 1px solid rgba(255,255,255,.12); border-radius: 14px;
-      box-shadow: 0 18px 50px rgba(0,0,0,.5); padding: 6px; font-size: 13px; backdrop-filter: blur(18px); }
-    .head { display: flex; align-items: center; gap: 8px; padding: 8px 10px 6px; color: #8b90a0; font-size: 11px; letter-spacing: .02em; }
-    .head b { color: #eef0f5; font-weight: 600; }
-    .row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; cursor: pointer; }
-    .row:hover, .row:focus { background: rgba(255,255,255,.07); outline: none; }
-    .mono { width: 28px; height: 28px; border-radius: 9px; display: grid; place-items: center; font-weight: 700; color: #061a16; flex: none; }
+      background: #19191d; color: #ededf0; border: 1px solid #34343e; border-radius: 10px;
+      box-shadow: 0 12px 32px rgba(0,0,0,.5); padding: 4px; font-size: 13px; }
+    .head { display: flex; align-items: center; gap: 8px; padding: 8px 10px 6px; color: #6b6b76; font-size: 11px; }
+    .head b { color: #ededf0; font-weight: 600; }
+    .row { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 7px; cursor: pointer; }
+    .row:hover, .row:focus { background: #212128; outline: none; }
+    .mono { width: 28px; height: 28px; border-radius: 7px; display: grid; place-items: center; font-weight: 600; font-size: 12px; flex: none; }
     .text { min-width: 0; flex: 1; }
-    .title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .sub { color: #8b90a0; font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .chip { font-size: 10px; padding: 2px 6px; border-radius: 99px; background: rgba(79,240,176,.14); color: #9ff5d2; border: 1px solid rgba(79,240,176,.3); }
-    .empty { padding: 14px 10px; color: #8b90a0; font-size: 12px; line-height: 1.45; }
-    .action { margin: 4px; padding: 9px 12px; border-radius: 10px; border: 0; cursor: pointer; font-weight: 600; font-size: 12.5px;
-      background: linear-gradient(135deg, #4ff0b0, #3cc8ff); color: #061a16; width: calc(100% - 8px); }
-    .ghost { background: rgba(255,255,255,.08); color: #eef0f5; }
-    .gen { font-family: "Cascadia Code", Consolas, monospace; padding: 6px 10px 2px; word-break: break-all; color: #9ff5d2; }
+    .title { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .sub { color: #6b6b76; font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .chip { font-size: 10px; padding: 2px 6px; border-radius: 5px; background: #141417; color: #a99fff; border: 1px solid #24242b; }
+    .empty { padding: 14px 10px; color: #a1a1aa; font-size: 12px; line-height: 1.45; }
+    .action { margin: 4px; padding: 8px 12px; border-radius: 8px; border: 0; cursor: pointer; font-weight: 600; font-size: 12.5px;
+      background: #6d5efc; color: #fff; width: calc(100% - 8px); }
+    .action:hover { background: #7d70fd; }
+    .ghost { background: #212128; color: #ededf0; border: 1px solid #34343e; }
+    .ghost:hover { background: #27272f; }
+    .gen { font-family: "Cascadia Code", Consolas, monospace; padding: 6px 10px 2px; word-break: break-all; color: #ededf0; }
     .bar { position: fixed; top: 14px; right: 14px; width: 330px; display: none; pointer-events: auto;
-      background: rgba(22,24,31,.97); color: #eef0f5; border: 1px solid rgba(255,255,255,.12); border-radius: 16px;
-      box-shadow: 0 18px 50px rgba(0,0,0,.5); padding: 14px; font-size: 13px; }
-    .bar .top { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; }
-    .bar .logo { width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; background: linear-gradient(135deg, #4ff0b0, #3cc8ff); }
+      background: #19191d; color: #ededf0; border: 1px solid #34343e; border-radius: 12px;
+      box-shadow: 0 12px 32px rgba(0,0,0,.5); padding: 14px; font-size: 13px; }
+    .bar .top { display: flex; gap: 10px; align-items: center; margin-bottom: 12px; }
+    .bar .logo { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; background: #6d5efc; flex: none; }
     .bar .buttons { display: flex; gap: 8px; }
     .bar .buttons button { margin: 0; flex: 1; }
   </style>
-  <button class="button" part="button" title="Keycove"><svg viewBox="0 0 24 24" fill="none" stroke="#061a16" stroke-width="2.4" stroke-linecap="round"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.3-9.3"/><path d="m17 6 3 3"/><path d="m15 8 2 2"/></svg></button>
+  <button class="button" part="button" title="Keycove"><svg viewBox="0 0 64 64" fill="none"><path d="M13 54V31a19 19 0 0 1 38 0v23" stroke="#fff" stroke-width="7.2" stroke-linecap="round"/><circle cx="32" cy="32" r="6.5" fill="#fff"/><path d="M28.6 35 26.5 46h11l-2.1-11z" fill="#fff"/></svg></button>
   <div class="menu" role="listbox"></div>
   <div class="bar" role="dialog"></div>`;
   const button = shadow.querySelector(".button");
@@ -191,7 +193,7 @@
   function row(item, extra = "") {
     const initial = escape((item.title || "?").trim().charAt(0).toUpperCase());
     return `<div class="row" tabindex="0" data-id="${escape(item.id)}">
-      <div class="mono" style="background: hsl(${hue(item.title)} 70% 62%)">${initial}</div>
+      <div class="mono" style="background: hsl(${hue(item.title)} 42% 20%); color: hsl(${hue(item.title)} 90% 80%)">${initial}</div>
       <div class="text"><div class="title">${escape(item.title)}</div><div class="sub">${escape(item.username)}</div></div>${extra}</div>`;
   }
 
@@ -360,7 +362,7 @@
     if (window !== window.top) return;
     mount();
     const update = state === "changed";
-    bar.innerHTML = `<div class="top"><div class="logo"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#061a16" stroke-width="2.4" stroke-linecap="round"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.3-9.3"/><path d="m17 6 3 3"/><path d="m15 8 2 2"/></svg></div>
+    bar.innerHTML = `<div class="top"><div class="logo"><svg width="18" height="18" viewBox="0 0 64 64" fill="none"><path d="M13 54V31a19 19 0 0 1 38 0v23" stroke="#fff" stroke-width="7.2" stroke-linecap="round"/><circle cx="32" cy="32" r="6.5" fill="#fff"/><path d="M28.6 35 26.5 46h11l-2.1-11z" fill="#fff"/></svg></div>
       <div class="text"><div class="title">${update ? "Parola güncellensin mi?" : "Keycove'a kaydedilsin mi?"}</div>
       <div class="sub">${escape(username || "kullanıcı adı yok")} · ${escape(siteHost)}</div></div></div>
       <div class="buttons"><button class="action ghost" data-act="later">Şimdi değil</button><button class="action" data-act="save">${update ? "Güncelle" : "Kaydet"}</button></div>`;

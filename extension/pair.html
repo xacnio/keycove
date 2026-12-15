@@ -7,18 +7,18 @@
   <style>
     body { display: grid; place-items: center; min-height: 100vh; }
     .box { width: 320px; padding: 26px 22px; text-align: center; display: grid; gap: 12px; justify-items: center; }
-    h1 { margin: 0; font-size: 17px; }
+    h1 { margin: 0; font-size: 16px; font-weight: 600; }
     p { margin: 0; color: var(--dim); font-size: 12.5px; line-height: 1.5; }
-    .code { font-size: 30px; font-weight: 700; letter-spacing: .08em; color: var(--accent); padding: 10px 18px; border-radius: 12px;
-      background: rgba(0,0,0,.3); border: 1px solid rgba(79,240,176,.35); }
+    .code { font-size: 28px; font-weight: 600; letter-spacing: .08em; color: var(--accent-text); padding: 10px 18px; border-radius: 8px;
+      background: var(--field); border: 1px solid var(--line); }
     .status { font-size: 12px; }
-    .ok { color: var(--accent); }
+    .ok { color: var(--success); }
     .bad { color: var(--danger); }
   </style>
 </head>
 <body>
   <div class="box card">
-    <div class="logo" style="width:44px;height:44px;border-radius:13px"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#061a16" stroke-width="2.4" stroke-linecap="round"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.3-9.3"/><path d="m17 6 3 3"/><path d="m15 8 2 2"/></svg></div>
+    <div class="logo" style="width:44px;height:44px;border-radius:11px"><svg viewBox="0 0 64 64" fill="none"><path d="M13 54V31a19 19 0 0 1 38 0v23" stroke="#fff" stroke-width="7.2" stroke-linecap="round"/><circle cx="32" cy="32" r="6.5" fill="#fff"/><path d="M28.6 35 26.5 46h11l-2.1-11z" fill="#fff"/></svg></div>
     <h1>Keycove'a bağlan</h1>
     <p>Keycove uygulamasında bir onay penceresi açılacak. Oradaki kod bununla aynıysa <b>Onayla</b>'ya bas.</p>
     <div id="code" class="code mono">——</div>

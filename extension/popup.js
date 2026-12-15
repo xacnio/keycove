@@ -94,7 +94,7 @@ async function render() {
   main.innerHTML = `<div class="section">Bu site için ${list.items.length} giriş</div><div class="list card">${list.items
     .map(
       (item) => `<div class="row">
-        <div class="avatar" style="background:hsl(${hue(item.title)} 70% 62%)">${escape((item.title || "?").charAt(0).toUpperCase())}</div>
+        <div class="avatar" style="background:hsl(${hue(item.title)} 42% 20%);color:hsl(${hue(item.title)} 90% 80%)">${escape((item.title || "?").charAt(0).toUpperCase())}</div>
         <div class="text"><div class="title">${escape(item.title)}</div><div class="sub">${escape(item.username)}</div></div>
         ${item.has_totp ? `<span class="code" data-totp="${escape(item.id)}" title="Kodu kopyala">2FA</span>` : ""}
         <button class="small" data-fill="${escape(item.id)}">Doldur</button>
