@@ -2,6 +2,8 @@
 
 mod app;
 mod bridge;
+mod card_art;
+mod cards;
 mod cloud;
 #[cfg(debug_assertions)]
 mod demo;

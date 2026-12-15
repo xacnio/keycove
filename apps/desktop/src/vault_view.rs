@@ -107,11 +107,21 @@ impl VaultView {
             "otp" => self.set_category(Category::Authenticator, cx),
             "generator" => self.set_category(Category::Generator, cx),
             "card" => self.set_category(Category::Kind(ItemKind::Card), cx),
+            "cardback" => {
+                self.set_category(Category::Kind(ItemKind::Card), cx);
+                self.revealed = Some(("cvv".into(), Instant::now()));
+            }
             "reveal" => {
                 self.revealed = Some(("password".into(), Instant::now()));
             }
             "edit" => self.open_editor(self.selected, window, cx),
             "settings" => self.set_category(Category::Settings, cx),
+            page if page.starts_with("settings=") => {
+                self.set_category(Category::Settings, cx);
+                if let Some(section) = settings_page::Section::from_id(&page["settings=".len()..]) {
+                    self.settings_page.section = section;
+                }
+            }
             "audit" => self.set_category(Category::Audit, cx),
             page if page.starts_with("import=") => {
                 self.set_category(Category::Settings, cx);
@@ -585,7 +595,7 @@ impl VaultView {
                 cx.notify();
             }))
         };
-        let rows = ids.iter().filter_map(|&id| {
+        let row = |id: ItemId| -> Option<AnyElement> {
             let entry = vault.entry(id)?;
             let on = self.selected == Some(id);
             let overview = &entry.overview;
@@ -605,7 +615,7 @@ impl VaultView {
                     .cursor_pointer()
                     .when(on, |row| row.bg(rgb(theme::SELECTED)))
                     .when(!on, |row| row.hover(|style| style.bg(rgb(theme::HOVER))))
-                    .child(monogram(&overview.title, 30.))
+                    .child(item_badge(overview, 30.))
                     .child(
                         div()
                             .flex_1()
@@ -617,9 +627,35 @@ impl VaultView {
                     )
                     .when(overview.has_totp, |row| row.child(tag("2FA")))
                     .when(overview.kind == ItemKind::Passkey, |row| row.child(tag("KEY")))
-                    .on_click(cx.listener(move |this, _, _, cx| this.select(Some(id), cx))),
+                    .on_click(cx.listener(move |this, _, _, cx| this.select(Some(id), cx)))
+                    .into_any_element(),
             )
-        });
+        };
+        let mut rows: Vec<AnyElement> = Vec::new();
+        if self.category == Category::Kind(ItemKind::Card) {
+            // Cards are grouped by bank; cards whose bank is unknown come last.
+            let bank = |id: ItemId| {
+                vault
+                    .entry(id)
+                    .and_then(|entry| entry.overview.extra.get(crate::cards::ISSUER_KEY)?.as_str().map(str::to_owned))
+                    .unwrap_or_default()
+            };
+            let mut groups: Vec<(String, Vec<ItemId>)> = Vec::new();
+            for &id in &ids {
+                let name = bank(id);
+                match groups.iter_mut().find(|(group, _)| *group == name) {
+                    Some((_, members)) => members.push(id),
+                    None => groups.push((name, vec![id])),
+                }
+            }
+            groups.sort_by_key(|(name, _)| (name.is_empty(), name.to_lowercase()));
+            for (name, members) in groups {
+                rows.push(list_heading(if name.is_empty() { "Diğer" } else { &name }, members.len()));
+                rows.extend(members.into_iter().filter_map(row));
+            }
+        } else {
+            rows.extend(ids.iter().filter_map(|&id| row(id)));
+        }
         div()
             .w(px(290.))
             .flex_shrink_0()
@@ -750,12 +786,7 @@ impl VaultView {
             if let Some(expiry) = &card.expiry {
                 first.push(self.field_row("expiry".into(), "Son kullanma", expiry, false, cx));
             }
-            if let Some(cvv) = &card.cvv {
-                first.push(self.field_row("cvv".into(), "Güvenlik kodu", cvv, true, cx));
-            }
-            if let Some(pin) = &card.pin {
-                first.push(self.field_row("pin".into(), "PIN", pin, true, cx));
-            }
+            // The security code and PIN live on the card's back.
         }
         for (index, field) in details.fields.iter().enumerate() {
             let hidden = field.kind == keycove_core::model::FieldKind::Hidden;
@@ -790,6 +821,7 @@ impl VaultView {
             groups.push(group(second));
         }
 
+        let art = details.card.as_ref().map(|card| self.render_card(card, &overview.title, cx));
         let trashed = overview.trashed;
         let favorite = overview.favorite;
         div()
@@ -806,7 +838,7 @@ impl VaultView {
                     .px(px(24.))
                     .pt(px(20.))
                     .pb(px(16.))
-                    .child(monogram(&overview.title, 40.))
+                    .child(item_badge(overview, 40.))
                     .child(
                         div()
                             .flex_1()
@@ -863,6 +895,7 @@ impl VaultView {
                     .flex()
                     .flex_col()
                     .gap(px(12.))
+                    .children(art)
                     .children(groups)
                     .child(
                         div()
@@ -878,6 +911,47 @@ impl VaultView {
                     ),
             )
             .into_any_element()
+    }
+
+    /// Both sides of the card, next to each other. The back's secrets stay hidden until shown.
+    fn render_card(&self, card: &keycove_core::model::Card, title: &str, cx: &mut Context<Self>) -> AnyElement {
+        use crate::card_art::{self, BackValue, Face};
+        const WIDTH: f32 = 330.;
+        let text = |value: &Option<SecretString>| {
+            zeroize::Zeroizing::new(value.as_ref().map(|value| value.expose().to_owned()).unwrap_or_default())
+        };
+        let shown = |key: &str| self.revealed.as_ref().is_some_and(|(field, _)| field.as_ref() == key);
+        let number = text(&card.number);
+        let front = {
+            let (holder, expiry) = (text(&card.holder), text(&card.expiry));
+            card_art::face(Face { number: &number, holder: &holder, expiry: &expiry, reveal: shown("number"), title }, WIDTH)
+        };
+        let back = {
+            let mut values = Vec::new();
+            for (key, label, value) in [("cvv", "GÜVENLİK KODU", &card.cvv), ("pin", "PIN", &card.pin)] {
+                let Some(value) = value else { continue };
+                let revealed = shown(key);
+                let actions = vec![
+                    card_art::card_button(format!("reveal-{key}"), if revealed { "EyeOff" } else { "Eye" })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.revealed = if revealed { None } else { Some((key.into(), Instant::now())) };
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                    card_art::card_button(format!("copy-{key}"), "Copy")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(secret) = this.secret_text(key) {
+                                this.copy(secret.expose(), if key == "pin" { "PIN" } else { "Güvenlik kodu" }, cx);
+                            }
+                        }))
+                        .into_any_element(),
+                ];
+                let shown = if revealed { value.expose().to_owned() } else { "•".repeat(value.len().clamp(3, 6)) };
+                values.push(BackValue { label, shown, actions });
+            }
+            card_art::back(&number, title, values, WIDTH)
+        };
+        div().flex().flex_wrap().gap(px(14.)).child(front).child(back).into_any_element()
     }
 
     fn field_row(&self, key: SharedString, label: &str, value: &SecretString, hidden: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -1135,6 +1209,33 @@ impl VaultView {
             )
             .into_any_element()
     }
+}
+
+/// A group's name in the item list, with how many items it holds.
+fn list_heading(name: &str, count: usize) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .px(px(8.))
+        .pt(px(10.))
+        .pb(px(4.))
+        .text_size(px(11.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rgb(MUTE))
+        .child(name.to_owned())
+        .child(div().font_family(MONO).text_size(px(10.)).text_color(rgb(theme::LINE_STRONG)).child(count.to_string()))
+        .into_any_element()
+}
+
+/// The little picture before an item's title: a card for cards, a letter for the rest.
+fn item_badge(overview: &keycove_core::model::Overview, size: f32) -> AnyElement {
+    if overview.kind != ItemKind::Card {
+        return monogram(&overview.title, size);
+    }
+    let text = |key: &str| overview.extra.get(key).and_then(|value| value.as_str());
+    let network = text(crate::cards::NETWORK_KEY).and_then(crate::cards::Network::from_name);
+    crate::card_art::thumbnail(text(crate::cards::ISSUER_KEY), network, &overview.title, size)
 }
 
 fn group(rows: Vec<AnyElement>) -> AnyElement {

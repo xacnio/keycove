@@ -6,9 +6,9 @@
 use crate::theme::{self, ACCENT_TEXT, DANGER, DIM, MUTE, icon, primary_button};
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Context, Entity, EventEmitter, FontWeight, SharedString, Window, div, px, rgb,
+    AnyElement, Context, Entity, EventEmitter, FontWeight, SharedString, Subscription, Window, div, px, rgb,
 };
-use gpui_component::input::{Input, InputState};
+use gpui_component::input::{Input, InputEvent, InputState};
 use keycove_core::generator::{PasswordRules, generate};
 use keycove_core::model::{Card, Details, Identity, ItemKind, Overview, PastPassword};
 use keycove_core::totp::Totp;
@@ -110,6 +110,8 @@ pub struct Editor {
     old_history: Vec<PastPassword>,
     inputs: Vec<(Field, Entity<InputState>)>,
     error: Option<SharedString>,
+    /// Redraws the card picture as its fields are typed.
+    _subscriptions: Vec<Subscription>,
 }
 
 impl EventEmitter<EditorEvent> for Editor {}
@@ -156,6 +158,17 @@ impl Editor {
                 });
                 (field, input)
             })
+            .collect::<Vec<(Field, Entity<InputState>)>>();
+        let subscriptions = inputs
+            .iter()
+            .filter(|(field, _)| matches!(field, Field::Number | Field::Holder | Field::Expiry))
+            .map(|(_, input)| {
+                cx.subscribe(input, |_, _, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        cx.notify();
+                    }
+                })
+            })
             .collect();
         let mut editor = Self {
             id: None,
@@ -165,6 +178,7 @@ impl Editor {
             old_history: Vec::new(),
             inputs,
             error: None,
+            _subscriptions: subscriptions,
         };
         if let Some((id, overview, details)) = existing {
             editor.fill(id, overview, details, window, cx);
@@ -315,12 +329,15 @@ impl Editor {
                 } else {
                     String::new()
                 };
+                crate::cards::stamp(&mut overview.extra, &number);
+                let brand = crate::cards::lookup(&number).network.map(|network| network.name().to_owned());
                 details.card = Some(Card {
                     holder: self.secret(Field::Holder, cx),
                     number: (!number.is_empty()).then(|| SecretString::from_string(number)),
                     expiry: self.secret(Field::Expiry, cx),
                     cvv: self.secret(Field::Cvv, cx),
                     pin: self.secret(Field::Pin, cx),
+                    brand,
                     ..Default::default()
                 });
             }
@@ -368,6 +385,20 @@ impl Render for Editor {
                         }))
                 }))
         });
+        let preview = (self.kind == ItemKind::Card).then(|| {
+            let number = zeroize::Zeroizing::new(self.value(Field::Number, cx));
+            let holder = self.value(Field::Holder, cx);
+            let expiry = self.value(Field::Expiry, cx);
+            let title = self.value(Field::Title, cx);
+            crate::card_art::face(
+                crate::card_art::Face { number: &number, holder: &holder, expiry: &expiry, reveal: true, title: &title },
+                320.,
+            )
+        });
+        let number_warning = (self.kind == ItemKind::Card)
+            .then(|| zeroize::Zeroizing::new(crate::cards::digits(&self.value(Field::Number, cx))))
+            .filter(|digits| digits.len() >= 12 && !crate::cards::luhn_valid(digits))
+            .map(|_| "Bu kart numarası geçerli görünmüyor; bir rakam eksik ya da yanlış olabilir.");
         let fields: Vec<AnyElement> = fields_for(self.kind)
             .iter()
             .filter_map(|&field| {
@@ -411,6 +442,11 @@ impl Render for Editor {
                                     )
                                 }),
                         )
+                        .when(field == Field::Number, |column| {
+                            column.children(number_warning.map(|warning| {
+                                div().text_size(px(11.5)).text_color(rgb(theme::WARN)).child(warning)
+                            }))
+                        })
                         .into_any_element(),
                 )
             })
@@ -450,6 +486,7 @@ impl Render for Editor {
                     .flex_col()
                     .gap(px(14.))
                     .children(kind_picker)
+                    .children(preview)
                     .children(fields),
             )
             .child(

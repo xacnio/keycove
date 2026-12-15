@@ -3637,6 +3637,7 @@ version = "0.1.0"
 dependencies = [
  "dirs 6.0.0",
  "embed-resource",
+ "flate2",
  "futures",
  "gpui",
  "gpui-component",

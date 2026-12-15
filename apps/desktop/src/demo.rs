@@ -68,21 +68,29 @@ fn seed(vault: &mut UnlockedVault) {
     login(vault, "Cloudflare", "alperen@example.com", "dash.cloudflare.com", "cf_Token!2026xyz", Some("NBSWY3DPEB3W64TMMQQQ"), false);
     login(vault, "Discord", "alperen@example.com", "discord.com", "D1sc0rd!Strong#Pass", Some("OBQXG43XN5ZGIZLSMVZXG4Q"), true);
 
-    let mut card = Overview::new(ItemKind::Card, "Visa Platinum");
-    card.subtitle = "•••• 4242".into();
-    let _ = vault.add(
-        card,
-        &Details {
-            card: Some(Card {
-                holder: Some(SecretString::new("ALPEREN CETIN")),
-                number: Some(SecretString::new("4242 4242 4242 4242")),
-                expiry: Some(SecretString::new("08/29")),
-                cvv: Some(SecretString::new("123")),
+    // Made-up numbers on real Turkish BINs, valid for the Luhn check only.
+    for (title, number, expiry) in [
+        ("Bonus Kart", "5570 2300 0000 0002", "08/29"),
+        ("Axess", "4796 8000 0000 0003", "11/28"),
+        ("Bankkart", "9792 8600 0000 0000", "03/30"),
+    ] {
+        let mut card = Overview::new(ItemKind::Card, title);
+        card.subtitle = format!("•••• {}", &number[number.len() - 4..]);
+        crate::cards::stamp(&mut card.extra, number);
+        let _ = vault.add(
+            card,
+            &Details {
+                card: Some(Card {
+                    holder: Some(SecretString::new("ALPEREN CETIN")),
+                    number: Some(SecretString::new(number)),
+                    expiry: Some(SecretString::new(expiry)),
+                    cvv: Some(SecretString::new("123")),
+                    ..Default::default()
+                }),
                 ..Default::default()
-            }),
-            ..Default::default()
-        },
-    );
+            },
+        );
+    }
     let note = Overview::new(ItemKind::Note, "Discord yedek kodları");
     let _ = vault.add(
         note,
