@@ -9,6 +9,9 @@ publish.workspace = true
 [dependencies]
 keycove-crypto.workspace = true
 keycove-core.workspace = true
+keycove-bridge.workspace = true
+futures = "0.3"
+sha2 = "0.11"
 gpui = "=0.2.2"
 gpui-component = "=0.5.1"
 include_dir = "0.7"

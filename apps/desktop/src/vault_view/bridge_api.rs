@@ -1,0 +1,239 @@
+//! Answers browser requests that need the open vault.
+
+use super::VaultView;
+use gpui::Context;
+use keycove_bridge::{ErrorCode, LoginSummary, Request, Response, SaveState};
+use keycove_core::model::{Details, ItemKind, Overview, PastPassword, same_site, site_name};
+use keycove_core::{ItemId, SecretString};
+
+fn parse_id(hex: &str) -> Option<ItemId> {
+    if hex.len() != 32 {
+        return None;
+    }
+    let mut bytes = [0u8; 16];
+    for (index, byte) in bytes.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(hex.get(index * 2..index * 2 + 2)?, 16).ok()?;
+    }
+    Some(ItemId::from_bytes(bytes))
+}
+
+impl VaultView {
+    pub fn answer_browser(&mut self, request: Request, cx: &mut Context<Self>) -> Response {
+        let Some(vault) = self.vault.as_ref() else {
+            return Response::error(ErrorCode::Locked, "Keycove kilitli");
+        };
+        match request {
+            Request::List { url } => {
+                let mut items: Vec<_> = vault
+                    .entries()
+                    .iter()
+                    .filter(|entry| {
+                        let overview = &entry.overview;
+                        overview.kind == ItemKind::Login
+                            && !overview.trashed
+                            && overview.urls.iter().any(|saved| same_site(saved, &url))
+                    })
+                    .collect();
+                items.sort_by_key(|entry| {
+                    (
+                        !entry.overview.favorite,
+                        std::cmp::Reverse(entry.overview.used_at.unwrap_or(0)),
+                    )
+                });
+                Response::Logins {
+                    items: items
+                        .into_iter()
+                        .map(|entry| LoginSummary {
+                            id: entry.id.to_string(),
+                            title: entry.overview.title.clone(),
+                            username: entry.overview.subtitle.clone(),
+                            has_totp: entry.overview.has_totp,
+                            favorite: entry.overview.favorite,
+                        })
+                        .collect(),
+                }
+            }
+            Request::Fill { url, item } => {
+                let id = match self.checked_item(&url, &item) {
+                    Ok(id) => id,
+                    Err(response) => return response,
+                };
+                let Some(vault) = self.vault.as_mut() else {
+                    return Response::error(ErrorCode::Locked, "Keycove kilitli");
+                };
+                let details = match vault.details(id) {
+                    Ok(details) => details,
+                    Err(error) => return Response::error(ErrorCode::Failed, error.to_string()),
+                };
+                let totp = details
+                    .totp
+                    .as_ref()
+                    .and_then(|totp| totp.code_now().ok())
+                    .map(|code| SecretString::new(&code));
+                let _ = vault.edit_overview(id, |overview| overview.used_at = Some(keycove_core::now_ms()));
+                let title = vault.entry(id).map(|entry| entry.overview.title.clone()).unwrap_or_default();
+                self.notify_toast(format!("{title} tarayıcıda dolduruldu"), cx);
+                Response::Credentials {
+                    username: details.username.as_ref().map(SecretString::try_clone),
+                    password: details.password.as_ref().map(SecretString::try_clone),
+                    totp,
+                }
+            }
+            Request::Totp { url, item } => {
+                let id = match self.checked_item(&url, &item) {
+                    Ok(id) => id,
+                    Err(response) => return response,
+                };
+                let Some(vault) = self.vault.as_ref() else {
+                    return Response::error(ErrorCode::Locked, "Keycove kilitli");
+                };
+                let details = match vault.details(id) {
+                    Ok(details) => details,
+                    Err(error) => return Response::error(ErrorCode::Failed, error.to_string()),
+                };
+                match details.totp.as_ref() {
+                    Some(totp) => match totp.code_now() {
+                        Ok(code) => Response::Code {
+                            code: SecretString::new(&code),
+                            remaining: totp.remaining_at(keycove_core::totp::unix_seconds()),
+                        },
+                        Err(error) => Response::error(ErrorCode::Failed, error.to_string()),
+                    },
+                    None => Response::error(ErrorCode::NotFound, "Bu öğede doğrulayıcı yok"),
+                }
+            }
+            Request::Check { url, username, password } => {
+                let state = match self.find_login(&url, &username) {
+                    None => SaveState::New,
+                    Some((_, details)) => {
+                        if details.password.as_ref().map(SecretString::expose) == Some(password.expose()) {
+                            SaveState::Same
+                        } else {
+                            SaveState::Changed
+                        }
+                    }
+                };
+                Response::Checked { state }
+            }
+            Request::Save {
+                url,
+                title,
+                username,
+                password,
+            } => self.save_from_browser(&url, &title, username, password, cx),
+            Request::Generate => match keycove_core::generator::generate(&Default::default()) {
+                Ok(password) => Response::Generated { password },
+                Err(error) => Response::error(ErrorCode::Failed, error.to_string()),
+            },
+            _ => Response::error(ErrorCode::BadRequest, "beklenmeyen istek"),
+        }
+    }
+
+    /// The item, if it exists and belongs to the page's site.
+    fn checked_item(&self, url: &str, item: &str) -> Result<ItemId, Response> {
+        let id = parse_id(item).ok_or_else(|| Response::error(ErrorCode::BadRequest, "geçersiz öğe"))?;
+        let entry = self
+            .vault
+            .as_ref()
+            .and_then(|vault| vault.entry(id))
+            .ok_or_else(|| Response::error(ErrorCode::NotFound, "öğe bulunamadı"))?;
+        if entry.overview.trashed || !entry.overview.urls.iter().any(|saved| same_site(saved, url)) {
+            return Err(Response::error(ErrorCode::WrongSite, "Bu öğe bu siteye ait değil"));
+        }
+        Ok(id)
+    }
+
+    /// The login for this site with this username, with its secrets.
+    fn find_login(&self, url: &str, username: &SecretString) -> Option<(ItemId, Details)> {
+        let vault = self.vault.as_ref()?;
+        vault.entries().iter().find_map(|entry| {
+            let overview = &entry.overview;
+            let candidate = overview.kind == ItemKind::Login
+                && !overview.trashed
+                && overview.urls.iter().any(|saved| same_site(saved, url));
+            if !candidate {
+                return None;
+            }
+            let details = vault.details(entry.id).ok()?;
+            let saved_name = details.username.as_ref().map(SecretString::expose).unwrap_or_default();
+            (saved_name == username.expose()).then_some((entry.id, details))
+        })
+    }
+
+    fn save_from_browser(
+        &mut self,
+        url: &str,
+        title: &str,
+        username: SecretString,
+        password: SecretString,
+        cx: &mut Context<Self>,
+    ) -> Response {
+        if password.is_empty() || !(url.starts_with("https://") || url.starts_with("http://")) {
+            return Response::error(ErrorCode::BadRequest, "eksik bilgi");
+        }
+        // Same site and same username: this is a password change.
+        let existing = self.find_login(url, &username);
+        let Some(vault) = self.vault.as_mut() else {
+            return Response::error(ErrorCode::Locked, "Keycove kilitli");
+        };
+        let result = match existing {
+            Some((id, mut details)) => {
+                if details.password.as_ref().map(SecretString::expose) == Some(password.expose()) {
+                    return Response::Saved {
+                        item: id.to_string(),
+                        updated: false,
+                    };
+                }
+                if let Some(old) = details.password.take() {
+                    details.password_history.push(PastPassword {
+                        password: old,
+                        replaced_at: keycove_core::now_ms(),
+                    });
+                }
+                details.password = Some(password);
+                let overview = vault.entry(id).map(|entry| entry.overview.clone());
+                match overview {
+                    Some(overview) => vault.update(id, overview, Some(&details)).map(|()| (id, true)),
+                    None => return Response::error(ErrorCode::NotFound, "öğe bulunamadı"),
+                }
+            }
+            None => {
+                let name = if title.trim().is_empty() { site_name(url) } else { title.trim().to_owned() };
+                let mut overview = Overview::new(ItemKind::Login, name);
+                overview.urls = vec![origin(url)];
+                overview.subtitle = username.expose().to_owned();
+                let details = Details {
+                    username: (!username.is_empty()).then_some(username),
+                    password: Some(password),
+                    ..Details::default()
+                };
+                vault.add(overview, &details).map(|id| (id, false))
+            }
+        };
+        match result {
+            Ok((id, updated)) => {
+                let title = vault.entry(id).map(|entry| entry.overview.title.clone()).unwrap_or_default();
+                self.notify_toast(
+                    if updated {
+                        format!("{title}: parola tarayıcıdan güncellendi")
+                    } else {
+                        format!("{title} tarayıcıdan kaydedildi")
+                    },
+                    cx,
+                );
+                Response::Saved {
+                    item: id.to_string(),
+                    updated,
+                }
+            }
+            Err(error) => Response::error(ErrorCode::Failed, error.to_string()),
+        }
+    }
+}
+
+/// `https://accounts.example.com/login?x` → `https://accounts.example.com`
+fn origin(url: &str) -> String {
+    let (scheme, rest) = url.split_once("://").unwrap_or(("https", url));
+    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    format!("{scheme}://{host}")
+}

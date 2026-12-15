@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod bridge;
 #[cfg(debug_assertions)]
 mod demo;
 mod editor;

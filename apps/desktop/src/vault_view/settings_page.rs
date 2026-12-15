@@ -332,6 +332,7 @@ impl VaultView {
                     )
                     .child(self.render_import(cx))
                     .child(self.render_hello(cx))
+                    .child(self.render_browsers(cx))
                     .child(self.render_security(cx))
                     .child(self.render_password(cx))
                     .child(render_about()),
@@ -459,6 +460,78 @@ impl VaultView {
             "Hello",
             "Windows Hello",
             "Her seferinde ana parolayı yazmadan, yüzün ya da parmak izinle aç.",
+            body.into_any_element(),
+        )
+    }
+
+    fn render_browsers(&self, cx: &mut Context<Self>) -> AnyElement {
+        let browsers = crate::bridge::paired();
+        let folder = crate::bridge::extension_dir();
+        let folder_text = std::fs::canonicalize(&folder)
+            .unwrap_or(folder)
+            .display()
+            .to_string()
+            .trim_start_matches(r"\\?\")
+            .to_owned();
+        let mut body = div().flex().flex_col().gap(px(10.));
+        if browsers.is_empty() {
+            body = body.child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(rgb(MUTE))
+                    .child("Henüz bağlı tarayıcı yok."),
+            );
+        } else {
+            body = body.child(well().px(px(12.)).py(px(4.)).flex().flex_col().children(browsers.into_iter().map(|browser| {
+                let client = browser.client.clone();
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .py(px(7.))
+                    .child(icon("Globe", ACCENT, 15.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child(browser.browser.clone()))
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(MUTE))
+                                    .child(format!("Bağlandı: {}", super::relative_time(browser.paired_at))),
+                            ),
+                    )
+                    .child(
+                        theme::ghost_button(SharedString::from(format!("unpair-{client}")))
+                            .child("Bağlantıyı kes")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                crate::bridge::unpair(&client);
+                                this.notify_toast("Tarayıcı bağlantısı kesildi", cx);
+                            })),
+                    )
+            })));
+        }
+        body = body.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .text_size(px(11.5))
+                .text_color(rgb(DIM))
+                .child("Kurulum: chrome://extensions (Edge'de edge://extensions) › Geliştirici modu › Paketlenmemiş öğe yükle › şu klasörü seç:")
+                .child(
+                    div()
+                        .font_family(MONO)
+                        .text_size(px(11.))
+                        .text_color(rgb(TEXT))
+                        .child(folder_text),
+                )
+                .child("Sonra araç çubuğundaki Keycove simgesinden Bağlan'ı seç; burada çıkan kodu onayla."),
+        );
+        section(
+            "Globe",
+            "Tarayıcı eklentisi",
+            "Chrome, Edge ve Brave'de girişleri doldurur, yeni girişleri kaydetmeyi önerir. Yalnız senin onayladığın tarayıcılar bağlanabilir.",
             body.into_any_element(),
         )
     }

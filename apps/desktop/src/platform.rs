@@ -95,6 +95,47 @@ pub fn exclude_from_capture(window: &Window) {
     let _ = window;
 }
 
+/// Sets the default value of `HKEY_CURRENT_USER\<key>` to a string, creating the key.
+#[cfg(windows)]
+pub fn set_registry_default(key: &str, value: &str) -> Result<(), String> {
+    use windows::Win32::System::Registry::{
+        HKEY, HKEY_CURRENT_USER, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ, RegCloseKey, RegCreateKeyExW,
+        RegSetValueExW,
+    };
+    use windows::core::{HSTRING, PCWSTR};
+    let mut handle = HKEY::default();
+    // SAFETY: valid strings; the key handle is closed.
+    unsafe {
+        let status = RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            &HSTRING::from(key),
+            0,
+            PCWSTR::null(),
+            REG_OPTION_NON_VOLATILE,
+            KEY_WRITE,
+            None,
+            &mut handle,
+            None,
+        );
+        if status.is_err() {
+            return Err(format!("kayıt defteri: {key}"));
+        }
+        let wide: Vec<u16> = value.encode_utf16().chain([0]).collect();
+        let bytes = std::slice::from_raw_parts(wide.as_ptr().cast::<u8>(), wide.len() * 2);
+        let status = RegSetValueExW(handle, PCWSTR::null(), 0, REG_SZ, Some(bytes));
+        let _ = RegCloseKey(handle);
+        if status.is_err() {
+            return Err(format!("kayıt defteri: {key}"));
+        }
+    }
+    Ok(())
+}
+
+/// Brings the window to the front (for the browser asking to unlock or pair).
+pub fn bring_to_front(window: &gpui::Window) {
+    window.activate_window();
+}
+
 /// True while Windows shows the lock screen (Win+L, screen saver lock, switching user).
 pub fn session_locked() -> bool {
     #[cfg(windows)]

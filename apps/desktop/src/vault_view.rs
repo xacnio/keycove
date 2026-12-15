@@ -20,6 +20,7 @@ use keycove_core::{ItemId, SecretString};
 use std::time::{Duration, Instant};
 
 mod audit_page;
+mod bridge_api;
 mod settings_page;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
