@@ -16,6 +16,7 @@ pub(super) enum Filter {
     Reused,
     Missing2fa,
     Old,
+    Breached,
 }
 
 impl Filter {
@@ -26,6 +27,7 @@ impl Filter {
             Filter::Reused => issues.reused_with > 0,
             Filter::Missing2fa => issues.missing_2fa,
             Filter::Old => issues.old_days.is_some(),
+            Filter::Breached => issues.breached.is_some(),
         }
     }
 }
@@ -35,6 +37,9 @@ pub(super) struct State {
     report: Option<Report>,
     filter: Filter,
     error: Option<SharedString>,
+    /// Found by the last breach check, kept so a rescan does not lose them.
+    breached: Option<Vec<(ItemId, u64)>>,
+    checking: bool,
 }
 
 impl VaultView {
@@ -43,13 +48,74 @@ impl VaultView {
             return;
         };
         match audit::audit(vault, keycove_core::now_ms()) {
-            Ok(report) => {
+            Ok(mut report) => {
+                if let Some(breached) = &self.audit_page.breached {
+                    report.apply_breaches(breached.iter().copied());
+                }
                 self.audit_page.report = Some(report);
                 self.audit_page.error = None;
             }
             Err(error) => self.audit_page.error = Some(format!("Tarama başarısız: {error}").into()),
         }
         cx.notify();
+    }
+
+    /// Asks Have I Been Pwned about every login password, sending only the first five hex
+    /// digits of each SHA-1. Runs only when the user presses the button.
+    fn check_breaches(&mut self, cx: &mut Context<Self>) {
+        if self.audit_page.checking {
+            return;
+        }
+        let Some(vault) = self.vault.as_ref() else {
+            return;
+        };
+        let query = match audit::breach_query(vault) {
+            Ok(query) => query,
+            Err(error) => {
+                self.audit_page.error = Some(format!("Sızıntı kontrolü başlatılamadı: {error}").into());
+                cx.notify();
+                return;
+            }
+        };
+        self.audit_page.checking = true;
+        self.audit_page.error = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let audit::BreachQuery { ids, digests } = query;
+            let counts = cx
+                .background_executor()
+                .spawn(async move { keycove_drive::pwned::counts(&digests) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                // Left the page meanwhile: its results were forgotten on purpose.
+                if this.category != Category::Audit {
+                    return;
+                }
+                this.audit_page.checking = false;
+                match counts {
+                    Ok(counts) => {
+                        let found: Vec<(ItemId, u64)> = ids
+                            .into_iter()
+                            .zip(counts)
+                            .filter(|(_, count)| *count > 0)
+                            .collect();
+                        let none = found.is_empty();
+                        this.audit_page.breached = Some(found);
+                        this.run_audit(cx);
+                        if none {
+                            this.notify_toast("Parolaların bilinen sızıntılarda bulunmadı", cx);
+                        } else {
+                            this.audit_page.filter = Filter::Breached;
+                        }
+                    }
+                    Err(error) => {
+                        this.audit_page.error = Some(format!("Sızıntı kontrolü yapılamadı: {error}").into())
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub(super) fn forget_audit(&mut self) {
@@ -74,16 +140,31 @@ impl VaultView {
                 div()
                     .text_size(px(11.))
                     .text_color(rgb(MUTE))
-                    .child("Çevrimdışı: parolaların bu bilgisayardan çıkmaz"),
+                    .child("Tarama bu bilgisayarda yapılır"),
             )
             .child(div().flex_1())
+            .child(
+                theme::ghost_button("breaches")
+                    .child(icon("Globe", DIM, 13.))
+                    .child(if self.audit_page.checking { "Kontrol ediliyor…" } else { "Sızıntı kontrolü" })
+                    .when(self.audit_page.checking, |button| button.opacity(0.5))
+                    .on_click(cx.listener(|this, _, _, cx| this.check_breaches(cx))),
+            )
             .child(
                 theme::ghost_button("rescan")
                     .child(icon("Refresh", DIM, 13.))
                     .child("Yeniden tara")
                     .on_click(cx.listener(|this, _, _, cx| this.run_audit(cx))),
             );
-        let mut page = div().flex().flex_col().gap(px(10.)).pb(px(12.)).child(header);
+        let note = div()
+            .px(px(4.))
+            .text_size(px(11.))
+            .text_color(rgb(MUTE))
+            .child(match &self.audit_page.breached {
+                None => "Sızıntı kontrolü isteğe bağlıdır: Have I Been Pwned'a her parolanın SHA-1 özetinin yalnızca ilk 5 karakteri gider; parola ya da özetin tamamı gitmez.",
+                Some(_) => "Sızıntı kontrolü yapıldı (Have I Been Pwned · yalnızca özetlerin ilk 5 karakteri gönderildi).",
+            });
+        let mut page = div().flex().flex_col().gap(px(10.)).pb(px(12.)).child(header).child(note);
         if let Some(error) = &self.audit_page.error {
             page = page.child(div().text_size(px(12.)).text_color(rgb(DANGER)).child(error.clone()));
         }
@@ -139,6 +220,9 @@ impl VaultView {
         div()
             .flex()
             .gap(px(8.))
+            .when(self.audit_page.breached.is_some(), |row| {
+                row.child(tile("f-breached", Filter::Breached, "Globe", DANGER, report.breached, "Sızdırılmış", "Bilinen sızıntılarda var"))
+            })
             .child(tile("f-weak", Filter::Weak, "Shield", DANGER, report.weak, "Zayıf", "Kolay tahmin edilir"))
             .child(tile("f-reused", Filter::Reused, "Copy", WARN, report.reused, "Tekrar kullanılan", "Biri sızarsa hepsi gider"))
             .child(tile("f-2fa", Filter::Missing2fa, "Clock", theme::LINK, report.missing_2fa, "2FA eklenebilir", "Site doğrulayıcı destekliyor"))
@@ -159,6 +243,9 @@ impl VaultView {
                 let entry = vault.entry(*id)?;
                 let id = *id;
                 let mut chips = div().flex().gap(px(5.));
+                if let Some(count) = issues.breached {
+                    chips = chips.child(issue_chip(format!("Sızıntıda {}", thousands(count)), DANGER));
+                }
                 if let Some(strength) = issues.weak {
                     chips = chips.child(issue_chip(
                         if strength == Strength::VeryWeak { "Çok zayıf" } else { "Zayıf" },
@@ -232,6 +319,19 @@ impl VaultView {
             })
             .into_any_element()
     }
+}
+
+/// `1234567` → `1.234.567`.
+fn thousands(value: u64) -> String {
+    let digits = value.to_string();
+    let mut out = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            out.push('.');
+        }
+        out.push(digit);
+    }
+    out
 }
 
 fn issue_chip(text: impl Into<SharedString>, color: u32) -> AnyElement {
