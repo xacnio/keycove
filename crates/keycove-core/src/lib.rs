@@ -3,6 +3,7 @@
 
 mod encoding;
 mod error;
+pub mod export;
 pub mod audit;
 pub mod generator;
 mod id;

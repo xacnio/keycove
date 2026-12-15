@@ -53,6 +53,39 @@ impl Totp {
         })
     }
 
+    /// The `otpauth://` setup link, for moving the secret to another app.
+    pub fn to_uri(&self) -> Zeroizing<String> {
+        let encode = |text: &str| -> String {
+            url::form_urlencoded::byte_serialize(text.as_bytes())
+                .collect::<String>()
+                .replace('+', "%20")
+        };
+        let mut uri = Zeroizing::new(String::from("otpauth://totp/"));
+        if let Some(issuer) = &self.issuer {
+            uri.push_str(&encode(issuer));
+            uri.push(':');
+        }
+        uri.push_str(&encode(self.account.as_deref().unwrap_or_default()));
+        uri.push_str("?secret=");
+        uri.push_str(self.secret.expose());
+        if let Some(issuer) = &self.issuer {
+            uri.push_str("&issuer=");
+            uri.push_str(&encode(issuer));
+        }
+        match self.algorithm {
+            Algorithm::Sha1 => {}
+            Algorithm::Sha256 => uri.push_str("&algorithm=SHA256"),
+            Algorithm::Sha512 => uri.push_str("&algorithm=SHA512"),
+        }
+        if self.digits != 6 {
+            uri.push_str(&format!("&digits={}", self.digits));
+        }
+        if self.period != 30 {
+            uri.push_str(&format!("&period={}", self.period));
+        }
+        uri
+    }
+
     /// Parses `otpauth://totp/Issuer:account?secret=...&issuer=...&algorithm=...&digits=...&period=...`.
     pub fn from_uri(uri: &str) -> Result<Self> {
         let url = url::Url::parse(uri.trim()).map_err(|_| Error::InvalidTotp("not a link"))?;
@@ -243,6 +276,18 @@ mod tests {
     }
 
     /// RFC 6238 appendix B.
+    #[test]
+    fn setup_links_round_trip() {
+        let original = Totp::from_uri(
+            "otpauth://totp/My%20Bank:ali%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=My%20Bank&algorithm=SHA256&digits=8&period=60",
+        )
+        .unwrap();
+        let back = Totp::from_uri(&original.to_uri()).unwrap();
+        assert_eq!(back, original);
+        let plain = Totp::from_secret("JBSWY3DPEHPK3PXP").unwrap();
+        assert_eq!(plain.to_uri().as_str(), "otpauth://totp/?secret=JBSWY3DPEHPK3PXP");
+    }
+
     #[test]
     fn rfc_6238_vectors() {
         let sha1 = rfc(Algorithm::Sha1, b"12345678901234567890");
