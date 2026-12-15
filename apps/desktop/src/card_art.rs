@@ -17,6 +17,9 @@ pub struct Face<'a> {
     pub title: &'a str,
     /// What clicking the printed values does; none for a preview.
     pub actions: Option<FrontActions>,
+    /// Corrections to what the number says: the card's kind, and whether it is virtual.
+    pub kind: Option<cards::Kind>,
+    pub virtual_only: Option<bool>,
 }
 
 pub type Click = Box<dyn Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static>;
@@ -131,7 +134,9 @@ pub fn face(face: Face, width: f32) -> AnyElement {
     let FrontActions { number: copy_number, holder: copy_holder, expiry: copy_expiry, reveal } =
         face.actions.unwrap_or(FrontActions { number: None, holder: None, expiry: None, reveal: None });
     let digits = cards::digits(face.number);
-    let info = cards::lookup(&digits);
+    let mut info = cards::lookup(&digits);
+    info.kind = face.kind.or(info.kind);
+    info.virtual_only = face.virtual_only.unwrap_or(info.virtual_only);
     let k = width / 360.;
     let s = move |value: f32| -> Pixels { px(value * k) };
     let color = base(info.issuer, face.title);

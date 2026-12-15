@@ -120,6 +120,22 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// The kinds a person picks between in the form.
+    pub const CHOICES: [Kind; 3] = [Kind::Credit, Kind::Debit, Kind::Prepaid];
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Credit => "credit",
+            Self::Debit => "debit",
+            Self::Prepaid => "prepaid",
+            Self::Charge => "charge",
+        }
+    }
+
+    fn from_key(key: &str) -> Option<Self> {
+        [Self::Credit, Self::Debit, Self::Prepaid, Self::Charge].into_iter().find(|kind| kind.key() == key)
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Credit => "Kredi kartı",
@@ -180,6 +196,19 @@ pub fn lookup(number: &str) -> Info {
     info
 }
 
+/// A name for a new card from its number: "Garanti BBVA Bonus", "Akbank Visa", "Mastercard kart".
+pub fn suggested_title(number: &str) -> Option<String> {
+    let info = lookup(number);
+    let network = info.network.map(Network::name);
+    match (info.issuer, info.product, network) {
+        (Some(issuer), Some(product), _) if !issuer.contains(product) => Some(format!("{issuer} {product}")),
+        (Some(issuer), _, Some(network)) => Some(format!("{issuer} {network}")),
+        (Some(issuer), _, None) => Some(issuer.to_owned()),
+        (None, _, Some(network)) if digits(number).len() >= 4 => Some(format!("{network} kart")),
+        _ => None,
+    }
+}
+
 /// The number in its printed groups: `4242 4242 4242 4242`, `3782 822463 10005`.
 pub fn format(number: &str) -> String {
     let digits = digits(number);
@@ -230,10 +259,12 @@ pub fn luhn_valid(number: &str) -> bool {
 /// Overview keys for what the list shows of a card. The number itself stays in the details.
 pub const ISSUER_KEY: &str = "card_issuer";
 pub const NETWORK_KEY: &str = "card_network";
+const KIND_KEY: &str = "card_kind";
+const VIRTUAL_KEY: &str = "card_virtual";
 
-/// Records a card's bank and network in its overview, for the list picture.
-pub fn stamp(extra: &mut keycove_core::model::Extra, number: &str) {
-    let info = lookup(number);
+/// Records a card's bank, network, kind and whether it is virtual in its overview, for the list
+/// picture and its filters. `info` is the lookup with any corrections the person made.
+pub fn stamp(extra: &mut keycove_core::model::Extra, info: &Info) {
     let mut set = |key: &str, value: Option<&str>| match value {
         Some(value) => {
             extra.insert(key.to_owned(), serde_json::Value::String(value.to_owned()));
@@ -244,6 +275,18 @@ pub fn stamp(extra: &mut keycove_core::model::Extra, number: &str) {
     };
     set(ISSUER_KEY, info.issuer);
     set(NETWORK_KEY, info.network.map(Network::name));
+    set(KIND_KEY, info.kind.map(Kind::key));
+    extra.insert(VIRTUAL_KEY.to_owned(), serde_json::Value::Bool(info.virtual_only));
+}
+
+/// The kind recorded by `stamp`.
+pub fn stamped_kind(extra: &keycove_core::model::Extra) -> Option<Kind> {
+    Kind::from_key(extra.get(KIND_KEY)?.as_str()?)
+}
+
+/// Whether `stamp` recorded the card as virtual; `None` for cards stamped before this was kept.
+pub fn stamped_virtual(extra: &keycove_core::model::Extra) -> Option<bool> {
+    extra.get(VIRTUAL_KEY)?.as_bool()
 }
 
 /// The colour a bank's cards are known by, for the card picture.
@@ -367,6 +410,13 @@ mod tests {
         assert_eq!(troy.issuer, Some("İş Bankası"));
         assert_eq!(troy.network, Some(Network::Troy));
         assert_eq!(lookup("5400 61").issuer, Some("Yapı Kredi"));
+    }
+
+    #[test]
+    fn suggests_titles() {
+        assert_eq!(suggested_title("4543 6000 0000 0000").as_deref(), Some("İş Bankası Maximum"));
+        assert_eq!(suggested_title("5555").as_deref(), Some("Mastercard kart"));
+        assert_eq!(suggested_title("55"), None);
     }
 
     #[test]

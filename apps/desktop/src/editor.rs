@@ -78,7 +78,8 @@ fn fields_for(kind: ItemKind) -> &'static [Field] {
     match kind {
         ItemKind::Login => &[Field::Title, Field::Username, Field::Password, Field::Url, Field::Totp, Field::Notes],
         ItemKind::Authenticator => &[Field::Title, Field::Account, Field::Totp, Field::Notes],
-        ItemKind::Card => &[Field::Title, Field::Holder, Field::Number, Field::Expiry, Field::Cvv, Field::Pin, Field::Notes],
+        // The title comes after the number, which can name the card by itself.
+        ItemKind::Card => &[Field::Number, Field::Holder, Field::Expiry, Field::Cvv, Field::Pin, Field::Title, Field::Notes],
         ItemKind::Identity => &[
             Field::Title,
             Field::FullName,
@@ -110,6 +111,11 @@ pub struct Editor {
     old_history: Vec<PastPassword>,
     inputs: Vec<(Field, Entity<InputState>)>,
     error: Option<SharedString>,
+    /// The title last filled in from the card number; a title typed by hand is never replaced.
+    auto_title: Option<String>,
+    /// The card's kind and virtual flag when the person corrected what the number says.
+    card_kind: Option<crate::cards::Kind>,
+    card_virtual: Option<bool>,
     /// Redraws the card picture as its fields are typed.
     _subscriptions: Vec<Subscription>,
 }
@@ -162,11 +168,16 @@ impl Editor {
         let subscriptions = inputs
             .iter()
             .filter(|(field, _)| matches!(field, Field::Number | Field::Holder | Field::Expiry))
-            .map(|(_, input)| {
-                cx.subscribe(input, |_, _, event: &InputEvent, cx| {
-                    if matches!(event, InputEvent::Change) {
-                        cx.notify();
+            .map(|(field, input)| {
+                let field = *field;
+                cx.subscribe_in(input, window, move |this: &mut Self, _, event: &InputEvent, window, cx| {
+                    if !matches!(event, InputEvent::Change) {
+                        return;
                     }
+                    if field == Field::Number {
+                        this.name_card(window, cx);
+                    }
+                    cx.notify();
                 })
             })
             .collect();
@@ -178,15 +189,40 @@ impl Editor {
             old_history: Vec::new(),
             inputs,
             error: None,
+            auto_title: None,
+            card_kind: None,
+            card_virtual: None,
             _subscriptions: subscriptions,
         };
         if let Some((id, overview, details)) = existing {
             editor.fill(id, overview, details, window, cx);
         }
-        if let Some(title) = editor.input(Field::Title) {
-            title.update(cx, |input, cx| input.focus(window, cx));
-        }
+        editor.focus_first(window, cx);
         editor
+    }
+
+    /// Puts the cursor in the form's first field.
+    fn focus_first(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(input) = fields_for(self.kind).first().and_then(|&field| self.input(field)) {
+            input.update(cx, |input, cx| input.focus(window, cx));
+        }
+    }
+
+    /// Names a card after its bank and program while the title is empty or still our own suggestion.
+    fn name_card(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.kind != ItemKind::Card {
+            return;
+        }
+        let title = self.value(Field::Title, cx);
+        if !title.is_empty() && self.auto_title.as_deref() != Some(title.as_str()) {
+            return;
+        }
+        let number = zeroize::Zeroizing::new(self.value(Field::Number, cx));
+        let suggestion = crate::cards::suggested_title(&number).unwrap_or_default();
+        if suggestion != title {
+            self.set(Field::Title, &suggestion, window, cx);
+        }
+        self.auto_title = (!suggestion.is_empty()).then_some(suggestion);
     }
 
     fn input(&self, field: Field) -> Option<&Entity<InputState>> {
@@ -231,6 +267,15 @@ impl Editor {
             self.set(Field::Expiry, &text(&card.expiry), window, cx);
             self.set(Field::Cvv, &text(&card.cvv), window, cx);
             self.set(Field::Pin, &text(&card.pin), window, cx);
+            // A title that was our suggestion keeps following the number.
+            let suggestion = card.number.as_ref().and_then(|number| crate::cards::suggested_title(number.expose()));
+            if suggestion.as_deref() == Some(overview.title.as_str()) {
+                self.auto_title = suggestion;
+            }
+            // Keep earlier corrections; values that match the number stay automatic.
+            let info = crate::cards::lookup(&text(&card.number));
+            self.card_kind = crate::cards::stamped_kind(&overview.extra).filter(|kind| Some(*kind) != info.kind);
+            self.card_virtual = crate::cards::stamped_virtual(&overview.extra).filter(|on| *on != info.virtual_only);
         }
         if let Some(identity) = &details.identity {
             self.set(Field::FullName, &text(&identity.full_name), window, cx);
@@ -272,6 +317,9 @@ impl Editor {
             .collect();
         if title.is_empty() {
             title = urls.first().map(|url| site_name(url)).unwrap_or_default();
+        }
+        if title.is_empty() && kind == ItemKind::Card {
+            title = crate::cards::suggested_title(&self.value(Field::Number, cx)).unwrap_or_default();
         }
         if title.is_empty() {
             self.error = Some("Bir başlık gir.".into());
@@ -329,8 +377,9 @@ impl Editor {
                 } else {
                     String::new()
                 };
-                crate::cards::stamp(&mut overview.extra, &number);
-                let brand = crate::cards::lookup(&number).network.map(|network| network.name().to_owned());
+                let info = self.card_info(&number);
+                crate::cards::stamp(&mut overview.extra, &info);
+                let brand = info.network.map(|network| network.name().to_owned());
                 details.card = Some(Card {
                     holder: self.secret(Field::Holder, cx),
                     number: (!number.is_empty()).then(|| SecretString::from_string(number)),
@@ -360,6 +409,70 @@ impl Editor {
         cx.emit(EditorEvent::Save(self.id, Box::new(overview), Box::new(RefCell::new(Some(details)))));
     }
 
+    /// What the number says about the card, with the person's corrections.
+    fn card_info(&self, number: &str) -> crate::cards::Info {
+        let mut info = crate::cards::lookup(number);
+        info.kind = self.card_kind.or(info.kind);
+        info.virtual_only = self.card_virtual.unwrap_or(info.virtual_only);
+        info
+    }
+
+    /// The card's kind and virtual switch, filled in from the number and open to correction.
+    fn render_card_type(&self, cx: &mut Context<Self>) -> AnyElement {
+        let number = zeroize::Zeroizing::new(self.value(Field::Number, cx));
+        let found = crate::cards::lookup(&number);
+        let info = self.card_info(&number);
+        let guessed = self.card_kind.is_none() && self.card_virtual.is_none() && (found.kind.is_some() || found.virtual_only);
+        let virtual_on = info.virtual_only;
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(5.))
+            .child(div().text_size(px(11.5)).font_weight(FontWeight::MEDIUM).text_color(rgb(DIM)).child("Kart türü"))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(6.))
+                    .children(crate::cards::Kind::CHOICES.map(|kind| {
+                        theme::choice(SharedString::from(format!("card-kind-{}", kind.label())), info.kind == Some(kind))
+                            .h(px(30.))
+                            .child(kind.label())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.card_kind = Some(kind);
+                                cx.notify();
+                            }))
+                    }))
+                    .child(div().w(px(10.)))
+                    .child(
+                        theme::tabbable(div().id("card-virtual"))
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .px(px(4.))
+                            .rounded(px(6.))
+                            .cursor_pointer()
+                            .text_size(px(12.5))
+                            .child(theme::toggle(virtual_on))
+                            .child("Sanal kart")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.card_virtual = Some(!virtual_on);
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .when(guessed, |column| {
+                column.child(
+                    div()
+                        .text_size(px(11.5))
+                        .text_color(rgb(MUTE))
+                        .child("Kart numarasından bulundu; yanlışsa değiştir."),
+                )
+            })
+            .into_any_element()
+    }
+
     fn fail(&mut self, error: String, cx: &mut Context<Self>) {
         self.error = Some(error.into());
         cx.notify();
@@ -379,8 +492,10 @@ impl Render for Editor {
                         .h(px(28.))
                         .child(icon(glyph, if on { ACCENT_TEXT } else { MUTE }, 13.))
                         .child(label)
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        .on_click(cx.listener(move |this, _, window, cx| {
                             this.kind = kind;
+                            this.focus_first(window, cx);
+                            this.name_card(window, cx);
                             cx.notify();
                         }))
                 }))
@@ -390,15 +505,38 @@ impl Render for Editor {
             let holder = self.value(Field::Holder, cx);
             let expiry = self.value(Field::Expiry, cx);
             let title = self.value(Field::Title, cx);
+            let info = self.card_info(&number);
             crate::card_art::face(
-                crate::card_art::Face { number: &number, holder: &holder, expiry: &expiry, reveal: true, title: &title, actions: None },
+                crate::card_art::Face {
+                    number: &number,
+                    holder: &holder,
+                    expiry: &expiry,
+                    reveal: true,
+                    title: &title,
+                    actions: None,
+                    kind: info.kind,
+                    virtual_only: Some(info.virtual_only),
+                },
                 320.,
             )
         });
+        let mut card_type = (self.kind == ItemKind::Card).then(|| self.render_card_type(cx));
         let number_warning = (self.kind == ItemKind::Card)
             .then(|| zeroize::Zeroizing::new(crate::cards::digits(&self.value(Field::Number, cx))))
-            .filter(|digits| digits.len() >= 12 && !crate::cards::luhn_valid(digits))
+            .filter(|digits| {
+                // Only once the number is complete for its network, not while it is being typed.
+                let full = match crate::cards::network_of(digits) {
+                    Some(crate::cards::Network::Amex) => 15,
+                    Some(crate::cards::Network::Diners) => 14,
+                    _ => 16,
+                };
+                digits.len() >= full && !crate::cards::luhn_valid(digits)
+            })
             .map(|_| "Bu kart numarası geçerli görünmüyor; bir rakam eksik ya da yanlış olabilir.");
+        let title_hint = (self.kind == ItemKind::Card
+            && self.auto_title.is_some()
+            && self.auto_title.as_deref() == Some(self.value(Field::Title, cx).as_str()))
+        .then_some("Kart numarasından dolduruldu; istersen değiştir.");
         let fields: Vec<AnyElement> = fields_for(self.kind)
             .iter()
             .filter_map(|&field| {
@@ -442,10 +580,17 @@ impl Render for Editor {
                                     )
                                 }),
                         )
-                        .when(field == Field::Number, |column| {
-                            column.children(number_warning.map(|warning| {
-                                div().text_size(px(11.5)).text_color(rgb(theme::WARN)).child(warning)
+                        .when(field == Field::Title, |column| {
+                            column.children(title_hint.map(|hint| {
+                                div().text_size(px(11.5)).text_color(rgb(MUTE)).child(hint)
                             }))
+                        })
+                        .when(field == Field::Number, |column| {
+                            column
+                                .children(number_warning.map(|warning| {
+                                    div().text_size(px(11.5)).text_color(rgb(theme::WARN)).child(warning)
+                                }))
+                                .children(card_type.take().map(|row| div().pt(px(9.)).child(row)))
                         })
                         .into_any_element(),
                 )

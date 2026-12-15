@@ -76,7 +76,7 @@ fn seed(vault: &mut UnlockedVault) {
     ] {
         let mut card = Overview::new(ItemKind::Card, title);
         card.subtitle = format!("•••• {}", &number[number.len() - 4..]);
-        crate::cards::stamp(&mut card.extra, number);
+        crate::cards::stamp(&mut card.extra, &crate::cards::lookup(number));
         let _ = vault.add(
             card,
             &Details {

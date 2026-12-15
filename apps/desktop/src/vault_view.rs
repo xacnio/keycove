@@ -35,6 +35,38 @@ enum Category {
     Settings,
 }
 
+/// Which cards the card list shows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CardFilter {
+    All,
+    Credit,
+    Debit,
+    Virtual,
+}
+
+impl CardFilter {
+    const ALL: [CardFilter; 4] = [Self::All, Self::Credit, Self::Debit, Self::Virtual];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::All => "Tümü",
+            Self::Credit => "Kredi",
+            Self::Debit => "Banka",
+            Self::Virtual => "Sanal",
+        }
+    }
+
+    fn keeps(self, overview: &keycove_core::Overview) -> bool {
+        use crate::cards::{Kind, stamped_kind, stamped_virtual};
+        match self {
+            Self::All => true,
+            Self::Credit => matches!(stamped_kind(&overview.extra), Some(Kind::Credit | Kind::Charge)),
+            Self::Debit => matches!(stamped_kind(&overview.extra), Some(Kind::Debit | Kind::Prepaid)),
+            Self::Virtual => stamped_virtual(&overview.extra) == Some(true),
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Sort {
     Recent,
@@ -46,6 +78,7 @@ pub struct VaultView {
     settings: Settings,
     category: Category,
     sort: Sort,
+    card_filter: CardFilter,
     search: Entity<InputState>,
     selected: Option<ItemId>,
     /// Secrets of the selected item only; dropped (and wiped) when the selection changes.
@@ -84,6 +117,7 @@ impl VaultView {
             settings,
             category: Category::All,
             sort: Sort::Recent,
+            card_filter: CardFilter::All,
             search,
             selected: None,
             details: None,
@@ -119,6 +153,15 @@ impl VaultView {
                 self.revealed = Some(("password".into(), Instant::now()));
             }
             "edit" => self.open_editor(self.selected, window, cx),
+            "cardvirtual" => {
+                self.set_category(Category::Kind(ItemKind::Card), cx);
+                self.card_filter = CardFilter::Virtual;
+                self.select_first_visible(cx);
+            }
+            "newcard" => {
+                self.set_category(Category::Kind(ItemKind::Card), cx);
+                self.open_editor(None, window, cx);
+            }
             "link" | "linkall" => {
                 let found = self.vault().entries().iter().find(|entry| entry.overview.kind == ItemKind::Authenticator);
                 if let Some(id) = found.map(|entry| entry.id) {
@@ -201,7 +244,12 @@ impl VaultView {
                     Category::Kind(kind) => overview.kind == kind,
                     Category::Authenticator => overview.has_totp,
                 };
+                let filtered = match self.category {
+                    Category::Kind(ItemKind::Card) => self.card_filter.keeps(overview),
+                    _ => true,
+                };
                 in_category
+                    && filtered
                     && (query.is_empty()
                         || overview.title.to_lowercase().contains(&query)
                         || overview.subtitle.to_lowercase().contains(&query)
@@ -723,7 +771,21 @@ impl VaultView {
                             .gap(px(2.))
                             .child(sort_chip("sort-recent", "Son kullanılan", Sort::Recent))
                             .child(sort_chip("sort-name", "A–Z", Sort::Name)),
-                    ),
+                    )
+                    .when(self.category == Category::Kind(ItemKind::Card), |header| {
+                        header.child(div().flex().gap(px(5.)).children(CardFilter::ALL.map(|filter| {
+                            theme::choice(SharedString::from(format!("card-filter-{}", filter.label())), self.card_filter == filter)
+                                .h(px(26.))
+                                .px(px(10.))
+                                .text_size(px(12.))
+                                .child(filter.label())
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.card_filter = filter;
+                                    this.select_first_visible(cx);
+                                    cx.notify();
+                                }))
+                        })))
+                    }),
             )
             .child(
                 div()
@@ -834,7 +896,7 @@ impl VaultView {
             groups.insert(groups.len().min(1), link);
         }
 
-        let art = details.card.as_ref().map(|card| self.render_card(card, &overview.title, cx));
+        let art = details.card.as_ref().map(|card| self.render_card(card, &overview.title, &overview.extra, cx));
         let trashed = overview.trashed;
         let favorite = overview.favorite;
         div()
@@ -927,7 +989,13 @@ impl VaultView {
     }
 
     /// Both sides of the card, next to each other. The back's secrets stay hidden until shown.
-    fn render_card(&self, card: &keycove_core::model::Card, title: &str, cx: &mut Context<Self>) -> AnyElement {
+    fn render_card(
+        &self,
+        card: &keycove_core::model::Card,
+        title: &str,
+        extra: &keycove_core::model::Extra,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         use crate::card_art::{self, BackValue, Click, Face, FrontActions};
         const WIDTH: f32 = 330.;
         let text = |value: &Option<SecretString>| {
@@ -966,7 +1034,16 @@ impl VaultView {
                 }),
             };
             card_art::face(
-                Face { number: &number, holder: &holder, expiry: &expiry, reveal: revealed, title, actions: Some(actions) },
+                Face {
+                    number: &number,
+                    holder: &holder,
+                    expiry: &expiry,
+                    reveal: revealed,
+                    title,
+                    actions: Some(actions),
+                    kind: crate::cards::stamped_kind(extra),
+                    virtual_only: crate::cards::stamped_virtual(extra),
+                },
                 WIDTH,
             )
         };
