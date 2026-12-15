@@ -168,6 +168,12 @@ impl VaultView {
                 self.set_category(Category::Kind(ItemKind::Card), cx);
                 self.open_editor(None, window, cx);
             }
+            "newlogin" => {
+                let _ = self.new_login_from_browser("https://console.ca.ovhcloud.com/manager", window, cx);
+                if let Some(editor) = self.editor.clone() {
+                    editor.update(cx, |editor, cx| editor.demo_rules(window, cx));
+                }
+            }
             "link" | "linkall" => {
                 let found = self.vault().entries().iter().find(|entry| entry.overview.kind == ItemKind::Authenticator);
                 if let Some(id) = found.map(|entry| entry.id) {
@@ -382,15 +388,19 @@ impl VaultView {
     }
 
     fn open_editor(&mut self, id: Option<ItemId>, window: &mut Window, cx: &mut Context<Self>) {
-        let existing = id.and_then(|id| {
-            let vault = self.vault();
-            Some((id, vault.entry(id)?.overview.clone(), vault.details(id).ok()?))
-        });
         let kind = match self.category {
             Category::Kind(kind) => kind,
             Category::Authenticator => ItemKind::Authenticator,
             _ => ItemKind::Login,
         };
+        self.open_editor_for(id, kind, window, cx);
+    }
+
+    fn open_editor_for(&mut self, id: Option<ItemId>, kind: ItemKind, window: &mut Window, cx: &mut Context<Self>) {
+        let existing = id.and_then(|id| {
+            let vault = self.vault();
+            Some((id, vault.entry(id)?.overview.clone(), vault.details(id).ok()?))
+        });
         let editor = cx.new(|cx| Editor::new(existing, kind, window, cx));
         self._subscriptions.push(cx.subscribe_in(&editor, window, |this, _, event, window, cx| {
             match event {

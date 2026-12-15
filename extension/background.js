@@ -205,18 +205,12 @@ async function handle(message, sender) {
         : { error: reply.code, message: reply.message };
     }
     case "add": {
-      // A login typed into the popup's form, for the site in the active tab.
+      // A new login for the active tab is typed in Keycove itself; only the address goes there.
       if (fromPage) return { error: "denied" };
       const tab = await activeTab();
       if (!tab || !isWeb(tab.url)) return { error: "no_page" };
-      const reply = await call({
-        type: "save",
-        url: tab.url,
-        title: String(message.title || "").slice(0, 120),
-        username: String(message.username || ""),
-        password: String(message.password || ""),
-      });
-      return reply.type === "saved" ? { ok: true, updated: reply.updated } : { error: reply.code, message: reply.message };
+      const reply = await call({ type: "new_login", url: tab.url });
+      return reply.type === "ok" ? { ok: true } : { error: reply.code, message: reply.message };
     }
     case "captured":
       if (!fromPage) return { error: "denied" };

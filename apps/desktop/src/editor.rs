@@ -119,6 +119,9 @@ pub struct Editor {
     card_virtual: Option<bool>,
     /// The expiry's length before the last change, to tell typing from deleting.
     expiry_length: usize,
+    /// What "Üret" makes, and whether its options are showing.
+    rules: PasswordRules,
+    rules_open: bool,
     /// Redraws the card picture as its fields are typed.
     _subscriptions: Vec<Subscription>,
 }
@@ -214,6 +217,8 @@ impl Editor {
             card_kind: None,
             card_virtual: None,
             expiry_length: 0,
+            rules: PasswordRules::default(),
+            rules_open: false,
             _subscriptions: subscriptions,
         };
         if let Some((id, overview, details)) = existing {
@@ -330,11 +335,107 @@ impl Editor {
     }
 
     fn generate_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Ok(password) = generate(&PasswordRules::default()) {
+        if let Ok(password) = generate(&self.rules) {
             self.set(Field::Password, password.expose(), window, cx);
             if let Some(input) = self.input(Field::Password) {
                 input.update(cx, |input, cx| input.set_masked(false, window, cx));
             }
+        }
+    }
+
+    /// Changes the generator's rules (keeping one kind of character on) and makes a new password.
+    fn change_rules(&mut self, edit: impl FnOnce(&mut PasswordRules), window: &mut Window, cx: &mut Context<Self>) {
+        let before = self.rules;
+        edit(&mut self.rules);
+        if !(self.rules.lowercase || self.rules.uppercase || self.rules.digits || self.rules.symbols) {
+            self.rules = before;
+            return;
+        }
+        self.rules.length = self.rules.length.clamp(8, 64);
+        self.generate_password(window, cx);
+        cx.notify();
+    }
+
+    /// Length, kinds of characters and strength, under the password field.
+    fn render_rules(&self, cx: &mut Context<Self>) -> AnyElement {
+        let rules = self.rules;
+        let bits = rules.entropy_bits();
+        let (label, color) = match bits {
+            bits if bits >= 100. => ("Çok güçlü", theme::SUCCESS),
+            bits if bits >= 70. => ("Güçlü", theme::SUCCESS),
+            bits if bits >= 50. => ("Orta", theme::WARN),
+            _ => ("Zayıf", theme::DANGER),
+        };
+        let step = |id: &'static str, glyph: &'static str, by: isize| {
+            theme::icon_button(id, glyph, DIM).on_click(cx.listener(move |this, _, window, cx| {
+                this.change_rules(|rules| rules.length = rules.length.saturating_add_signed(by), window, cx);
+            }))
+        };
+        let class = |id: &'static str, text: &'static str, on: bool, flip: fn(&mut PasswordRules)| {
+            theme::choice(id, on)
+                .font_family(theme::MONO)
+                .child(text)
+                .on_click(cx.listener(move |this, _, window, cx| this.change_rules(flip, window, cx)))
+        };
+        div()
+            .mt(px(2.))
+            .p(px(10.))
+            .rounded(px(8.))
+            .bg(rgb(theme::BG))
+            .border_1()
+            .border_color(rgb(theme::LINE))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.))
+            .child(div().text_size(px(11.5)).text_color(rgb(DIM)).child("Uzunluk"))
+            .child(step("rules-shorter", "Minus", -2))
+            .child(
+                div()
+                    .w(px(26.))
+                    .text_center()
+                    .font_family(theme::MONO)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(px(12.5))
+                    .child(rules.length.to_string()),
+            )
+            .child(step("rules-longer", "Plus", 2))
+            .child(div().w(px(6.)))
+            .child(class("rules-upper", "A–Z", rules.uppercase, |rules| rules.uppercase = !rules.uppercase))
+            .child(class("rules-lower", "a–z", rules.lowercase, |rules| rules.lowercase = !rules.lowercase))
+            .child(class("rules-digits", "0–9", rules.digits, |rules| rules.digits = !rules.digits))
+            .child(class("rules-symbols", "!@#", rules.symbols, |rules| rules.symbols = !rules.symbols))
+            .child(
+                theme::choice("rules-ambiguous", rules.avoid_ambiguous)
+                    .child("Karışanları çıkar")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.change_rules(|rules| rules.avoid_ambiguous = !rules.avoid_ambiguous, window, cx);
+                    })),
+            )
+            .child(div().flex_1())
+            .child(
+                div()
+                    .text_size(px(11.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(color))
+                    .child(format!("{label} · {bits:.0} bit")),
+            )
+            .into_any_element()
+    }
+
+    /// Demo: the generator's options open, with a password made.
+    #[cfg(debug_assertions)]
+    pub fn demo_rules(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.rules_open = true;
+        self.generate_password(window, cx);
+    }
+
+    /// A new login for the page the browser is on.
+    pub fn prefill_login(&mut self, title: &str, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.set(Field::Title, title, window, cx);
+        self.set(Field::Url, url, window, cx);
+        if let Some(input) = self.input(Field::Username) {
+            input.update(cx, |input, cx| input.focus(window, cx));
         }
     }
 
@@ -622,8 +723,23 @@ impl Render for Editor {
                                             .child("Üret")
                                             .on_click(cx.listener(|this, _, window, cx| this.generate_password(window, cx))),
                                     )
+                                    .child(
+                                        theme::secondary_button("generate-options")
+                                            .h(px(36.))
+                                            .w(px(36.))
+                                            .justify_center()
+                                            .when(self.rules_open, |button| button.bg(rgb(theme::RAISED)))
+                                            .child(icon("Gear", if self.rules_open { theme::ACCENT_TEXT } else { DIM }, 14.))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.rules_open = !this.rules_open;
+                                                cx.notify();
+                                            })),
+                                    )
                                 }),
                         )
+                        .when(field == Field::Password && self.rules_open, |column| {
+                            column.child(self.render_rules(cx))
+                        })
                         .when(field == Field::Title, |column| {
                             column.children(title_hint.map(|hint| {
                                 div().text_size(px(11.5)).text_color(rgb(MUTE)).child(hint)

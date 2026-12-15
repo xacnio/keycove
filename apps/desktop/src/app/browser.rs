@@ -87,13 +87,21 @@ impl Keycove {
             }
             _ if !paired => Response::error(ErrorCode::NotPaired, "Bu tarayıcı Keycove ile eşleştirilmemiş"),
             Request::Unlock => {
-                crate::platform::bring_to_front(window);
+                self.raise(window, cx);
                 if matches!(self.phase, Phase::Unlock { .. }) {
                     self.unlock_with_hello(window, cx);
                 }
                 Response::Ok
             }
             Request::Launch => Response::Ok,
+            Request::NewLogin { url } => match &self.phase {
+                Phase::Open(view) => {
+                    let view = view.clone();
+                    self.raise(window, cx);
+                    view.update(cx, |view, cx| view.new_login_from_browser(&url, window, cx))
+                }
+                _ => Response::error(ErrorCode::Locked, "Keycove kilitli"),
+            },
             request => match &self.phase {
                 Phase::Open(view) => view.update(cx, |view, cx| view.answer_browser(request, cx)),
                 _ => Response::error(ErrorCode::Locked, "Keycove kilitli"),
@@ -123,14 +131,7 @@ impl Keycove {
             reply,
             serial,
         });
-        crate::platform::bring_to_front(window);
-        // A window coming back from the tray is shown asynchronously; take the foreground again
-        // once it is on screen.
-        cx.spawn_in(window, async move |_, cx| {
-            cx.background_executor().timer(Duration::from_millis(200)).await;
-            let _ = cx.update(|window, _| crate::platform::bring_to_front(window));
-        })
-        .detach();
+        self.raise(window, cx);
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(PAIR_TIMEOUT).await;
             let _ = this.update(cx, |this, cx| {
@@ -146,6 +147,17 @@ impl Keycove {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Brings the window up for a browser request. A window coming back from the tray is shown
+    /// asynchronously, so the foreground is taken again once it is on screen.
+    fn raise(&self, window: &mut Window, cx: &mut Context<Self>) {
+        crate::platform::bring_to_front(window);
+        cx.spawn_in(window, async move |_, cx| {
+            cx.background_executor().timer(Duration::from_millis(200)).await;
+            let _ = cx.update(|window, _| crate::platform::bring_to_front(window));
+        })
+        .detach();
     }
 
     fn answer_pair(&mut self, approve: bool, cx: &mut Context<Self>) {

@@ -69,6 +69,8 @@ pub enum Request {
         username: SecretString,
         password: SecretString,
     },
+    /// Open Keycove's editor on a new login for `url`; the person types and saves it there.
+    NewLogin { url: String },
     /// A new password, with the default rules unless the extension sends its own.
     Generate {
         #[serde(default)]

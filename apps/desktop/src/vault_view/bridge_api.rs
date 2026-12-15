@@ -31,7 +31,7 @@ impl VaultView {
                         let overview = &entry.overview;
                         overview.kind == ItemKind::Login
                             && !overview.trashed
-                            && overview.urls.iter().any(|saved| same_site(saved, &url))
+                            && overview.urls.iter().any(|saved| fits(saved, &url))
                     })
                     .collect();
                 items.sort_by_key(|entry| {
@@ -158,7 +158,7 @@ impl VaultView {
             .as_ref()
             .and_then(|vault| vault.entry(id))
             .ok_or_else(|| Response::error(ErrorCode::NotFound, "öğe bulunamadı"))?;
-        if entry.overview.trashed || !entry.overview.urls.iter().any(|saved| same_site(saved, url)) {
+        if entry.overview.trashed || !entry.overview.urls.iter().any(|saved| fits(saved, url)) {
             return Err(Response::error(ErrorCode::WrongSite, "Bu öğe bu siteye ait değil"));
         }
         Ok(id)
@@ -171,7 +171,7 @@ impl VaultView {
             let overview = &entry.overview;
             let candidate = overview.kind == ItemKind::Login
                 && !overview.trashed
-                && overview.urls.iter().any(|saved| same_site(saved, url));
+                && overview.urls.iter().any(|saved| fits(saved, url));
             if !candidate {
                 return None;
             }
@@ -252,9 +252,54 @@ impl VaultView {
     }
 }
 
+impl VaultView {
+    /// The extension's "+": a new login for the page, typed and saved in Keycove itself so the
+    /// secrets never pass through the browser.
+    pub fn new_login_from_browser(&mut self, url: &str, window: &mut gpui::Window, cx: &mut Context<Self>) -> Response {
+        if !(url.starts_with("https://") || url.starts_with("http://")) || url.len() > 2048 {
+            return Response::error(ErrorCode::BadRequest, "geçersiz adres");
+        }
+        if self.editor.is_some() {
+            self.notify_toast("Önce açık düzenlemeyi kaydet ya da kapat".to_owned(), cx);
+            return Response::error(ErrorCode::Failed, "Keycove'da açık bir düzenleme var");
+        }
+        self.set_category(super::Category::Kind(ItemKind::Login), cx);
+        self.open_editor_for(None, ItemKind::Login, window, cx);
+        if let Some(editor) = self.editor.clone() {
+            let (title, origin) = (site_name(url), origin(url));
+            editor.update(cx, |editor, cx| editor.prefill_login(&title, &origin, window, cx));
+        }
+        cx.notify();
+        Response::Ok
+    }
+}
+
 /// `https://accounts.example.com/login?x` → `https://accounts.example.com`
 fn origin(url: &str) -> String {
     let (scheme, rest) = url.split_once("://").unwrap_or(("https", url));
     let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
     format!("{scheme}://{host}")
+}
+
+/// Whether a login saved for `saved` belongs on the page `page`: the same site, and never a
+/// login kept for an encrypted (https) address on an unencrypted (http) page, where anyone on the
+/// network could read or change what is filled.
+fn fits(saved: &str, page: &str) -> bool {
+    let secure = |url: &str| url.trim_start().get(..8).is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"));
+    let plain = |url: &str| url.trim_start().get(..7).is_some_and(|scheme| scheme.eq_ignore_ascii_case("http://"));
+    same_site(saved, page) && !(secure(saved) && plain(page))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fits;
+
+    #[test]
+    fn keeps_https_logins_off_http_pages() {
+        assert!(fits("https://github.com", "https://github.com/login"));
+        assert!(fits("github.com", "http://github.com/login"));
+        assert!(fits("http://router.local", "http://router.local/admin"));
+        assert!(!fits("https://github.com", "http://github.com/login"));
+        assert!(!fits("https://github.com", "https://evil.com"));
+    }
 }

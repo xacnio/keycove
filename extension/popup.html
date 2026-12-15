@@ -10,7 +10,7 @@
     <div class="logo"><svg viewBox="0 0 64 64" fill="none"><path d="M13 54V31a19 19 0 0 1 38 0v23" stroke="#fff" stroke-width="7.2" stroke-linecap="round"/><circle cx="32" cy="32" r="6.5" fill="#fff"/><path d="M28.6 35 26.5 46h11l-2.1-11z" fill="#fff"/></svg></div>
     <div class="brand">Keycove</div>
     <div id="site" class="site mute"></div>
-    <button id="add" class="icon-btn accent" title="Bu siteye giriş ekle" hidden>
+    <button id="add" class="icon-btn accent" title="Bu siteye Keycove'da giriş ekle" hidden>
       <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
     </button>
   </header>
@@ -20,9 +20,6 @@
       <div class="gen-head">
         <span class="gen-title">Parola üretici</span>
         <span id="strength" class="strength"></span>
-        <button id="options" class="icon-btn" title="Seçenekler" aria-expanded="false">
-          <svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>
-        </button>
       </div>
       <div class="pw-box">
         <div id="password" class="mono password" aria-live="polite"></div>
@@ -31,7 +28,7 @@
         </button>
       </div>
       <div id="meter" class="meter"><i></i><i></i><i></i><i></i></div>
-      <div id="settings" class="settings" hidden>
+      <div id="settings" class="settings">
         <div class="opt-row">
           <span class="opt-label">Uzunluk</span>
           <input id="length" type="range" min="8" max="64" step="1">

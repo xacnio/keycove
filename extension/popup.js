@@ -5,8 +5,6 @@ const addButton = document.getElementById("add");
 const passwordView = document.getElementById("password");
 const strengthView = document.getElementById("strength");
 const meter = document.getElementById("meter");
-const settings = document.getElementById("settings");
-const optionsButton = document.getElementById("options");
 const lengthInput = document.getElementById("length");
 const lengthValue = document.getElementById("length-value");
 const ambiguousInput = document.getElementById("ambiguous");
@@ -19,10 +17,6 @@ const escape = (text) =>
 
 const ICONS = {
   plus: `<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>`,
-  eye: `<svg viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>`,
-  eyeOff: `<svg viewBox="0 0 24 24"><path d="M3 3l18 18"/><path d="M10.6 5.1A10.6 10.6 0 0 1 12 5c6.4 0 10 7 10 7a17.8 17.8 0 0 1-3.2 4.2M6.6 6.6C3.9 8.3 2 12 2 12s3.6 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>`,
-  wand: `<svg viewBox="0 0 24 24"><path d="M15 4V2M15 10V8M11 6h2M17 6h2"/><path d="M3 21l11-11"/><path d="M19 13v2M18 14h2"/></svg>`,
-  check: `<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`,
 };
 
 function hue(title) {
@@ -62,7 +56,6 @@ async function render() {
 
   const status = await send({ op: "state" });
   footer.hidden = true;
-  footer.classList.remove("compact");
   addButton.hidden = true;
   if (status.error === "no_host") {
     return stateView(
@@ -113,7 +106,7 @@ async function render() {
   }
   if (!list.items.length) {
     main.innerHTML = `<div class="empty"><div class="mute">Bu site için kayıtlı giriş yok.<br>Giriş yaptığında Keycove kaydetmeyi önerir.</div>
-      <button class="small ghost" data-add>${ICONS.plus} Bu siteye giriş ekle</button></div>`;
+      <button class="small ghost" data-add>${ICONS.plus} Keycove'da giriş ekle</button></div>`;
     return;
   }
   main.innerHTML = `<div class="section"><span>Bu site için ${list.items.length} giriş</span></div><div class="list card">${list.items
@@ -159,81 +152,16 @@ async function copyText(text) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// New login for this site
+// New login for this site: typed and saved in Keycove, so nothing secret passes through here.
 
-function showAddForm() {
+async function showAddForm() {
   if (!host) return;
-  addButton.hidden = true;
-  footer.classList.add("compact");
-  main.innerHTML = `<form id="add-form" class="add card" autocomplete="off">
-    <h3>Yeni giriş <span class="mute">${escape(host)}</span></h3>
-    <label class="field"><span>Başlık</span>
-      <div class="input"><input id="f-title" maxlength="120" placeholder="Boş kalırsa site adı"></div></label>
-    <label class="field"><span>Kullanıcı adı ya da e-posta</span>
-      <div class="input"><input id="f-user" spellcheck="false" autocomplete="off"></div></label>
-    <label class="field"><span>Parola</span>
-      <div class="input"><input id="f-pass" class="mono" type="password" spellcheck="false" autocomplete="new-password">
-        <button type="button" id="f-show" class="icon-btn" title="Göster">${ICONS.eye}</button>
-        <button type="button" id="f-gen" class="icon-btn" title="Üretilen parolayı kullan">${ICONS.wand}</button>
-      </div></label>
-    <div id="f-error" class="form-error" hidden></div>
-    <div class="form-actions">
-      <button type="button" id="f-cancel" class="ghost">Vazgeç</button>
-      <button type="submit" id="f-save">Kaydet</button>
-    </div>
-  </form>`;
-  const form = document.getElementById("add-form");
-  const pass = document.getElementById("f-pass");
-  const show = document.getElementById("f-show");
-  const error = document.getElementById("f-error");
-  document.getElementById("f-user").focus();
-  show.addEventListener("click", () => {
-    const hidden = pass.type === "password";
-    pass.type = hidden ? "text" : "password";
-    show.innerHTML = hidden ? ICONS.eyeOff : ICONS.eye;
-    show.title = hidden ? "Gizle" : "Göster";
-  });
-  document.getElementById("f-gen").addEventListener("click", () => {
-    pass.value = current;
-    if (pass.type === "password") show.click();
-    pass.focus();
-  });
-  document.getElementById("f-cancel").addEventListener("click", () => render());
-  form.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      render();
-    }
-  });
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    error.hidden = true;
-    if (!pass.value) {
-      error.textContent = "Parola boş olamaz.";
-      error.hidden = false;
-      pass.focus();
-      return;
-    }
-    const save = document.getElementById("f-save");
-    save.disabled = true;
-    const reply = await send({
-      op: "add",
-      title: document.getElementById("f-title").value.trim(),
-      username: document.getElementById("f-user").value.trim(),
-      password: pass.value,
-    });
-    pass.value = "";
-    if (!reply.ok) {
-      save.disabled = false;
-      error.textContent = reply.message || "Kaydedilemedi.";
-      error.hidden = false;
-      return;
-    }
-    main.innerHTML = `<div class="notice" style="color:var(--success)">${
-      reply.updated ? "Parola güncellendi ✓" : "Kaydedildi ✓"
-    }</div>`;
-    setTimeout(render, 900);
-  });
+  const reply = await send({ op: "add" });
+  if (reply.ok) {
+    window.close();
+    return;
+  }
+  main.innerHTML = `<div class="notice mute">${escape(reply.message || "Keycove açılamadı")}</div>`;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -255,19 +183,13 @@ let serial = 0;
 let animation = 0;
 
 async function loadGenerator() {
-  const saved = await chrome.storage.local.get(["generator", "generatorOpen"]);
+  const saved = await chrome.storage.local.get("generator");
   if (saved.generator && typeof saved.generator === "object") rules = { ...DEFAULT_RULES, ...saved.generator };
-  setOptionsOpen(Boolean(saved.generatorOpen));
   showRules();
 }
 
 function saveRules() {
   chrome.storage.local.set({ generator: rules });
-}
-
-function setOptionsOpen(open) {
-  settings.hidden = !open;
-  optionsButton.setAttribute("aria-expanded", String(open));
 }
 
 function showRules() {
@@ -360,12 +282,6 @@ ambiguousInput.addEventListener("change", () => {
   rules.avoidAmbiguous = ambiguousInput.checked;
   saveRules();
   generate();
-});
-
-optionsButton.addEventListener("click", () => {
-  const open = settings.hidden;
-  setOptionsOpen(open);
-  chrome.storage.local.set({ generatorOpen: open });
 });
 
 document.getElementById("regen").addEventListener("click", generate);

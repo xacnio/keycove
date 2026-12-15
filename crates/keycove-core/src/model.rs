@@ -78,6 +78,42 @@ const SECOND_LEVEL: &[&str] = &[
     "pol", "tsk", "name", "tv",
 ];
 
+/// Hosting domains where every subdomain belongs to someone else (the private part of the
+/// Public Suffix List, the ones people meet most): `alice.github.io` and `evil.github.io` are
+/// different sites, so a login saved for one is never offered on the other.
+const SHARED_SUFFIXES: &[&str] = &[
+    "github.io",
+    "gitlab.io",
+    "pages.dev",
+    "workers.dev",
+    "netlify.app",
+    "vercel.app",
+    "web.app",
+    "firebaseapp.com",
+    "appspot.com",
+    "herokuapp.com",
+    "onrender.com",
+    "fly.dev",
+    "glitch.me",
+    "replit.app",
+    "repl.co",
+    "ngrok.io",
+    "ngrok-free.app",
+    "azurewebsites.net",
+    "azurestaticapps.net",
+    "cloudfront.net",
+    "amazonaws.com",
+    "s3.amazonaws.com",
+    "blogspot.com",
+    "wixsite.com",
+    "myshopify.com",
+    "webflow.io",
+    "surge.sh",
+    "neocities.org",
+    "duckdns.org",
+    "no-ip.org",
+];
+
 /// The host of a URL, lowercased, without `www.`, port or credentials.
 pub fn host_of(url: &str) -> String {
     let rest = url.trim().split("://").last().unwrap_or(url);
@@ -101,6 +137,15 @@ pub fn registrable_domain(url: &str) -> String {
     }
     let labels: Vec<&str> = host.split('.').collect();
     let count = labels.len();
+    if let Some(suffix) = SHARED_SUFFIXES
+        .iter()
+        .filter(|suffix| host.strip_suffix(**suffix).is_some_and(|rest| rest.ends_with('.')))
+        .max_by_key(|suffix| suffix.len())
+    {
+        // One label more than the shared suffix: the tenant's own site.
+        let keep = suffix.split('.').count() + 1;
+        return labels[count.saturating_sub(keep)..].join(".");
+    }
     let keep = if count >= 3 && labels[count - 1].len() == 2 && SECOND_LEVEL.contains(&labels[count - 2]) {
         3
     } else {
@@ -261,5 +306,19 @@ mod site_name_tests {
         assert!(!same_site("https://notgithub.com", "https://github.com"));
         assert!(same_site("http://192.168.1.1:8080", "192.168.1.1"));
         assert!(!same_site("", ""));
+    }
+
+    #[test]
+    fn keeps_shared_hosting_tenants_apart() {
+        use super::{registrable_domain, same_site};
+        assert_eq!(registrable_domain("https://alice.github.io/blog"), "alice.github.io");
+        assert_eq!(registrable_domain("https://docs.alice.github.io"), "alice.github.io");
+        assert_eq!(registrable_domain("https://github.io"), "github.io");
+        assert!(!same_site("https://alice.github.io", "https://evil.github.io"));
+        assert!(same_site("https://alice.github.io", "https://docs.alice.github.io"));
+        assert!(!same_site("https://shop-a.myshopify.com", "https://shop-b.myshopify.com"));
+        assert!(!same_site("https://a.s3.amazonaws.com", "https://b.s3.amazonaws.com"));
+        // A name that only ends like a shared suffix is an ordinary site.
+        assert_eq!(registrable_domain("https://login.notgithub.io"), "notgithub.io");
     }
 }
