@@ -465,7 +465,7 @@ impl Keycove {
                         .h(px(38.))
                         .justify_center()
                         .child(icon("Cloud", theme::ACCENT, 14.))
-                        .child("Başka bir cihazda kasam var")
+                        .child("Zaten bir kasam var")
                         .on_click(cx.listener(|this, _, window, cx| this.show_join(window, cx))),
                 )
                 .child(security_chips()),

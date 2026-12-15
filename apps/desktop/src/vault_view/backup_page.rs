@@ -1,0 +1,245 @@
+//! Backups and leaving: a sealed backup file, and a plain CSV behind the master password.
+//!
+//! The backup is a sync snapshot written to a file: it opens only with the master password and
+//! the Secret Key, on this or any other computer ("Restore from a backup" on the setup screen).
+
+use super::VaultView;
+use super::settings_page::section;
+use crate::secure_input::{SecureInput, SecureInputEvent};
+use crate::store;
+use crate::theme::{self, ACCENT, DANGER, DIM, WARN, icon, primary_button};
+use gpui::prelude::*;
+use gpui::{AnyElement, Context, Entity, SharedString, Subscription, Window, div, px, rgb};
+use std::path::PathBuf;
+
+pub(super) struct State {
+    password: Entity<SecureInput>,
+    message: Option<(SharedString, bool)>,
+}
+
+impl State {
+    pub(super) fn new(window: &mut Window, cx: &mut Context<VaultView>) -> (Self, Subscription) {
+        let password = cx.new(|cx| SecureInput::new("Dışa aktarmak için ana parolanı yaz", cx));
+        let subscription = cx.subscribe_in(&password, window, |this, _, event, window, cx| match event {
+            SecureInputEvent::Submit => this.export_csv(window, cx),
+            SecureInputEvent::Changed => {
+                this.backup.message = None;
+                cx.notify();
+            }
+        });
+        (
+            Self {
+                password,
+                message: None,
+            },
+            subscription,
+        )
+    }
+
+    pub(super) fn clear(&mut self, cx: &mut Context<VaultView>) {
+        self.password.update(cx, |field, _| field.clear());
+        self.message = None;
+    }
+}
+
+fn documents() -> PathBuf {
+    dirs::document_dir()
+        .or_else(dirs::home_dir)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// `YYYY-MM-DD` in UTC, for file names.
+fn today() -> String {
+    date_of(keycove_core::now_ms())
+}
+
+fn date_of(ms: i64) -> String {
+    // Howard Hinnant's civil-from-days.
+    let z = ms.div_euclid(86_400_000) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+impl VaultView {
+    fn save_backup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(vault) = self.vault.as_mut() else {
+            return;
+        };
+        let snapshot = match vault.export_snapshot() {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                self.backup.message = Some((format!("Yedek hazırlanamadı: {error}").into(), false));
+                cx.notify();
+                return;
+            }
+        };
+        let path = cx.prompt_for_new_path(&documents(), Some(&format!("Keycove-yedek-{}.kcbackup", today())));
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(path))) = path.await else {
+                return;
+            };
+            let written = store::write_private(&path, &snapshot);
+            let _ = this.update(cx, |this, cx| {
+                this.backup.message = Some(match written {
+                    Ok(()) => (
+                        "Şifreli yedek kaydedildi. Açmak için ana parolan ve Gizli Anahtar'ın gerekir.".into(),
+                        true,
+                    ),
+                    Err(error) => (format!("Kaydedilemedi: {error}").into(), false),
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn export_csv(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.backup.password.read(cx).is_empty() {
+            self.backup.message = Some(("Önce ana parolanı yaz.".into(), false));
+            cx.notify();
+            return;
+        }
+        let Some(secret_key) = store::load_secret_key() else {
+            self.backup.message = Some(("Bu cihazda Gizli Anahtar bulunamadı.".into(), false));
+            cx.notify();
+            return;
+        };
+        let password = self.backup.password.update(cx, |field, _| field.take());
+        let Some(vault) = self.vault.as_ref() else {
+            return;
+        };
+        match vault.verify_password(&password, &secret_key) {
+            Ok(true) => {}
+            Ok(false) => {
+                self.backup.message = Some(("Ana parola yanlış.".into(), false));
+                cx.notify();
+                return;
+            }
+            Err(error) => {
+                self.backup.message = Some((error.to_string().into(), false));
+                cx.notify();
+                return;
+            }
+        }
+        let path = cx.prompt_for_new_path(&documents(), Some(&format!("Keycove-disa-aktarma-{}.csv", today())));
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(path))) = path.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                let Some(vault) = this.vault.as_ref() else {
+                    return;
+                };
+                let result = keycove_core::export::to_csv(vault)
+                    .map_err(|error| error.to_string())
+                    .and_then(|(csv, count)| {
+                        // A byte order mark so Excel reads Turkish letters right.
+                        let mut bytes = zeroize::Zeroizing::new(Vec::with_capacity(csv.len() + 3));
+                        bytes.extend_from_slice(b"\xEF\xBB\xBF");
+                        bytes.extend_from_slice(csv.as_bytes());
+                        store::write_private(&path, &bytes).map(|()| count)
+                    });
+                this.backup.message = Some(match result {
+                    Ok(count) => (
+                        format!("{count} öğe dışa aktarıldı. Dosya şifresiz; işin bitince sil.").into(),
+                        true,
+                    ),
+                    Err(error) => (format!("Dışa aktarılamadı: {error}").into(), false),
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn render_backup(&self, cx: &mut Context<Self>) -> AnyElement {
+        let state = &self.backup;
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(div().text_size(px(12.5)).child("Şifreli yedek"))
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(DIM))
+                                    .child("Tüm kasanın mühürlü kopyası. Kurulum ekranındaki “Yedek dosyasından geri yükle” ile herhangi bir bilgisayarda açılır."),
+                            ),
+                    )
+                    .child(
+                        primary_button("save-backup", "Yedek al…")
+                            .on_click(cx.listener(|this, _, window, cx| this.save_backup(window, cx))),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(div().text_size(px(12.5)).child("Düz metin CSV"))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .text_size(px(11.))
+                            .text_color(rgb(WARN))
+                            .child(icon("Shield", WARN, 13.))
+                            .child("Parolaların açık metin olarak yazılır. Yalnızca başka bir yöneticiye geçerken kullan."),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(8.))
+                            .max_w(px(520.))
+                            .child(div().flex_1().flex().child(state.password.clone()))
+                            .child(
+                                theme::ghost_button("export-csv")
+                                    .child(icon("Upload", DIM, 13.))
+                                    .child("Dışa aktar…")
+                                    .on_click(cx.listener(|this, _, window, cx| this.export_csv(window, cx))),
+                            ),
+                    ),
+            )
+            .children(state.message.as_ref().map(|(message, good)| {
+                div()
+                    .text_size(px(12.))
+                    .text_color(rgb(if *good { ACCENT } else { DANGER }))
+                    .child(message.clone())
+            }));
+        section(
+            "Upload",
+            "Yedekleme ve dışa aktarma",
+            "Drive kullanmasan da kasanı kaybetme.",
+            body.into_any_element(),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::date_of;
+
+    #[test]
+    fn dates_from_timestamps() {
+        assert_eq!(date_of(0), "1970-01-01");
+        assert_eq!(date_of(951868740000), "2000-02-29");
+        assert_eq!(date_of(1797292800000), "2026-12-15");
+        assert_eq!(date_of(1797292800000 - 1), "2026-12-14");
+    }
+}

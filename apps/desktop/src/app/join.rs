@@ -2,7 +2,8 @@
 //!
 //! Sign in to Google, find the newest sealed snapshot in the hidden app folder, then open it
 //! here with the master password and the Secret Key from the Emergency Kit. Neither ever leaves
-//! this computer; the snapshot is useless without both.
+//! this computer; the snapshot is useless without both. A backup file from Settings works the
+//! same way, without Google.
 
 use super::{Keycove, Phase, card};
 use crate::cloud;
@@ -25,8 +26,11 @@ pub(super) enum Stage {
     /// Waiting for the user to start (or finish) the Google sign-in.
     SignIn { cancel: Option<Arc<AtomicBool>> },
     Found {
+        /// `None` when restoring from a backup file.
         drive: Option<Drive>,
         found: cloud::Found,
+        /// The Google account, or the backup file's name.
+        origin: String,
         password: Entity<SecureInput>,
         secret_key: Entity<InputState>,
     },
@@ -81,18 +85,8 @@ impl Keycove {
                 this.phase = Phase::Join(Stage::SignIn { cancel: None });
                 match result {
                     Ok((drive, Some(found))) => {
-                        this._subscriptions.clear();
-                        let password = this.password_field("Ana parola", window, cx, Self::join);
-                        let secret_key = cx.new(|cx| {
-                            InputState::new(window, cx).placeholder("Gizli Anahtar: K1-XXXX-XXXX-…")
-                        });
-                        secret_key.update(cx, |field, cx| field.focus(window, cx));
-                        this.phase = Phase::Join(Stage::Found {
-                            drive: Some(drive),
-                            found,
-                            password,
-                            secret_key,
-                        });
+                        let origin = drive.email().to_owned();
+                        this.show_found(Some(drive), found, origin, window, cx);
                     }
                     Ok((drive, None)) => {
                         this.error = Some(
@@ -102,6 +96,67 @@ impl Keycove {
                     }
                     Err(None) => {}
                     Err(Some(error)) => this.error = Some(error.into()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn show_found(
+        &mut self,
+        drive: Option<Drive>,
+        found: cloud::Found,
+        origin: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self._subscriptions.clear();
+        let password = self.password_field("Ana parola", window, cx, Self::join);
+        let secret_key =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Gizli Anahtar: K1-XXXX-XXXX-…"));
+        secret_key.update(cx, |field, cx| field.focus(window, cx));
+        self.error = None;
+        self.phase = Phase::Join(Stage::Found {
+            drive,
+            found,
+            origin,
+            password,
+            secret_key,
+        });
+        cx.notify();
+    }
+
+    fn restore_from_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Geri yükle".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let read = std::fs::read(&path).map_err(|error| error.to_string()).and_then(|bytes| {
+                keycove_core::vault::sync::peek(&bytes)
+                    .map(|_| bytes)
+                    .map_err(|_| "Bu bir Keycove yedeği değil.".to_owned())
+            });
+            let _ = this.update_in(cx, |this, window, cx| {
+                match read {
+                    Ok(snapshot) => {
+                        let name = path
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                            .unwrap_or_default();
+                        let found = cloud::Found { devices: 0, snapshot };
+                        this.show_found(None, found, name, window, cx);
+                    }
+                    Err(error) => this.error = Some(error.into()),
                 }
                 cx.notify();
             });
@@ -127,6 +182,7 @@ impl Keycove {
             found,
             password,
             secret_key,
+            ..
         }) = &mut self.phase
         else {
             return;
@@ -139,9 +195,7 @@ impl Keycove {
             cx.notify();
             return;
         };
-        let Some(drive) = drive.take() else {
-            return;
-        };
+        let drive = drive.take();
         let snapshot = found.snapshot.clone();
         let secret = password.update(cx, |field, _| field.take());
         self.busy = true;
@@ -160,14 +214,16 @@ impl Keycove {
                 match result {
                     Ok(vault) => {
                         let _ = store::save_secret_key(&key);
-                        if let Err(error) = cloud::save(drive.tokens()) {
+                        if let Some(drive) = &drive
+                            && let Err(error) = cloud::save(drive.tokens())
+                        {
                             this.error = Some(format!("Google oturumu kaydedilemedi: {error}").into());
                         }
                         this.open(vault, window, cx);
                     }
                     Err(error) => {
                         if let Phase::Join(Stage::Found { drive: slot, password, .. }) = &mut this.phase {
-                            *slot = Some(drive);
+                            *slot = drive;
                             password.update(cx, |field, cx| {
                                 field.invalid = true;
                                 cx.notify();
@@ -204,9 +260,16 @@ impl Keycove {
         match stage {
             Stage::SignIn { cancel } => {
                 let waiting = cancel.is_some();
+                let restore = theme::ghost_button("join-file")
+                    .w_full()
+                    .h(px(38.))
+                    .justify_center()
+                    .child(icon("File", DIM, 13.))
+                    .child("Yedek dosyasından geri yükle")
+                    .on_click(cx.listener(|this, _, window, cx| this.restore_from_file(window, cx)));
                 card(
                     "Mevcut kasana bağlan",
-                    "Diğer cihazında Ayarlar › Eşitleme'den Google Drive'ı açtıysan, kasanın mühürlü kopyası oradadır. Google hesabınla giriş yap; kasayı burada ana parolan ve Gizli Anahtar'ınla açacaksın.",
+                    "Diğer cihazında Ayarlar › Eşitleme'den Google Drive'ı açtıysan, kasanın mühürlü kopyası oradadır. Google hesabınla giriş yap ya da aldığın yedek dosyasını seç; kasayı burada ana parolan ve Gizli Anahtar'ınla açacaksın.",
                     div()
                         .w_full()
                         .flex()
@@ -246,19 +309,21 @@ impl Keycove {
                                 .on_click(cx.listener(|this, _, window, cx| this.join_sign_in(window, cx)))
                                 .into_any_element()
                         })
+                        .when(!waiting, |column| column.child(restore))
                         .child(back),
                 )
             }
             Stage::Found {
                 found,
+                origin,
                 password,
                 secret_key,
                 drive,
             } => {
-                let email = drive.as_ref().map(|drive| drive.email().to_owned()).unwrap_or_default();
-                let devices = match found.devices {
-                    1 => "1 cihazda".to_owned(),
-                    count => format!("{count} cihazda"),
+                let (glyph, detail) = match (drive, found.devices) {
+                    (None, _) => ("File", "Şifreli yedek dosyası".to_owned()),
+                    (Some(_), 1) => ("Cloud", "Kasa 1 cihazda eşitleniyor".to_owned()),
+                    (Some(_), count) => ("Cloud", format!("Kasa {count} cihazda eşitleniyor")),
                 };
                 card(
                     "Kasan bulundu",
@@ -278,18 +343,17 @@ impl Keycove {
                                 .flex()
                                 .items_center()
                                 .gap(px(10.))
-                                .child(icon("Cloud", ACCENT, 16.))
+                                .child(icon(glyph, ACCENT, 16.))
                                 .child(
                                     div()
                                         .flex_1()
                                         .min_w_0()
-                                        .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child(email))
                                         .child(
-                                            div()
-                                                .text_size(px(11.))
-                                                .text_color(rgb(MUTE))
-                                                .child(format!("Kasa {devices} eşitleniyor")),
-                                        ),
+                                            theme::one_line(origin.clone())
+                                                .text_size(px(12.5))
+                                                .font_weight(FontWeight::MEDIUM),
+                                        )
+                                        .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(detail)),
                                 ),
                         )
                         .child(

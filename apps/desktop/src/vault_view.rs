@@ -20,6 +20,7 @@ use keycove_core::{ItemId, SecretString};
 use std::time::{Duration, Instant};
 
 mod audit_page;
+mod backup_page;
 mod bridge_api;
 mod cloud_sync;
 mod settings_page;
@@ -59,6 +60,7 @@ pub struct VaultView {
     settings_page: settings_page::State,
     audit_page: audit_page::State,
     cloud: cloud_sync::State,
+    backup: backup_page::State,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -74,6 +76,8 @@ impl VaultView {
         })];
         let (settings_page, page_subscriptions) = settings_page::State::new(window, cx);
         subscriptions.extend(page_subscriptions);
+        let (backup, backup_subscription) = backup_page::State::new(window, cx);
+        subscriptions.push(backup_subscription);
         crate::platform::exclude_from_capture(window);
         let mut view = Self {
             vault: Some(vault),
@@ -91,6 +95,7 @@ impl VaultView {
             settings_page,
             audit_page: audit_page::State::default(),
             cloud: cloud_sync::State::load(),
+            backup,
             _subscriptions: subscriptions,
         };
         view.select_first_visible(cx);
@@ -126,6 +131,7 @@ impl VaultView {
         self.authenticators.clear();
         self.editor = None;
         self.settings_page.clear(cx);
+        self.backup.clear(cx);
         self.forget_audit();
         self.vault.take()
     }

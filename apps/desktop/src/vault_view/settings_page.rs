@@ -336,6 +336,7 @@ impl VaultView {
                     .child(self.render_browsers(cx))
                     .child(self.render_security(cx))
                     .child(self.render_password(cx))
+                    .child(self.render_backup(cx))
                     .child(render_about()),
             )
             .into_any_element()
