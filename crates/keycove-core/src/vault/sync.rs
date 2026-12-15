@@ -153,23 +153,32 @@ impl Vault {
         // Opening the body proves the snapshot was made by someone holding the vault key.
         let body = open_body(&parsed, &vault_key)?;
 
-        let mut conn = connect(path, true)?;
-        let existing: i64 = conn.query_row("SELECT COUNT(*) FROM meta", [], |row| row.get(0))?;
-        if existing > 0 {
+        if path.exists() {
             return Err(Error::AlreadyExists);
         }
-        let tx = conn.transaction()?;
-        write_header(&tx, &header)?;
-        set_header_changed_at(&tx, parsed.header.changed_at)?;
-        tx.commit()?;
-        let mut vault = UnlockedVault {
-            conn,
-            header,
-            vault_key,
-            entries: Vec::new(),
+        let build = || -> Result<UnlockedVault> {
+            let mut conn = connect(path, true)?;
+            let tx = conn.transaction()?;
+            write_header(&tx, &header)?;
+            set_header_changed_at(&tx, parsed.header.changed_at)?;
+            tx.commit()?;
+            let mut vault = UnlockedVault {
+                conn,
+                header: header.clone(),
+                vault_key: vault_key.try_clone(),
+                entries: Vec::new(),
+            };
+            vault.apply(&parsed, body)?;
+            Ok(vault)
         };
-        vault.apply(&parsed, body)?;
-        Ok(vault)
+        build().inspect_err(|_| {
+            // Leave no half-made vault behind.
+            for suffix in ["", "-wal", "-shm"] {
+                let mut name = path.as_os_str().to_owned();
+                name.push(suffix);
+                let _ = std::fs::remove_file(name);
+            }
+        })
     }
 }
 
@@ -219,6 +228,10 @@ impl UnlockedVault {
             body.extend_from_slice(id.as_bytes());
             body.extend_from_slice(&deleted_at.to_le_bytes());
         }
+        // Zero padding up to a size bucket, so the file size tells little about the item count.
+        let padding = padded_len(body.len() + 4) - body.len() - 4;
+        put_u32(&mut body, padding);
+        body.resize(body.len() + padding, 0);
 
         let info = SnapshotInfo {
             vault_id: self.header.vault_id,
@@ -234,6 +247,29 @@ impl UnlockedVault {
         put_blob(&mut out, &header);
         out.extend_from_slice(&sealed);
         Ok(out)
+    }
+
+    /// Changes whenever something other devices would need to hear about: an item added,
+    /// edited or deleted, or the password changed. Cheap enough to check every second.
+    pub fn sync_fingerprint(&self) -> [u8; 32] {
+        use sha2::{Digest, Sha256};
+        let mut items: Vec<_> = self
+            .entries
+            .iter()
+            .map(|entry| (entry.id, entry.revision, entry.overview.updated_at))
+            .collect();
+        items.sort_unstable();
+        let mut hash = Sha256::new();
+        for (id, revision, updated_at) in items {
+            hash.update(id.as_bytes());
+            hash.update(revision.to_le_bytes());
+            hash.update(updated_at.to_le_bytes());
+        }
+        hash.update(self.header.salt);
+        hash.update(&self.header.wrapped_vault_key);
+        let mut out = [0u8; 32];
+        out.copy_from_slice(&hash.finalize());
+        out
     }
 
     /// Merges another device's snapshot into this vault.
@@ -544,8 +580,19 @@ fn open_body(parsed: &Parsed<'_>, vault_key: &keycove_crypto::Key) -> Result<Bod
         let id = ItemId::from_bytes(reader.array()?);
         tombstones.push((id, i64::from_le_bytes(reader.array()?)));
     }
+    let padding = reader.u32()?;
+    if reader.take(padding)?.iter().any(|byte| *byte != 0) {
+        return Err(Error::Sync("bad snapshot padding"));
+    }
     reader.end()?;
     Ok(Body { items, tombstones })
+}
+
+/// The next size bucket: steps of an eighth of the enclosing power of two (at least 4 KiB), so
+/// padding costs at most a quarter and sizes fall into few classes.
+fn padded_len(len: usize) -> usize {
+    let step = (len.next_power_of_two() / 8).max(4096);
+    len.div_ceil(step) * step
 }
 
 fn put_u32(out: &mut Vec<u8>, value: usize) {
@@ -738,6 +785,44 @@ mod tests {
         let own = b.export_snapshot().unwrap();
         assert!(b.merge_snapshot(&own).unwrap().unchanged);
         assert!(matches!(b.merge_snapshot(b"junk"), Err(Error::Sync(_))));
+    }
+
+    #[test]
+    fn sizes_fall_into_buckets() {
+        assert_eq!(padded_len(1), 4096);
+        assert_eq!(padded_len(4096), 4096);
+        assert_eq!(padded_len(4097), 8192);
+        assert_eq!(padded_len(100_000), 114_688);
+        for len in [1usize, 5000, 70_000, 1_000_000, 9_999_999] {
+            let padded = padded_len(len);
+            assert!(padded >= len && padded - len <= (len / 4).max(4096));
+        }
+        // Two vaults a few items apart produce snapshots of the same size.
+        let dir = tempfile::tempdir().unwrap();
+        let mut sizes = Vec::new();
+        for count in [3, 5] {
+            let path = dir.path().join(format!("{count}.kcvault"));
+            let (mut vault, _) = Vault::create_with(&path, &password("pw"), FAST).unwrap();
+            for n in 0..count {
+                let (overview, details) = login(&format!("Site {n}"), "pw");
+                vault.add(overview, &details).unwrap();
+            }
+            sizes.push(vault.export_snapshot().unwrap().len());
+        }
+        assert_eq!(sizes[0], sizes[1]);
+    }
+
+    #[test]
+    fn fingerprint_follows_changes() {
+        let (_dir, mut a, _b, _) = pair();
+        let start = a.sync_fingerprint();
+        assert_eq!(start, a.sync_fingerprint());
+        let id = a.entries()[0].id;
+        a.edit_overview(id, |overview| overview.favorite = true).unwrap();
+        let edited = a.sync_fingerprint();
+        assert_ne!(start, edited);
+        a.delete(id).unwrap();
+        assert_ne!(edited, a.sync_fingerprint());
     }
 
     #[test]
