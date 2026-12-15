@@ -13,7 +13,61 @@ use keycove_core::ItemKind;
 use keycove_core::import::{self, Format, Imported};
 use std::path::PathBuf;
 
+/// The settings page's subcategories, in the order its menu lists them.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Section {
+    Security,
+    Sync,
+    Import,
+    Browser,
+    App,
+    About,
+}
+
+impl Section {
+    const ALL: [Section; 6] = [Self::Security, Self::Sync, Self::Import, Self::Browser, Self::App, Self::About];
+
+    fn glyph(self) -> &'static str {
+        match self {
+            Self::Security => "Shield",
+            Self::Sync => "Cloud",
+            Self::Import => "Download",
+            Self::Browser => "Globe",
+            Self::App => "Monitor",
+            Self::About => "Atom",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Security => "Güvenlik",
+            Self::Sync => "Eşitleme ve yedek",
+            Self::Import => "İçe aktar",
+            Self::Browser => "Tarayıcı",
+            Self::App => "Uygulama",
+            Self::About => "Hakkında",
+        }
+    }
+
+    fn id(self) -> &'static str {
+        match self {
+            Self::Security => "security",
+            Self::Sync => "sync",
+            Self::Import => "import",
+            Self::Browser => "browser",
+            Self::App => "app",
+            Self::About => "about",
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    pub(super) fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|section| section.id() == id)
+    }
+}
+
 pub(super) struct State {
+    pub(super) section: Section,
     import: Option<Preview>,
     import_error: Option<SharedString>,
     /// The export that was just imported, offered for shredding.
@@ -67,6 +121,7 @@ impl State {
         let confirm = field("Yeni parolayı tekrar yaz", cx);
         (
             Self {
+                section: Section::Security,
                 import: None,
                 import_error: None,
                 imported_from: None,
@@ -184,6 +239,7 @@ impl VaultView {
 
     pub(super) fn load_import(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let page = &mut self.settings_page;
+        page.section = Section::Import;
         page.import = None;
         page.import_error = None;
         page.imported_from = None;
@@ -315,28 +371,74 @@ impl VaultView {
     }
 
     pub(super) fn render_settings(&self, cx: &mut Context<Self>) -> AnyElement {
+        let current = self.settings_page.section;
+        let sections: Vec<AnyElement> = match current {
+            Section::Security => vec![self.render_security(cx), self.render_hello(cx), self.render_password(cx)],
+            Section::Sync => vec![self.render_sync(cx), self.render_backup(cx)],
+            Section::Import => vec![self.render_import(cx)],
+            Section::Browser => vec![self.render_browsers(cx)],
+            Section::App => vec![self.render_background(cx)],
+            Section::About => vec![render_about(), render_notices()],
+        };
+        let entry = |section: Section| {
+            let on = section == current;
+            theme::tabbable(div().id(SharedString::from(format!("settings-{}", section.id()))))
+                .h(px(32.))
+                .flex()
+                .items_center()
+                .gap(px(9.))
+                .px(px(10.))
+                .rounded(px(6.))
+                .text_size(px(12.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgb(if on { TEXT } else { DIM }))
+                .cursor_pointer()
+                .when(on, |row| row.bg(rgb(theme::SELECTED)))
+                .when(!on, |row| row.hover(|style| style.bg(rgb(theme::HOVER)).text_color(rgb(TEXT))))
+                .child(icon(section.glyph(), if on { ACCENT_TEXT } else { MUTE }, 14.))
+                .child(section.label())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.settings_page.section = section;
+                    cx.notify();
+                }))
+        };
         div()
-            .id("settings-scroll")
             .flex_1()
             .min_w_0()
-            .overflow_y_scroll()
+            .flex()
+            .gap(px(20.))
             .child(
                 div()
-                    .max_w(px(760.))
+                    .w(px(180.))
+                    .flex_shrink_0()
                     .flex()
                     .flex_col()
-                    .gap(px(12.))
-                    .pb(px(12.))
-                    .child(div().pb(px(2.)).text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child("Ayarlar"))
-                    .child(self.render_sync(cx))
-                    .child(self.render_import(cx))
-                    .child(self.render_hello(cx))
-                    .child(self.render_browsers(cx))
-                    .child(self.render_security(cx))
-                    .child(self.render_background(cx))
-                    .child(self.render_password(cx))
-                    .child(self.render_backup(cx))
-                    .child(render_about()),
+                    .gap(px(2.))
+                    .child(div().pb(px(10.)).text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child("Ayarlar"))
+                    .children(Section::ALL.map(entry)),
+            )
+            .child(
+                div()
+                    .id("settings-scroll")
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_y_scroll()
+                    .child(
+                        div()
+                            .max_w(px(720.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(12.))
+                            .pb(px(12.))
+                            .child(
+                                div()
+                                    .pb(px(2.))
+                                    .text_size(px(15.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(current.label()),
+                            )
+                            .children(sections),
+                    ),
             )
             .into_any_element()
     }
@@ -382,8 +484,8 @@ impl VaultView {
             })
             .collect();
         section(
-            "Shield",
-            "Güvenlik",
+            "Clock",
+            "Kilit ve süreler",
             "Kasa açıkken sırlarının ne kadar ortada kalacağı.",
             div()
                 .flex()
@@ -870,8 +972,8 @@ fn render_about() -> AnyElement {
             .gap(px(10.))
             .py(px(3.))
             .text_size(px(12.))
-            .child(div().w(px(150.)).text_color(rgb(MUTE)).child(label))
-            .child(div().flex_1().text_color(rgb(TEXT)).child(value))
+            .child(div().w(px(150.)).flex_shrink_0().text_color(rgb(MUTE)).child(label))
+            .child(div().flex_1().min_w_0().text_color(rgb(TEXT)).child(value))
     };
     section(
         "Atom",
@@ -886,6 +988,35 @@ fn render_about() -> AnyElement {
             .child(line("Bellek", "Kilitli sayfalar · kullanımdan sonra sıfırlama · ekran kaydına kapalı".into()))
             .child(line("Kasa dosyası", store::vault_path().display().to_string()))
             .child(line("Sürüm", format!("Keycove {}", env!("CARGO_PKG_VERSION"))))
+            .into_any_element(),
+    )
+}
+
+/// Credits for the data Keycove ships with.
+fn render_notices() -> AnyElement {
+    let source = |name: &'static str, license: &'static str, use_: &'static str| {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .py(px(5.))
+            .child(
+                div()
+                    .flex_1()
+                    .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child(name))
+                    .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(use_)),
+            )
+            .child(theme::chip(license, "File", false))
+    };
+    section(
+        "Card",
+        "Kart verisi",
+        "Kart numarasından banka ve kart ağını bulmak için cihazda duran bir tablo kullanılır; numara hiçbir yere gönderilmez.",
+        div()
+            .flex()
+            .flex_col()
+            .child(source("Techbuddie Solutions · binlist-data", "CC BY 4.0", "Dünya geneli BIN aralıkları (Ian Nuttall ve Venelin Kochev listelerini birleştirir)"))
+            .child(source("mamuk0 · turkey-binlist-json", "Apache 2.0", "Türk bankalarının BIN aralıkları ve kart programları"))
             .into_any_element(),
     )
 }
