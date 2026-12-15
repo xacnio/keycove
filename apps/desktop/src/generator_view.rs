@@ -85,7 +85,7 @@ impl GeneratorView {
             pool.extend_from_slice(b"23456789");
         }
         if self.rules.symbols {
-            pool.extend_from_slice(b"!@#$%^&*-_=+?");
+            pool.extend_from_slice(keycove_core::generator::symbol_chars(self.rules.symbol_mask).as_bytes());
         }
         if pool.is_empty() {
             pool.extend_from_slice(b"#");
@@ -302,7 +302,15 @@ impl Render for GeneratorView {
                                 self.rules.avoid_ambiguous,
                                 |r| r.avoid_ambiguous = !r.avoid_ambiguous,
                             )),
-                    ),
+                    )
+                    .when(self.rules.symbols, |panel| {
+                        panel.child(div().h(px(1.)).bg(rgb(theme::LINE))).child(crate::symbols::picker(
+                            "gen-symbols",
+                            self.rules.symbol_mask,
+                            cx,
+                            |this: &mut Self, mask, _, cx| this.change(cx, |rules| rules.symbol_mask = mask),
+                        ))
+                    }),
             )
     }
 }

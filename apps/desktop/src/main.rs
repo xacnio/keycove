@@ -14,6 +14,7 @@ mod platform;
 mod secure_input;
 mod shell;
 mod store;
+mod symbols;
 mod theme;
 mod titlebar;
 mod vault_view;

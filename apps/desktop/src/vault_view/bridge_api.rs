@@ -122,13 +122,14 @@ impl VaultView {
                 password,
             } => self.save_from_browser(&url, &title, username, password, cx),
             Request::Generate { rules } => {
-                use keycove_core::generator::PasswordRules;
+                use keycove_core::generator::{DEFAULT_SYMBOLS, PasswordRules, symbol_mask};
                 let rules = rules.map_or_else(PasswordRules::default, |rules| PasswordRules {
                     length: rules.length.clamp(PasswordRules::MIN_LENGTH, PasswordRules::MAX_LENGTH),
                     lowercase: rules.lowercase,
                     uppercase: rules.uppercase,
                     digits: rules.digits,
                     symbols: rules.symbols,
+                    symbol_mask: rules.symbol_set.as_deref().map_or(DEFAULT_SYMBOLS, symbol_mask),
                     avoid_ambiguous: rules.avoid_ambiguous,
                 });
                 match keycove_core::generator::generate(&rules) {
@@ -252,30 +253,8 @@ impl VaultView {
     }
 }
 
-impl VaultView {
-    /// The extension's "+": a new login for the page, typed and saved in Keycove itself so the
-    /// secrets never pass through the browser.
-    pub fn new_login_from_browser(&mut self, url: &str, window: &mut gpui::Window, cx: &mut Context<Self>) -> Response {
-        if !(url.starts_with("https://") || url.starts_with("http://")) || url.len() > 2048 {
-            return Response::error(ErrorCode::BadRequest, "geçersiz adres");
-        }
-        if self.editor.is_some() {
-            self.notify_toast("Önce açık düzenlemeyi kaydet ya da kapat".to_owned(), cx);
-            return Response::error(ErrorCode::Failed, "Keycove'da açık bir düzenleme var");
-        }
-        self.set_category(super::Category::Kind(ItemKind::Login), cx);
-        self.open_editor_for(None, ItemKind::Login, window, cx);
-        if let Some(editor) = self.editor.clone() {
-            let (title, origin) = (site_name(url), origin(url));
-            editor.update(cx, |editor, cx| editor.prefill_login(&title, &origin, window, cx));
-        }
-        cx.notify();
-        Response::Ok
-    }
-}
-
 /// `https://accounts.example.com/login?x` → `https://accounts.example.com`
-fn origin(url: &str) -> String {
+pub(super) fn origin(url: &str) -> String {
     let (scheme, rest) = url.split_once("://").unwrap_or(("https", url));
     let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
     format!("{scheme}://{host}")

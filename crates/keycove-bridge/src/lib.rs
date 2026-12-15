@@ -82,13 +82,16 @@ pub enum Request {
 }
 
 /// The generator options the extension's popup offers.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GenerateRules {
     pub length: usize,
     pub lowercase: bool,
     pub uppercase: bool,
     pub digits: bool,
     pub symbols: bool,
+    /// The punctuation symbols may use; the default set when absent.
+    #[serde(default)]
+    pub symbol_set: Option<String>,
     #[serde(default)]
     pub avoid_ambiguous: bool,
 }

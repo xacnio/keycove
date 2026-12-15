@@ -150,6 +150,7 @@ function generateRules(rules) {
     uppercase: Boolean(rules.uppercase),
     digits: Boolean(rules.digits),
     symbols: Boolean(rules.symbols),
+    ...(typeof rules.symbolSet === "string" ? { symbol_set: rules.symbolSet.slice(0, 64) } : {}),
     avoid_ambiguous: Boolean(rules.avoidAmbiguous),
   };
 }

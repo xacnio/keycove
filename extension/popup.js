@@ -1,12 +1,15 @@
 const main = document.getElementById("main");
 const siteView = document.getElementById("site");
-const footer = document.getElementById("footer");
+const tabs = document.getElementById("tabs");
+const generatorView = document.getElementById("generator");
 const addButton = document.getElementById("add");
 const passwordView = document.getElementById("password");
 const strengthView = document.getElementById("strength");
-const meter = document.getElementById("meter");
-const lengthInput = document.getElementById("length");
-const lengthValue = document.getElementById("length-value");
+const bar = document.getElementById("bar");
+const lengthRange = document.getElementById("length");
+const lengthNumber = document.getElementById("length-num");
+const symbolInput = document.getElementById("symbol-set");
+const symbolBox = document.getElementById("symbol-box");
 const ambiguousInput = document.getElementById("ambiguous");
 const copyButton = document.getElementById("copy");
 
@@ -15,19 +18,9 @@ const send = (message) => chrome.runtime.sendMessage(message);
 const escape = (text) =>
   String(text ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
-const ICONS = {
-  plus: `<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>`,
-};
-
-function hue(title) {
-  let hash = 2166136261;
-  for (const ch of String(title).toLowerCase()) hash = Math.imul(hash ^ ch.codePointAt(0), 16777619);
-  const hues = [0.62, 0.07, 0.36, 0.95, 0.13, 0.53, 0.78, 0.0, 0.45, 0.7, 0.27, 0.87];
-  return hues[(hash >>> 0) % hues.length] * 360;
-}
-
 function stateView(title, text, buttonLabel, onClick) {
-  main.innerHTML = `<div class="state card"><h2>${escape(title)}</h2><p>${escape(text)}</p>${
+  showTabs(false);
+  main.innerHTML = `<div class="state"><h2>${escape(title)}</h2><p>${escape(text)}</p>${
     buttonLabel ? `<button id="act">${escape(buttonLabel)}</button>` : ""
   }</div>`;
   if (buttonLabel) document.getElementById("act").addEventListener("click", onClick);
@@ -45,35 +38,60 @@ function pollUntil(predicate) {
   }, 1200);
 }
 
-/** The page the popup was opened on, when it is a web page. */
+// ---------------------------------------------------------------------------------------------
+// Tabs: the logins for this page, and the generator.
+
+let tab = "logins";
+
+function showTabs(visible) {
+  tabs.hidden = !visible;
+  if (!visible) {
+    main.hidden = false;
+    generatorView.hidden = true;
+  }
+}
+
+function selectTab(name) {
+  tab = name;
+  for (const button of tabs.querySelectorAll(".tab")) button.classList.toggle("on", button.dataset.tab === name);
+  main.hidden = name !== "logins";
+  generatorView.hidden = name !== "generator";
+  if (name === "generator" && !current) generate();
+  chrome.storage.local.set({ tab: name });
+}
+
+tabs.addEventListener("click", (event) => {
+  const name = event.target.closest("[data-tab]")?.dataset.tab;
+  if (name) selectTab(name);
+});
+
+// ---------------------------------------------------------------------------------------------
+// Logins for the page
+
 let host = "";
 
 async function render() {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  const web = /^https?:/.test(tab?.url || "");
-  host = web ? new URL(tab.url).hostname.replace(/^www\./, "") : "";
+  const [active] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const web = /^https?:/.test(active?.url || "");
+  host = web ? new URL(active.url).hostname.replace(/^www\./, "") : "";
   siteView.textContent = host;
+  addButton.hidden = true;
 
   const status = await send({ op: "state" });
-  footer.hidden = true;
-  addButton.hidden = true;
   if (status.error === "no_host") {
-    return stateView(
-      "Keycove bulunamadı",
-      "Masaüstü uygulamasını kurup bir kez aç; eklenti onunla otomatik tanışır.",
-    );
+    return stateView("Keycove bulunamadı", "Masaüstü uygulamasını kurup bir kez aç; eklenti onu kendiliğinden bulur.");
   }
   if (status.error) {
-    return stateView("Keycove çalışmıyor", "Uygulama kapalı görünüyor.", "Keycove'u başlat", async () => {
+    return stateView("Keycove kapalı", "Girişlerine ulaşmak için uygulamanın açık olması gerekiyor.", "Keycove'u aç", async () => {
       await send({ op: "launch" });
-      main.innerHTML = `<div class="notice mute">Başlatılıyor…</div>`;
+      main.innerHTML = `<p class="note">Açılıyor…</p>`;
       pollUntil((next) => !next.error);
     });
   }
   if (!status.paired) {
     return stateView(
       "Bu tarayıcıyı bağla",
-      "Eklentinin kasana erişebilmesi için Keycove'da bir kez onay vermen gerekiyor.",
+      "Eklentinin kasana ulaşabilmesi için Keycove'da bir kez onay vermen gerekiyor.",
       "Bağlan",
       () => {
         chrome.windows.create({ url: "pair.html", type: "popup", width: 380, height: 440 });
@@ -87,62 +105,69 @@ async function render() {
   if (status.state !== "unlocked") {
     return stateView("Kasa kilitli", "Keycove'da ana parolanla ya da Windows Hello ile aç.", "Kilidi aç", async () => {
       await send({ op: "unlock" });
-      main.innerHTML = `<div class="notice mute">Keycove'da kilidi aç…</div>`;
+      main.innerHTML = `<p class="note">Keycove'da kilidi aç…</p>`;
       pollUntil((next) => next.state === "unlocked");
     });
   }
 
-  footer.hidden = false;
-  if (!passwordView.textContent) generate();
+  showTabs(true);
+  addButton.hidden = !web;
+  selectTab(web ? tab : "generator");
   if (!web) {
-    main.innerHTML = `<div class="notice mute">Bir web sayfasında girişlerin burada görünür.</div>`;
+    main.innerHTML = `<p class="note">Bir web sayfasında, o siteye ait girişler burada görünür.</p>`;
     return;
   }
-  addButton.hidden = false;
   const list = await send({ op: "list" });
   if (list.error) {
-    main.innerHTML = `<div class="notice mute">${escape(list.message || "Bir sorun oldu")}</div>`;
+    main.innerHTML = `<p class="note">${escape(list.message || "Girişler alınamadı.")}</p>`;
     return;
   }
   if (!list.items.length) {
-    main.innerHTML = `<div class="empty"><div class="mute">Bu site için kayıtlı giriş yok.<br>Giriş yaptığında Keycove kaydetmeyi önerir.</div>
-      <button class="small ghost" data-add>${ICONS.plus} Keycove'da giriş ekle</button></div>`;
+    main.innerHTML = `<p class="note">${escape(host)} için kayıtlı giriş yok.<br>
+      Giriş yaptığında Keycove kaydetmeyi önerir.<br><button class="fill" data-add>Keycove'da ekle</button></p>`;
     return;
   }
-  main.innerHTML = `<div class="section"><span>Bu site için ${list.items.length} giriş</span></div><div class="list card">${list.items
+  main.innerHTML = list.items
     .map(
       (item) => `<div class="row">
-        <div class="avatar" style="background:hsl(${hue(item.title)} 42% 20%);color:hsl(${hue(item.title)} 90% 80%)">${escape((item.title || "?").charAt(0).toUpperCase())}</div>
-        <div class="text"><div class="title">${escape(item.title)}</div><div class="sub">${escape(item.username)}</div></div>
-        ${item.has_totp ? `<span class="code" data-totp="${escape(item.id)}" title="Kodu kopyala">2FA</span>` : ""}
-        <button class="small" data-fill="${escape(item.id)}">Doldur</button>
+        <div class="avatar">${escape((item.title || "?").charAt(0).toUpperCase())}</div>
+        <div class="text"><div class="title">${escape(item.title)}</div><div class="sub">${escape(item.username || "kullanıcı adı yok")}</div></div>
+        ${item.has_totp ? `<button class="code" data-totp="${escape(item.id)}" title="Doğrulama kodunu kopyala">2FA</button>` : ""}
+        <button class="fill" data-fill="${escape(item.id)}">Doldur</button>
       </div>`,
     )
-    .join("")}</div>`;
+    .join("");
 }
 
 main.addEventListener("click", async (event) => {
-  if (event.target.closest("[data-add]")) {
-    showAddForm();
-    return;
-  }
+  if (event.target.closest("[data-add]")) return addInKeycove();
   const fill = event.target.closest("[data-fill]")?.dataset.fill;
   if (fill) {
     const reply = await send({ op: "fill", item: fill });
     if (reply.ok) window.close();
     return;
   }
-  const totpChip = event.target.closest("[data-totp]");
-  if (totpChip) {
-    const reply = await send({ op: "totp", item: totpChip.dataset.totp });
+  const totpButton = event.target.closest("[data-totp]");
+  if (totpButton) {
+    const reply = await send({ op: "totp", item: totpButton.dataset.totp });
     if (reply.code) {
       await copyText(reply.code);
-      totpChip.textContent = `${reply.code} ✓`;
+      totpButton.textContent = reply.code;
     }
   }
 });
 
-addButton.addEventListener("click", () => showAddForm());
+// A new login is typed and saved in Keycove's own window: nothing secret passes through here.
+async function addInKeycove() {
+  const reply = await send({ op: "add" });
+  if (reply.ok) {
+    window.close();
+    return;
+  }
+  selectTab("logins");
+  main.innerHTML = `<p class="note">${escape(reply.message || "Keycove açılamadı.")}</p>`;
+}
+addButton.addEventListener("click", addInKeycove);
 
 // The app copies: it keeps secrets out of clipboard history and wipes them after its timeout.
 // Without the app, fall back to the browser clipboard.
@@ -152,52 +177,56 @@ async function copyText(text) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// New login for this site: typed and saved in Keycove, so nothing secret passes through here.
+// Generator
 
-async function showAddForm() {
-  if (!host) return;
-  const reply = await send({ op: "add" });
-  if (reply.ok) {
-    window.close();
-    return;
-  }
-  main.innerHTML = `<div class="notice mute">${escape(reply.message || "Keycove açılamadı")}</div>`;
-}
-
-// ---------------------------------------------------------------------------------------------
-// Password generator
-
-const DEFAULT_RULES = { length: 20, uppercase: true, lowercase: true, digits: true, symbols: true, avoidAmbiguous: false };
-const CLASSES = ["uppercase", "lowercase", "digits", "symbols"];
-/** Characters the decode animation flickers through; decoration only, never the password. */
-const GLYPHS = {
-  lowercase: "abcdefghijkmnopqrstuvwxyz",
-  uppercase: "ABCDEFGHJKLMNPQRSTUVWXYZ",
-  digits: "23456789",
-  symbols: "!@#$%^&*-_=+?",
+const ALL_SYMBOLS = "!@#$%^&*()-_=+[]{};:,.?/~'\"`\\|<>";
+const PRESETS = {
+  default: "!@#$%^&*()-_=+[]{};:,.?/~",
+  // Survive URLs, form encoding, SQL quoting and shells without escaping.
+  safe: "!@#$*-_.",
+  all: ALL_SYMBOLS,
 };
+const DEFAULT_RULES = {
+  length: 20,
+  uppercase: true,
+  lowercase: true,
+  digits: true,
+  symbols: true,
+  symbolSet: PRESETS.default,
+  avoidAmbiguous: false,
+};
+const CLASSES = ["uppercase", "lowercase", "digits", "symbols"];
+/** What the decode animation flickers through; decoration only, never the password. */
+const GLYPHS = { lowercase: "abcdefghijkmnopqrstuvwxyz", uppercase: "ABCDEFGHJKLMNPQRSTUVWXYZ", digits: "23456789" };
 
 let rules = { ...DEFAULT_RULES };
 let current = "";
 let serial = 0;
 let animation = 0;
 
+/** Only punctuation Keycove knows, each once. */
+const cleanSymbols = (text) => [...new Set([...String(text)].filter((c) => ALL_SYMBOLS.includes(c)))].join("");
+
 async function loadGenerator() {
-  const saved = await chrome.storage.local.get("generator");
+  const saved = await chrome.storage.local.get(["generator", "tab"]);
   if (saved.generator && typeof saved.generator === "object") rules = { ...DEFAULT_RULES, ...saved.generator };
+  rules.symbolSet = cleanSymbols(rules.symbolSet);
+  if (saved.tab === "generator" || saved.tab === "logins") tab = saved.tab;
   showRules();
 }
 
-function saveRules() {
-  chrome.storage.local.set({ generator: rules });
-}
+const saveRules = () => chrome.storage.local.set({ generator: rules });
 
 function showRules() {
-  lengthInput.value = rules.length;
-  lengthValue.textContent = rules.length;
-  const fill = ((rules.length - Number(lengthInput.min)) / (Number(lengthInput.max) - Number(lengthInput.min))) * 100;
-  lengthInput.style.setProperty("--fill", `${fill}%`);
-  for (const chip of document.querySelectorAll(".chip")) chip.classList.toggle("on", Boolean(rules[chip.dataset.class]));
+  lengthRange.value = rules.length;
+  lengthNumber.value = rules.length;
+  for (const box of document.querySelectorAll("[data-class]")) box.checked = Boolean(rules[box.dataset.class]);
+  if (document.activeElement !== symbolInput) symbolInput.value = rules.symbolSet;
+  symbolBox.hidden = !rules.symbols;
+  document.getElementById("presets").hidden = !rules.symbols;
+  for (const link of document.querySelectorAll("[data-preset]")) {
+    link.classList.toggle("on", PRESETS[link.dataset.preset] === rules.symbolSet);
+  }
   ambiguousInput.checked = rules.avoidAmbiguous;
 }
 
@@ -206,7 +235,10 @@ async function generate() {
   const reply = await send({ op: "generate", rules });
   if (mine !== serial) return;
   if (!reply.password) {
-    passwordView.textContent = reply.message || "Üretilemedi";
+    current = "";
+    passwordView.textContent = "";
+    strengthView.textContent = reply.message || "Bu ayarlarla parola üretilemiyor.";
+    bar.style.width = "0";
     return;
   }
   current = reply.password;
@@ -215,14 +247,24 @@ async function generate() {
   decode(current);
 }
 
+let soon = 0;
+function regenerateSoon() {
+  clearTimeout(soon);
+  soon = setTimeout(() => {
+    saveRules();
+    generate();
+  }, 80);
+}
+
 const charSpan = (ch) =>
   /[0-9]/.test(ch) ? `<span class="d">${ch}</span>` : /[A-Za-z]/.test(ch) ? ch : `<span class="s">${escape(ch)}</span>`;
 
-/** Lets the password settle out of random glyphs, left to right, like the desktop generator. */
+/** Lets the password settle out of random glyphs, left to right. */
 function decode(text) {
   cancelAnimationFrame(animation);
-  const pool = CLASSES.filter((name) => rules[name]).map((name) => GLYPHS[name]).join("") || "#";
-  const duration = Math.min(560, 160 + 10 * text.length);
+  const pool =
+    CLASSES.map((name) => (rules[name] ? (name === "symbols" ? rules.symbolSet : GLYPHS[name]) : "")).join("") || "#";
+  const duration = Math.min(420, 120 + 8 * text.length);
   const start = performance.now();
   const frame = (now) => {
     const settled = Math.floor(text.length * Math.min(1, (now - start) / duration));
@@ -237,51 +279,65 @@ function decode(text) {
 }
 
 function showStrength(bits) {
-  const [label, level, color] =
-    bits >= 100
-      ? ["Çok güçlü", 4, "var(--success)"]
-      : bits >= 70
-        ? ["Güçlü", 3, "var(--success)"]
-        : bits >= 50
-          ? ["Orta", 2, "var(--warn)"]
-          : ["Zayıf", 1, "var(--danger)"];
+  const [label, color] =
+    bits >= 100 ? ["Çok güçlü", "var(--success)"] : bits >= 70 ? ["Güçlü", "var(--success)"] : bits >= 50 ? ["Orta", "var(--warn)"] : ["Zayıf", "var(--danger)"];
   strengthView.textContent = bits ? `${label} · ${bits} bit` : label;
-  strengthView.style.color = color;
-  meter.dataset.level = level;
+  bar.style.width = `${Math.min(100, (bits / 128) * 100)}%`;
+  bar.style.background = color;
 }
 
 function resetCopy() {
   copyButton.classList.remove("done");
-  copyButton.lastElementChild.textContent = "Kopyala";
+  copyButton.textContent = "Kopyala";
 }
 
-let lengthTimer = 0;
-lengthInput.addEventListener("input", () => {
-  rules.length = Number(lengthInput.value);
+function setLength(value) {
+  const length = Math.min(64, Math.max(8, Math.round(Number(value) || DEFAULT_RULES.length)));
+  rules.length = length;
   showRules();
-  clearTimeout(lengthTimer);
-  lengthTimer = setTimeout(() => {
-    saveRules();
-    generate();
-  }, 60);
+  regenerateSoon();
+}
+lengthRange.addEventListener("input", () => setLength(lengthRange.value));
+lengthNumber.addEventListener("change", () => setLength(lengthNumber.value));
+
+for (const box of document.querySelectorAll("[data-class]")) {
+  box.addEventListener("change", () => {
+    const name = box.dataset.class;
+    // At least one kind of character stays on.
+    if (!box.checked && CLASSES.filter((other) => rules[other]).length === 1) {
+      box.checked = true;
+      return;
+    }
+    rules[name] = box.checked;
+    showRules();
+    regenerateSoon();
+  });
+}
+
+symbolInput.addEventListener("input", () => {
+  const clean = cleanSymbols(symbolInput.value);
+  if (clean !== symbolInput.value) {
+    const caret = symbolInput.selectionStart - (symbolInput.value.length - clean.length);
+    symbolInput.value = clean;
+    symbolInput.setSelectionRange(caret, caret);
+  }
+  rules.symbolSet = clean;
+  showRules();
+  regenerateSoon();
 });
 
-for (const chip of document.querySelectorAll(".chip")) {
-  chip.addEventListener("click", () => {
-    const name = chip.dataset.class;
-    // At least one kind of character stays on.
-    if (rules[name] && CLASSES.filter((other) => rules[other]).length === 1) return;
-    rules[name] = !rules[name];
+for (const link of document.querySelectorAll("[data-preset]")) {
+  link.addEventListener("click", () => {
+    rules.symbolSet = PRESETS[link.dataset.preset];
+    symbolInput.value = rules.symbolSet;
     showRules();
-    saveRules();
-    generate();
+    regenerateSoon();
   });
 }
 
 ambiguousInput.addEventListener("change", () => {
   rules.avoidAmbiguous = ambiguousInput.checked;
-  saveRules();
-  generate();
+  regenerateSoon();
 });
 
 document.getElementById("regen").addEventListener("click", generate);
@@ -289,7 +345,7 @@ copyButton.addEventListener("click", async () => {
   if (!current) return;
   await copyText(current);
   copyButton.classList.add("done");
-  copyButton.lastElementChild.textContent = "Kopyalandı";
+  copyButton.textContent = "Kopyalandı";
   setTimeout(resetCopy, 1500);
 });
 

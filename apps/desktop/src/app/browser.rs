@@ -95,11 +95,7 @@ impl Keycove {
             }
             Request::Launch => Response::Ok,
             Request::NewLogin { url } => match &self.phase {
-                Phase::Open(view) => {
-                    let view = view.clone();
-                    self.raise(window, cx);
-                    view.update(cx, |view, cx| view.new_login_from_browser(&url, window, cx))
-                }
+                Phase::Open(view) => view.update(cx, |view, cx| view.new_login_from_browser(&url, cx)),
                 _ => Response::error(ErrorCode::Locked, "Keycove kilitli"),
             },
             request => match &self.phase {

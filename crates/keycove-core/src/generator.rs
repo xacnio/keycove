@@ -7,9 +7,19 @@ use zeroize::Zeroize;
 const LOWER: &[u8] = b"abcdefghijklmnopqrstuvwxyz";
 const UPPER: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const DIGITS: &[u8] = b"0123456789";
-const SYMBOLS: &[u8] = b"!@#$%^&*()-_=+[]{};:,.?/~";
+/// Every ASCII punctuation character. Bit `i` of [`PasswordRules::symbol_mask`] allows
+/// `ALL_SYMBOLS[i]`; the first 25 are the default set.
+pub const ALL_SYMBOLS: &[u8; 32] = b"!@#$%^&*()-_=+[]{};:,.?/~'\"`\\|<>";
 /// Characters that are easy to misread when typed from a screen.
 const AMBIGUOUS: &[u8] = b"0O1lI|`'\"";
+
+/// Ready-made symbol sets, for sites that refuse some characters.
+pub const SYMBOL_PRESETS: [(&str, &str); 3] = [
+    ("Varsayılan", "!@#$%^&*()-_=+[]{};:,.?/~"),
+    // Characters that survive URLs, form encoding, SQL quoting and shells without escaping.
+    ("Sorunsuz", "!@#$*-_."),
+    ("Tümü", "!@#$%^&*()-_=+[]{};:,.?/~'\"`\\|<>"),
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PasswordRules {
@@ -18,6 +28,8 @@ pub struct PasswordRules {
     pub uppercase: bool,
     pub digits: bool,
     pub symbols: bool,
+    /// Which of [`ALL_SYMBOLS`] the symbols may use.
+    pub symbol_mask: u32,
     pub avoid_ambiguous: bool,
 }
 
@@ -29,9 +41,31 @@ impl Default for PasswordRules {
             uppercase: true,
             digits: true,
             symbols: true,
+            symbol_mask: DEFAULT_SYMBOLS,
             avoid_ambiguous: false,
         }
     }
+}
+
+/// The first 25 of [`ALL_SYMBOLS`].
+pub const DEFAULT_SYMBOLS: u32 = (1 << 25) - 1;
+
+/// The mask allowing exactly the punctuation in `chars` (anything else is ignored).
+pub fn symbol_mask(chars: &str) -> u32 {
+    chars
+        .bytes()
+        .filter_map(|c| ALL_SYMBOLS.iter().position(|s| *s == c))
+        .fold(0, |mask, index| mask | (1 << index))
+}
+
+/// The punctuation a mask allows, in [`ALL_SYMBOLS`] order.
+pub fn symbol_chars(mask: u32) -> String {
+    ALL_SYMBOLS
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| mask & (1 << index) != 0)
+        .map(|(_, c)| char::from(*c))
+        .collect()
 }
 
 impl PasswordRules {
@@ -39,11 +73,12 @@ impl PasswordRules {
     pub const MAX_LENGTH: usize = 128;
 
     fn classes(&self) -> Vec<Vec<u8>> {
+        let symbols = symbol_chars(self.symbol_mask).into_bytes();
         [
             (self.lowercase, LOWER),
             (self.uppercase, UPPER),
             (self.digits, DIGITS),
-            (self.symbols, SYMBOLS),
+            (self.symbols, symbols.as_slice()),
         ]
         .into_iter()
         .filter(|(enabled, _)| *enabled)
@@ -51,8 +86,9 @@ impl PasswordRules {
             set.iter()
                 .copied()
                 .filter(|c| !(self.avoid_ambiguous && AMBIGUOUS.contains(c)))
-                .collect()
+                .collect::<Vec<u8>>()
         })
+        .filter(|class| !class.is_empty())
         .collect()
     }
 
@@ -119,7 +155,7 @@ mod tests {
             assert!(text.bytes().any(|c| LOWER.contains(&c)));
             assert!(text.bytes().any(|c| UPPER.contains(&c)));
             assert!(text.bytes().any(|c| DIGITS.contains(&c)));
-            assert!(text.bytes().any(|c| SYMBOLS.contains(&c)));
+            assert!(text.bytes().any(|c| symbol_chars(DEFAULT_SYMBOLS).as_bytes().contains(&c)));
         }
     }
 
@@ -172,6 +208,25 @@ mod tests {
             }
         }
         assert!(seen.iter().all(|&count| count > 150), "{seen:?}");
+    }
+
+    #[test]
+    fn uses_only_the_chosen_symbols() {
+        let rules = PasswordRules {
+            length: 128,
+            lowercase: false,
+            uppercase: false,
+            digits: false,
+            symbol_mask: symbol_mask("-_."),
+            ..Default::default()
+        };
+        let password = generate(&rules).unwrap();
+        assert!(password.expose().bytes().all(|c| b"-_.".contains(&c)));
+        assert_eq!(symbol_chars(symbol_mask("'\"x!")), "!'\"");
+        assert_eq!(symbol_chars(DEFAULT_SYMBOLS), SYMBOL_PRESETS[0].1);
+        assert_eq!(symbol_mask(SYMBOL_PRESETS[2].1).count_ones(), 32);
+        // No symbol allowed and nothing else on: refused rather than empty.
+        assert!(generate(&PasswordRules { symbol_mask: 0, ..rules }).is_err());
     }
 
     #[test]

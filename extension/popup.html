@@ -7,49 +7,59 @@
 </head>
 <body>
   <header>
-    <div class="logo"><svg viewBox="0 0 64 64" fill="none"><path d="M13 54V31a19 19 0 0 1 38 0v23" stroke="#fff" stroke-width="7.2" stroke-linecap="round"/><circle cx="32" cy="32" r="6.5" fill="#fff"/><path d="M28.6 35 26.5 46h11l-2.1-11z" fill="#fff"/></svg></div>
-    <div class="brand">Keycove</div>
-    <div id="site" class="site mute"></div>
-    <button id="add" class="icon-btn accent" title="Bu siteye Keycove'da giriş ekle" hidden>
+    <div class="brand">
+      <span class="mark"><svg viewBox="0 0 64 64" fill="none"><path d="M13 54V31a19 19 0 0 1 38 0v23" stroke="#fff" stroke-width="7.2" stroke-linecap="round"/><circle cx="32" cy="32" r="6.5" fill="#fff"/><path d="M28.6 35 26.5 46h11l-2.1-11z" fill="#fff"/></svg></span>
+      Keycove
+    </div>
+    <div id="site" class="site"></div>
+    <button id="add" class="icon" title="Bu site için Keycove'da giriş ekle" hidden>
       <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
     </button>
   </header>
-  <main id="main"><div class="notice mute">Bağlanıyor…</div></main>
-  <footer id="footer" hidden>
-    <section id="gen" class="gen card">
-      <div class="gen-head">
-        <span class="gen-title">Parola üretici</span>
-        <span id="strength" class="strength"></span>
+
+  <nav id="tabs" class="tabs" hidden>
+    <button class="tab on" data-tab="logins">Girişler</button>
+    <button class="tab" data-tab="generator">Parola üret</button>
+  </nav>
+
+  <main id="main"><p class="note">Bağlanıyor…</p></main>
+
+  <section id="generator" class="generator" hidden>
+    <div class="output">
+      <div id="password" class="password mono" aria-live="polite"></div>
+      <button id="regen" class="icon" title="Yeni parola">
+        <svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/><path d="M4 3v5h5"/><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M20 21v-5h-5"/></svg>
+      </button>
+    </div>
+    <div class="strength"><span class="bar"><i id="bar"></i></span><span id="strength"></span></div>
+
+    <div class="form">
+      <div class="field length">
+        <label for="length">Uzunluk</label>
+        <input id="length" type="range" min="8" max="64" step="1">
+        <input id="length-num" class="num" type="number" min="8" max="64">
       </div>
-      <div class="pw-box">
-        <div id="password" class="mono password" aria-live="polite"></div>
-        <button id="regen" class="icon-btn" title="Yeni parola">
-          <svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/><path d="M4 3v5h5"/><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M20 21v-5h-5"/></svg>
-        </button>
+      <label class="check"><input type="checkbox" data-class="uppercase">Büyük harf <span class="hint mono">A–Z</span></label>
+      <label class="check"><input type="checkbox" data-class="lowercase">Küçük harf <span class="hint mono">a–z</span></label>
+      <label class="check"><input type="checkbox" data-class="digits">Rakam <span class="hint mono">0–9</span></label>
+      <div class="check-row">
+        <label class="check"><input type="checkbox" data-class="symbols">Sembol</label>
+        <span id="presets" class="presets">
+          <button class="link" data-preset="default">Varsayılan</button>
+          <button class="link" data-preset="safe" title="URL, form ve SQL'de sorun çıkarmayanlar">Sorunsuz</button>
+          <button class="link" data-preset="all">Tümü</button>
+        </span>
       </div>
-      <div id="meter" class="meter"><i></i><i></i><i></i><i></i></div>
-      <div id="settings" class="settings">
-        <div class="opt-row">
-          <span class="opt-label">Uzunluk</span>
-          <input id="length" type="range" min="8" max="64" step="1">
-          <span id="length-value" class="len mono"></span>
-        </div>
-        <div class="chips">
-          <button class="chip" data-class="uppercase">A–Z</button>
-          <button class="chip" data-class="lowercase">a–z</button>
-          <button class="chip" data-class="digits">0–9</button>
-          <button class="chip" data-class="symbols">!@#</button>
-        </div>
-        <label class="check"><input id="ambiguous" type="checkbox"><span class="box"></span>Karışan karakterleri çıkar <span class="mono mute">0 O 1 l I</span></label>
+      <div id="symbol-box" class="symbols">
+        <input id="symbol-set" class="text mono" spellcheck="false" autocomplete="off" aria-label="İzin verilen semboller">
+        <span class="hint">Sitenin kabul etmediği sembolleri buradan sil.</span>
       </div>
-      <div class="gen-actions">
-        <button id="copy" class="grow">
-          <svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>
-          <span>Kopyala</span>
-        </button>
-      </div>
-    </section>
-  </footer>
+      <label class="check"><input id="ambiguous" type="checkbox">Karışan karakterleri çıkar <span class="hint mono">0 O 1 l I</span></label>
+    </div>
+
+    <button id="copy" class="primary wide">Kopyala</button>
+  </section>
+
   <script src="popup.js" type="module"></script>
 </body>
 </html>

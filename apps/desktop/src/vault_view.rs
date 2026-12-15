@@ -22,6 +22,7 @@ mod backup_page;
 mod bridge_api;
 mod cloud_sync;
 mod linking;
+mod quick_add;
 mod settings_page;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -88,6 +89,8 @@ pub struct VaultView {
     authenticators: Vec<(ItemId, SharedString, SharedString, Totp)>,
     /// The linking panel lists every candidate, not just the matching ones.
     link_open: bool,
+    /// The small window a login from the browser is typed in, while it is open.
+    quick_add: Option<gpui::WindowHandle<gpui_component::Root>>,
     editor: Option<Entity<Editor>>,
     generator: Entity<GeneratorView>,
     toast: Option<(SharedString, Instant)>,
@@ -125,6 +128,7 @@ impl VaultView {
             revealed: None,
             authenticators: Vec::new(),
             link_open: false,
+            quick_add: None,
             editor: None,
             generator,
             toast: None,
@@ -169,10 +173,7 @@ impl VaultView {
                 self.open_editor(None, window, cx);
             }
             "newlogin" => {
-                let _ = self.new_login_from_browser("https://console.ca.ovhcloud.com/manager", window, cx);
-                if let Some(editor) = self.editor.clone() {
-                    editor.update(cx, |editor, cx| editor.demo_rules(window, cx));
-                }
+                let _ = self.new_login_from_browser("https://console.ca.ovhcloud.com/manager", cx);
             }
             "link" | "linkall" => {
                 let found = self.vault().entries().iter().find(|entry| entry.overview.kind == ItemKind::Authenticator);
@@ -402,11 +403,13 @@ impl VaultView {
             Some((id, vault.entry(id)?.overview.clone(), vault.details(id).ok()?))
         });
         let editor = cx.new(|cx| Editor::new(existing, kind, window, cx));
-        self._subscriptions.push(cx.subscribe_in(&editor, window, |this, _, event, window, cx| {
+        self._subscriptions.push(cx.subscribe_in(&editor, window, |this, _, event, _, cx| {
             match event {
                 EditorEvent::Cancel => this.editor = None,
                 EditorEvent::Save(id, overview, details) => {
-                    this.save(*id, (**overview).clone(), details, window, cx);
+                    if this.store(*id, (**overview).clone(), details, cx).is_some() {
+                        this.editor = None;
+                    }
                 }
             }
             cx.notify();
@@ -415,35 +418,34 @@ impl VaultView {
         cx.notify();
     }
 
-    fn save(
+    /// Writes an edited or new item to the vault and selects it. None when it could not be saved.
+    fn store(
         &mut self,
         id: Option<ItemId>,
         overview: keycove_core::Overview,
         details: &std::cell::RefCell<Option<Details>>,
-        _: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        let Some(details) = details.borrow_mut().take() else {
-            return;
-        };
-        let Some(vault) = self.vault.as_mut() else {
-            return;
-        };
+    ) -> Option<ItemId> {
+        let details = details.borrow_mut().take()?;
+        let vault = self.vault.as_mut()?;
         let result = match id {
             Some(id) => vault.update(id, overview, Some(&details)).map(|()| id),
             None => vault.add(overview, &details),
         };
         match result {
             Ok(id) => {
-                self.editor = None;
                 self.search.update(cx, |_, _| {});
                 if self.category == Category::Authenticator {
                     self.load_authenticators(cx);
                 }
                 self.select(Some(id), cx);
                 self.notify_toast("Kaydedildi", cx);
+                Some(id)
             }
-            Err(error) => self.notify_toast(format!("Kaydedilemedi: {error}"), cx),
+            Err(error) => {
+                self.notify_toast(format!("Kaydedilemedi: {error}"), cx);
+                None
+            }
         }
     }
 

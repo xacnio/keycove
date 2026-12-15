@@ -122,6 +122,8 @@ pub struct Editor {
     /// What "Üret" makes, and whether its options are showing.
     rules: PasswordRules,
     rules_open: bool,
+    /// In a window of its own (a login added from the browser): no header and no kind picker.
+    compact: bool,
     /// Redraws the card picture as its fields are typed.
     _subscriptions: Vec<Subscription>,
 }
@@ -219,6 +221,7 @@ impl Editor {
             expiry_length: 0,
             rules: PasswordRules::default(),
             rules_open: false,
+            compact: false,
             _subscriptions: subscriptions,
         };
         if let Some((id, overview, details)) = existing {
@@ -359,6 +362,28 @@ impl Editor {
     /// Length, kinds of characters and strength, under the password field.
     fn render_rules(&self, cx: &mut Context<Self>) -> AnyElement {
         let rules = self.rules;
+        let symbols = rules.symbols.then(|| {
+            crate::symbols::picker("editor-symbols", rules.symbol_mask, cx, |this: &mut Self, mask, window, cx| {
+                this.change_rules(|rules| rules.symbol_mask = mask, window, cx);
+            })
+        });
+        div()
+            .mt(px(2.))
+            .p(px(10.))
+            .rounded(px(8.))
+            .bg(rgb(theme::BG))
+            .border_1()
+            .border_color(rgb(theme::LINE))
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(self.render_rule_row(cx))
+            .children(symbols)
+            .into_any_element()
+    }
+
+    fn render_rule_row(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let rules = self.rules;
         let bits = rules.entropy_bits();
         let (label, color) = match bits {
             bits if bits >= 100. => ("Çok güçlü", theme::SUCCESS),
@@ -378,12 +403,6 @@ impl Editor {
                 .on_click(cx.listener(move |this, _, window, cx| this.change_rules(flip, window, cx)))
         };
         div()
-            .mt(px(2.))
-            .p(px(10.))
-            .rounded(px(8.))
-            .bg(rgb(theme::BG))
-            .border_1()
-            .border_color(rgb(theme::LINE))
             .flex()
             .flex_wrap()
             .items_center()
@@ -420,7 +439,6 @@ impl Editor {
                     .text_color(rgb(color))
                     .child(format!("{label} · {bits:.0} bit")),
             )
-            .into_any_element()
     }
 
     /// Demo: the generator's options open, with a password made.
@@ -430,8 +448,9 @@ impl Editor {
         self.generate_password(window, cx);
     }
 
-    /// A new login for the page the browser is on.
+    /// A new login for the page the browser is on, in its own small window.
     pub fn prefill_login(&mut self, title: &str, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.compact = true;
         self.set(Field::Title, title, window, cx);
         self.set(Field::Url, url, window, cx);
         if let Some(input) = self.input(Field::Username) {
@@ -626,7 +645,7 @@ impl Editor {
 
 impl Render for Editor {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let kind_picker = self.id.is_none().then(|| {
+        let kind_picker = (self.id.is_none() && !self.compact).then(|| {
             div()
                 .flex()
                 .flex_wrap()
@@ -760,7 +779,8 @@ impl Render for Editor {
             .size_full()
             .flex()
             .flex_col()
-            .child(
+            .when(self.compact, |column| column.child(div().h(px(16.)).flex_shrink_0()))
+            .when(!self.compact, |column| column.child(
                 div()
                     .flex()
                     .items_center()
@@ -778,7 +798,7 @@ impl Render for Editor {
                         theme::icon_button("cancel-edit", "X", DIM)
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(EditorEvent::Cancel))),
                     ),
-            )
+            ))
             .child(
                 div()
                     .id("editor-scroll")
