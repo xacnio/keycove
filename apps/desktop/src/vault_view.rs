@@ -153,6 +153,11 @@ impl VaultView {
                 self.revealed = Some(("password".into(), Instant::now()));
             }
             "edit" => self.open_editor(self.selected, window, cx),
+            "cardexpired" => {
+                self.set_category(Category::Kind(ItemKind::Card), cx);
+                let found = self.vault().entries().iter().find(|entry| entry.overview.title == "Eski Maximum").map(|entry| entry.id);
+                self.select(found, cx);
+            }
             "cardvirtual" => {
                 self.set_category(Category::Kind(ItemKind::Card), cx);
                 self.card_filter = CardFilter::Virtual;
@@ -694,6 +699,11 @@ impl VaultView {
                     )
                     .when(overview.has_totp, |row| row.child(tag("2FA")))
                     .when(overview.kind == ItemKind::Passkey, |row| row.child(tag("KEY")))
+                    .children(match crate::cards::stamped_expiry(&overview.extra) {
+                        Some(crate::cards::Expiry::Expired) => Some(alert_tag("SÜRESİ DOLDU", theme::DANGER)),
+                        Some(crate::cards::Expiry::Soon) => Some(alert_tag("DOLUYOR", WARN)),
+                        _ => None,
+                    })
                     .on_click(cx.listener(move |this, _, _, cx| this.select(Some(id), cx)))
                     .into_any_element(),
             )
@@ -1072,10 +1082,37 @@ impl VaultView {
             }
             card_art::back(&number, title, values, WIDTH)
         };
+        let expiry = card.expiry.as_ref().and_then(|expiry| crate::cards::parse_expiry(expiry.expose()));
+        let warning = expiry.and_then(|(year, month)| {
+            let date = format!("{month:02}/{}", year % 100);
+            match crate::cards::expiry_state((year, month), crate::cards::this_month()) {
+                crate::cards::Expiry::Expired => {
+                    Some((theme::DANGER, format!("Bu kartın süresi {date} sonunda doldu. Yenisini aldıysan bilgilerini güncelle.")))
+                }
+                crate::cards::Expiry::Soon => Some((WARN, format!("Bu kartın süresi {date} sonunda doluyor."))),
+                crate::cards::Expiry::Valid => None,
+            }
+        });
         div()
             .flex()
             .flex_col()
             .gap(px(8.))
+            .children(warning.map(|(color, text)| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(9.))
+                    .px(px(12.))
+                    .py(px(9.))
+                    .rounded(px(8.))
+                    .bg(gpui::Rgba { a: 0.1, ..rgb(color) })
+                    .border_1()
+                    .border_color(gpui::Rgba { a: 0.35, ..rgb(color) })
+                    .text_size(px(12.5))
+                    .text_color(rgb(color))
+                    .child(icon("Clock", color, 14.))
+                    .child(text)
+            }))
             .child(div().flex().flex_wrap().gap(px(14.)).child(front).child(back))
             .child(
                 div()
@@ -1423,6 +1460,23 @@ fn row(label: &str, value: impl IntoElement, actions: Vec<AnyElement>) -> AnyEle
                 .child(div().text_size(px(13.)).child(value)),
         )
         .children(actions)
+        .into_any_element()
+}
+
+/// A tag in a warning colour, for expired or expiring cards.
+fn alert_tag(text: &'static str, color: u32) -> AnyElement {
+    div()
+        .px(px(5.))
+        .h(px(16.))
+        .flex()
+        .items_center()
+        .rounded(px(4.))
+        .bg(gpui::Rgba { a: 0.14, ..rgb(color) })
+        .font_family(MONO)
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_size(px(9.))
+        .text_color(rgb(color))
+        .child(text)
         .into_any_element()
 }
 

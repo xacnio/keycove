@@ -116,6 +116,8 @@ pub struct Editor {
     /// The card's kind and virtual flag when the person corrected what the number says.
     card_kind: Option<crate::cards::Kind>,
     card_virtual: Option<bool>,
+    /// The expiry's length before the last change, to tell typing from deleting.
+    expiry_length: usize,
     /// Redraws the card picture as its fields are typed.
     _subscriptions: Vec<Subscription>,
 }
@@ -160,7 +162,22 @@ impl Editor {
                     } else {
                         state.masked(field.masked())
                     };
-                    state.placeholder(field.label())
+                    // Card fields only take what fits them; the rest is refused as it is typed.
+                    let state = match field {
+                        Field::Number => state.validate(|text, _| crate::cards::number_input_ok(text)),
+                        Field::Expiry => state.validate(|text, _| crate::cards::expiry_input_ok(text)),
+                        Field::Cvv => state.validate(|text, _| crate::cards::code_input_ok(text, 4)),
+                        Field::Pin => state.validate(|text, _| crate::cards::code_input_ok(text, 8)),
+                        Field::Holder => state.validate(|text, _| crate::cards::holder_input_ok(text)),
+                        _ => state,
+                    };
+                    state.placeholder(match field {
+                        Field::Number => "0000 0000 0000 0000",
+                        Field::Expiry => "AA/YY",
+                        Field::Cvv => "3 ya da 4 rakam",
+                        Field::Holder => "Kartın üstündeki gibi",
+                        _ => field.label(),
+                    })
                 });
                 (field, input)
             })
@@ -177,6 +194,9 @@ impl Editor {
                     if field == Field::Number {
                         this.name_card(window, cx);
                     }
+                    if field == Field::Expiry {
+                        this.tidy_expiry(window, cx);
+                    }
                     cx.notify();
                 })
             })
@@ -192,6 +212,7 @@ impl Editor {
             auto_title: None,
             card_kind: None,
             card_virtual: None,
+            expiry_length: 0,
             _subscriptions: subscriptions,
         };
         if let Some((id, overview, details)) = existing {
@@ -205,6 +226,17 @@ impl Editor {
     fn focus_first(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(input) = fields_for(self.kind).first().and_then(|&field| self.input(field)) {
             input.update(cx, |input, cx| input.focus(window, cx));
+        }
+    }
+
+    /// Puts the slash into the expiry as it is typed, and pads a single-digit month.
+    fn tidy_expiry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.value(Field::Expiry, cx);
+        let growing = text.len() > self.expiry_length;
+        self.expiry_length = text.len();
+        if let Some(tidy) = crate::cards::tidy_expiry(&text, growing) {
+            self.expiry_length = tidy.len();
+            self.set(Field::Expiry, &tidy, window, cx);
         }
     }
 
@@ -370,8 +402,19 @@ impl Editor {
                 overview.subtitle = self.value(Field::Account, cx);
             }
             ItemKind::Card => {
-                let number = self.value(Field::Number, cx);
-                let digits: String = number.chars().filter(char::is_ascii_digit).collect();
+                // Kept in its printed groups, whatever spacing it was typed with.
+                let number = crate::cards::format(&self.value(Field::Number, cx));
+                let digits = crate::cards::digits(&number);
+                let expiry = self.value(Field::Expiry, cx);
+                if !expiry.is_empty() && crate::cards::parse_expiry(&expiry).is_none() {
+                    return self.fail("Son kullanma tarihini AA/YY olarak yaz, örneğin 08/29.".into(), cx);
+                }
+                if let Some(cvv) = self.secret(Field::Cvv, cx)
+                    && cvv.len() < 3
+                {
+                    return self.fail("Güvenlik kodu 3 ya da 4 rakam olur.".into(), cx);
+                }
+                crate::cards::stamp_expiry(&mut overview.extra, &expiry);
                 overview.subtitle = if digits.len() >= 4 {
                     format!("•••• {}", &digits[digits.len() - 4..])
                 } else {

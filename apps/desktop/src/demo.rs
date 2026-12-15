@@ -73,10 +73,12 @@ fn seed(vault: &mut UnlockedVault) {
         ("Bonus Kart", "5570 2300 0000 0002", "08/29"),
         ("Axess", "4796 8000 0000 0003", "11/28"),
         ("Bankkart", "9792 8600 0000 0000", "03/30"),
+        ("Eski Maximum", "4543 6000 0000 0003", "05/24"),
     ] {
         let mut card = Overview::new(ItemKind::Card, title);
         card.subtitle = format!("•••• {}", &number[number.len() - 4..]);
         crate::cards::stamp(&mut card.extra, &crate::cards::lookup(number));
+        crate::cards::stamp_expiry(&mut card.extra, expiry);
         let _ = vault.add(
             card,
             &Details {

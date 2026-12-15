@@ -181,6 +181,9 @@ pub fn face(face: Face, width: f32) -> AnyElement {
         .child(div().flex_1())
         .children(reveal);
 
+    // An expired card's date is printed in red, with the caption saying so.
+    let expired = cards::parse_expiry(face.expiry)
+        .is_some_and(|expiry| cards::expiry_state(expiry, cards::this_month()) == cards::Expiry::Expired);
     let holder = if face.holder.is_empty() { "AD SOYAD".to_owned() } else { face.holder.to_uppercase() };
     let expiry = if face.expiry.is_empty() { "AA/YY".to_owned() } else { face.expiry.to_owned() };
     let bottom = div()
@@ -209,17 +212,32 @@ pub fn face(face: Face, width: f32) -> AnyElement {
         )
         .child(
             div()
+                .flex_shrink_0()
                 .flex()
                 .flex_col()
                 .gap(s(3.))
-                .child(caption("SON KULLANMA"))
+                .child(if expired {
+                    div()
+                        .text_size(s(8.5))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(hsla(0., 0.95, 0.78, 1.))
+                        .child("SÜRESİ DOLDU")
+                } else {
+                    caption("SON KULLANMA")
+                })
                 .child(
                     div().flex().child(copyable(
                         "expiry",
                         div()
                             .font_family(MONO)
                             .text_size(s(12.))
-                            .text_color(white(if face.expiry.is_empty() { 0.45 } else { 0.92 }))
+                            .whitespace_nowrap()
+                            .when(expired, |date| {
+                                date.px(s(4.)).rounded(s(3.)).bg(hsla(0., 0.85, 0.5, 0.85)).text_color(white(1.))
+                            })
+                            .when(!expired, |date| {
+                                date.text_color(white(if face.expiry.is_empty() { 0.45 } else { 0.92 }))
+                            })
                             .child(expiry),
                         copy_expiry,
                         k,

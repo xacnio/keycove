@@ -209,6 +209,101 @@ pub fn suggested_title(number: &str) -> Option<String> {
     }
 }
 
+/// What may be typed into the number field: digits, with spaces or dashes between groups.
+pub fn number_input_ok(text: &str) -> bool {
+    text.chars().all(|c| c.is_ascii_digit() || c == ' ' || c == '-') && digits(text).len() <= 19
+}
+
+/// What may be typed into a code field (security code, PIN): up to `max` digits.
+pub fn code_input_ok(text: &str, max: usize) -> bool {
+    text.len() <= max && text.chars().all(|c| c.is_ascii_digit())
+}
+
+/// What may be typed into the holder field: a name, without digits or symbols.
+pub fn holder_input_ok(text: &str) -> bool {
+    text.chars().count() <= 40 && text.chars().all(|c| c.is_alphabetic() || matches!(c, ' ' | '.' | '\'' | '-'))
+}
+
+/// What may be typed into the expiry field on the way to `MM/YY`: no month above 12.
+pub fn expiry_input_ok(text: &str) -> bool {
+    let (month, year) = match text.split_once('/') {
+        Some((month, year)) => (month, Some(year)),
+        None => (text, None),
+    };
+    let numeric = |part: &str| part.chars().all(|c| c.is_ascii_digit());
+    if !numeric(month) || !year.is_none_or(numeric) {
+        return false;
+    }
+    if year.is_some() && month.len() != 2 || year.is_some_and(|year| year.len() > 2) {
+        return false;
+    }
+    // Typed or pasted without the slash: "0829".
+    let (month, year_len) = if year.is_none() && month.len() > 2 { (&month[..2], month.len() - 2) } else { (month, 0) };
+    if month.len() > 2 || year_len > 2 {
+        return false;
+    }
+    month.len() < 2 || matches!(month.parse::<u32>(), Ok(1..=12))
+}
+
+/// The expiry field tidied while typing: "8" → "08/", "08" → "08/", "0829" → "08/29".
+/// `growing` is whether the text just got longer, so deleting the slash is left alone.
+pub fn tidy_expiry(text: &str, growing: bool) -> Option<String> {
+    let digits = digits(text);
+    let tidy = match digits.len() {
+        1 if growing && digits.as_str() > "1" => format!("0{digits}/"),
+        2 if growing && !text.contains('/') => format!("{digits}/"),
+        3 | 4 if !text.contains('/') => format!("{}/{}", &digits[..2], &digits[2..]),
+        _ => return None,
+    };
+    (tidy != text).then_some(tidy)
+}
+
+/// `(year, month)` of a `MM/YY` expiry, with the full year.
+pub fn parse_expiry(text: &str) -> Option<(i32, u32)> {
+    let (month, year) = text.trim().split_once('/')?;
+    let month: u32 = month.trim().parse().ok().filter(|month| (1..=12).contains(month))?;
+    let year = year.trim();
+    let year: i32 = match year.len() {
+        2 => 2000 + year.parse::<i32>().ok()?,
+        4 => year.parse().ok()?,
+        _ => return None,
+    };
+    Some((year, month))
+}
+
+/// Where a card stands against its expiry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Expiry {
+    Valid,
+    /// Its last month is this month or next.
+    Soon,
+    Expired,
+}
+
+/// A card works through the last day of its expiry month.
+pub fn expiry_state(expiry: (i32, u32), today: (i32, u32)) -> Expiry {
+    let months = |(year, month): (i32, u32)| year * 12 + month as i32;
+    match months(expiry) - months(today) {
+        ..0 => Expiry::Expired,
+        0 | 1 => Expiry::Soon,
+        _ => Expiry::Valid,
+    }
+}
+
+/// The current `(year, month)`, in UTC.
+pub fn this_month() -> (i32, u32) {
+    // Howard Hinnant's days-to-civil.
+    let days = keycove_core::now_ms().div_euclid(86_400_000) + 719_468;
+    let era = days.div_euclid(146_097);
+    let day_of_era = days - era * 146_097;
+    let year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted = (5 * day_of_year + 2) / 153;
+    let month = if shifted < 10 { shifted + 3 } else { shifted - 9 };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    (year as i32, month as u32)
+}
+
 /// The number in its printed groups: `4242 4242 4242 4242`, `3782 822463 10005`.
 pub fn format(number: &str) -> String {
     let digits = digits(number);
@@ -277,6 +372,26 @@ pub fn stamp(extra: &mut keycove_core::model::Extra, info: &Info) {
     set(NETWORK_KEY, info.network.map(Network::name));
     set(KIND_KEY, info.kind.map(Kind::key));
     extra.insert(VIRTUAL_KEY.to_owned(), serde_json::Value::Bool(info.virtual_only));
+}
+
+const EXPIRY_KEY: &str = "card_expiry";
+
+/// Records the expiry month in the overview, so the list can flag expired cards.
+pub fn stamp_expiry(extra: &mut keycove_core::model::Extra, expiry: &str) {
+    match parse_expiry(expiry) {
+        Some((year, month)) => {
+            extra.insert(EXPIRY_KEY.to_owned(), serde_json::Value::String(format!("{year:04}-{month:02}")));
+        }
+        None => {
+            extra.remove(EXPIRY_KEY);
+        }
+    }
+}
+
+/// Where the card recorded in `extra` stands against its expiry, if it has one.
+pub fn stamped_expiry(extra: &keycove_core::model::Extra) -> Option<Expiry> {
+    let (year, month) = extra.get(EXPIRY_KEY)?.as_str()?.split_once('-')?;
+    Some(expiry_state((year.parse().ok()?, month.parse().ok()?), this_month()))
 }
 
 /// The kind recorded by `stamp`.
@@ -410,6 +525,38 @@ mod tests {
         assert_eq!(troy.issuer, Some("İş Bankası"));
         assert_eq!(troy.network, Some(Network::Troy));
         assert_eq!(lookup("5400 61").issuer, Some("Yapı Kredi"));
+    }
+
+    #[test]
+    fn keeps_fields_to_their_shape() {
+        assert!(number_input_ok("4543 6000-0000"));
+        assert!(!number_input_ok("4543a"));
+        assert!(!number_input_ok("12345678901234567890"));
+        assert!(code_input_ok("123", 4) && !code_input_ok("12a", 4) && !code_input_ok("12345", 4));
+        assert!(holder_input_ok("Ayşe O'Neil-Çetin") && !holder_input_ok("Ali 2"));
+        for good in ["", "0", "1", "08", "12", "08/", "08/2", "08/29", "0829"] {
+            assert!(expiry_input_ok(good), "{good}");
+        }
+        for bad in ["13", "00", "8/29", "08/295", "08/2a", "a", "08299"] {
+            assert!(!expiry_input_ok(bad), "{bad}");
+        }
+        assert_eq!(tidy_expiry("8", true).as_deref(), Some("08/"));
+        assert_eq!(tidy_expiry("1", true), None);
+        assert_eq!(tidy_expiry("08", true).as_deref(), Some("08/"));
+        assert_eq!(tidy_expiry("08", false), None);
+        assert_eq!(tidy_expiry("0829", true).as_deref(), Some("08/29"));
+    }
+
+    #[test]
+    fn knows_expired_cards() {
+        assert_eq!(parse_expiry("08/29"), Some((2029, 8)));
+        assert_eq!(parse_expiry("13/29"), None);
+        assert_eq!(expiry_state((2026, 11), (2026, 12)), Expiry::Expired);
+        assert_eq!(expiry_state((2026, 12), (2026, 12)), Expiry::Soon);
+        assert_eq!(expiry_state((2027, 1), (2026, 12)), Expiry::Soon);
+        assert_eq!(expiry_state((2027, 2), (2026, 12)), Expiry::Valid);
+        let (year, month) = this_month();
+        assert!((2024..2100).contains(&year) && (1..=12).contains(&month));
     }
 
     #[test]
