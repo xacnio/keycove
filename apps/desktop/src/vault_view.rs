@@ -90,6 +90,7 @@ impl VaultView {
             _subscriptions: subscriptions,
         };
         view.select_first_visible(cx);
+        view.check_hello(cx);
         view
     }
 

@@ -5,6 +5,7 @@ mod app;
 mod demo;
 mod editor;
 mod generator_view;
+mod hello;
 mod platform;
 mod secure_input;
 mod store;

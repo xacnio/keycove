@@ -22,6 +22,11 @@ pub(super) struct State {
     new: Entity<SecureInput>,
     confirm: Entity<SecureInput>,
     password_message: Option<(SharedString, bool)>,
+    /// `None` until the system has answered.
+    hello_available: Option<bool>,
+    hello_enabled: bool,
+    hello_busy: bool,
+    hello_message: Option<(SharedString, bool)>,
 }
 
 struct Preview {
@@ -66,6 +71,10 @@ impl State {
                 new,
                 confirm,
                 password_message: None,
+                hello_available: None,
+                hello_enabled: crate::hello::is_enabled(),
+                hello_busy: false,
+                hello_message: None,
             },
             subscriptions,
         )
@@ -94,6 +103,59 @@ impl VaultView {
             self.notify_toast(format!("Ayarlar kaydedilemedi: {error}"), cx);
         }
         cx.notify();
+    }
+
+    /// Asks the system once whether Hello can be used here.
+    pub(super) fn check_hello(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let available = cx.background_executor().spawn(async { crate::hello::available() }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.settings_page.hello_available = Some(available);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn toggle_hello(&mut self, cx: &mut Context<Self>) {
+        let page = &mut self.settings_page;
+        if page.hello_busy {
+            return;
+        }
+        page.hello_message = None;
+        if page.hello_enabled {
+            crate::hello::disable();
+            page.hello_enabled = false;
+            page.hello_message = Some(("Windows Hello kapatıldı".into(), true));
+            cx.notify();
+            return;
+        }
+        let Some(vault) = self.vault.as_ref() else {
+            return;
+        };
+        let key = vault.export_vault_key();
+        let vault_id = vault.header().vault_id;
+        self.settings_page.hello_busy = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { crate::hello::enable(&key, vault_id) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let page = &mut this.settings_page;
+                page.hello_busy = false;
+                match result {
+                    Ok(()) => {
+                        page.hello_enabled = true;
+                        page.hello_message = Some(("Hazır: kilit ekranında Windows Hello ile açabilirsin".into(), true));
+                    }
+                    Err(error) => page.hello_message = Some((error.into(), false)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn pick_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -269,6 +331,7 @@ impl VaultView {
                             .child("Ayarlar"),
                     )
                     .child(self.render_import(cx))
+                    .child(self.render_hello(cx))
                     .child(self.render_security(cx))
                     .child(self.render_password(cx))
                     .child(render_about()),
@@ -326,7 +389,77 @@ impl VaultView {
                 .child(row("Otomatik kilit", "Bu kadar süre işlem yapılmazsa kasa kilitlenir.", lock))
                 .child(row("Panoyu temizle", "Kopyalanan parola bu süre sonra panodan silinir.", clipboard))
                 .child(row("Parolayı gizle", "Gösterilen parola bu süre sonra yeniden gizlenir.", reveal))
+                .child(row(
+                    "Windows ile birlikte kilitle",
+                    "Win+L, ekran kilidi ya da uyku moduna geçince kasa da kilitlenir.",
+                    vec![
+                        div()
+                            .id("lock-with-system")
+                            .cursor_pointer()
+                            .child(toggle(settings.lock_with_system))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.set_setting(cx, |settings| settings.lock_with_system = !settings.lock_with_system)
+                            }))
+                            .into_any_element(),
+                    ],
+                ))
                 .into_any_element(),
+        )
+    }
+
+    fn render_hello(&self, cx: &mut Context<Self>) -> AnyElement {
+        let page = &self.settings_page;
+        let body = match page.hello_available {
+            None => div().text_size(px(12.)).text_color(rgb(MUTE)).child("Kontrol ediliyor…"),
+            Some(false) => div()
+                .text_size(px(12.))
+                .text_color(rgb(MUTE))
+                .child("Bu bilgisayarda Windows Hello kurulu değil. Ayarlar › Hesaplar › Oturum açma seçenekleri'nden PIN, yüz ya da parmak izi ekleyebilirsin."),
+            Some(true) => {
+                let on = page.hello_enabled;
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .id("hello-toggle")
+                            .flex()
+                            .items_center()
+                            .gap(px(12.))
+                            .cursor_pointer()
+                            .child(toggle(on))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .child(
+                                        div()
+                                            .text_size(px(12.5))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .child(if page.hello_busy { "Windows Hello bekleniyor…" } else { "Windows Hello ile kilidi aç" }),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(11.))
+                                            .text_color(rgb(MUTE))
+                                            .child("Anahtar TPM'de kalır; yüzün, parmak izin ya da PIN'in olmadan çalışmaz. Ana parola her zaman çalışmaya devam eder."),
+                                    ),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_hello(cx))),
+                    )
+                    .children(page.hello_message.as_ref().map(|(message, good)| {
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(if *good { ACCENT } else { DANGER }))
+                            .child(message.clone())
+                    }))
+            }
+        };
+        section(
+            "Hello",
+            "Windows Hello",
+            "Her seferinde ana parolayı yazmadan, yüzün ya da parmak izinle aç.",
+            body.into_any_element(),
         )
     }
 
@@ -587,6 +720,20 @@ fn option(
         })
         .child(text)
         .on_click(cx.listener(move |this, _, _, cx| this.set_setting(cx, &apply)))
+        .into_any_element()
+}
+
+fn toggle(on: bool) -> AnyElement {
+    div()
+        .w(px(34.))
+        .h(px(20.))
+        .flex_shrink_0()
+        .rounded_full()
+        .p(px(3.))
+        .flex()
+        .when(on, |track| track.justify_end().bg(theme::accent_fill()))
+        .when(!on, |track| track.bg(rgba(0xffffff1c)))
+        .child(div().size(px(14.)).rounded_full().bg(rgb(0xffffff)))
         .into_any_element()
 }
 

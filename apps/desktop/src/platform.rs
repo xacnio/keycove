@@ -95,6 +95,28 @@ pub fn exclude_from_capture(window: &Window) {
     let _ = window;
 }
 
+/// True while Windows shows the lock screen (Win+L, screen saver lock, switching user).
+pub fn session_locked() -> bool {
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::StationsAndDesktops::{
+            CloseDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_SWITCHDESKTOP, OpenInputDesktop, SwitchDesktop,
+        };
+        // SAFETY: the handle is closed before returning. When the secure desktop is active the
+        // input desktop cannot be opened or switched to.
+        unsafe {
+            let Ok(desktop) = OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_SWITCHDESKTOP) else {
+                return true;
+            };
+            let switched = SwitchDesktop(desktop).is_ok();
+            let _ = CloseDesktop(desktop);
+            !switched
+        }
+    }
+    #[cfg(not(windows))]
+    false
+}
+
 /// Keeps crash dumps (which would hold decrypted memory) from being written or sent.
 pub fn harden_process() {
     #[cfg(windows)]

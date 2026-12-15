@@ -64,6 +64,8 @@ pub struct Settings {
     pub clipboard_seconds: u32,
     /// Seconds a revealed password stays visible.
     pub reveal_seconds: u32,
+    /// Lock when Windows locks or the computer sleeps.
+    pub lock_with_system: bool,
 }
 
 impl Default for Settings {
@@ -72,6 +74,7 @@ impl Default for Settings {
             auto_lock_minutes: 5,
             clipboard_seconds: 30,
             reveal_seconds: 15,
+            lock_with_system: true,
         }
     }
 }

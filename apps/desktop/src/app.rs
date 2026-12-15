@@ -79,7 +79,11 @@ impl Keycove {
         }
         if store::vault_exists() {
             match Vault::open(&store::vault_path()) {
-                Ok(vault) => app.show_unlock(Some(vault), window, cx),
+                Ok(vault) => {
+                    app.show_unlock(Some(vault), window, cx);
+                    // At launch, offer Hello right away (not after an idle lock).
+                    app.unlock_with_hello(window, cx);
+                }
                 Err(error) => app.phase = Phase::Broken(error.to_string().into()),
             }
         } else {
@@ -260,6 +264,50 @@ impl Keycove {
         .detach();
     }
 
+    fn unlock_with_hello(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy || !crate::hello::is_enabled() {
+            return;
+        }
+        let Phase::Unlock { vault, .. } = &mut self.phase else {
+            return;
+        };
+        let Some(locked) = vault.take() else {
+            return;
+        };
+        let vault_id = locked.header().vault_id;
+        self.busy = true;
+        self.error = None;
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    match crate::hello::unlock(vault_id) {
+                        Ok(key) => locked
+                            .unlock_with_key(key)
+                            .map_err(|failed| (*failed.vault, failed.error.to_string())),
+                        Err(error) => Err((locked, error)),
+                    }
+                })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.busy = false;
+                match result {
+                    Ok(vault) => this.open(vault, window, cx),
+                    Err((locked, error)) => {
+                        if let Phase::Unlock { vault, password, .. } = &mut this.phase {
+                            *vault = Some(locked);
+                            password.read(cx).focus(window);
+                        }
+                        this.error = Some(error.into());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn open(&mut self, vault: UnlockedVault, window: &mut Window, cx: &mut Context<Self>) {
         self._subscriptions.clear();
         let settings = self.settings.clone();
@@ -289,15 +337,23 @@ impl Keycove {
     /// One tick a second: TOTP codes, reveal timeouts and the idle lock.
     fn start_ticker(&self, window: &Window, cx: &mut Context<Self>) {
         cx.spawn_in(window, async move |this, cx| {
+            let mut last_tick = std::time::SystemTime::now();
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
+                // A long gap between ticks means the computer was asleep.
+                let now = std::time::SystemTime::now();
+                let slept = now.duration_since(last_tick).is_ok_and(|gap| gap > Duration::from_secs(30));
+                last_tick = now;
                 let alive = this.update_in(cx, |this, window, cx| {
                     if let Phase::Open(view) = &this.phase {
-                        let limit = view.update(cx, |view, cx| {
+                        let (limit, with_system) = view.update(cx, |view, cx| {
                             view.tick(cx);
-                            u64::from(view.settings().auto_lock_minutes)
+                            let settings = view.settings();
+                            (u64::from(settings.auto_lock_minutes), settings.lock_with_system)
                         });
-                        if limit > 0 && this.last_input.elapsed() > Duration::from_secs(limit * 60) {
+                        let idle = limit > 0 && this.last_input.elapsed() > Duration::from_secs(limit * 60);
+                        let system = with_system && (slept || crate::platform::session_locked());
+                        if idle || system {
                             this.lock(window, cx);
                         }
                     }
@@ -428,6 +484,17 @@ impl Keycove {
                         .w_full()
                         .on_click(cx.listener(|this, _, window, cx| this.unlock(window, cx))),
                 )
+                .when(secret_key.is_none() && crate::hello::is_enabled(), |column| {
+                    column.child(
+                        theme::ghost_button("hello")
+                            .w_full()
+                            .h(px(40.))
+                            .justify_center()
+                            .child(icon("Hello", theme::ACCENT, 15.))
+                            .child("Windows Hello ile aç")
+                            .on_click(cx.listener(|this, _, window, cx| this.unlock_with_hello(window, cx))),
+                    )
+                })
                 .child(security_chips()),
         )
     }
