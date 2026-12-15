@@ -73,31 +73,57 @@ impl Overview {
     }
 }
 
+const SECOND_LEVEL: &[&str] = &[
+    "co", "com", "org", "net", "gov", "edu", "ac", "gen", "web", "biz", "info", "k12", "bel", "av", "dr",
+    "pol", "tsk", "name", "tv",
+];
+
+/// The host of a URL, lowercased, without `www.`, port or credentials.
+pub fn host_of(url: &str) -> String {
+    let rest = url.trim().split("://").last().unwrap_or(url);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let authority = authority.rsplit('@').next().unwrap_or(authority);
+    let host = if authority.starts_with('[') {
+        authority.split(']').next().map(|h| format!("{h}]")).unwrap_or_default()
+    } else {
+        authority.split(':').next().unwrap_or_default().to_owned()
+    };
+    let host = host.trim_end_matches('.').to_lowercase();
+    host.strip_prefix("www.").map(str::to_owned).unwrap_or(host)
+}
+
+/// The part of a host that one owner controls: `accounts.google.com` → `google.com`,
+/// `giris.example.com.tr` → `example.com.tr`. IP addresses and single labels are kept whole.
+pub fn registrable_domain(url: &str) -> String {
+    let host = host_of(url);
+    if host.parse::<std::net::IpAddr>().is_ok() || host.starts_with('[') || !host.contains('.') {
+        return host;
+    }
+    let labels: Vec<&str> = host.split('.').collect();
+    let count = labels.len();
+    let keep = if count >= 3 && labels[count - 1].len() == 2 && SECOND_LEVEL.contains(&labels[count - 2]) {
+        3
+    } else {
+        2
+    };
+    labels[count.saturating_sub(keep)..].join(".")
+}
+
+/// Whether two URLs belong to the same site, for offering and filling logins.
+pub fn same_site(a: &str, b: &str) -> bool {
+    let a = registrable_domain(a);
+    !a.is_empty() && a == registrable_domain(b)
+}
+
 /// A display name for a site: `https://accounts.google.com/x` → `Google`,
 /// `www.example.co.uk` → `Example`.
 pub fn site_name(url: &str) -> String {
-    let host = url
-        .split("://")
-        .last()
-        .unwrap_or(url)
-        .split(['/', '?', '#', ':', '@'])
-        .next()
-        .unwrap_or_default()
-        .trim_end_matches('.');
-    if host.parse::<std::net::Ipv4Addr>().is_ok() || !host.contains('.') {
-        return host.to_owned();
+    let host = host_of(url);
+    if host.parse::<std::net::IpAddr>().is_ok() || !host.contains('.') {
+        return host;
     }
-    let labels: Vec<&str> = host.split('.').collect();
-    const SECOND_LEVEL: &[&str] = &[
-        "co", "com", "org", "net", "gov", "edu", "ac", "gen", "web", "biz", "info", "k12", "bel", "av",
-        "dr", "pol", "tsk", "name", "tv",
-    ];
-    let count = labels.len();
-    let name = if count >= 3 && labels[count - 1].len() == 2 && SECOND_LEVEL.contains(&labels[count - 2]) {
-        labels[count - 3]
-    } else {
-        labels[count - 2]
-    };
+    let domain = registrable_domain(url);
+    let name = domain.split('.').next().unwrap_or(&domain);
     let mut chars = name.chars();
     chars
         .next()
@@ -222,5 +248,18 @@ mod site_name_tests {
         assert_eq!(site_name("github.com"), "Github");
         assert_eq!(site_name("http://192.168.1.1:8080/"), "192.168.1.1");
         assert_eq!(site_name("localhost"), "localhost");
+    }
+
+    #[test]
+    fn matches_sites() {
+        use super::{registrable_domain, same_site};
+        assert_eq!(registrable_domain("https://user:pw@Accounts.Google.com:443/x"), "google.com");
+        assert_eq!(registrable_domain("giris.hepsiburada.com"), "hepsiburada.com");
+        assert_eq!(registrable_domain("https://www.turkiye.gov.tr/"), "turkiye.gov.tr");
+        assert!(same_site("https://github.com/login", "https://gist.github.com"));
+        assert!(!same_site("https://github.com", "https://github.com.evil.io"));
+        assert!(!same_site("https://notgithub.com", "https://github.com"));
+        assert!(same_site("http://192.168.1.1:8080", "192.168.1.1"));
+        assert!(!same_site("", ""));
     }
 }
