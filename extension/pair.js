@@ -29,7 +29,9 @@ async function start() {
     not_running: "Keycove çalışmıyor.",
     no_host: "Keycove bu bilgisayarda bulunamadı.",
   };
-  status.textContent = messages[reply?.error] || reply?.message || "Bağlanılamadı.";
+  // Keycove says why it refused (rejected, or nobody answered in time).
+  const told = reply?.error === "denied" && reply?.message ? `${reply.message}.` : "";
+  status.textContent = told || messages[reply?.error] || reply?.message || "Bağlanılamadı.";
   retry.hidden = false;
 }
 

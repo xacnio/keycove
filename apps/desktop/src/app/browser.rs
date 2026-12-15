@@ -26,6 +26,11 @@ const PAIR_TIMEOUT: Duration = Duration::from_secs(120);
 impl Keycove {
     /// Starts the pipe server and the loop that answers it on the UI thread.
     pub(super) fn start_bridge(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A demo run must not take the pipe from the real app, nor touch the browsers' registry.
+        #[cfg(debug_assertions)]
+        if crate::demo::enabled() {
+            return;
+        }
         let (sender, mut receiver) = mpsc::unbounded::<Incoming>();
         bridge::start(sender);
         cx.spawn_in(window, async move |this, cx| {
@@ -37,13 +42,20 @@ impl Keycove {
             }
         })
         .detach();
-        #[cfg(debug_assertions)]
-        let demo = crate::demo::enabled();
-        #[cfg(not(debug_assertions))]
-        let demo = false;
-        if !demo {
-            let _ = bridge::register_native_host();
-        }
+        let _ = bridge::register_native_host();
+    }
+
+    /// Demo: the pairing dialog as a browser would raise it.
+    #[cfg(debug_assertions)]
+    pub(super) fn demo_pairing(&mut self) {
+        let (reply, _) = oneshot::channel();
+        self.pending_pair = Some(PendingPair {
+            client: "demo".into(),
+            browser: "Google Chrome".into(),
+            code: "969 658".into(),
+            reply,
+            serial: 0,
+        });
     }
 
     fn vault_state(&self) -> VaultState {
@@ -111,11 +123,23 @@ impl Keycove {
             serial,
         });
         crate::platform::bring_to_front(window);
+        // A window coming back from the tray is shown asynchronously; take the foreground again
+        // once it is on screen.
+        cx.spawn_in(window, async move |_, cx| {
+            cx.background_executor().timer(Duration::from_millis(200)).await;
+            let _ = cx.update(|window, _| crate::platform::bring_to_front(window));
+        })
+        .detach();
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(PAIR_TIMEOUT).await;
             let _ = this.update(cx, |this, cx| {
-                if this.pending_pair.as_ref().is_some_and(|pending| pending.serial == serial) {
-                    this.answer_pair(false, cx);
+                if this.pending_pair.as_ref().is_some_and(|pending| pending.serial == serial)
+                    && let Some(pending) = this.pending_pair.take()
+                {
+                    let _ = pending
+                        .reply
+                        .send(Response::error(ErrorCode::Denied, "Keycove'da onay verilmedi, süre doldu"));
+                    cx.notify();
                 }
             });
         })
@@ -223,8 +247,10 @@ impl Keycove {
             );
         Some(
             div()
+                .id("pairing")
                 .absolute()
                 .inset_0()
+                .occlude()
                 .bg(rgba(0x000000a6))
                 .child(centered(dialog))
                 .into_any_element(),

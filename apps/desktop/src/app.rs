@@ -111,6 +111,9 @@ impl Keycove {
                     app.show_unlock(Some(vault.lock()), window, cx);
                 } else {
                     app.open(vault, window, cx);
+                    if screen == "pair" {
+                        app.demo_pairing();
+                    }
                     if let Phase::Open(view) = &app.phase {
                         view.update(cx, |view, cx| view.show_page(&screen, window, cx));
                     }
@@ -443,6 +446,7 @@ impl Render for Keycove {
         let open = matches!(self.phase, Phase::Open(_));
         div()
             .id("root")
+            .relative()
             .size_full()
             .flex()
             .flex_col()

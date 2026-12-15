@@ -108,7 +108,46 @@ pub fn bring_to_front(window: &gpui::Window) {
     if crate::demo::quiet() {
         return;
     }
+    #[cfg(windows)]
+    if let Some(hwnd) = hwnd(window) {
+        take_foreground(hwnd);
+        return;
+    }
     window.activate_window();
+}
+
+/// Windows lets only the foreground program raise a window; a request coming through the
+/// browser bridge arrives while the browser is in front. Sharing the foreground thread's input
+/// queue for a moment lifts that lock. If Windows still refuses, the taskbar button flashes.
+#[cfg(windows)]
+fn take_foreground(hwnd: windows::Win32::Foundation::HWND) {
+    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        BringWindowToTop, FLASHW_ALL, FLASHW_TIMERNOFG, FLASHWINFO, FlashWindowEx, GetForegroundWindow,
+        GetWindowThreadProcessId, SetForegroundWindow,
+    };
+    // SAFETY: plain window calls; the input queues are detached again before returning.
+    unsafe {
+        let current = GetCurrentThreadId();
+        let foreground = GetWindowThreadProcessId(GetForegroundWindow(), None);
+        let attached =
+            foreground != 0 && foreground != current && AttachThreadInput(current, foreground, true).as_bool();
+        let _ = BringWindowToTop(hwnd);
+        let _ = SetForegroundWindow(hwnd);
+        if attached {
+            let _ = AttachThreadInput(current, foreground, false);
+        }
+        if GetForegroundWindow() != hwnd {
+            let flash = FLASHWINFO {
+                cbSize: size_of::<FLASHWINFO>() as u32,
+                hwnd,
+                dwFlags: FLASHW_ALL | FLASHW_TIMERNOFG,
+                uCount: 0,
+                dwTimeout: 0,
+            };
+            let _ = FlashWindowEx(&flash);
+        }
+    }
 }
 
 /// Shows a hidden or minimized window without taking the foreground.

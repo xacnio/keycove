@@ -142,8 +142,9 @@ chrome.tabs.onUpdated.addListener((tabId, change) => {
 chrome.tabs.onRemoved.addListener((tabId) => saveOffers.delete(tabId));
 
 async function handle(message, sender) {
-  // Page scripts get answers for their own frame's address, never one they claim.
-  const fromPage = Boolean(sender.tab);
+  // Page scripts get answers for their own frame's address, never one they claim. The extension's
+  // own pages (the pairing window) also arrive with a tab, so tell them apart by address.
+  const fromPage = !String(sender.url || "").startsWith(chrome.runtime.getURL(""));
   const frameUrl = sender.url;
   switch (message.op) {
     case "state":
