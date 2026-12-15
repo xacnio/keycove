@@ -3,10 +3,12 @@
 
 mod encoding;
 mod error;
+pub mod audit;
 pub mod generator;
 mod id;
 pub mod import;
 pub mod model;
+pub mod strength;
 mod secret_string;
 pub mod totp;
 pub mod vault;

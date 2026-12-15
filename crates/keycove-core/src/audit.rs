@@ -1,0 +1,217 @@
+//! Security audit: weak, reused and old passwords, and sites that offer 2FA you have not set up.
+//!
+//! Runs entirely offline. Each item's secrets are opened, checked and wiped one at a time;
+//! reuse is found by comparing SHA-256 digests, which are wiped when the audit ends.
+
+use crate::model::ItemKind;
+use crate::strength::{Strength, estimate};
+use crate::vault::UnlockedVault;
+use crate::{ItemId, Result};
+use sha2::{Digest, Sha256};
+use zeroize::Zeroize;
+
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+/// Passwords older than this are suggested for a change.
+pub const OLD_AFTER_DAYS: i64 = 365;
+
+/// Sites known to offer authenticator-app 2FA (matched on the URL's host).
+const TOTP_SITES: &[&str] = &[
+    "google.com", "gmail.com", "youtube.com", "microsoft.com", "live.com", "outlook.com", "office.com",
+    "apple.com", "icloud.com", "github.com", "gitlab.com", "bitbucket.org", "amazon.com", "amazon.com.tr",
+    "aws.amazon.com", "facebook.com", "instagram.com", "twitter.com", "x.com", "linkedin.com",
+    "discord.com", "reddit.com", "twitch.tv", "dropbox.com", "steampowered.com", "steamcommunity.com",
+    "epicgames.com", "riotgames.com", "leagueoflegends.com", "battle.net", "ea.com", "ubisoft.com",
+    "playstation.com", "xbox.com", "nintendo.com", "paypal.com", "binance.com", "binance.tr",
+    "coinbase.com", "kraken.com", "btcturk.com", "paribu.com", "cloudflare.com", "digitalocean.com",
+    "heroku.com", "vercel.com", "netlify.com", "npmjs.com", "docker.com", "atlassian.com", "slack.com",
+    "notion.so", "figma.com", "zoom.us", "tiktok.com", "snapchat.com", "telegram.org", "proton.me",
+    "protonmail.com", "tutanota.com", "yahoo.com", "yandex.com", "wordpress.com", "shopify.com",
+    "stripe.com", "namecheap.com", "godaddy.com", "hetzner.com", "ovh.com", "linode.com", "vultr.com",
+    "openai.com", "anthropic.com", "claude.ai", "kick.com", "patreon.com", "adobe.com", "evernote.com",
+    "lastpass.com", "bitwarden.com", "1password.com", "trendyol.com", "hepsiburada.com", "n11.com",
+    "sahibinden.com", "turkiye.gov.tr",
+];
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Issues {
+    pub weak: Option<Strength>,
+    /// How many other items share this password.
+    pub reused_with: usize,
+    /// Days since the password was last changed, when that is more than a year.
+    pub old_days: Option<i64>,
+    pub missing_2fa: bool,
+}
+
+impl Issues {
+    pub fn any(&self) -> bool {
+        self.weak.is_some() || self.reused_with > 0 || self.old_days.is_some() || self.missing_2fa
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Report {
+    /// Logins with a password that were checked.
+    pub checked: usize,
+    pub items: Vec<(ItemId, Issues)>,
+    pub weak: usize,
+    pub reused: usize,
+    pub old: usize,
+    pub missing_2fa: usize,
+    /// 0–100: share of healthy passwords, with weak and reused ones counting most.
+    pub score: u8,
+}
+
+pub fn audit(vault: &UnlockedVault, now_ms: i64) -> Result<Report> {
+    let mut report = Report::default();
+    let mut digests: Vec<([u8; 32], usize)> = Vec::new();
+
+    for entry in vault.entries() {
+        let overview = &entry.overview;
+        if overview.trashed || overview.kind != ItemKind::Login {
+            continue;
+        }
+        let details = vault.details(entry.id)?;
+        let Some(password) = details.password.as_ref().filter(|password| !password.is_empty()) else {
+            continue;
+        };
+        let mut issues = Issues::default();
+        let estimate = estimate(password.expose());
+        if estimate.is_weak() {
+            issues.weak = Some(estimate.strength);
+        }
+        let changed_at = details
+            .password_history
+            .iter()
+            .map(|past| past.replaced_at)
+            .max()
+            .unwrap_or(overview.created_at);
+        let age_days = (now_ms - changed_at) / DAY_MS;
+        if age_days > OLD_AFTER_DAYS {
+            issues.old_days = Some(age_days);
+        }
+        issues.missing_2fa = !overview.has_totp && overview.urls.iter().any(|url| offers_totp(url));
+
+        let digest: [u8; 32] = Sha256::digest(password.expose().as_bytes()).into();
+        digests.push((digest, report.items.len()));
+        report.items.push((entry.id, issues));
+        report.checked += 1;
+    }
+
+    digests.sort_unstable_by_key(|(digest, _)| *digest);
+    for group in digests.chunk_by(|a, b| a.0 == b.0) {
+        if group.len() > 1 {
+            for (_, index) in group {
+                report.items[*index].1.reused_with = group.len() - 1;
+            }
+        }
+    }
+    for (digest, _) in &mut digests {
+        digest.zeroize();
+    }
+
+    report.items.retain(|(_, issues)| issues.any());
+    for (_, issues) in &report.items {
+        report.weak += usize::from(issues.weak.is_some());
+        report.reused += usize::from(issues.reused_with > 0);
+        report.old += usize::from(issues.old_days.is_some());
+        report.missing_2fa += usize::from(issues.missing_2fa);
+    }
+    report.score = if report.checked == 0 {
+        100
+    } else {
+        let penalty = report.items.iter().map(|(_, issues)| {
+            let mut cost: f64 = 0.;
+            if issues.weak.is_some() {
+                cost += 1.;
+            }
+            if issues.reused_with > 0 {
+                cost += 1.;
+            }
+            if issues.old_days.is_some() {
+                cost += 0.25;
+            }
+            if issues.missing_2fa {
+                cost += 0.25;
+            }
+            cost.min(1.)
+        });
+        let penalty: f64 = penalty.sum();
+        (100. * (1. - penalty / report.checked as f64)).round().clamp(0., 100.) as u8
+    };
+    Ok(report)
+}
+
+fn offers_totp(url: &str) -> bool {
+    let host = url
+        .split("://")
+        .last()
+        .unwrap_or(url)
+        .split(['/', '?', '#', ':'])
+        .next()
+        .unwrap_or_default()
+        .to_lowercase();
+    TOTP_SITES
+        .iter()
+        .any(|site| host == *site || host.ends_with(&format!(".{site}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Details, Overview, PastPassword};
+    use crate::vault::Vault;
+    use crate::SecretString;
+    use keycove_crypto::{KdfParams, SecretBytes};
+
+    fn login(title: &str, url: &str, password: &str) -> (Overview, Details) {
+        let mut overview = Overview::new(ItemKind::Login, title);
+        overview.urls = vec![url.to_owned()];
+        let details = Details {
+            password: Some(SecretString::new(password)),
+            ..Default::default()
+        };
+        (overview, details)
+    }
+
+    #[test]
+    fn finds_each_kind_of_issue() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut vault, _) =
+            Vault::create_with(&dir.path().join("v"), &SecretBytes::from_slice(b"pw"), KdfParams::MINIMUM).unwrap();
+        let weak = vault.add_many(vec![login("Weak", "https://example.org", "galatasaray")]).unwrap()[0];
+        let shared = vault
+            .add_many(vec![
+                login("A", "https://a.example", "kX9#mQ2$vL7!pR4w"),
+                login("B", "https://b.example", "kX9#mQ2$vL7!pR4w"),
+            ])
+            .unwrap();
+        let github = vault.add_many(vec![login("GitHub", "https://github.com/login", "Tz8!qW3#nM6$rB1@")]).unwrap()[0];
+        let (mut overview, mut details) = login("Old", "https://old.example", "Hy7$kP2!wQ9#zL4^");
+        overview.created_at -= 400 * DAY_MS;
+        details.password_history.push(PastPassword {
+            password: SecretString::new("previous"),
+            replaced_at: overview.created_at,
+        });
+        let old = vault.add(overview, &details).unwrap();
+        let fine = vault.add_many(vec![login("Fine", "https://fine.example", "Mx4#vT8!qL2$wR6@")]).unwrap()[0];
+
+        let report = audit(&vault, crate::now_ms()).unwrap();
+        assert_eq!(report.checked, 6);
+        let issues = |id| report.items.iter().find(|(item, _)| *item == id).map(|(_, issues)| issues.clone());
+        assert!(issues(weak).unwrap().weak.is_some());
+        assert_eq!(issues(shared[0]).unwrap().reused_with, 1);
+        assert_eq!(issues(shared[1]).unwrap().reused_with, 1);
+        assert!(issues(github).unwrap().missing_2fa);
+        assert!(issues(old).unwrap().old_days.unwrap() >= 400);
+        assert!(issues(fine).is_none());
+        assert_eq!((report.weak, report.reused, report.old, report.missing_2fa), (1, 2, 1, 1));
+        assert!(report.score < 100 && report.score > 0);
+    }
+
+    #[test]
+    fn matches_site_hosts() {
+        assert!(offers_totp("https://accounts.google.com/x"));
+        assert!(offers_totp("github.com"));
+        assert!(!offers_totp("https://notgithub.com"));
+    }
+}
