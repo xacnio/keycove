@@ -391,7 +391,7 @@ impl Render for Editor {
             let expiry = self.value(Field::Expiry, cx);
             let title = self.value(Field::Title, cx);
             crate::card_art::face(
-                crate::card_art::Face { number: &number, holder: &holder, expiry: &expiry, reveal: true, title: &title },
+                crate::card_art::Face { number: &number, holder: &holder, expiry: &expiry, reveal: true, title: &title, actions: None },
                 320.,
             )
         });

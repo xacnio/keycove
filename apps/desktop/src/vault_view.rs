@@ -795,18 +795,7 @@ impl VaultView {
         if let Some(totp) = &details.totp {
             first.push(self.totp_row(totp, cx));
         }
-        if let Some(card) = &details.card {
-            if let Some(holder) = &card.holder {
-                first.push(self.field_row("holder".into(), "Kart sahibi", holder, false, cx));
-            }
-            if let Some(number) = &card.number {
-                first.push(self.field_row("number".into(), "Kart numarası", number, true, cx));
-            }
-            if let Some(expiry) = &card.expiry {
-                first.push(self.field_row("expiry".into(), "Son kullanma", expiry, false, cx));
-            }
-            // The security code and PIN live on the card's back.
-        }
+        // A card's values are shown, copied and revealed on the card picture itself.
         for (index, field) in details.fields.iter().enumerate() {
             let hidden = field.kind == keycove_core::model::FieldKind::Hidden;
             first.push(self.field_row(format!("field-{index}").into(), &field.name.clone(), &field.value, hidden, cx));
@@ -939,7 +928,7 @@ impl VaultView {
 
     /// Both sides of the card, next to each other. The back's secrets stay hidden until shown.
     fn render_card(&self, card: &keycove_core::model::Card, title: &str, cx: &mut Context<Self>) -> AnyElement {
-        use crate::card_art::{self, BackValue, Face};
+        use crate::card_art::{self, BackValue, Click, Face, FrontActions};
         const WIDTH: f32 = 330.;
         let text = |value: &Option<SecretString>| {
             zeroize::Zeroizing::new(value.as_ref().map(|value| value.expose().to_owned()).unwrap_or_default())
@@ -948,7 +937,38 @@ impl VaultView {
         let number = text(&card.number);
         let front = {
             let (holder, expiry) = (text(&card.holder), text(&card.expiry));
-            card_art::face(Face { number: &number, holder: &holder, expiry: &expiry, reveal: shown("number"), title }, WIDTH)
+            // Each printed value copies itself; the number goes out as bare digits, as forms want it.
+            let copy = |key: &'static str, what: &'static str, value: &Option<SecretString>| -> Option<Click> {
+                value.as_ref()?;
+                Some(Box::new(cx.listener(move |this, _, _, cx| {
+                    if let Some(secret) = this.secret_text(key) {
+                        let text = zeroize::Zeroizing::new(if key == "number" {
+                            crate::cards::digits(secret.expose())
+                        } else {
+                            secret.expose().to_owned()
+                        });
+                        this.copy(&text, what, cx);
+                    }
+                })))
+            };
+            let revealed = shown("number");
+            let actions = FrontActions {
+                number: copy("number", "Kart numarası", &card.number),
+                holder: copy("holder", "Kart sahibi", &card.holder),
+                expiry: copy("expiry", "Son kullanma tarihi", &card.expiry),
+                reveal: card.number.as_ref().map(|_| {
+                    card_art::card_button("reveal-number", if revealed { "EyeOff" } else { "Eye" })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.revealed = if revealed { None } else { Some(("number".into(), Instant::now())) };
+                            cx.notify();
+                        }))
+                        .into_any_element()
+                }),
+            };
+            card_art::face(
+                Face { number: &number, holder: &holder, expiry: &expiry, reveal: revealed, title, actions: Some(actions) },
+                WIDTH,
+            )
         };
         let back = {
             let mut values = Vec::new();
@@ -975,7 +995,18 @@ impl VaultView {
             }
             card_art::back(&number, title, values, WIDTH)
         };
-        div().flex().flex_wrap().gap(px(14.)).child(front).child(back).into_any_element()
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(div().flex().flex_wrap().gap(px(14.)).child(front).child(back))
+            .child(
+                div()
+                    .text_size(px(11.5))
+                    .text_color(rgb(MUTE))
+                    .child("Karttaki numara, isim ya da tarihe tıklayınca kopyalanır."),
+            )
+            .into_any_element()
     }
 
     fn field_row(&self, key: SharedString, label: &str, value: &SecretString, hidden: bool, cx: &mut Context<Self>) -> AnyElement {

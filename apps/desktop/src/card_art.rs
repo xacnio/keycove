@@ -15,6 +15,49 @@ pub struct Face<'a> {
     pub reveal: bool,
     /// Used for the colour when the bank is not known.
     pub title: &'a str,
+    /// What clicking the printed values does; none for a preview.
+    pub actions: Option<FrontActions>,
+}
+
+pub type Click = Box<dyn Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static>;
+
+/// The card front's buttons: each printed value copies itself, and the number can be shown.
+pub struct FrontActions {
+    pub number: Option<Click>,
+    pub holder: Option<Click>,
+    pub expiry: Option<Click>,
+    pub reveal: Option<AnyElement>,
+}
+
+/// A printed value that copies itself when clicked, with a copy mark appearing on hover.
+fn copyable(id: &'static str, content: impl IntoElement, on_click: Option<Click>, k: f32) -> AnyElement {
+    let Some(on_click) = on_click else {
+        return div().min_w_0().child(content).into_any_element();
+    };
+    let group = gpui::SharedString::from(format!("card-copy-{id}"));
+    theme::tabbable(div().id(group.clone()))
+        .group(group.clone())
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap(px(6. * k))
+        .mx(px(-6. * k))
+        .my(px(-3. * k))
+        .px(px(6. * k))
+        .py(px(3. * k))
+        .rounded(px(5. * k))
+        .cursor_pointer()
+        .hover(|style| style.bg(white(0.12)))
+        .child(div().min_w_0().child(content))
+        .child(
+            div()
+                .flex_shrink_0()
+                .opacity(0.)
+                .group_hover(group, |style| style.opacity(1.))
+                .child(gpui::svg().path("icons/Copy.svg").size(px((12. * k).max(11.))).text_color(white(0.85))),
+        )
+        .on_click(move |event, window, cx| on_click(event, window, cx))
+        .into_any_element()
 }
 
 const RATIO: f32 = 1.586;
@@ -85,6 +128,8 @@ fn product_line(info: &Info) -> String {
 
 /// The full-size card.
 pub fn face(face: Face, width: f32) -> AnyElement {
+    let FrontActions { number: copy_number, holder: copy_holder, expiry: copy_expiry, reveal } =
+        face.actions.unwrap_or(FrontActions { number: None, holder: None, expiry: None, reveal: None });
     let digits = cards::digits(face.number);
     let info = cards::lookup(&digits);
     let k = width / 360.;
@@ -115,7 +160,7 @@ pub fn face(face: Face, width: f32) -> AnyElement {
         .child(contactless(k));
 
     let groups = printed_number(&digits, face.reveal);
-    let number = div()
+    let printed = div()
         .flex()
         .gap(s(11.))
         .font_family(MONO)
@@ -123,6 +168,13 @@ pub fn face(face: Face, width: f32) -> AnyElement {
         .text_size(s(18.))
         .text_color(white(0.94))
         .children(groups.split(' ').map(|group| div().child(group.to_owned())));
+    let number = div()
+        .flex()
+        .items_center()
+        .gap(s(4.))
+        .child(copyable("number", printed, copy_number, k))
+        .child(div().flex_1())
+        .children(reveal);
 
     let holder = if face.holder.is_empty() { "AD SOYAD".to_owned() } else { face.holder.to_uppercase() };
     let expiry = if face.expiry.is_empty() { "AA/YY".to_owned() } else { face.expiry.to_owned() };
@@ -139,10 +191,15 @@ pub fn face(face: Face, width: f32) -> AnyElement {
                 .gap(s(3.))
                 .child(caption("KART SAHİBİ"))
                 .child(
-                    theme::one_line(holder)
-                        .text_size(s(12.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(white(if face.holder.is_empty() { 0.45 } else { 0.92 })),
+                    div().flex().child(copyable(
+                        "holder",
+                        theme::one_line(holder)
+                            .text_size(s(12.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(white(if face.holder.is_empty() { 0.45 } else { 0.92 })),
+                        copy_holder,
+                        k,
+                    )),
                 ),
         )
         .child(
@@ -152,11 +209,16 @@ pub fn face(face: Face, width: f32) -> AnyElement {
                 .gap(s(3.))
                 .child(caption("SON KULLANMA"))
                 .child(
-                    div()
-                        .font_family(MONO)
-                        .text_size(s(12.))
-                        .text_color(white(if face.expiry.is_empty() { 0.45 } else { 0.92 }))
-                        .child(expiry),
+                    div().flex().child(copyable(
+                        "expiry",
+                        div()
+                            .font_family(MONO)
+                            .text_size(s(12.))
+                            .text_color(white(if face.expiry.is_empty() { 0.45 } else { 0.92 }))
+                            .child(expiry),
+                        copy_expiry,
+                        k,
+                    )),
                 ),
         )
         .child(div().h(s(30.)).flex().items_end().children(info.network.map(|network| mark(network, k))));
