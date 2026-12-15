@@ -1,6 +1,6 @@
 [package]
 name = "keycove-drive"
-description = "Keycove Google Drive transport: OAuth sign-in and the hidden app folder"
+description = "Keycove networking: the Google Drive transport and the breach check"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

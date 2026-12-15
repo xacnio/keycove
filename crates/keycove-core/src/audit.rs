@@ -2,13 +2,18 @@
 //!
 //! Runs entirely offline. Each item's secrets are opened, checked and wiped one at a time;
 //! reuse is found by comparing SHA-256 digests, which are wiped when the audit ends.
+//!
+//! The breach check is separate and opt-in: [`breach_query`] gives the SHA-1 digests the Have I
+//! Been Pwned range API needs (only their first five hex digits leave the computer), and
+//! [`Report::apply_breaches`] folds the answers in.
 
 use crate::model::ItemKind;
 use crate::strength::{Strength, estimate};
 use crate::vault::UnlockedVault;
 use crate::{ItemId, Result};
+use sha1::Sha1;
 use sha2::{Digest, Sha256};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// Passwords older than this are suggested for a change.
@@ -40,11 +45,17 @@ pub struct Issues {
     /// Days since the password was last changed, when that is more than a year.
     pub old_days: Option<i64>,
     pub missing_2fa: bool,
+    /// How often the password appears in known breaches, once the breach check ran.
+    pub breached: Option<u64>,
 }
 
 impl Issues {
     pub fn any(&self) -> bool {
-        self.weak.is_some() || self.reused_with > 0 || self.old_days.is_some() || self.missing_2fa
+        self.weak.is_some()
+            || self.reused_with > 0
+            || self.old_days.is_some()
+            || self.missing_2fa
+            || self.breached.is_some()
     }
 }
 
@@ -57,8 +68,90 @@ pub struct Report {
     pub reused: usize,
     pub old: usize,
     pub missing_2fa: usize,
-    /// 0–100: share of healthy passwords, with weak and reused ones counting most.
+    pub breached: usize,
+    /// 0–100: share of healthy passwords, with breached, weak and reused ones counting most.
     pub score: u8,
+}
+
+impl Report {
+    /// Marks the items whose passwords were found in breaches, with how often.
+    pub fn apply_breaches(&mut self, found: impl IntoIterator<Item = (ItemId, u64)>) {
+        for (id, count) in found {
+            match self.items.iter_mut().find(|(item, _)| *item == id) {
+                Some((_, issues)) => issues.breached = Some(count),
+                None => self.items.push((
+                    id,
+                    Issues {
+                        breached: Some(count),
+                        ..Default::default()
+                    },
+                )),
+            }
+        }
+        self.tally();
+    }
+
+    fn tally(&mut self) {
+        self.weak = 0;
+        self.reused = 0;
+        self.old = 0;
+        self.missing_2fa = 0;
+        self.breached = 0;
+        for (_, issues) in &self.items {
+            self.weak += usize::from(issues.weak.is_some());
+            self.reused += usize::from(issues.reused_with > 0);
+            self.old += usize::from(issues.old_days.is_some());
+            self.missing_2fa += usize::from(issues.missing_2fa);
+            self.breached += usize::from(issues.breached.is_some());
+        }
+        self.score = if self.checked == 0 {
+            100
+        } else {
+            let penalty = self.items.iter().map(|(_, issues)| {
+                let mut cost: f64 = 0.;
+                if issues.weak.is_some() || issues.breached.is_some() {
+                    cost += 1.;
+                }
+                if issues.reused_with > 0 {
+                    cost += 1.;
+                }
+                if issues.old_days.is_some() {
+                    cost += 0.25;
+                }
+                if issues.missing_2fa {
+                    cost += 0.25;
+                }
+                cost.min(1.)
+            });
+            let penalty: f64 = penalty.sum();
+            (100. * (1. - penalty / self.checked as f64)).round().clamp(0., 100.) as u8
+        };
+    }
+}
+
+/// What the breach check needs: each login's id and the SHA-1 of its password. The digests are
+/// wiped when dropped.
+pub struct BreachQuery {
+    pub ids: Vec<ItemId>,
+    pub digests: Zeroizing<Vec<[u8; 20]>>,
+}
+
+pub fn breach_query(vault: &UnlockedVault) -> Result<BreachQuery> {
+    let mut query = BreachQuery {
+        ids: Vec::new(),
+        digests: Zeroizing::new(Vec::new()),
+    };
+    for entry in vault.entries() {
+        if entry.overview.trashed || entry.overview.kind != ItemKind::Login {
+            continue;
+        }
+        let details = vault.details(entry.id)?;
+        if let Some(password) = details.password.as_ref().filter(|password| !password.is_empty()) {
+            query.ids.push(entry.id);
+            query.digests.push(Sha1::digest(password.expose().as_bytes()).into());
+        }
+    }
+    Ok(query)
 }
 
 pub fn audit(vault: &UnlockedVault, now_ms: i64) -> Result<Report> {
@@ -110,34 +203,7 @@ pub fn audit(vault: &UnlockedVault, now_ms: i64) -> Result<Report> {
     }
 
     report.items.retain(|(_, issues)| issues.any());
-    for (_, issues) in &report.items {
-        report.weak += usize::from(issues.weak.is_some());
-        report.reused += usize::from(issues.reused_with > 0);
-        report.old += usize::from(issues.old_days.is_some());
-        report.missing_2fa += usize::from(issues.missing_2fa);
-    }
-    report.score = if report.checked == 0 {
-        100
-    } else {
-        let penalty = report.items.iter().map(|(_, issues)| {
-            let mut cost: f64 = 0.;
-            if issues.weak.is_some() {
-                cost += 1.;
-            }
-            if issues.reused_with > 0 {
-                cost += 1.;
-            }
-            if issues.old_days.is_some() {
-                cost += 0.25;
-            }
-            if issues.missing_2fa {
-                cost += 0.25;
-            }
-            cost.min(1.)
-        });
-        let penalty: f64 = penalty.sum();
-        (100. * (1. - penalty / report.checked as f64)).round().clamp(0., 100.) as u8
-    };
+    report.tally();
     Ok(report)
 }
 
@@ -206,6 +272,25 @@ mod tests {
         assert!(issues(fine).is_none());
         assert_eq!((report.weak, report.reused, report.old, report.missing_2fa), (1, 2, 1, 1));
         assert!(report.score < 100 && report.score > 0);
+
+        // The breach check: SHA-1 digests in, counts folded back into the report.
+        let query = breach_query(&vault).unwrap();
+        assert_eq!(query.ids.len(), 6);
+        let at = query.ids.iter().position(|id| *id == weak).unwrap();
+        let hex: String = query.digests[at].iter().map(|byte| format!("{byte:02X}")).collect();
+        let expected: String = Sha1::digest(b"galatasaray").iter().map(|byte| format!("{byte:02X}")).collect();
+        assert_eq!(hex, expected);
+        let mut report = report;
+        let before = report.score;
+        report.apply_breaches([(weak, 120_000), (fine, 3)]);
+        assert_eq!(report.breached, 2);
+        assert_eq!(issues_of(&report, fine).breached, Some(3));
+        assert_eq!(issues_of(&report, weak).breached, Some(120_000));
+        assert!(report.score < before);
+    }
+
+    fn issues_of(report: &Report, id: ItemId) -> Issues {
+        report.items.iter().find(|(item, _)| *item == id).unwrap().1.clone()
     }
 
     #[test]

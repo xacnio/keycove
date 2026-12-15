@@ -7,6 +7,7 @@
 //! Every call blocks. Run them off the UI thread.
 
 mod oauth;
+pub mod pwned;
 
 pub use oauth::{AuthError, authorize};
 
