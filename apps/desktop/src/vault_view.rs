@@ -19,6 +19,8 @@ use keycove_core::vault::UnlockedVault;
 use keycove_core::{ItemId, SecretString};
 use std::time::{Duration, Instant};
 
+mod settings_page;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Category {
     All,
@@ -27,6 +29,7 @@ enum Category {
     Authenticator,
     Trash,
     Generator,
+    Settings,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -49,6 +52,7 @@ pub struct VaultView {
     editor: Option<Entity<Editor>>,
     generator: Entity<GeneratorView>,
     toast: Option<(SharedString, Instant)>,
+    settings_page: settings_page::State,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -56,12 +60,14 @@ impl VaultView {
     pub fn new(vault: UnlockedVault, settings: Settings, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Ara: site, kullanıcı, not…"));
         let generator = cx.new(|cx| GeneratorView::new(settings.clipboard_seconds, cx));
-        let subscriptions = vec![cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
+        let mut subscriptions = vec![cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.select_first_visible(cx);
                 cx.notify();
             }
         })];
+        let (settings_page, page_subscriptions) = settings_page::State::new(window, cx);
+        subscriptions.extend(page_subscriptions);
         crate::platform::exclude_from_capture(window);
         let mut view = Self {
             vault: Some(vault),
@@ -76,6 +82,7 @@ impl VaultView {
             editor: None,
             generator,
             toast: None,
+            settings_page,
             _subscriptions: subscriptions,
         };
         view.select_first_visible(cx);
@@ -93,15 +100,21 @@ impl VaultView {
                 self.revealed = Some(("password".into(), Instant::now()));
             }
             "edit" => self.open_editor(self.selected, window, cx),
+            "settings" => self.set_category(Category::Settings, cx),
+            page if page.starts_with("import=") => {
+                self.set_category(Category::Settings, cx);
+                self.load_import(page["import=".len()..].into(), cx);
+            }
             _ => {}
         }
         cx.notify();
     }
 
-    pub fn take_vault(&mut self) -> Option<UnlockedVault> {
+    pub fn take_vault(&mut self, cx: &mut Context<Self>) -> Option<UnlockedVault> {
         self.details = None;
         self.authenticators.clear();
         self.editor = None;
+        self.settings_page.clear(cx);
         self.vault.take()
     }
 
@@ -139,7 +152,7 @@ impl VaultView {
                 let in_category = match self.category {
                     Category::Trash => overview.trashed,
                     _ if overview.trashed => false,
-                    Category::All | Category::Generator => true,
+                    Category::All | Category::Generator | Category::Settings => true,
                     Category::Favorites => overview.favorite,
                     Category::Kind(kind) => overview.kind == kind,
                     Category::Authenticator => overview.has_totp,
@@ -172,7 +185,7 @@ impl VaultView {
                 match category {
                     Category::Trash => overview.trashed,
                     _ if overview.trashed => false,
-                    Category::All | Category::Generator => true,
+                    Category::All | Category::Generator | Category::Settings => true,
                     Category::Favorites => overview.favorite,
                     Category::Kind(kind) => overview.kind == kind,
                     Category::Authenticator => overview.has_totp,
@@ -338,6 +351,7 @@ impl Render for VaultView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let main: AnyElement = match self.category {
             Category::Generator => self.generator.clone().into_any_element(),
+            Category::Settings => self.render_settings(cx),
             Category::Authenticator if self.editor.is_none() => self.render_authenticators(cx),
             _ => div()
                 .flex_1()
@@ -428,6 +442,7 @@ impl VaultView {
             .child(group("ARAÇLAR"))
             .child(nav("generator", "Sparkle", "Üretici", Category::Generator, None))
             .child(nav("trash", "Trash", "Çöp kutusu", Category::Trash, Some(self.count(Category::Trash))))
+            .child(nav("settings", "Gear", "Ayarlar", Category::Settings, None))
             .child(
                 div()
                     .mt_auto()
@@ -476,6 +491,7 @@ impl VaultView {
             Category::Authenticator => "Doğrulayıcı",
             Category::Trash => "Çöp kutusu",
             Category::Generator => "Üretici",
+            Category::Settings => "Ayarlar",
         };
         let sort_chip = |id: &'static str, label: &'static str, sort: Sort| {
             let on = self.sort == sort;

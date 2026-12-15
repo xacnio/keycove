@@ -76,6 +76,63 @@ impl Default for Settings {
     }
 }
 
+pub fn save_settings(settings: &Settings) -> Result<(), String> {
+    let bytes = serde_json::to_vec_pretty(settings).map_err(|error| error.to_string())?;
+    write_private(&data_dir().join("settings.json"), &bytes)
+}
+
+/// Overwrites a plaintext export with zeros before deleting it. (On SSDs and copy-on-write
+/// file systems the old blocks may survive; this still keeps it out of casual recovery.)
+pub fn shred(path: &std::path::Path) -> Result<(), String> {
+    use std::io::Write;
+    let len = std::fs::metadata(path).map_err(|error| error.to_string())?.len();
+    {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .map_err(|error| error.to_string())?;
+        let zeros = vec![0u8; 64 * 1024];
+        let mut left = len;
+        while left > 0 {
+            let chunk = left.min(zeros.len() as u64) as usize;
+            file.write_all(&zeros[..chunk]).map_err(|error| error.to_string())?;
+            left -= chunk as u64;
+        }
+        file.sync_all().map_err(|error| error.to_string())?;
+    }
+    std::fs::remove_file(path).map_err(|error| error.to_string())
+}
+
+/// Reads an export into protected memory as text. Handles UTF-8 (with or without BOM) and
+/// UTF-16 with BOM, which Windows tools often write.
+pub fn read_export(path: &std::path::Path) -> Result<keycove_crypto::SecretBytes, String> {
+    let raw = keycove_crypto::SecretBytes::from_vec(std::fs::read(path).map_err(|error| error.to_string())?);
+    let bytes = raw.expose();
+    let utf16 = |little: bool| -> Result<keycove_crypto::SecretBytes, String> {
+        let units = bytes[2..].as_chunks::<2>().0.iter().map(|pair| {
+            if little {
+                u16::from_le_bytes([pair[0], pair[1]])
+            } else {
+                u16::from_be_bytes([pair[0], pair[1]])
+            }
+        });
+        let mut text = zeroize::Zeroizing::new(String::with_capacity(bytes.len()));
+        for unit in char::decode_utf16(units) {
+            text.push(unit.map_err(|_| "Dosya okunamadı: geçersiz UTF-16".to_owned())?);
+        }
+        Ok(keycove_crypto::SecretBytes::from_slice(text.as_bytes()))
+    };
+    match bytes {
+        [0xff, 0xfe, ..] => utf16(true),
+        [0xfe, 0xff, ..] => utf16(false),
+        _ => {
+            let text = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes);
+            std::str::from_utf8(text).map_err(|_| "Dosya UTF-8 değil".to_owned())?;
+            Ok(keycove_crypto::SecretBytes::from_slice(text))
+        }
+    }
+}
+
 pub fn load_settings() -> Settings {
     std::fs::read(data_dir().join("settings.json"))
         .ok()

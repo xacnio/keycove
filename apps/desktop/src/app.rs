@@ -15,7 +15,7 @@ use keycove_core::vault::{UnlockedVault, Vault};
 use keycove_crypto::AccountSecretKey;
 use std::time::{Duration, Instant};
 
-const MIN_PASSWORD_CHARS: usize = 10;
+pub const MIN_PASSWORD_CHARS: usize = 10;
 
 enum Phase {
     Setup {
@@ -272,7 +272,10 @@ impl Keycove {
     pub fn lock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let vault = match std::mem::replace(&mut self.phase, Phase::Broken(SharedString::default()))
         {
-            Phase::Open(view) => view.update(cx, |view, _| view.take_vault()).map(|vault| vault.lock()),
+            Phase::Open(view) => {
+                self.settings = view.read(cx).settings().clone();
+                view.update(cx, |view, cx| view.take_vault(cx)).map(|vault| vault.lock())
+            }
             Phase::Kit { vault, .. } => vault.map(UnlockedVault::lock),
             other => {
                 self.phase = other;
@@ -290,8 +293,10 @@ impl Keycove {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let alive = this.update_in(cx, |this, window, cx| {
                     if let Phase::Open(view) = &this.phase {
-                        view.update(cx, |view, cx| view.tick(cx));
-                        let limit = u64::from(this.settings.auto_lock_minutes);
+                        let limit = view.update(cx, |view, cx| {
+                            view.tick(cx);
+                            u64::from(view.settings().auto_lock_minutes)
+                        });
                         if limit > 0 && this.last_input.elapsed() > Duration::from_secs(limit * 60) {
                             this.lock(window, cx);
                         }

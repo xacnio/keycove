@@ -1,0 +1,653 @@
+//! Settings: security timers, importing from other managers, changing the master password.
+
+use super::VaultView;
+use crate::secure_input::{SecureInput, SecureInputEvent};
+use crate::store;
+use crate::theme::{self, ACCENT, DANGER, DIM, MONO, MUTE, TEXT, alpha, glass, icon, primary_button, well};
+use gpui::prelude::*;
+use gpui::{
+    AnyElement, Context, Entity, FontWeight, PathPromptOptions, SharedString, Subscription, Window, div,
+    px, rgb, rgba,
+};
+use keycove_core::ItemKind;
+use keycove_core::import::{self, Format, Imported};
+use std::path::PathBuf;
+
+pub(super) struct State {
+    import: Option<Preview>,
+    import_error: Option<SharedString>,
+    /// The export that was just imported, offered for shredding.
+    imported_from: Option<(PathBuf, usize)>,
+    current: Entity<SecureInput>,
+    new: Entity<SecureInput>,
+    confirm: Entity<SecureInput>,
+    password_message: Option<(SharedString, bool)>,
+}
+
+struct Preview {
+    path: PathBuf,
+    imported: Imported,
+    duplicates: Vec<bool>,
+    skip_duplicates: bool,
+}
+
+impl Preview {
+    fn chosen(&self) -> usize {
+        self.duplicates
+            .iter()
+            .filter(|duplicate| !(self.skip_duplicates && **duplicate))
+            .count()
+    }
+}
+
+impl State {
+    pub(super) fn new(window: &mut Window, cx: &mut Context<VaultView>) -> (Self, Vec<Subscription>) {
+        let mut subscriptions = Vec::new();
+        let mut field = |placeholder: &'static str, cx: &mut Context<VaultView>| {
+            let field = cx.new(|cx| SecureInput::new(placeholder, cx));
+            subscriptions.push(cx.subscribe_in(&field, window, |this, _, event, window, cx| match event {
+                SecureInputEvent::Submit => this.change_password(window, cx),
+                SecureInputEvent::Changed => {
+                    this.settings_page.password_message = None;
+                    cx.notify();
+                }
+            }));
+            field
+        };
+        let current = field("Şu anki ana parola", cx);
+        let new = field("Yeni ana parola (en az 10 karakter)", cx);
+        let confirm = field("Yeni parolayı tekrar yaz", cx);
+        (
+            Self {
+                import: None,
+                import_error: None,
+                imported_from: None,
+                current,
+                new,
+                confirm,
+                password_message: None,
+            },
+            subscriptions,
+        )
+    }
+
+    /// Forgets anything read from an export.
+    pub(super) fn clear(&mut self, cx: &mut Context<VaultView>) {
+        self.import = None;
+        self.import_error = None;
+        for field in [&self.current, &self.new, &self.confirm] {
+            field.update(cx, |field, _| field.clear());
+        }
+    }
+}
+
+impl VaultView {
+    pub fn settings(&self) -> &store::Settings {
+        &self.settings
+    }
+
+    fn set_setting(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut store::Settings)) {
+        edit(&mut self.settings);
+        let seconds = self.settings.clipboard_seconds;
+        self.generator.update(cx, |generator, _| generator.set_clipboard_seconds(seconds));
+        if let Err(error) = store::save_settings(&self.settings) {
+            self.notify_toast(format!("Ayarlar kaydedilemedi: {error}"), cx);
+        }
+        cx.notify();
+    }
+
+    fn pick_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("İçe aktar".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| this.load_import(path, cx));
+        })
+        .detach();
+    }
+
+    pub(super) fn load_import(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let page = &mut self.settings_page;
+        page.import = None;
+        page.import_error = None;
+        page.imported_from = None;
+        let parsed = store::read_export(&path).and_then(|text| {
+            let text = text.expose_str().map_err(|_| "Dosya okunamadı".to_owned())?;
+            import::parse(text).ok_or_else(|| {
+                "Bu dosya tanınmadı. Kaspersky metin dışa aktarması, tarayıcı/parola yöneticisi CSV'si ya da otpauth listesi seç."
+                    .to_owned()
+            })
+        });
+        match parsed {
+            Ok(imported) => {
+                let duplicates = self.find_duplicates(&imported);
+                self.settings_page.import = Some(Preview {
+                    path,
+                    imported,
+                    duplicates,
+                    skip_duplicates: true,
+                });
+            }
+            Err(error) => self.settings_page.import_error = Some(error.into()),
+        }
+        cx.notify();
+    }
+
+    fn find_duplicates(&self, imported: &Imported) -> Vec<bool> {
+        let Some(vault) = self.vault.as_ref() else {
+            return vec![false; imported.items.len()];
+        };
+        let existing: Vec<_> = vault
+            .entries()
+            .iter()
+            .filter(|entry| !entry.overview.trashed)
+            .map(|entry| {
+                let username = vault
+                    .details(entry.id)
+                    .ok()
+                    .and_then(|details| details.username.as_ref().map(|name| name.expose().to_owned()));
+                (entry.overview.clone(), username)
+            })
+            .collect();
+        import::mark_duplicates(&existing, &imported.items)
+    }
+
+    fn run_import(&mut self, cx: &mut Context<Self>) {
+        let Some(preview) = self.settings_page.import.take() else {
+            return;
+        };
+        let Preview {
+            path,
+            imported,
+            duplicates,
+            skip_duplicates,
+        } = preview;
+        let items: Vec<_> = imported
+            .items
+            .into_iter()
+            .zip(duplicates)
+            .filter(|(_, duplicate)| !(skip_duplicates && *duplicate))
+            .map(|(item, _)| item)
+            .collect();
+        let count = items.len();
+        let Some(vault) = self.vault.as_mut() else {
+            return;
+        };
+        match vault.add_many(items) {
+            Ok(_) => {
+                self.settings_page.imported_from = Some((path, count));
+                self.notify_toast(format!("{count} öğe içe aktarıldı"), cx);
+            }
+            Err(error) => self.settings_page.import_error = Some(format!("İçe aktarılamadı: {error}").into()),
+        }
+        cx.notify();
+    }
+
+    fn shred_export(&mut self, cx: &mut Context<Self>) {
+        let Some((path, _)) = self.settings_page.imported_from.take() else {
+            return;
+        };
+        match store::shred(&path) {
+            Ok(()) => self.notify_toast("Dışa aktarma dosyası silindi", cx),
+            Err(error) => self.notify_toast(format!("Silinemedi: {error}"), cx),
+        }
+    }
+
+    pub(super) fn change_password(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        let page = &self.settings_page;
+        let (current, new, confirm) = (page.current.read(cx), page.new.read(cx), page.confirm.read(cx));
+        let message = if current.is_empty() {
+            Some("Şu anki parolanı gir.")
+        } else if new.chars() < crate::app::MIN_PASSWORD_CHARS {
+            Some("Yeni parola en az 10 karakter olmalı.")
+        } else if new.secret() != confirm.secret() {
+            Some("Yeni parolalar eşleşmiyor.")
+        } else {
+            None
+        };
+        if let Some(message) = message {
+            self.settings_page.password_message = Some((message.into(), false));
+            cx.notify();
+            return;
+        }
+        let Some(secret_key) = store::load_secret_key() else {
+            self.settings_page.password_message =
+                Some(("Bu cihazda Gizli Anahtar bulunamadı.".into(), false));
+            cx.notify();
+            return;
+        };
+        let current = self.settings_page.current.update(cx, |field, _| field.take());
+        let Some(vault) = self.vault.as_mut() else {
+            return;
+        };
+        let result = match vault.verify_password(&current, &secret_key) {
+            Ok(true) => {
+                let new = self.settings_page.new.update(cx, |field, _| field.take());
+                vault.change_password(&new, &secret_key).map(|()| true)
+            }
+            other => other,
+        };
+        self.settings_page.password_message = Some(match result {
+            Ok(true) => {
+                self.settings_page.confirm.update(cx, |field, _| field.clear());
+                ("Ana parola değiştirildi. Gizli Anahtar aynı kaldı.".into(), true)
+            }
+            Ok(false) => ("Şu anki parola yanlış.".into(), false),
+            Err(error) => (format!("Değiştirilemedi: {error}").into(), false),
+        });
+        cx.notify();
+    }
+
+    pub(super) fn render_settings(&self, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .id("settings-scroll")
+            .flex_1()
+            .min_w_0()
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .pb(px(12.))
+                    .child(
+                        div()
+                            .px(px(4.))
+                            .pt(px(4.))
+                            .pb(px(2.))
+                            .text_size(px(17.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Ayarlar"),
+                    )
+                    .child(self.render_import(cx))
+                    .child(self.render_security(cx))
+                    .child(self.render_password(cx))
+                    .child(render_about()),
+            )
+            .into_any_element()
+    }
+
+    fn render_security(&self, cx: &mut Context<Self>) -> AnyElement {
+        let settings = &self.settings;
+        let row = |label: &'static str, hint: &'static str, options: Vec<AnyElement>| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .py(px(8.))
+                .child(
+                    div()
+                        .flex_1()
+                        .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child(label))
+                        .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(hint)),
+                )
+                .child(div().flex().gap(px(5.)).children(options))
+        };
+        let lock = [(0, "Kapalı"), (1, "1 dk"), (5, "5 dk"), (15, "15 dk"), (60, "1 sa")]
+            .into_iter()
+            .map(|(value, text)| {
+                option("lock", value, text, settings.auto_lock_minutes == value, cx, move |s| {
+                    s.auto_lock_minutes = value
+                })
+            })
+            .collect();
+        let clipboard = [(10, "10 sn"), (30, "30 sn"), (60, "1 dk"), (90, "90 sn")]
+            .into_iter()
+            .map(|(value, text)| {
+                option("clip", value, text, settings.clipboard_seconds == value, cx, move |s| {
+                    s.clipboard_seconds = value
+                })
+            })
+            .collect();
+        let reveal = [(10, "10 sn"), (15, "15 sn"), (30, "30 sn"), (60, "1 dk")]
+            .into_iter()
+            .map(|(value, text)| {
+                option("reveal", value, text, settings.reveal_seconds == value, cx, move |s| {
+                    s.reveal_seconds = value
+                })
+            })
+            .collect();
+        section(
+            "Shield",
+            "Güvenlik",
+            "Kasa açıkken sırlarının ne kadar ortada kalacağı.",
+            div()
+                .flex()
+                .flex_col()
+                .child(row("Otomatik kilit", "Bu kadar süre işlem yapılmazsa kasa kilitlenir.", lock))
+                .child(row("Panoyu temizle", "Kopyalanan parola bu süre sonra panodan silinir.", clipboard))
+                .child(row("Parolayı gizle", "Gösterilen parola bu süre sonra yeniden gizlenir.", reveal))
+                .into_any_element(),
+        )
+    }
+
+    fn render_import(&self, cx: &mut Context<Self>) -> AnyElement {
+        let page = &self.settings_page;
+        let mut body = div().flex().flex_col().gap(px(10.));
+        match &page.import {
+            None => {
+                body = body
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(6.))
+                            .child(theme::chip("Kaspersky (.txt)", "File", false))
+                            .child(theme::chip("Chrome · Edge · Firefox (.csv)", "Globe", false))
+                            .child(theme::chip("Bitwarden · 1Password · Proton (.csv)", "Key", false))
+                            .child(theme::chip("otpauth listesi", "Clock", false)),
+                    )
+                    .child(
+                        div().flex().child(
+                            primary_button("pick-import", "Dosya seç…")
+                                .on_click(cx.listener(|this, _, window, cx| this.pick_import(window, cx))),
+                        ),
+                    );
+            }
+            Some(preview) => body = body.child(self.render_preview(preview, cx)),
+        }
+        if let Some(error) = &page.import_error {
+            body = body.child(div().text_size(px(12.)).text_color(rgb(DANGER)).child(error.clone()));
+        }
+        if let Some((path, count)) = &page.imported_from {
+            let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+            body = body.child(
+                well()
+                    .p(px(12.))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(icon("ShieldCheck", ACCENT, 16.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(12.))
+                            .child(format!("{count} öğe kasana eklendi. "))
+                            .child(
+                                div()
+                                    .text_color(rgb(DIM))
+                                    .child(format!("“{name}” şifresiz duruyor; artık gerek yoksa sil.")),
+                            ),
+                    )
+                    .child(
+                        theme::ghost_button("shred")
+                            .child(icon("Trash", theme::DANGER, 13.))
+                            .child("Dosyayı güvenle sil")
+                            .on_click(cx.listener(|this, _, _, cx| this.shred_export(cx))),
+                    ),
+            );
+        }
+        section(
+            "Download",
+            "İçe aktar",
+            "Başka bir parola yöneticisinden ya da tarayıcıdan dışa aktardığın dosyayı seç. Dosya sadece bu bilgisayarda okunur.",
+            body.into_any_element(),
+        )
+    }
+
+    fn render_preview(&self, preview: &Preview, cx: &mut Context<Self>) -> AnyElement {
+        let items = &preview.imported.items;
+        let count = |kind: ItemKind| items.iter().filter(|(overview, _)| overview.kind == kind).count();
+        let with_totp = items.iter().filter(|(overview, _)| overview.has_totp).count();
+        let duplicates = preview.duplicates.iter().filter(|duplicate| **duplicate).count();
+        let format = match preview.imported.format {
+            Format::KasperskyText => "Kaspersky metin dışa aktarması",
+            Format::Csv => "CSV",
+            Format::OtpAuthList => "otpauth listesi",
+        };
+        let name = preview
+            .path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let stat = |value: usize, label: &'static str| {
+            div()
+                .flex_1()
+                .p(px(10.))
+                .rounded(px(11.))
+                .bg(rgba(0xffffff08))
+                .border_1()
+                .border_color(rgba(0xffffff12))
+                .child(
+                    div()
+                        .font_family(MONO)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(px(18.))
+                        .child(value.to_string()),
+                )
+                .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(label))
+        };
+        let sample: Vec<AnyElement> = items
+            .iter()
+            .zip(&preview.duplicates)
+            .take(8)
+            .map(|((overview, _), duplicate)| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(9.))
+                    .py(px(4.))
+                    .child(theme::monogram(&overview.title, 22.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(theme::one_line(overview.title.clone()).text_size(px(12.)))
+                            .child(
+                                theme::one_line(overview.subtitle.clone())
+                                    .text_size(px(10.5))
+                                    .text_color(rgb(MUTE)),
+                            ),
+                    )
+                    .when(*duplicate, |row| row.child(theme::chip("zaten var", "Copy", false)))
+                    .into_any_element()
+            })
+            .collect();
+        let chosen = preview.chosen();
+        let skip = preview.skip_duplicates;
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(icon("File", DIM, 14.))
+                    .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child(name))
+                    .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(format)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .child(stat(count(ItemKind::Login), "giriş"))
+                    .child(stat(count(ItemKind::Note), "not"))
+                    .child(stat(with_totp, "2FA"))
+                    .child(stat(duplicates, "zaten kasada"))
+                    .child(stat(preview.imported.skipped, "okunamadı")),
+            )
+            .child(well().px(px(12.)).py(px(6.)).flex().flex_col().children(sample).when(items.len() > 8, |list| {
+                list.child(
+                    div()
+                        .pt(px(4.))
+                        .text_size(px(11.))
+                        .text_color(rgb(MUTE))
+                        .child(format!("… ve {} öğe daha", items.len() - 8)),
+                )
+            }))
+            .when(duplicates > 0, |column| {
+                column.child(
+                    div()
+                        .id("skip-dupes")
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .cursor_pointer()
+                        .text_size(px(12.))
+                        .child(icon(if skip { "Check" } else { "Square" }, if skip { ACCENT } else { DIM }, 14.))
+                        .child("Kasada zaten olanları atla")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(preview) = this.settings_page.import.as_mut() {
+                                preview.skip_duplicates = !preview.skip_duplicates;
+                            }
+                            cx.notify();
+                        })),
+                )
+            })
+            .child(
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .child(
+                        primary_button("run-import", format!("{chosen} öğeyi içe aktar"))
+                            .when(chosen == 0, |button| button.opacity(0.45))
+                            .on_click(cx.listener(|this, _, _, cx| this.run_import(cx))),
+                    )
+                    .child(
+                        theme::ghost_button("cancel-import")
+                            .child("Vazgeç")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.settings_page.import = None;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn render_password(&self, cx: &mut Context<Self>) -> AnyElement {
+        let page = &self.settings_page;
+        section(
+            "Key",
+            "Ana parola",
+            "Değiştirince kasa anahtarı yeni parolanla yeniden sarılır; öğeler yeniden şifrelenmez, Gizli Anahtar değişmez.",
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .max_w(px(420.))
+                .child(div().w_full().flex().child(page.current.clone()))
+                .child(div().w_full().flex().child(page.new.clone()))
+                .child(div().w_full().flex().child(page.confirm.clone()))
+                .children(page.password_message.as_ref().map(|(message, good)| {
+                    div()
+                        .text_size(px(12.))
+                        .text_color(rgb(if *good { ACCENT } else { DANGER }))
+                        .child(message.clone())
+                }))
+                .child(
+                    div().flex().child(
+                        primary_button("change-password", "Parolayı değiştir")
+                            .on_click(cx.listener(|this, _, window, cx| this.change_password(window, cx))),
+                    ),
+                )
+                .into_any_element(),
+        )
+    }
+}
+
+fn option(
+    group: &'static str,
+    value: u32,
+    text: &'static str,
+    on: bool,
+    cx: &mut Context<VaultView>,
+    apply: impl Fn(&mut store::Settings) + 'static,
+) -> AnyElement {
+    div()
+        .id(SharedString::from(format!("{group}-{value}")))
+        .px(px(10.))
+        .py(px(5.))
+        .rounded_full()
+        .text_size(px(11.5))
+        .font_weight(FontWeight::MEDIUM)
+        .cursor_pointer()
+        .border_1()
+        .when(on, |chip| {
+            chip.bg(alpha(ACCENT, 0.16))
+                .border_color(alpha(ACCENT, 0.45))
+                .text_color(rgb(0xc8fbe6))
+        })
+        .when(!on, |chip| {
+            chip.bg(rgba(0xffffff08))
+                .border_color(rgba(0xffffff14))
+                .text_color(rgb(DIM))
+                .hover(|style| style.bg(rgba(0xffffff12)))
+        })
+        .child(text)
+        .on_click(cx.listener(move |this, _, _, cx| this.set_setting(cx, &apply)))
+        .into_any_element()
+}
+
+fn section(glyph: &str, title: &'static str, subtitle: &'static str, body: AnyElement) -> AnyElement {
+    glass()
+        .rounded(px(14.))
+        .p(px(16.))
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .child(
+            div()
+                .flex()
+                .gap(px(10.))
+                .child(
+                    div()
+                        .size(px(30.))
+                        .flex_shrink_0()
+                        .rounded(px(9.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(alpha(ACCENT, 0.12))
+                        .border_1()
+                        .border_color(alpha(ACCENT, 0.25))
+                        .child(icon(glyph, ACCENT, 15.)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(title))
+                        .child(div().text_size(px(11.5)).text_color(rgb(DIM)).child(subtitle)),
+                ),
+        )
+        .child(body)
+        .into_any_element()
+}
+
+fn render_about() -> AnyElement {
+    let line = |label: &'static str, value: String| {
+        div()
+            .flex()
+            .gap(px(10.))
+            .py(px(3.))
+            .text_size(px(12.))
+            .child(div().w(px(150.)).text_color(rgb(MUTE)).child(label))
+            .child(div().flex_1().text_color(rgb(TEXT)).child(value))
+    };
+    section(
+        "Atom",
+        "Şifreleme",
+        "Kasan bu bilgisayarda böyle korunuyor.",
+        div()
+            .flex()
+            .flex_col()
+            .child(line("Anahtar türetme", "Argon2id · 128 MiB · 3 tur + 128-bit Gizli Anahtar".into()))
+            .child(line("Öğe şifreleme", "XChaCha20-Poly1305 · öğe başına ayrı anahtar".into()))
+            .child(line("Kuantum sonrası", "X-Wing (ML-KEM-768 + X25519) · senkron ve paylaşım için".into()))
+            .child(line("Bellek", "Kilitli sayfalar · kullanımdan sonra sıfırlama · ekran kaydına kapalı".into()))
+            .child(line("Kasa dosyası", store::vault_path().display().to_string()))
+            .child(line("Sürüm", format!("Keycove {}", env!("CARGO_PKG_VERSION"))))
+            .into_any_element(),
+    )
+}

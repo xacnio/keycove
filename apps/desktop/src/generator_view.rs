@@ -26,6 +26,10 @@ impl GeneratorView {
         view
     }
 
+    pub fn set_clipboard_seconds(&mut self, seconds: u32) {
+        self.clipboard_seconds = seconds;
+    }
+
     fn regenerate(&mut self) {
         self.password = generate(&self.rules).ok();
         self.copied = false;
