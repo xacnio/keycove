@@ -9,9 +9,9 @@ use super::{Keycove, Phase, card};
 use crate::cloud;
 use crate::secure_input::SecureInput;
 use crate::store;
-use crate::theme::{self, ACCENT, DIM, MUTE, icon, primary_button};
+use crate::theme::{self, ACCENT_TEXT, DIM, MUTE, icon, primary_button};
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Entity, FontWeight, Window, div, px, rgb, rgba};
+use gpui::{AnyElement, Context, Entity, FontWeight, Window, div, px, rgb};
 use gpui_component::input::{Input, InputState};
 use keycove_core::Error as CoreError;
 use keycove_core::vault::Vault;
@@ -251,7 +251,7 @@ impl Keycove {
     }
 
     pub(super) fn render_join(&self, stage: &Stage, cx: &mut Context<Self>) -> AnyElement {
-        let back = theme::ghost_button("join-back")
+        let back = theme::secondary_button("join-back")
             .w_full()
             .h(px(38.))
             .justify_center()
@@ -260,7 +260,7 @@ impl Keycove {
         match stage {
             Stage::SignIn { cancel } => {
                 let waiting = cancel.is_some();
-                let restore = theme::ghost_button("join-file")
+                let restore = theme::secondary_button("join-file")
                     .w_full()
                     .h(px(38.))
                     .justify_center()
@@ -289,7 +289,7 @@ impl Keycove {
                                         .child("Tarayıcıda hesabını seçip izin ver, sonra buraya dön…"),
                                 )
                                 .child(
-                                    theme::ghost_button("join-cancel")
+                                    theme::secondary_button("join-cancel")
                                         .w_full()
                                         .h(px(38.))
                                         .justify_center()
@@ -336,14 +336,14 @@ impl Keycove {
                         .child(
                             div()
                                 .p(px(12.))
-                                .rounded(px(12.))
-                                .bg(rgba(0x00000040))
+                                .rounded(px(8.))
+                                .bg(rgb(theme::PANEL))
                                 .border_1()
-                                .border_color(theme::alpha(ACCENT, 0.3))
+                                .border_color(rgb(theme::LINE))
                                 .flex()
                                 .items_center()
                                 .gap(px(10.))
-                                .child(icon(glyph, ACCENT, 16.))
+                                .child(icon(glyph, ACCENT_TEXT, 16.))
                                 .child(
                                     div()
                                         .flex_1()
@@ -356,18 +356,7 @@ impl Keycove {
                                         .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(detail)),
                                 ),
                         )
-                        .child(
-                            div()
-                                .h(px(44.))
-                                .px(px(6.))
-                                .rounded(px(12.))
-                                .bg(rgba(0x00000040))
-                                .border_1()
-                                .border_color(rgba(0xffffff24))
-                                .flex()
-                                .items_center()
-                                .child(Input::new(secret_key).appearance(false).font_family(theme::MONO)),
-                        )
+                        .child(Input::new(secret_key).h(px(38.)).font_family(theme::MONO))
                         .child(div().w_full().flex().child(password.clone()))
                         .children(self.error_line())
                         .child(

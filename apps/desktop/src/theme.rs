@@ -1,43 +1,52 @@
-//! Colours, glass surfaces and shared building blocks.
+//! Colours and the shared building blocks.
 //!
-//! GPUI cannot blur what is behind an element, so the glass look comes from the system
-//! backdrop behind the whole window (Mica / Acrylic) plus translucent gradients, a bright top
-//! edge and soft shadows on the panels.
+//! Flat surfaces separated by thin lines, one accent colour, no gradients or glows. Surfaces go
+//! from the window background up through panels, fields and raised controls; the accent marks
+//! the primary action, the selection and focus.
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Background, BoxShadow, Div, Hsla, Rgba, SharedString, Stateful, Svg, div, hsla,
-    linear_color_stop, linear_gradient, point, px, rgb, rgba, svg,
+    AnyElement, BoxShadow, Div, Hsla, Rgba, SharedString, Stateful, Svg, div, hsla, point, px,
+    rgb, svg,
 };
 use include_dir::{Dir, include_dir};
 use std::borrow::Cow;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-pub const ACCENT: u32 = 0x4ff0b0;
-pub const ACCENT_2: u32 = 0x3cc8ff;
-pub const ON_ACCENT: u32 = 0x04130c;
-pub const TEXT: u32 = 0xf3f4f7;
-pub const DIM: u32 = 0xb7bac6;
-pub const MUTE: u32 = 0x7d8193;
-pub const WARN: u32 = 0xffd166;
-pub const DANGER: u32 = 0xff6b7a;
-pub const LINK: u32 = 0x9cc9ff;
+// Surfaces, from the window background up.
+pub const BG: u32 = 0x0b0b0d;
+pub const SIDEBAR: u32 = 0x0e0e11;
+pub const PANEL: u32 = 0x111114;
+pub const FIELD: u32 = 0x141417;
+pub const RAISED: u32 = 0x19191d;
+pub const HOVER: u32 = 0x1c1c21;
+pub const SELECTED: u32 = 0x212128;
+
+// Lines.
+pub const LINE: u32 = 0x24242b;
+pub const LINE_STRONG: u32 = 0x34343e;
+
+// Text.
+pub const TEXT: u32 = 0xededf0;
+pub const DIM: u32 = 0xa1a1aa;
+pub const MUTE: u32 = 0x6b6b76;
+
+// The accent: fills use ACCENT, text and small icons the lighter ACCENT_TEXT.
+pub const ACCENT: u32 = 0x6d5efc;
+pub const ACCENT_HOVER: u32 = 0x7d70fd;
+pub const ACCENT_TEXT: u32 = 0xa99fff;
+pub const ON_ACCENT: u32 = 0xffffff;
+
+// States.
+pub const SUCCESS: u32 = 0x3ecf8e;
+pub const WARN: u32 = 0xf0b849;
+pub const DANGER: u32 = 0xf2555a;
+pub const LINK: u32 = 0x7aa7ff;
 
 pub const MONO: &str = "Geist Mono";
 
-static GLASS: AtomicBool = AtomicBool::new(false);
-
-pub fn set_glass(on: bool) {
-    GLASS.store(on, Ordering::Relaxed);
-}
-
-/// The window's own fill: see-through where the system frosts the backdrop.
 pub fn backdrop() -> Rgba {
-    if GLASS.load(Ordering::Relaxed) {
-        rgba(0x0b0c11b0)
-    } else {
-        rgb(0x0e0f15)
-    }
+    rgb(BG)
 }
 
 pub fn alpha(color: u32, alpha: f32) -> Hsla {
@@ -46,52 +55,24 @@ pub fn alpha(color: u32, alpha: f32) -> Hsla {
     color
 }
 
-pub fn accent_fill() -> Background {
-    linear_gradient(
-        135.,
-        linear_color_stop(rgb(ACCENT), 0.),
-        linear_color_stop(rgb(ACCENT_2), 1.),
-    )
-}
-
-pub fn glow(color: u32, strength: f32, blur: f32) -> Vec<BoxShadow> {
+/// Dialogs and toasts float above the window; nothing else casts a shadow.
+pub fn popover_shadow() -> Vec<BoxShadow> {
     vec![BoxShadow {
-        color: alpha(color, strength),
-        offset: point(px(0.), px(6.)),
-        blur_radius: px(blur),
+        color: hsla(0., 0., 0., 0.5),
+        offset: point(px(0.), px(12.)),
+        blur_radius: px(32.),
         spread_radius: px(0.),
     }]
 }
 
-pub fn soft_shadow() -> Vec<BoxShadow> {
-    vec![BoxShadow {
-        color: hsla(0., 0., 0., 0.28),
-        offset: point(px(0.), px(8.)),
-        blur_radius: px(24.),
-        spread_radius: px(0.),
-    }]
+/// A card: panel colour, thin line. Callers set the corner radius.
+pub fn panel() -> Div {
+    div().bg(rgb(PANEL)).border_1().border_color(rgb(LINE))
 }
 
-/// A glass panel: translucent gradient, light edge, soft shadow.
-pub fn glass() -> Div {
-    div()
-        .bg(linear_gradient(
-            180.,
-            linear_color_stop(rgba(0xffffff16), 0.),
-            linear_color_stop(rgba(0xffffff08), 1.),
-        ))
-        .border_1()
-        .border_color(rgba(0xffffff1e))
-        .shadow(soft_shadow())
-}
-
-/// A quieter surface inside a panel (field groups).
+/// A group of fields inside a pane.
 pub fn well() -> Div {
-    div()
-        .bg(rgba(0xffffff0b))
-        .border_1()
-        .border_color(rgba(0xffffff14))
-        .rounded(px(13.))
+    panel().rounded(px(10.))
 }
 
 pub fn icon(name: &str, color: u32, size: f32) -> Svg {
@@ -102,80 +83,175 @@ pub fn icon(name: &str, color: u32, size: f32) -> Svg {
         .flex_shrink_0()
 }
 
-/// Pill button with the accent gradient.
-pub fn primary_button(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Stateful<Div> {
+/// The app mark on an accent tile.
+pub fn logo_tile(size: f32) -> Div {
     div()
-        .id(id.into())
-        .h(px(40.))
-        .px(px(18.))
-        .rounded(px(12.))
+        .size(px(size))
+        .flex_shrink_0()
+        .rounded(px(size * 0.26))
         .flex()
         .items_center()
         .justify_center()
-        .gap(px(8.))
-        .bg(accent_fill())
-        .shadow(glow(ACCENT, 0.35, 22.))
-        .text_color(rgb(ON_ACCENT))
-        .font_weight(gpui::FontWeight::SEMIBOLD)
-        .cursor_pointer()
-        .hover(|style| style.opacity(0.92))
-        .child(label.into())
+        .bg(rgb(ACCENT))
+        .child(icon("Logo", ON_ACCENT, size * 0.62))
 }
 
-/// Translucent button.
-pub fn ghost_button(id: impl Into<SharedString>) -> Stateful<Div> {
-    div()
-        .id(id.into())
-        .h(px(30.))
-        .px(px(12.))
-        .rounded_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap(px(6.))
-        .bg(rgba(0xffffff12))
-        .border_1()
-        .border_color(rgba(0xffffff1e))
-        .text_size(px(12.))
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .text_color(rgb(TEXT))
-        .cursor_pointer()
-        .hover(|style| style.bg(rgba(0xffffff20)))
+// Keyboard focus. The ring shows only after Tab, never for mouse clicks.
+
+static KEYBOARD: AtomicBool = AtomicBool::new(false);
+
+/// Called on Tab (true) and on any mouse press (false). Returns whether it changed.
+pub fn set_keyboard_focus(on: bool) -> bool {
+    KEYBOARD.swap(on, Ordering::Relaxed) != on
 }
 
-/// Round icon-only button.
-pub fn icon_button(id: impl Into<SharedString>, glyph: &str, color: u32) -> Stateful<Div> {
-    div()
-        .id(id.into())
-        .size(px(30.))
-        .rounded_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .hover(|style| style.bg(rgba(0xffffff18)))
-        .child(icon(glyph, color, 15.))
-}
-
-pub fn chip(text: impl Into<SharedString>, glyph: &str, good: bool) -> Div {
-    let (fg, bg, edge) = if good {
-        (0xbff7df, rgba(0x4ff0b014), rgba(0x4ff0b038))
-    } else {
-        (DIM, rgba(0xffffff0c), rgba(0xffffff16))
+/// An accent ring 2px away from the control, with the backdrop showing in between.
+fn focus_ring() -> Vec<BoxShadow> {
+    // Never a zero blur: the shadow shader divides by it, and zero draws nothing.
+    let ring = |color, spread| BoxShadow {
+        color,
+        offset: point(px(0.), px(0.)),
+        blur_radius: px(0.6),
+        spread_radius: px(spread),
     };
+    vec![ring(alpha(ACCENT_TEXT, 1.), 3.5), ring(alpha(BG, 1.), 1.5)]
+}
+
+/// Makes a control reachable with Tab; Enter and Space then click it.
+pub fn tabbable(element: Stateful<Div>) -> Stateful<Div> {
+    element
+        .tab_index(0)
+        .when(KEYBOARD.load(Ordering::Relaxed), |element| element.focus(|style| style.shadow(focus_ring())))
+}
+
+/// The main action: solid accent.
+pub fn primary_button(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Stateful<Div> {
+    tabbable(
+        div()
+            .id(id.into())
+            .h(px(36.))
+            .px(px(14.))
+            .rounded(px(8.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(7.))
+            .bg(rgb(ACCENT))
+            .text_color(rgb(ON_ACCENT))
+            .text_size(px(13.))
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(ACCENT_HOVER)))
+            .child(label.into()),
+    )
+}
+
+/// Everything else: raised, outlined.
+pub fn secondary_button(id: impl Into<SharedString>) -> Stateful<Div> {
+    tabbable(
+        div()
+            .id(id.into())
+            .h(px(30.))
+            .px(px(11.))
+            .rounded(px(7.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(6.))
+            .bg(rgb(RAISED))
+            .border_1()
+            .border_color(rgb(LINE))
+            .text_size(px(12.))
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(rgb(TEXT))
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(HOVER)).border_color(rgb(LINE_STRONG))),
+    )
+}
+
+/// Icon-only button.
+pub fn icon_button(id: impl Into<SharedString>, glyph: &str, color: u32) -> Stateful<Div> {
+    tabbable(
+        div()
+            .id(id.into())
+            .size(px(28.))
+            .flex_shrink_0()
+            .rounded(px(7.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(HOVER)))
+            .child(icon(glyph, color, 15.)),
+    )
+}
+
+/// One option of a set (segmented controls, presets, kind pickers).
+pub fn choice(id: impl Into<SharedString>, on: bool) -> Stateful<Div> {
+    tabbable(
+        div()
+            .id(id.into())
+            .h(px(26.))
+            .px(px(10.))
+            .rounded(px(6.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(6.))
+            .text_size(px(12.))
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .cursor_pointer()
+            .border_1()
+            .when(on, |chip| chip.bg(rgb(SELECTED)).border_color(rgb(LINE_STRONG)).text_color(rgb(TEXT)))
+            .when(!on, |chip| {
+                chip.border_color(rgb(LINE))
+                    .text_color(rgb(DIM))
+                    .hover(|style| style.bg(rgb(HOVER)).text_color(rgb(TEXT)))
+            }),
+    )
+}
+
+/// An on/off switch, drawn inside a clickable row.
+pub fn toggle(on: bool) -> AnyElement {
+    div()
+        .w(px(32.))
+        .h(px(18.))
+        .flex_shrink_0()
+        .rounded_full()
+        .p(px(2.))
+        .flex()
+        .when(on, |track| track.justify_end().bg(rgb(ACCENT)))
+        .when(!on, |track| track.bg(rgb(LINE_STRONG)))
+        .child(div().size(px(14.)).rounded_full().bg(rgb(0xffffff)))
+        .into_any_element()
+}
+
+/// A thin progress bar.
+pub fn bar(fraction: f32, color: u32, width: f32, height: f32) -> Div {
+    div()
+        .w(px(width))
+        .h(px(height))
+        .flex_shrink_0()
+        .rounded_full()
+        .bg(rgb(LINE))
+        .child(div().h_full().w(gpui::relative(fraction.clamp(0.02, 1.))).rounded_full().bg(rgb(color)))
+}
+
+/// Small label with an icon. `good` tints the icon with the accent.
+pub fn chip(text: impl Into<SharedString>, glyph: &str, good: bool) -> Div {
     div()
         .flex()
         .items_center()
         .gap(px(5.))
-        .px(px(9.))
-        .py(px(3.))
-        .rounded_full()
-        .bg(bg)
+        .h(px(22.))
+        .px(px(8.))
+        .rounded(px(6.))
+        .bg(rgb(RAISED))
         .border_1()
-        .border_color(edge)
-        .text_size(px(10.5))
-        .text_color(rgb(fg))
-        .child(icon(glyph, fg, 11.))
+        .border_color(rgb(LINE))
+        .text_size(px(11.))
+        .text_color(rgb(DIM))
+        .child(icon(glyph, if good { ACCENT_TEXT } else { MUTE }, 11.))
         .child(text.into())
 }
 
@@ -205,7 +281,8 @@ pub fn hue_of(title: &str) -> f32 {
     HUES[(hash % HUES.len() as u64) as usize]
 }
 
-/// A coloured tile with the first letter of the item title, in a colour derived from it.
+/// A tile with the first letter of the item title: a dark tint of a hue derived from the title,
+/// with the letter in a light tint of the same hue.
 pub fn monogram(title: &str, size: f32) -> AnyElement {
     let letter: String = title
         .chars()
@@ -216,23 +293,18 @@ pub fn monogram(title: &str, size: f32) -> AnyElement {
     div()
         .size(px(size))
         .flex_shrink_0()
-        .rounded(px(size * 0.3))
+        .rounded(px(size * 0.25))
         .flex()
         .items_center()
         .justify_center()
-        .bg(linear_gradient(
-            135.,
-            linear_color_stop(hsla(hue, 0.78, 0.64, 1.), 0.),
-            linear_color_stop(hsla(hue, 0.72, 0.44, 1.), 1.),
-        ))
-        .border_1()
-        .border_color(rgba(0xffffff30))
-        .text_size(px(size * 0.44))
-        .font_weight(gpui::FontWeight::BOLD)
-        .text_color(rgb(0xffffff))
+        .bg(hsla(hue, 0.42, 0.2, 1.))
+        .text_size(px(size * 0.42))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(hsla(hue, 0.9, 0.8, 1.))
         .child(letter)
         .into_any_element()
 }
+
 static ICONS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/assets/icons");
 
 pub struct Assets;

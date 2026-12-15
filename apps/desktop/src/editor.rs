@@ -3,11 +3,10 @@
 //! The form fields are ordinary GPUI text inputs, so values typed here live in their buffers
 //! until the form closes. Only the master password has the stricter treatment.
 
-use crate::theme::{self, ACCENT, DANGER, DIM, MUTE, icon, primary_button};
+use crate::theme::{self, ACCENT_TEXT, DANGER, DIM, MUTE, icon, primary_button};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, Context, Entity, EventEmitter, FontWeight, SharedString, Window, div, px, rgb,
-    rgba,
 };
 use gpui_component::input::{Input, InputState};
 use keycove_core::generator::{PasswordRules, generate};
@@ -359,30 +358,9 @@ impl Render for Editor {
                 .gap(px(6.))
                 .children(KINDS.iter().map(|&(kind, glyph, label)| {
                     let on = self.kind == kind;
-                    div()
-                        .id(SharedString::from(format!("kind-{label}")))
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .px(px(11.))
-                        .py(px(5.))
-                        .rounded_full()
-                        .text_size(px(12.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .cursor_pointer()
-                        .border_1()
-                        .when(on, |chip| {
-                            chip.bg(theme::alpha(ACCENT, 0.16))
-                                .border_color(theme::alpha(ACCENT, 0.45))
-                                .text_color(rgb(0xdffcf0))
-                        })
-                        .when(!on, |chip| {
-                            chip.bg(rgba(0xffffff0a))
-                                .border_color(rgba(0xffffff18))
-                                .text_color(rgb(DIM))
-                                .hover(|style| style.bg(rgba(0xffffff14)))
-                        })
-                        .child(icon(glyph, if on { ACCENT } else { DIM }, 13.))
+                    theme::choice(SharedString::from(format!("kind-{label}")), on)
+                        .h(px(28.))
+                        .child(icon(glyph, if on { ACCENT_TEXT } else { MUTE }, 13.))
                         .child(label)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.kind = kind;
@@ -394,7 +372,11 @@ impl Render for Editor {
             .iter()
             .filter_map(|&field| {
                 let input = self.input(field)?.clone();
-                let mut entry = Input::new(&input).appearance(false).text_size(px(13.));
+                let mut entry = Input::new(&input).text_size(px(13.));
+                // Notes grow with their text; a fixed height lets the lines spill out.
+                if field != Field::Notes {
+                    entry = entry.h(px(36.));
+                }
                 if field.masked() {
                     entry = entry.mask_toggle();
                 }
@@ -408,9 +390,9 @@ impl Render for Editor {
                         .gap(px(5.))
                         .child(
                             div()
-                                .text_size(px(10.5))
+                                .text_size(px(11.5))
                                 .font_weight(FontWeight::MEDIUM)
-                                .text_color(rgb(MUTE))
+                                .text_color(rgb(DIM))
                                 .child(field.label()),
                         )
                         .child(
@@ -418,24 +400,12 @@ impl Render for Editor {
                                 .flex()
                                 .items_center()
                                 .gap(px(6.))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_h(px(38.))
-                                        .px(px(6.))
-                                        .rounded(px(10.))
-                                        .bg(rgba(0x00000038))
-                                        .border_1()
-                                        .border_color(rgba(0xffffff1c))
-                                        .flex()
-                                        .items_center()
-                                        .child(entry),
-                                )
+                                .child(div().flex_1().child(entry))
                                 .when(field == Field::Password, |row| {
                                     row.child(
-                                        theme::ghost_button("generate")
-                                            .h(px(38.))
-                                            .child(icon("Sparkle", ACCENT, 13.))
+                                        theme::secondary_button("generate")
+                                            .h(px(36.))
+                                            .child(icon("Sparkle", DIM, 13.))
                                             .child("Üret")
                                             .on_click(cx.listener(|this, _, window, cx| this.generate_password(window, cx))),
                                     )
@@ -453,13 +423,13 @@ impl Render for Editor {
                 div()
                     .flex()
                     .items_center()
-                    .px(px(18.))
-                    .pt(px(16.))
-                    .pb(px(12.))
+                    .px(px(24.))
+                    .pt(px(20.))
+                    .pb(px(14.))
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(17.))
+                            .text_size(px(16.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(if self.id.is_some() { "Öğeyi düzenle" } else { "Yeni öğe" }),
                     )
@@ -474,10 +444,11 @@ impl Render for Editor {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .px(px(18.))
+                    .px(px(24.))
+                    .pb(px(16.))
                     .flex()
                     .flex_col()
-                    .gap(px(12.))
+                    .gap(px(14.))
                     .children(kind_picker)
                     .children(fields),
             )
@@ -485,22 +456,24 @@ impl Render for Editor {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(10.))
-                    .px(px(18.))
-                    .py(px(14.))
+                    .gap(px(8.))
+                    .px(px(24.))
+                    .py(px(12.))
+                    .border_t_1()
+                    .border_color(rgb(theme::LINE))
                     .children(self.error.clone().map(|error| {
                         div().flex_1().text_size(px(12.)).text_color(rgb(DANGER)).child(error)
                     }))
                     .when(self.error.is_none(), |bar| bar.child(div().flex_1()))
                     .child(
-                        theme::ghost_button("cancel")
-                            .h(px(38.))
+                        theme::secondary_button("cancel")
+                            .h(px(34.))
                             .child("Vazgeç")
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(EditorEvent::Cancel))),
                     )
                     .child(
                         primary_button("save", "Kaydet")
-                            .h(px(38.))
+                            .h(px(34.))
                             .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
                     ),
             )

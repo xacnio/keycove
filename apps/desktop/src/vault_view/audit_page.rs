@@ -1,9 +1,9 @@
 //! Security audit page: a score, what is wrong, and a shortcut to fix each item.
 
 use super::{Category, VaultView};
-use crate::theme::{self, ACCENT, DANGER, DIM, MONO, MUTE, WARN, alpha, glass, icon, monogram, one_line};
+use crate::theme::{self, ACCENT_TEXT, DANGER, DIM, MONO, MUTE, SUCCESS, WARN, alpha, icon, monogram, one_line, panel};
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, linear_color_stop, linear_gradient, px, relative, rgb, rgba};
+use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, px, rgb};
 use keycove_core::audit::{self, Issues, Report};
 use keycove_core::strength::Strength;
 use keycove_core::ItemId;
@@ -132,39 +132,37 @@ impl VaultView {
         let header = div()
             .flex()
             .items_center()
-            .gap(px(10.))
-            .px(px(4.))
-            .pt(px(4.))
-            .child(div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).child("Güvenlik denetimi"))
+            .gap(px(8.))
+            .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child("Güvenlik denetimi"))
             .child(
                 div()
-                    .text_size(px(11.))
+                    .text_size(px(12.))
                     .text_color(rgb(MUTE))
-                    .child("Tarama bu bilgisayarda yapılır"),
+                    .child("· tarama bu bilgisayarda yapılır"),
             )
             .child(div().flex_1())
             .child(
-                theme::ghost_button("breaches")
+                theme::secondary_button("breaches")
                     .child(icon("Globe", DIM, 13.))
                     .child(if self.audit_page.checking { "Kontrol ediliyor…" } else { "Sızıntı kontrolü" })
                     .when(self.audit_page.checking, |button| button.opacity(0.5))
                     .on_click(cx.listener(|this, _, _, cx| this.check_breaches(cx))),
             )
             .child(
-                theme::ghost_button("rescan")
+                theme::secondary_button("rescan")
                     .child(icon("Refresh", DIM, 13.))
                     .child("Yeniden tara")
                     .on_click(cx.listener(|this, _, _, cx| this.run_audit(cx))),
             );
         let note = div()
-            .px(px(4.))
-            .text_size(px(11.))
+            .text_size(px(11.5))
+            .line_height(px(17.))
             .text_color(rgb(MUTE))
             .child(match &self.audit_page.breached {
                 None => "Sızıntı kontrolü isteğe bağlıdır: Have I Been Pwned'a her parolanın SHA-1 özetinin yalnızca ilk 5 karakteri gider; parola ya da özetin tamamı gitmez.",
                 Some(_) => "Sızıntı kontrolü yapıldı (Have I Been Pwned · yalnızca özetlerin ilk 5 karakteri gönderildi).",
             });
-        let mut page = div().flex().flex_col().gap(px(10.)).pb(px(12.)).child(header).child(note);
+        let mut page = div().max_w(px(960.)).flex().flex_col().gap(px(12.)).pb(px(12.)).child(header).child(note);
         if let Some(error) = &self.audit_page.error {
             page = page.child(div().text_size(px(12.)).text_color(rgb(DANGER)).child(error.clone()));
         }
@@ -186,32 +184,34 @@ impl VaultView {
     fn filters(&self, report: &Report, cx: &mut Context<Self>) -> AnyElement {
         let tile = |id: &'static str, filter: Filter, glyph: &'static str, color: u32, count: usize, label: &'static str, hint: &'static str| {
             let on = self.audit_page.filter == filter;
-            glass()
-                .id(id)
-                .flex_1()
-                .rounded(px(13.))
-                .p(px(12.))
-                .cursor_pointer()
-                .when(on, |tile| tile.border_color(alpha(color, 0.6)).bg(alpha(color, 0.08)))
-                .hover(|style| style.border_color(alpha(color, 0.4)))
+            theme::tabbable(
+                panel()
+                    .id(id)
+                    .flex_1()
+                    .rounded(px(10.))
+                    .p(px(12.))
+                    .cursor_pointer()
+                    .when(on, |tile| tile.border_color(alpha(color, 0.7)).bg(rgb(theme::FIELD)))
+                    .when(!on, |tile| tile.hover(|style| style.border_color(rgb(theme::LINE_STRONG)))),
+            )
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(8.))
-                        .child(icon(glyph, color, 15.))
+                        .gap(px(7.))
+                        .child(icon(glyph, if count == 0 { MUTE } else { color }, 14.))
                         .child(div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).child(label)),
                 )
                 .child(
                     div()
-                        .mt(px(6.))
+                        .mt(px(8.))
                         .font_family(MONO)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_size(px(22.))
-                        .text_color(if count == 0 { rgb(MUTE) } else { rgb(color) })
+                        .text_color(if count == 0 { rgb(MUTE) } else { rgb(theme::TEXT) })
                         .child(count.to_string()),
                 )
-                .child(div().text_size(px(10.5)).text_color(rgb(MUTE)).child(hint))
+                .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(hint))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.audit_page.filter = if this.audit_page.filter == filter { Filter::All } else { filter };
                     cx.notify();
@@ -262,16 +262,18 @@ impl VaultView {
                     chips = chips.child(issue_chip(format!("{} yıl", (days / 365).max(1)), DIM));
                 }
                 Some(
-                    div()
-                        .id(SharedString::from(format!("audit-{id:?}")))
-                        .flex()
-                        .items_center()
-                        .gap(px(11.))
-                        .px(px(12.))
-                        .py(px(8.))
-                        .rounded(px(11.))
-                        .cursor_pointer()
-                        .hover(|style| style.bg(rgba(0xffffff0b)))
+                    theme::tabbable(
+                        div()
+                            .id(SharedString::from(format!("audit-{id:?}")))
+                            .flex()
+                            .items_center()
+                            .gap(px(11.))
+                            .px(px(10.))
+                            .py(px(8.))
+                            .rounded(px(7.))
+                            .cursor_pointer()
+                            .hover(|style| style.bg(rgb(theme::HOVER))),
+                    )
                         .child(monogram(&entry.overview.title, 30.))
                         .child(
                             div()
@@ -287,10 +289,10 @@ impl VaultView {
                                 .items_center()
                                 .gap(px(4.))
                                 .pl(px(8.))
-                                .text_size(px(11.5))
-                                .text_color(rgb(ACCENT))
+                                .text_size(px(12.))
+                                .text_color(rgb(ACCENT_TEXT))
                                 .child("Düzelt")
-                                .child(icon("ChevronRight", ACCENT, 13.)),
+                                .child(icon("ChevronRight", ACCENT_TEXT, 13.)),
                         )
                         .on_click(cx.listener(move |this, _, window, cx| this.fix_item(id, window, cx)))
                         .into_any_element(),
@@ -298,9 +300,9 @@ impl VaultView {
             })
             .collect();
         let empty = rows.is_empty();
-        glass()
-            .rounded(px(14.))
-            .p(px(6.))
+        panel()
+            .rounded(px(10.))
+            .p(px(4.))
             .flex()
             .flex_col()
             .children(rows)
@@ -312,7 +314,7 @@ impl VaultView {
                         .items_center()
                         .gap(px(8.))
                         .py(px(28.))
-                        .child(icon("ShieldCheck", ACCENT, 28.))
+                        .child(icon("ShieldCheck", SUCCESS, 26.))
                         .child(div().text_size(px(13.)).child("Burada sorun yok"))
                         .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child("Bu başlıkta düzeltilecek parola bulunmadı.")),
                 )
@@ -336,13 +338,15 @@ fn thousands(value: u64) -> String {
 
 fn issue_chip(text: impl Into<SharedString>, color: u32) -> AnyElement {
     div()
-        .px(px(8.))
-        .py(px(2.))
-        .rounded_full()
-        .bg(alpha(color, 0.12))
+        .px(px(7.))
+        .h(px(20.))
+        .flex()
+        .items_center()
+        .rounded(px(5.))
+        .bg(alpha(color, 0.1))
         .border_1()
-        .border_color(alpha(color, 0.35))
-        .text_size(px(10.5))
+        .border_color(alpha(color, 0.3))
+        .text_size(px(11.))
         .text_color(rgb(color))
         .child(text.into())
         .into_any_element()
@@ -351,31 +355,25 @@ fn issue_chip(text: impl Into<SharedString>, color: u32) -> AnyElement {
 fn score_card(report: &Report) -> AnyElement {
     let score = report.score;
     let (label, color) = match score {
-        90.. => ("Mükemmel", ACCENT),
-        75..90 => ("İyi", ACCENT),
+        90.. => ("Mükemmel", SUCCESS),
+        75..90 => ("İyi", SUCCESS),
         50..75 => ("Geliştirilebilir", WARN),
         _ => ("Risk altında", DANGER),
     };
     let troubled = report.items.len();
-    glass()
-        .rounded(px(16.))
+    panel()
+        .rounded(px(10.))
         .p(px(18.))
         .flex()
         .items_center()
         .gap(px(22.))
-        .bg(linear_gradient(
-            120.,
-            linear_color_stop(alpha(color, 0.12), 0.),
-            linear_color_stop(rgba(0xffffff06), 0.7),
-        ))
         .child(
             div()
-                .size(px(96.))
+                .size(px(88.))
                 .flex_shrink_0()
                 .rounded_full()
-                .border(px(6.))
-                .border_color(alpha(color, 0.85))
-                .shadow(theme::glow(color, 0.3, 26.))
+                .border(px(5.))
+                .border_color(rgb(color))
                 .flex()
                 .flex_col()
                 .items_center()
@@ -384,7 +382,7 @@ fn score_card(report: &Report) -> AnyElement {
                     div()
                         .font_family(MONO)
                         .font_weight(FontWeight::BOLD)
-                        .text_size(px(30.))
+                        .text_size(px(28.))
                         .child(score.to_string()),
                 )
                 .child(div().text_size(px(10.)).text_color(rgb(MUTE)).child("/ 100")),
@@ -395,7 +393,7 @@ fn score_card(report: &Report) -> AnyElement {
                 .flex()
                 .flex_col()
                 .gap(px(6.))
-                .child(div().text_size(px(20.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(color)).child(label))
+                .child(div().text_size(px(18.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(color)).child(label))
                 .child(
                     div()
                         .text_size(px(12.5))
@@ -408,14 +406,14 @@ fn score_card(report: &Report) -> AnyElement {
                 .child(
                     div()
                         .mt(px(4.))
-                        .h(px(6.))
+                        .h(px(4.))
                         .w_full()
                         .rounded_full()
-                        .bg(rgba(0xffffff12))
+                        .bg(rgb(theme::LINE))
                         .child(
                             div()
                                 .h_full()
-                                .w(relative(f32::from(score) / 100.))
+                                .w(gpui::relative(f32::from(score) / 100.))
                                 .rounded_full()
                                 .bg(rgb(color)),
                         ),

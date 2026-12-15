@@ -7,7 +7,7 @@ use crate::theme::{self, MUTE, TEXT, alpha, icon};
 use gpui::prelude::*;
 use gpui::{
     Animation, AnimationExt, Context, EventEmitter, FocusHandle, KeyDownEvent, SharedString,
-    Window, div, px, rgb, rgba,
+    Window, div, px, rgb,
 };
 use keycove_crypto::SecretBytes;
 use std::time::Duration;
@@ -128,11 +128,11 @@ impl Render for SecureInput {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.focus.is_focused(window);
         let border = if self.invalid {
-            alpha(theme::DANGER, 0.7)
+            rgb(theme::DANGER)
         } else if focused {
-            alpha(theme::ACCENT, 0.6)
+            rgb(theme::ACCENT)
         } else {
-            alpha(0xffffff, 0.14)
+            rgb(theme::LINE)
         };
         let ring = if self.invalid {
             theme::DANGER
@@ -146,27 +146,28 @@ impl Render for SecureInput {
             .key_context("SecureInput")
             .on_key_down(cx.listener(Self::key_down))
             .on_click(cx.listener(|this, _, window, _| this.focus(window)))
-            .h(px(44.))
+            .h(px(38.))
             .w_full()
             .flex_1()
-            .px(px(13.))
-            .rounded(px(12.))
+            .px(px(12.))
+            .rounded(px(8.))
             .flex()
             .items_center()
-            .gap(px(10.))
-            .bg(rgba(0x00000040))
+            .gap(px(9.))
+            .bg(rgb(theme::FIELD))
             .border_1()
             .border_color(border)
             .when(focused || self.invalid, |field| {
                 field.shadow(vec![gpui::BoxShadow {
-                    color: alpha(ring, 0.14),
+                    color: alpha(ring, 0.22),
                     offset: gpui::point(px(0.), px(0.)),
-                    blur_radius: px(0.),
-                    spread_radius: px(4.),
+                    // Never zero: the shadow shader divides by the blur.
+                    blur_radius: px(0.6),
+                    spread_radius: px(3.),
                 }])
             })
             .cursor_text()
-            .child(icon("Key", MUTE, 15.))
+            .child(icon("Key", MUTE, 14.))
             .child(
                 div()
                     .flex_1()
@@ -175,7 +176,7 @@ impl Render for SecureInput {
                     .overflow_hidden()
                     .when(self.chars > 0, |row| {
                         row.text_color(rgb(TEXT))
-                            .text_size(px(15.))
+                            .text_size(px(14.))
                             .child(div().child(dots))
                     })
                     .when(focused, |row| {
@@ -184,9 +185,9 @@ impl Render for SecureInput {
                                 .ml(px(2.))
                                 .mr(px(4.))
                                 .w(px(1.5))
-                                .h(px(18.))
+                                .h(px(16.))
                                 .flex_shrink_0()
-                                .bg(rgb(theme::ACCENT))
+                                .bg(rgb(theme::ACCENT_TEXT))
                                 .with_animation(
                                     "caret",
                                     Animation::new(Duration::from_millis(1000)).repeat(),

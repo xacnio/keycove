@@ -2,13 +2,12 @@
 
 use crate::secure_input::{SecureInput, SecureInputEvent};
 use crate::store::{self, Settings};
-use crate::theme::{self, DANGER, DIM, MUTE, TEXT, chip, glass, icon, primary_button};
+use crate::theme::{self, DANGER, DIM, MUTE, TEXT, chip, icon, primary_button};
 use crate::titlebar::titlebar;
 use crate::vault_view::VaultView;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, Context, Entity, FontWeight, SharedString, Subscription, Window, div, px, rgb,
-    rgba,
 };
 use gpui_component::input::{Input, InputState};
 use keycove_core::vault::{UnlockedVault, Vault};
@@ -55,11 +54,33 @@ pub struct Keycove {
     /// The notification-area icon; without one, closing the window quits.
     tray: Option<crate::shell::Tray>,
     _subscriptions: Vec<Subscription>,
+    _keys: Subscription,
 }
 
 impl Keycove {
     pub fn new(launch: crate::shell::Launch, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let hidden = launch.hidden;
+        // Tab is bound to focus_next, and a bound key never reaches key-down listeners:
+        // watch it here, before it moves the focus, so the new control draws its ring.
+        let this = cx.entity().downgrade();
+        let keys = cx.intercept_keystrokes(move |event, window, cx| {
+            this.update(cx, |this, _| this.touch()).ok();
+            if event.keystroke.key != "tab" {
+                return;
+            }
+            if theme::set_keyboard_focus(true) {
+                window.refresh();
+            }
+            // The Tab binding lives in the root's key context, which is only on the
+            // dispatch path once something has focus: start the cycle here.
+            if window.focused(cx).is_none() {
+                if event.keystroke.modifiers.shift {
+                    window.focus_prev();
+                } else {
+                    window.focus_next();
+                }
+            }
+        });
         let mut app = Self {
             phase: Phase::Broken(SharedString::default()),
             busy: false,
@@ -70,6 +91,7 @@ impl Keycove {
             pair_serial: 0,
             tray: None,
             _subscriptions: Vec::new(),
+            _keys: keys,
         };
         app.start_ticker(window, cx);
         app.start_bridge(window, cx);
@@ -436,7 +458,13 @@ impl Render for Keycove {
                     this.lock(window, cx);
                 }
             }))
-            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.touch()))
+            .capture_any_mouse_down(cx.listener(|this, _, window, _| {
+                this.touch();
+                // A mouse press hides the keyboard focus ring again.
+                if theme::set_keyboard_focus(false) {
+                    window.refresh();
+                }
+            }))
             .on_mouse_move(cx.listener(|this, _, _, _| this.touch()))
             .child(titlebar(open, cx.listener(|this, _, window, cx| this.lock(window, cx)), window))
             .child(div().flex_1().min_h_0().child(body))
@@ -472,11 +500,10 @@ impl Keycove {
                         .on_click(cx.listener(|this, _, window, cx| this.create(window, cx))),
                 )
                 .child(
-                    theme::ghost_button("join")
+                    theme::secondary_button("join")
                         .w_full()
-                        .h(px(38.))
-                        .justify_center()
-                        .child(icon("Cloud", theme::ACCENT, 14.))
+                        .h(px(36.))
+                        .child(icon("Cloud", DIM, 14.))
                         .child("Zaten bir kasam var")
                         .on_click(cx.listener(|this, _, window, cx| this.show_join(window, cx))),
                 )
@@ -503,18 +530,7 @@ impl Keycove {
                 .flex()
                 .flex_col()
                 .gap(px(10.))
-                .children(secret_key.map(|field| {
-                    div()
-                        .h(px(44.))
-                        .px(px(6.))
-                        .rounded(px(12.))
-                        .bg(rgba(0x00000040))
-                        .border_1()
-                        .border_color(rgba(0xffffff24))
-                        .flex()
-                        .items_center()
-                        .child(Input::new(field).appearance(false).font_family(theme::MONO))
-                }))
+                .children(secret_key.map(|field| Input::new(field).h(px(38.)).font_family(theme::MONO)))
                 .child(div().w_full().flex().child(password.clone()))
                 .children(self.error_line())
                 .child(
@@ -524,11 +540,10 @@ impl Keycove {
                 )
                 .when(secret_key.is_none() && crate::hello::is_enabled(), |column| {
                     column.child(
-                        theme::ghost_button("hello")
+                        theme::secondary_button("hello")
                             .w_full()
-                            .h(px(40.))
-                            .justify_center()
-                            .child(icon("Hello", theme::ACCENT, 15.))
+                            .h(px(36.))
+                            .child(icon("Hello", DIM, 15.))
                             .child("Windows Hello ile aç")
                             .on_click(cx.listener(|this, _, window, cx| this.unlock_with_hello(window, cx))),
                     )
@@ -551,15 +566,15 @@ impl Keycove {
                 .child(
                     div()
                         .p(px(14.))
-                        .rounded(px(12.))
-                        .bg(rgba(0x00000050))
+                        .rounded(px(8.))
+                        .bg(rgb(theme::FIELD))
                         .border_1()
-                        .border_color(theme::alpha(theme::ACCENT, 0.35))
+                        .border_color(rgb(theme::LINE))
                         .text_center()
                         .font_family(theme::MONO)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_size(px(15.))
-                        .text_color(rgb(theme::ACCENT))
+                        .text_color(rgb(theme::ACCENT_TEXT))
                         .child(shown),
                 )
                 .child(
@@ -567,7 +582,7 @@ impl Keycove {
                         .flex()
                         .gap(px(8.))
                         .child(
-                            theme::ghost_button("copy-kit")
+                            theme::secondary_button("copy-kit")
                                 .child(icon("Copy", DIM, 13.))
                                 .child("Kopyala")
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -578,8 +593,8 @@ impl Keycove {
                                 })),
                         )
                         .child(
-                            theme::ghost_button("saved-kit")
-                                .child(icon(if saved { "Check" } else { "Square" }, if saved { theme::ACCENT } else { DIM }, 13.))
+                            theme::secondary_button("saved-kit")
+                                .child(icon(if saved { "Check" } else { "Square" }, if saved { theme::ACCENT_TEXT } else { DIM }, 13.))
                                 .child("Güvenli bir yere kaydettim")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     if let Phase::Kit { saved, .. } = &mut this.phase {
@@ -629,15 +644,12 @@ fn centered(content: impl IntoElement) -> AnyElement {
         .into_any_element()
 }
 
-/// The centred glass card used by setup, unlock and the Emergency Kit.
+/// The centred column used by setup, unlock and the Emergency Kit.
 fn card(title: &str, subtitle: &str, body: impl IntoElement) -> AnyElement {
     centered(
-        glass()
-            .w(px(380.))
-            .rounded(px(22.))
-            .px(px(26.))
-            .pt(px(28.))
-            .pb(px(22.))
+        div()
+            .w(px(360.))
+            .pb(px(40.))
             .flex()
             .flex_col()
             .child(header(title, subtitle))
@@ -650,18 +662,7 @@ fn header(title: &str, subtitle: &str) -> impl IntoElement {
         .flex()
         .flex_col()
         .items_center()
-            .child(
-                div()
-                    .size(px(58.))
-                    .rounded(px(18.))
-                    .mb(px(14.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(theme::accent_fill())
-                    .shadow(theme::glow(theme::ACCENT, 0.45, 30.))
-                    .child(icon("Lock", theme::ON_ACCENT, 26.)),
-            )
+            .child(theme::logo_tile(48.).mb(px(18.)))
             .child(
                 div()
                     .text_size(px(20.))
@@ -670,22 +671,23 @@ fn header(title: &str, subtitle: &str) -> impl IntoElement {
             )
             .child(
                 div()
-                    .mt(px(4.))
-                    .mb(px(18.))
+                    .mt(px(6.))
+                    .mb(px(22.))
                     .text_center()
-                    .text_size(px(12.))
+                    .text_size(px(12.5))
+                    .line_height(px(18.))
                     .text_color(rgb(DIM))
                     .child(subtitle.to_owned()),
             )
 }
 
 fn meter(fraction: f32, enough: bool) -> impl IntoElement {
-    let color = if enough { theme::ACCENT } else { theme::WARN };
+    let color = if enough { theme::SUCCESS } else { theme::WARN };
     div()
-        .h(px(4.))
+        .h(px(3.))
         .w_full()
         .rounded_full()
-        .bg(rgba(0xffffff14))
+        .bg(rgb(theme::LINE))
         .child(
             div()
                 .h_full()
@@ -697,7 +699,7 @@ fn meter(fraction: f32, enough: bool) -> impl IntoElement {
 
 fn security_chips() -> impl IntoElement {
     div()
-        .mt(px(14.))
+        .mt(px(18.))
         .flex()
         .justify_center()
         .gap(px(6.))

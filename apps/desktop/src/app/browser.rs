@@ -3,7 +3,7 @@
 
 use super::{Keycove, Phase, centered};
 use crate::bridge::{self, Incoming};
-use crate::theme::{self, ACCENT, DIM, MONO, MUTE, glass, icon, primary_button};
+use crate::theme::{self, ACCENT_TEXT, DIM, MONO, MUTE, icon, panel, primary_button};
 use futures::StreamExt;
 use futures::channel::{mpsc, oneshot};
 use gpui::prelude::*;
@@ -147,24 +147,26 @@ impl Keycove {
 
     pub(super) fn render_pairing(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let pending = self.pending_pair.as_ref()?;
-        let dialog = glass()
+        let dialog = panel()
             .w(px(400.))
-            .rounded(px(20.))
+            .rounded(px(12.))
             .p(px(24.))
-            .bg(rgba(0x16181fee))
+            .shadow(theme::popover_shadow())
             .flex()
             .flex_col()
             .items_center()
             .gap(px(10.))
             .child(
                 div()
-                    .size(px(52.))
-                    .rounded(px(16.))
+                    .size(px(44.))
+                    .rounded(px(10.))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .bg(theme::accent_fill())
-                    .child(icon("Globe", theme::ON_ACCENT, 24.)),
+                    .bg(rgb(theme::RAISED))
+                    .border_1()
+                    .border_color(rgb(theme::LINE))
+                    .child(icon("Globe", DIM, 20.)),
             )
             .child(div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).child("Tarayıcıyı bağla"))
             .child(
@@ -182,14 +184,14 @@ impl Keycove {
                     .my(px(6.))
                     .px(px(18.))
                     .py(px(10.))
-                    .rounded(px(12.))
-                    .bg(rgba(0x00000050))
+                    .rounded(px(8.))
+                    .bg(rgb(theme::FIELD))
                     .border_1()
-                    .border_color(theme::alpha(ACCENT, 0.4))
+                    .border_color(rgb(theme::LINE))
                     .font_family(MONO)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_size(px(24.))
-                    .text_color(rgb(ACCENT))
+                    .text_color(rgb(ACCENT_TEXT))
                     .child(pending.code.clone()),
             )
             .child(
@@ -205,7 +207,7 @@ impl Keycove {
                     .flex()
                     .gap(px(8.))
                     .child(
-                        theme::ghost_button("pair-deny")
+                        theme::secondary_button("pair-deny")
                             .flex_1()
                             .h(px(40.))
                             .justify_center()
@@ -222,7 +224,7 @@ impl Keycove {
             div()
                 .absolute()
                 .inset_0()
-                .bg(rgba(0x05060acc))
+                .bg(rgba(0x000000a6))
                 .child(centered(dialog))
                 .into_any_element(),
         )

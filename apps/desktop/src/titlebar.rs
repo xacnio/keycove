@@ -1,8 +1,6 @@
 use crate::theme::{self, DIM, icon};
 use gpui::prelude::*;
-use gpui::{
-    App, ClickEvent, Div, FontWeight, MouseButton, Window, WindowControlArea, div, px, rgba,
-};
+use gpui::{App, ClickEvent, Div, FontWeight, MouseButton, Window, WindowControlArea, div, px, rgb, rgba};
 
 /// Brand, drag area, lock button (when open) and window controls.
 pub fn titlebar(
@@ -10,17 +8,15 @@ pub fn titlebar(
     on_lock: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     window: &Window,
 ) -> Div {
-    let control = |id: &'static str, hover: u32| {
+    let control = |id: &'static str, hover: gpui::Rgba| {
         div()
             .id(id)
-            .h(px(30.))
-            .w(px(40.))
-            .ml(px(4.))
+            .h_full()
+            .w(px(44.))
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(9.))
-            .hover(move |style| style.bg(rgba(hover)))
+            .hover(move |style| style.bg(hover))
     };
     let maximize = if window.is_maximized() {
         "WindowRestore"
@@ -28,34 +24,21 @@ pub fn titlebar(
         "WindowMaximize"
     };
     div()
-        .h(px(46.))
+        .h(px(40.))
         .flex_shrink_0()
         .flex()
         .items_center()
-        .pl(px(14.))
-        .pr(px(8.))
+        .pl(px(12.))
+        .bg(rgb(theme::SIDEBAR))
+        .border_b_1()
+        .border_color(rgb(theme::LINE))
         .child(
             div()
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .child(
-                    div()
-                        .size(px(22.))
-                        .rounded(px(7.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg(theme::accent_fill())
-                        .shadow(theme::glow(theme::ACCENT, 0.4, 16.))
-                        .child(icon("Key", theme::ON_ACCENT, 13.)),
-                )
-                .child(
-                    div()
-                        .text_size(px(13.5))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child("Keycove"),
-                ),
+                .child(theme::logo_tile(20.))
+                .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child("Keycove")),
         )
         .child(
             div()
@@ -73,26 +56,27 @@ pub fn titlebar(
         )
         .when(open, |bar| {
             bar.child(
-                theme::ghost_button("lock")
-                    .mr(px(6.))
-                    .child(icon("Lock", DIM, 13.))
+                theme::secondary_button("lock")
+                    .h(px(26.))
+                    .mr(px(8.))
+                    .child(icon("Lock", DIM, 12.))
                     .child("Kilitle")
                     .on_click(on_lock),
             )
         })
         .child(
-            control("minimize", 0xffffff1a)
-                .child(icon("WindowMinimize", DIM, 16.))
+            control("minimize", rgb(theme::HOVER))
+                .child(icon("WindowMinimize", DIM, 15.))
                 .on_click(|_, window, _| window.minimize_window()),
         )
         .child(
-            control("maximize", 0xffffff1a)
-                .child(icon(maximize, DIM, 16.))
+            control("maximize", rgb(theme::HOVER))
+                .child(icon(maximize, DIM, 15.))
                 .on_click(|_, window, _| window.zoom_window()),
         )
         .child(
-            control("close", 0xc42b1cff)
-                .child(icon("WindowClose", DIM, 16.))
+            control("close", rgba(0xc42b1cff))
+                .child(icon("WindowClose", DIM, 15.))
                 .on_click(|_, window, _| crate::platform::request_close(window)),
         )
 }

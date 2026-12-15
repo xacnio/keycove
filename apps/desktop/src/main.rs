@@ -38,14 +38,26 @@ fn main() {
                 let theme = gpui_component::Theme::global_mut(cx);
                 theme.font_family = "Geist".into();
                 theme.font_size = px(16.);
-                theme.colors.background = rgba(0x00000000).into();
-                theme.colors.popover = rgb(0x1b1d26).into();
+                theme.radius = px(8.);
+                theme.shadow = false;
+                // Text fields use `background`; the window paints its own.
+                theme.colors.background = rgb(theme::FIELD).into();
+                theme.colors.popover = rgb(theme::RAISED).into();
                 theme.colors.foreground = rgb(theme::TEXT).into();
-                theme.colors.border = rgba(0xffffff1e).into();
-                theme.colors.input = rgba(0xffffff1e).into();
+                theme.colors.border = rgb(theme::LINE).into();
+                theme.colors.input = rgb(theme::LINE).into();
+                theme.colors.ring = rgb(theme::ACCENT).into();
+                theme.colors.muted = rgb(theme::RAISED).into();
                 theme.colors.muted_foreground = rgb(theme::MUTE).into();
-                theme.colors.caret = rgb(theme::ACCENT).into();
-                theme.colors.selection = theme::alpha(theme::ACCENT, 0.3);
+                theme.colors.accent = rgb(theme::HOVER).into();
+                theme.colors.primary = rgb(theme::ACCENT).into();
+                theme.colors.primary_hover = rgb(theme::ACCENT_HOVER).into();
+                theme.colors.primary_foreground = rgb(theme::ON_ACCENT).into();
+                theme.colors.scrollbar = rgba(0x00000000).into();
+                theme.colors.scrollbar_thumb = rgb(theme::LINE_STRONG).into();
+                theme.colors.scrollbar_thumb_hover = rgb(theme::MUTE).into();
+                theme.colors.caret = rgb(theme::ACCENT_TEXT).into();
+                theme.colors.selection = theme::alpha(theme::ACCENT, 0.35);
             }
             if let Err(error) = cx.text_system().add_fonts(theme::fonts()) {
                 eprintln!("Cannot load Geist: {error}");
@@ -74,7 +86,7 @@ fn main() {
                     ..Default::default()
                 },
                 |window, cx| {
-                    theme::set_glass(platform::frost(window));
+                    platform::dark_frame(window);
                     platform::exclude_from_capture(window);
                     let root = cx.new(|cx| app::Keycove::new(launch, window, cx));
                     cx.new(|cx| gpui_component::Root::new(root, window, cx))

@@ -3,11 +3,11 @@
 use super::VaultView;
 use crate::secure_input::{SecureInput, SecureInputEvent};
 use crate::store;
-use crate::theme::{self, ACCENT, DANGER, DIM, MONO, MUTE, TEXT, alpha, glass, icon, primary_button, well};
+use crate::theme::{self, ACCENT_TEXT, DANGER, DIM, MONO, MUTE, SUCCESS, TEXT, icon, panel, primary_button, toggle, well};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, Context, Entity, FontWeight, PathPromptOptions, SharedString, Subscription, Window, div,
-    px, rgb, rgba,
+    px, rgb,
 };
 use keycove_core::ItemKind;
 use keycove_core::import::{self, Format, Imported};
@@ -322,19 +322,12 @@ impl VaultView {
             .overflow_y_scroll()
             .child(
                 div()
+                    .max_w(px(760.))
                     .flex()
                     .flex_col()
-                    .gap(px(10.))
+                    .gap(px(12.))
                     .pb(px(12.))
-                    .child(
-                        div()
-                            .px(px(4.))
-                            .pt(px(4.))
-                            .pb(px(2.))
-                            .text_size(px(17.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("Ayarlar"),
-                    )
+                    .child(div().pb(px(2.)).text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child("Ayarlar"))
                     .child(self.render_sync(cx))
                     .child(self.render_import(cx))
                     .child(self.render_hello(cx))
@@ -402,8 +395,7 @@ impl VaultView {
                     "Windows ile birlikte kilitle",
                     "Win+L, ekran kilidi ya da uyku moduna geçince kasa da kilitlenir.",
                     vec![
-                        div()
-                            .id("lock-with-system")
+                        theme::tabbable(div().id("lock-with-system"))
                             .cursor_pointer()
                             .child(toggle(settings.lock_with_system))
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -432,12 +424,12 @@ impl VaultView {
     fn render_background(&self, cx: &mut Context<Self>) -> AnyElement {
         let page = &self.settings_page;
         let row = |id: &'static str, on: bool, label: &'static str, hint: &'static str| {
-            div()
-                .id(id)
+            theme::tabbable(div().id(id))
                 .flex()
                 .items_center()
                 .gap(px(12.))
                 .py(px(6.))
+                .rounded(px(6.))
                 .cursor_pointer()
                 .child(toggle(on))
                 .child(
@@ -496,8 +488,7 @@ impl VaultView {
                     .flex_col()
                     .gap(px(8.))
                     .child(
-                        div()
-                            .id("hello-toggle")
+                        theme::tabbable(div().id("hello-toggle"))
                             .flex()
                             .items_center()
                             .gap(px(12.))
@@ -524,7 +515,7 @@ impl VaultView {
                     .children(page.hello_message.as_ref().map(|(message, good)| {
                         div()
                             .text_size(px(12.))
-                            .text_color(rgb(if *good { ACCENT } else { DANGER }))
+                            .text_color(rgb(if *good { SUCCESS } else { DANGER }))
                             .child(message.clone())
                     }))
             }
@@ -562,7 +553,7 @@ impl VaultView {
                     .items_center()
                     .gap(px(10.))
                     .py(px(7.))
-                    .child(icon("Globe", ACCENT, 15.))
+                    .child(icon("Globe", MUTE, 15.))
                     .child(
                         div()
                             .flex_1()
@@ -575,7 +566,7 @@ impl VaultView {
                             ),
                     )
                     .child(
-                        theme::ghost_button(SharedString::from(format!("unpair-{client}")))
+                        theme::secondary_button(SharedString::from(format!("unpair-{client}")))
                             .child("Bağlantıyı kes")
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 crate::bridge::unpair(&client);
@@ -645,7 +636,7 @@ impl VaultView {
                     .flex()
                     .items_center()
                     .gap(px(10.))
-                    .child(icon("ShieldCheck", ACCENT, 16.))
+                    .child(icon("ShieldCheck", SUCCESS, 16.))
                     .child(
                         div()
                             .flex_1()
@@ -658,7 +649,7 @@ impl VaultView {
                             ),
                     )
                     .child(
-                        theme::ghost_button("shred")
+                        theme::secondary_button("shred")
                             .child(icon("Trash", theme::DANGER, 13.))
                             .child("Dosyayı güvenle sil")
                             .on_click(cx.listener(|this, _, _, cx| this.shred_export(cx))),
@@ -692,10 +683,10 @@ impl VaultView {
             div()
                 .flex_1()
                 .p(px(10.))
-                .rounded(px(11.))
-                .bg(rgba(0xffffff08))
+                .rounded(px(8.))
+                .bg(rgb(theme::FIELD))
                 .border_1()
-                .border_color(rgba(0xffffff12))
+                .border_color(rgb(theme::LINE))
                 .child(
                     div()
                         .font_family(MONO)
@@ -767,14 +758,13 @@ impl VaultView {
             }))
             .when(duplicates > 0, |column| {
                 column.child(
-                    div()
-                        .id("skip-dupes")
+                    theme::tabbable(div().id("skip-dupes"))
                         .flex()
                         .items_center()
                         .gap(px(8.))
                         .cursor_pointer()
                         .text_size(px(12.))
-                        .child(icon(if skip { "Check" } else { "Square" }, if skip { ACCENT } else { DIM }, 14.))
+                        .child(icon(if skip { "Check" } else { "Square" }, if skip { ACCENT_TEXT } else { DIM }, 14.))
                         .child("Kasada zaten olanları atla")
                         .on_click(cx.listener(|this, _, _, cx| {
                             if let Some(preview) = this.settings_page.import.as_mut() {
@@ -794,7 +784,7 @@ impl VaultView {
                             .on_click(cx.listener(|this, _, _, cx| this.run_import(cx))),
                     )
                     .child(
-                        theme::ghost_button("cancel-import")
+                        theme::secondary_button("cancel-import")
                             .child("Vazgeç")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.settings_page.import = None;
@@ -822,7 +812,7 @@ impl VaultView {
                 .children(page.password_message.as_ref().map(|(message, good)| {
                     div()
                         .text_size(px(12.))
-                        .text_color(rgb(if *good { ACCENT } else { DANGER }))
+                        .text_color(rgb(if *good { SUCCESS } else { DANGER }))
                         .child(message.clone())
                 }))
                 .child(
@@ -844,74 +834,29 @@ fn option(
     cx: &mut Context<VaultView>,
     apply: impl Fn(&mut store::Settings) + 'static,
 ) -> AnyElement {
-    div()
-        .id(SharedString::from(format!("{group}-{value}")))
-        .px(px(10.))
-        .py(px(5.))
-        .rounded_full()
-        .text_size(px(11.5))
-        .font_weight(FontWeight::MEDIUM)
-        .cursor_pointer()
-        .border_1()
-        .when(on, |chip| {
-            chip.bg(alpha(ACCENT, 0.16))
-                .border_color(alpha(ACCENT, 0.45))
-                .text_color(rgb(0xc8fbe6))
-        })
-        .when(!on, |chip| {
-            chip.bg(rgba(0xffffff08))
-                .border_color(rgba(0xffffff14))
-                .text_color(rgb(DIM))
-                .hover(|style| style.bg(rgba(0xffffff12)))
-        })
+    theme::choice(SharedString::from(format!("{group}-{value}")), on)
         .child(text)
         .on_click(cx.listener(move |this, _, _, cx| this.set_setting(cx, &apply)))
         .into_any_element()
 }
 
-fn toggle(on: bool) -> AnyElement {
-    div()
-        .w(px(34.))
-        .h(px(20.))
-        .flex_shrink_0()
-        .rounded_full()
-        .p(px(3.))
-        .flex()
-        .when(on, |track| track.justify_end().bg(theme::accent_fill()))
-        .when(!on, |track| track.bg(rgba(0xffffff1c)))
-        .child(div().size(px(14.)).rounded_full().bg(rgb(0xffffff)))
-        .into_any_element()
-}
-
 pub(super) fn section(glyph: &str, title: &'static str, subtitle: &'static str, body: AnyElement) -> AnyElement {
-    glass()
-        .rounded(px(14.))
+    panel()
+        .rounded(px(10.))
         .p(px(16.))
         .flex()
         .flex_col()
-        .gap(px(12.))
+        .gap(px(14.))
         .child(
             div()
                 .flex()
                 .gap(px(10.))
-                .child(
-                    div()
-                        .size(px(30.))
-                        .flex_shrink_0()
-                        .rounded(px(9.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg(alpha(ACCENT, 0.12))
-                        .border_1()
-                        .border_color(alpha(ACCENT, 0.25))
-                        .child(icon(glyph, ACCENT, 15.)),
-                )
+                .child(div().pt(px(1.)).child(icon(glyph, MUTE, 15.)))
                 .child(
                     div()
                         .flex_1()
-                        .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(title))
-                        .child(div().text_size(px(11.5)).text_color(rgb(DIM)).child(subtitle)),
+                        .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).child(title))
+                        .child(div().mt(px(2.)).text_size(px(12.)).line_height(px(17.)).text_color(rgb(MUTE)).child(subtitle)),
                 ),
         )
         .child(body)

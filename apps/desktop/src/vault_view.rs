@@ -4,14 +4,11 @@ use crate::editor::{Editor, EditorEvent};
 use crate::generator_view::GeneratorView;
 use crate::store::Settings;
 use crate::theme::{
-    self, ACCENT, DIM, LINK, MONO, MUTE, TEXT, WARN, alpha, glass, icon, icon_button, monogram,
-    one_line, well,
+    self, ACCENT, ACCENT_TEXT, DIM, LINK, MONO, MUTE, TEXT, WARN, icon, icon_button, monogram, one_line, panel,
+    primary_button, well,
 };
 use gpui::prelude::*;
-use gpui::{
-    AnyElement, Context, Entity, FontWeight, SharedString, Subscription, Window,
-    div, linear_color_stop, linear_gradient, px, relative, rgb, rgba,
-};
+use gpui::{AnyElement, Context, Entity, FontWeight, SharedString, Subscription, Window, div, px, relative, rgb};
 use gpui_component::input::{Input, InputEvent, InputState};
 use keycove_core::model::{Details, ItemKind};
 use keycove_core::totp::{Totp, unix_seconds};
@@ -385,15 +382,26 @@ impl VaultView {
 
 impl Render for VaultView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Pages that fill the content area get the same margins.
+        let page = |content: AnyElement| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .px(px(24.))
+                .pt(px(20.))
+                .pb(px(16.))
+                .child(content)
+                .into_any_element()
+        };
         let main: AnyElement = match self.category {
-            Category::Generator => self.generator.clone().into_any_element(),
-            Category::Settings => self.render_settings(cx),
-            Category::Audit => self.render_audit(cx),
-            Category::Authenticator if self.editor.is_none() => self.render_authenticators(cx),
+            Category::Generator => page(self.generator.clone().into_any_element()),
+            Category::Settings => page(self.render_settings(cx)),
+            Category::Audit => page(self.render_audit(cx)),
+            Category::Authenticator if self.editor.is_none() => page(self.render_authenticators(cx)),
             _ => div()
                 .flex_1()
                 .flex()
-                .gap(px(8.))
                 .min_w_0()
                 .child(self.render_list(cx))
                 .child(self.render_detail(window, cx))
@@ -403,48 +411,54 @@ impl Render for VaultView {
             .relative()
             .size_full()
             .flex()
-            .gap(px(8.))
-            .px(px(8.))
-            .pb(px(8.))
             .child(self.render_sidebar(cx))
             .child(div().flex_1().min_w_0().flex().child(main))
             .children(self.toast.as_ref().map(|(text, _)| toast(text.clone())))
     }
 }
 
+/// A page title with an optional count and actions on the right.
+fn page_title(title: impl Into<SharedString>, count: Option<usize>) -> gpui::Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(title.into()))
+        .children(count.map(|count| {
+            div()
+                .font_family(MONO)
+                .text_size(px(11.))
+                .text_color(rgb(MUTE))
+                .child(count.to_string())
+        }))
+}
+
 impl VaultView {
     fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let nav = |id: &'static str, glyph: &'static str, label: &'static str, category: Category, count: Option<usize>| {
             let on = self.category == category;
-            div()
-                .id(id)
+            // Prefixed: element ids are only unique along their ancestors' ids, and a bare
+            // "trash" here shared its focus handle with the detail pane's trash button.
+            theme::tabbable(div().id(SharedString::from(format!("nav-{id}"))))
+                .h(px(30.))
                 .flex()
                 .items_center()
                 .gap(px(9.))
                 .px(px(9.))
-                .py(px(6.))
-                .rounded(px(9.))
+                .rounded(px(6.))
                 .text_size(px(12.5))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(if on { rgb(0xffffff) } else { rgba(0xdfe1e8cc) })
+                .text_color(rgb(if on { TEXT } else { DIM }))
                 .cursor_pointer()
-                .when(on, |row| {
-                    row.bg(linear_gradient(
-                        90.,
-                        linear_color_stop(alpha(ACCENT, 0.2), 0.),
-                        linear_color_stop(alpha(theme::ACCENT_2, 0.07), 1.),
-                    ))
-                    .border_1()
-                    .border_color(alpha(ACCENT, 0.28))
-                })
-                .when(!on, |row| row.hover(|style| style.bg(rgba(0xffffff0d))))
-                .child(icon(glyph, if on { ACCENT } else { DIM }, 15.))
+                .when(on, |row| row.bg(rgb(theme::SELECTED)))
+                .when(!on, |row| row.hover(|style| style.bg(rgb(theme::HOVER)).text_color(rgb(TEXT))))
+                .child(icon(glyph, if on { ACCENT_TEXT } else { MUTE }, 15.))
                 .child(div().flex_1().child(label))
                 .children(count.map(|count| {
                     div()
                         .font_family(MONO)
                         .text_size(px(10.5))
-                        .text_color(if on { rgb(0xc8fbe6) } else { rgb(MUTE) })
+                        .text_color(rgb(MUTE))
                         .child(count.to_string())
                 }))
                 .on_click(cx.listener(move |this, _, _, cx| this.set_category(category, cx)))
@@ -452,31 +466,35 @@ impl VaultView {
         let group = |label: &'static str| {
             div()
                 .px(px(9.))
-                .pt(px(12.))
-                .pb(px(4.))
-                .text_size(px(10.))
-                .font_weight(FontWeight::SEMIBOLD)
+                .pt(px(14.))
+                .pb(px(5.))
+                .text_size(px(11.))
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(rgb(MUTE))
                 .child(label)
         };
-        glass()
-            .w(px(178.))
+        div()
+            .w(px(200.))
             .flex_shrink_0()
-            .rounded(px(14.))
-            .p(px(8.))
+            .h_full()
+            .bg(rgb(theme::SIDEBAR))
+            .border_r_1()
+            .border_color(rgb(theme::LINE))
+            .px(px(8.))
+            .pt(px(10.))
             .flex()
             .flex_col()
             .gap(px(1.))
             .child(nav("all", "Grid", "Tüm öğeler", Category::All, Some(self.count(Category::All))))
             .child(nav("fav", "Star", "Favoriler", Category::Favorites, Some(self.count(Category::Favorites))))
-            .child(group("KATEGORİLER"))
+            .child(group("Kategoriler"))
             .child(nav("login", "User", "Girişler", Category::Kind(ItemKind::Login), Some(self.count(Category::Kind(ItemKind::Login)))))
             .child(nav("otp", "Clock", "Doğrulayıcı", Category::Authenticator, Some(self.count(Category::Authenticator))))
             .child(nav("passkey", "Passkey", "Passkey", Category::Kind(ItemKind::Passkey), Some(self.count(Category::Kind(ItemKind::Passkey)))))
             .child(nav("card", "Card", "Kartlar", Category::Kind(ItemKind::Card), Some(self.count(Category::Kind(ItemKind::Card)))))
             .child(nav("identity", "Identity", "Kimlikler", Category::Kind(ItemKind::Identity), Some(self.count(Category::Kind(ItemKind::Identity)))))
             .child(nav("note", "Note", "Notlar", Category::Kind(ItemKind::Note), Some(self.count(Category::Kind(ItemKind::Note)))))
-            .child(group("ARAÇLAR"))
+            .child(group("Araçlar"))
             .child(nav("generator", "Sparkle", "Üretici", Category::Generator, None))
             .child(nav("audit", "ShieldCheck", "Güvenlik denetimi", Category::Audit, None))
             .child(nav("trash", "Trash", "Çöp kutusu", Category::Trash, Some(self.count(Category::Trash))))
@@ -484,22 +502,22 @@ impl VaultView {
             .child(
                 div()
                     .mt_auto()
-                    .p(px(10.))
-                    .rounded(px(11.))
-                    .bg(rgba(0xffffff08))
-                    .border_1()
-                    .border_color(rgba(0xffffff12))
+                    .mx(px(-8.))
+                    .px(px(17.))
+                    .py(px(12.))
+                    .border_t_1()
+                    .border_color(rgb(theme::LINE))
                     .flex()
                     .flex_col()
-                    .gap(px(6.))
-                    .text_size(px(11.))
+                    .gap(px(7.))
+                    .text_size(px(11.5))
                     .text_color(rgb(DIM))
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(7.))
-                            .child(icon("ShieldCheck", ACCENT, 13.))
+                            .gap(px(8.))
+                            .child(icon("ShieldCheck", MUTE, 13.))
                             .child("Yerel kasa · şifreli"),
                     )
                     .child({
@@ -508,9 +526,16 @@ impl VaultView {
                             .id("sync-status")
                             .flex()
                             .items_center()
-                            .gap(px(7.))
+                            .gap(px(8.))
                             .cursor_pointer()
-                            .child(icon("Cloud", if on { ACCENT } else { MUTE }, 13.))
+                            .hover(|style| style.text_color(rgb(TEXT)))
+                            .child(
+                                div()
+                                    .size(px(6.))
+                                    .mx(px(3.5))
+                                    .rounded_full()
+                                    .bg(rgb(if on { theme::SUCCESS } else { MUTE })),
+                            )
                             .when(!on, |row| row.text_color(rgb(MUTE)))
                             .child(text)
                             .on_click(cx.listener(|this, _, _, cx| this.set_category(Category::Settings, cx)))
@@ -538,135 +563,112 @@ impl VaultView {
         };
         let sort_chip = |id: &'static str, label: &'static str, sort: Sort| {
             let on = self.sort == sort;
-            div()
-                .id(id)
-                .flex_1()
-                .py(px(3.))
-                .rounded_full()
-                .text_center()
-                .text_size(px(11.))
-                .font_weight(FontWeight::MEDIUM)
-                .cursor_pointer()
-                .text_color(if on { rgb(0xffffff) } else { rgb(MUTE) })
-                .when(on, |chip| chip.bg(rgba(0xffffff1f)))
-                .child(label)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.sort = sort;
-                    cx.notify();
-                }))
+            theme::tabbable(
+                div()
+                    .id(id)
+                    .flex_1()
+                    .h(px(22.))
+                    .rounded(px(5.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(11.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .cursor_pointer()
+                    .text_color(rgb(if on { TEXT } else { MUTE }))
+                    .when(on, |chip| chip.bg(rgb(theme::SELECTED)))
+                    .when(!on, |chip| chip.hover(|style| style.text_color(rgb(TEXT)))),
+            )
+            .child(label)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.sort = sort;
+                cx.notify();
+            }))
         };
         let rows = ids.iter().filter_map(|&id| {
             let entry = vault.entry(id)?;
             let on = self.selected == Some(id);
             let overview = &entry.overview;
-            let hue = theme::hue_of(&overview.title);
+            let subtitle = if overview.subtitle.is_empty() {
+                overview.urls.first().cloned().unwrap_or_default()
+            } else {
+                overview.subtitle.clone()
+            };
             Some(
-                div()
-                    .id(SharedString::from(format!("item-{id}")))
+                theme::tabbable(div().id(SharedString::from(format!("item-{id}"))))
                     .flex()
                     .items_center()
                     .gap(px(10.))
                     .px(px(8.))
-                    .py(px(7.))
-                    .rounded(px(11.))
-                    .border_1()
-                    .border_color(rgba(0x00000000))
+                    .h(px(46.))
+                    .rounded(px(7.))
                     .cursor_pointer()
-                    .when(on, |row| {
-                        row.bg(linear_gradient(
-                            135.,
-                            linear_color_stop(gpui::hsla(hue, 0.7, 0.6, 0.28), 0.),
-                            linear_color_stop(gpui::hsla(hue, 0.7, 0.6, 0.07), 1.),
-                        ))
-                        .border_color(gpui::hsla(hue, 0.8, 0.75, 0.35))
-                    })
-                    .when(!on, |row| row.hover(|style| style.bg(rgba(0xffffff0a))))
+                    .when(on, |row| row.bg(rgb(theme::SELECTED)))
+                    .when(!on, |row| row.hover(|style| style.bg(rgb(theme::HOVER))))
                     .child(monogram(&overview.title, 30.))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .child(one_line(overview.title.clone()).text_size(px(12.5)).font_weight(FontWeight::MEDIUM))
-                            .child(
-                                one_line(if overview.subtitle.is_empty() {
-                                    overview.urls.first().cloned().unwrap_or_default()
-                                } else {
-                                    overview.subtitle.clone()
-                                })
-                                .text_size(px(11.))
-                                .text_color(rgb(MUTE)),
-                            ),
+                            .when(!subtitle.is_empty(), |text| {
+                                text.child(one_line(subtitle).text_size(px(11.)).text_color(rgb(MUTE)))
+                            }),
                     )
-                    .when(overview.has_totp, |row| row.child(tag("2FA", false)))
-                    .when(overview.kind == ItemKind::Passkey, |row| row.child(tag("KEY", true)))
+                    .when(overview.has_totp, |row| row.child(tag("2FA")))
+                    .when(overview.kind == ItemKind::Passkey, |row| row.child(tag("KEY")))
                     .on_click(cx.listener(move |this, _, _, cx| this.select(Some(id), cx))),
             )
         });
         div()
-            .w(px(250.))
+            .w(px(290.))
             .flex_shrink_0()
+            .h_full()
+            .border_r_1()
+            .border_color(rgb(theme::LINE))
             .flex()
             .flex_col()
-            .gap(px(6.))
             .child(
                 div()
+                    .px(px(14.))
+                    .pt(px(14.))
+                    .pb(px(10.))
                     .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .px(px(4.))
-                    .pt(px(4.))
-                    .child(div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).child(title))
+                    .flex_col()
+                    .gap(px(10.))
+                    .child(
+                        page_title(title, Some(ids.len()))
+                            .child(div().flex_1())
+                            .when(self.category != Category::Trash, |row| {
+                                row.child(
+                                    primary_button("new", "Yeni")
+                                        .h(px(28.))
+                                        .px(px(10.))
+                                        .text_size(px(12.))
+                                        .child(icon("Plus", theme::ON_ACCENT, 12.))
+                                        .flex_row_reverse()
+                                        .on_click(cx.listener(|this, _, window, cx| this.open_editor(None, window, cx))),
+                                )
+                            }),
+                    )
+                    .child(
+                        Input::new(&self.search)
+                            .h(px(32.))
+                            .text_size(px(12.5))
+                            .prefix(icon("Search", MUTE, 13.)),
+                    )
                     .child(
                         div()
-                            .mt(px(3.))
-                            .font_family(MONO)
-                            .text_size(px(11.))
-                            .text_color(rgb(MUTE))
-                            .child(ids.len().to_string()),
-                    )
-                    .child(div().flex_1())
-                    .when(self.category != Category::Trash, |row| {
-                        row.child(
-                            div()
-                                .id("new")
-                                .h(px(28.))
-                                .pl(px(10.))
-                                .pr(px(12.))
-                                .rounded_full()
-                                .flex()
-                                .items_center()
-                                .gap(px(5.))
-                                .bg(theme::accent_fill())
-                                .shadow(theme::glow(ACCENT, 0.35, 18.))
-                                .text_color(rgb(theme::ON_ACCENT))
-                                .text_size(px(12.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .cursor_pointer()
-                                .child(icon("Plus", theme::ON_ACCENT, 12.))
-                                .child("Yeni")
-                                .on_click(cx.listener(|this, _, window, cx| this.open_editor(None, window, cx))),
-                        )
-                    }),
-            )
-            .child(
-                glass()
-                    .h(px(34.))
-                    .rounded_full()
-                    .px(px(10.))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(icon("Search", MUTE, 13.))
-                    .child(div().flex_1().child(Input::new(&self.search).appearance(false).text_size(px(12.5)))),
-            )
-            .child(
-                glass()
-                    .rounded_full()
-                    .p(px(3.))
-                    .flex()
-                    .gap(px(2.))
-                    .child(sort_chip("sort-recent", "Son kullanılan", Sort::Recent))
-                    .child(sort_chip("sort-name", "A–Z", Sort::Name)),
+                            .p(px(2.))
+                            .rounded(px(7.))
+                            .bg(rgb(theme::FIELD))
+                            .border_1()
+                            .border_color(rgb(theme::LINE))
+                            .flex()
+                            .gap(px(2.))
+                            .child(sort_chip("sort-recent", "Son kullanılan", Sort::Recent))
+                            .child(sort_chip("sort-name", "A–Z", Sort::Name)),
+                    ),
             )
             .child(
                 div()
@@ -674,9 +676,11 @@ impl VaultView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .px(px(8.))
+                    .pb(px(8.))
                     .flex()
                     .flex_col()
-                    .gap(px(2.))
+                    .gap(px(1.))
                     .children(rows)
                     .when(ids.is_empty(), |list| {
                         list.child(
@@ -694,22 +698,19 @@ impl VaultView {
     fn render_detail(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let _ = window;
         if let Some(editor) = &self.editor {
-            return glass()
-                .flex_1()
-                .min_w_0()
-                .rounded(px(16.))
-                .overflow_hidden()
-                .child(editor.clone())
-                .into_any_element();
+            return div().flex_1().min_w_0().h_full().child(editor.clone()).into_any_element();
         }
         let Some((id, details)) = self.details.as_ref() else {
-            return glass()
+            return div()
                 .flex_1()
-                .rounded(px(16.))
                 .flex()
+                .flex_col()
                 .items_center()
                 .justify_center()
+                .gap(px(10.))
+                .text_size(px(12.5))
                 .text_color(rgb(MUTE))
+                .child(icon("Key", theme::LINE_STRONG, 28.))
                 .child("Bir öğe seç")
                 .into_any_element();
         };
@@ -718,7 +719,6 @@ impl VaultView {
             return div().into_any_element();
         };
         let overview = &entry.overview;
-        let hue = theme::hue_of(&overview.title);
         let kind_label = match overview.kind {
             ItemKind::Login => "Giriş",
             ItemKind::Card => "Kart",
@@ -770,7 +770,7 @@ impl VaultView {
             second.push(
                 row(
                     "Web sitesi",
-                    div().text_color(rgb(LINK)).font_weight(FontWeight::MEDIUM).child(url.clone()),
+                    div().text_color(rgb(LINK)).child(url.clone()),
                     vec![
                         icon_button(SharedString::from(format!("open-{index}")), "ExternalLink", DIM)
                             .on_click(move |_, _, cx| cx.open_url(&with_scheme(&url)))
@@ -782,7 +782,7 @@ impl VaultView {
         if let Some(notes) = &details.notes {
             second.push(row(
                 "Notlar",
-                div().text_size(px(12.)).text_color(rgb(DIM)).child(notes.expose().to_owned()),
+                div().text_size(px(12.5)).line_height(px(19.)).text_color(rgb(DIM)).child(notes.expose().to_owned()),
                 vec![],
             ));
         }
@@ -792,38 +792,32 @@ impl VaultView {
 
         let trashed = overview.trashed;
         let favorite = overview.favorite;
-        glass()
+        div()
             .flex_1()
             .min_w_0()
-            .rounded(px(16.))
-            .overflow_hidden()
+            .h_full()
             .flex()
             .flex_col()
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(13.))
-                    .px(px(16.))
-                    .pt(px(18.))
-                    .pb(px(14.))
-                    .bg(linear_gradient(
-                        180.,
-                        linear_color_stop(gpui::hsla(hue, 0.7, 0.6, 0.32), 0.),
-                        linear_color_stop(gpui::hsla(hue, 0.7, 0.6, 0.), 1.),
-                    ))
-                    .child(div().shadow(theme::glow(0x000000, 0.35, 24.)).rounded(px(14.)).child(monogram(&overview.title, 48.)))
+                    .gap(px(12.))
+                    .px(px(24.))
+                    .pt(px(20.))
+                    .pb(px(16.))
+                    .child(monogram(&overview.title, 40.))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(one_line(overview.title.clone()).text_size(px(19.)).font_weight(FontWeight::SEMIBOLD))
-                            .child(div().text_size(px(11.5)).text_color(rgb(DIM)).child(kind_label)),
+                            .child(one_line(overview.title.clone()).text_size(px(17.)).font_weight(FontWeight::SEMIBOLD))
+                            .child(div().text_size(px(12.)).text_color(rgb(MUTE)).child(kind_label)),
                     )
                     .child(
                         div()
                             .flex()
-                            .gap(px(6.))
+                            .gap(px(4.))
                             .when(!trashed, |actions| {
                                 actions
                                     .child(
@@ -831,23 +825,26 @@ impl VaultView {
                                             .on_click(cx.listener(move |this, _, _, cx| this.toggle_favorite(id, cx))),
                                     )
                                     .child(
-                                        icon_button("edit", "Pencil", DIM)
-                                            .on_click(cx.listener(move |this, _, window, cx| this.open_editor(Some(id), window, cx))),
-                                    )
-                                    .child(
                                         icon_button("trash", "Trash", DIM)
                                             .on_click(cx.listener(move |this, _, _, cx| this.set_trashed(id, true, cx))),
+                                    )
+                                    .child(
+                                        theme::secondary_button("edit")
+                                            .ml(px(4.))
+                                            .child(icon("Pencil", DIM, 13.))
+                                            .child("Düzenle")
+                                            .on_click(cx.listener(move |this, _, window, cx| this.open_editor(Some(id), window, cx))),
                                     )
                             })
                             .when(trashed, |actions| {
                                 actions
                                     .child(
-                                        theme::ghost_button("restore")
+                                        theme::secondary_button("restore")
                                             .child("Geri yükle")
                                             .on_click(cx.listener(move |this, _, _, cx| this.set_trashed(id, false, cx))),
                                     )
                                     .child(
-                                        theme::ghost_button("delete")
+                                        theme::secondary_button("delete")
                                             .text_color(rgb(theme::DANGER))
                                             .child("Kalıcı sil")
                                             .on_click(cx.listener(move |this, _, _, cx| this.delete_forever(id, cx))),
@@ -861,11 +858,11 @@ impl VaultView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .px(px(12.))
-                    .pb(px(12.))
+                    .px(px(24.))
+                    .pb(px(16.))
                     .flex()
                     .flex_col()
-                    .gap(px(8.))
+                    .gap(px(12.))
                     .children(groups)
                     .child(
                         div()
@@ -947,23 +944,16 @@ impl VaultView {
             .child(element)
             .child(
                 div()
-                    .px(px(12.))
-                    .pb(px(9.))
+                    .px(px(14.))
+                    .pb(px(10.))
                     .mt(px(-4.))
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .text_size(px(10.5))
+                    .text_size(px(11.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(rgb(strength.1))
-                    .child(
-                        div()
-                            .w(px(110.))
-                            .h(px(4.))
-                            .rounded_full()
-                            .bg(rgba(0xffffff14))
-                            .child(div().h_full().w(relative(strength.0)).rounded_full().bg(rgb(strength.1))),
-                    )
+                    .child(theme::bar(strength.0, strength.1, 96., 3.))
                     .child(strength.2),
             )
             .into_any_element()
@@ -985,8 +975,8 @@ impl VaultView {
                     div()
                         .font_family(MONO)
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_size(px(22.))
-                        .text_color(rgb(if low { WARN } else { ACCENT }))
+                        .text_size(px(20.))
+                        .text_color(rgb(if low { WARN } else { ACCENT_TEXT }))
                         .child(code),
                 )
                 .child(countdown(fraction, left, low)),
@@ -1018,78 +1008,81 @@ impl VaultView {
             let left = totp.remaining_at(now);
             let low = left <= 5;
             let fraction = left as f32 / totp.period.max(1) as f32;
-            let hue = theme::hue_of(title);
-            div()
-                .id(SharedString::from(format!("tile-{index}")))
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .relative()
-                .rounded(px(16.))
-                .overflow_hidden()
-                .pt(px(12.))
-                .px(px(12.))
-                .bg(linear_gradient(
-                    160.,
-                    linear_color_stop(gpui::hsla(hue, 0.7, 0.6, 0.18), 0.),
-                    linear_color_stop(rgba(0xffffff08), 0.6),
-                ))
-                .border_1()
-                .border_color(rgba(0xffffff1a))
-                .shadow(theme::soft_shadow())
-                .cursor_pointer()
-                .hover(|style| style.border_color(alpha(ACCENT, 0.4)))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(9.))
-                        .child(monogram(title, 26.))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .child(one_line(title.clone()).text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD))
-                                .child(one_line(account.clone()).text_size(px(10.5)).text_color(rgb(MUTE))),
-                        ),
-                )
-                .child(
-                    div()
-                        .mt(px(12.))
-                        .font_family(MONO)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_size(px(25.))
-                        .text_color(rgb(if low { WARN } else { TEXT }))
-                        .child(code),
-                )
-                .child(
-                    div()
-                        .h(px(16.))
-                        .font_family(MONO)
-                        .text_size(px(10.))
-                        .text_color(rgb(MUTE))
-                        .when(low, |line| line.child(format!("sıradaki {next}"))),
-                )
-                .child(
-                    div()
-                        .mt(px(8.))
-                        .mx(px(-12.))
-                        .h(px(3.))
-                        .bg(rgba(0xffffff12))
-                        .child(
-                            div()
-                                .h_full()
-                                .w(relative(fraction))
-                                .bg(if low { theme::alpha(WARN, 1.).into() } else { theme::accent_fill() }),
-                        ),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let code = this.authenticators.get(index).and_then(|(_, _, _, totp)| totp.code_now().ok());
-                    if let Some(code) = code {
-                        this.copy(&code, "Kod", cx);
-                    }
-                }))
-                .into_any_element()
+            theme::tabbable(
+                panel()
+                    .id(SharedString::from(format!("tile-{index}")))
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .rounded(px(10.))
+                    .overflow_hidden()
+                    .pt(px(12.))
+                    .px(px(14.))
+                    .cursor_pointer()
+                    .hover(|style| style.border_color(rgb(theme::LINE_STRONG)).bg(rgb(theme::FIELD))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(9.))
+                    .child(monogram(title, 24.))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .child(one_line(title.clone()).text_size(px(12.5)).font_weight(FontWeight::MEDIUM))
+                            .child(one_line(account.clone()).text_size(px(11.)).text_color(rgb(MUTE))),
+                    ),
+            )
+            .child(
+                div()
+                    .mt(px(12.))
+                    .flex()
+                    .items_end()
+                    .justify_between()
+                    .child(
+                        div()
+                            .font_family(MONO)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(24.))
+                            .text_color(rgb(if low { WARN } else { TEXT }))
+                            .child(code),
+                    )
+                    .child(
+                        div()
+                            .mb(px(5.))
+                            .font_family(MONO)
+                            .text_size(px(11.))
+                            .text_color(rgb(if low { WARN } else { MUTE }))
+                            .child(format!("{left}s")),
+                    ),
+            )
+            .child(
+                div()
+                    .h(px(16.))
+                    .font_family(MONO)
+                    .text_size(px(10.5))
+                    .text_color(rgb(MUTE))
+                    .when(low, |line| line.child(format!("sıradaki {next}"))),
+            )
+            .child(
+                // Inside the padding: GPUI clips children to the box, not to its rounded corners.
+                div()
+                    .mt(px(4.))
+                    .mb(px(14.))
+                    .h(px(3.))
+                    .rounded_full()
+                    .bg(rgb(theme::LINE))
+                    .child(div().h_full().w(relative(fraction)).rounded_full().bg(rgb(if low { WARN } else { ACCENT }))),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let code = this.authenticators.get(index).and_then(|(_, _, _, totp)| totp.code_now().ok());
+                if let Some(code) = code {
+                    this.copy(&code, "Kod", cx);
+                }
+            }))
+            .into_any_element()
         });
         let mut tiles: Vec<AnyElement> = tiles.collect();
         let mut rows = Vec::new();
@@ -1106,19 +1099,13 @@ impl VaultView {
             .flex()
             .flex_col()
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .px(px(4.))
-                    .pt(px(4.))
-                    .pb(px(12.))
-                    .child(div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).child("Doğrulayıcı"))
-                    .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child("Koda tıkla, kopyalansın"))
+                page_title("Doğrulayıcı", Some(self.authenticators.len()))
+                    .pb(px(14.))
+                    .child(div().text_size(px(12.)).text_color(rgb(MUTE)).child("· koda tıkla, kopyalansın"))
                     .child(div().flex_1())
                     .child(
-                        theme::ghost_button("add-otp")
-                            .child(icon("Plus", ACCENT, 13.))
+                        theme::secondary_button("add-otp")
+                            .child(icon("Plus", DIM, 13.))
                             .child("Doğrulayıcı ekle")
                             .on_click(cx.listener(|this, _, window, cx| this.open_editor(None, window, cx))),
                     ),
@@ -1157,7 +1144,7 @@ fn group(rows: Vec<AnyElement>) -> AnyElement {
         .flex_col()
         .children(rows.into_iter().enumerate().map(move |(index, row)| {
             div()
-                .when(index + 1 < count, |row| row.border_b_1().border_color(rgba(0xffffff0f)))
+                .when(index + 1 < count, |row| row.border_b_1().border_color(rgb(theme::LINE)))
                 .child(row)
         }))
         .into_any_element()
@@ -1167,37 +1154,33 @@ fn row(label: &str, value: impl IntoElement, actions: Vec<AnyElement>) -> AnyEle
     div()
         .flex()
         .items_center()
-        .gap(px(6.))
-        .px(px(12.))
-        .py(px(9.))
+        .gap(px(4.))
+        .px(px(14.))
+        .py(px(10.))
         .child(
             div()
                 .flex_1()
                 .min_w_0()
-                .child(div().text_size(px(10.5)).font_weight(FontWeight::MEDIUM).text_color(rgb(MUTE)).mb(px(1.)).child(label.to_owned()))
-                .child(value),
+                .child(div().text_size(px(11.)).text_color(rgb(MUTE)).mb(px(2.)).child(label.to_owned()))
+                .child(div().text_size(px(13.)).child(value)),
         )
         .children(actions)
         .into_any_element()
 }
 
-fn tag(text: &'static str, blue: bool) -> impl IntoElement {
-    let (fg, bg, edge) = if blue {
-        (0xcfe8ff, rgba(0x3cc8ff1f), rgba(0x3cc8ff47))
-    } else {
-        (0xbff7df, rgba(0x4ff0b01f), rgba(0x4ff0b040))
-    };
+fn tag(text: &'static str) -> impl IntoElement {
     div()
         .px(px(5.))
-        .py(px(1.))
-        .rounded_full()
-        .bg(bg)
+        .h(px(16.))
+        .flex()
+        .items_center()
+        .rounded(px(4.))
         .border_1()
-        .border_color(edge)
+        .border_color(rgb(theme::LINE_STRONG))
         .font_family(MONO)
         .font_weight(FontWeight::SEMIBOLD)
         .text_size(px(9.))
-        .text_color(rgb(fg))
+        .text_color(rgb(DIM))
         .child(text)
 }
 
@@ -1219,7 +1202,7 @@ fn spelled(text: &str) -> impl IntoElement {
         .text_size(px(14.))
         .children(text.chars().map(|c| {
             let color = if c.is_ascii_digit() {
-                theme::ACCENT_2
+                ACCENT_TEXT
             } else if c.is_alphabetic() {
                 TEXT
             } else {
@@ -1235,20 +1218,7 @@ fn countdown(fraction: f32, left: u32, low: bool) -> impl IntoElement {
         .flex()
         .items_center()
         .gap(px(6.))
-        .child(
-            div()
-                .w(px(44.))
-                .h(px(4.))
-                .rounded_full()
-                .bg(rgba(0xffffff14))
-                .child(
-                    div()
-                        .h_full()
-                        .w(relative(fraction))
-                        .rounded_full()
-                        .bg(if low { theme::alpha(WARN, 1.).into() } else { theme::accent_fill() }),
-                ),
-        )
+        .child(theme::bar(fraction, if low { WARN } else { ACCENT }, 40., 3.))
         .child(
             div()
                 .font_family(MONO)
@@ -1261,25 +1231,25 @@ fn countdown(fraction: f32, left: u32, low: bool) -> impl IntoElement {
 fn toast(text: SharedString) -> impl IntoElement {
     div()
         .absolute()
-        .bottom(px(22.))
+        .bottom(px(20.))
         .left_0()
         .right_0()
         .flex()
         .justify_center()
         .child(
             div()
-                .px(px(14.))
-                .py(px(8.))
-                .rounded_full()
-                .bg(rgba(0x1b1d26f2))
+                .h(px(34.))
+                .px(px(12.))
+                .rounded(px(8.))
+                .bg(rgb(theme::RAISED))
                 .border_1()
-                .border_color(alpha(ACCENT, 0.35))
-                .shadow(theme::soft_shadow())
+                .border_color(rgb(theme::LINE_STRONG))
+                .shadow(theme::popover_shadow())
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .text_size(px(12.))
-                .child(icon("Check", ACCENT, 13.))
+                .text_size(px(12.5))
+                .child(icon("Check", theme::SUCCESS, 14.))
                 .child(text),
         )
 }

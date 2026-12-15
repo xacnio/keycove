@@ -7,7 +7,7 @@ use super::VaultView;
 use super::settings_page::section;
 use crate::secure_input::{SecureInput, SecureInputEvent};
 use crate::store;
-use crate::theme::{self, ACCENT, DANGER, DIM, WARN, icon, primary_button};
+use crate::theme::{self, DANGER, DIM, SUCCESS, WARN, icon, primary_button};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, SharedString, Subscription, Window, div, px, rgb};
 use std::path::PathBuf;
@@ -209,7 +209,7 @@ impl VaultView {
                             .max_w(px(520.))
                             .child(div().flex_1().flex().child(state.password.clone()))
                             .child(
-                                theme::ghost_button("export-csv")
+                                theme::secondary_button("export-csv")
                                     .child(icon("Upload", DIM, 13.))
                                     .child("Dışa aktar…")
                                     .on_click(cx.listener(|this, _, window, cx| this.export_csv(window, cx))),
@@ -219,7 +219,7 @@ impl VaultView {
             .children(state.message.as_ref().map(|(message, good)| {
                 div()
                     .text_size(px(12.))
-                    .text_color(rgb(if *good { ACCENT } else { DANGER }))
+                    .text_color(rgb(if *good { SUCCESS } else { DANGER }))
                     .child(message.clone())
             }));
         section(

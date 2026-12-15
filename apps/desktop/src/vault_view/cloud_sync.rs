@@ -7,7 +7,7 @@
 
 use super::VaultView;
 use crate::cloud;
-use crate::theme::{self, ACCENT, DANGER, DIM, MUTE, icon, primary_button, well};
+use crate::theme::{self, ACCENT_TEXT, DANGER, DIM, MUTE, icon, primary_button, well};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, SharedString, div, px, rgb};
 use keycove_drive::{AuthError, Drive};
@@ -402,7 +402,7 @@ impl VaultView {
                         .flex()
                         .items_center()
                         .gap(px(10.))
-                        .child(icon("Cloud", ACCENT, 16.))
+                        .child(icon("Cloud", ACCENT_TEXT, 16.))
                         .child(
                             div()
                                 .flex_1()
@@ -412,14 +412,14 @@ impl VaultView {
                                 .child(div().text_size(px(11.)).text_color(rgb(DIM)).child(devices)),
                         )
                         .child(
-                            theme::ghost_button("sync-now")
+                            theme::secondary_button("sync-now")
                                 .child(icon("Refresh", DIM, 13.))
                                 .child("Şimdi eşitle")
                                 .when(state.busy, |button| button.opacity(0.45))
                                 .on_click(cx.listener(|this, _, _, cx| this.sync_now(cx))),
                         )
                         .child(
-                            theme::ghost_button("drive-off")
+                            theme::secondary_button("drive-off")
                                 .child("Bağlantıyı kes")
                                 .when(state.busy, |button| button.opacity(0.45))
                                 .on_click(cx.listener(|this, _, _, cx| this.disconnect_drive(cx))),
@@ -439,7 +439,7 @@ impl VaultView {
                             .child("Tarayıcıda Google hesabını seçip izin ver; sonra buraya dön."),
                     )
                     .child(
-                        theme::ghost_button("drive-cancel")
+                        theme::secondary_button("drive-cancel")
                             .child("Vazgeç")
                             .on_click(cx.listener(|this, _, _, cx| this.cancel_sign_in(cx))),
                     ),

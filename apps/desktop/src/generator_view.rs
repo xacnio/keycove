@@ -1,8 +1,8 @@
 //! The password generator page.
 
-use crate::theme::{self, ACCENT, DIM, MONO, MUTE, TEXT, WARN, glass, icon, primary_button};
+use crate::theme::{self, ACCENT_TEXT, DIM, MONO, MUTE, SUCCESS, TEXT, WARN, icon, panel, primary_button};
 use gpui::prelude::*;
-use gpui::{Context, FontWeight, SharedString, Window, div, px, relative, rgb, rgba};
+use gpui::{Context, FontWeight, SharedString, Window, div, px, rgb};
 use keycove_core::SecretString;
 use keycove_core::generator::{PasswordRules, generate};
 use std::time::Duration;
@@ -70,52 +70,34 @@ impl Render for GeneratorView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let bits = self.rules.entropy_bits();
         let (label, color) = match bits {
-            bits if bits >= 100. => ("Çok güçlü", ACCENT),
-            bits if bits >= 70. => ("Güçlü", ACCENT),
+            bits if bits >= 100. => ("Çok güçlü", SUCCESS),
+            bits if bits >= 70. => ("Güçlü", SUCCESS),
             bits if bits >= 50. => ("Orta", WARN),
             _ => ("Zayıf", theme::DANGER),
         };
         let toggle = |id: &'static str, label: &'static str, on: bool, edit: fn(&mut PasswordRules)| {
-            div()
-                .id(id)
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .px(px(12.))
-                .py(px(10.))
-                .rounded(px(11.))
-                .bg(rgba(0xffffff09))
-                .border_1()
-                .border_color(rgba(0xffffff14))
-                .cursor_pointer()
-                .hover(|style| style.bg(rgba(0xffffff12)))
-                .child(
-                    div()
-                        .w(px(32.))
-                        .h(px(18.))
-                        .rounded_full()
-                        .p(px(2.))
-                        .flex()
-                        .when(on, |track| track.bg(theme::accent_fill()).justify_end())
-                        .when(!on, |track| track.bg(rgba(0xffffff1f)))
-                        .child(div().size(px(14.)).rounded_full().bg(rgb(0xffffff))),
-                )
-                .child(div().text_size(px(12.5)).child(label))
-                .on_click(cx.listener(move |this, _, _, cx| this.change(cx, edit)))
+            theme::tabbable(
+                div()
+                    .id(id)
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .px(px(12.))
+                    .h(px(40.))
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(rgb(theme::LINE))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(rgb(theme::HOVER))),
+            )
+            .child(theme::toggle(on))
+            .child(div().text_size(px(12.5)).child(label))
+            .on_click(cx.listener(move |this, _, _, cx| this.change(cx, edit)))
         };
         let preset = |length: usize| {
             let on = self.rules.length == length;
-            div()
-                .id(SharedString::from(format!("len-{length}")))
-                .px(px(10.))
-                .py(px(4.))
-                .rounded_full()
+            theme::choice(SharedString::from(format!("len-{length}")), on)
                 .font_family(MONO)
-                .text_size(px(11.))
-                .cursor_pointer()
-                .border_1()
-                .when(on, |chip| chip.bg(theme::alpha(ACCENT, 0.16)).border_color(theme::alpha(ACCENT, 0.45)))
-                .when(!on, |chip| chip.bg(rgba(0xffffff0a)).border_color(rgba(0xffffff16)))
                 .child(length.to_string())
                 .on_click(cx.listener(move |this, _, _, cx| this.change(cx, |rules| rules.length = length)))
         };
@@ -125,7 +107,7 @@ impl Render for GeneratorView {
                 .chars()
                 .map(|c| {
                     let color = if c.is_ascii_digit() {
-                        theme::ACCENT_2
+                        ACCENT_TEXT
                     } else if c.is_alphabetic() {
                         TEXT
                     } else {
@@ -138,32 +120,27 @@ impl Render for GeneratorView {
         });
         div()
             .flex_1()
+            .max_w(px(760.))
             .flex()
             .flex_col()
-            .gap(px(12.))
+            .gap(px(14.))
+            .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child("Parola üretici"))
             .child(
-                div()
-                    .px(px(4.))
-                    .pt(px(4.))
-                    .text_size(px(17.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Parola üretici"),
-            )
-            .child(
-                glass()
-                    .rounded(px(16.))
-                    .p(px(18.))
+                panel()
+                    .rounded(px(10.))
+                    .p(px(16.))
                     .flex()
                     .flex_col()
                     .gap(px(14.))
                     .child(
                         div()
-                            .min_h(px(64.))
-                            .p(px(14.))
-                            .rounded(px(12.))
-                            .bg(rgba(0x00000045))
+                            .min_h(px(60.))
+                            .px(px(14.))
+                            .py(px(12.))
+                            .rounded(px(8.))
+                            .bg(rgb(theme::BG))
                             .border_1()
-                            .border_color(rgba(0xffffff18))
+                            .border_color(rgb(theme::LINE))
                             .flex()
                             .flex_wrap()
                             .items_center()
@@ -177,20 +154,13 @@ impl Render for GeneratorView {
                             .flex()
                             .items_center()
                             .gap(px(10.))
-                            .child(
-                                div()
-                                    .w(px(140.))
-                                    .h(px(5.))
-                                    .rounded_full()
-                                    .bg(rgba(0xffffff14))
-                                    .child(div().h_full().w(relative((bits / 128.).min(1.) as f32)).rounded_full().bg(rgb(color))),
-                            )
+                            .child(theme::bar((bits / 128.).min(1.) as f32, color, 120., 3.))
                             .child(div().text_size(px(12.)).text_color(rgb(color)).font_weight(FontWeight::MEDIUM).child(label))
                             .child(div().text_size(px(11.)).text_color(rgb(MUTE)).font_family(MONO).child(format!("{bits:.0} bit")))
                             .child(div().flex_1())
                             .child(
-                                theme::ghost_button("regenerate")
-                                    .h(px(36.))
+                                theme::secondary_button("regenerate")
+                                    .h(px(34.))
                                     .child(icon("Refresh", DIM, 13.))
                                     .child("Yenile")
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -200,15 +170,15 @@ impl Render for GeneratorView {
                             )
                             .child(
                                 primary_button("copy-generated", if self.copied { "Kopyalandı" } else { "Kopyala" })
-                                    .h(px(36.))
+                                    .h(px(34.))
                                     .on_click(cx.listener(|this, _, _, cx| this.copy(cx))),
                             ),
                     ),
             )
             .child(
-                glass()
-                    .rounded(px(16.))
-                    .p(px(18.))
+                panel()
+                    .rounded(px(10.))
+                    .p(px(16.))
                     .flex()
                     .flex_col()
                     .gap(px(12.))
@@ -216,15 +186,15 @@ impl Render for GeneratorView {
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(8.))
-                            .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child("Uzunluk"))
+                            .gap(px(6.))
+                            .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).mr(px(4.)).child("Uzunluk"))
                             .child(
                                 theme::icon_button("shorter", "Minus", DIM)
                                     .on_click(cx.listener(|this, _, _, cx| this.change(cx, |rules| rules.length -= 1))),
                             )
                             .child(
                                 div()
-                                    .w(px(36.))
+                                    .w(px(34.))
                                     .text_center()
                                     .font_family(MONO)
                                     .font_weight(FontWeight::SEMIBOLD)
