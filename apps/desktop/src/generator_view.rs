@@ -2,37 +2,94 @@
 
 use crate::theme::{self, ACCENT_TEXT, DIM, MONO, MUTE, SUCCESS, TEXT, WARN, icon, panel, primary_button};
 use gpui::prelude::*;
-use gpui::{Context, FontWeight, SharedString, Window, div, px, rgb};
+use gpui::{Context, FontWeight, SharedString, Task, Window, div, px, rgb};
 use keycove_core::SecretString;
 use keycove_core::generator::{PasswordRules, generate};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub struct GeneratorView {
     rules: PasswordRules,
     password: Option<SecretString>,
     clipboard_seconds: u32,
     copied: bool,
+    /// When the current password started decoding out of random glyphs.
+    scramble: Option<Instant>,
+    _ticker: Option<Task<()>>,
+}
+
+/// How long a new password takes to settle, for one of `length` characters.
+fn scramble_time(length: usize) -> Duration {
+    Duration::from_millis((160 + 10 * length as u64).min(560))
+}
+
+/// A throwaway glyph for position `index` at `frame`: decoration only, never part of the password.
+fn glyph(pool: &[u8], index: usize, frame: u64) -> char {
+    let mut x = (frame << 20) ^ (index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xD1B5_4A32_D192_ED03;
+    x ^= x >> 30;
+    x = x.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x ^= x >> 27;
+    x = x.wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^= x >> 31;
+    char::from(pool[(x % pool.len() as u64) as usize])
 }
 
 impl GeneratorView {
     pub fn new(clipboard_seconds: u32, _: &mut Context<Self>) -> Self {
-        let mut view = Self {
+        Self {
             rules: PasswordRules::default(),
-            password: None,
+            password: generate(&PasswordRules::default()).ok(),
             clipboard_seconds,
             copied: false,
-        };
-        view.regenerate();
-        view
+            scramble: None,
+            _ticker: None,
+        }
     }
 
     pub fn set_clipboard_seconds(&mut self, seconds: u32) {
         self.clipboard_seconds = seconds;
     }
 
-    fn regenerate(&mut self) {
+    /// Makes a new password and lets it decode out of random glyphs, left to right.
+    fn regenerate(&mut self, cx: &mut Context<Self>) {
         self.password = generate(&self.rules).ok();
         self.copied = false;
+        self.scramble = Some(Instant::now());
+        self._ticker = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(30)).await;
+                let running = this
+                    .update(cx, |this, cx| {
+                        cx.notify();
+                        this.scramble.is_some()
+                    })
+                    .unwrap_or(false);
+                if !running {
+                    break;
+                }
+            }
+        }));
+        cx.notify();
+    }
+
+    /// The characters the scramble may show, from the classes the rules allow.
+    fn pool(&self) -> Vec<u8> {
+        let mut pool = Vec::new();
+        if self.rules.lowercase {
+            pool.extend_from_slice(b"abcdefghijkmnopqrstuvwxyz");
+        }
+        if self.rules.uppercase {
+            pool.extend_from_slice(b"ABCDEFGHJKLMNPQRSTUVWXYZ");
+        }
+        if self.rules.digits {
+            pool.extend_from_slice(b"23456789");
+        }
+        if self.rules.symbols {
+            pool.extend_from_slice(b"!@#$%^&*-_=+?");
+        }
+        if pool.is_empty() {
+            pool.extend_from_slice(b"#");
+        }
+        pool
     }
 
     fn change(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut PasswordRules)) {
@@ -46,8 +103,7 @@ impl GeneratorView {
             .rules
             .length
             .clamp(PasswordRules::MIN_LENGTH, PasswordRules::MAX_LENGTH);
-        self.regenerate();
-        cx.notify();
+        self.regenerate(cx);
     }
 
     fn copy(&mut self, cx: &mut Context<Self>) {
@@ -101,11 +157,33 @@ impl Render for GeneratorView {
                 .child(length.to_string())
                 .on_click(cx.listener(move |this, _, _, cx| this.change(cx, |rules| rules.length = length)))
         };
+        // While a new password decodes, characters past `settled` show random glyphs.
+        let length = self.password.as_ref().map_or(0, |password| password.expose().chars().count());
+        let (settled, frame) = match self.scramble {
+            Some(start) if start.elapsed() < scramble_time(length) => {
+                let progress = start.elapsed().as_secs_f32() / scramble_time(length).as_secs_f32();
+                let eased = 1. - (1. - progress).powi(2);
+                ((eased * length as f32) as usize, start.elapsed().as_millis() as u64 / 45)
+            }
+            _ => {
+                self.scramble = None;
+                (length, 0)
+            }
+        };
+        let pool = self.pool();
         let characters = self.password.as_ref().map(|password| {
             password
                 .expose()
                 .chars()
-                .map(|c| {
+                .enumerate()
+                .map(|(index, c)| {
+                    if index >= settled {
+                        let mut buffer = [0u8; 4];
+                        let shown = glyph(&pool, index, frame);
+                        return div()
+                            .text_color(rgb(MUTE))
+                            .child(SharedString::from(shown.encode_utf8(&mut buffer).to_owned()));
+                    }
                     let color = if c.is_ascii_digit() {
                         ACCENT_TEXT
                     } else if c.is_alphabetic() {
@@ -163,10 +241,7 @@ impl Render for GeneratorView {
                                     .h(px(34.))
                                     .child(icon("Refresh", DIM, 13.))
                                     .child("Yenile")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.regenerate();
-                                        cx.notify();
-                                    })),
+                                    .on_click(cx.listener(|this, _, _, cx| this.regenerate(cx))),
                             )
                             .child(
                                 primary_button("copy-generated", if self.copied { "Kopyalandı" } else { "Kopyala" })
