@@ -15,6 +15,7 @@ use keycove_core::SecretString;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::time::Duration;
+use zeroize::Zeroizing;
 
 const API: &str = "https://www.googleapis.com/drive/v3";
 const UPLOAD: &str = "https://www.googleapis.com/upload/drive/v3";
@@ -23,21 +24,32 @@ const REVOKE_URL: &str = "https://oauth2.googleapis.com/revoke";
 const SCOPE: &str = "https://www.googleapis.com/auth/drive.appdata";
 const MAX_DOWNLOAD: u64 = 256 * 1024 * 1024;
 
-/// The OAuth client built into this copy of Keycove.
+include!(concat!(env!("OUT_DIR"), "/credentials.rs"));
+
+/// The OAuth client built into this copy of Keycove, unmasked for one use and wiped after.
 pub(crate) struct ClientId {
-    id: &'static str,
-    secret: &'static str,
+    pub(crate) id: Zeroizing<String>,
+    pub(crate) secret: Zeroizing<String>,
+}
+
+/// XORs the pad back off. `black_box` keeps the optimiser from folding the two constant arrays
+/// into the plain text at compile time.
+fn unmask(pad: &[u8], masked: &[u8]) -> Zeroizing<String> {
+    let pad = std::hint::black_box(pad);
+    let bytes: Zeroizing<Vec<u8>> = Zeroizing::new(pad.iter().zip(masked).map(|(key, byte)| key ^ byte).collect());
+    Zeroizing::new(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 pub(crate) fn client() -> Option<ClientId> {
-    let id = env!("KEYCOVE_GOOGLE_CLIENT_ID");
-    let secret = env!("KEYCOVE_GOOGLE_CLIENT_SECRET");
-    (!id.is_empty()).then_some(ClientId { id, secret })
+    configured().then(|| ClientId {
+        id: unmask(&CLIENT_ID_PAD, &CLIENT_ID_MASKED),
+        secret: unmask(&CLIENT_SECRET_PAD, &CLIENT_SECRET_MASKED),
+    })
 }
 
 /// Whether this build can talk to Google Drive at all.
 pub fn configured() -> bool {
-    client().is_some()
+    !CLIENT_ID_MASKED.is_empty()
 }
 
 #[derive(Debug)]
@@ -227,8 +239,8 @@ impl Drive {
             .agent
             .post(TOKEN_URL)
             .send_form([
-                ("client_id", client.id),
-                ("client_secret", client.secret),
+                ("client_id", client.id.as_str()),
+                ("client_secret", client.secret.as_str()),
                 ("refresh_token", self.tokens.refresh.expose()),
                 ("grant_type", "refresh_token"),
             ])
@@ -416,6 +428,18 @@ mod tests {
         let _ = connection.writer().flush();
         let group = connection.negotiated_key_exchange_group().unwrap().name();
         assert_eq!(group, rustls::NamedGroup::X25519MLKEM768, "negotiated {group:?}");
+    }
+
+    #[test]
+    fn unmasks_what_the_build_masked() {
+        // Compared with the environment at run time, so the test binary holds no plain copy.
+        match std::env::var("KEYCOVE_GOOGLE_CLIENT_ID") {
+            Ok(expected) if configured() => assert_eq!(client().unwrap().id.as_str(), expected),
+            _ => {}
+        }
+        let pad = [0x5a, 0x01, 0xff];
+        let masked: Vec<u8> = b"abc".iter().zip(pad).map(|(byte, key)| byte ^ key).collect();
+        assert_eq!(unmask(&pad, &masked).as_str(), "abc");
     }
 
     #[test]

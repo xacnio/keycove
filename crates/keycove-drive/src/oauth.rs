@@ -72,7 +72,7 @@ pub fn authorize(
     open_browser(format!(
         "{AUTH_URL}?client_id={}&redirect_uri={}&response_type=code&scope={}&code_challenge={challenge}\
          &code_challenge_method=S256&state={state}&access_type=offline&prompt=consent",
-        urlencode(client.id),
+        urlencode(&client.id),
         urlencode(&redirect),
         urlencode(&format!("{SCOPE} email")),
     ));
@@ -83,8 +83,8 @@ pub fn authorize(
     let response = agent
         .post(TOKEN_URL)
         .send_form([
-            ("client_id", client.id),
-            ("client_secret", client.secret),
+            ("client_id", client.id.as_str()),
+            ("client_secret", client.secret.as_str()),
             ("code", code.as_str()),
             ("code_verifier", verifier.as_str()),
             ("grant_type", "authorization_code"),
