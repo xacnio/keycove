@@ -5,13 +5,54 @@
 //! the primary action, the selection and focus.
 
 use gpui::prelude::*;
-use gpui::{
-    AnyElement, BoxShadow, Div, Hsla, Rgba, SharedString, Stateful, Svg, div, hsla, point, px,
-    rgb, svg,
-};
+use gpui::{AnyElement, BoxShadow, Div, Hsla, Pixels, Rgba, SharedString, Stateful, Svg, div, hsla, point, rgb, svg};
 use include_dir::{Dir, include_dir};
 use std::borrow::Cow;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+/// How much larger than designed the interface is drawn. GPUI follows the display's DPI by
+/// itself but not the Windows "Text size" setting, which every other app honours.
+pub fn scale() -> f32 {
+    static SCALE: OnceLock<f32> = OnceLock::new();
+    *SCALE.get_or_init(system_text_scale)
+}
+
+/// Layout pixels, grown with the system text size. Every size in the interface goes through here.
+pub fn px(value: f32) -> Pixels {
+    gpui::px(value * scale())
+}
+
+fn system_text_scale() -> f32 {
+    // Demo screenshots stay at the designed size unless one asks for a scale.
+    #[cfg(debug_assertions)]
+    if crate::demo::enabled() {
+        return std::env::var("KEYCOVE_SCALE").ok().and_then(|scale| scale.parse().ok()).unwrap_or(1.);
+    }
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+        use windows::core::w;
+        let mut value = 0u32;
+        let mut size = std::mem::size_of::<u32>() as u32;
+        // SAFETY: the value is a DWORD and the buffer is one, with its size given.
+        let status = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                w!(r"SOFTWARE\Microsoft\Accessibility"),
+                w!("TextScaleFactor"),
+                RRF_RT_REG_DWORD,
+                None,
+                Some((&mut value as *mut u32).cast()),
+                Some(&mut size),
+            )
+        };
+        if status.is_ok() {
+            return (value as f32 / 100.).clamp(1., 2.25);
+        }
+    }
+    1.
+}
 
 // Surfaces, from the window background up.
 pub const BG: u32 = 0x0b0b0d;

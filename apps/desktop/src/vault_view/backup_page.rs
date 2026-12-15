@@ -9,7 +9,8 @@ use crate::secure_input::{SecureInput, SecureInputEvent};
 use crate::store;
 use crate::theme::{self, DANGER, DIM, SUCCESS, WARN, icon, primary_button};
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Entity, SharedString, Subscription, Window, div, px, rgb};
+use gpui::{AnyElement, Context, Entity, SharedString, Subscription, Window, div, rgb};
+use crate::theme::px;
 use std::path::PathBuf;
 
 pub(super) struct State {

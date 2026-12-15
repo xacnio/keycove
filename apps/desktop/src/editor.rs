@@ -6,8 +6,9 @@
 use crate::theme::{self, ACCENT_TEXT, DANGER, DIM, MUTE, icon, primary_button};
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Context, Entity, EventEmitter, FontWeight, SharedString, Subscription, Window, div, px, rgb,
+    AnyElement, Context, Entity, EventEmitter, FontWeight, SharedString, Subscription, Window, div, rgb,
 };
+use crate::theme::px;
 use gpui_component::input::{Input, InputEvent, InputState};
 use keycove_core::generator::{PasswordRules, generate};
 use keycove_core::model::{Card, Details, Identity, ItemKind, Overview, PastPassword};

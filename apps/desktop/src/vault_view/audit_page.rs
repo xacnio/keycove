@@ -3,7 +3,8 @@
 use super::{Category, VaultView};
 use crate::theme::{self, ACCENT_TEXT, DANGER, DIM, MONO, MUTE, SUCCESS, WARN, alpha, icon, monogram, one_line, panel};
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, px, rgb};
+use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, rgb};
+use crate::theme::px;
 use keycove_core::audit::{self, Issues, Report};
 use keycove_core::strength::Strength;
 use keycove_core::ItemId;

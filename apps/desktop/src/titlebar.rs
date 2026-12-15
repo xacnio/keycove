@@ -1,6 +1,7 @@
 use crate::theme::{self, DIM, icon};
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, FontWeight, MouseButton, Window, WindowControlArea, div, px, rgb, rgba};
+use gpui::{App, ClickEvent, Div, FontWeight, MouseButton, Window, WindowControlArea, div, rgb, rgba};
+use crate::theme::px;
 
 /// Brand, drag area, lock button (when open) and window controls.
 pub fn titlebar(

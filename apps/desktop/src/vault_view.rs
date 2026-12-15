@@ -8,7 +8,8 @@ use crate::theme::{
     primary_button, well,
 };
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Entity, FontWeight, SharedString, Subscription, Window, div, px, relative, rgb};
+use gpui::{AnyElement, Context, Entity, FontWeight, SharedString, Subscription, Window, div, relative, rgb};
+use crate::theme::px;
 use gpui_component::input::{Input, InputEvent, InputState};
 use keycove_core::model::{Details, ItemKind};
 use keycove_core::totp::{Totp, unix_seconds};

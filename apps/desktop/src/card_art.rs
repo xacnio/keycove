@@ -4,7 +4,8 @@
 use crate::cards::{self, Info, Network};
 use crate::theme::{self, MONO};
 use gpui::prelude::*;
-use gpui::{AnyElement, FontWeight, Hsla, Pixels, div, hsla, linear_color_stop, linear_gradient, px, rgb};
+use gpui::{AnyElement, FontWeight, Hsla, Pixels, div, hsla, linear_color_stop, linear_gradient, rgb};
+use crate::theme::px;
 
 /// What is printed on the card.
 pub struct Face<'a> {

@@ -6,9 +6,8 @@ use crate::theme::{self, DANGER, DIM, MUTE, TEXT, chip, icon, primary_button};
 use crate::titlebar::titlebar;
 use crate::vault_view::VaultView;
 use gpui::prelude::*;
-use gpui::{
-    AnyElement, Context, Entity, FontWeight, SharedString, Subscription, Window, div, px, rgb,
-};
+use gpui::{AnyElement, Context, Entity, FontWeight, SharedString, Subscription, Window, div, rgb};
+use crate::theme::px;
 use gpui_component::input::{Input, InputState};
 use keycove_core::vault::{UnlockedVault, Vault};
 use keycove_crypto::AccountSecretKey;

@@ -4,7 +4,8 @@
 use super::{Category, VaultView};
 use crate::theme::{self, ACCENT_TEXT, DIM, MUTE, TEXT, icon, monogram, one_line, well};
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, FontWeight, SharedString, div, px, rgb};
+use gpui::{AnyElement, Context, FontWeight, SharedString, div, rgb};
+use crate::theme::px;
 use keycove_core::model::{ItemKind, Overview};
 use keycove_core::ItemId;
 

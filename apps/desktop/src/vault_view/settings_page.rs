@@ -6,9 +6,9 @@ use crate::store;
 use crate::theme::{self, ACCENT_TEXT, DANGER, DIM, MONO, MUTE, SUCCESS, TEXT, icon, panel, primary_button, toggle, well};
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Context, Entity, FontWeight, PathPromptOptions, SharedString, Subscription, Window, div,
-    px, rgb,
+    AnyElement, Context, Entity, FontWeight, PathPromptOptions, SharedString, Subscription, Window, div, rgb,
 };
+use crate::theme::px;
 use keycove_core::ItemKind;
 use keycove_core::import::{self, Format, Imported};
 use std::path::PathBuf;

@@ -2,7 +2,8 @@
 
 use crate::theme::{self, ACCENT_TEXT, DIM, MONO, MUTE, SUCCESS, TEXT, WARN, icon, panel, primary_button};
 use gpui::prelude::*;
-use gpui::{Context, FontWeight, SharedString, Task, Window, div, px, rgb};
+use gpui::{Context, FontWeight, SharedString, Task, Window, div, rgb};
+use crate::theme::px;
 use keycove_core::SecretString;
 use keycove_core::generator::{PasswordRules, generate};
 use std::time::{Duration, Instant};

@@ -19,9 +19,9 @@ mod titlebar;
 mod vault_view;
 
 use gpui::{
-    App, AppContext, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, rgb,
-    rgba, size,
+    App, AppContext, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, rgb, rgba, size,
 };
+use crate::theme::px;
 
 fn main() {
     platform::harden_process();
@@ -64,8 +64,14 @@ fn main() {
             if let Err(error) = cx.text_system().add_fonts(theme::fonts()) {
                 eprintln!("Cannot load Geist: {error}");
             }
-            let mut bounds = Bounds::centered(None, size(px(1080.), px(700.)), cx);
-            // Demo runs open off screen and unfocused, so screenshots do not disturb the desktop.
+            // The designed size, grown with the text size but never past the screen (taskbar included).
+            let (mut window_size, mut min_size) = (size(px(1080.), px(700.)), size(px(860.), px(560.)));
+            if let Some(screen) = cx.primary_display().map(|display| display.bounds().size) {
+                let fit = |wanted: gpui::Pixels, room: gpui::Pixels| if wanted > room { room } else { wanted };
+                window_size = size(fit(window_size.width, screen.width * 0.94), fit(window_size.height, screen.height * 0.86));
+                min_size = size(fit(min_size.width, window_size.width), fit(min_size.height, window_size.height));
+            }
+            let mut bounds = Bounds::centered(None, window_size, cx);            // Demo runs open off screen and unfocused, so screenshots do not disturb the desktop.
             #[cfg(debug_assertions)]
             let quiet = demo::quiet();
             #[cfg(not(debug_assertions))]
@@ -76,7 +82,7 @@ fn main() {
             cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    window_min_size: Some(size(px(860.), px(560.))),
+                    window_min_size: Some(min_size),
                     titlebar: Some(TitlebarOptions {
                         title: Some("Keycove".into()),
                         appears_transparent: true,

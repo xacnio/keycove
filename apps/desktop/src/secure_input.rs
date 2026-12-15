@@ -6,9 +6,9 @@
 use crate::theme::{self, MUTE, TEXT, alpha, icon};
 use gpui::prelude::*;
 use gpui::{
-    Animation, AnimationExt, Context, EventEmitter, FocusHandle, KeyDownEvent, SharedString,
-    Window, div, px, rgb,
+    Animation, AnimationExt, Context, EventEmitter, FocusHandle, KeyDownEvent, SharedString, Window, div, rgb,
 };
+use crate::theme::px;
 use keycove_crypto::SecretBytes;
 use std::time::Duration;
 use zeroize::Zeroize;

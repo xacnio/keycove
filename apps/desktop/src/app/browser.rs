@@ -7,7 +7,8 @@ use crate::theme::{self, ACCENT_TEXT, DIM, MONO, MUTE, icon, panel, primary_butt
 use futures::StreamExt;
 use futures::channel::{mpsc, oneshot};
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, px, rgb, rgba};
+use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, rgb, rgba};
+use crate::theme::px;
 use keycove_bridge::{ErrorCode, Request, Response, VaultState};
 use std::time::Duration;
 
