@@ -31,6 +31,12 @@ cargo test
 cargo run -p keycove
 ```
 
+A release folder (app, native host and extension side by side) and a zip:
+
+```
+powershell -File scripts/package.ps1
+```
+
 Google Drive sync needs an OAuth client of type *Desktop app* with the `drive.appdata` scope.
 Put it in `.env` at the repository root (ignored by git):
 
