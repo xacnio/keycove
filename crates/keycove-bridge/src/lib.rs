@@ -40,8 +40,9 @@ pub struct Envelope {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Request {
-    /// Ask the user to pair this extension. `code` is shown in both places.
-    Pair { client: String, browser: String, code: String },
+    /// Ask the user to pair this extension (the envelope's `client`). `code` is shown in both
+    /// places. No `client` of its own: the envelope's flattened fields would take it first.
+    Pair { browser: String, code: String },
     /// Locked or unlocked, and whether this client is paired.
     Status,
     /// Bring Keycove to the front so the user can unlock it.
@@ -237,6 +238,17 @@ mod tests {
             Request::Copy { text } => assert_eq!(text.expose(), "123456"),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn parses_pair_requests() {
+        // As the extension sends it: no token yet, the client id at the top.
+        let envelope: Envelope = serde_json::from_str(
+            r#"{"id":1,"client":"c1","type":"pair","browser":"Google Chrome","code":"491 340"}"#,
+        )
+        .unwrap();
+        assert_eq!(envelope.client.as_deref(), Some("c1"));
+        assert!(matches!(envelope.request, Request::Pair { ref code, .. } if code == "491 340"));
     }
 
     #[test]

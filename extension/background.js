@@ -89,7 +89,8 @@ async function state() {
 }
 
 async function pair(code) {
-  const reply = await call({ type: "pair", client: (await identity()).client, browser: browserName(), code });
+  // `call` puts this browser's client id on the envelope.
+  const reply = await call({ type: "pair", browser: browserName(), code });
   if (reply.type === "paired") {
     await chrome.storage.local.set({ token: reply.token });
     return { ok: true };

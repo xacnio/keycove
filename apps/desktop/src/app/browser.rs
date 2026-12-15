@@ -74,10 +74,11 @@ impl Keycove {
                 state: self.vault_state(),
                 paired,
             },
-            Request::Pair { client, browser, code } => {
+            Request::Pair { browser, code } => {
+                let client = envelope.client.unwrap_or_default();
                 if self.vault_state() != VaultState::Unlocked {
                     Response::error(ErrorCode::Locked, "Eşleştirmek için önce Keycove'un kilidini aç")
-                } else if client.len() > 64 || code.len() > 16 || browser.len() > 40 {
+                } else if client.is_empty() || client.len() > 64 || code.len() > 16 || browser.len() > 40 {
                     Response::error(ErrorCode::BadRequest, "geçersiz eşleştirme isteği")
                 } else {
                     self.ask_to_pair(client, browser, code, reply, window, cx);
