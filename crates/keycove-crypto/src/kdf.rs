@@ -198,3 +198,29 @@ mod tests {
         );
     }
 }
+
+/// Derives a key from high-entropy input that is not a password (a device secret, a signature
+/// from a hardware-held key). `purpose` keeps keys for different uses apart.
+pub fn derive_key(input: &[u8], salt: &[u8], purpose: &str) -> Result<Key> {
+    let mut out = SecretBytes::zeroed(Key::LEN);
+    Hkdf::<Sha512>::new(Some(salt), input)
+        .expand(format!("keycove/v1/{purpose}").as_bytes(), out.expose_mut())
+        .map_err(|_| Error::Kdf)?;
+    Key::from_secret(out)
+}
+
+#[cfg(test)]
+mod derive_key_tests {
+    use super::derive_key;
+
+    #[test]
+    fn separates_purposes_and_inputs() {
+        let a = derive_key(b"input", b"salt", "hello").unwrap();
+        let b = derive_key(b"input", b"salt", "other").unwrap();
+        let c = derive_key(b"input2", b"salt", "hello").unwrap();
+        let again = derive_key(b"input", b"salt", "hello").unwrap();
+        assert_ne!(a.as_bytes(), b.as_bytes());
+        assert_ne!(a.as_bytes(), c.as_bytes());
+        assert_eq!(a.as_bytes(), again.as_bytes());
+    }
+}
