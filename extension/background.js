@@ -142,6 +142,18 @@ chrome.tabs.onUpdated.addListener((tabId, change) => {
 });
 chrome.tabs.onRemoved.addListener((tabId) => saveOffers.delete(tabId));
 
+/** The generator options in the shape the app expects. */
+function generateRules(rules) {
+  return {
+    length: Math.min(128, Math.max(4, Math.round(Number(rules.length) || 20))),
+    lowercase: Boolean(rules.lowercase),
+    uppercase: Boolean(rules.uppercase),
+    digits: Boolean(rules.digits),
+    symbols: Boolean(rules.symbols),
+    avoid_ambiguous: Boolean(rules.avoidAmbiguous),
+  };
+}
+
 async function handle(message, sender) {
   // Page scripts get answers for their own frame's address, never one they claim. The extension's
   // own pages (the pairing window) also arrive with a tab, so tell them apart by address.
@@ -186,8 +198,25 @@ async function handle(message, sender) {
       return reply.type === "ok" ? { ok: true } : { error: reply.code, message: reply.message };
     }
     case "generate": {
-      const reply = await call({ type: "generate" });
-      return reply.type === "generated" ? { password: reply.password } : { error: reply.code, message: reply.message };
+      const rules = message.rules && typeof message.rules === "object" ? generateRules(message.rules) : undefined;
+      const reply = await call({ type: "generate", ...(rules ? { rules } : {}) });
+      return reply.type === "generated"
+        ? { password: reply.password, bits: reply.bits }
+        : { error: reply.code, message: reply.message };
+    }
+    case "add": {
+      // A login typed into the popup's form, for the site in the active tab.
+      if (fromPage) return { error: "denied" };
+      const tab = await activeTab();
+      if (!tab || !isWeb(tab.url)) return { error: "no_page" };
+      const reply = await call({
+        type: "save",
+        url: tab.url,
+        title: String(message.title || "").slice(0, 120),
+        username: String(message.username || ""),
+        password: String(message.password || ""),
+      });
+      return reply.type === "saved" ? { ok: true, updated: reply.updated } : { error: reply.code, message: reply.message };
     }
     case "captured":
       if (!fromPage) return { error: "denied" };

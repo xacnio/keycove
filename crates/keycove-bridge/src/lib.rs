@@ -69,11 +69,26 @@ pub enum Request {
         username: SecretString,
         password: SecretString,
     },
-    /// A new password with the default rules.
-    Generate,
+    /// A new password, with the default rules unless the extension sends its own.
+    Generate {
+        #[serde(default)]
+        rules: Option<GenerateRules>,
+    },
     /// Puts text on the clipboard through the app, which keeps it out of clipboard history and
     /// clears it after the user's timeout.
     Copy { text: SecretString },
+}
+
+/// The generator options the extension's popup offers.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct GenerateRules {
+    pub length: usize,
+    pub lowercase: bool,
+    pub uppercase: bool,
+    pub digits: bool,
+    pub symbols: bool,
+    #[serde(default)]
+    pub avoid_ambiguous: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -98,7 +113,12 @@ pub enum Response {
     Code { code: SecretString, remaining: u32 },
     Checked { state: SaveState },
     Saved { item: String, updated: bool },
-    Generated { password: SecretString },
+    /// `bits`: the strength of the rules used, in bits of entropy.
+    Generated {
+        password: SecretString,
+        #[serde(default)]
+        bits: u32,
+    },
     Error { code: ErrorCode, message: String },
 }
 
@@ -238,6 +258,19 @@ mod tests {
             Request::Copy { text } => assert_eq!(text.expose(), "123456"),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn parses_generate_requests() {
+        let plain: Envelope = serde_json::from_str(r#"{"id":1,"type":"generate"}"#).unwrap();
+        assert!(matches!(plain.request, Request::Generate { rules: None }));
+        let ruled: Envelope = serde_json::from_str(
+            r#"{"id":2,"type":"generate","rules":{"length":32,"lowercase":true,"uppercase":false,"digits":true,"symbols":false}}"#,
+        )
+        .unwrap();
+        let Request::Generate { rules: Some(rules) } = ruled.request else { panic!() };
+        assert_eq!(rules.length, 32);
+        assert!(!rules.uppercase && !rules.avoid_ambiguous);
     }
 
     #[test]

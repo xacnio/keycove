@@ -13,10 +13,12 @@
   --dim: #a1a1aa;
   --mute: #6b6b76;
   --success: #3ecf8e;
+  --warn: #f0b849;
   --danger: #f2555a;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body {
   margin: 0;
   font: 13px/1.4 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;

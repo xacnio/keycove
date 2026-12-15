@@ -121,10 +121,24 @@ impl VaultView {
                 username,
                 password,
             } => self.save_from_browser(&url, &title, username, password, cx),
-            Request::Generate => match keycove_core::generator::generate(&Default::default()) {
-                Ok(password) => Response::Generated { password },
-                Err(error) => Response::error(ErrorCode::Failed, error.to_string()),
-            },
+            Request::Generate { rules } => {
+                use keycove_core::generator::PasswordRules;
+                let rules = rules.map_or_else(PasswordRules::default, |rules| PasswordRules {
+                    length: rules.length.clamp(PasswordRules::MIN_LENGTH, PasswordRules::MAX_LENGTH),
+                    lowercase: rules.lowercase,
+                    uppercase: rules.uppercase,
+                    digits: rules.digits,
+                    symbols: rules.symbols,
+                    avoid_ambiguous: rules.avoid_ambiguous,
+                });
+                match keycove_core::generator::generate(&rules) {
+                    Ok(password) => Response::Generated {
+                        password,
+                        bits: rules.entropy_bits().round() as u32,
+                    },
+                    Err(error) => Response::error(ErrorCode::BadRequest, error.to_string()),
+                }
+            }
             Request::Copy { text } => {
                 if text.is_empty() || text.len() > 4096 {
                     return Response::error(ErrorCode::BadRequest, "kopyalanacak metin yok");
