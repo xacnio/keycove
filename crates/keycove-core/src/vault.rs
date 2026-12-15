@@ -16,6 +16,8 @@ use keycove_crypto::{AccountSecretKey, KdfParams, Key, SecretBytes, derive_unloc
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use std::path::Path;
 
+pub mod sync;
+
 /// Format written by this version. Newer formats are refused rather than misread.
 pub const FORMAT: u32 = 1;
 const CHECK_PLAINTEXT: &[u8] = b"keycove vault";
@@ -29,6 +31,8 @@ const SCHEMA: &str = "
         overview BLOB NOT NULL,
         details BLOB NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS tombstones (id BLOB PRIMARY KEY, deleted_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS sync_peers (device BLOB PRIMARY KEY, counter INTEGER NOT NULL);
 ";
 
 #[derive(Debug, Clone)]
@@ -121,6 +125,7 @@ impl Vault {
 
         let tx = conn.transaction()?;
         write_header(&tx, &header)?;
+        sync::set_header_changed_at(&tx, crate::now_ms())?;
         tx.commit()?;
 
         let vault = UnlockedVault {
@@ -317,12 +322,17 @@ impl UnlockedVault {
 
     /// Removes an item for good. (Moving to the trash is `edit_overview` with `trashed`.)
     pub fn delete(&mut self, id: ItemId) -> Result<()> {
-        let removed = self
-            .conn
-            .execute("DELETE FROM items WHERE id = ?1", params![&id.as_bytes()[..]])?;
+        let tx = self.conn.transaction()?;
+        let removed = tx.execute("DELETE FROM items WHERE id = ?1", params![&id.as_bytes()[..]])?;
         if removed == 0 {
             return Err(Error::NotFound);
         }
+        // Remembered so other devices delete it too instead of syncing it back.
+        tx.execute(
+            "INSERT OR REPLACE INTO tombstones (id, deleted_at) VALUES (?1, ?2)",
+            params![&id.as_bytes()[..], crate::now_ms()],
+        )?;
+        tx.commit()?;
         self.entries.retain(|entry| entry.id != id);
         Ok(())
     }
@@ -348,6 +358,7 @@ impl UnlockedVault {
             seal_key(&unlock_key, &self.vault_key, &header.vault_key_context())?;
         let tx = self.conn.transaction()?;
         write_header(&tx, &header)?;
+        sync::set_header_changed_at(&tx, crate::now_ms())?;
         tx.commit()?;
         self.header = header;
         Ok(())
@@ -448,9 +459,8 @@ fn connect(path: &Path, create: bool) -> Result<Connection> {
     }
     let conn = Connection::open_with_flags(path, flags)?;
     conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA secure_delete = ON;")?;
-    if create {
-        conn.execute_batch(SCHEMA)?;
-    }
+    // Idempotent, so vaults made by older builds gain new tables.
+    conn.execute_batch(SCHEMA)?;
     Ok(conn)
 }
 
@@ -643,7 +653,7 @@ mod tests {
         let id = vault.add(overview, &details).unwrap();
 
         let mut card_overview = Overview::new(ItemKind::Card, "Visa");
-        card_overview.subtitle = "â€¢â€¢â€¢â€¢ 4242".into();
+        card_overview.subtitle = "•••• 4242".into();
         let card = Details {
             card: Some(Card {
                 number: Some(SecretString::new("4242424242424242")),

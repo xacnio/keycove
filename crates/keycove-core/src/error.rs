@@ -13,6 +13,8 @@ pub enum Error {
     NotFound,
     #[error("invalid authenticator setup: {0}")]
     InvalidTotp(&'static str),
+    #[error("sync: {0}")]
+    Sync(&'static str),
     #[error("invalid generator settings: {0}")]
     InvalidRules(&'static str),
     #[error(transparent)]

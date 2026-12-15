@@ -1,0 +1,755 @@
+//! Syncing a vault between devices through snapshots that hold nothing readable.
+//!
+//! Every device writes one snapshot of its whole vault: the item rows exactly as they are stored
+//! (already sealed), the deletion records, and the vault header. Any transport (a hidden Google
+//! Drive folder, a LAN peer) only ever carries these bytes.
+//!
+//! ```text
+//! "KCSNAP01" | vault id | device id | counter u64 | header len u32 | header | body sealed by vault key
+//! ```
+//!
+//! The header stays outside the seal because a new device needs it to derive the vault key from
+//! the password and Secret Key; it is bound into the body's context, so it cannot be swapped.
+//!
+//! Merging is last writer wins per item (by `updated_at`, then revision, then bytes, so every
+//! device reaches the same result in any order). An item deleted on one device stays deleted
+//! unless another device changed it after the deletion. Each device counts its snapshots, and a
+//! counter lower than one already merged is refused as a rollback.
+
+use super::{Header, SealedRow, UnlockedVault, Vault, connect, context, content_context, write_header};
+use crate::encoding::from_secret_json;
+use crate::{Error, ItemId, Overview, Result, VaultId};
+use keycove_crypto::kdf::SALT_LEN;
+use keycove_crypto::seal::{open, open_key, seal};
+use keycove_crypto::{AccountSecretKey, KdfParams, SecretBytes};
+use rusqlite::{Connection, OptionalExtension, params};
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+
+const MAGIC: &[u8; 8] = b"KCSNAP01";
+const MAX_BLOB: usize = 16 * 1024 * 1024;
+
+/// One device's identity in sync. Random, created on first use.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct DeviceId([u8; 16]);
+
+impl DeviceId {
+    pub fn as_bytes(&self) -> &[u8; 16] {
+        &self.0
+    }
+
+    /// Short hex form for file names.
+    pub fn to_hex(&self) -> String {
+        self.0.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+}
+
+/// What a merge changed.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct MergeReport {
+    pub added: usize,
+    pub updated: usize,
+    pub removed: usize,
+    /// The password was changed on another device; the next unlock needs the new one.
+    pub header_changed: bool,
+    /// The snapshot was already merged (or is this device's own).
+    pub unchanged: bool,
+}
+
+impl MergeReport {
+    pub fn changed_items(&self) -> bool {
+        self.added + self.updated + self.removed > 0
+    }
+}
+
+/// The readable start of a snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SnapshotInfo {
+    pub vault_id: VaultId,
+    pub device: DeviceId,
+    pub counter: u64,
+}
+
+/// Reads who wrote a snapshot without opening it.
+pub fn peek(snapshot: &[u8]) -> Result<SnapshotInfo> {
+    Ok(parse(snapshot)?.info)
+}
+
+pub(super) fn set_header_changed_at(conn: &Connection, at: i64) -> Result<()> {
+    conn.execute(
+        "INSERT OR REPLACE INTO meta (key, value) VALUES ('header_changed_at', ?1)",
+        params![&at.to_le_bytes()[..]],
+    )?;
+    Ok(())
+}
+
+fn header_changed_at(conn: &Connection) -> Result<i64> {
+    Ok(meta_i64(conn, "header_changed_at")?.unwrap_or(0))
+}
+
+fn meta_i64(conn: &Connection, key: &str) -> Result<Option<i64>> {
+    let value: Option<Vec<u8>> = conn
+        .query_row("SELECT value FROM meta WHERE key = ?1", params![key], |row| row.get(0))
+        .optional()?;
+    value
+        .map(|bytes| {
+            bytes
+                .try_into()
+                .map(i64::from_le_bytes)
+                .map_err(|_| Error::Corrupt("bad sync field"))
+        })
+        .transpose()
+}
+
+fn set_meta_i64(conn: &Connection, key: &str, value: i64) -> Result<()> {
+    conn.execute(
+        "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
+        params![key, &value.to_le_bytes()[..]],
+    )?;
+    Ok(())
+}
+
+fn device_id(conn: &Connection) -> Result<DeviceId> {
+    let stored: Option<Vec<u8>> = conn
+        .query_row("SELECT value FROM meta WHERE key = 'device_id'", [], |row| row.get(0))
+        .optional()?;
+    if let Some(bytes) = stored {
+        return bytes
+            .try_into()
+            .map(DeviceId)
+            .map_err(|_| Error::Corrupt("bad device id"));
+    }
+    let id = DeviceId(keycove_crypto::random_array()?);
+    conn.execute(
+        "INSERT INTO meta (key, value) VALUES ('device_id', ?1)",
+        params![&id.0[..]],
+    )?;
+    Ok(id)
+}
+
+impl Vault {
+    /// This device's sync identity.
+    pub fn device_id(&self) -> Result<DeviceId> {
+        device_id(&self.conn)
+    }
+
+    /// Makes a new vault on this device from another device's snapshot. Needs the same password
+    /// and Secret Key as that device; nothing is written if they are wrong.
+    pub fn join(
+        path: &Path,
+        snapshot: &[u8],
+        password: &SecretBytes,
+        secret_key: &AccountSecretKey,
+    ) -> Result<UnlockedVault> {
+        let parsed = parse(snapshot)?;
+        let header = parsed.header.header.clone();
+        header.kdf.validate()?;
+        let unlock_key =
+            keycove_crypto::derive_unlock_key(password, secret_key, &header.salt, header.kdf)?;
+        let vault_key = open_key(&unlock_key, &header.wrapped_vault_key, &header.vault_key_context())
+            .map_err(|_| Error::WrongCredentials)?;
+        open(&vault_key, &header.check, &header.check_context())
+            .map_err(|_| Error::WrongCredentials)?;
+        // Opening the body proves the snapshot was made by someone holding the vault key.
+        let body = open_body(&parsed, &vault_key)?;
+
+        let mut conn = connect(path, true)?;
+        let existing: i64 = conn.query_row("SELECT COUNT(*) FROM meta", [], |row| row.get(0))?;
+        if existing > 0 {
+            return Err(Error::AlreadyExists);
+        }
+        let tx = conn.transaction()?;
+        write_header(&tx, &header)?;
+        set_header_changed_at(&tx, parsed.header.changed_at)?;
+        tx.commit()?;
+        let mut vault = UnlockedVault {
+            conn,
+            header,
+            vault_key,
+            entries: Vec::new(),
+        };
+        vault.apply(&parsed, body)?;
+        Ok(vault)
+    }
+}
+
+impl UnlockedVault {
+    /// This device's sync identity.
+    pub fn device_id(&self) -> Result<DeviceId> {
+        device_id(&self.conn)
+    }
+
+    /// Seals the whole vault into a snapshot for other devices. Each call counts up, so other
+    /// devices can tell a newer snapshot from a replayed older one.
+    pub fn export_snapshot(&mut self) -> Result<Vec<u8>> {
+        let device = device_id(&self.conn)?;
+        let counter = meta_i64(&self.conn, "sync_counter")?.unwrap_or(0) + 1;
+        set_meta_i64(&self.conn, "sync_counter", counter)?;
+        let counter = counter as u64;
+
+        let header = encode_header(&self.header, header_changed_at(&self.conn)?);
+        let mut body = Vec::new();
+        {
+            let mut statement = self
+                .conn
+                .prepare("SELECT id, revision, item_key, overview, details FROM items ORDER BY id")?;
+            let mut rows = statement.query([])?;
+            let mut items = Vec::new();
+            while let Some(row) = rows.next()? {
+                items.push((
+                    row.get::<_, Vec<u8>>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, Vec<u8>>(2)?,
+                    row.get::<_, Vec<u8>>(3)?,
+                    row.get::<_, Vec<u8>>(4)?,
+                ));
+            }
+            put_u32(&mut body, items.len());
+            for (id, revision, key, overview, details) in &items {
+                put_blob(&mut body, id);
+                body.extend_from_slice(&revision.to_le_bytes());
+                put_blob(&mut body, key);
+                put_blob(&mut body, overview);
+                put_blob(&mut body, details);
+            }
+        }
+        let tombstones = load_tombstones(&self.conn)?;
+        put_u32(&mut body, tombstones.len());
+        for (id, deleted_at) in &tombstones {
+            body.extend_from_slice(id.as_bytes());
+            body.extend_from_slice(&deleted_at.to_le_bytes());
+        }
+
+        let info = SnapshotInfo {
+            vault_id: self.header.vault_id,
+            device,
+            counter,
+        };
+        let sealed = seal(&self.vault_key, &body, &body_context(&info, &header))?;
+        let mut out = Vec::with_capacity(48 + header.len() + sealed.len());
+        out.extend_from_slice(MAGIC);
+        out.extend_from_slice(info.vault_id.as_bytes());
+        out.extend_from_slice(device.as_bytes());
+        out.extend_from_slice(&counter.to_le_bytes());
+        put_blob(&mut out, &header);
+        out.extend_from_slice(&sealed);
+        Ok(out)
+    }
+
+    /// Merges another device's snapshot into this vault.
+    pub fn merge_snapshot(&mut self, snapshot: &[u8]) -> Result<MergeReport> {
+        let parsed = parse(snapshot)?;
+        if parsed.info.vault_id != self.header.vault_id {
+            return Err(Error::Sync("the snapshot belongs to another vault"));
+        }
+        if parsed.info.device == device_id(&self.conn)? {
+            return Ok(MergeReport {
+                unchanged: true,
+                ..Default::default()
+            });
+        }
+        let seen: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT counter FROM sync_peers WHERE device = ?1",
+                params![&parsed.info.device.0[..]],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let seen = seen.map(|counter| counter as u64);
+        if seen.is_some_and(|seen| parsed.info.counter < seen) {
+            return Err(Error::Sync("an older snapshot was replayed"));
+        }
+        if seen == Some(parsed.info.counter) {
+            return Ok(MergeReport {
+                unchanged: true,
+                ..Default::default()
+            });
+        }
+        let body = open_body(&parsed, &self.vault_key)?;
+        self.apply(&parsed, body)
+    }
+
+    fn apply(&mut self, parsed: &Parsed<'_>, body: Body) -> Result<MergeReport> {
+        let mut report = MergeReport::default();
+
+        // A newer header (a password change elsewhere) must still wrap the key we hold.
+        let header_is_newer = parsed.header.changed_at > header_changed_at(&self.conn)?;
+        let new_header = if header_is_newer && !same_header(&parsed.header.header, &self.header) {
+            let candidate = parsed.header.header.clone();
+            candidate.kdf.validate()?;
+            open(&self.vault_key, &candidate.check, &candidate.check_context())
+                .map_err(|_| Error::Sync("the snapshot's header does not match this vault"))?;
+            Some(candidate)
+        } else {
+            None
+        };
+
+        let local_tombstones: HashMap<ItemId, i64> = load_tombstones(&self.conn)?.into_iter().collect();
+        let mut tombstones = local_tombstones.clone();
+        for (id, deleted_at) in &body.tombstones {
+            let slot = tombstones.entry(*id).or_insert(*deleted_at);
+            *slot = (*slot).max(*deleted_at);
+        }
+
+        // Check every remote row before touching anything.
+        let mut incoming = Vec::with_capacity(body.items.len());
+        for item in body.items {
+            let overview = self.check_row(&item)?;
+            incoming.push((item, overview));
+        }
+
+        let tx = self.conn.transaction()?;
+        let mut survivors = HashSet::new();
+        for (item, overview) in &incoming {
+            if tombstones
+                .get(&item.id)
+                .is_some_and(|deleted_at| *deleted_at >= overview.updated_at)
+            {
+                continue;
+            }
+            survivors.insert(item.id);
+            let local = self.entries.iter().find(|entry| entry.id == item.id);
+            match local {
+                None => {
+                    tx.execute(
+                        "INSERT INTO items (id, revision, item_key, overview, details) VALUES (?1, ?2, ?3, ?4, ?5)",
+                        params![
+                            &item.id.as_bytes()[..],
+                            item.revision,
+                            item.row.key,
+                            item.row.overview,
+                            item.row.details
+                        ],
+                    )?;
+                    report.added += 1;
+                }
+                Some(local) => {
+                    let local_overview: Vec<u8> = tx.query_row(
+                        "SELECT overview FROM items WHERE id = ?1",
+                        params![&item.id.as_bytes()[..]],
+                        |row| row.get(0),
+                    )?;
+                    let remote_wins = (overview.updated_at, item.revision, &item.row.overview)
+                        > (local.overview.updated_at, local.revision, &local_overview);
+                    if remote_wins {
+                        tx.execute(
+                            "UPDATE items SET revision = ?2, item_key = ?3, overview = ?4, details = ?5 WHERE id = ?1",
+                            params![
+                                &item.id.as_bytes()[..],
+                                item.revision,
+                                item.row.key,
+                                item.row.overview,
+                                item.row.details
+                            ],
+                        )?;
+                        report.updated += 1;
+                    }
+                }
+            }
+        }
+        // Local items deleted on the other device (and not changed here since).
+        for entry in &self.entries {
+            if !survivors.contains(&entry.id)
+                && tombstones
+                .get(&entry.id)
+                .is_some_and(|deleted_at| *deleted_at >= entry.overview.updated_at)
+            {
+                tx.execute("DELETE FROM items WHERE id = ?1", params![&entry.id.as_bytes()[..]])?;
+                report.removed += 1;
+            }
+        }
+        for (id, deleted_at) in &tombstones {
+            if local_tombstones.get(id) != Some(deleted_at) {
+                tx.execute(
+                    "INSERT OR REPLACE INTO tombstones (id, deleted_at) VALUES (?1, ?2)",
+                    params![&id.as_bytes()[..], deleted_at],
+                )?;
+            }
+        }
+        if let Some(header) = &new_header {
+            write_header(&tx, header)?;
+            set_header_changed_at(&tx, parsed.header.changed_at)?;
+            report.header_changed = true;
+        }
+        tx.execute(
+            "INSERT OR REPLACE INTO sync_peers (device, counter) VALUES (?1, ?2)",
+            params![&parsed.info.device.0[..], parsed.info.counter as i64],
+        )?;
+        tx.commit()?;
+
+        if let Some(header) = new_header {
+            self.header = header;
+        }
+        if report.changed_items() {
+            self.entries = super::load_entries(&self.conn, &self.header, &self.vault_key)?;
+        }
+        Ok(report)
+    }
+
+    /// Opens a remote row's key, overview and details, so a damaged or foreign row is refused
+    /// before it is stored.
+    fn check_row(&self, item: &RemoteItem) -> Result<Overview> {
+        let damaged = || Error::Sync("the snapshot holds a damaged item");
+        let item_key = open_key(&self.vault_key, &item.row.key, &self.item_key_context(item.id))
+            .map_err(|_| damaged())?;
+        let overview = open(
+            &self.vault_key,
+            &item.row.overview,
+            &content_context(&self.header, "overview", item.id, item.revision),
+        )
+        .map_err(|_| damaged())?;
+        open(
+            &item_key,
+            &item.row.details,
+            &content_context(&self.header, "details", item.id, item.revision),
+        )
+        .map_err(|_| damaged())?;
+        from_secret_json(&overview)
+    }
+}
+
+fn same_header(a: &Header, b: &Header) -> bool {
+    a.kdf == b.kdf && a.salt == b.salt && a.wrapped_vault_key == b.wrapped_vault_key && a.check == b.check
+}
+
+fn load_tombstones(conn: &Connection) -> Result<Vec<(ItemId, i64)>> {
+    let mut statement = conn.prepare("SELECT id, deleted_at FROM tombstones ORDER BY id")?;
+    let rows = statement.query_map([], |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, i64>(1)?)))?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (id, deleted_at) = row?;
+        out.push((ItemId::from_slice(&id).ok_or(Error::Corrupt("bad item id"))?, deleted_at));
+    }
+    Ok(out)
+}
+
+fn body_context(info: &SnapshotInfo, header: &[u8]) -> Vec<u8> {
+    context(
+        "sync-snapshot",
+        &[
+            info.vault_id.as_bytes(),
+            info.device.as_bytes(),
+            &info.counter.to_le_bytes(),
+            header,
+        ],
+    )
+}
+
+fn encode_header(header: &Header, changed_at: i64) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&header.format.to_le_bytes());
+    out.extend_from_slice(&header.kdf_bytes());
+    out.extend_from_slice(&header.salt);
+    out.extend_from_slice(&changed_at.to_le_bytes());
+    put_blob(&mut out, &header.wrapped_vault_key);
+    put_blob(&mut out, &header.check);
+    out
+}
+
+struct SnapshotHeader {
+    header: Header,
+    changed_at: i64,
+}
+
+struct Parsed<'a> {
+    info: SnapshotInfo,
+    header_bytes: &'a [u8],
+    header: SnapshotHeader,
+    sealed: &'a [u8],
+}
+
+struct RemoteItem {
+    id: ItemId,
+    revision: i64,
+    row: SealedRow,
+}
+
+struct Body {
+    items: Vec<RemoteItem>,
+    tombstones: Vec<(ItemId, i64)>,
+}
+
+fn parse(snapshot: &[u8]) -> Result<Parsed<'_>> {
+    let mut reader = Reader(snapshot);
+    if reader.take(8)? != MAGIC {
+        return Err(Error::Sync("not a Keycove snapshot"));
+    }
+    let vault_id = VaultId::from_slice(reader.take(16)?).ok_or(Error::Sync("bad snapshot"))?;
+    let device = DeviceId(reader.array()?);
+    let counter = u64::from_le_bytes(reader.array()?);
+    let header_bytes = reader.blob()?;
+
+    let mut fields = Reader(header_bytes);
+    let format = u32::from_le_bytes(fields.array()?);
+    if format > super::FORMAT {
+        return Err(Error::UnsupportedFormat(format));
+    }
+    let kdf: [u8; 12] = fields.array()?;
+    let word = |at: usize| u32::from_le_bytes(kdf[at..at + 4].try_into().expect("4 bytes"));
+    let kdf = KdfParams {
+        memory_kib: word(0),
+        iterations: word(4),
+        parallelism: word(8),
+    };
+    let salt: [u8; SALT_LEN] = fields.array()?;
+    let changed_at = i64::from_le_bytes(fields.array()?);
+    let wrapped_vault_key = fields.blob()?.to_vec();
+    let check = fields.blob()?.to_vec();
+    fields.end()?;
+
+    Ok(Parsed {
+        info: SnapshotInfo {
+            vault_id,
+            device,
+            counter,
+        },
+        header_bytes,
+        header: SnapshotHeader {
+            header: Header {
+                format,
+                vault_id,
+                kdf,
+                salt,
+                wrapped_vault_key,
+                check,
+            },
+            changed_at,
+        },
+        sealed: reader.0,
+    })
+}
+
+fn open_body(parsed: &Parsed<'_>, vault_key: &keycove_crypto::Key) -> Result<Body> {
+    let plain = open(vault_key, parsed.sealed, &body_context(&parsed.info, parsed.header_bytes))
+        .map_err(|_| Error::Sync("the snapshot does not open with this vault's key"))?;
+    let mut reader = Reader(plain.expose());
+    let count = reader.u32()?;
+    let mut items = Vec::with_capacity(count.min(100_000));
+    for _ in 0..count {
+        let id = ItemId::from_slice(reader.blob()?).ok_or(Error::Sync("bad item id"))?;
+        let revision = i64::from_le_bytes(reader.array()?);
+        let key = reader.blob()?.to_vec();
+        let overview = reader.blob()?.to_vec();
+        let details = reader.blob()?.to_vec();
+        items.push(RemoteItem {
+            id,
+            revision,
+            row: SealedRow { key, overview, details },
+        });
+    }
+    let count = reader.u32()?;
+    let mut tombstones = Vec::with_capacity(count.min(100_000));
+    for _ in 0..count {
+        let id = ItemId::from_bytes(reader.array()?);
+        tombstones.push((id, i64::from_le_bytes(reader.array()?)));
+    }
+    reader.end()?;
+    Ok(Body { items, tombstones })
+}
+
+fn put_u32(out: &mut Vec<u8>, value: usize) {
+    out.extend_from_slice(&(value as u32).to_le_bytes());
+}
+
+fn put_blob(out: &mut Vec<u8>, blob: &[u8]) {
+    put_u32(out, blob.len());
+    out.extend_from_slice(blob);
+}
+
+struct Reader<'a>(&'a [u8]);
+
+impl<'a> Reader<'a> {
+    fn take(&mut self, len: usize) -> Result<&'a [u8]> {
+        if self.0.len() < len {
+            return Err(Error::Sync("the snapshot is cut short"));
+        }
+        let (head, rest) = self.0.split_at(len);
+        self.0 = rest;
+        Ok(head)
+    }
+
+    fn array<const N: usize>(&mut self) -> Result<[u8; N]> {
+        Ok(self.take(N)?.try_into().expect("exact length"))
+    }
+
+    fn u32(&mut self) -> Result<usize> {
+        Ok(u32::from_le_bytes(self.array()?) as usize)
+    }
+
+    fn blob(&mut self) -> Result<&'a [u8]> {
+        let len = self.u32()?;
+        if len > MAX_BLOB {
+            return Err(Error::Sync("the snapshot holds an oversized blob"));
+        }
+        self.take(len)
+    }
+
+    fn end(&self) -> Result<()> {
+        if self.0.is_empty() {
+            Ok(())
+        } else {
+            Err(Error::Sync("the snapshot has trailing bytes"))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::ItemKind;
+    use crate::{Details, SecretString};
+
+    const FAST: KdfParams = KdfParams::MINIMUM;
+
+    fn password(text: &str) -> SecretBytes {
+        SecretBytes::from_slice(text.as_bytes())
+    }
+
+    fn login(title: &str, pass: &str) -> (Overview, Details) {
+        let overview = Overview::new(ItemKind::Login, title);
+        let details = Details {
+            password: Some(SecretString::new(pass)),
+            ..Default::default()
+        };
+        (overview, details)
+    }
+
+    fn pass_of(vault: &UnlockedVault, id: ItemId) -> String {
+        vault.details(id).unwrap().password.unwrap().expose().to_owned()
+    }
+
+    /// Two devices of one vault: A made it, B joined from A's snapshot.
+    fn pair() -> (tempfile::TempDir, UnlockedVault, UnlockedVault, AccountSecretKey) {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut a, secret_key) =
+            Vault::create_with(&dir.path().join("a.kcvault"), &password("pw"), FAST).unwrap();
+        let (overview, details) = login("Discord", "one");
+        a.add(overview, &details).unwrap();
+        let snapshot = a.export_snapshot().unwrap();
+        let b = Vault::join(&dir.path().join("b.kcvault"), &snapshot, &password("pw"), &secret_key).unwrap();
+        (dir, a, b, secret_key)
+    }
+
+    #[test]
+    fn joins_from_a_snapshot() {
+        let (dir, a, b, secret_key) = pair();
+        assert_eq!(b.entries().len(), 1);
+        let id = b.entries()[0].id;
+        assert_eq!(pass_of(&b, id), "one");
+        assert_ne!(a.device_id().unwrap(), b.device_id().unwrap());
+
+        // Wrong credentials write nothing.
+        let mut a = a;
+        let snapshot = a.export_snapshot().unwrap();
+        let path = dir.path().join("c.kcvault");
+        assert!(matches!(
+            Vault::join(&path, &snapshot, &password("nope"), &secret_key),
+            Err(Error::WrongCredentials)
+        ));
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn merges_adds_edits_and_deletes_both_ways() {
+        let (_dir, mut a, mut b, _) = pair();
+        let shared = a.entries()[0].id;
+
+        let (overview, details) = login("GitHub", "gh");
+        let added_on_b = b.add(overview, &details).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let mut overview = a.entry(shared).unwrap().overview.clone();
+        overview.title = "Discord (main)".into();
+        a.update(shared, overview, Some(&login("", "two").1)).unwrap();
+
+        let report = a.merge_snapshot(&b.export_snapshot().unwrap()).unwrap();
+        assert_eq!((report.added, report.updated, report.removed), (1, 0, 0));
+        let report = b.merge_snapshot(&a.export_snapshot().unwrap()).unwrap();
+        assert_eq!((report.added, report.updated, report.removed), (0, 1, 0));
+        assert_eq!(b.entry(shared).unwrap().overview.title, "Discord (main)");
+        assert_eq!(pass_of(&b, shared), "two");
+        assert_eq!(pass_of(&a, added_on_b), "gh");
+
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        b.delete(added_on_b).unwrap();
+        let report = a.merge_snapshot(&b.export_snapshot().unwrap()).unwrap();
+        assert_eq!(report.removed, 1);
+        assert!(a.entry(added_on_b).is_none());
+
+        // The deleted item does not come back from A's older copy.
+        let report = b.merge_snapshot(&a.export_snapshot().unwrap()).unwrap();
+        assert!(!report.changed_items());
+        assert!(b.entry(added_on_b).is_none());
+    }
+
+    #[test]
+    fn converges_on_concurrent_edits() {
+        let (_dir, mut a, mut b, _) = pair();
+        let id = a.entries()[0].id;
+        a.update(id, a.entry(id).unwrap().overview.clone(), Some(&login("", "from-a").1))
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        b.update(id, b.entry(id).unwrap().overview.clone(), Some(&login("", "from-b").1))
+            .unwrap();
+        let from_a = a.export_snapshot().unwrap();
+        let from_b = b.export_snapshot().unwrap();
+        a.merge_snapshot(&from_b).unwrap();
+        b.merge_snapshot(&from_a).unwrap();
+        assert_eq!(pass_of(&a, id), "from-b");
+        assert_eq!(pass_of(&b, id), "from-b");
+    }
+
+    #[test]
+    fn edit_after_delete_survives() {
+        let (_dir, mut a, mut b, _) = pair();
+        let id = a.entries()[0].id;
+        a.delete(id).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        b.update(id, b.entry(id).unwrap().overview.clone(), Some(&login("", "kept").1))
+            .unwrap();
+        a.merge_snapshot(&b.export_snapshot().unwrap()).unwrap();
+        b.merge_snapshot(&a.export_snapshot().unwrap()).unwrap();
+        assert_eq!(pass_of(&a, id), "kept");
+        assert_eq!(pass_of(&b, id), "kept");
+    }
+
+    #[test]
+    fn refuses_replays_tampering_and_other_vaults() {
+        let (dir, mut a, mut b, _) = pair();
+        let old = a.export_snapshot().unwrap();
+        let new = a.export_snapshot().unwrap();
+        b.merge_snapshot(&new).unwrap();
+        assert!(b.merge_snapshot(&new).unwrap().unchanged);
+        assert!(matches!(b.merge_snapshot(&old), Err(Error::Sync(_))));
+
+        let mut tampered = a.export_snapshot().unwrap();
+        let last = tampered.len() - 1;
+        tampered[last] ^= 1;
+        assert!(matches!(b.merge_snapshot(&tampered), Err(Error::Sync(_))));
+
+        // A bumped counter in the readable prefix breaks the body's context.
+        let mut bumped = a.export_snapshot().unwrap();
+        bumped[40] ^= 0x10;
+        assert!(matches!(b.merge_snapshot(&bumped), Err(Error::Sync(_))));
+
+        let (mut other, _) =
+            Vault::create_with(&dir.path().join("o.kcvault"), &password("pw"), FAST).unwrap();
+        assert!(matches!(other.merge_snapshot(&new), Err(Error::Sync(_))));
+        let own = b.export_snapshot().unwrap();
+        assert!(b.merge_snapshot(&own).unwrap().unchanged);
+        assert!(matches!(b.merge_snapshot(b"junk"), Err(Error::Sync(_))));
+    }
+
+    #[test]
+    fn password_change_reaches_other_devices() {
+        let (dir, mut a, mut b, secret_key) = pair();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        a.change_password(&password("new"), &secret_key).unwrap();
+        let report = b.merge_snapshot(&a.export_snapshot().unwrap()).unwrap();
+        assert!(report.header_changed);
+        drop(b.lock());
+        let b = Vault::open(&dir.path().join("b.kcvault")).unwrap();
+        let failed = b.unlock(&password("pw"), &secret_key).unwrap_err();
+        assert!(failed.vault.unlock(&password("new"), &secret_key).is_ok());
+    }
+}
