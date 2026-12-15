@@ -20,6 +20,7 @@ mod audit_page;
 mod backup_page;
 mod bridge_api;
 mod cloud_sync;
+mod linking;
 mod settings_page;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -51,6 +52,8 @@ pub struct VaultView {
     details: Option<(ItemId, Details)>,
     revealed: Option<(SharedString, Instant)>,
     authenticators: Vec<(ItemId, SharedString, SharedString, Totp)>,
+    /// The linking panel lists every candidate, not just the matching ones.
+    link_open: bool,
     editor: Option<Entity<Editor>>,
     generator: Entity<GeneratorView>,
     toast: Option<(SharedString, Instant)>,
@@ -86,6 +89,7 @@ impl VaultView {
             details: None,
             revealed: None,
             authenticators: Vec::new(),
+            link_open: false,
             editor: None,
             generator,
             toast: None,
@@ -115,6 +119,20 @@ impl VaultView {
                 self.revealed = Some(("password".into(), Instant::now()));
             }
             "edit" => self.open_editor(self.selected, window, cx),
+            "link" | "linkall" => {
+                let found = self.vault().entries().iter().find(|entry| entry.overview.kind == ItemKind::Authenticator);
+                if let Some(id) = found.map(|entry| entry.id) {
+                    self.select(Some(id), cx);
+                    self.link_open = page == "linkall";
+                }
+            }
+            "linkdone" => {
+                let ids: Vec<_> = self.vault().entries().iter().map(|entry| (entry.id, entry.overview.title.clone())).collect();
+                let find = |title: &str| ids.iter().find(|(_, name)| name == title).map(|(id, _)| *id);
+                if let (Some(login), Some(otp)) = (find("Apple ID"), find("Apple")) {
+                    self.link(login, otp, cx);
+                }
+            }
             "settings" => self.set_category(Category::Settings, cx),
             page if page.starts_with("settings=") => {
                 self.set_category(Category::Settings, cx);
@@ -230,6 +248,7 @@ impl VaultView {
     fn select(&mut self, id: Option<ItemId>, cx: &mut Context<Self>) {
         self.revealed = None;
         self.details = None;
+        self.link_open = false;
         self.selected = id;
         if let Some(id) = id {
             match self.vault().details(id) {
@@ -820,6 +839,11 @@ impl VaultView {
         if !second.is_empty() {
             groups.push(group(second));
         }
+        if !overview.trashed
+            && let Some(link) = self.render_link(id, cx)
+        {
+            groups.insert(groups.len().min(1), link);
+        }
 
         let art = details.card.as_ref().map(|card| self.render_card(card, &overview.title, cx));
         let trashed = overview.trashed;
@@ -1073,7 +1097,9 @@ impl VaultView {
 
     fn render_authenticators(&self, cx: &mut Context<Self>) -> AnyElement {
         let now = unix_seconds();
-        let tiles = self.authenticators.iter().enumerate().map(|(index, (_, title, account, totp))| {
+        let tiles = self.authenticators.iter().enumerate().map(|(index, (id, title, account, totp))| {
+            let id = *id;
+            let in_login = self.vault().entry(id).is_some_and(|entry| entry.overview.kind == ItemKind::Login);
             let code = totp.code_at(now).map(|code| group_digits(&code)).unwrap_or_default();
             let next = totp
                 .code_at(now + u64::from(totp.period))
@@ -1104,10 +1130,33 @@ impl VaultView {
                     .child(monogram(title, 24.))
                     .child(
                         div()
+                            .flex_1()
                             .min_w_0()
                             .child(one_line(title.clone()).text_size(px(12.5)).font_weight(FontWeight::MEDIUM))
                             .child(one_line(account.clone()).text_size(px(11.)).text_color(rgb(MUTE))),
-                    ),
+                    )
+                    .when(in_login, |header| {
+                        header.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(4.))
+                                .text_size(px(10.5))
+                                .text_color(rgb(MUTE))
+                                .child(icon("Key", MUTE, 11.))
+                                .child("girişe bağlı"),
+                        )
+                    })
+                    .when(!in_login, |header| {
+                        header.child(
+                            icon_button(SharedString::from(format!("tile-link-{index}")), "Link", MUTE).on_click(
+                                cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.start_link(id, cx);
+                                }),
+                            ),
+                        )
+                    }),
             )
             .child(
                 div()

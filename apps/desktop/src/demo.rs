@@ -91,6 +91,19 @@ fn seed(vault: &mut UnlockedVault) {
             },
         );
     }
+    // Codes kept apart from their logins, for linking.
+    for (title, account, secret) in [("Apple", "alperen@icloud.com", "JBSWY3DPEHPK3PXQ"), ("Steam", "xacnio", "KRSXG5DSNFXGOIDB")] {
+        let mut overview = Overview::new(ItemKind::Authenticator, title);
+        overview.subtitle = account.into();
+        overview.has_totp = true;
+        let _ = vault.add(
+            overview,
+            &Details {
+                totp: Totp::from_secret(secret).ok(),
+                ..Default::default()
+            },
+        );
+    }
     let note = Overview::new(ItemKind::Note, "Discord yedek kodları");
     let _ = vault.add(
         note,
