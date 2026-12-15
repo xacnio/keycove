@@ -1,0 +1,597 @@
+//! The root view: first-run setup, unlock, the Emergency Kit, and the open vault.
+
+use crate::secure_input::{SecureInput, SecureInputEvent};
+use crate::store::{self, Settings};
+use crate::theme::{self, DANGER, DIM, MUTE, TEXT, chip, glass, icon, primary_button};
+use crate::titlebar::titlebar;
+use crate::vault_view::VaultView;
+use gpui::prelude::*;
+use gpui::{
+    AnyElement, Context, Entity, FontWeight, SharedString, Subscription, Window, div, px, rgb,
+    rgba,
+};
+use gpui_component::input::{Input, InputState};
+use keycove_core::vault::{UnlockedVault, Vault};
+use keycove_crypto::AccountSecretKey;
+use std::time::{Duration, Instant};
+
+const MIN_PASSWORD_CHARS: usize = 10;
+
+enum Phase {
+    Setup {
+        password: Entity<SecureInput>,
+        confirm: Entity<SecureInput>,
+    },
+    Unlock {
+        vault: Option<Vault>,
+        password: Entity<SecureInput>,
+        /// Asked for only when this device has no stored Secret Key yet.
+        secret_key: Option<Entity<InputState>>,
+    },
+    Kit {
+        secret_key: AccountSecretKey,
+        vault: Option<UnlockedVault>,
+        saved: bool,
+    },
+    Open(Entity<VaultView>),
+    /// The vault file could not be read.
+    Broken(SharedString),
+}
+
+pub struct Keycove {
+    phase: Phase,
+    busy: bool,
+    error: Option<SharedString>,
+    settings: Settings,
+    last_input: Instant,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl Keycove {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut app = Self {
+            phase: Phase::Broken(SharedString::default()),
+            busy: false,
+            error: None,
+            settings: store::load_settings(),
+            last_input: Instant::now(),
+            _subscriptions: Vec::new(),
+        };
+        app.start_ticker(window, cx);
+        #[cfg(debug_assertions)]
+        if crate::demo::enabled() {
+            let screen = crate::demo::screen();
+            if screen == "setup" {
+                app.show_setup(window, cx);
+                return app;
+            }
+            if let Some(vault) = crate::demo::open() {
+                if screen == "lock" {
+                    app.show_unlock(Some(vault.lock()), window, cx);
+                } else {
+                    app.open(vault, window, cx);
+                    if let Phase::Open(view) = &app.phase {
+                        view.update(cx, |view, cx| view.show_page(&screen, window, cx));
+                    }
+                }
+                return app;
+            }
+        }
+        if store::vault_exists() {
+            match Vault::open(&store::vault_path()) {
+                Ok(vault) => app.show_unlock(Some(vault), window, cx),
+                Err(error) => app.phase = Phase::Broken(error.to_string().into()),
+            }
+        } else {
+            app.show_setup(window, cx);
+        }
+        app
+    }
+
+    fn password_field(
+        &mut self,
+        placeholder: &'static str,
+        window: &Window,
+        cx: &mut Context<Self>,
+        submit: fn(&mut Self, &mut Window, &mut Context<Self>),
+    ) -> Entity<SecureInput> {
+        let field = cx.new(|cx| SecureInput::new(placeholder, cx));
+        self._subscriptions.push(cx.subscribe_in(
+            &field,
+            window,
+            move |this, _, event, window, cx| match event {
+                SecureInputEvent::Submit => submit(this, window, cx),
+                SecureInputEvent::Changed => {
+                    this.error = None;
+                    cx.notify();
+                }
+            },
+        ));
+        field
+    }
+
+    fn show_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self._subscriptions.clear();
+        let password = self.password_field("Ana parola (en az 10 karakter)", window, cx, Self::create);
+        let confirm = self.password_field("Ana parolayı tekrar yaz", window, cx, Self::create);
+        password.read(cx).focus(window);
+        self.phase = Phase::Setup { password, confirm };
+    }
+
+    fn show_unlock(&mut self, vault: Option<Vault>, window: &mut Window, cx: &mut Context<Self>) {
+        self._subscriptions.clear();
+        let password = self.password_field("Ana parola", window, cx, Self::unlock);
+        let secret_key = store::load_secret_key().is_none().then(|| {
+            cx.new(|cx| {
+                InputState::new(window, cx).placeholder("Gizli Anahtar: K1-XXXX-XXXX-…")
+            })
+        });
+        password.read(cx).focus(window);
+        self.phase = Phase::Unlock {
+            vault,
+            password,
+            secret_key,
+        };
+    }
+
+    fn create(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        let Phase::Setup { password, confirm } = &self.phase else {
+            return;
+        };
+        if self.busy {
+            return;
+        }
+        let (first, second) = (password.read(cx), confirm.read(cx));
+        if first.chars() < MIN_PASSWORD_CHARS {
+            self.error = Some(format!("Ana parola en az {MIN_PASSWORD_CHARS} karakter olmalı.").into());
+            cx.notify();
+            return;
+        }
+        if first.secret() != second.secret() {
+            self.error = Some("Parolalar eşleşmiyor.".into());
+            confirm.update(cx, |field, cx| {
+                field.invalid = true;
+                cx.notify();
+            });
+            cx.notify();
+            return;
+        }
+        let secret = password.update(cx, |field, _| field.take());
+        confirm.update(cx, |field, _| field.clear());
+        self.busy = true;
+        self.error = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let created = cx
+                .background_executor()
+                .spawn(async move { Vault::create(&store::vault_path(), &secret) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.busy = false;
+                match created {
+                    Ok((vault, secret_key)) => {
+                        if let Err(error) = store::save_secret_key(&secret_key) {
+                            this.error = Some(format!("Gizli Anahtar kaydedilemedi: {error}").into());
+                        }
+                        this.phase = Phase::Kit {
+                            secret_key,
+                            vault: Some(vault),
+                            saved: false,
+                        };
+                    }
+                    Err(error) => this.error = Some(error.to_string().into()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn unlock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let Phase::Unlock {
+            vault,
+            password,
+            secret_key,
+        } = &mut self.phase
+        else {
+            return;
+        };
+        if password.read(cx).is_empty() {
+            return;
+        }
+        let typed_key = secret_key.as_ref().map(|field| field.read(cx).value());
+        let key = match typed_key {
+            Some(text) => match AccountSecretKey::parse(&text) {
+                Ok(key) => key,
+                Err(_) => {
+                    self.error = Some("Gizli Anahtar geçersiz. Acil Durum Kiti'ndeki gibi yaz.".into());
+                    cx.notify();
+                    return;
+                }
+            },
+            None => match store::load_secret_key() {
+                Some(key) => key,
+                None => return,
+            },
+        };
+        let remember_key = typed_key_is_new(secret_key.is_some());
+        let Some(locked) = vault.take() else {
+            return;
+        };
+        let secret = password.update(cx, |field, _| field.take());
+        self.busy = true;
+        self.error = None;
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let result = locked.unlock(&secret, &key);
+                    (result, key)
+                })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.busy = false;
+                match result {
+                    (Ok(vault), key) => {
+                        if remember_key {
+                            let _ = store::save_secret_key(&key);
+                        }
+                        this.open(vault, window, cx);
+                    }
+                    (Err(failed), _) => {
+                        if let Phase::Unlock { vault, password, .. } = &mut this.phase {
+                            *vault = Some(*failed.vault);
+                            password.update(cx, |field, cx| {
+                                field.invalid = true;
+                                cx.notify();
+                            });
+                            password.read(cx).focus(window);
+                        }
+                        this.error = Some(failed.error.to_string().into());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn open(&mut self, vault: UnlockedVault, window: &mut Window, cx: &mut Context<Self>) {
+        self._subscriptions.clear();
+        let settings = self.settings.clone();
+        let view = cx.new(|cx| VaultView::new(vault, settings, window, cx));
+        self.last_input = Instant::now();
+        self.phase = Phase::Open(view);
+        cx.notify();
+    }
+
+    pub fn lock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let vault = match std::mem::replace(&mut self.phase, Phase::Broken(SharedString::default()))
+        {
+            Phase::Open(view) => view.update(cx, |view, _| view.take_vault()).map(|vault| vault.lock()),
+            Phase::Kit { vault, .. } => vault.map(UnlockedVault::lock),
+            other => {
+                self.phase = other;
+                return;
+            }
+        };
+        self.show_unlock(vault, window, cx);
+        cx.notify();
+    }
+
+    /// One tick a second: TOTP codes, reveal timeouts and the idle lock.
+    fn start_ticker(&self, window: &Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let alive = this.update_in(cx, |this, window, cx| {
+                    if let Phase::Open(view) = &this.phase {
+                        view.update(cx, |view, cx| view.tick(cx));
+                        let limit = u64::from(this.settings.auto_lock_minutes);
+                        if limit > 0 && this.last_input.elapsed() > Duration::from_secs(limit * 60) {
+                            this.lock(window, cx);
+                        }
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+    fn touch(&mut self) {
+        self.last_input = Instant::now();
+    }
+}
+
+fn typed_key_is_new(asked: bool) -> bool {
+    asked
+}
+
+impl Render for Keycove {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let body: AnyElement = match &self.phase {
+            Phase::Setup { password, confirm } => self.render_setup(password, confirm, cx),
+            Phase::Unlock {
+                password,
+                secret_key,
+                ..
+            } => self.render_unlock(password, secret_key.as_ref(), cx),
+            Phase::Kit { secret_key, saved, .. } => self.render_kit(secret_key, *saved, cx),
+            Phase::Open(view) => view.clone().into_any_element(),
+            Phase::Broken(error) => centered(
+                div()
+                    .text_color(rgb(DANGER))
+                    .child(format!("Kasa açılamadı: {error}")),
+            ),
+        };
+        let open = matches!(self.phase, Phase::Open(_));
+        div()
+            .id("root")
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(theme::backdrop())
+            .text_color(rgb(TEXT))
+            .font_family("Geist")
+            .text_size(px(13.))
+            .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                this.touch();
+                let modifiers = event.keystroke.modifiers;
+                if (modifiers.control || modifiers.platform) && event.keystroke.key == "l" {
+                    this.lock(window, cx);
+                }
+            }))
+            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.touch()))
+            .on_mouse_move(cx.listener(|this, _, _, _| this.touch()))
+            .child(titlebar(open, cx.listener(|this, _, window, cx| this.lock(window, cx)), window))
+            .child(div().flex_1().min_h_0().child(body))
+    }
+}
+
+impl Keycove {
+    fn render_setup(
+        &self,
+        password: &Entity<SecureInput>,
+        confirm: &Entity<SecureInput>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let chars = password.read(cx).chars();
+        let strength = (chars as f32 / 20.).min(1.);
+        card(
+            "Kasanı oluştur",
+            "Ana parolanı sadece sen bilirsin. Keycove onu hiçbir yere göndermez ve geri getiremez.",
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .child(div().w_full().flex().child(password.clone()))
+                .child(meter(strength, chars >= MIN_PASSWORD_CHARS))
+                .child(div().w_full().flex().child(confirm.clone()))
+                .children(self.error_line())
+                .child(
+                    primary_button("create", if self.busy { "Oluşturuluyor…" } else { "Kasayı oluştur" })
+                        .w_full()
+                        .mt(px(4.))
+                        .on_click(cx.listener(|this, _, window, cx| this.create(window, cx))),
+                )
+                .child(security_chips()),
+        )
+    }
+
+    fn render_unlock(
+        &self,
+        password: &Entity<SecureInput>,
+        secret_key: Option<&Entity<InputState>>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let subtitle = if secret_key.is_some() {
+            "Bu cihazda ilk kez açıyorsun: Acil Durum Kiti'ndeki Gizli Anahtar'ı da gir."
+        } else {
+            "Kişisel kasa"
+        };
+        card(
+            "Tekrar hoş geldin",
+            subtitle,
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .children(secret_key.map(|field| {
+                    div()
+                        .h(px(44.))
+                        .px(px(6.))
+                        .rounded(px(12.))
+                        .bg(rgba(0x00000040))
+                        .border_1()
+                        .border_color(rgba(0xffffff24))
+                        .flex()
+                        .items_center()
+                        .child(Input::new(field).appearance(false).font_family(theme::MONO))
+                }))
+                .child(div().w_full().flex().child(password.clone()))
+                .children(self.error_line())
+                .child(
+                    primary_button("unlock", if self.busy { "Açılıyor…" } else { "Kilidi aç" })
+                        .w_full()
+                        .on_click(cx.listener(|this, _, window, cx| this.unlock(window, cx))),
+                )
+                .child(security_chips()),
+        )
+    }
+
+    fn render_kit(&self, secret_key: &AccountSecretKey, saved: bool, cx: &mut Context<Self>) -> AnyElement {
+        let text = secret_key.to_display();
+        let shown: SharedString = text.as_str().to_owned().into();
+        card(
+            "Acil Durum Kiti",
+            "Bu Gizli Anahtar, ana parolanla birlikte kasanı açar. Yeni bir cihazda ya da bu bilgisayar bozulursa gerekecek. Yazdır ya da güvenli bir yere not et; kaybedersen kimse kurtaramaz.",
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .child(
+                    div()
+                        .p(px(14.))
+                        .rounded(px(12.))
+                        .bg(rgba(0x00000050))
+                        .border_1()
+                        .border_color(theme::alpha(theme::ACCENT, 0.35))
+                        .text_center()
+                        .font_family(theme::MONO)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(px(15.))
+                        .text_color(rgb(theme::ACCENT))
+                        .child(shown),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(8.))
+                        .child(
+                            theme::ghost_button("copy-kit")
+                                .child(icon("Copy", DIM, 13.))
+                                .child("Kopyala")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if let Phase::Kit { secret_key, .. } = &this.phase {
+                                        let text = secret_key.to_display();
+                                        crate::platform::copy_secret(&text, cx);
+                                    }
+                                })),
+                        )
+                        .child(
+                            theme::ghost_button("saved-kit")
+                                .child(icon(if saved { "Check" } else { "Square" }, if saved { theme::ACCENT } else { DIM }, 13.))
+                                .child("Güvenli bir yere kaydettim")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if let Phase::Kit { saved, .. } = &mut this.phase {
+                                        *saved = !*saved;
+                                        cx.notify();
+                                    }
+                                })),
+                        ),
+                )
+                .children(self.error_line())
+                .child(
+                    primary_button("kit-done", "Kasaya git")
+                        .w_full()
+                        .when(!saved, |button| button.opacity(0.45))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            let ready = matches!(this.phase, Phase::Kit { saved: true, .. });
+                            if !ready {
+                                return;
+                            }
+                            if let Phase::Kit { vault, .. } = &mut this.phase
+                                && let Some(vault) = vault.take() {
+                                    this.open(vault, window, cx);
+                                }
+                        })),
+                ),
+        )
+    }
+
+    fn error_line(&self) -> Option<AnyElement> {
+        self.error.clone().map(|error| {
+            div()
+                .text_size(px(12.))
+                .text_color(rgb(DANGER))
+                .child(error)
+                .into_any_element()
+        })
+    }
+}
+
+fn centered(content: impl IntoElement) -> AnyElement {
+    div()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(content)
+        .into_any_element()
+}
+
+/// The centred glass card used by setup, unlock and the Emergency Kit.
+fn card(title: &str, subtitle: &str, body: impl IntoElement) -> AnyElement {
+    centered(
+        glass()
+            .w(px(380.))
+            .rounded(px(22.))
+            .px(px(26.))
+            .pt(px(28.))
+            .pb(px(22.))
+            .flex()
+            .flex_col()
+            .child(header(title, subtitle))
+            .child(body),
+    )
+}
+
+fn header(title: &str, subtitle: &str) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+            .child(
+                div()
+                    .size(px(58.))
+                    .rounded(px(18.))
+                    .mb(px(14.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(theme::accent_fill())
+                    .shadow(theme::glow(theme::ACCENT, 0.45, 30.))
+                    .child(icon("Lock", theme::ON_ACCENT, 26.)),
+            )
+            .child(
+                div()
+                    .text_size(px(20.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title.to_owned()),
+            )
+            .child(
+                div()
+                    .mt(px(4.))
+                    .mb(px(18.))
+                    .text_center()
+                    .text_size(px(12.))
+                    .text_color(rgb(DIM))
+                    .child(subtitle.to_owned()),
+            )
+}
+
+fn meter(fraction: f32, enough: bool) -> impl IntoElement {
+    let color = if enough { theme::ACCENT } else { theme::WARN };
+    div()
+        .h(px(4.))
+        .w_full()
+        .rounded_full()
+        .bg(rgba(0xffffff14))
+        .child(
+            div()
+                .h_full()
+                .w(gpui::relative(fraction.max(0.02)))
+                .rounded_full()
+                .bg(rgb(color)),
+        )
+}
+
+fn security_chips() -> impl IntoElement {
+    div()
+        .mt(px(14.))
+        .flex()
+        .justify_center()
+        .gap(px(6.))
+        .child(chip("Gizli Anahtar + parola", "Chip", true))
+        .child(chip("Kuantum sonrası", "Atom", true))
+        .child(div().text_color(rgb(MUTE)))
+}

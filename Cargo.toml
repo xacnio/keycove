@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "apps/*"]
 
 [workspace.package]
 version = "0.1.0"
@@ -10,6 +10,14 @@ publish = false
 
 [workspace.dependencies]
 keycove-crypto = { path = "crates/keycove-crypto" }
+keycove-core = { path = "crates/keycove-core" }
+
+[patch.crates-io]
+# Shotcove's GPUI 0.2.2 with its startup, memory and window-control fixes.
+gpui = { path = "vendor/gpui" }
+
+[profile.dev]
+debug = 1
 
 [profile.release]
 lto = "fat"
@@ -17,6 +25,6 @@ codegen-units = 1
 panic = "abort"
 strip = true
 
-# Argon2 and the AEAD are far too slow unoptimised; tests would take minutes.
+# Argon2, the AEAD and GPUI are far too slow unoptimised.
 [profile.dev.package."*"]
 opt-level = 3
