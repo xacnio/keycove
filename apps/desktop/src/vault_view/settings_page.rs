@@ -330,6 +330,7 @@ impl VaultView {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child("Ayarlar"),
                     )
+                    .child(self.render_sync(cx))
                     .child(self.render_import(cx))
                     .child(self.render_hello(cx))
                     .child(self.render_browsers(cx))
@@ -810,7 +811,7 @@ fn toggle(on: bool) -> AnyElement {
         .into_any_element()
 }
 
-fn section(glyph: &str, title: &'static str, subtitle: &'static str, body: AnyElement) -> AnyElement {
+pub(super) fn section(glyph: &str, title: &'static str, subtitle: &'static str, body: AnyElement) -> AnyElement {
     glass()
         .rounded(px(14.))
         .p(px(16.))

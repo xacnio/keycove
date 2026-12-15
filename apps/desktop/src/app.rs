@@ -16,6 +16,7 @@ use keycove_crypto::AccountSecretKey;
 use std::time::{Duration, Instant};
 
 mod browser;
+mod join;
 
 pub const MIN_PASSWORD_CHARS: usize = 10;
 
@@ -35,6 +36,8 @@ enum Phase {
         vault: Option<UnlockedVault>,
         saved: bool,
     },
+    /// Setting this device up from a vault synced through Google Drive.
+    Join(join::Stage),
     Open(Entity<VaultView>),
     /// The vault file could not be read.
     Broken(SharedString),
@@ -70,6 +73,10 @@ impl Keycove {
             let screen = crate::demo::screen();
             if screen == "setup" {
                 app.show_setup(window, cx);
+                return app;
+            }
+            if screen == "join" {
+                app.show_join(window, cx);
                 return app;
             }
             if let Some(vault) = crate::demo::open() {
@@ -392,6 +399,7 @@ impl Render for Keycove {
                 ..
             } => self.render_unlock(password, secret_key.as_ref(), cx),
             Phase::Kit { secret_key, saved, .. } => self.render_kit(secret_key, *saved, cx),
+            Phase::Join(stage) => self.render_join(stage, cx),
             Phase::Open(view) => view.clone().into_any_element(),
             Phase::Broken(error) => centered(
                 div()
@@ -450,6 +458,15 @@ impl Keycove {
                         .w_full()
                         .mt(px(4.))
                         .on_click(cx.listener(|this, _, window, cx| this.create(window, cx))),
+                )
+                .child(
+                    theme::ghost_button("join")
+                        .w_full()
+                        .h(px(38.))
+                        .justify_center()
+                        .child(icon("Cloud", theme::ACCENT, 14.))
+                        .child("Başka bir cihazda kasam var")
+                        .on_click(cx.listener(|this, _, window, cx| this.show_join(window, cx))),
                 )
                 .child(security_chips()),
         )

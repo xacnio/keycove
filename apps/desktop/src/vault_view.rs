@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 
 mod audit_page;
 mod bridge_api;
+mod cloud_sync;
 mod settings_page;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -57,6 +58,7 @@ pub struct VaultView {
     toast: Option<(SharedString, Instant)>,
     settings_page: settings_page::State,
     audit_page: audit_page::State,
+    cloud: cloud_sync::State,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -88,6 +90,7 @@ impl VaultView {
             toast: None,
             settings_page,
             audit_page: audit_page::State::default(),
+            cloud: cloud_sync::State::load(),
             _subscriptions: subscriptions,
         };
         view.select_first_visible(cx);
@@ -118,6 +121,7 @@ impl VaultView {
     }
 
     pub fn take_vault(&mut self, cx: &mut Context<Self>) -> Option<UnlockedVault> {
+        self.flush_cloud(cx);
         self.details = None;
         self.authenticators.clear();
         self.editor = None;
@@ -136,6 +140,7 @@ impl VaultView {
             && since.elapsed() > Duration::from_millis(2600) {
                 self.toast = None;
             }
+        self.cloud_tick(cx);
         cx.notify();
     }
 
@@ -479,15 +484,19 @@ impl VaultView {
                             .child(icon("ShieldCheck", ACCENT, 13.))
                             .child("Yerel kasa · şifreli"),
                     )
-                    .child(
+                    .child({
+                        let (text, on) = self.sync_status();
                         div()
+                            .id("sync-status")
                             .flex()
                             .items_center()
                             .gap(px(7.))
-                            .child(icon("Cloud", MUTE, 13.))
-                            .text_color(rgb(MUTE))
-                            .child("Senkron: yakında"),
-                    ),
+                            .cursor_pointer()
+                            .child(icon("Cloud", if on { ACCENT } else { MUTE }, 13.))
+                            .when(!on, |row| row.text_color(rgb(MUTE)))
+                            .child(text)
+                            .on_click(cx.listener(|this, _, _, cx| this.set_category(Category::Settings, cx)))
+                    }),
             )
     }
 

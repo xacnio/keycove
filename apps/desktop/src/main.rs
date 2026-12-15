@@ -2,6 +2,7 @@
 
 mod app;
 mod bridge;
+mod cloud;
 #[cfg(debug_assertions)]
 mod demo;
 mod editor;

@@ -44,7 +44,7 @@ pub fn load_secret_key() -> Option<AccountSecretKey> {
     Some(AccountSecretKey::from_bytes(bytes))
 }
 
-fn write_private(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+pub fn write_private(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
     let temporary = path.with_extension("tmp");
     std::fs::write(&temporary, bytes).map_err(|error| error.to_string())?;
     #[cfg(unix)]

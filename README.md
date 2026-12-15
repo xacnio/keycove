@@ -17,10 +17,24 @@ Security design: [docs/security.md](docs/security.md).
 | Crate | Purpose |
 |---|---|
 | `crates/keycove-crypto` | Key derivation, sealing, hybrid KEM, protected memory |
-| `crates/keycove-core` | Item model, encrypted SQLite vault, TOTP, password generator |
+| `crates/keycove-core` | Item model, encrypted SQLite vault, TOTP, generator, import, audit, sync merge |
+| `crates/keycove-bridge` | Browser bridge protocol and the secured named pipe |
+| `crates/keycove-drive` | Google Drive transport: OAuth (PKCE) and the hidden app folder |
+| `apps/desktop` | The Keycove desktop app (GPUI) |
+| `apps/native-host` | `keycove-host`, the native messaging host the extension talks to |
+| `extension` | Chromium extension (Manifest V3) |
 
 ## Development
 
 ```
 cargo test
+cargo run -p keycove
+```
+
+Google Drive sync needs an OAuth client of type *Desktop app* with the `drive.appdata` scope.
+Put it in `.env` at the repository root (ignored by git):
+
+```
+KEYCOVE_GOOGLE_CLIENT_ID=...apps.googleusercontent.com
+KEYCOVE_GOOGLE_CLIENT_SECRET=...
 ```
