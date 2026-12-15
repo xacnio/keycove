@@ -1,4 +1,4 @@
-﻿"""Builds apps/desktop/data/cards.bin: the offline card issuer table.
+"""Builds apps/desktop/data/cards.bin: the offline card issuer table.
 
 usage: python scripts/build_card_data.py <binlist bins.csv> <turkey list.json> <out cards.bin>
 
@@ -33,19 +33,19 @@ BUSINESS, VIRTUAL, COBADGE = 1, 2, 4
 
 # Display names for Turkish issuers, matched on the folded official name.
 TR_NAMES = [
-    ("GARANTI", "Garanti BBVA"), ("YAPI VE KREDI", "YapÄ± Kredi"), ("YAPI KREDI", "YapÄ± Kredi"),
-    ("ZIRAAT KATILIM", "Ziraat KatÄ±lÄ±m"), ("ZIRAAT", "Ziraat BankasÄ±"), ("VAKIF KATILIM", "VakÄ±f KatÄ±lÄ±m"),
-    ("VAKIF", "VakÄ±fBank"), ("IS BANKASI", "Ä°ÅŸ BankasÄ±"), ("ISBANK", "Ä°ÅŸ BankasÄ±"), ("HALK", "Halkbank"),
+    ("GARANTI", "Garanti BBVA"), ("YAPI VE KREDI", "Yapı Kredi"), ("YAPI KREDI", "Yapı Kredi"),
+    ("ZIRAAT KATILIM", "Ziraat Katılım"), ("ZIRAAT", "Ziraat Bankası"), ("VAKIF KATILIM", "Vakıf Katılım"),
+    ("VAKIF", "VakıfBank"), ("IS BANKASI", "İş Bankası"), ("ISBANK", "İş Bankası"), ("HALK", "Halkbank"),
     ("AKBANK", "Akbank"), ("DENIZ", "DenizBank"), ("QNB", "QNB"), ("FINANSBANK", "QNB"),
-    ("TURK EKONOMI", "TEB"), ("BKM - TEB", "TEB"), ("ING", "ING"), ("KUVEYT", "Kuveyt TÃ¼rk"),
-    ("TURKIYE FINANS", "TÃ¼rkiye Finans"), ("T. FINANS", "TÃ¼rkiye Finans"), ("TFKB", "TÃ¼rkiye Finans"),
-    ("ALBARAKA", "Albaraka TÃ¼rk"), ("SEKERBANK", "Åekerbank"), ("ODEA", "Odeabank"), ("FIBABANK", "Fibabanka"),
+    ("TURK EKONOMI", "TEB"), ("BKM - TEB", "TEB"), ("ING", "ING"), ("KUVEYT", "Kuveyt Türk"),
+    ("TURKIYE FINANS", "Türkiye Finans"), ("T. FINANS", "Türkiye Finans"), ("TFKB", "Türkiye Finans"),
+    ("ALBARAKA", "Albaraka Türk"), ("SEKERBANK", "Şekerbank"), ("ODEA", "Odeabank"), ("FIBABANK", "Fibabanka"),
     ("AKTIF", "Aktif Bank"), ("ALTERNATIF", "Alternatif Bank"), ("ANADOLU", "Anadolubank"), ("HSBC", "HSBC"),
-    ("EMLAK KATILIM", "Emlak KatÄ±lÄ±m"), ("HAYAT FINANS", "Hayat Finans"), ("DUNYA KATILIM", "DÃ¼nya KatÄ±lÄ±m"),
-    ("T.O.M. KATILIM", "T.O.M. KatÄ±lÄ±m"), ("TOM KATILIM", "T.O.M. KatÄ±lÄ±m"), ("TOM PAY", "Tom Pay"),
+    ("EMLAK KATILIM", "Emlak Katılım"), ("HAYAT FINANS", "Hayat Finans"), ("DUNYA KATILIM", "Dünya Katılım"),
+    ("T.O.M. KATILIM", "T.O.M. Katılım"), ("TOM KATILIM", "T.O.M. Katılım"), ("TOM PAY", "Tom Pay"),
     ("POSTA", "PTT"), ("POSTAL AND TELEGRAPH", "PTT"), ("PTT", "PTT"), ("PAPARA", "Papara"),
     ("ININAL", "ininal"), ("TURKCELL", "Paycell"), ("TURK ELEKTRONIK PARA", "Param"), ("SIPAY", "Sipay"),
-    ("BIRLESIK ODEME", "BirleÅŸik Ã–deme"), ("OZAN", "Ozan"), ("VODAFONE", "Vodafone Pay"), ("IYZI", "iyzico"),
+    ("BIRLESIK ODEME", "Birleşik Ödeme"), ("OZAN", "Ozan"), ("VODAFONE", "Vodafone Pay"), ("IYZI", "iyzico"),
     ("BELBIM", "Belbim"), ("MONEYPAY", "Moneypay"), ("PAYCORE", "PayCore"), ("ICBC", "ICBC Turkey"),
     ("GOLDEN GLOBAL", "Golden Global"), ("CITIBANK", "Citibank"), ("BURGAN", "Burgan Bank"),
     ("TURKLAND", "Turkland Bank"), ("TURKISH BANK", "Turkish Bank"), ("ARAP TURK", "A&T Bank"),
@@ -54,13 +54,15 @@ TR_NAMES = [
 
 LEGAL = re.compile(
     r"[ ,]+(A\.? ?S\.?|AS|T\.A\.S\.?|T\.A\.O\.?|ANONIM SIRKETI|N\.A\.?|LTD\.?|LIMITED|PLC|INC\.?|S\.A\.?|"
-    r"S\.A\.B\.?|AG|GMBH|CO\.?|CORP\.?|CORPORATION|LLC|SPA|S\.P\.A\.?|B\.V\.?|N\.V\.?|A/S|AB|OY|OYJ|SA|SE)$",
+    r"S\.A\.B\.?|AG|GMBH|CO\.?|CORP\.?|CORPORATION|LLC|SPA|S\.P\.A\.?|B\.V\.?|N\.V\.?|A/S|AB|OY|OYJ|SA|SE|"
+    r"SPOLKA AKCYJNA|PJSC|OJSC|JSC|CJSC|BERHAD|BHD|PUBLIC COMPANY|PCL|S\.A\.S\.?|SAS|S\.L\.?|K\.K\.?|"
+    r"AKTIENGESELLSCHAFT|SOCIETE ANONYME|SOCIEDAD ANONIMA|S\.?P\.?K\.?|D\.D\.?|A\.D\.?|ASA|PLC\.)$",
     re.IGNORECASE,
 )
 KEEP_UPPER = {"ING", "HSBC", "QNB", "TEB", "PTT", "ICBC", "BBVA", "USA", "UK", "UAE", "BNP", "RBC", "TD",
               "PNC", "USAA", "BMO", "CIBC", "ANZ", "NAB", "DBS", "OCBC", "UOB", "SBI", "ICICI", "HDFC",
               "BPI", "BDO", "CIC", "BCP", "BBK", "NBK", "QIB", "ADCB", "FAB", "CBD", "RAK", "UBS", "BNY"}
-FOLD = str.maketrans("Ã‡ÄÄ°IÃ–ÅÃœÃ§ÄŸÄ±iÃ¶ÅŸÃ¼", "CGIIOSUCGIIOSU")
+FOLD = str.maketrans("ÇĞİIÖŞÜçğıiöşü", "CGIIOSUCGIIOSU")
 
 
 def fold(text):
@@ -131,7 +133,7 @@ def main():
         if "CO-BADGE" in scheme:
             flags |= COBADGE
         network = NETWORKS.get(scheme.split("/")[0].strip(), 0)
-        kind = {"Kredi KartÄ±": 1, "Debit Kart": 2, "Ã–n Ã–demeli Kart": 3}.get(row["CardType"], 0)
+        kind = {"Kredi Kartı": 1, "Debit Kart": 2, "Ön Ödemeli Kart": 3}.get(row["CardType"], 0)
         width = end - start
         ranges.append((start, end, (0, width), intern(issuer), intern(row.get("CardName") or ""), network, kind, flags))
 
