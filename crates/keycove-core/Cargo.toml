@@ -1,0 +1,22 @@
+[package]
+name = "keycove-core"
+description = "Keycove vault: item model, encrypted storage, authenticator codes, password generator"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+keycove-crypto.workspace = true
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+hmac = "0.13"
+sha1 = "0.11"
+sha2 = "0.11"
+url = "2.5"
+zeroize = "1.9"
+thiserror = "2"
+
+[dev-dependencies]
+tempfile = "3"

@@ -1,0 +1,24 @@
+//! The Keycove vault: what an item is, how items are stored encrypted, and the tools that work
+//! on them (authenticator codes, password generator).
+
+mod encoding;
+mod error;
+pub mod generator;
+mod id;
+pub mod model;
+mod secret_string;
+pub mod totp;
+pub mod vault;
+
+pub use error::{Error, Result};
+pub use id::{ItemId, VaultId};
+pub use model::{Details, ItemKind, Overview};
+pub use secret_string::SecretString;
+pub use vault::{Entry, UnlockedVault, Vault};
+
+/// Milliseconds since the Unix epoch.
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis() as i64)
+}

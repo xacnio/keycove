@@ -17,6 +17,7 @@ Security design: [docs/security.md](docs/security.md).
 | Crate | Purpose |
 |---|---|
 | `crates/keycove-crypto` | Key derivation, sealing, hybrid KEM, protected memory |
+| `crates/keycove-core` | Item model, encrypted SQLite vault, TOTP, password generator |
 
 ## Development
 

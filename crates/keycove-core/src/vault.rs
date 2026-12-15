@@ -1,0 +1,679 @@
+//! The local vault file: SQLite holding only sealed blobs.
+//!
+//! ```text
+//! meta:  format | vault_id | kdf params | salt | vault_key (sealed by AUK) | check (sealed by vault key)
+//! items: id | revision | item_key (sealed by vault key) | overview (sealed by vault key) | details (sealed by item key)
+//! ```
+//!
+//! Every blob's context names its purpose and binds the vault id, item id and (for content)
+//! the revision, so blobs cannot be swapped between items, vaults or purposes.
+
+use crate::encoding::{from_secret_json, to_secret_json};
+use crate::{Details, Error, ItemId, Overview, Result, VaultId};
+use keycove_crypto::kdf::SALT_LEN;
+use keycove_crypto::seal::{open, open_key, seal, seal_key};
+use keycove_crypto::{AccountSecretKey, KdfParams, Key, SecretBytes, derive_unlock_key};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
+use std::path::Path;
+
+/// Format written by this version. Newer formats are refused rather than misread.
+pub const FORMAT: u32 = 1;
+const CHECK_PLAINTEXT: &[u8] = b"keycove vault";
+
+const SCHEMA: &str = "
+    CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value BLOB NOT NULL);
+    CREATE TABLE IF NOT EXISTS items (
+        id BLOB PRIMARY KEY,
+        revision INTEGER NOT NULL,
+        item_key BLOB NOT NULL,
+        overview BLOB NOT NULL,
+        details BLOB NOT NULL
+    );
+";
+
+#[derive(Debug, Clone)]
+pub struct Header {
+    pub format: u32,
+    pub vault_id: VaultId,
+    pub kdf: KdfParams,
+    salt: [u8; SALT_LEN],
+    wrapped_vault_key: Vec<u8>,
+    check: Vec<u8>,
+}
+
+impl Header {
+    fn kdf_bytes(&self) -> [u8; 12] {
+        let mut out = [0u8; 12];
+        out[..4].copy_from_slice(&self.kdf.memory_kib.to_le_bytes());
+        out[4..8].copy_from_slice(&self.kdf.iterations.to_le_bytes());
+        out[8..].copy_from_slice(&self.kdf.parallelism.to_le_bytes());
+        out
+    }
+
+    /// The wrapped vault key is bound to the derivation inputs, so editing them is detected.
+    fn vault_key_context(&self) -> Vec<u8> {
+        context(
+            "vault-key",
+            &[
+                &self.format.to_le_bytes(),
+                self.vault_id.as_bytes(),
+                &self.kdf_bytes(),
+                &self.salt,
+            ],
+        )
+    }
+
+    fn check_context(&self) -> Vec<u8> {
+        context("check", &[self.vault_id.as_bytes()])
+    }
+}
+
+/// A vault on disk whose keys are not in memory.
+pub struct Vault {
+    conn: Connection,
+    header: Header,
+}
+
+/// Returned when unlocking fails, handing the locked vault back for another try.
+pub struct UnlockError {
+    pub vault: Box<Vault>,
+    pub error: Error,
+}
+
+impl std::fmt::Debug for UnlockError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.error.fmt(f)
+    }
+}
+
+impl Vault {
+    /// Creates a new vault and returns it unlocked, together with the new Secret Key that the
+    /// caller must show to the user (Emergency Kit) and store on this device.
+    pub fn create(path: &Path, password: &SecretBytes) -> Result<(UnlockedVault, AccountSecretKey)> {
+        Self::create_with(path, password, KdfParams::RECOMMENDED)
+    }
+
+    pub fn create_with(
+        path: &Path,
+        password: &SecretBytes,
+        kdf: KdfParams,
+    ) -> Result<(UnlockedVault, AccountSecretKey)> {
+        let mut conn = connect(path, true)?;
+        let existing: i64 = conn.query_row("SELECT COUNT(*) FROM meta", [], |row| row.get(0))?;
+        if existing > 0 {
+            return Err(Error::AlreadyExists);
+        }
+
+        let secret_key = AccountSecretKey::generate()?;
+        let mut header = Header {
+            format: FORMAT,
+            vault_id: VaultId::generate()?,
+            kdf,
+            salt: keycove_crypto::random_array()?,
+            wrapped_vault_key: Vec::new(),
+            check: Vec::new(),
+        };
+        let unlock_key = derive_unlock_key(password, &secret_key, &header.salt, kdf)?;
+        let vault_key = Key::generate()?;
+        header.wrapped_vault_key =
+            seal_key(&unlock_key, &vault_key, &header.vault_key_context())?;
+        header.check = seal(&vault_key, CHECK_PLAINTEXT, &header.check_context())?;
+
+        let tx = conn.transaction()?;
+        write_header(&tx, &header)?;
+        tx.commit()?;
+
+        let vault = UnlockedVault {
+            conn,
+            header,
+            vault_key,
+            entries: Vec::new(),
+        };
+        Ok((vault, secret_key))
+    }
+
+    pub fn open(path: &Path) -> Result<Self> {
+        let conn = connect(path, false)?;
+        let header = read_header(&conn)?;
+        Ok(Self { conn, header })
+    }
+
+    pub fn header(&self) -> &Header {
+        &self.header
+    }
+
+    /// Derives the unlock key (about a second; run it off the UI thread) and opens the vault.
+    pub fn unlock(
+        self,
+        password: &SecretBytes,
+        secret_key: &AccountSecretKey,
+    ) -> std::result::Result<UnlockedVault, UnlockError> {
+        let vault_key = derive_unlock_key(password, secret_key, &self.header.salt, self.header.kdf)
+            .map_err(Error::from)
+            .and_then(|unlock_key| {
+                open_key(
+                    &unlock_key,
+                    &self.header.wrapped_vault_key,
+                    &self.header.vault_key_context(),
+                )
+                .map_err(|_| Error::WrongCredentials)
+            });
+        match vault_key {
+            Ok(key) => self.unlock_with_key(key),
+            Err(error) => Err(UnlockError {
+                vault: Box::new(self),
+                error,
+            }),
+        }
+    }
+
+    /// Opens the vault with a vault key released by Windows Hello or another device store.
+    pub fn unlock_with_key(self, vault_key: Key) -> std::result::Result<UnlockedVault, UnlockError> {
+        let checked = open(&vault_key, &self.header.check, &self.header.check_context())
+            .map_err(|_| Error::WrongCredentials)
+            .map(|_| ());
+        let entries = checked.and_then(|()| load_entries(&self.conn, &self.header, &vault_key));
+        match entries {
+            Ok(entries) => Ok(UnlockedVault {
+                conn: self.conn,
+                header: self.header,
+                vault_key,
+                entries,
+            }),
+            Err(error) => Err(UnlockError {
+                vault: Box::new(self),
+                error,
+            }),
+        }
+    }
+}
+
+/// One item as the list sees it. Secrets stay sealed until [`UnlockedVault::details`].
+#[derive(Debug, Clone)]
+pub struct Entry {
+    pub id: ItemId,
+    pub revision: i64,
+    pub overview: Overview,
+}
+
+pub struct UnlockedVault {
+    conn: Connection,
+    header: Header,
+    vault_key: Key,
+    entries: Vec<Entry>,
+}
+
+impl std::fmt::Debug for UnlockedVault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UnlockedVault")
+            .field("vault_id", &self.header.vault_id)
+            .field("items", &self.entries.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl UnlockedVault {
+    pub fn header(&self) -> &Header {
+        &self.header
+    }
+
+    pub fn entries(&self) -> &[Entry] {
+        &self.entries
+    }
+
+    pub fn entry(&self, id: ItemId) -> Option<&Entry> {
+        self.entries.iter().find(|entry| entry.id == id)
+    }
+
+    /// A copy of the vault key, for wrapping under Windows Hello. Handle with care.
+    pub fn export_vault_key(&self) -> Key {
+        self.vault_key.try_clone()
+    }
+
+    pub fn add(&mut self, overview: Overview, details: &Details) -> Result<ItemId> {
+        let id = ItemId::generate()?;
+        let item_key = Key::generate()?;
+        let revision = 1;
+        let sealed_key = seal_key(&self.vault_key, &item_key, &self.item_key_context(id))?;
+        let (sealed_overview, sealed_details) =
+            self.seal_content(id, revision, &item_key, &overview, details)?;
+        self.conn.execute(
+            "INSERT INTO items (id, revision, item_key, overview, details) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![&id.as_bytes()[..], revision, sealed_key, sealed_overview, sealed_details],
+        )?;
+        self.entries.push(Entry {
+            id,
+            revision,
+            overview,
+        });
+        Ok(id)
+    }
+
+    /// Decrypts one item's secrets. Drop the result as soon as it is no longer shown.
+    pub fn details(&self, id: ItemId) -> Result<Details> {
+        let (item_key, revision, sealed) = self.load_item(id)?;
+        let plaintext = open(&item_key, &sealed, &self.content_context("details", id, revision))
+            .map_err(|_| Error::Corrupt("item details do not open"))?;
+        from_secret_json(&plaintext)
+    }
+
+    /// Replaces an item's overview, and its details when given (otherwise they are kept).
+    pub fn update(&mut self, id: ItemId, mut overview: Overview, details: Option<&Details>) -> Result<()> {
+        let kept;
+        let details = match details {
+            Some(details) => details,
+            None => {
+                kept = self.details(id)?;
+                &kept
+            }
+        };
+        let (item_key, revision, _) = self.load_item(id)?;
+        let revision = revision + 1;
+        overview.updated_at = crate::now_ms();
+        let (sealed_overview, sealed_details) =
+            self.seal_content(id, revision, &item_key, &overview, details)?;
+        self.conn.execute(
+            "UPDATE items SET revision = ?2, overview = ?3, details = ?4 WHERE id = ?1",
+            params![&id.as_bytes()[..], revision, sealed_overview, sealed_details],
+        )?;
+        let entry = self
+            .entries
+            .iter_mut()
+            .find(|entry| entry.id == id)
+            .ok_or(Error::NotFound)?;
+        entry.revision = revision;
+        entry.overview = overview;
+        Ok(())
+    }
+
+    /// Changes only overview fields (favourite, trash, last used), keeping the details.
+    pub fn edit_overview(&mut self, id: ItemId, edit: impl FnOnce(&mut Overview)) -> Result<()> {
+        let mut overview = self.entry(id).ok_or(Error::NotFound)?.overview.clone();
+        edit(&mut overview);
+        self.update(id, overview, None)
+    }
+
+    /// Removes an item for good. (Moving to the trash is `edit_overview` with `trashed`.)
+    pub fn delete(&mut self, id: ItemId) -> Result<()> {
+        let removed = self
+            .conn
+            .execute("DELETE FROM items WHERE id = ?1", params![&id.as_bytes()[..]])?;
+        if removed == 0 {
+            return Err(Error::NotFound);
+        }
+        self.entries.retain(|entry| entry.id != id);
+        Ok(())
+    }
+
+    /// Re-wraps the vault key under a new password with a fresh salt. Items are untouched.
+    pub fn change_password(
+        &mut self,
+        new_password: &SecretBytes,
+        secret_key: &AccountSecretKey,
+    ) -> Result<()> {
+        let mut header = self.header.clone();
+        header.salt = keycove_crypto::random_array()?;
+        header.kdf = KdfParams::RECOMMENDED;
+        let unlock_key = derive_unlock_key(new_password, secret_key, &header.salt, header.kdf)?;
+        header.wrapped_vault_key =
+            seal_key(&unlock_key, &self.vault_key, &header.vault_key_context())?;
+        let tx = self.conn.transaction()?;
+        write_header(&tx, &header)?;
+        tx.commit()?;
+        self.header = header;
+        Ok(())
+    }
+
+    /// Forgets every key and decrypted overview.
+    pub fn lock(self) -> Vault {
+        Vault {
+            conn: self.conn,
+            header: self.header,
+        }
+    }
+
+    fn load_item(&self, id: ItemId) -> Result<(Key, i64, Vec<u8>)> {
+        let row: Option<(Vec<u8>, i64, Vec<u8>)> = self
+            .conn
+            .query_row(
+                "SELECT item_key, revision, details FROM items WHERE id = ?1",
+                params![&id.as_bytes()[..]],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+        let (sealed_key, revision, details) = row.ok_or(Error::NotFound)?;
+        let item_key = open_key(&self.vault_key, &sealed_key, &self.item_key_context(id))
+            .map_err(|_| Error::Corrupt("item key does not open"))?;
+        Ok((item_key, revision, details))
+    }
+
+    fn seal_content(
+        &self,
+        id: ItemId,
+        revision: i64,
+        item_key: &Key,
+        overview: &Overview,
+        details: &Details,
+    ) -> Result<(Vec<u8>, Vec<u8>)> {
+        let overview_json = to_secret_json(overview)?;
+        let details_json = to_secret_json(details)?;
+        Ok((
+            seal(
+                &self.vault_key,
+                overview_json.expose(),
+                &self.content_context("overview", id, revision),
+            )?,
+            seal(
+                item_key,
+                details_json.expose(),
+                &self.content_context("details", id, revision),
+            )?,
+        ))
+    }
+
+    fn item_key_context(&self, id: ItemId) -> Vec<u8> {
+        context("item-key", &[self.header.vault_id.as_bytes(), id.as_bytes()])
+    }
+
+    fn content_context(&self, purpose: &str, id: ItemId, revision: i64) -> Vec<u8> {
+        content_context(&self.header, purpose, id, revision)
+    }
+}
+
+fn content_context(header: &Header, purpose: &str, id: ItemId, revision: i64) -> Vec<u8> {
+    context(
+        purpose,
+        &[header.vault_id.as_bytes(), id.as_bytes(), &revision.to_le_bytes()],
+    )
+}
+
+/// `keycove/v1/<purpose>` followed by length-prefixed parts, so no two different lists of parts
+/// produce the same bytes.
+fn context(purpose: &str, parts: &[&[u8]]) -> Vec<u8> {
+    let mut out = format!("keycove/v1/{purpose}").into_bytes();
+    for part in parts {
+        out.extend_from_slice(&(part.len() as u32).to_le_bytes());
+        out.extend_from_slice(part);
+    }
+    out
+}
+
+fn connect(path: &Path, create: bool) -> Result<Connection> {
+    let mut flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    if create {
+        flags |= OpenFlags::SQLITE_OPEN_CREATE;
+    }
+    let conn = Connection::open_with_flags(path, flags)?;
+    conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA secure_delete = ON;")?;
+    if create {
+        conn.execute_batch(SCHEMA)?;
+    }
+    Ok(conn)
+}
+
+fn write_header(conn: &Connection, header: &Header) -> Result<()> {
+    let mut put = conn.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)")?;
+    put.execute(params!["format", &header.format.to_le_bytes()[..]])?;
+    put.execute(params!["vault_id", &header.vault_id.as_bytes()[..]])?;
+    put.execute(params!["kdf", &header.kdf_bytes()[..]])?;
+    put.execute(params!["salt", &header.salt[..]])?;
+    put.execute(params!["vault_key", header.wrapped_vault_key])?;
+    put.execute(params!["check", header.check])?;
+    Ok(())
+}
+
+fn read_header(conn: &Connection) -> Result<Header> {
+    let get = |key: &str| -> Result<Vec<u8>> {
+        conn.query_row("SELECT value FROM meta WHERE key = ?1", params![key], |row| row.get(0))
+            .optional()?
+            .ok_or(Error::Corrupt("missing vault header"))
+    };
+    let format = u32::from_le_bytes(
+        get("format")?
+            .try_into()
+            .map_err(|_| Error::Corrupt("bad format field"))?,
+    );
+    if format > FORMAT {
+        return Err(Error::UnsupportedFormat(format));
+    }
+    let kdf = get("kdf")?;
+    if kdf.len() != 12 {
+        return Err(Error::Corrupt("bad key derivation field"));
+    }
+    let word = |at: usize| u32::from_le_bytes(kdf[at..at + 4].try_into().expect("4 bytes"));
+    let kdf = KdfParams {
+        memory_kib: word(0),
+        iterations: word(4),
+        parallelism: word(8),
+    };
+    kdf.validate()?;
+    Ok(Header {
+        format,
+        vault_id: VaultId::from_slice(&get("vault_id")?).ok_or(Error::Corrupt("bad vault id"))?,
+        kdf,
+        salt: get("salt")?
+            .try_into()
+            .map_err(|_| Error::Corrupt("bad salt"))?,
+        wrapped_vault_key: get("vault_key")?,
+        check: get("check")?,
+    })
+}
+
+fn load_entries(conn: &Connection, header: &Header, vault_key: &Key) -> Result<Vec<Entry>> {
+    let mut statement = conn.prepare("SELECT id, revision, overview FROM items")?;
+    let rows = statement.query_map([], |row| {
+        Ok((
+            row.get::<_, Vec<u8>>(0)?,
+            row.get::<_, i64>(1)?,
+            row.get::<_, Vec<u8>>(2)?,
+        ))
+    })?;
+    let mut entries = Vec::new();
+    for row in rows {
+        let (id, revision, sealed) = row?;
+        let id = ItemId::from_slice(&id).ok_or(Error::Corrupt("bad item id"))?;
+        let plaintext = open(
+            vault_key,
+            &sealed,
+            &content_context(header, "overview", id, revision),
+        )
+        .map_err(|_| Error::Corrupt("item overview does not open"))?;
+        entries.push(Entry {
+            id,
+            revision,
+            overview: from_secret_json(&plaintext)?,
+        });
+    }
+    Ok(entries)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Card, ItemKind};
+    use crate::totp::Totp;
+    use crate::SecretString;
+
+    const FAST: KdfParams = KdfParams::MINIMUM;
+
+    fn password(text: &str) -> SecretBytes {
+        SecretBytes::from_slice(text.as_bytes())
+    }
+
+    fn login(title: &str, pass: &str) -> (Overview, Details) {
+        let mut overview = Overview::new(ItemKind::Login, title);
+        overview.subtitle = "alperen@example.com".into();
+        overview.urls = vec!["https://discord.com".into()];
+        let details = Details {
+            username: Some(SecretString::new("alperen@example.com")),
+            password: Some(SecretString::new(pass)),
+            totp: Some(Totp::from_secret("JBSWY3DPEHPK3PXP").unwrap()),
+            ..Default::default()
+        };
+        (overview, details)
+    }
+
+    #[test]
+    fn create_lock_and_unlock() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vault.kcvault");
+        let (mut vault, secret_key) = Vault::create_with(&path, &password("pw"), FAST).unwrap();
+        let (overview, details) = login("Discord", "s3cret\"with\\escapes");
+        let id = vault.add(overview, &details).unwrap();
+        drop(vault.lock());
+
+        let vault = Vault::open(&path).unwrap();
+        let vault = vault.unlock(&password("pw"), &secret_key).unwrap();
+        assert_eq!(vault.entries().len(), 1);
+        assert_eq!(vault.entry(id).unwrap().overview.title, "Discord");
+        let loaded = vault.details(id).unwrap();
+        assert_eq!(loaded, details);
+        assert_eq!(loaded.password.unwrap().expose(), "s3cret\"with\\escapes");
+    }
+
+    #[test]
+    fn wrong_password_or_secret_key_is_refused_and_retryable() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vault.kcvault");
+        let (_, secret_key) = Vault::create_with(&path, &password("right"), FAST).unwrap();
+
+        let failed = Vault::open(&path).unwrap().unlock(&password("wrong"), &secret_key).unwrap_err();
+        assert!(matches!(failed.error, Error::WrongCredentials));
+
+        let other_key = AccountSecretKey::generate().unwrap();
+        let failed = failed.vault.unlock(&password("right"), &other_key).unwrap_err();
+        assert!(matches!(failed.error, Error::WrongCredentials));
+
+        assert!(failed.vault.unlock(&password("right"), &secret_key).is_ok());
+    }
+
+    #[test]
+    fn file_holds_no_plaintext() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vault.kcvault");
+        let (mut vault, _) = Vault::create_with(&path, &password("pw"), FAST).unwrap();
+        let (overview, details) = login("UniqueTitleMarker", "UniquePasswordMarker");
+        vault.add(overview, &details).unwrap();
+        drop(vault.lock());
+        let mut bytes = std::fs::read(&path).unwrap();
+        if let Ok(wal) = std::fs::read(path.with_extension("kcvault-wal")) {
+            bytes.extend(wal);
+        }
+        for marker in ["UniqueTitleMarker", "UniquePasswordMarker", "alperen@example.com", "discord.com", "JBSWY3DP"] {
+            assert!(
+                !bytes.windows(marker.len()).any(|window| window == marker.as_bytes()),
+                "{marker} found in the vault file"
+            );
+        }
+    }
+
+    #[test]
+    fn update_edit_and_delete() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vault.kcvault");
+        let (mut vault, secret_key) = Vault::create_with(&path, &password("pw"), FAST).unwrap();
+        let (overview, details) = login("Discord", "one");
+        let id = vault.add(overview, &details).unwrap();
+
+        let mut card_overview = Overview::new(ItemKind::Card, "Visa");
+        card_overview.subtitle = "â€¢â€¢â€¢â€¢ 4242".into();
+        let card = Details {
+            card: Some(Card {
+                number: Some(SecretString::new("4242424242424242")),
+                cvv: Some(SecretString::new("123")),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let card_id = vault.add(card_overview, &card).unwrap();
+
+        let (mut changed, mut new_details) = login("Discord", "two");
+        changed.title = "Discord (main)".into();
+        new_details.notes = Some(SecretString::new("backup codes in notes"));
+        vault.update(id, changed, Some(&new_details)).unwrap();
+        vault.edit_overview(id, |overview| overview.favorite = true).unwrap();
+        assert_eq!(vault.entry(id).unwrap().revision, 3);
+
+        vault.delete(card_id).unwrap();
+        assert!(matches!(vault.details(card_id), Err(Error::NotFound)));
+
+        let vault = vault.lock().unlock(&password("pw"), &secret_key).unwrap();
+        let entry = vault.entry(id).unwrap();
+        assert_eq!(entry.overview.title, "Discord (main)");
+        assert!(entry.overview.favorite);
+        let details = vault.details(id).unwrap();
+        assert_eq!(details.password.unwrap().expose(), "two");
+        assert_eq!(details.notes.unwrap().expose(), "backup codes in notes");
+        assert_eq!(vault.entries().len(), 1);
+    }
+
+    #[test]
+    fn change_password_keeps_items() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vault.kcvault");
+        let (mut vault, secret_key) = Vault::create_with(&path, &password("old"), FAST).unwrap();
+        let (overview, details) = login("Discord", "x");
+        let id = vault.add(overview, &details).unwrap();
+        vault.change_password(&password("new"), &secret_key).unwrap();
+        assert_eq!(vault.header().kdf, KdfParams::RECOMMENDED);
+        let failed = vault.lock().unlock(&password("old"), &secret_key).unwrap_err();
+        let vault = failed.vault.unlock(&password("new"), &secret_key).unwrap();
+        assert!(vault.details(id).is_ok());
+    }
+
+    #[test]
+    fn unlock_with_exported_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vault.kcvault");
+        let (vault, _) = Vault::create_with(&path, &password("pw"), FAST).unwrap();
+        let key = vault.export_vault_key();
+        let locked = vault.lock();
+        let failed = locked.unlock_with_key(Key::generate().unwrap()).unwrap_err();
+        assert!(matches!(failed.error, Error::WrongCredentials));
+        assert!(failed.vault.unlock_with_key(key).is_ok());
+    }
+
+    #[test]
+    fn swapped_blobs_are_detected() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vault.kcvault");
+        let (mut vault, secret_key) = Vault::create_with(&path, &password("pw"), FAST).unwrap();
+        let (a, a_details) = login("A", "a");
+        let (b, b_details) = login("B", "b");
+        let a = vault.add(a, &a_details).unwrap();
+        let b = vault.add(b, &b_details).unwrap();
+        drop(vault.lock());
+
+        // Copy B's details blob over A's.
+        let conn = Connection::open(&path).unwrap();
+        let b_blob: Vec<u8> = conn
+            .query_row("SELECT details FROM items WHERE id = ?1", params![&b.as_bytes()[..]], |row| row.get(0))
+            .unwrap();
+        conn.execute("UPDATE items SET details = ?2 WHERE id = ?1", params![&a.as_bytes()[..], b_blob])
+            .unwrap();
+        drop(conn);
+
+        let vault = Vault::open(&path).unwrap().unlock(&password("pw"), &secret_key).unwrap();
+        assert!(matches!(vault.details(a), Err(Error::Corrupt(_))));
+        assert!(vault.details(b).is_ok());
+    }
+
+    #[test]
+    fn creating_over_an_existing_vault_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vault.kcvault");
+        Vault::create_with(&path, &password("pw"), FAST).unwrap();
+        assert!(matches!(
+            Vault::create_with(&path, &password("pw"), FAST),
+            Err(Error::AlreadyExists)
+        ));
+    }
+
+    #[test]
+    fn keeps_fields_from_newer_versions() {
+        let json = br#"{"kind":"login","title":"T","created_at":1,"updated_at":2,"future_field":{"a":1}}"#;
+        let overview: Overview = from_secret_json(&SecretBytes::from_slice(json)).unwrap();
+        let back = to_secret_json(&overview).unwrap();
+        assert!(back.expose_str().unwrap().contains("\"future_field\":{\"a\":1}"));
+    }
+}
