@@ -1,0 +1,325 @@
+//! Security audit page: a score, what is wrong, and a shortcut to fix each item.
+
+use super::{Category, VaultView};
+use crate::theme::{self, ACCENT, DANGER, DIM, MONO, MUTE, WARN, alpha, glass, icon, monogram, one_line};
+use gpui::prelude::*;
+use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, linear_color_stop, linear_gradient, px, relative, rgb, rgba};
+use keycove_core::audit::{self, Issues, Report};
+use keycove_core::strength::Strength;
+use keycove_core::ItemId;
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum Filter {
+    #[default]
+    All,
+    Weak,
+    Reused,
+    Missing2fa,
+    Old,
+}
+
+impl Filter {
+    fn keeps(self, issues: &Issues) -> bool {
+        match self {
+            Filter::All => true,
+            Filter::Weak => issues.weak.is_some(),
+            Filter::Reused => issues.reused_with > 0,
+            Filter::Missing2fa => issues.missing_2fa,
+            Filter::Old => issues.old_days.is_some(),
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct State {
+    report: Option<Report>,
+    filter: Filter,
+    error: Option<SharedString>,
+}
+
+impl VaultView {
+    pub(super) fn run_audit(&mut self, cx: &mut Context<Self>) {
+        let Some(vault) = self.vault.as_ref() else {
+            return;
+        };
+        match audit::audit(vault, keycove_core::now_ms()) {
+            Ok(report) => {
+                self.audit_page.report = Some(report);
+                self.audit_page.error = None;
+            }
+            Err(error) => self.audit_page.error = Some(format!("Tarama başarısız: {error}").into()),
+        }
+        cx.notify();
+    }
+
+    pub(super) fn forget_audit(&mut self) {
+        self.audit_page = State::default();
+    }
+
+    fn fix_item(&mut self, id: ItemId, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_category(Category::All, cx);
+        self.select(Some(id), cx);
+        self.open_editor(Some(id), window, cx);
+    }
+
+    pub(super) fn render_audit(&self, cx: &mut Context<Self>) -> AnyElement {
+        let header = div()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .px(px(4.))
+            .pt(px(4.))
+            .child(div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).child("Güvenlik denetimi"))
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(rgb(MUTE))
+                    .child("Çevrimdışı: parolaların bu bilgisayardan çıkmaz"),
+            )
+            .child(div().flex_1())
+            .child(
+                theme::ghost_button("rescan")
+                    .child(icon("Refresh", DIM, 13.))
+                    .child("Yeniden tara")
+                    .on_click(cx.listener(|this, _, _, cx| this.run_audit(cx))),
+            );
+        let mut page = div().flex().flex_col().gap(px(10.)).pb(px(12.)).child(header);
+        if let Some(error) = &self.audit_page.error {
+            page = page.child(div().text_size(px(12.)).text_color(rgb(DANGER)).child(error.clone()));
+        }
+        if let Some(report) = &self.audit_page.report {
+            page = page
+                .child(score_card(report))
+                .child(self.filters(report, cx))
+                .child(self.issue_list(report, cx));
+        }
+        div()
+            .id("audit-scroll")
+            .flex_1()
+            .min_w_0()
+            .overflow_y_scroll()
+            .child(page)
+            .into_any_element()
+    }
+
+    fn filters(&self, report: &Report, cx: &mut Context<Self>) -> AnyElement {
+        let tile = |id: &'static str, filter: Filter, glyph: &'static str, color: u32, count: usize, label: &'static str, hint: &'static str| {
+            let on = self.audit_page.filter == filter;
+            glass()
+                .id(id)
+                .flex_1()
+                .rounded(px(13.))
+                .p(px(12.))
+                .cursor_pointer()
+                .when(on, |tile| tile.border_color(alpha(color, 0.6)).bg(alpha(color, 0.08)))
+                .hover(|style| style.border_color(alpha(color, 0.4)))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(icon(glyph, color, 15.))
+                        .child(div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).child(label)),
+                )
+                .child(
+                    div()
+                        .mt(px(6.))
+                        .font_family(MONO)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(px(22.))
+                        .text_color(if count == 0 { rgb(MUTE) } else { rgb(color) })
+                        .child(count.to_string()),
+                )
+                .child(div().text_size(px(10.5)).text_color(rgb(MUTE)).child(hint))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.audit_page.filter = if this.audit_page.filter == filter { Filter::All } else { filter };
+                    cx.notify();
+                }))
+        };
+        div()
+            .flex()
+            .gap(px(8.))
+            .child(tile("f-weak", Filter::Weak, "Shield", DANGER, report.weak, "Zayıf", "Kolay tahmin edilir"))
+            .child(tile("f-reused", Filter::Reused, "Copy", WARN, report.reused, "Tekrar kullanılan", "Biri sızarsa hepsi gider"))
+            .child(tile("f-2fa", Filter::Missing2fa, "Clock", theme::LINK, report.missing_2fa, "2FA eklenebilir", "Site doğrulayıcı destekliyor"))
+            .child(tile("f-old", Filter::Old, "History", DIM, report.old, "Eski", "1 yıldan uzun süredir aynı"))
+            .into_any_element()
+    }
+
+    fn issue_list(&self, report: &Report, cx: &mut Context<Self>) -> AnyElement {
+        let Some(vault) = self.vault.as_ref() else {
+            return div().into_any_element();
+        };
+        let filter = self.audit_page.filter;
+        let rows: Vec<AnyElement> = report
+            .items
+            .iter()
+            .filter(|(_, issues)| filter.keeps(issues))
+            .filter_map(|(id, issues)| {
+                let entry = vault.entry(*id)?;
+                let id = *id;
+                let mut chips = div().flex().gap(px(5.));
+                if let Some(strength) = issues.weak {
+                    chips = chips.child(issue_chip(
+                        if strength == Strength::VeryWeak { "Çok zayıf" } else { "Zayıf" },
+                        DANGER,
+                    ));
+                }
+                if issues.reused_with > 0 {
+                    chips = chips.child(issue_chip(format!("{} yerde daha", issues.reused_with), WARN));
+                }
+                if issues.missing_2fa {
+                    chips = chips.child(issue_chip("2FA yok", theme::LINK));
+                }
+                if let Some(days) = issues.old_days {
+                    chips = chips.child(issue_chip(format!("{} yıl", (days / 365).max(1)), DIM));
+                }
+                Some(
+                    div()
+                        .id(SharedString::from(format!("audit-{id:?}")))
+                        .flex()
+                        .items_center()
+                        .gap(px(11.))
+                        .px(px(12.))
+                        .py(px(8.))
+                        .rounded(px(11.))
+                        .cursor_pointer()
+                        .hover(|style| style.bg(rgba(0xffffff0b)))
+                        .child(monogram(&entry.overview.title, 30.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(one_line(entry.overview.title.clone()).text_size(px(12.5)).font_weight(FontWeight::MEDIUM))
+                                .child(one_line(entry.overview.subtitle.clone()).text_size(px(11.)).text_color(rgb(MUTE))),
+                        )
+                        .child(chips)
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(4.))
+                                .pl(px(8.))
+                                .text_size(px(11.5))
+                                .text_color(rgb(ACCENT))
+                                .child("Düzelt")
+                                .child(icon("ChevronRight", ACCENT, 13.)),
+                        )
+                        .on_click(cx.listener(move |this, _, window, cx| this.fix_item(id, window, cx)))
+                        .into_any_element(),
+                )
+            })
+            .collect();
+        let empty = rows.is_empty();
+        glass()
+            .rounded(px(14.))
+            .p(px(6.))
+            .flex()
+            .flex_col()
+            .children(rows)
+            .when(empty, |list| {
+                list.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap(px(8.))
+                        .py(px(28.))
+                        .child(icon("ShieldCheck", ACCENT, 28.))
+                        .child(div().text_size(px(13.)).child("Burada sorun yok"))
+                        .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child("Bu başlıkta düzeltilecek parola bulunmadı.")),
+                )
+            })
+            .into_any_element()
+    }
+}
+
+fn issue_chip(text: impl Into<SharedString>, color: u32) -> AnyElement {
+    div()
+        .px(px(8.))
+        .py(px(2.))
+        .rounded_full()
+        .bg(alpha(color, 0.12))
+        .border_1()
+        .border_color(alpha(color, 0.35))
+        .text_size(px(10.5))
+        .text_color(rgb(color))
+        .child(text.into())
+        .into_any_element()
+}
+
+fn score_card(report: &Report) -> AnyElement {
+    let score = report.score;
+    let (label, color) = match score {
+        90.. => ("Mükemmel", ACCENT),
+        75..90 => ("İyi", ACCENT),
+        50..75 => ("Geliştirilebilir", WARN),
+        _ => ("Risk altında", DANGER),
+    };
+    let troubled = report.items.len();
+    glass()
+        .rounded(px(16.))
+        .p(px(18.))
+        .flex()
+        .items_center()
+        .gap(px(22.))
+        .bg(linear_gradient(
+            120.,
+            linear_color_stop(alpha(color, 0.12), 0.),
+            linear_color_stop(rgba(0xffffff06), 0.7),
+        ))
+        .child(
+            div()
+                .size(px(96.))
+                .flex_shrink_0()
+                .rounded_full()
+                .border(px(6.))
+                .border_color(alpha(color, 0.85))
+                .shadow(theme::glow(color, 0.3, 26.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .font_family(MONO)
+                        .font_weight(FontWeight::BOLD)
+                        .text_size(px(30.))
+                        .child(score.to_string()),
+                )
+                .child(div().text_size(px(10.)).text_color(rgb(MUTE)).child("/ 100")),
+        )
+        .child(
+            div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(div().text_size(px(20.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(color)).child(label))
+                .child(
+                    div()
+                        .text_size(px(12.5))
+                        .text_color(rgb(DIM))
+                        .child(format!(
+                            "{} giriş tarandı · {} tanesinde düzeltilecek bir şey var",
+                            report.checked, troubled
+                        )),
+                )
+                .child(
+                    div()
+                        .mt(px(4.))
+                        .h(px(6.))
+                        .w_full()
+                        .rounded_full()
+                        .bg(rgba(0xffffff12))
+                        .child(
+                            div()
+                                .h_full()
+                                .w(relative(f32::from(score) / 100.))
+                                .rounded_full()
+                                .bg(rgb(color)),
+                        ),
+                ),
+        )
+        .into_any_element()
+}

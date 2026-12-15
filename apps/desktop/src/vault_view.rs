@@ -19,6 +19,7 @@ use keycove_core::vault::UnlockedVault;
 use keycove_core::{ItemId, SecretString};
 use std::time::{Duration, Instant};
 
+mod audit_page;
 mod settings_page;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -29,6 +30,7 @@ enum Category {
     Authenticator,
     Trash,
     Generator,
+    Audit,
     Settings,
 }
 
@@ -53,6 +55,7 @@ pub struct VaultView {
     generator: Entity<GeneratorView>,
     toast: Option<(SharedString, Instant)>,
     settings_page: settings_page::State,
+    audit_page: audit_page::State,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -83,6 +86,7 @@ impl VaultView {
             generator,
             toast: None,
             settings_page,
+            audit_page: audit_page::State::default(),
             _subscriptions: subscriptions,
         };
         view.select_first_visible(cx);
@@ -101,6 +105,7 @@ impl VaultView {
             }
             "edit" => self.open_editor(self.selected, window, cx),
             "settings" => self.set_category(Category::Settings, cx),
+            "audit" => self.set_category(Category::Audit, cx),
             page if page.starts_with("import=") => {
                 self.set_category(Category::Settings, cx);
                 self.load_import(page["import=".len()..].into(), cx);
@@ -115,6 +120,7 @@ impl VaultView {
         self.authenticators.clear();
         self.editor = None;
         self.settings_page.clear(cx);
+        self.forget_audit();
         self.vault.take()
     }
 
@@ -152,7 +158,7 @@ impl VaultView {
                 let in_category = match self.category {
                     Category::Trash => overview.trashed,
                     _ if overview.trashed => false,
-                    Category::All | Category::Generator | Category::Settings => true,
+                    Category::All | Category::Generator | Category::Audit | Category::Settings => true,
                     Category::Favorites => overview.favorite,
                     Category::Kind(kind) => overview.kind == kind,
                     Category::Authenticator => overview.has_totp,
@@ -185,7 +191,7 @@ impl VaultView {
                 match category {
                     Category::Trash => overview.trashed,
                     _ if overview.trashed => false,
-                    Category::All | Category::Generator | Category::Settings => true,
+                    Category::All | Category::Generator | Category::Audit | Category::Settings => true,
                     Category::Favorites => overview.favorite,
                     Category::Kind(kind) => overview.kind == kind,
                     Category::Authenticator => overview.has_totp,
@@ -220,6 +226,11 @@ impl VaultView {
         self.authenticators.clear();
         if category == Category::Authenticator {
             self.load_authenticators(cx);
+        }
+        if category == Category::Audit {
+            self.run_audit(cx);
+        } else {
+            self.forget_audit();
         }
         self.selected = None;
         self.select_first_visible(cx);
@@ -352,6 +363,7 @@ impl Render for VaultView {
         let main: AnyElement = match self.category {
             Category::Generator => self.generator.clone().into_any_element(),
             Category::Settings => self.render_settings(cx),
+            Category::Audit => self.render_audit(cx),
             Category::Authenticator if self.editor.is_none() => self.render_authenticators(cx),
             _ => div()
                 .flex_1()
@@ -441,6 +453,7 @@ impl VaultView {
             .child(nav("note", "Note", "Notlar", Category::Kind(ItemKind::Note), Some(self.count(Category::Kind(ItemKind::Note)))))
             .child(group("ARAÇLAR"))
             .child(nav("generator", "Sparkle", "Üretici", Category::Generator, None))
+            .child(nav("audit", "ShieldCheck", "Güvenlik denetimi", Category::Audit, None))
             .child(nav("trash", "Trash", "Çöp kutusu", Category::Trash, Some(self.count(Category::Trash))))
             .child(nav("settings", "Gear", "Ayarlar", Category::Settings, None))
             .child(
@@ -492,6 +505,7 @@ impl VaultView {
             Category::Trash => "Çöp kutusu",
             Category::Generator => "Üretici",
             Category::Settings => "Ayarlar",
+            Category::Audit => "Güvenlik denetimi",
         };
         let sort_chip = |id: &'static str, label: &'static str, sort: Sort| {
             let on = self.sort == sort;
@@ -1254,25 +1268,18 @@ fn with_scheme(url: &str) -> String {
     }
 }
 
-/// Rough strength from length and character variety: (fraction, colour, label).
-fn password_strength(password: &str) -> (f32, u32, &'static str) {
-    let classes = [
-        password.chars().any(|c| c.is_lowercase()),
-        password.chars().any(|c| c.is_uppercase()),
-        password.chars().any(|c| c.is_ascii_digit()),
-        password.chars().any(|c| !c.is_alphanumeric()),
-    ]
-    .iter()
-    .filter(|&&present| present)
-    .count();
-    let pool = [26., 26., 10., 25.][..classes.max(1)].iter().sum::<f32>();
-    let bits = password.chars().count() as f32 * pool.log2();
-    match bits {
-        bits if bits >= 90. => (1., ACCENT, "Çok güçlü"),
-        bits if bits >= 65. => (0.75, ACCENT, "Güçlü"),
-        bits if bits >= 45. => (0.5, WARN, "Orta"),
-        _ => (0.25, theme::DANGER, "Zayıf"),
-    }
+/// Pattern-aware strength: (fraction, colour, label).
+pub(crate) fn password_strength(password: &str) -> (f32, u32, &'static str) {
+    use keycove_core::strength::{Strength, estimate};
+    let estimate = estimate(password);
+    let (color, label) = match estimate.strength {
+        Strength::VeryStrong => (ACCENT, "Çok güçlü"),
+        Strength::Strong => (ACCENT, "Güçlü"),
+        Strength::Fair => (WARN, "Orta"),
+        Strength::Weak => (theme::DANGER, "Zayıf"),
+        Strength::VeryWeak => (theme::DANGER, if estimate.common { "Çok yaygın" } else { "Çok zayıf" }),
+    };
+    (estimate.fraction(), color, label)
 }
 
 fn relative_time(ms: i64) -> String {
