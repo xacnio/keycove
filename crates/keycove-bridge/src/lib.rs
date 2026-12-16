@@ -68,6 +68,9 @@ pub enum Request {
         #[serde(default)]
         icon: Option<String>,
     },
+    /// Username and password to fill by themselves when a page with login fields opens: only
+    /// when exactly one login belongs on `url` and that login allows it. Never the 2FA code.
+    AutoFill { url: String },
     /// The current authenticator code of one item.
     Totp {
         url: String,
@@ -336,6 +339,9 @@ mod tests {
         let added: Envelope =
             serde_json::from_str(r#"{"id":5,"type":"new_login","url":"https://x.com","icon":"iVBORw0KGgo="}"#).unwrap();
         assert!(matches!(added.request, Request::NewLogin { icon: Some(ref icon), .. } if icon == "iVBORw0KGgo="));
+
+        let auto: Envelope = serde_json::from_str(r#"{"id":6,"type":"auto_fill","url":"https://x.com/login"}"#).unwrap();
+        assert!(matches!(auto.request, Request::AutoFill { ref url } if url == "https://x.com/login"));
     }
 
     #[test]

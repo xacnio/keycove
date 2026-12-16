@@ -6,8 +6,11 @@
 // reacts to real (isTrusted) clicks. Secrets are put into fields and then dropped.
 
 (() => {
-  if (window.__keycove) return;
-  window.__keycove = true;
+  // One page script per extension run. After a reload the old one is cut off from the
+  // extension (`chrome.runtime.id` is gone) and a new one is injected beside it.
+  const run = chrome.runtime.id + ":" + chrome.runtime.getManifest().version;
+  if (window.__keycove === run) return;
+  window.__keycove = run;
 
   const SECOND_LEVEL = new Set(["co", "com", "org", "net", "gov", "edu", "ac", "gen", "web", "biz", "info", "k12", "bel", "av", "dr", "pol", "tsk", "name", "tv"]);
 
@@ -24,8 +27,37 @@
     }
   }
 
-  const send = (message) =>
-    chrome.runtime.sendMessage(message).catch((error) => ({ error: "failed", message: String(error) }));
+  /** Whether this script can still reach the extension (it cannot once the extension reloads). */
+  const connected = () => {
+    try {
+      return Boolean(chrome.runtime?.id);
+    } catch {
+      return false;
+    }
+  };
+
+  async function send(message) {
+    if (!connected()) {
+      retire();
+      return { error: "orphaned" };
+    }
+    try {
+      return await chrome.runtime.sendMessage(message);
+    } catch (error) {
+      if (!connected()) {
+        retire();
+        return { error: "orphaned" };
+      }
+      return { error: "failed", message: String(error) };
+    }
+  }
+
+  /** Stands down for good: the extension was reloaded and a fresh script takes over. */
+  function retire() {
+    retired = true;
+    host?.remove();
+  }
+  let retired = false;
 
   // ---------------------------------------------------------------------------------------
   // Fields
@@ -87,9 +119,9 @@
     return null;
   }
 
-  function setValue(el, value) {
+  function setValue(el, value, focus = true) {
     if (!el || value == null) return;
-    el.focus({ preventScroll: true });
+    if (focus) el.focus({ preventScroll: true });
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
     setter.call(el, value);
     el.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, inputType: "insertReplacementText" }));
@@ -198,12 +230,21 @@
     menu.style.display = "block";
     menu.innerHTML = `<div class="empty">Keycove'a soruluyor…</div>`;
     const status = await send({ op: "state" });
+    if (status.error === "orphaned") return;
     if (status.error === "no_host") {
       menu.innerHTML = `<div class="empty">Keycove uygulaması bu bilgisayarda bulunamadı. Uygulamayı kurup bir kez aç.</div>`;
       return;
     }
-    if (status.error) {
+    if (status.error === "timeout") {
+      menu.innerHTML = `<div class="empty">Keycove yanıt vermedi; başka bir işle meşgul olabilir. Birazdan yeniden dene.</div>`;
+      return;
+    }
+    if (status.error === "not_running") {
       menu.innerHTML = `<div class="empty">Keycove çalışmıyor. Araç çubuğundaki Keycove simgesinden başlatabilirsin.</div>`;
+      return;
+    }
+    if (status.error) {
+      menu.innerHTML = `<div class="empty">Keycove'a ulaşılamadı: ${escape(status.message || status.error)}</div>`;
       return;
     }
     if (!status.paired) {
@@ -290,6 +331,8 @@
   document.addEventListener(
     "focusin",
     (event) => {
+      if (retired) return;
+      if (!connected()) return retire();
       const el = event.composedPath?.()[0] || event.target;
       const kind = roleOf(el);
       if (!kind) {
@@ -317,6 +360,115 @@
   addEventListener("resize", place);
 
   // ---------------------------------------------------------------------------------------
+  // Filling by itself
+  //
+  // When a page shows login fields, Keycove is asked for the one login that belongs here (it
+  // answers only if there is exactly one and that login allows it). Only empty, visible fields
+  // are filled, without moving the focus; a field the person typed in is left alone. A username
+  // step alone gets the username, a password step alone the password. Sign-up and password
+  // change forms (several password fields, or a new-password one) are never filled.
+
+  const autoFilled = new WeakSet();
+  let autoPage = "";
+  let autoStopped = false;
+  let autoAsks = 0;
+  let autoBusy = false;
+  let autoTimer = 0;
+
+  /** The username field of a page that asks for the username first, with no password field. */
+  function loneUsername() {
+    const inputs = [...document.querySelectorAll("input")].filter((el) => textual(el) && visible(el) && !isOtpField(el));
+    const named = inputs.filter(
+      (el) => /\busername\b|\bemail\b/.test(el.autocomplete) || ((el.type === "email" || USER_HINT.test(describe(el))) && !/search|query|\bq\b/i.test(describe(el))),
+    );
+    if (named.length !== 1) return null;
+    const field = named[0];
+    // Alone in its form: a newsletter box next to other fields is not a sign-in step.
+    const scope = field.form || document;
+    const others = [...scope.querySelectorAll("input")].filter((el) => el !== field && textual(el) && visible(el));
+    return others.length === 0 ? field : null;
+  }
+
+  /**
+   * Stricter than `visible` for filling unasked: also not pushed off the page, and not inside
+   * something transparent or hidden. Pages that harvest logins hide their forms that way.
+   */
+  function plainlyVisible(el) {
+    if (!el || !visible(el)) return false;
+    if (el.checkVisibility && !el.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true })) {
+      return false;
+    }
+    const rect = el.getBoundingClientRect();
+    const right = rect.right + scrollX;
+    const bottom = rect.bottom + scrollY;
+    const width = Math.max(document.documentElement.scrollWidth, innerWidth);
+    return right > 0 && bottom > 0 && rect.left + scrollX < width;
+  }
+
+  function autoTargets() {
+    const passwords = passwordFields();
+    if (passwords.length > 1 || passwords.some((el) => el.autocomplete === "new-password")) return {};
+    const password = passwords[0] || null;
+    const username = password ? usernameFor(password) : loneUsername();
+    if ((password && !plainlyVisible(password)) || (username && !plainlyVisible(username))) return {};
+    const open = (el) => (el && !el.value && !autoFilled.has(el) ? el : null);
+    // `typed`: a username already in the field, by the person or the page.
+    return { username: open(username), password: open(password), typed: username?.value || "" };
+  }
+
+  async function autoFill() {
+    if (retired || autoStopped || autoBusy || document.visibilityState !== "visible") return;
+    if (location.href !== autoPage) {
+      // A new page in a single-page site: ask again.
+      autoPage = location.href;
+      autoStopped = false;
+      autoAsks = 0;
+    }
+    const targets = autoTargets();
+    if (!targets.username && !targets.password) return;
+    if (++autoAsks > 6) return;
+    autoBusy = true;
+    const reply = await send({ op: "autofill" });
+    autoBusy = false;
+    if (reply.error) {
+      // No single login allows it, or Keycove is locked: stay quiet on this page.
+      autoStopped = true;
+      return;
+    }
+    // Fields may have changed while Keycove answered: look again, still only empty ones.
+    const now = autoTargets();
+    // Another account's name is in the field: its password is not this one.
+    if (now.typed && !now.username && reply.username && now.typed.trim().toLowerCase() !== reply.username.trim().toLowerCase()) {
+      autoStopped = true;
+      return;
+    }
+    if (now.username && reply.username) {
+      setValue(now.username, reply.username, false);
+      autoFilled.add(now.username);
+    }
+    if (now.password && reply.password) {
+      setValue(now.password, reply.password, false);
+      autoFilled.add(now.password);
+    }
+  }
+
+  function scheduleAutoFill(delay = 250) {
+    clearTimeout(autoTimer);
+    autoTimer = setTimeout(autoFill, delay);
+  }
+
+  scheduleAutoFill(150);
+  new MutationObserver(() => scheduleAutoFill()).observe(document.documentElement, { childList: true, subtree: true });
+  document.addEventListener("visibilitychange", () => scheduleAutoFill(100));
+  // Locked when the page opened: try again once the person comes back to it.
+  addEventListener("focus", () => {
+    if (autoStopped && autoAsks < 6) {
+      autoStopped = false;
+      scheduleAutoFill(100);
+    }
+  });
+
+  // ---------------------------------------------------------------------------------------
   // Saving logins typed by hand
 
   let lastCaptured = "";
@@ -328,6 +480,7 @@
   }
 
   function capture(form) {
+    if (retired) return;
     const password = chosenPassword(form || document);
     if (!password) return;
     const username = usernameFor(password);
@@ -364,7 +517,7 @@
   // From the extension
 
   chrome.runtime.onMessage.addListener((message, sender, respond) => {
-    if (sender.id !== chrome.runtime.id) return false;
+    if (retired || sender.id !== chrome.runtime.id) return false;
     if (message.op === "doFill") {
       // Only frames of the site the login belongs to receive it.
       if (site(location.href) && site(location.href) === site(message.url)) {

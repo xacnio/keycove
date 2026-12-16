@@ -73,6 +73,24 @@ impl Overview {
         };
     }
 
+    /// Set (to `false`) only on logins the browser must not fill by itself when a page opens.
+    pub const AUTOFILL_KEY: &'static str = "autofill";
+
+    /// Whether the browser may fill this login as soon as its page shows the fields. On unless
+    /// the person turned it off for this login.
+    pub fn autofill(&self) -> bool {
+        self.extra.get(Self::AUTOFILL_KEY).and_then(serde_json::Value::as_bool) != Some(false)
+    }
+
+    /// Records the choice (the default, on, leaves no trace).
+    pub fn set_autofill(&mut self, on: bool) {
+        if on {
+            self.extra.remove(Self::AUTOFILL_KEY);
+        } else {
+            self.extra.insert(Self::AUTOFILL_KEY.to_owned(), serde_json::Value::Bool(false));
+        }
+    }
+
     pub fn new(kind: ItemKind, title: impl Into<String>) -> Self {
         let now = crate::now_ms();
         Self {
@@ -418,6 +436,18 @@ mod site_name_tests {
         assert!(UrlMatch::Prefix.matches("https://example.com", "https://example.com/anything"));
         assert!(!UrlMatch::Prefix.matches(saved, "https://other.example.com/admin"));
         assert_eq!(UrlMatch::from_key(UrlMatch::Host.key()), Some(UrlMatch::Host));
+    }
+
+    #[test]
+    fn autofill_is_on_unless_turned_off() {
+        use super::{ItemKind, Overview};
+        let mut login = Overview::new(ItemKind::Login, "x");
+        assert!(login.autofill());
+        login.set_autofill(false);
+        assert!(!login.autofill());
+        assert_eq!(login.extra.get(Overview::AUTOFILL_KEY), Some(&serde_json::Value::Bool(false)));
+        login.set_autofill(true);
+        assert!(login.autofill() && login.extra.is_empty());
     }
 
     #[test]

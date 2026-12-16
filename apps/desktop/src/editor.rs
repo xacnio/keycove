@@ -127,6 +127,8 @@ pub struct Editor {
     compact: bool,
     /// How narrowly the browser matches this login's addresses.
     url_match: UrlMatch,
+    /// The browser fills this login by itself when its page opens.
+    autofill: bool,
     /// The page a login from the browser was started on, for a full-address match.
     page_url: Option<String>,
     /// A generated password decoding into the field, and when it started.
@@ -231,6 +233,7 @@ impl Editor {
             rules_open: false,
             compact: false,
             url_match: UrlMatch::Domain,
+            autofill: true,
             page_url: None,
             scramble: None,
             _scramble_task: None,
@@ -309,6 +312,7 @@ impl Editor {
     fn fill(&mut self, id: ItemId, overview: Overview, details: Details, window: &mut Window, cx: &mut Context<Self>) {
         self.id = Some(id);
         self.url_match = UrlMatch::of(&overview);
+        self.autofill = overview.autofill();
         self.set(Field::Title, &overview.title, window, cx);
         self.set(Field::Url, &overview.urls.join(", "), window, cx);
         if overview.kind == ItemKind::Authenticator {
@@ -451,6 +455,33 @@ impl Editor {
             .child(choice(UrlMatch::Host, "Alt alan adı"))
             .child(choice(UrlMatch::Prefix, "Tam adres"))
             .child(div().w_full().text_size(px(11.)).text_color(rgb(MUTE)).child(explain))
+            .child(
+                theme::tabbable(div().id("autofill"))
+                    .w_full()
+                    .mt(px(4.))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .child(theme::toggle(self.autofill))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().text_size(px(12.5)).child("Otomatik doldur"))
+                            .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(if self.autofill {
+                                "Sayfa açılınca boş kullanıcı adı ve parola alanları kendiliğinden dolar."
+                            } else {
+                                "Yalnız Keycove menüsünden seçince doldurulur."
+                            })),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        crate::motion::flipped();
+                        this.autofill = !this.autofill;
+                        cx.notify();
+                    })),
+            )
             .into_any_element()
     }
 
@@ -636,6 +667,7 @@ impl Editor {
         match kind {
             ItemKind::Login => {
                 self.url_match.stamp(&mut overview.extra);
+                overview.set_autofill(self.autofill);
                 let username = self.value(Field::Username, cx);
                 overview.subtitle = username.clone();
                 details.username = (!username.is_empty()).then(|| SecretString::from_string(username));

@@ -95,6 +95,32 @@ impl VaultView {
                     totp,
                 }
             }
+            Request::AutoFill { url } => {
+                if !is_web(&url) {
+                    return Response::error(ErrorCode::BadRequest, "geçersiz adres");
+                }
+                // Several logins for the page: the person picks one from the menu instead.
+                let mut candidates = vault.entries().iter().filter(|entry| {
+                    let overview = &entry.overview;
+                    overview.kind == ItemKind::Login
+                        && !overview.trashed
+                        && placement(overview, &url) == Some(Place::Here)
+                });
+                let (Some(only), None) = (candidates.next(), candidates.next()) else {
+                    return Response::error(ErrorCode::NotFound, "otomatik doldurulacak tek bir giriş yok");
+                };
+                if !only.overview.autofill() {
+                    return Response::error(ErrorCode::NotFound, "bu giriş için otomatik doldurma kapalı");
+                }
+                match vault.details(only.id) {
+                    Ok(details) => Response::Credentials {
+                        username: details.username.as_ref().map(SecretString::try_clone),
+                        password: details.password.as_ref().map(SecretString::try_clone),
+                        totp: None,
+                    },
+                    Err(error) => Response::error(ErrorCode::Failed, error.to_string()),
+                }
+            }
             Request::Totp { url, item, wide } => {
                 let id = match self.checked_item(&url, &item, wide) {
                     Ok(id) => id,

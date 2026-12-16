@@ -24,18 +24,26 @@ pub fn start(sender: mpsc::UnboundedSender<Incoming>) {
                 Ok(server) => server,
                 Err(_) => return,
             };
+            let mut failures = 0u32;
             loop {
                 match server.accept() {
                     Ok(connection) => {
+                        failures = 0;
                         let sender = sender.clone();
                         let _ = std::thread::Builder::new()
                             .name("keycove-bridge-client".into())
                             .spawn(move || serve(connection, sender));
                     }
-                    // Another Keycove already owns the pipe, or the system refused: stop.
-                    Err(error) if error.raw_os_error().is_some() => return,
-                    // A client that is not our host: ignore it and keep listening.
-                    Err(_) => continue,
+                    // Another Keycove already owns the pipe: leave it to that one.
+                    Err(_) if !server.owns_name() => return,
+                    // A passing failure (or a client that is not our host): keep listening, so the
+                    // browser never finds Keycove deaf while it runs.
+                    Err(error) => {
+                        if error.raw_os_error().is_some() {
+                            failures = failures.saturating_add(1);
+                            std::thread::sleep(std::time::Duration::from_millis(200.min(20 * u64::from(failures))));
+                        }
+                    }
                 }
             }
         })

@@ -1077,7 +1077,10 @@ impl VaultView {
                                 "History",
                                 false,
                             ))
-                            .child(theme::chip("Bellekte şifreli", "Lock", true)),
+                            .child(theme::chip("Bellekte şifreli", "Lock", true))
+                            .when(overview.kind == ItemKind::Login && !overview.autofill(), |chips| {
+                                chips.child(theme::chip("Otomatik doldurma kapalı", "EyeOff", false))
+                            }),
                     ),
             )
             .into_any_element()

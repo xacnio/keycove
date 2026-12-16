@@ -91,6 +91,12 @@ async function render() {
   if (status.error === "no_host") {
     return stateView("Keycove bulunamadı", "Masaüstü uygulamasını kurup bir kez aç; eklenti onu kendiliğinden bulur.");
   }
+  if (status.error === "timeout") {
+    return stateView("Keycove yanıt vermiyor", "Uygulama açık ama şu an yanıt vermedi; başka bir işle meşgul olabilir.", "Yeniden dene", () => render());
+  }
+  if (status.error && status.error !== "not_running") {
+    return stateView("Keycove'a ulaşılamadı", status.message || "Eklentiyle uygulama arasındaki bağlantı kurulamadı.", "Yeniden dene", () => render());
+  }
   if (status.error) {
     return stateView("Keycove kapalı", "Girişlerine ulaşmak için uygulamanın açık olması gerekiyor.", "Keycove'u aç", async () => {
       await send({ op: "launch" });

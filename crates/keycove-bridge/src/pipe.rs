@@ -134,6 +134,11 @@ mod imp {
             })
         }
 
+        /// Whether this server has created the pipe (and so owns its name).
+        pub fn owns_name(&self) -> bool {
+            !self.first
+        }
+
         /// Waits for the next client and checks it is the Keycove host.
         pub fn accept(&mut self) -> std::io::Result<File> {
             let attributes = SECURITY_ATTRIBUTES {
@@ -187,11 +192,36 @@ mod imp {
         use std::os::windows::fs::OpenOptionsExt;
         // SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION: the server may identify, not impersonate, us.
         const SECURITY_IDENTIFICATION: u32 = 0x0001_0000 | 0x0010_0000;
-        let file = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .security_qos_flags(SECURITY_IDENTIFICATION)
-            .open(pipe_name()?)?;
+        const ERROR_FILE_NOT_FOUND: i32 = 2;
+        const ERROR_PIPE_BUSY: i32 = 231;
+        let name = pipe_name()?;
+        let open = || {
+            std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .security_qos_flags(SECURITY_IDENTIFICATION)
+                .open(&name)
+        };
+        // Between two clients the app is briefly without a free instance: the name is busy, or
+        // for a moment not there at all. Wait that out instead of reporting Keycove as closed.
+        let mut attempt = 0;
+        let file = loop {
+            match open() {
+                Ok(file) => break file,
+                Err(error) => {
+                    let transient = match error.raw_os_error() {
+                        Some(ERROR_PIPE_BUSY) => attempt < 30,
+                        Some(ERROR_FILE_NOT_FOUND) => attempt < 3,
+                        _ => false,
+                    };
+                    if !transient {
+                        return Err(error);
+                    }
+                    attempt += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+            }
+        };
         let mut pid = 0u32;
         // SAFETY: valid pipe handle owned by `file`.
         unsafe { GetNamedPipeServerProcessId(HANDLE(file.as_raw_handle()), &mut pid) }
@@ -221,6 +251,10 @@ impl Server {
 
     pub fn accept(&mut self) -> std::io::Result<File> {
         Err(std::io::Error::other("not supported"))
+    }
+
+    pub fn owns_name(&self) -> bool {
+        false
     }
 }
 

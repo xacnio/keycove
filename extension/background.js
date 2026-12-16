@@ -51,8 +51,21 @@ function browserName() {
   return "Chromium";
 }
 
-/** Sends one request to the app and resolves with its reply (errors are replies too). */
+/**
+ * Sends one request to the app and resolves with its reply (errors are replies too). A request
+ * that found the host gone or Keycove momentarily unreachable is tried once more on a fresh
+ * connection, so a restarted host or app does not show up as "Keycove is closed".
+ */
 async function call(request) {
+  const reply = await callOnce(request);
+  if (reply.type === "error" && reply.code === "not_running" && request.type !== "launch") {
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    return callOnce(request);
+  }
+  return reply;
+}
+
+async function callOnce(request) {
   if (!port) connect();
   const { client, token } = await identity();
   const id = nextId++;
@@ -62,7 +75,9 @@ async function call(request) {
     try {
       port.postMessage(message);
     } catch (error) {
+      // The host went away and the disconnect has not arrived yet: start over next time.
       pending.delete(id);
+      port = null;
       resolve({ type: "error", code: "not_running", message: String(error) });
       return;
     }
@@ -79,6 +94,14 @@ async function activeTab() {
 }
 
 const isWeb = (url) => /^https?:\/\//i.test(url || "");
+
+function originOf(url) {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return "";
+  }
+}
 
 async function state() {
   const reply = await call({ type: "status" });
@@ -216,6 +239,15 @@ async function handle(message, sender) {
       if (!tab || !isWeb(tab.url)) return { error: "no_page" };
       return fillTab(tab.id, tab.url, String(message.item), message.wide === true);
     }
+    case "autofill": {
+      // Pages only, and only the top page or a frame from the same origin: a frame from another
+      // site embedded in the page never gets the page's login filled into it by itself.
+      if (!fromPage || !isWeb(frameUrl)) return { error: "denied" };
+      if (sender.frameId !== 0 && originOf(frameUrl) !== originOf(sender.tab?.url)) return { error: "denied" };
+      const reply = await call({ type: "auto_fill", url: frameUrl });
+      if (reply.type !== "credentials") return { error: reply.code, message: reply.message };
+      return { username: reply.username, password: reply.password };
+    }
     case "totp": {
       const url = fromPage ? frameUrl : (await activeTab())?.url;
       const wide = !fromPage && message.wide === true;
@@ -256,6 +288,17 @@ async function handle(message, sender) {
       return { error: "bad_request" };
   }
 }
+
+// Pages open before the extension was installed, updated or reloaded keep a page script that
+// can no longer reach it (it then stands down by itself); give them a working one.
+chrome.runtime.onInstalled.addListener(async () => {
+  const tabs = await chrome.tabs.query({ url: ["http://*/*", "https://*/*"] });
+  for (const tab of tabs) {
+    chrome.scripting
+      .executeScript({ target: { tabId: tab.id, allFrames: true }, files: ["content.js"] })
+      .catch(() => {});
+  }
+});
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   // Only our own pages and page scripts can reach this listener.

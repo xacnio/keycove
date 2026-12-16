@@ -28,7 +28,8 @@
     "storage",
     "activeTab",
     "tabs",
-    "favicon"
+    "favicon",
+    "scripting"
   ],
   "host_permissions": [
     "<all_urls>"
