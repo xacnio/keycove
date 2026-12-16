@@ -12,6 +12,8 @@ pub enum Error {
     InvalidTotp(&'static str),
     Sync(&'static str),
     InvalidRules(&'static str),
+    /// A file larger than [`crate::vault::files::MAX_FILE_SIZE`].
+    FileTooLarge,
     Crypto(keycove_crypto::Error),
     Storage(rusqlite::Error),
 }
@@ -28,6 +30,7 @@ impl std::fmt::Display for Error {
             Self::InvalidTotp(reason) => f.write_str(&tr!("Invalid Authenticator settings: {reason}", reason)),
             Self::Sync(reason) => f.write_str(&tr!("Sync: {reason}", reason)),
             Self::InvalidRules(reason) => f.write_str(&tr!("Invalid generator settings: {reason}", reason)),
+            Self::FileTooLarge => f.write_str(t("The file is too large. Files can be up to 10 MB.")),
             Self::Crypto(error) => error.fmt(f),
             Self::Storage(reason) => f.write_str(&tr!("Storage: {reason}", reason)),
         }

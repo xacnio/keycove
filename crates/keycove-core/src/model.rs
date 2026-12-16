@@ -374,8 +374,24 @@ pub struct Details {
     /// The named values of servers, SSH keys, wallets and the other kinds in [`crate::kinds`].
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub values: BTreeMap<String, SecretString>,
+    /// Files kept with the item. Only their names and sizes are here; the bytes are sealed
+    /// apart (see [`crate::vault::files`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<Attachment>,
     #[serde(flatten)]
     pub extra: Extra,
+}
+
+/// A file kept with an item, as the item's details list it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attachment {
+    /// The file's own id, 32 hex digits.
+    pub id: String,
+    pub name: String,
+    pub size: u64,
+    /// When it was added, ms since the Unix epoch.
+    #[serde(default)]
+    pub added_at: i64,
 }
 
 impl Details {

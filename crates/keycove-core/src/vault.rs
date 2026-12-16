@@ -18,6 +18,7 @@ use keycove_crypto::{AccountSecretKey, KdfParams, Key, SecretBytes, derive_unloc
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use std::path::Path;
 
+pub mod files;
 pub mod section;
 pub mod shared;
 pub mod sync;
@@ -364,6 +365,7 @@ impl UnlockedVault {
         if removed == 0 {
             return Err(Error::NotFound);
         }
+        tx.execute("DELETE FROM files WHERE item = ?1", params![&id.as_bytes()[..]])?;
         // Remembered so other devices delete it too instead of syncing it back.
         tx.execute(
             "INSERT OR REPLACE INTO tombstones (id, deleted_at) VALUES (?1, ?2)",
@@ -506,6 +508,7 @@ fn connect(path: &Path, create: bool) -> Result<Connection> {
     conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA secure_delete = ON;")?;
     // Idempotent, so vaults made by older builds gain new tables.
     conn.execute_batch(SCHEMA)?;
+    conn.execute_batch(files::SCHEMA)?;
     // And the protected section's column.
     let has_column = conn
         .prepare("SELECT 1 FROM pragma_table_info('items') WHERE name = 'protected_overview'")?

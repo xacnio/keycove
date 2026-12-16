@@ -5,11 +5,13 @@
 //! Drive folder, a LAN peer) only ever carries these bytes.
 //!
 //! ```text
-//! "KCSNAP02" | vault id | device id | counter u64 | header len u32 | header | body sealed by vault key
+//! "KCSNAP03" | vault id | device id | counter u64 | header len u32 | header | body sealed by vault key
 //! ```
 //!
 //! Version 2 adds each item's protected overview and the protected section's header (with when
-//! it last changed) to the body. Version 1 snapshots are still read.
+//! it last changed) to the body. Version 3 adds the items' files (see [`super::files`]), sealed
+//! as they are stored. Versions 1 and 2 are still read; they carry no files, so merging them never
+//! removes one.
 //!
 //! The header stays outside the seal because a new device needs it to derive the vault key from
 //! the password and Secret Key; it is bound into the body's context, so it cannot be swapped.
@@ -30,7 +32,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-const MAGIC: &[u8; 8] = b"KCSNAP02";
+const MAGIC: &[u8; 8] = b"KCSNAP03";
+const MAGIC_V2: &[u8; 8] = b"KCSNAP02";
 const MAGIC_V1: &[u8; 8] = b"KCSNAP01";
 const MAX_BLOB: usize = 16 * 1024 * 1024;
 
@@ -242,6 +245,20 @@ impl UnlockedVault {
         }
         body.extend_from_slice(&super::section::changed_at(&self.conn)?.to_le_bytes());
         put_blob(&mut body, &self.section.as_ref().map(|section| section.encode()).unwrap_or_default());
+        {
+            let mut statement = self.conn.prepare("SELECT id, item, data FROM files ORDER BY id")?;
+            let mut rows = statement.query([])?;
+            let mut files = Vec::new();
+            while let Some(row) = rows.next()? {
+                files.push((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?, row.get::<_, Vec<u8>>(2)?));
+            }
+            put_u32(&mut body, files.len());
+            for (id, item, data) in &files {
+                put_blob(&mut body, id);
+                put_blob(&mut body, item);
+                put_blob(&mut body, data);
+            }
+        }
         // Zero padding up to a size bucket, so the file size tells little about the item count.
         let padding = padded_len(body.len() + 4) - body.len() - 4;
         put_u32(&mut body, padding);
@@ -367,6 +384,23 @@ impl UnlockedVault {
             let overview = self.check_row(&item)?;
             incoming.push((item, overview));
         }
+        // And every file this device doesn't hold yet.
+        let held = self.held_files()?;
+        let mut new_files = Vec::new();
+        for file in body.files.iter().filter(|file| !held.contains(&file.id)) {
+            let Some((item, _)) = incoming.iter().find(|(item, _)| item.id == file.item) else {
+                continue;
+            };
+            self.check_file(item, file)?;
+            new_files.push(file);
+        }
+        let mut remote_files: HashMap<ItemId, HashSet<[u8; 16]>> = HashMap::new();
+        for file in &body.files {
+            remote_files.entry(file.item).or_default().insert(file.id);
+        }
+        // The items whose files follow the other device's: those it won, and those both hold
+        // alike (whose files this device may not have yet).
+        let mut follow_remote = HashSet::new();
 
         let tx = self.conn.transaction()?;
         let mut survivors = HashSet::new();
@@ -393,6 +427,7 @@ impl UnlockedVault {
                         ],
                     )?;
                     report.added += 1;
+                    follow_remote.insert(item.id);
                 }
                 Some(local) => {
                     let local_overview: Vec<u8> = tx.query_row(
@@ -402,6 +437,9 @@ impl UnlockedVault {
                     )?;
                     let remote_wins = (overview.updated_at, item.revision, &item.row.overview)
                         > (local.overview.updated_at, local.revision, &local_overview);
+                    if remote_wins || (item.revision == local.revision && item.row.overview == local_overview) {
+                        follow_remote.insert(item.id);
+                    }
                     if remote_wins {
                         tx.execute(
                             "UPDATE items SET revision = ?2, item_key = ?3, overview = ?4, details = ?5, protected_overview = ?6 WHERE id = ?1",
@@ -430,6 +468,36 @@ impl UnlockedVault {
                 report.removed += 1;
             }
         }
+        // Files: the other device's set for the items that follow it (from version 3 on: older
+        // snapshots carry no files), and none for items that are gone.
+        if parsed.version >= 3 {
+            for file in &new_files {
+                if follow_remote.contains(&file.item) {
+                    tx.execute(
+                        "INSERT OR IGNORE INTO files (id, item, data) VALUES (?1, ?2, ?3)",
+                        params![&file.id[..], &file.item.as_bytes()[..], file.data],
+                    )?;
+                }
+            }
+            // The other device holds every file its copy of the item lists, so a file it lacks
+            // was removed there.
+            for id in &follow_remote {
+                let keep = remote_files.get(id);
+                let local: Vec<Vec<u8>> = {
+                    let mut statement = tx.prepare("SELECT id FROM files WHERE item = ?1")?;
+                    let rows = statement.query_map(params![&id.as_bytes()[..]], |row| row.get(0))?;
+                    rows.collect::<std::result::Result<_, _>>()?
+                };
+                for file in local {
+                    let kept = <[u8; 16]>::try_from(file.as_slice())
+                        .is_ok_and(|file| keep.is_some_and(|keep| keep.contains(&file)));
+                    if !kept {
+                        tx.execute("DELETE FROM files WHERE id = ?1", params![file])?;
+                    }
+                }
+            }
+        }
+        tx.execute("DELETE FROM files WHERE item NOT IN (SELECT id FROM items)", [])?;
         for (id, deleted_at) in &tombstones {
             if local_tombstones.get(id) != Some(deleted_at) {
                 tx.execute(
@@ -463,6 +531,29 @@ impl UnlockedVault {
             self.reload_entries()?;
         }
         Ok(report)
+    }
+
+    fn held_files(&self) -> Result<HashSet<[u8; 16]>> {
+        let mut statement = self.conn.prepare("SELECT id FROM files")?;
+        let rows = statement.query_map([], |row| row.get::<_, Vec<u8>>(0))?;
+        let mut out = HashSet::new();
+        for row in rows {
+            out.insert(<[u8; 16]>::try_from(row?.as_slice()).map_err(|_| Error::Corrupt(t("bad file id")))?);
+        }
+        Ok(out)
+    }
+
+    /// Opens a remote file with its item's key, so a damaged or foreign file is refused before
+    /// it is stored. A file of the protected section is kept as it came, like its item's inner
+    /// layers.
+    fn check_file(&self, item: &RemoteItem, file: &RemoteFile) -> Result<()> {
+        if item.row.protected_overview.is_some() {
+            return Ok(());
+        }
+        let damaged = || Error::Sync(t("the snapshot holds a damaged file"));
+        let item_key = open_key(&self.vault_key, &item.row.key, &self.item_key_context(item.id)).map_err(|_| damaged())?;
+        open(&item_key, &file.data, &super::files::file_context(&self.header, item.id, &file.id)).map_err(|_| damaged())?;
+        Ok(())
     }
 
     /// Opens a remote row's key, overview and details, so a damaged or foreign row is refused
@@ -558,8 +649,16 @@ struct RemoteItem {
     row: SealedRow,
 }
 
+struct RemoteFile {
+    id: [u8; 16],
+    item: ItemId,
+    data: Vec<u8>,
+}
+
 struct Body {
     items: Vec<RemoteItem>,
+    /// The items' files (version 3 on).
+    files: Vec<RemoteFile>,
     tombstones: Vec<(ItemId, i64)>,
     /// When the sender's protected section last changed, and what it is (version 2 only).
     section: Option<(i64, Option<super::section::SectionHeader>)>,
@@ -568,7 +667,8 @@ struct Body {
 fn parse(snapshot: &[u8]) -> Result<Parsed<'_>> {
     let mut reader = Reader(snapshot);
     let version = match reader.take(8)? {
-        magic if magic == MAGIC => 2,
+        magic if magic == MAGIC => 3,
+        magic if magic == MAGIC_V2 => 2,
         magic if magic == MAGIC_V1 => 1,
         _ => return Err(Error::Sync(t("not a Keycove snapshot"))),
     };
@@ -659,12 +759,25 @@ fn open_body(parsed: &Parsed<'_>, vault_key: &keycove_crypto::Key) -> Result<Bod
     } else {
         None
     };
+    let mut files = Vec::new();
+    if parsed.version >= 3 {
+        let count = reader.u32()?;
+        for _ in 0..count {
+            let id = <[u8; 16]>::try_from(reader.blob()?).map_err(|_| Error::Sync(t("bad file id")))?;
+            let item = ItemId::from_slice(reader.blob()?).ok_or(Error::Sync(t("bad item id")))?;
+            files.push(RemoteFile {
+                id,
+                item,
+                data: reader.blob()?.to_vec(),
+            });
+        }
+    }
     let padding = reader.u32()?;
     if reader.take(padding)?.iter().any(|byte| *byte != 0) {
         return Err(Error::Sync(t("bad snapshot padding")));
     }
     reader.end()?;
-    Ok(Body { items, tombstones, section })
+    Ok(Body { items, files, tombstones, section })
 }
 
 /// The next size bucket: steps of an eighth of the enclosing power of two (at least 4 KiB), so
@@ -783,6 +896,55 @@ mod tests {
         assert_eq!(b.section_state(), SectionState::Off);
         assert!(!b.entry(id).unwrap().locked);
         assert_eq!(b.entry(id).unwrap().overview.title, "Prod (eski)");
+    }
+
+    #[test]
+    fn files_sync_with_their_items() {
+        let (dir, mut a, mut b, secret_key) = pair();
+        let id = a.entries()[0].id;
+        let file = a.attach(id, "notes.pdf", b"%PDF-1.7 hello").unwrap();
+        b.merge_snapshot(&a.export_snapshot().unwrap()).unwrap();
+        assert_eq!(b.details(id).unwrap().files, vec![file.clone()]);
+        assert_eq!(b.file(id, &file.id).unwrap().expose(), b"%PDF-1.7 hello");
+
+        // A new device gets them on joining.
+        let c = Vault::join(&dir.path().join("c.kcvault"), &a.export_snapshot().unwrap(), &password("pw"), &secret_key)
+            .unwrap();
+        assert_eq!(c.file(id, &file.id).unwrap().expose(), b"%PDF-1.7 hello");
+
+        // Removed on B: A drops it too.
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        b.detach(id, &file.id).unwrap();
+        a.merge_snapshot(&b.export_snapshot().unwrap()).unwrap();
+        assert!(a.details(id).unwrap().files.is_empty());
+        assert!(!a.has_file(id, &file.id));
+
+        // A file added where the other device's copy loses stays; its item deleted, it goes.
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let kept = a.attach(id, "a.txt", b"a").unwrap();
+        b.merge_snapshot(&a.export_snapshot().unwrap()).unwrap();
+        assert!(b.has_file(id, &kept.id));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        b.delete(id).unwrap();
+        a.merge_snapshot(&b.export_snapshot().unwrap()).unwrap();
+        assert!(a.entry(id).is_none());
+        let left: i64 = a.conn.query_row("SELECT COUNT(*) FROM files", [], |row| row.get(0)).unwrap();
+        assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn refuses_a_file_sealed_for_another_item() {
+        let (_dir, mut a, mut b, _) = pair();
+        let first = a.entries()[0].id;
+        let (overview, details) = login("Other", "x");
+        let second = a.add(overview, &details).unwrap();
+        let file = a.attach(first, "x.bin", b"secret").unwrap();
+        // Move the sealed bytes under the other item: the item key no longer opens them.
+        a.conn
+            .execute("UPDATE files SET item = ?1", params![&second.as_bytes()[..]])
+            .unwrap();
+        let _ = file;
+        assert!(matches!(b.merge_snapshot(&a.export_snapshot().unwrap()), Err(Error::Sync(_))));
     }
 
     #[test]
