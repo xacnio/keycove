@@ -66,6 +66,7 @@ dependencies {
     implementation("androidx.autofill:autofill:1.1.0")
     implementation("com.google.android.gms:play-services-auth:21.3.0")
     implementation("net.java.dev.jna:jna:5.15.0@aar")
+    implementation("com.google.zxing:core:3.5.3")
 }
 
 // ---- The Rust vault (crates/keycove-mobile) ----
