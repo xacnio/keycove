@@ -267,6 +267,20 @@ impl UrlMatch {
     }
 }
 
+/// The address of a page as a login keeps it: scheme, host and path, without credentials, query
+/// or fragment (those can carry session or reset tokens). `https://a.com/login?next=x#y` →
+/// `https://a.com/login`; a bare `https://a.com/` → `https://a.com`. Kept whole so the login can
+/// later be narrowed to this address.
+pub fn page_address(url: &str) -> String {
+    let url = url.trim();
+    let (scheme, rest) = url.split_once("://").unwrap_or(("https", url));
+    let rest = rest.split(['?', '#']).next().unwrap_or_default();
+    let (authority, path) = rest.find('/').map_or((rest, ""), |slash| (&rest[..slash], &rest[slash..]));
+    let authority = authority.rsplit('@').next().unwrap_or(authority).to_lowercase();
+    let path = if path == "/" { "" } else { path };
+    format!("{}://{authority}{path}", scheme.to_lowercase())
+}
+
 /// The path of a URL, without query or fragment: `https://a.com/x/y?q` → `/x/y`.
 fn path_of(url: &str) -> String {
     let rest = url.trim().split_once("://").map_or(url.trim(), |(_, rest)| rest);
@@ -436,6 +450,15 @@ mod site_name_tests {
         assert!(UrlMatch::Prefix.matches("https://example.com", "https://example.com/anything"));
         assert!(!UrlMatch::Prefix.matches(saved, "https://other.example.com/admin"));
         assert_eq!(UrlMatch::from_key(UrlMatch::Host.key()), Some(UrlMatch::Host));
+    }
+
+    #[test]
+    fn keeps_the_page_address() {
+        use super::page_address;
+        assert_eq!(page_address("https://Accounts.Example.com/login/step?next=%2F&t=abc#top"), "https://accounts.example.com/login/step");
+        assert_eq!(page_address("https://example.com/"), "https://example.com");
+        assert_eq!(page_address("http://user:pw@example.com:8080/admin"), "http://example.com:8080/admin");
+        assert_eq!(page_address("https://example.com?x=1"), "https://example.com");
     }
 
     #[test]

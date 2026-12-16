@@ -135,9 +135,9 @@ impl VaultView {
         {
             return Response::Ok;
         }
-        let (title, origin) = (site_name(url), super::bridge_api::origin(url));
-        // The page without query or fragment, for a login limited to this address.
-        let page = url.split(['?', '#']).next().unwrap_or(url).to_owned();
+        let title = site_name(url);
+        // The whole page address (no query or fragment), so the login can be narrowed to it.
+        let page = keycove_core::model::page_address(url);
         let host: SharedString = keycove_core::model::host_of(url).into();
         let icon = icon.and_then(crate::site_icon::from_browser);
         let vault = cx.entity().downgrade();
@@ -166,7 +166,7 @@ impl VaultView {
             // Stays above the browser it was opened from while the login is typed.
             crate::platform::keep_on_top(window);
             let editor = cx.new(|cx| Editor::new(None, ItemKind::Login, window, cx));
-            editor.update(cx, |editor, cx| editor.prefill_login(&title, &origin, &page, window, cx));
+            editor.update(cx, |editor, cx| editor.prefill_login(&title, &page, &page, window, cx));
             #[cfg(debug_assertions)]
             if quiet {
                 match crate::demo::screen().as_str() {

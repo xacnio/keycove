@@ -4,7 +4,8 @@ use super::VaultView;
 use gpui::Context;
 use keycove_bridge::{ErrorCode, LoginSummary, Request, Response};
 use keycove_core::model::{
-    Details, ItemKind, Overview, PastPassword, UrlMatch, host_of, registrable_domain, same_site, site_name,
+    Details, ItemKind, Overview, PastPassword, UrlMatch, host_of, page_address, registrable_domain, same_site,
+    site_name,
 };
 use keycove_core::{ItemId, SecretString};
 
@@ -35,11 +36,13 @@ impl VaultView {
                         (place == Place::Here || wide).then_some((entry, place == Place::Nearby))
                     })
                     .collect();
+                // The same order autofill picks in, so the first one is the one it fills.
                 items.sort_by_key(|(entry, nearby)| {
                     (
                         *nearby,
-                        !entry.overview.favorite,
+                        std::cmp::Reverse(specificity(&entry.overview, &url)),
                         std::cmp::Reverse(entry.overview.used_at.unwrap_or(0)),
+                        !entry.overview.favorite,
                     )
                 });
                 Response::Logins {
@@ -99,20 +102,28 @@ impl VaultView {
                 if !is_web(&url) {
                     return Response::error(ErrorCode::BadRequest, "geçersiz adres");
                 }
-                // Several logins for the page: the person picks one from the menu instead.
-                let mut candidates = vault.entries().iter().filter(|entry| {
-                    let overview = &entry.overview;
-                    overview.kind == ItemKind::Login
-                        && !overview.trashed
-                        && placement(overview, &url) == Some(Place::Here)
-                });
-                let (Some(only), None) = (candidates.next(), candidates.next()) else {
-                    return Response::error(ErrorCode::NotFound, "otomatik doldurulacak tek bir giriş yok");
+                // Several accounts can belong here: the one saved for this very address wins, then
+                // this subdomain, then the whole site; among equals the one used last, then a
+                // favourite. Picking another from the menu makes it the last used, so it comes
+                // next time. Logins with autofill off are only ever filled from the menu.
+                let chosen = vault
+                    .entries()
+                    .iter()
+                    .filter(|entry| {
+                        let overview = &entry.overview;
+                        overview.kind == ItemKind::Login
+                            && !overview.trashed
+                            && overview.autofill()
+                            && placement(overview, &url) == Some(Place::Here)
+                    })
+                    .max_by_key(|entry| {
+                        let overview = &entry.overview;
+                        (specificity(overview, &url), overview.used_at.unwrap_or(0), overview.favorite)
+                    });
+                let Some(chosen) = chosen else {
+                    return Response::error(ErrorCode::NotFound, "otomatik doldurulacak giriş yok");
                 };
-                if !only.overview.autofill() {
-                    return Response::error(ErrorCode::NotFound, "bu giriş için otomatik doldurma kapalı");
-                }
-                match vault.details(only.id) {
+                match vault.details(chosen.id) {
                     Ok(details) => Response::Credentials {
                         username: details.username.as_ref().map(SecretString::try_clone),
                         password: details.password.as_ref().map(SecretString::try_clone),
@@ -275,7 +286,8 @@ impl VaultView {
             }
             None => {
                 let mut overview = Overview::new(ItemKind::Login, site_name(url));
-                overview.urls = vec![origin(url)];
+                // The whole page address: the login can later be narrowed to it.
+                overview.urls = vec![page_address(url)];
                 // Like the "+" in the popup: offered on the subdomain it was saved from.
                 UrlMatch::Host.stamp(&mut overview.extra);
                 overview.subtitle = username.expose().to_owned();
@@ -313,11 +325,23 @@ fn is_web(url: &str) -> bool {
     (url.starts_with("https://") || url.starts_with("http://")) && url.len() <= 2048
 }
 
-/// `https://accounts.example.com/login?x` → `https://accounts.example.com`
-pub(super) fn origin(url: &str) -> String {
-    let (scheme, rest) = url.split_once("://").unwrap_or(("https", url));
-    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    format!("{scheme}://{host}")
+/// How narrowly a login that belongs on `page` was saved for it: a full address (the longer
+/// the closer), a subdomain, or the whole site.
+fn specificity(overview: &Overview, page: &str) -> usize {
+    let mode = UrlMatch::of(overview);
+    match mode {
+        UrlMatch::Domain => 1,
+        UrlMatch::Host => 2,
+        UrlMatch::Prefix => {
+            3 + overview
+                .urls
+                .iter()
+                .filter(|saved| scheme_ok(saved, page) && mode.matches(saved, page))
+                .map(|saved| page_address(saved).len())
+                .max()
+                .unwrap_or(0)
+        }
+    }
 }
 
 /// Never a login kept for an encrypted (https) address on an unencrypted (http) page, where
@@ -368,6 +392,18 @@ mod tests {
         assert_eq!(placement(&domain, "http://github.com/login"), None);
         assert_eq!(placement(&login("github.com", UrlMatch::Domain), "http://github.com"), Some(Place::Here));
         assert_eq!(placement(&domain, "https://evil.com"), None);
+    }
+
+    #[test]
+    fn the_narrowest_login_is_filled_first() {
+        use super::specificity;
+        let page = "https://mail.example.com/admin/users";
+        let site = login("https://example.com", UrlMatch::Domain);
+        let host = login("https://mail.example.com", UrlMatch::Host);
+        let admin = login("https://mail.example.com/admin", UrlMatch::Prefix);
+        let users = login("https://mail.example.com/admin/users", UrlMatch::Prefix);
+        let ranks = [&site, &host, &admin, &users].map(|overview| specificity(overview, page));
+        assert!(ranks.windows(2).all(|pair| pair[0] < pair[1]), "{ranks:?}");
     }
 
     #[test]
