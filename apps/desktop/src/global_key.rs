@@ -25,7 +25,7 @@ pub struct Shortcut {
 
 impl Default for Shortcut {
     fn default() -> Self {
-        Self { ctrl: true, alt: false, shift: true, win: false, key: "Space".into() }
+        Self { ctrl: true, alt: false, shift: true, win: false, key: "X".into() }
     }
 }
 
@@ -391,7 +391,7 @@ mod tests {
     #[test]
     fn labels_and_defaults() {
         let shortcut = Shortcut::default();
-        assert_eq!(shortcut.label(), "Ctrl + Shift + Space");
+        assert_eq!(shortcut.label(), "Ctrl + Shift + X");
         let other = Shortcut { ctrl: true, alt: true, shift: false, win: false, key: "K".into() };
         assert_eq!(other.label(), "Ctrl + Alt + K");
         assert!(other.clashes_with_altgr() && !shortcut.clashes_with_altgr());
@@ -399,8 +399,8 @@ mod tests {
 
     #[test]
     fn reads_pressed_keys() {
-        let pressed = Shortcut::from_keys(true, false, true, false, "space").unwrap();
-        assert_eq!(pressed, Shortcut::default());
+        assert_eq!(Shortcut::from_keys(true, false, true, false, "x").unwrap(), Shortcut::default());
+        assert_eq!(Shortcut::from_keys(true, false, true, false, "space").unwrap().label(), "Ctrl + Shift + Space");
         assert_eq!(Shortcut::from_keys(false, true, false, false, "k").unwrap().label(), "Alt + K");
         assert_eq!(Shortcut::from_keys(false, false, false, true, "7").unwrap().label(), "Win + 7");
         assert!(Shortcut::from_keys(false, false, true, false, "a").is_err(), "Shift alone");
