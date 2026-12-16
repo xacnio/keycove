@@ -72,7 +72,12 @@ impl VaultView {
                 }
                 kinds::PASSWORD => {
                     if let Some(password) = &details.password {
-                        rows.push(self.field_row("password".into(), t(spec.label), password, true, cx));
+                        // A wallet's is a PIN, which no meter would call strong.
+                        rows.push(if kind == ItemKind::Wallet {
+                            self.field_row("password".into(), t(spec.label), password, true, cx)
+                        } else {
+                            self.password_row(t(spec.label), password, cx)
+                        });
                     }
                 }
                 kinds::URL => {}

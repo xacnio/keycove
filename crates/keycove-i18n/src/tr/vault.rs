@@ -27,7 +27,7 @@ pub(crate) const ENTRIES: &[(&str, &str)] = &[
     ("Edit", "Düzenle"),
     ("Delete permanently", "Kalıcı sil"),
     ("{time} · {count} {count|version|versions}", "{time} · {count} sürüm"),
-    ("Encrypted in memory", "Bellekte şifreli"),
+    ("Next {code}", "Sonraki {code}"),
     ("Autofill off", "Otomatik doldurma kapalı"),
     ("Expiration date", "Son kullanma tarihi"),
     ("SECURITY CODE", "GÜVENLİK KODU"),

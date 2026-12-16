@@ -820,6 +820,8 @@ fn nav_entries() -> Vec<NavEntry> {
 
 /// The sidebar's width, panel and margin together.
 const SIDEBAR: f32 = 248.;
+/// The detail pane's content stops growing here, so values stay near their buttons on wide windows.
+const DETAIL_WIDTH: f32 = 760.;
 
 /// A page title with an optional count and actions on the right.
 fn page_title(title: impl Into<SharedString>, count: Option<usize>) -> gpui::Div {
@@ -1219,7 +1221,7 @@ impl VaultView {
                 first.push(self.field_row("username".into(), t("Username"), username, false, cx));
             }
             if let Some(password) = &details.password {
-                first.push(self.password_row(password, cx));
+                first.push(self.password_row(t("Password"), password, cx));
             }
         }
         if let Some(totp) = &details.totp {
@@ -1301,6 +1303,8 @@ impl VaultView {
             .flex_col()
             .child(
                 div()
+                    .w_full()
+                    .max_w(px(DETAIL_WIDTH + 48.))
                     .flex()
                     .items_center()
                     .gap(px(12.))
@@ -1361,25 +1365,33 @@ impl VaultView {
                     .overflow_y_scroll()
                     .px(px(24.))
                     .pb(px(16.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.))
-                    .children(art)
-                    .children(groups)
                     .child(
                         div()
+                            .w_full()
+                            .max_w(px(DETAIL_WIDTH))
                             .flex()
-                            .gap(px(6.))
-                            .flex_wrap()
-                            .child(theme::chip(
-                                tr!("{time} · {count} {count|version|versions}", time = relative_time(overview.updated_at), count = entry.revision),
-                                "History",
-                                false,
-                            ))
-                            .child(theme::chip(t("Encrypted in memory"), "Lock", true))
-                            .when(overview.kind == ItemKind::Login && !overview.autofill(), |chips| {
-                                chips.child(theme::chip(t("Autofill off"), "EyeOff", false))
-                            }),
+                            .flex_col()
+                            .gap(px(12.))
+                            .children(art)
+                            .children(groups)
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .px(px(4.))
+                                    .text_size(px(11.))
+                                    .text_color(rgb(MUTE))
+                                    .child(icon("History", MUTE, 12.))
+                                    .child(tr!(
+                                        "{time} · {count} {count|version|versions}",
+                                        time = relative_time(overview.updated_at),
+                                        count = entry.revision
+                                    ))
+                                    .when(overview.kind == ItemKind::Login && !overview.autofill(), |line| {
+                                        line.child("·").child(icon("EyeOff", MUTE, 12.)).child(t("Autofill off"))
+                                    }),
+                            ),
                     ),
             )
             .into_any_element()
@@ -1511,6 +1523,19 @@ impl VaultView {
     }
 
     fn field_row(&self, key: SharedString, label: &str, value: &SecretString, hidden: bool, cx: &mut Context<Self>) -> AnyElement {
+        self.field_row_with(key, label, value, hidden, None, cx)
+    }
+
+    /// A field with `beside` next to its label, like the password's strength.
+    fn field_row_with(
+        &self,
+        key: SharedString,
+        label: &str,
+        value: &SecretString,
+        hidden: bool,
+        beside: Option<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let revealed = self.revealed.as_ref().is_some_and(|(field, _)| *field == key);
         let shown = if hidden && !revealed {
             dots(value.len()).into_any_element()
@@ -1543,7 +1568,7 @@ impl VaultView {
                 }))
                 .into_any_element(),
         );
-        row(label, shown, actions)
+        row_with(label, beside, shown, actions)
     }
 
     /// Looks a field up again at click time, so no plaintext is captured by the closure.
@@ -1712,26 +1737,20 @@ impl VaultView {
         cx.notify();
     }
 
-    fn password_row(&self, password: &SecretString, cx: &mut Context<Self>) -> AnyElement {
-        let strength = password_strength(password.expose());
-        let element = self.field_row("password".into(), t("Password"), password, true, cx);
-        div()
-            .child(element)
-            .child(
-                div()
-                    .px(px(14.))
-                    .pb(px(10.))
-                    .mt(px(-4.))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .text_size(px(11.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(strength.1))
-                    .child(theme::bar(strength.0, strength.1, 96., 3.))
-                    .child(strength.2),
-            )
-            .into_any_element()
+    fn password_row(&self, label: &str, password: &SecretString, cx: &mut Context<Self>) -> AnyElement {
+        let meter = strength_meter(password.expose());
+        self.field_row_with("password".into(), label, password, true, Some(meter), cx)
+    }
+
+    fn copy_totp(&mut self, cx: &mut Context<Self>) {
+        let code = self
+            .details
+            .as_ref()
+            .and_then(|(_, details)| details.totp.as_ref())
+            .and_then(|totp| totp.code_now().ok());
+        if let Some(code) = code {
+            self.copy(&code, t("Code"), cx);
+        }
     }
 
     fn totp_row(&self, totp: &Totp, cx: &mut Context<Self>) -> AnyElement {
@@ -1740,33 +1759,38 @@ impl VaultView {
         let left = totp.remaining_at(now);
         let low = left <= 5;
         let fraction = left as f32 / totp.period.max(1) as f32;
+        // In its last seconds the code is about to change: the next one shows beside it.
+        let next = low.then(|| totp.code_at(now + u64::from(totp.period)).ok()).flatten().map(|code| {
+            let code = group_digits(&code);
+            div().font_family(MONO).text_size(px(11.)).text_color(rgb(MUTE)).child(tr!("Next {code}", code))
+        });
         row(
             t("One-time code"),
             div()
                 .flex()
                 .items_center()
-                .gap(px(12.))
+                .gap(px(10.))
+                .pt(px(2.))
+                .child(countdown_ring(fraction, left, low, 26.))
                 .child(
                     div()
+                        .id("totp-code")
+                        .px(px(6.))
+                        .ml(px(-6.))
+                        .rounded(px(6.))
+                        .cursor_pointer()
+                        .hover(|style| style.bg(rgb(theme::HOVER)))
                         .font_family(MONO)
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_size(px(20.))
+                        .text_size(px(22.))
                         .text_color(rgb(if low { WARN } else { ACCENT_TEXT }))
-                        .child(code),
+                        .child(code)
+                        .on_click(cx.listener(|this, _, _, cx| this.copy_totp(cx))),
                 )
-                .child(countdown(fraction, left, low)),
+                .children(next),
             vec![
                 icon_button("copy-totp", "Copy", DIM)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        let code = this
-                            .details
-                            .as_ref()
-                            .and_then(|(_, details)| details.totp.as_ref())
-                            .and_then(|totp| totp.code_now().ok());
-                        if let Some(code) = code {
-                            this.copy(&code, t("Code"), cx);
-                        }
-                    }))
+                    .on_click(cx.listener(|this, _, _, cx| this.copy_totp(cx)))
                     .into_any_element(),
             ],
         )
@@ -1985,30 +2009,117 @@ fn group(rows: Vec<AnyElement>) -> AnyElement {
     well()
         .flex()
         .flex_col()
+        .overflow_hidden()
         .children(rows.into_iter().enumerate().map(move |(index, row)| {
             div()
                 .when(index + 1 < count, |row| row.border_b_1().border_color(rgb(theme::LINE)))
+                .hover(|style| style.bg(rgb(theme::FIELD)))
                 .child(row)
         }))
         .into_any_element()
 }
 
 fn row(label: &str, value: impl IntoElement, actions: Vec<AnyElement>) -> AnyElement {
+    row_with(label, None, value, actions)
+}
+
+/// A labelled value with its buttons; `beside` sits on the label's line.
+fn row_with(label: &str, beside: Option<AnyElement>, value: impl IntoElement, actions: Vec<AnyElement>) -> AnyElement {
     div()
         .flex()
         .items_center()
         .gap(px(4.))
-        .px(px(14.))
-        .py(px(10.))
+        .px(px(16.))
+        .py(px(11.))
         .child(
             div()
                 .flex_1()
                 .min_w_0()
-                .child(div().text_size(px(11.)).text_color(rgb(MUTE)).mb(px(2.)).child(label.to_owned()))
-                .child(div().text_size(px(13.)).child(value)),
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .mb(px(3.))
+                        .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(label.to_owned()))
+                        .children(beside),
+                )
+                .child(div().text_size(px(13.5)).child(value)),
         )
         .children(actions)
         .into_any_element()
+}
+
+/// Five short bars lit by how strong the password is, and the word for it.
+fn strength_meter(password: &str) -> AnyElement {
+    let (lit, color, label) = password_strength(password);
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .child(div().flex().gap(px(2.)).children((0..5).map(move |index| {
+            div().w(px(10.)).h(px(4.)).rounded(px(2.)).bg(rgb(if index < lit { color } else { theme::LINE_STRONG }))
+        })))
+        .child(div().text_size(px(10.5)).font_weight(FontWeight::MEDIUM).text_color(rgb(color)).child(label))
+        .into_any_element()
+}
+
+/// A ring that empties clockwise as the code's time runs out, with the seconds left inside.
+fn countdown_ring(fraction: f32, left: u32, low: bool, size: f32) -> impl IntoElement {
+    use std::f32::consts::{FRAC_PI_2, TAU};
+    let color = if low { WARN } else { ACCENT };
+    let fraction = fraction.clamp(0., 1.);
+    div()
+        .relative()
+        .size(px(size))
+        .flex_shrink_0()
+        .child(
+            gpui::canvas(
+                |_, _, _| {},
+                move |bounds, _, window, _| {
+                    let stroke = 2.5;
+                    let radius = (size - stroke) / 2.;
+                    let center = bounds.center();
+                    let at = |turn: f32| {
+                        let angle = turn * TAU - FRAC_PI_2;
+                        gpui::point(center.x + px(radius * angle.cos()), center.y + px(radius * angle.sin()))
+                    };
+                    // Quarter turns at most, so every arc has one clear way round.
+                    let mut arc = |from: f32, to: f32, color: u32| {
+                        let mut path = gpui::PathBuilder::stroke(px(stroke));
+                        path.move_to(at(from));
+                        let mut start = from;
+                        while start < to - 0.0001 {
+                            let end = (start + 0.25).min(to);
+                            path.arc_to(gpui::point(px(radius), px(radius)), px(0.), false, true, at(end));
+                            start = end;
+                        }
+                        if let Ok(path) = path.build() {
+                            window.paint_path(path, rgb(color));
+                        }
+                    };
+                    arc(0., 1., theme::LINE_STRONG);
+                    if fraction > 0.001 {
+                        arc(1. - fraction, 1., color);
+                    }
+                },
+            )
+            .absolute()
+            .inset_0()
+            .size_full(),
+        )
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .font_family(MONO)
+                .text_size(px(9.5))
+                .text_color(rgb(if low { WARN } else { DIM }))
+                .child(left.to_string()),
+        )
 }
 
 /// A tag in a warning colour, for expired or expiring cards.
@@ -2081,21 +2192,6 @@ fn spelled(text: &str) -> impl IntoElement {
         }))
 }
 
-fn countdown(fraction: f32, left: u32, low: bool) -> impl IntoElement {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(6.))
-        .child(theme::bar(fraction, if low { WARN } else { ACCENT }, 40., 3.))
-        .child(
-            div()
-                .font_family(MONO)
-                .text_size(px(10.5))
-                .text_color(rgb(if low { WARN } else { MUTE }))
-                .child(format!("{left}s")),
-        )
-}
-
 /// A note at the bottom that rises in and fades away; `key` is new for each toast.
 fn toast(text: SharedString, key: SharedString) -> impl IntoElement {
     div()
@@ -2138,18 +2234,17 @@ fn with_scheme(url: &str) -> String {
     }
 }
 
-/// Pattern-aware strength: (fraction, colour, label).
-pub(crate) fn password_strength(password: &str) -> (f32, u32, &'static str) {
+/// Pattern-aware strength: (level 1–5, colour, label).
+fn password_strength(password: &str) -> (usize, u32, &'static str) {
     use keycove_core::strength::{Strength, estimate};
     let estimate = estimate(password);
-    let (color, label) = match estimate.strength {
-        Strength::VeryStrong => (ACCENT, t("Very strong")),
-        Strength::Strong => (ACCENT, t("Strong")),
-        Strength::Fair => (WARN, t("Fair")),
-        Strength::Weak => (theme::DANGER, t("Weak")),
-        Strength::VeryWeak => (theme::DANGER, if estimate.common { t("Very common") } else { t("Very weak") }),
-    };
-    (estimate.fraction(), color, label)
+    match estimate.strength {
+        Strength::VeryStrong => (5, theme::SUCCESS, t("Very strong")),
+        Strength::Strong => (4, theme::SUCCESS, t("Strong")),
+        Strength::Fair => (3, WARN, t("Fair")),
+        Strength::Weak => (2, theme::DANGER, t("Weak")),
+        Strength::VeryWeak => (1, theme::DANGER, if estimate.common { t("Very common") } else { t("Very weak") }),
+    }
 }
 
 fn relative_time(ms: i64) -> String {
