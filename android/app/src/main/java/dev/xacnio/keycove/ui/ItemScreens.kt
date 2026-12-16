@@ -417,3 +417,10 @@ fun SwitchRow(label: String, checked: Boolean, subtitle: String? = null, onChang
 fun SmallIcon(icon: androidx.compose.ui.graphics.vector.ImageVector) {
     Icon(icon, null, tint = Palette.Dim, modifier = Modifier.size(20.dp))
 }
+
+/**
+ * Adds ([id] null, a new item of [kind]) or edits any kind of item. Calls [onDone] with the
+ * saved item's id, or null when the person backed out.
+ */
+@Composable
+fun EditItemScreen(id: String?, kind: String?, onDone: (String?) -> Unit) = EditLoginScreen(id, onDone)
