@@ -7,12 +7,12 @@ plugins {
 }
 
 android {
-    namespace = "app.keycove"
+    namespace = "dev.xacnio.keycove"
     compileSdk = 35
     ndkVersion = "27.0.12077973"
 
     defaultConfig {
-        applicationId = "app.keycove"
+        applicationId = "dev.xacnio.keycove"
         // The autofill framework arrived in Android 8.
         minSdk = 26
         targetSdk = 35

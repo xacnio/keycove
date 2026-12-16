@@ -5,10 +5,10 @@ plugins {
 }
 
 android {
-    namespace = "app.keycove.formtest"
+    namespace = "dev.xacnio.keycove.formtest"
     compileSdk = 35
     defaultConfig {
-        applicationId = "app.keycove.formtest"
+        applicationId = "dev.xacnio.keycove.formtest"
         minSdk = 26
         targetSdk = 35
         versionCode = 1
