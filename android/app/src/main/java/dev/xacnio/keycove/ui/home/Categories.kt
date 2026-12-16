@@ -1,24 +1,13 @@
 package dev.xacnio.keycove.ui.home
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.LockOpen
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -30,14 +19,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.xacnio.keycove.R
 import dev.xacnio.keycove.Session
-import dev.xacnio.keycove.ui.BottomSheet
 import dev.xacnio.keycove.ui.GeistMono
 import dev.xacnio.keycove.ui.Palette
-import dev.xacnio.keycove.ui.SectionLabel
 import uniffi.keycove_mobile.Item
 
 /**
@@ -90,11 +76,7 @@ object Category {
         else -> all.any { accepts(category, it) }
     }
 
-    /** Remembered across launches. */
-    var saved: String
-        get() = Session.prefs().getString("home_category", ALL) ?: ALL
-        set(value) = Session.prefs().edit().putString("home_category", value).apply()
-
+    /** The list order, remembered across launches. */
     var sort: String
         get() = Session.prefs().getString("home_sort", SORT_USED) ?: SORT_USED
         set(value) = Session.prefs().edit().putString("home_sort", value).apply()
@@ -131,170 +113,6 @@ fun categoryColor(category: String): Color = when {
 
 /** The protected section as home sees it. */
 data class SectionInfo(val state: String, val lockedCount: Int)
-
-/**
- * Every place in the vault, as the desktop's sidebar lists it: categories, technical kinds with
- * the protected section, tags, tools and the trash.
- */
-@Composable
-fun CategorySheet(
-    all: List<Item>,
-    current: String,
-    section: SectionInfo,
-    trashCount: Int,
-    onPick: (String) -> Unit,
-    onNavigate: (String) -> Unit,
-    onClosed: () -> Unit,
-) {
-    BottomSheet(onClosed) { close ->
-        val (everyday, technical) = Category.groups(all)
-        val tags = Category.tags(all)
-        fun count(category: String) = all.count { Category.accepts(category, it) }
-        LazyColumn(
-            Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 24.dp),
-        ) {
-            item {
-                Column(Modifier.navigationBarsPadding()) {
-                    listOf(Category.ALL, Category.FAVORITES).forEach { category ->
-                        SheetRow(categoryIcon(category), categoryColor(category), categoryLabel(category), count(category), category == current) {
-                            onPick(category)
-                            close()
-                        }
-                    }
-                    if (everyday.isNotEmpty()) {
-                        Heading(stringResource(R.string.home_categories))
-                        everyday.forEach { category ->
-                            SheetRow(categoryIcon(category), categoryColor(category), categoryLabel(category), count(category), category == current) {
-                                onPick(category)
-                                close()
-                            }
-                        }
-                    }
-                    if (technical.isNotEmpty() || section.state != "off") {
-                        Heading(stringResource(R.string.home_technical))
-                        if (section.state != "off") {
-                            val locked = section.state == "locked"
-                            SheetRow(
-                                if (locked) glyphIcon("Lock") else Icons.Outlined.LockOpen,
-                                if (locked) Palette.Warn else Palette.Success,
-                                stringResource(R.string.home_protected_section),
-                                if (locked) section.lockedCount else null,
-                                false,
-                                note = stringResource(if (locked) R.string.home_locked else R.string.home_unlocked),
-                            ) {
-                                onNavigate("section")
-                                close()
-                            }
-                        }
-                        technical.forEach { category ->
-                            SheetRow(categoryIcon(category), categoryColor(category), categoryLabel(category), count(category), category == current) {
-                                onPick(category)
-                                close()
-                            }
-                        }
-                    }
-                    if (tags.isNotEmpty()) {
-                        Heading(stringResource(R.string.home_tags))
-                        tags.forEach { tag ->
-                            val category = Category.tag(tag)
-                            SheetRow(categoryIcon(category), categoryColor(category), tag, count(category), category.equals(current, ignoreCase = true)) {
-                                onPick(category)
-                                close()
-                            }
-                        }
-                    }
-                    Heading(stringResource(R.string.home_tools))
-                    SheetRow(glyphIcon("Sparkle"), GeneratorColor, stringResource(R.string.home_generator), null, false) {
-                        onNavigate("generator")
-                        close()
-                    }
-                    SheetRow(glyphIcon("ShieldCheck"), Palette.Success, stringResource(R.string.home_audit), null, false) {
-                        onNavigate("audit")
-                        close()
-                    }
-                    SheetRow(glyphIcon("Trash"), Palette.Dim, stringResource(R.string.home_trash), trashCount, false) {
-                        onNavigate("trash")
-                        close()
-                    }
-                    SheetRow(Icons.Outlined.Settings, Palette.Dim, stringResource(R.string.settings), null, false) {
-                        onNavigate("settings")
-                        close()
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun Heading(text: String) {
-    SectionLabel(text, Modifier.padding(start = 10.dp, top = 14.dp))
-}
-
-@Composable
-private fun SheetRow(
-    icon: ImageVector,
-    color: Color,
-    label: String,
-    count: Int?,
-    selected: Boolean,
-    note: String? = null,
-    onClick: () -> Unit,
-) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) Palette.Accent.copy(alpha = 0.16f) else Color.Transparent)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Icon(icon, null, tint = color, modifier = Modifier.size(20.dp))
-        Text(
-            label,
-            style = MaterialTheme.typography.bodyLarge,
-            color = if (selected) Palette.Text else Palette.Text.copy(alpha = 0.92f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        if (note != null) Text(note, color = Palette.Mute, style = MaterialTheme.typography.labelMedium)
-        if (count != null) {
-            Text(count.toString(), color = if (selected) Palette.Dim else Palette.Mute, fontFamily = GeistMono, style = MaterialTheme.typography.labelMedium)
-        }
-    }
-}
-
-/** One category in the chip row under the search. */
-@Composable
-fun CategoryChip(
-    icon: ImageVector,
-    color: Color,
-    label: String,
-    count: Int?,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    Row(
-        Modifier
-            .clip(CircleShape)
-            .background(if (selected) Palette.Accent.copy(alpha = 0.22f) else Palette.Field)
-            .border(1.dp, if (selected) Palette.Accent.copy(alpha = 0.6f) else Palette.Line, CircleShape)
-            .clickable(onClick = onClick)
-            .padding(start = 11.dp, end = 13.dp, top = 7.dp, bottom = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Icon(icon, null, tint = color, modifier = Modifier.size(16.dp))
-        Text(label, color = if (selected) Palette.Text else Palette.Dim, style = MaterialTheme.typography.labelLarge, maxLines = 1)
-        if (count != null) {
-            Text(count.toString(), color = if (selected) Palette.AccentText else Palette.Mute, fontFamily = GeistMono, style = MaterialTheme.typography.labelMedium)
-        }
-    }
-}
 
 /** "N technical items in the protected section · Unlock", under All while the section is locked. */
 @Composable

@@ -18,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import dev.xacnio.keycove.ui.CategoryListScreen
 import dev.xacnio.keycove.ui.EditItemScreen
 import dev.xacnio.keycove.ui.ItemDetailScreen
 import dev.xacnio.keycove.ui.KeycoveTheme
@@ -75,7 +76,7 @@ private fun Root(activity: FragmentActivity) {
 
 /**
  * The open vault: a small stack of screens, kept across rotation. Routes: `home`,
- * `detail:<id>`, `edit:<id>`, `new:<kind>`, `trash`, `settings`, `audit`, `section`, `generator`.
+ * `list:<category>`, `detail:<id>`, `edit:<id>`, `new:<kind>`, `trash`, `settings`, `audit`, `section`, `generator`.
  * System back pops.
  */
 @Composable
@@ -119,6 +120,13 @@ private fun Screen(top: String, autofillOn: Boolean, push: (String) -> Unit, pop
             // A new item opens on its own page, as the desktop selects it.
             if (saved != null) open(saved)
         }
+        top.startsWith("list:") -> CategoryListScreen(
+            top.removePrefix("list:"),
+            onOpen = { open(it.id) },
+            onAdd = { kind -> push("new:$kind") },
+            onBack = pop,
+            onNavigate = push,
+        )
         top == "trash" -> TrashScreen(onBack = pop, onOpen = open)
         top == "settings" -> SettingsScreen(onBack = pop, onOpen = push)
         top == "audit" -> AuditScreen(onBack = pop, onOpen = open)

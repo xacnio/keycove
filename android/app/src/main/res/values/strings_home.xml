@@ -34,6 +34,13 @@
     <string name="home_badge_expired">EXPIRED</string>
     <string name="home_badge_expiring">EXPIRING</string>
     <string name="home_add_with_plus">Add one with +.</string>
+    <string name="home_recent">Recently used</string>
+    <string name="home_results">Results</string>
+    <string name="home_items">Items</string>
+    <string name="home_search_in">Search %1$s</string>
+    <string name="home_switch_category">Change category</string>
+    <string name="home_choose_kind">What is it?</string>
+    <string name="home_choose_kind_hint">Title, notes, fields and tags stay as they are.</string>
 
     <!-- Row actions -->
     <string name="home_moved_to_trash">Moved to Trash</string>

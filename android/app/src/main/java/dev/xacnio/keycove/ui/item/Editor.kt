@@ -6,7 +6,9 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,14 +22,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Science
@@ -49,6 +54,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -57,6 +63,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.xacnio.keycove.R
 import dev.xacnio.keycove.Session
@@ -69,6 +76,8 @@ import dev.xacnio.keycove.ui.QuietButton
 import dev.xacnio.keycove.ui.SectionLabel
 import dev.xacnio.keycove.ui.StrengthBar
 import dev.xacnio.keycove.ui.SwitchRow
+import dev.xacnio.keycove.ui.home.KindSheet
+import dev.xacnio.keycove.ui.home.kindColor
 import dev.xacnio.keycove.ui.rememberToast
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -91,7 +100,6 @@ import uniffi.keycove_mobile.inspectSshKey
 import uniffi.keycove_mobile.itemFull
 import uniffi.keycove_mobile.keyFileText
 import uniffi.keycove_mobile.kindInfo
-import uniffi.keycove_mobile.kinds
 import uniffi.keycove_mobile.newItem
 import uniffi.keycove_mobile.passwordRating
 import uniffi.keycove_mobile.platforms
@@ -186,7 +194,6 @@ internal fun ItemEditor(id: String?, kind: String?, onDone: (String?) -> Unit) {
             loadError = failed.message
         }
     }
-    val addable = remember { kinds().filter { it.addable } }
     val fieldKinds = remember { fieldKinds() }
     val platforms = remember { platforms() }
     val knownTags = remember { runCatching { tags() }.getOrDefault(emptyList()) }
@@ -289,7 +296,7 @@ internal fun ItemEditor(id: String?, kind: String?, onDone: (String?) -> Unit) {
                         .padding(horizontal = 20.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    if (id == null) KindPicker(addable, current.kind, ::switchKind)
+                    if (id == null && info != null) KindButton(info) { sheet = "kind" }
                     if (info != null) {
                         EditorFields(
                             form = current,
@@ -335,6 +342,7 @@ internal fun ItemEditor(id: String?, kind: String?, onDone: (String?) -> Unit) {
             }
         }
         when (sheet) {
+            "kind" -> KindSheet(form?.kind.orEmpty(), onPick = ::switchKind, onClosed = { sheet = null })
             "field" -> BottomSheet(onClosed = { sheet = null }) { close ->
                 FieldKindPicker(fieldKinds) { picked ->
                     form = form?.let { it.copy(customFields = it.customFields + uniffi.keycove_mobile.CustomFieldInput("", "", picked.key)) }
@@ -372,16 +380,34 @@ internal fun ItemEditor(id: String?, kind: String?, onDone: (String?) -> Unit) {
     }
 }
 
-/** The kinds a new item can be, as chips across the top. */
+/** What a new item is: its kind's glyph and name; a tap brings up every kind in a sheet. */
 @Composable
-private fun KindPicker(kinds: List<KindInfo>, selected: String, onPick: (String) -> Unit) {
+private fun KindButton(info: KindInfo, onClick: () -> Unit) {
+    val color = kindColor(info.kind)
+    val shape = RoundedCornerShape(16.dp)
     Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(Palette.Surface.copy(alpha = 0.85f))
+            .border(1.dp, Palette.Line, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        kinds.forEach { kind ->
-            ChoiceChip(kind.short, kind.kind == selected, { onPick(kind.kind) }, glyphIcon(kind.glyph))
+        Box(
+            Modifier.size(38.dp).clip(RoundedCornerShape(11.dp)).background(color.copy(alpha = 0.16f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(glyphIcon(info.glyph), null, tint = color, modifier = Modifier.size(20.dp))
         }
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(R.string.itm_kind), color = Palette.Mute, style = MaterialTheme.typography.labelMedium)
+            Text(info.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text(stringResource(R.string.itm_change_kind), color = Palette.AccentText, style = MaterialTheme.typography.labelLarge)
+        Icon(Icons.Outlined.ExpandMore, null, tint = Palette.AccentText, modifier = Modifier.size(20.dp))
     }
 }
 
