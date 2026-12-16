@@ -31,46 +31,77 @@ class EdgeList(private val context: Context) {
     private val medium: Typeface? = font(R.font.geist_medium)
     private val semibold: Typeface? = font(R.font.geist_semibold)
 
-    val width: Int get() = dp(272)
+    val width: Int get() = dp(288)
 
-    fun build(heading: String, place: String?, rows: List<Row>, empty: String?, onPick: (Item) -> Unit, onAll: () -> Unit): View {
+    /**
+     * The panel the tab opens into: flat against the right edge of the screen, its header in the
+     * tab's colours at the tab's height, with the logo where the tab's logo was. [tabHeight] is
+     * the tab's height in pixels; a tap on the header closes the panel.
+     */
+    fun build(
+        heading: String,
+        place: String?,
+        rows: List<Row>,
+        empty: String?,
+        tabHeight: Int,
+        onPick: (Item) -> Unit,
+        onAll: () -> Unit,
+        onClose: () -> Unit,
+    ): View {
+        val corner = dp(24).toFloat()
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = ViewGroup.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT)
             background = GradientDrawable().apply {
                 setColor(0xFF161621.toInt())
-                cornerRadius = dp(20).toFloat()
-                setStroke(dp(1), 0x33FFFFFF)
+                // Rounded only on the left: the right side lies on the screen edge, like the tab.
+                cornerRadii = floatArrayOf(corner, corner, 0f, 0f, 0f, 0f, corner, corner)
             }
-            elevation = dp(12).toFloat()
-            setPadding(dp(6), dp(6), dp(6), dp(6))
+            elevation = dp(16).toFloat()
+            clipToOutline = true
         }
         root.addView(LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), dp(6), dp(10), dp(6))
-            addView(text(heading.uppercase(Locale.getDefault()), 11f, 0xFFB0A6FF.toInt(), semibold).apply { letterSpacing = 0.08f })
-            if (!place.isNullOrBlank()) {
-                addView(
-                    text(place, 12f, 0xFF77778E.toInt(), regular).apply { gravity = Gravity.END },
-                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(8) },
-                )
-            }
-        })
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xFF6A58FF.toInt(), 0xFF9B6BFF.toInt()))
+            setPadding(dp(18), 0, 0, 0)
+            setOnClickListener { onClose() }
+            contentDescription = context.getString(R.string.close)
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(text(heading.uppercase(Locale.getDefault()), 12f, 0xFFFFFFFF.toInt(), semibold).apply { letterSpacing = 0.08f })
+                if (!place.isNullOrBlank()) {
+                    addView(text(place, 13f, 0xCCFFFFFF.toInt(), regular).apply { setPadding(0, dp(4), 0, 0) })
+                }
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            // Where the tab's logo is: 11dp into a 46dp tab, 28dp wide.
+            addView(android.widget.ImageView(context).apply {
+                setImageResource(R.drawable.ic_logo)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, LinearLayout.LayoutParams(dp(28), dp(28)).apply {
+                marginStart = dp(12)
+                marginEnd = dp(46 - 11 - 28)
+            })
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, tabHeight))
+        val body = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+        }
+        root.addView(body, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         if (rows.isEmpty() && empty != null) {
-            root.addView(text(empty, 13f, 0xFFACACC0.toInt(), regular).apply {
+            body.addView(text(empty, 13f, 0xFFACACC0.toInt(), regular).apply {
                 setPadding(dp(10), dp(6), dp(10), dp(10))
                 maxLines = 3
             })
         }
-        rows.forEach { row -> root.addView(rowView(row) { onPick(row.item) }) }
-        root.addView(View(context).apply { setBackgroundColor(0xFF282838.toInt()) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)).apply {
+        rows.forEach { row -> body.addView(rowView(row) { onPick(row.item) }) }
+        body.addView(View(context).apply { setBackgroundColor(0xFF282838.toInt()) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)).apply {
             topMargin = dp(4)
             bottomMargin = dp(4)
             marginStart = dp(8)
             marginEnd = dp(8)
         })
-        root.addView(text(context.getString(R.string.edge_all), 14f, 0xFFB0A6FF.toInt(), medium).apply {
+        body.addView(text(context.getString(R.string.edge_all), 14f, 0xFFB0A6FF.toInt(), medium).apply {
             setPadding(dp(12), dp(10), dp(12), dp(10))
             background = ripple()
             setOnClickListener { onAll() }

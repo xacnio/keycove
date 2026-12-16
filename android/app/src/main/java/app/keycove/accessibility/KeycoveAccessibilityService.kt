@@ -402,11 +402,16 @@ class KeycoveAccessibilityService : AccessibilityService() {
         )
         val place = at.domain ?: app.keycove.autofill.appLabel(this, at.packageName)
         val builder = EdgeList(this)
-        val view = builder.build(heading, place, rows, getString(R.string.edge_none), onPick = { pickItem(it, want) }, onAll = ::openAll)
+        val tabHeight = builder.dp(TAB_HEIGHT)
+        val view = builder.build(
+            heading, place, rows, getString(R.string.edge_none), tabHeight,
+            onPick = { pickItem(it, want) },
+            onAll = ::openAll,
+            onClose = ::hideList,
+        )
         view.measure(View.MeasureSpec.makeMeasureSpec(builder.width, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
         val height = view.measuredHeight
         val screen = resources.displayMetrics.heightPixels
-        val tabCenter = tab.y + builder.dp(TAB_HEIGHT / 2)
         val params = WindowManager.LayoutParams(
             builder.width,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -416,9 +421,10 @@ class KeycoveAccessibilityService : AccessibilityService() {
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT,
         ).apply {
+            // On the right edge, its header where the tab is: the tab opens into it.
             gravity = Gravity.TOP or Gravity.END
-            x = builder.dp(TAB_WIDTH + 6)
-            y = (tabCenter - height / 2).coerceIn(builder.dp(32), (screen - height - builder.dp(16)).coerceAtLeast(builder.dp(32)))
+            x = 0
+            y = tab.y.coerceAtMost(screen - height - builder.dp(16)).coerceAtLeast(builder.dp(32))
         }
         view.setOnTouchListener { _, event ->
             if (event.action == MotionEvent.ACTION_OUTSIDE) {
@@ -430,23 +436,33 @@ class KeycoveAccessibilityService : AccessibilityService() {
         }
         try {
             getSystemService(WindowManager::class.java).addView(view, params)
-            view.alpha = 0f
-            view.translationX = builder.dp(24).toFloat()
-            view.animate().alpha(1f).translationX(0f).setDuration(160).start()
+            view.translationX = builder.width.toFloat()
+            view.animate().translationX(0f).setDuration(220).setInterpolator(android.view.animation.DecelerateInterpolator(2f)).start()
             list = view
+            bubble?.animate()?.alpha(0f)?.setDuration(120)?.start()
         } catch (failed: Exception) {
             Log.w("Keycove", "could not show the list", failed)
         }
     }
 
+    /** Slides the panel back into the tab. */
     private fun hideList() {
         val view = list ?: return
         list = null
         listClosedAt = SystemClock.elapsedRealtime()
-        try {
-            getSystemService(WindowManager::class.java).removeView(view)
-        } catch (_: Exception) {
-        }
+        bubble?.animate()?.alpha(1f)?.setDuration(160)?.setStartDelay(60)?.start()
+        val manager = getSystemService(WindowManager::class.java)
+        view.animate()
+            .translationX(view.width.toFloat())
+            .setDuration(180)
+            .setInterpolator(android.view.animation.AccelerateInterpolator())
+            .withEndAction {
+                try {
+                    manager.removeView(view)
+                } catch (_: Exception) {
+                }
+            }
+            .start()
     }
 
     /** Types the focused field's part of [item]: its username, password or current code. */
