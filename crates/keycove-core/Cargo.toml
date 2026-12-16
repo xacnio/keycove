@@ -17,6 +17,10 @@ sha1 = "0.11"
 sha2 = "0.11"
 url = "2.5"
 zeroize = "1.9"
+# Kaspersky Password Manager vault backups: AES-256-CBC values in base64.
+aes = "0.8"
+cbc = "0.1"
+base64 = "0.22"
 # The offline card issuer table (data/cards.bin) is zlib-packed.
 flate2 = "1"
 # The English word list and checksum of wallet recovery phrases.
