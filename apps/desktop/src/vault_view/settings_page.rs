@@ -136,7 +136,12 @@ impl State {
         let current = field(t("Current master password"), cx);
         let new = field(t("New master password (at least 10 characters)"), cx);
         let confirm = field(t("Confirm new password"), cx);
-        let kaspersky_password = cx.new(|cx| SecureInput::new(t("Kaspersky main password"), cx));
+        // Kaspersky's own field reads AltGr characters (@, €, { on a Turkish keyboard) as typed.
+        let kaspersky_password = cx.new(|cx| {
+            let mut input = SecureInput::new(t("Kaspersky main password"), cx);
+            input.altgr = true;
+            input
+        });
         subscriptions.push(cx.subscribe_in(&kaspersky_password, window, |this, _, event, _, cx| match event {
             SecureInputEvent::Submit => this.open_kaspersky(cx),
             SecureInputEvent::Changed => {
