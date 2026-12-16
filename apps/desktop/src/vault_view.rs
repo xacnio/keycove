@@ -1609,7 +1609,7 @@ fn countdown(fraction: f32, left: u32, low: bool) -> impl IntoElement {
         )
 }
 
-/// A note at the bottom that rises in and fades away; key is new for each toast.
+/// A note at the bottom that rises in and fades away; `key` is new for each toast.
 fn toast(text: SharedString, key: SharedString) -> impl IntoElement {
     div()
         .absolute()
