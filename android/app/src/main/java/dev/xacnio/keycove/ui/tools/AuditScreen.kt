@@ -208,10 +208,11 @@ fun AuditScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
                 if (found == 0u) toast(noneBreached) else filterName = Filter.Breached.name
             } catch (failed: KeycoveException) {
                 error = breachFailed.format(failed.message.orEmpty())
-            } catch (failed: IOException) {
+            } catch (failed: kotlinx.coroutines.CancellationException) {
+                throw failed
+            } catch (failed: Exception) {
+                // No network, a refused request, or no permission to go online.
                 error = breachFailed.format(failed.message ?: failed.javaClass.simpleName)
-            } catch (failed: IllegalArgumentException) {
-                error = breachFailed.format(failed.message.orEmpty())
             } finally {
                 checking = false
             }
