@@ -41,8 +41,6 @@ function pollUntil(predicate) {
 // ---------------------------------------------------------------------------------------------
 // Tabs: the logins for this page, and the generator.
 
-let tab = "logins";
-
 function showTabs(visible) {
   tabs.hidden = !visible;
   if (!visible) {
@@ -52,12 +50,10 @@ function showTabs(visible) {
 }
 
 function selectTab(name) {
-  tab = name;
   for (const button of tabs.querySelectorAll(".tab")) button.classList.toggle("on", button.dataset.tab === name);
   main.hidden = name !== "logins";
   generatorView.hidden = name !== "generator";
   if (name === "generator" && !current) generate();
-  chrome.storage.local.set({ tab: name });
 }
 
 tabs.addEventListener("click", (event) => {
@@ -112,7 +108,8 @@ async function render() {
 
   showTabs(true);
   addButton.hidden = !web;
-  selectTab(web ? tab : "generator");
+  // The popup always opens on the page's logins; the generator is one click away.
+  selectTab("logins");
   if (!web) {
     main.innerHTML = `<p class="note">Bir web sayfasında, o siteye ait girişler burada görünür.</p>`;
     return;
@@ -208,10 +205,10 @@ let animation = 0;
 const cleanSymbols = (text) => [...new Set([...String(text)].filter((c) => ALL_SYMBOLS.includes(c)))].join("");
 
 async function loadGenerator() {
-  const saved = await chrome.storage.local.get(["generator", "tab"]);
+  const saved = await chrome.storage.local.get("generator");
   if (saved.generator && typeof saved.generator === "object") rules = { ...DEFAULT_RULES, ...saved.generator };
   rules.symbolSet = cleanSymbols(rules.symbolSet);
-  if (saved.tab === "generator" || saved.tab === "logins") tab = saved.tab;
+  chrome.storage.local.remove("tab");
   showRules();
 }
 
