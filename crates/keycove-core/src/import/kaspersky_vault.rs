@@ -489,12 +489,15 @@ enum Raw {
     Int(i64),
 }
 
-/// Kaspersky's text: UTF-16BE, at times with a trailing NUL. `None` when it isn't.
-fn utf16_text(bytes: &[u8]) -> Option<Zeroizing<String>> {
+/// UTF-16 text (big- or little-endian), at times with a trailing NUL. `None` when it isn't.
+fn utf16_text(bytes: &[u8], big_endian: bool) -> Option<Zeroizing<String>> {
     if bytes.len() % 2 != 0 {
         return None;
     }
-    let units = bytes.chunks_exact(2).map(|pair| u16::from_be_bytes([pair[0], pair[1]]));
+    let units = bytes.chunks_exact(2).map(|pair| {
+        let pair = [pair[0], pair[1]];
+        if big_endian { u16::from_be_bytes(pair) } else { u16::from_le_bytes(pair) }
+    });
     let mut out = Zeroizing::new(String::with_capacity(bytes.len() / 2 * 3));
     for unit in char::decode_utf16(units) {
         out.push(unit.ok()?);
@@ -504,11 +507,53 @@ fn utf16_text(bytes: &[u8]) -> Option<Zeroizing<String>> {
     (!out.contains('\0')).then_some(out)
 }
 
-/// A decrypted value as text: UTF-16BE, or UTF-8 as a fallback for odd lengths.
+fn utf8_text(bytes: &[u8]) -> Option<Zeroizing<String>> {
+    let text = std::str::from_utf8(bytes).ok()?.trim_end_matches('\0');
+    (!text.contains('\0')).then(|| Zeroizing::new(text.to_owned()))
+}
+
+/// How a decrypted text value is encoded. Kaspersky's desktop app writes UTF-16BE, but values
+/// saved by its other apps can be UTF-16LE or UTF-8; read as UTF-16BE those turn into CJK
+/// characters. Latin text in UTF-16 has a zero byte in every other place: before each letter
+/// in big-endian, after it in little-endian. UTF-8 has none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Encoding {
+    Utf16Be,
+    Utf16Le,
+    Utf8,
+}
+
+fn encoding_of(bytes: &[u8]) -> Encoding {
+    if bytes.len() % 2 != 0 {
+        return Encoding::Utf8;
+    }
+    let zeros = |parity: usize| bytes.iter().skip(parity).step_by(2).filter(|byte| **byte == 0).count();
+    let (high, low) = (zeros(0), zeros(1));
+    if low > high {
+        Encoding::Utf16Le
+    } else if high > 0 {
+        Encoding::Utf16Be
+    } else if std::str::from_utf8(bytes).is_ok_and(|text| !text.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))) {
+        // No zero byte at all: UTF-8, unless it isn't valid (then UTF-16 without Latin letters).
+        Encoding::Utf8
+    } else {
+        Encoding::Utf16Be
+    }
+}
+
+/// A decrypted value as text, in whichever encoding it was written.
 fn sealed_text(bytes: &[u8]) -> Option<Zeroizing<String>> {
-    utf16_text(bytes).or_else(|| {
-        let text = std::str::from_utf8(bytes).ok()?;
-        (!text.contains('\0')).then(|| Zeroizing::new(text.to_owned()))
+    let decode = |encoding| match encoding {
+        Encoding::Utf16Be => utf16_text(bytes, true),
+        Encoding::Utf16Le => utf16_text(bytes, false),
+        Encoding::Utf8 => utf8_text(bytes),
+    };
+    let first = encoding_of(bytes);
+    decode(first).or_else(|| {
+        [Encoding::Utf16Be, Encoding::Utf8, Encoding::Utf16Le]
+            .into_iter()
+            .filter(|encoding| *encoding != first)
+            .find_map(decode)
     })
 }
 
@@ -1111,9 +1156,8 @@ fn authenticator(reader: &mut Reader, row: &Row) -> (Option<Totp>, Vec<CustomFie
 /// The secret as Kaspersky stored it: the raw key bytes, or base32 text or an `otpauth://` link
 /// (UTF-16BE or UTF-8).
 fn totp_secret(secret: &SecretBytes) -> Option<Totp> {
-    let text = utf16_text(secret.expose())
-        .filter(|text| !text.is_empty() && text.chars().all(|c| c.is_ascii_graphic() || c == ' '))
-        .or_else(|| secret.expose_str().ok().map(|text| Zeroizing::new(text.to_owned())));
+    let text = sealed_text(secret.expose())
+        .filter(|text| !text.is_empty() && text.chars().all(|c| c.is_ascii_graphic() || c == ' '));
     if let Some(text) = text {
         let text = text.trim();
         if text.starts_with("otpauth://") {
@@ -1773,8 +1817,18 @@ pub(crate) mod tests {
     #[test]
     fn reads_kasperskys_text_and_numbers() {
         let text: Vec<u8> = "Ağ\0".encode_utf16().flat_map(u16::to_be_bytes).collect();
-        assert_eq!(utf16_text(&text).unwrap().as_str(), "Ağ");
-        assert!(utf16_text(&[0x00]).is_none());
+        assert_eq!(sealed_text(&text).unwrap().as_str(), "Ağ");
+        assert!(utf16_text(&[0x00], true).is_none());
+        // The same address in the three encodings Kaspersky's apps write.
+        let mail = "jane.doe@example.com";
+        let be: Vec<u8> = mail.encode_utf16().flat_map(u16::to_be_bytes).collect();
+        let le: Vec<u8> = mail.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        for bytes in [be, le, mail.as_bytes().to_vec()] {
+            assert_eq!(sealed_text(&bytes).unwrap().as_str(), mail);
+        }
+        let cyrillic: Vec<u8> = "Привет".encode_utf16().flat_map(u16::to_be_bytes).collect();
+        assert_eq!(sealed_text(&cyrillic).unwrap().as_str(), "Привет");
+        assert_eq!(sealed_text("İstanbul ğüş".as_bytes()).unwrap().as_str(), "İstanbul ğüş");
         let sealed = |bytes: &[u8]| Raw::Sealed(SecretBytes::from_slice(bytes));
         assert_eq!(number_of(&sealed(&30i64.to_le_bytes())), Some(30));
         assert_eq!(number_of(&sealed(&(-257i64).to_le_bytes())), Some(-257));
