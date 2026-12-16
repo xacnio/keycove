@@ -3,25 +3,40 @@
 //! Enabling creates a key pair in the TPM through `KeyCredentialManager`. Windows only uses the
 //! private key after the user passes Hello (face, fingerprint or PIN), and it never leaves the
 //! chip. Keycove has it sign a random challenge; the signature (RSA PKCS#1 v1.5, so the same
-//! every time) goes through HKDF into a key that wraps the vault key. That wrapped key and the
-//! challenge are stored with DPAPI in `hello.key`. The protected section has a key and file of its
-//! own (`hello-section.key`) that work the same way.
+//! every time) goes through HKDF into the Hello key.
 //!
-//! Unlocking signs the challenge again, which shows the Hello prompt, and unwraps the vault key.
-//! Without the user at the device there is no signature and no key. Turning the feature off, or
-//! removing the Hello credential, makes the file useless.
+//! Hello opens the vault only in the Windows session where the password last opened it, like
+//! Bitwarden: after a restart or signing out, the password comes first. Two files make that:
 //!
-//! Every call here blocks while the system prompt is up: run them off the UI thread.
+//! - `hello.key` (DPAPI, kept): the challenge, and the Hello key sealed by the vault key. Only
+//!   someone who already has the vault key can read the Hello key from it.
+//! - `hello.session` (this session only): the vault key sealed by the Hello key, encrypted with
+//!   `CryptProtectMemory(SAME_LOGON)`. Windows can decrypt that only in the same sign-in, so a
+//!   restart turns the file into noise.
+//!
+//! Opening with the password rewrites the session file from the kept one without asking for
+//! Hello ([`arm`]). Opening with Hello signs the challenge (the prompt) and unseals the vault key
+//! from the session file. The protected section has files and a TPM key of its own
+//! (`hello-section.*`) that work the same way.
+//!
+//! Every call that signs blocks while the system prompt is up: run it off the UI thread.
 
 use keycove_core::VaultId;
-use keycove_crypto::{Key, SecretBytes, derive_key};
 use keycove_crypto::seal::{open_key, seal_key};
+use keycove_crypto::{Key, SecretBytes, derive_key};
+use sha2::{Digest, Sha256};
 
-const FILE_VERSION: u8 = 1;
+/// Version 1 kept the vault key sealed by the Hello key, valid across restarts.
+const OLD_VERSION: u8 = 1;
+const FILE_VERSION: u8 = 2;
+const SESSION_VERSION: u8 = 1;
 const CHALLENGE_LEN: usize = 32;
+/// The session file starts with this much of the challenge's hash: decrypted in another session
+/// it comes out as noise, which shows before asking for Hello.
+const SESSION_TAG_LEN: usize = 16;
 
 /// What a Hello key opens: the vault, or the protected section inside it. Each has its own TPM
-/// key and file, so turning one off leaves the other working.
+/// key and files, so turning one off leaves the other working.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Slot {
     Vault,
@@ -36,6 +51,13 @@ impl Slot {
         }
     }
 
+    fn session_file(self) -> &'static str {
+        match self {
+            Self::Vault => "hello.session",
+            Self::Section => "hello-section.session",
+        }
+    }
+
     fn credential(self) -> &'static str {
         match self {
             Self::Vault => "Keycove",
@@ -43,54 +65,160 @@ impl Slot {
         }
     }
 
-    fn context(self, vault_id: VaultId) -> Vec<u8> {
+    /// Binds a sealed key to its slot, vault and role.
+    fn context(self, vault_id: VaultId, role: &[u8]) -> Vec<u8> {
         let mut context = match self {
             Self::Vault => b"keycove/v1/hello-vault-key".to_vec(),
             Self::Section => b"keycove/v1/hello-section-key".to_vec(),
         };
+        context.extend_from_slice(role);
         context.extend_from_slice(vault_id.as_bytes());
         context
     }
 
     fn path(self) -> std::path::PathBuf {
-        crate::store::data_dir().join(self.file())
+        dir().join(self.file())
     }
+
+    fn session_path(self) -> std::path::PathBuf {
+        dir().join(self.session_file())
+    }
+}
+
+fn dir() -> std::path::PathBuf {
+    #[cfg(all(test, windows))]
+    if let Some(dir) = tests::DIR.with(|dir| dir.borrow().clone()) {
+        return dir;
+    }
+    crate::store::data_dir()
+}
+
+/// The kept file, opened.
+struct Kept {
+    version: u8,
+    challenge: Vec<u8>,
+    /// Version 2: the Hello key sealed by the vault key. Version 1: the vault key sealed by
+    /// the Hello key.
+    sealed: Vec<u8>,
+}
+
+fn read_kept(slot: Slot) -> Result<Kept, String> {
+    let protected = std::fs::read(slot.path()).map_err(|_| "Windows Hello açık değil".to_owned())?;
+    let file = crate::platform::unprotect(&protected)?;
+    let file = file.expose();
+    let version = file.first().copied().unwrap_or_default();
+    if !matches!(version, OLD_VERSION | FILE_VERSION) || file.len() < 1 + CHALLENGE_LEN {
+        return Err("Windows Hello kaydı bozuk; parolayla aç ve yeniden etkinleştir.".into());
+    }
+    Ok(Kept { version, challenge: file[1..1 + CHALLENGE_LEN].to_vec(), sealed: file[1 + CHALLENGE_LEN..].to_vec() })
+}
+
+fn session_tag(challenge: &[u8]) -> [u8; SESSION_TAG_LEN] {
+    let digest = Sha256::digest([b"keycove/v1/hello-session".as_slice(), challenge].concat());
+    let mut tag = [0; SESSION_TAG_LEN];
+    tag.copy_from_slice(&digest[..SESSION_TAG_LEN]);
+    tag
+}
+
+/// Writes the session file: the key sealed by the Hello key, readable in this sign-in only.
+fn write_session(slot: Slot, hello_key: &Key, key: &Key, vault_id: VaultId, challenge: &[u8]) -> Result<(), String> {
+    let sealed = seal_key(hello_key, key, &slot.context(vault_id, b"/session")).map_err(|error| error.to_string())?;
+    let mut plain = vec![SESSION_VERSION];
+    plain.extend_from_slice(&session_tag(challenge));
+    plain.extend_from_slice(&u16::try_from(sealed.len()).map_err(|error| error.to_string())?.to_le_bytes());
+    plain.extend_from_slice(&sealed);
+    let protected = platform::protect_for_session(plain)?;
+    std::fs::write(slot.session_path(), protected).map_err(|error| error.to_string())
+}
+
+/// The sealed key in the session file, when it was written in this sign-in.
+fn read_session(slot: Slot, challenge: &[u8]) -> Option<Vec<u8>> {
+    let protected = std::fs::read(slot.session_path()).ok()?;
+    let plain = platform::unprotect_for_session(protected).ok()?;
+    let plain = plain.expose();
+    let rest = plain.strip_prefix(&[SESSION_VERSION])?.strip_prefix(session_tag(challenge).as_slice())?;
+    let (length, rest) = rest.split_at_checked(2)?;
+    let length = usize::from(u16::from_le_bytes([length[0], length[1]]));
+    rest.get(..length).map(<[u8]>::to_vec)
 }
 
 pub fn is_enabled(slot: Slot) -> bool {
     slot.path().exists()
 }
 
-/// Asks for Hello, then stores the key wrapped under the Hello-derived key.
+/// Whether Hello can open `slot` now: it is on, and the password opened it in this sign-in.
+/// No prompt; reads two small files.
+pub fn is_ready(slot: Slot) -> bool {
+    read_kept(slot).is_ok_and(|kept| kept.version == FILE_VERSION && read_session(slot, &kept.challenge).is_some())
+}
+
+/// Asks for Hello, then stores the Hello key under `key` and makes Hello ready for this sign-in.
 pub fn enable(slot: Slot, key: &Key, vault_id: VaultId) -> Result<(), String> {
     let challenge: [u8; CHALLENGE_LEN] = keycove_crypto::random_array().map_err(|error| error.to_string())?;
     let signature = platform::create_and_sign(slot.credential(), &challenge)?;
-    let wrapping = derive_key(signature.expose(), &challenge, "hello").map_err(|error| error.to_string())?;
-    let wrapped = seal_key(&wrapping, key, &slot.context(vault_id)).map_err(|error| error.to_string())?;
+    let hello_key = derive_key(signature.expose(), &challenge, "hello").map_err(|error| error.to_string())?;
+    write_kept(slot, &hello_key, key, vault_id, &challenge)?;
+    write_session(slot, &hello_key, key, vault_id, &challenge)
+}
+
+fn write_kept(slot: Slot, hello_key: &Key, key: &Key, vault_id: VaultId, challenge: &[u8]) -> Result<(), String> {
+    let sealed = seal_key(key, hello_key, &slot.context(vault_id, b"/kept")).map_err(|error| error.to_string())?;
     let mut file = vec![FILE_VERSION];
-    file.extend_from_slice(&challenge);
-    file.extend_from_slice(&wrapped);
+    file.extend_from_slice(challenge);
+    file.extend_from_slice(&sealed);
     let protected = crate::platform::protect(&file)?;
     std::fs::write(slot.path(), protected).map_err(|error| error.to_string())
 }
 
-/// Shows the Hello prompt and returns the key.
-pub fn unlock(slot: Slot, vault_id: VaultId) -> Result<Key, String> {
-    let protected = std::fs::read(slot.path()).map_err(|_| "Windows Hello açık değil".to_owned())?;
-    let file = crate::platform::unprotect(&protected)?;
-    let file = file.expose();
-    if file.first() != Some(&FILE_VERSION) || file.len() < 1 + CHALLENGE_LEN {
-        return Err("Windows Hello kaydı bozuk; parolayla aç ve yeniden etkinleştir.".into());
+/// After the password (or a key from elsewhere) opened `slot`: makes Hello ready for the rest of
+/// this sign-in. No prompt. Does nothing when Hello is off or already ready.
+pub fn arm(slot: Slot, key: &Key, vault_id: VaultId) {
+    let Ok(kept) = read_kept(slot) else {
+        return;
+    };
+    // A version 1 file is upgraded the next time Hello opens the vault, which has the Hello key.
+    if kept.version != FILE_VERSION || read_session(slot, &kept.challenge).is_some() {
+        return;
     }
-    let challenge = &file[1..1 + CHALLENGE_LEN];
-    let signature = platform::sign(slot.credential(), challenge)?;
-    let wrapping = derive_key(signature.expose(), challenge, "hello").map_err(|error| error.to_string())?;
-    open_key(&wrapping, &file[1 + CHALLENGE_LEN..], &slot.context(vault_id))
-        .map_err(|_| "Windows Hello anahtarı değişmiş; parolayla aç ve yeniden etkinleştir.".to_owned())
+    if let Ok(hello_key) = open_key(key, &kept.sealed, &slot.context(vault_id, b"/kept")) {
+        let _ = write_session(slot, &hello_key, key, vault_id, &kept.challenge);
+    }
 }
+
+/// Shows the Hello prompt and returns the key. Refuses before the prompt when the password has
+/// not opened `slot` in this sign-in.
+pub fn unlock(slot: Slot, vault_id: VaultId) -> Result<Key, String> {
+    let kept = read_kept(slot)?;
+    let session = match kept.version {
+        FILE_VERSION => Some(read_session(slot, &kept.challenge).ok_or_else(|| NEEDS_PASSWORD.to_owned())?),
+        _ => None,
+    };
+    let signature = platform::sign(slot.credential(), &kept.challenge)?;
+    let hello_key = derive_key(signature.expose(), &kept.challenge, "hello").map_err(|error| error.to_string())?;
+    open_with(slot, vault_id, &kept, session, &hello_key)
+}
+
+/// The part of [`unlock`] after the prompt.
+fn open_with(slot: Slot, vault_id: VaultId, kept: &Kept, session: Option<Vec<u8>>, hello_key: &Key) -> Result<Key, String> {
+    let changed = || "Windows Hello anahtarı değişmiş; parolayla aç ve yeniden etkinleştir.".to_owned();
+    match session {
+        Some(sealed) => open_key(hello_key, &sealed, &slot.context(vault_id, b"/session")).map_err(|_| changed()),
+        None => {
+            // Version 1: the vault key was sealed by the Hello key itself. Move to version 2.
+            let key = open_key(hello_key, &kept.sealed, &slot.context(vault_id, b"")).map_err(|_| changed())?;
+            write_kept(slot, hello_key, &key, vault_id, &kept.challenge)?;
+            write_session(slot, hello_key, &key, vault_id, &kept.challenge)?;
+            Ok(key)
+        }
+    }
+}
+
+/// Why Hello waits: shown on the lock screen and wherever Hello is offered.
+pub const NEEDS_PASSWORD: &str = "Bilgisayar yeniden başladığı için önce ana parolanı gir; sonra Windows Hello açılır.";
 
 pub fn disable(slot: Slot) {
     let _ = std::fs::remove_file(slot.path());
+    let _ = std::fs::remove_file(slot.session_path());
     platform::delete(slot.credential());
 }
 
@@ -175,6 +303,45 @@ mod platform {
         }
     }
 
+    /// Encrypts `plain` with a key Windows keeps for this sign-in only. Padded to whole blocks:
+    /// the reader finds the length inside.
+    pub fn protect_for_session(plain: Vec<u8>) -> Result<Vec<u8>, String> {
+        use windows::Win32::Security::Cryptography::{
+            CRYPTPROTECTMEMORY_BLOCK_SIZE, CRYPTPROTECTMEMORY_SAME_LOGON, CryptProtectMemory,
+        };
+        let block = CRYPTPROTECTMEMORY_BLOCK_SIZE as usize;
+        let mut buffer = SecretBytes::zeroed(plain.len().div_ceil(block) * block);
+        buffer.expose_mut()[..plain.len()].copy_from_slice(&plain);
+        let mut plain = plain;
+        zeroize::Zeroize::zeroize(&mut plain);
+        let data = buffer.expose_mut();
+        // SAFETY: `data` is a writable buffer of whole blocks, encrypted in place.
+        unsafe {
+            CryptProtectMemory(data.as_mut_ptr().cast(), data.len() as u32, CRYPTPROTECTMEMORY_SAME_LOGON)
+                .map_err(|error| error.message())?;
+        }
+        Ok(data.to_vec())
+    }
+
+    /// The reverse of [`protect_for_session`]. Data from another sign-in decrypts to noise, not
+    /// to an error: the caller checks what comes out.
+    pub fn unprotect_for_session(data: Vec<u8>) -> Result<SecretBytes, String> {
+        use windows::Win32::Security::Cryptography::{
+            CRYPTPROTECTMEMORY_BLOCK_SIZE, CRYPTPROTECTMEMORY_SAME_LOGON, CryptUnprotectMemory,
+        };
+        if data.is_empty() || !data.len().is_multiple_of(CRYPTPROTECTMEMORY_BLOCK_SIZE as usize) {
+            return Err("bozuk".into());
+        }
+        let mut buffer = SecretBytes::from_slice(&data);
+        let plain = buffer.expose_mut();
+        // SAFETY: `plain` is a writable buffer of whole blocks, decrypted in place.
+        unsafe {
+            CryptUnprotectMemory(plain.as_mut_ptr().cast(), plain.len() as u32, CRYPTPROTECTMEMORY_SAME_LOGON)
+                .map_err(|error| error.message())?;
+        }
+        Ok(buffer)
+    }
+
     /// The Hello prompt of a desktop app can open behind its window. Watch for it for a few
     /// seconds and bring it to the front.
     fn bring_prompt_forward() {
@@ -213,4 +380,102 @@ mod platform {
     }
 
     pub fn delete(_: &str) {}
+
+    pub fn protect_for_session(_: Vec<u8>) -> Result<Vec<u8>, String> {
+        Err("Bu sistemde desteklenmiyor".into())
+    }
+
+    pub fn unprotect_for_session(_: Vec<u8>) -> Result<SecretBytes, String> {
+        Err("Bu sistemde desteklenmiyor".into())
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    thread_local! {
+        pub static DIR: RefCell<Option<std::path::PathBuf>> = const { RefCell::new(None) };
+    }
+
+    /// Points this thread's Hello files at a fresh folder.
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("keycove-hello-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        DIR.with(|cell| *cell.borrow_mut() = Some(dir.clone()));
+        dir
+    }
+
+    #[test]
+    fn session_encryption_round_trips() {
+        let plain = b"twenty bytes of data".to_vec();
+        let sealed = platform::protect_for_session(plain.clone()).unwrap();
+        assert_eq!(sealed.len() % 16, 0);
+        assert_ne!(&sealed[..plain.len()], plain.as_slice());
+        let opened = platform::unprotect_for_session(sealed).unwrap();
+        assert_eq!(&opened.expose()[..plain.len()], plain.as_slice());
+    }
+
+    #[test]
+    fn hello_waits_for_the_password_after_a_restart() {
+        let dir = scratch("restart");
+        let (slot, vault_id) = (Slot::Vault, VaultId::generate().unwrap());
+        let (hello_key, key) = (Key::generate().unwrap(), Key::generate().unwrap());
+        let challenge = [7u8; CHALLENGE_LEN];
+        write_kept(slot, &hello_key, &key, vault_id, &challenge).unwrap();
+        assert!(is_enabled(slot) && !is_ready(slot), "no session yet: like right after a restart");
+
+        // The password opened the vault: Hello is ready, and the session file holds the key.
+        arm(slot, &key, vault_id);
+        assert!(is_ready(slot));
+        let kept = read_kept(slot).unwrap();
+        let session = read_session(slot, &kept.challenge);
+        let opened = open_with(slot, vault_id, &kept, session, &hello_key).unwrap();
+        assert_eq!(opened.as_bytes(), key.as_bytes());
+
+        // Another sign-in decrypts the session file to noise; a wrong key does not arm it.
+        std::fs::write(slot.session_path(), [0x5a; 96]).unwrap();
+        assert!(!is_ready(slot));
+        arm(slot, &Key::generate().unwrap(), vault_id);
+        assert!(!is_ready(slot));
+        assert_eq!(unlock(slot, vault_id).err().as_deref(), Some(NEEDS_PASSWORD), "refused before any prompt");
+
+        // A Hello key that does not match the session is refused.
+        arm(slot, &key, vault_id);
+        let kept = read_kept(slot).unwrap();
+        let session = read_session(slot, &kept.challenge);
+        assert!(open_with(slot, vault_id, &kept, session, &Key::generate().unwrap()).is_err());
+
+        disable_files(slot);
+        assert!(!is_enabled(slot) && !slot.session_path().exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn old_files_move_to_the_new_format() {
+        let dir = scratch("upgrade");
+        let (slot, vault_id) = (Slot::Section, VaultId::generate().unwrap());
+        let (hello_key, key) = (Key::generate().unwrap(), Key::generate().unwrap());
+        let challenge = [9u8; CHALLENGE_LEN];
+        let mut file = vec![OLD_VERSION];
+        file.extend_from_slice(&challenge);
+        file.extend_from_slice(&seal_key(&hello_key, &key, &slot.context(vault_id, b"")).unwrap());
+        std::fs::write(slot.path(), crate::platform::protect(&file).unwrap()).unwrap();
+        assert!(!is_ready(slot));
+
+        let kept = read_kept(slot).unwrap();
+        let opened = open_with(slot, vault_id, &kept, None, &hello_key).unwrap();
+        assert_eq!(opened.as_bytes(), key.as_bytes());
+        assert_eq!(read_kept(slot).unwrap().version, FILE_VERSION);
+        assert!(is_ready(slot));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// `disable` without touching the TPM credential.
+    fn disable_files(slot: Slot) {
+        let _ = std::fs::remove_file(slot.path());
+        let _ = std::fs::remove_file(slot.session_path());
+    }
 }

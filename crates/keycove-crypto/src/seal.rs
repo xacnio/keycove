@@ -70,7 +70,7 @@ pub fn open(key: &Key, sealed: &[u8], context: &[u8]) -> Result<SecretBytes> {
 
 /// Wraps one key under another (vault key under the unlock key, item key under the vault key).
 pub fn seal_key(wrapping: &Key, key: &Key, context: &[u8]) -> Result<Vec<u8>> {
-    seal(wrapping, key.as_bytes(), context)
+    seal(wrapping, &key.as_bytes(), context)
 }
 
 pub fn open_key(wrapping: &Key, sealed: &[u8], context: &[u8]) -> Result<Key> {
@@ -78,7 +78,7 @@ pub fn open_key(wrapping: &Key, sealed: &[u8], context: &[u8]) -> Result<Key> {
 }
 
 fn cipher(key: &Key) -> XChaCha20Poly1305 {
-    XChaCha20Poly1305::new_from_slice(key.as_bytes()).expect("keys are 32 bytes")
+    XChaCha20Poly1305::new_from_slice(&key.as_bytes()).expect("keys are 32 bytes")
 }
 
 fn associated_data(header: &[u8], context: &[u8]) -> Vec<u8> {

@@ -28,6 +28,8 @@ pub(super) struct State {
     unlock_message: Option<SharedString>,
     settings_message: Option<(SharedString, bool)>,
     hello_enabled: bool,
+    /// Hello can open the section now: see [`crate::hello::is_ready`].
+    hello_ready: bool,
     /// Last time the user was in the section, for locking it again.
     used_at: Instant,
     /// "Remove the section" was clicked once and waits for the second click.
@@ -67,6 +69,7 @@ impl State {
                 unlock_message: None,
                 settings_message: None,
                 hello_enabled: crate::hello::is_enabled(Slot::Section),
+                hello_ready: crate::hello::is_ready(Slot::Section),
                 used_at: Instant::now(),
                 confirm_remove: false,
             },
@@ -144,6 +147,12 @@ impl VaultView {
     }
 
     fn section_opened(&mut self, cx: &mut Context<Self>) {
+        if self.protected.hello_enabled
+            && let Some(key) = self.vault().export_section_key()
+        {
+            crate::hello::arm(Slot::Section, &key, self.vault().header().vault_id);
+            self.protected.hello_ready = crate::hello::is_ready(Slot::Section);
+        }
         self.protected.used_at = Instant::now();
         self.protected.unlock_message = None;
         self.selected = None;
@@ -300,6 +309,7 @@ impl VaultView {
         if self.protected.hello_enabled {
             crate::hello::disable(Slot::Section);
             self.protected.hello_enabled = false;
+            self.protected.hello_ready = false;
             self.protected.settings_message = Some(("Bölüm için Windows Hello kapatıldı".into(), true));
             cx.notify();
             return;
@@ -320,6 +330,7 @@ impl VaultView {
                 this.protected.settings_message = Some(match result {
                     Ok(()) => {
                         this.protected.hello_enabled = true;
+                        this.protected.hello_ready = true;
                         ("Hazır: bölümü Windows Hello ile açabilirsin".into(), true)
                     }
                     Err(error) => (error.into(), false),
@@ -344,6 +355,7 @@ impl VaultView {
             Ok(moved) => {
                 crate::hello::disable(Slot::Section);
                 self.protected.hello_enabled = false;
+                self.protected.hello_ready = false;
                 (format!("Korumalı bölüm kaldırıldı; {moved} öğe artık ana parolayla açılıyor.").into(), true)
             }
             Err(error) => (format!("Kaldırılamadı: {error}").into(), false),
@@ -474,7 +486,7 @@ impl VaultView {
                             .w_full()
                             .on_click(cx.listener(|this, _, _, cx| this.unlock_section(cx))),
                     )
-                    .when(page.hello_enabled, |column| {
+                    .when(page.hello_ready, |column| {
                         column.child(
                             theme::secondary_button("section-hello")
                                 .w_full()

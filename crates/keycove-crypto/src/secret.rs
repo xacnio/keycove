@@ -140,37 +140,102 @@ impl PartialEq for SecretBytes {
 impl Eq for SecretBytes {}
 
 /// A 256-bit symmetric key in protected memory.
-pub struct Key(SecretBytes);
+///
+/// On Windows the key also stays encrypted in place (`CryptProtectMemory`, same process) and is
+/// decrypted into a short-lived copy only while it is used: a dump or a read of this process's
+/// memory from outside finds noise, since the key for that lives in the kernel and works only
+/// inside this process.
+pub struct Key {
+    stored: SecretBytes,
+    /// Whether `stored` is encrypted; false where the system cannot do it.
+    sealed: bool,
+}
 
 impl Key {
     pub const LEN: usize = 32;
 
     pub fn generate() -> Result<Self> {
-        SecretBytes::random(Self::LEN).map(Self)
+        SecretBytes::random(Self::LEN).map(Self::store)
     }
 
     /// Takes the bytes and wipes `bytes`.
     pub fn from_array(bytes: &mut [u8; Self::LEN]) -> Self {
-        let key = Self(SecretBytes::from_slice(bytes));
+        let key = Self::store(SecretBytes::from_slice(bytes));
         bytes.zeroize();
         key
     }
 
     pub fn from_secret(secret: SecretBytes) -> Result<Self> {
         if secret.len() == Self::LEN {
-            Ok(Self(secret))
+            Ok(Self::store(secret))
         } else {
             Err(Error::Malformed)
         }
     }
 
-    pub fn as_bytes(&self) -> &[u8] {
-        self.0.expose()
+    fn store(mut stored: SecretBytes) -> Self {
+        let sealed = in_process::protect(stored.expose_mut());
+        Self { stored, sealed }
+    }
+
+    /// The key, in a copy wiped when it is dropped. Keep it only as long as it is needed.
+    pub fn as_bytes(&self) -> KeyBytes {
+        let mut copy = self.stored.try_clone();
+        if self.sealed {
+            in_process::unprotect(copy.expose_mut());
+        }
+        KeyBytes(copy)
     }
 
     pub fn try_clone(&self) -> Self {
-        Self(self.0.try_clone())
+        Self::store(self.as_bytes().0)
     }
+}
+
+/// A key's bytes, decrypted for a moment; wiped on drop.
+#[derive(Debug, PartialEq, Eq)]
+pub struct KeyBytes(SecretBytes);
+
+impl std::ops::Deref for KeyBytes {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        self.0.expose()
+    }
+}
+
+#[cfg(windows)]
+mod in_process {
+    use windows::Win32::Security::Cryptography::{
+        CRYPTPROTECTMEMORY_BLOCK_SIZE, CRYPTPROTECTMEMORY_SAME_PROCESS, CryptProtectMemory, CryptUnprotectMemory,
+    };
+
+    /// Encrypts `data` in place for this process only. False if it stayed as it was.
+    pub fn protect(data: &mut [u8]) -> bool {
+        if data.is_empty() || !data.len().is_multiple_of(CRYPTPROTECTMEMORY_BLOCK_SIZE as usize) {
+            return false;
+        }
+        // SAFETY: `data` is a writable buffer of whole blocks.
+        unsafe { CryptProtectMemory(data.as_mut_ptr().cast(), data.len() as u32, CRYPTPROTECTMEMORY_SAME_PROCESS).is_ok() }
+    }
+
+    pub fn unprotect(data: &mut [u8]) {
+        // SAFETY: as in `protect`; the buffer was encrypted there.
+        let decrypted = unsafe {
+            CryptUnprotectMemory(data.as_mut_ptr().cast(), data.len() as u32, CRYPTPROTECTMEMORY_SAME_PROCESS)
+        };
+        // Cannot fail for a buffer `protect` accepted; a wrong key would only fail to open blobs.
+        debug_assert!(decrypted.is_ok());
+    }
+}
+
+#[cfg(not(windows))]
+mod in_process {
+    pub fn protect(_: &mut [u8]) -> bool {
+        false
+    }
+
+    pub fn unprotect(_: &mut [u8]) {}
 }
 
 impl fmt::Debug for Key {
@@ -180,8 +245,9 @@ impl fmt::Debug for Key {
 }
 
 impl PartialEq for Key {
+    /// Constant time in the key bytes.
     fn eq(&self, other: &Self) -> bool {
-        self.0 == other.0
+        self.as_bytes().ct_eq(&other.as_bytes()).into()
     }
 }
 
@@ -232,5 +298,23 @@ mod tests {
         assert_eq!(SecretBytes::from_slice(b"abc"), SecretBytes::from_slice(b"abc"));
         assert_ne!(SecretBytes::from_slice(b"abc"), SecretBytes::from_slice(b"abd"));
         assert_ne!(Key::generate().unwrap(), Key::generate().unwrap());
+    }
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::*;
+
+    #[test]
+    fn keys_stay_encrypted_in_memory() {
+        let mut bytes = [42u8; Key::LEN];
+        let key = Key::from_array(&mut bytes);
+        assert_eq!(bytes, [0; Key::LEN], "the source is wiped");
+        assert_eq!(&*key.as_bytes(), &[42u8; Key::LEN]);
+        assert_eq!(&*key.try_clone().as_bytes(), &[42u8; Key::LEN]);
+        if cfg!(windows) {
+            assert!(key.sealed);
+            assert_ne!(key.stored.expose(), &[42u8; Key::LEN], "stored encrypted");
+        }
     }
 }
