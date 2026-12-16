@@ -62,6 +62,8 @@ pub const FIELD: u32 = 0x141417;
 pub const RAISED: u32 = 0x19191d;
 pub const HOVER: u32 = 0x1c1c21;
 pub const SELECTED: u32 = 0x212128;
+/// Under the pointer while the button is held down.
+pub const PRESSED: u32 = 0x26262e;
 
 // Lines.
 pub const LINE: u32 = 0x24242b;
@@ -75,6 +77,7 @@ pub const MUTE: u32 = 0x6b6b76;
 // The accent: fills use ACCENT, text and small icons the lighter ACCENT_TEXT.
 pub const ACCENT: u32 = 0x6d5efc;
 pub const ACCENT_HOVER: u32 = 0x7d70fd;
+pub const ACCENT_PRESSED: u32 = 0x5d4fe6;
 pub const ACCENT_TEXT: u32 = 0xa99fff;
 pub const ON_ACCENT: u32 = 0xffffff;
 
@@ -174,6 +177,7 @@ pub fn nav_row(id: impl Into<SharedString>, glyph: &str, label: &'static str, on
         .cursor_pointer()
         .when(on, |row| row.bg(rgb(SELECTED)))
         .when(!on, |row| row.hover(|style| style.bg(rgb(HOVER)).text_color(rgb(TEXT))))
+        .active(|style| style.bg(rgb(PRESSED)))
         .child(icon(glyph, if on { ACCENT_TEXT } else { MUTE }, 15.))
         .child(div().flex_1().min_w_0().child(label))
 }
@@ -203,6 +207,7 @@ pub fn primary_button(id: impl Into<SharedString>, label: impl Into<SharedString
             .font_weight(gpui::FontWeight::MEDIUM)
             .cursor_pointer()
             .hover(|style| style.bg(rgb(ACCENT_HOVER)))
+            .active(|style| style.bg(rgb(ACCENT_PRESSED)))
             .child(label.into()),
     )
 }
@@ -226,7 +231,8 @@ pub fn secondary_button(id: impl Into<SharedString>) -> Stateful<Div> {
             .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(rgb(TEXT))
             .cursor_pointer()
-            .hover(|style| style.bg(rgb(HOVER)).border_color(rgb(LINE_STRONG))),
+            .hover(|style| style.bg(rgb(HOVER)).border_color(rgb(LINE_STRONG)))
+            .active(|style| style.bg(rgb(PRESSED))),
     )
 }
 
@@ -243,6 +249,7 @@ pub fn icon_button(id: impl Into<SharedString>, glyph: &str, color: u32) -> Stat
             .justify_center()
             .cursor_pointer()
             .hover(|style| style.bg(rgb(HOVER)))
+            .active(|style| style.bg(rgb(PRESSED)))
             .child(icon(glyph, color, 15.)),
     )
 }
@@ -263,6 +270,7 @@ pub fn choice(id: impl Into<SharedString>, on: bool) -> Stateful<Div> {
             .font_weight(gpui::FontWeight::MEDIUM)
             .cursor_pointer()
             .border_1()
+            .active(|style| style.bg(rgb(PRESSED)))
             .when(on, |chip| chip.bg(rgb(SELECTED)).border_color(rgb(LINE_STRONG)).text_color(rgb(TEXT)))
             .when(!on, |chip| {
                 chip.border_color(rgb(LINE))
@@ -283,7 +291,7 @@ pub fn toggle(on: bool) -> AnyElement {
         .flex()
         .when(on, |track| track.justify_end().bg(rgb(ACCENT)))
         .when(!on, |track| track.bg(rgb(LINE_STRONG)))
-        .child(div().size(px(14.)).rounded_full().bg(rgb(0xffffff)))
+        .child(crate::motion::slide_knob(div().size(px(14.)).rounded_full().bg(rgb(0xffffff)), on, 14.))
         .into_any_element()
 }
 

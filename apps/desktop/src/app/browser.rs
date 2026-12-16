@@ -73,6 +73,7 @@ impl Keycove {
             Request::Status => Response::Status {
                 state: self.vault_state(),
                 paired,
+                reduce_motion: crate::motion::reduced(),
             },
             Request::Pair { browser, code } => {
                 let client = envelope.client.unwrap_or_default();
@@ -254,15 +255,18 @@ impl Keycove {
                             .on_click(cx.listener(|this, _, _, cx| this.answer_pair(true, cx))),
                     ),
             );
-        Some(
+        // The backdrop fades in and the dialog rises into place, once per request.
+        let serial = self.pair_serial;
+        let dialog = crate::motion::enter(dialog, SharedString::from(format!("pair-dialog-{serial}")), 12.);
+        Some(crate::motion::fade(
             div()
                 .id("pairing")
                 .absolute()
                 .inset_0()
                 .occlude()
                 .bg(rgba(0x000000a6))
-                .child(centered(dialog))
-                .into_any_element(),
-        )
+                .child(centered(dialog)),
+            SharedString::from(format!("pair-backdrop-{serial}")),
+        ))
     }
 }

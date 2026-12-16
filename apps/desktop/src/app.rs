@@ -80,11 +80,13 @@ impl Keycove {
                 }
             }
         });
+        let settings = store::load_settings();
+        crate::motion::apply(settings.motion);
         let mut app = Self {
             phase: Phase::Broken(SharedString::default()),
             busy: false,
             error: None,
-            settings: store::load_settings(),
+            settings,
             last_input: Instant::now(),
             pending_pair: None,
             pair_serial: 0,
@@ -444,6 +446,16 @@ impl Render for Keycove {
             ),
         };
         let open = matches!(self.phase, Phase::Open(_));
+        // Each screen (setup, unlock, the open vault…) fades in when it takes over.
+        let screen = match &self.phase {
+            Phase::Setup { .. } => "screen-setup",
+            Phase::Unlock { .. } => "screen-unlock",
+            Phase::Kit { .. } => "screen-kit",
+            Phase::Join(_) => "screen-join",
+            Phase::Open(_) => "screen-open",
+            Phase::Broken(_) => "screen-broken",
+        };
+        let body = crate::motion::fade(div().size_full().child(body), screen);
         div()
             .id("root")
             .relative()

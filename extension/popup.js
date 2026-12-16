@@ -20,7 +20,7 @@ const escape = (text) =>
 
 function stateView(title, text, buttonLabel, onClick) {
   showTabs(false);
-  main.innerHTML = `<div class="state"><h2>${escape(title)}</h2><p>${escape(text)}</p>${
+  main.innerHTML = `<div class="state rise"><h2>${escape(title)}</h2><p>${escape(text)}</p>${
     buttonLabel ? `<button id="act">${escape(buttonLabel)}</button>` : ""
   }</div>`;
   if (buttonLabel) document.getElementById("act").addEventListener("click", onClick);
@@ -49,10 +49,23 @@ function showTabs(visible) {
   }
 }
 
+/** Plays a CSS entrance again on an element that is already in the page. */
+function replay(element, name) {
+  element.classList.remove(name);
+  void element.offsetWidth;
+  element.classList.add(name);
+}
+
+/** Keycove's animation setting (sent with its status), or the system's. */
+const reduced = () =>
+  document.documentElement.classList.contains("reduce-motion") || matchMedia("(prefers-reduced-motion: reduce)").matches;
+
 function selectTab(name) {
   for (const button of tabs.querySelectorAll(".tab")) button.classList.toggle("on", button.dataset.tab === name);
+  const switched = (name === "logins") === main.hidden;
   main.hidden = name !== "logins";
   generatorView.hidden = name !== "generator";
+  if (switched) replay(name === "logins" ? main : generatorView, "fade");
   if (name === "generator" && !current) generate();
 }
 
@@ -74,6 +87,7 @@ async function render() {
   addButton.hidden = true;
 
   const status = await send({ op: "state" });
+  document.documentElement.classList.toggle("reduce-motion", status.reduceMotion === true);
   if (status.error === "no_host") {
     return stateView("Keycove bulunamadı", "Masaüstü uygulamasını kurup bir kez aç; eklenti onu kendiliğinden bulur.");
   }
@@ -129,12 +143,14 @@ let here = [];
 let nearby = [];
 let nearbyOpen = false;
 
-const loginRow = (item) => {
+/** One login; index staggers its entrance, and -1 shows it without one. */
+const loginRow = (item, index = -1) => {
   // For another subdomain the address says more than the username, so it comes first.
   const user = escape(item.username || "kullanıcı adı yok");
   const sub = item.nearby && item.host ? `<span class="host">${escape(item.host)}</span> · ${user}` : user;
   const wide = item.nearby ? " data-wide" : "";
-  return `<div class="row${item.nearby ? " near" : ""}">
+  const rise = index >= 0 ? `class="row rise${item.nearby ? " near" : ""}" style="--i:${Math.min(index, 10)}"` : `class="row${item.nearby ? " near" : ""}"`;
+  return `<div ${rise}>
     <div class="avatar">${escape((item.title || "?").charAt(0).toUpperCase())}</div>
     <div class="text"><div class="title">${escape(item.title)}</div><div class="sub">${sub}</div></div>
     ${item.has_totp ? `<button class="code" data-totp="${escape(item.id)}"${wide} title="Doğrulama kodunu kopyala">2FA</button>` : ""}
@@ -142,16 +158,17 @@ const loginRow = (item) => {
   </div>`;
 };
 
-function showLogins() {
+/** nimate: the whole list rises in (first show), or only the other logins (opened later). */
+function showLogins(animate = "all") {
   let html = here.length
-    ? here.map(loginRow).join("")
+    ? here.map((item, index) => loginRow(item, animate === "all" ? index : -1)).join("")
     : `<p class="note">${escape(host)} için kayıtlı giriş yok.<br>
       Giriş yaptığında Keycove kaydetmeyi önerir.<br><button class="fill" data-add>Keycove'da ekle</button></p>`;
   if (nearby.length) {
     html += `<button class="nearby-toggle${nearbyOpen ? " open" : ""}" data-nearby>
       <svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>Bu sitenin diğer girişleri
       <span class="hint">${nearby.length}</span></button>`;
-    if (nearbyOpen) html += nearby.map(loginRow).join("");
+    if (nearbyOpen) html += nearby.map((item, index) => loginRow(item, animate === "none" ? -1 : index)).join("");
   }
   main.innerHTML = html;
 }
@@ -161,7 +178,7 @@ main.addEventListener("click", async (event) => {
   if (event.target.closest("[data-nearby]")) {
     nearbyOpen = !nearbyOpen;
     chrome.storage.local.set({ nearbyOpen });
-    showLogins();
+    showLogins("nearby");
     return;
   }
   const fillButton = event.target.closest("[data-fill]");
@@ -286,6 +303,10 @@ const charSpan = (ch) =>
 /** Lets the password settle out of random glyphs, left to right. */
 function decode(text) {
   cancelAnimationFrame(animation);
+  if (reduced()) {
+    passwordView.innerHTML = [...text].map(charSpan).join("");
+    return;
+  }
   const pool =
     CLASSES.map((name) => (rules[name] ? (name === "symbols" ? rules.symbolSet : GLYPHS[name]) : "")).join("") || "#";
   const duration = Math.min(420, 120 + 8 * text.length);

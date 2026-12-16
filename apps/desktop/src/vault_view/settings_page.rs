@@ -157,6 +157,8 @@ impl VaultView {
 
     fn set_setting(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut store::Settings)) {
         edit(&mut self.settings);
+        crate::motion::apply(self.settings.motion);
+        crate::motion::flipped();
         let seconds = self.settings.clipboard_seconds;
         self.generator.update(cx, |generator, _| generator.set_clipboard_seconds(seconds));
         if let Err(error) = store::save_settings(&self.settings) {
@@ -190,6 +192,7 @@ impl VaultView {
     }
 
     fn toggle_hello(&mut self, cx: &mut Context<Self>) {
+        crate::motion::flipped();
         let page = &mut self.settings_page;
         if page.hello_busy {
             return;
@@ -389,7 +392,7 @@ impl VaultView {
             Section::Sync => vec![self.render_sync(cx), self.render_backup(cx)],
             Section::Import => vec![self.render_import(cx)],
             Section::Browser => vec![self.render_browsers(cx), self.render_never_save(cx)],
-            Section::App => vec![self.render_background(cx)],
+            Section::App => vec![self.render_background(cx), self.render_motion(cx)],
             Section::About => vec![render_about(), render_notices()],
         };
         let entry = |section: Section| {
@@ -435,7 +438,11 @@ impl VaultView {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(current.label()),
                             )
-                            .children(sections),
+                            .child(crate::motion::enter(
+                                div().flex().flex_col().gap(px(12.)).children(sections),
+                                SharedString::from(format!("section-{}", current.id())),
+                                6.,
+                            )),
                     ),
             )
             .into_any_element()
@@ -509,6 +516,7 @@ impl VaultView {
     }
 
     fn toggle_autostart(&mut self, cx: &mut Context<Self>) {
+        crate::motion::flipped();
         let page = &mut self.settings_page;
         let on = !page.autostart;
         match crate::platform::set_autostart(on) {
@@ -569,6 +577,35 @@ impl VaultView {
                 .children(page.autostart_error.as_ref().map(|error| {
                     div().pt(px(4.)).text_size(px(12.)).text_color(rgb(DANGER)).child(error.clone())
                 }))
+                .into_any_element(),
+        )
+    }
+
+    fn render_motion(&self, cx: &mut Context<Self>) -> AnyElement {
+        use crate::motion::Motion;
+        let current = self.settings.motion;
+        let hint = match current {
+            Motion::System if crate::motion::system_reduced() => {
+                "Windows'ta animasyon efektleri kapalı; Keycove de hareketsiz açılıyor."
+            }
+            Motion::System => "Windows'taki \"Animasyon efektleri\" ayarına uyar; şu an açık.",
+            Motion::Full => "Öğeler, sayfalar ve bildirimler kısa bir geçişle belirir.",
+            Motion::Reduced => "Her şey olduğu yerde, kaydırma ve solma olmadan belirir.",
+        };
+        section(
+            "Sparkle",
+            "Animasyonlar",
+            "Eklenen öğeler ve açılan sayfalar kısa bir geçişle belirir. Tarayıcı eklentisi de buna uyar.",
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(div().flex().gap(px(5.)).children(Motion::ALL.map(|choice| {
+                    theme::choice(SharedString::from(format!("motion-{choice:?}")), current == choice)
+                        .child(choice.label())
+                        .on_click(cx.listener(move |this, _, _, cx| this.set_setting(cx, |settings| settings.motion = choice)))
+                })))
+                .child(div().text_size(px(11.5)).text_color(rgb(MUTE)).child(hint))
                 .into_any_element(),
         )
     }

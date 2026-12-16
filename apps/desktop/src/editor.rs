@@ -365,6 +365,12 @@ impl Editor {
         if let Some(input) = self.input(Field::Password) {
             input.update(cx, |input, cx| input.set_masked(false, window, cx));
         }
+        if crate::motion::reduced() {
+            self.scramble = None;
+            self._scramble_task = None;
+            self.set(Field::Password, password.expose(), window, cx);
+            return;
+        }
         self.scramble = Some((password, Instant::now()));
         self._scramble_task = Some(cx.spawn_in(window, async move |this, cx| {
             loop {
@@ -740,6 +746,7 @@ impl Editor {
                             .child(theme::toggle(virtual_on))
                             .child("Sanal kart")
                             .on_click(cx.listener(move |this, _, _, cx| {
+                                crate::motion::flipped();
                                 this.card_virtual = Some(!virtual_on);
                                 cx.notify();
                             })),
@@ -876,7 +883,7 @@ impl Render for Editor {
                                 }),
                         )
                         .when(field == Field::Password && self.rules_open, |column| {
-                            column.child(self.render_rules(cx))
+                            column.child(crate::motion::enter(div().flex().flex_col().child(self.render_rules(cx)), "rules-open", 6.))
                         })
                         .when(field == Field::Url && self.kind == ItemKind::Login, |column| {
                             column.child(self.render_url_match(cx))

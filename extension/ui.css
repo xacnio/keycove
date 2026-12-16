@@ -41,3 +41,17 @@ button:focus-visible, .row:focus-visible { outline: 2px solid var(--accent-text)
 .mono { font-family: "Cascadia Code", Consolas, monospace; }
 .mute { color: var(--mute); }
 .dim { color: var(--dim); }
+
+/* Motion: short, and off when Keycove's setting or the system asks for less. */
+button { transition: background-color .12s, border-color .12s, color .12s, box-shadow .15s, transform .08s; }
+button:active:not(:disabled) { transform: translateY(1px); }
+@keyframes rise { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
+@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+.rise { animation: rise .22s cubic-bezier(.2, .7, .3, 1) both; animation-delay: calc(var(--i, 0) * 18ms); }
+.fade { animation: fade .16s ease-out both; }
+html.reduce-motion *, html.reduce-motion *::before, html.reduce-motion *::after {
+  animation: none !important; transition: none !important; transform: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; transform: none !important; }
+}

@@ -117,7 +117,13 @@ pub struct Reply {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Response {
     Paired { token: String },
-    Status { state: VaultState, paired: bool },
+    /// `reduce_motion`: the extension's pages follow Keycove's animation setting.
+    Status {
+        state: VaultState,
+        paired: bool,
+        #[serde(default)]
+        reduce_motion: bool,
+    },
     Ok,
     Logins { items: Vec<LoginSummary> },
     Credentials {

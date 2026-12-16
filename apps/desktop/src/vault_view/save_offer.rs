@@ -177,7 +177,7 @@ impl Render for SaveOffer {
             .font_family("Geist")
             .text_size(px(13.))
             .child(titlebar)
-            .child(body)
+            .child(crate::motion::enter(body, "offer-body", 8.))
     }
 }
 

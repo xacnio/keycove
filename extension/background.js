@@ -82,7 +82,7 @@ const isWeb = (url) => /^https?:\/\//i.test(url || "");
 
 async function state() {
   const reply = await call({ type: "status" });
-  if (reply.type === "status") return { state: reply.state, paired: reply.paired };
+  if (reply.type === "status") return { state: reply.state, paired: reply.paired, reduceMotion: reply.reduce_motion === true };
   return { error: reply.code, message: reply.message };
 }
 

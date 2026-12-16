@@ -112,7 +112,7 @@ impl Render for QuickAdd {
             .font_family("Geist")
             .text_size(px(13.))
             .child(titlebar)
-            .child(div().flex_1().min_h_0().child(self.editor.clone()))
+            .child(crate::motion::enter(div().flex_1().min_h_0().child(self.editor.clone()), "quick-body", 8.))
     }
 }
 

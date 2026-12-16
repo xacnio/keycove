@@ -86,6 +86,11 @@ impl GeneratorView {
     fn regenerate(&mut self, cx: &mut Context<Self>) {
         self.password = generate(&self.rules).ok();
         self.copied = false;
+        if crate::motion::reduced() {
+            self.scramble = None;
+            cx.notify();
+            return;
+        }
         self.scramble = Some(Instant::now());
         self._ticker = Some(cx.spawn(async move |this, cx| {
             loop {
@@ -160,7 +165,10 @@ impl Render for GeneratorView {
             )
             .child(theme::toggle(on))
             .child(div().text_size(px(12.5)).child(label))
-            .on_click(cx.listener(move |this, _, _, cx| this.change(cx, edit)))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                crate::motion::flipped();
+                this.change(cx, edit)
+            }))
         };
         let preset = |length: usize| {
             let on = self.rules.length == length;

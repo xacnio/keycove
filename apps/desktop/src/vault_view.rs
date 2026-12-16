@@ -97,6 +97,10 @@ pub struct VaultView {
     editor: Option<Entity<Editor>>,
     generator: Entity<GeneratorView>,
     toast: Option<(SharedString, Instant)>,
+    /// Counts toasts, so each new one plays its entrance.
+    toast_serial: usize,
+    /// Bumped when the page changes, so the new page's rows play their entrance.
+    view_epoch: usize,
     settings_page: settings_page::State,
     audit_page: audit_page::State,
     cloud: cloud_sync::State,
@@ -136,6 +140,8 @@ impl VaultView {
             editor: None,
             generator,
             toast: None,
+            toast_serial: 0,
+            view_epoch: 0,
             settings_page,
             audit_page: audit_page::State::default(),
             cloud: cloud_sync::State::load(),
@@ -233,7 +239,7 @@ impl VaultView {
                 self.revealed = None;
             }
         if let Some((_, since)) = &self.toast
-            && since.elapsed() > Duration::from_millis(2600) {
+            && since.elapsed() > TOAST_LIFE {
                 self.toast = None;
             }
         self.cloud_tick(cx);
@@ -331,6 +337,7 @@ impl VaultView {
 
     fn set_category(&mut self, category: Category, cx: &mut Context<Self>) {
         self.category = category;
+        self.view_epoch += 1;
         self.editor = None;
         self.authenticators.clear();
         if category == Category::Authenticator {
@@ -366,6 +373,7 @@ impl VaultView {
 
     fn notify_toast(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.toast = Some((text.into(), Instant::now()));
+        self.toast_serial += 1;
         cx.notify();
     }
 
@@ -498,6 +506,16 @@ impl Render for VaultView {
                 .child(content)
                 .into_any_element()
         };
+        // Pages fade in when switched to; an item's details and the editor rise into place.
+        let epoch = self.view_epoch;
+        let page = |content: AnyElement| {
+            crate::motion::fade(div().flex_1().min_w_0().flex().child(page(content)), SharedString::from(format!("page-{epoch}")))
+        };
+        let detail_key: SharedString = match (&self.editor, self.selected) {
+            (Some(editor), _) => format!("editor-{}", editor.entity_id()).into(),
+            (None, Some(id)) => format!("detail-{id}").into(),
+            (None, None) => "detail-none".into(),
+        };
         let main: AnyElement = match self.category {
             Category::Generator => page(self.generator.clone().into_any_element()),
             Category::Settings => page(self.render_settings(cx)),
@@ -508,7 +526,11 @@ impl Render for VaultView {
                 .flex()
                 .min_w_0()
                 .child(self.render_list(cx))
-                .child(self.render_detail(window, cx))
+                .child(crate::motion::enter(
+                    div().flex_1().min_w_0().h_full().flex().child(self.render_detail(window, cx)),
+                    detail_key,
+                    8.,
+                ))
                 .into_any_element(),
         };
         div()
@@ -517,9 +539,14 @@ impl Render for VaultView {
             .flex()
             .child(self.render_sidebar(cx))
             .child(div().flex_1().min_w_0().flex().child(main))
-            .children(self.toast.as_ref().map(|(text, _)| toast(text.clone())))
+            .children(self.toast.as_ref().map(|(text, _)| {
+                toast(text.clone(), SharedString::from(format!("toast-{}", self.toast_serial)))
+            }))
     }
 }
+
+/// How long a toast stays.
+const TOAST_LIFE: Duration = Duration::from_millis(2600);
 
 /// The sidebar's width, panel and margin together.
 const SIDEBAR: f32 = 248.;
@@ -702,7 +729,8 @@ impl VaultView {
                 cx.notify();
             }))
         };
-        let row = |id: ItemId| -> Option<AnyElement> {
+        let epoch = self.view_epoch;
+        let row = |index: usize, id: ItemId| -> Option<AnyElement> {
             let entry = vault.entry(id)?;
             let on = self.selected == Some(id);
             let overview = &entry.overview;
@@ -742,6 +770,11 @@ impl VaultView {
                     .on_click(cx.listener(move |this, _, _, cx| this.select(Some(id), cx)))
                     .into_any_element(),
             )
+            .map(|row| {
+                // Rows fade up into place: all of them, staggered, on a new page; one at a time
+                // as items are added or come into the search results.
+                crate::motion::enter_after(div().flex_shrink_0().flex().flex_col().child(row), SharedString::from(format!("row-{epoch}-{id}")), 6., index)
+            })
         };
         let mut rows: Vec<AnyElement> = Vec::new();
         if self.category == Category::Kind(ItemKind::Card) {
@@ -763,10 +796,11 @@ impl VaultView {
             groups.sort_by_key(|(name, _)| (name.is_empty(), name.to_lowercase()));
             for (name, members) in groups {
                 rows.push(list_heading(if name.is_empty() { "Diğer" } else { &name }, members.len()));
-                rows.extend(members.into_iter().filter_map(row));
+                let start = rows.len();
+                rows.extend(members.into_iter().enumerate().filter_map(|(index, id)| row(start + index, id)));
             }
         } else {
-            rows.extend(ids.iter().filter_map(|&id| row(id)));
+            rows.extend(ids.iter().enumerate().filter_map(|(index, &id)| row(index, id)));
         }
         div()
             .w(px(290.))
@@ -1575,7 +1609,8 @@ fn countdown(fraction: f32, left: u32, low: bool) -> impl IntoElement {
         )
 }
 
-fn toast(text: SharedString) -> impl IntoElement {
+/// A note at the bottom that rises in and fades away; key is new for each toast.
+fn toast(text: SharedString, key: SharedString) -> impl IntoElement {
     div()
         .absolute()
         .bottom(px(20.))
@@ -1583,7 +1618,7 @@ fn toast(text: SharedString) -> impl IntoElement {
         .right_0()
         .flex()
         .justify_center()
-        .child(
+        .child(crate::motion::toast(
             div()
                 .h(px(34.))
                 .px(px(12.))
@@ -1598,7 +1633,9 @@ fn toast(text: SharedString) -> impl IntoElement {
                 .text_size(px(12.5))
                 .child(icon("Check", theme::SUCCESS, 14.))
                 .child(text),
-        )
+            key,
+            TOAST_LIFE,
+        ))
 }
 
 fn group_digits(code: &str) -> String {
