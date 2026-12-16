@@ -1,0 +1,145 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Güvenlik denetimi -->
+    <string name="tools_audit_title">Güvenlik denetimi</string>
+    <string name="tools_audit_local">Tarama bu telefonda yapılır. Düzeltmek için bir öğeye dokun.</string>
+    <string name="tools_audit_scan_failed">Tarama başarısız: %1$s</string>
+    <string name="tools_audit_breach_failed">Sızıntı kontrolü yapılamadı: %1$s</string>
+    <string name="tools_audit_none_breached">Parolaların bilinen sızıntılarda bulunmadı</string>
+    <string name="tools_audit_breach_button">Sızıntı kontrolü</string>
+    <string name="tools_audit_breach_title">Sızıntılar çevrimiçi kontrol edilsin mi?</string>
+    <string name="tools_audit_breach_explain">Keycove, parolalarının bilinen veri sızıntılarında olup olmadığını Have I Been Pwned’a sorar. Bu telefondan her parolanın SHA-1 özetinin yalnızca ilk 5 karakteri çıkar; parola ya da özetin tamamı asla gitmez. Cevaplar burada eşleştirilir. İnternet bağlantısı gerekir.</string>
+    <string name="tools_audit_breach_go">Kontrol et</string>
+    <string name="tools_audit_checking">Kontrol ediliyor…</string>
+    <string name="tools_audit_checking_count">Kontrol ediliyor… %1$d/%2$d</string>
+    <string name="tools_audit_rescan">Yeniden tara</string>
+    <string name="tools_audit_breach_note">Sızıntı kontrolü isteğe bağlıdır ve internete çıkar: Have I Been Pwned’a her parolanın SHA-1 özetinin yalnızca ilk 5 karakteri gider; parola ya da özetin tamamı gitmez.</string>
+    <string name="tools_audit_breach_done">Sızıntı kontrolü yapıldı (Have I Been Pwned · yalnızca özetlerin ilk 5 karakteri gönderildi).</string>
+    <plurals name="tools_audit_scanned">
+        <item quantity="one">%1$d giriş tarandı</item>
+        <item quantity="other">%1$d giriş tarandı</item>
+    </plurals>
+    <plurals name="tools_audit_attention">
+        <item quantity="one">%1$d tanesinde düzeltilecek bir şey var</item>
+        <item quantity="other">%1$d tanesinde düzeltilecek bir şey var</item>
+    </plurals>
+    <string name="tools_audit_breached">Sızdırılmış</string>
+    <string name="tools_audit_breached_hint">Bilinen sızıntılarda var</string>
+    <string name="tools_audit_weak">Zayıf</string>
+    <string name="tools_audit_weak_hint">Kolay tahmin edilir</string>
+    <string name="tools_audit_reused">Tekrar kullanılan</string>
+    <string name="tools_audit_reused_hint">Biri sızarsa hepsi gider</string>
+    <string name="tools_audit_2fa">2FA eklenebilir</string>
+    <string name="tools_audit_2fa_hint">Site doğrulayıcı destekliyor</string>
+    <string name="tools_audit_old">Eski</string>
+    <string name="tools_audit_old_hint">1 yıldan uzun süredir aynı</string>
+    <string name="tools_audit_chip_breached">Sızıntıda %1$s</string>
+    <plurals name="tools_audit_chip_reused">
+        <item quantity="one">%1$d yerde daha</item>
+        <item quantity="other">%1$d yerde daha</item>
+    </plurals>
+    <string name="tools_audit_chip_2fa">2FA yok</string>
+    <plurals name="tools_audit_chip_years">
+        <item quantity="one">%1$d yıl</item>
+        <item quantity="other">%1$d yıl</item>
+    </plurals>
+    <string name="tools_audit_fix">Düzelt</string>
+    <string name="tools_audit_clean_title">Burada sorun yok</string>
+    <string name="tools_audit_clean_text">Bu başlıkta düzeltilecek parola bulunmadı.</string>
+    <string name="tools_audit_nothing_title">Henüz denetlenecek bir şey yok</string>
+    <string name="tools_audit_nothing_text">Parolalı girişler ekledikçe burada görünür.</string>
+
+    <!-- Korumalı bölüm -->
+    <string name="tools_section_title">Korumalı bölüm</string>
+    <string name="tools_section_off_title">Teknik öğeleri ayrıca kilitle</string>
+    <string name="tools_section_off_text">Sunucular, SSH anahtarları, SSL sertifikaları, cüzdanlar, API anahtarları, lisanslar ve Wi-Fi ayrı bir parolayla ikinci kez şifrelenir. Kasa açılınca bu bölüm kapalı kalır.</string>
+    <string name="tools_section_forget_warning">Bu parolayı unutursan bölümdeki öğeler kurtarılamaz: ana parola ve Gizli Anahtar onları tek başına açmaz. Ana paroladan farklı olmalı.</string>
+    <string name="tools_section_new_password">Bölüm parolası (en az 8 karakter)</string>
+    <string name="tools_section_confirm_password">Parolayı tekrar yaz</string>
+    <string name="tools_section_too_short">Bölüm parolası en az 8 karakter olmalı.</string>
+    <string name="tools_section_mismatch">Parolalar eşleşmiyor.</string>
+    <string name="tools_section_create">Korumalı bölümü oluştur</string>
+    <string name="tools_section_creating">Hazırlanıyor…</string>
+    <plurals name="tools_section_created">
+        <item quantity="one">Korumalı bölüm hazır: %1$d teknik öğe bölüme taşındı.</item>
+        <item quantity="other">Korumalı bölüm hazır: %1$d teknik öğe bölüme taşındı.</item>
+    </plurals>
+    <string name="tools_section_locked_title">Korumalı bölüm kilitli</string>
+    <plurals name="tools_section_locked_text">
+        <item quantity="one">Teknik öğeler (%1$d) ayrı bir parolayla şifreli; ana parola onları açmaz.</item>
+        <item quantity="other">Teknik öğeler (%1$d) ayrı bir parolayla şifreli; ana parola onları açmaz.</item>
+    </plurals>
+    <string name="tools_section_password">Bölüm parolası</string>
+    <string name="tools_section_unlock">Bölümü aç</string>
+    <string name="tools_section_unlocking">Açılıyor…</string>
+    <string name="tools_section_unlock_fingerprint">Parmak iziyle aç</string>
+    <string name="tools_section_fingerprint_prompt">Korumalı bölümü aç</string>
+    <string name="tools_section_use_password">Bölüm parolasını kullan</string>
+    <string name="tools_section_fingerprint_lockout">Çok fazla deneme. Bölüm parolanla aç.</string>
+    <string name="tools_section_fingerprint_changed">Bu telefondaki parmak izleri değişmiş. Bölüm parolanla aç; parmak iziyle açma kendiliğinden geri gelir.</string>
+    <string name="tools_section_unlocked_toast">Korumalı bölüm açıldı</string>
+    <string name="tools_section_locked_toast">Korumalı bölüm kilitlendi</string>
+    <string name="tools_section_open_title">Kilidi açık</string>
+    <string name="tools_section_open_text">Teknik öğeler ayrı bir parolayla ikinci kez şifreli. Ana parola onları tek başına açmaz.</string>
+    <string name="tools_section_lock_now">Şimdi kilitle</string>
+    <plurals name="tools_section_items">
+        <item quantity="one">Bölümde %1$d öğe</item>
+        <item quantity="other">Bölümde %1$d öğe</item>
+    </plurals>
+    <string name="tools_section_empty">Henüz teknik öğe yok. Eklediğin sunucular, SSH anahtarları, sertifikalar, cüzdanlar, API anahtarları, lisanslar ve Wi-Fi ağları buraya gelir.</string>
+    <string name="tools_section_settings">Ayarlar</string>
+    <string name="tools_section_autolock">Otomatik kilit</string>
+    <string name="tools_section_autolock_hint">Bölümü burada son açtığından bu kadar süre sonra bölüm yeniden kilitlenir.</string>
+    <string name="tools_section_lock_with_vault">Kasayla</string>
+    <string name="tools_section_lock_1">1 dk</string>
+    <string name="tools_section_lock_5">5 dk</string>
+    <string name="tools_section_lock_15">15 dk</string>
+    <string name="tools_section_lock_60">1 sa</string>
+    <string name="tools_section_fingerprint">Parmak iziyle aç</string>
+    <string name="tools_section_fingerprint_hint">Kasanınkinden ayrı bir anahtar kullanır. Bölüm parolan her zaman çalışır.</string>
+    <string name="tools_section_fingerprint_on">Bölümü artık parmak izinle açabilirsin</string>
+    <string name="tools_section_fingerprint_off">Bu bölüm için parmak iziyle açma kapatıldı</string>
+    <string name="tools_section_fingerprint_failed">Bu telefonda parmak iziyle açma kurulamadı.</string>
+    <string name="tools_section_change_title">Bölüm parolasını değiştir</string>
+    <string name="tools_section_change">Parolayı değiştir</string>
+    <string name="tools_section_saving">Kaydediliyor…</string>
+    <string name="tools_section_changed">Bölüm parolası değiştirildi.</string>
+    <string name="tools_section_remove">Bölümü kaldır</string>
+    <string name="tools_section_remove_title">Korumalı bölüm kaldırılsın mı?</string>
+    <plurals name="tools_section_remove_text">
+        <item quantity="one">İçindeki %1$d öğe ana kasaya döner ve yine ana parolayla açılır.</item>
+        <item quantity="other">İçindeki %1$d öğe ana kasaya döner ve yine ana parolayla açılır.</item>
+    </plurals>
+    <plurals name="tools_section_removed">
+        <item quantity="one">Korumalı bölüm kaldırıldı; %1$d öğe artık ana parolayla açılıyor.</item>
+        <item quantity="other">Korumalı bölüm kaldırıldı; %1$d öğe artık ana parolayla açılıyor.</item>
+    </plurals>
+
+    <!-- Parola üretici -->
+    <string name="tools_gen_title">Parola üretici</string>
+    <string name="tools_gen_regenerate">Yenile</string>
+    <string name="tools_gen_copy">Kopyala</string>
+    <plurals name="tools_gen_bits">
+        <item quantity="one">%1$d bit</item>
+        <item quantity="other">%1$d bit</item>
+    </plurals>
+    <string name="tools_gen_length">Uzunluk</string>
+    <string name="tools_gen_shorter">Kısalt</string>
+    <string name="tools_gen_longer">Uzat</string>
+    <string name="tools_gen_characters">Karakterler</string>
+    <string name="tools_gen_lower">Küçük harf (a–z)</string>
+    <string name="tools_gen_upper">Büyük harf (A–Z)</string>
+    <string name="tools_gen_digits">Rakam (0–9)</string>
+    <string name="tools_gen_symbols">Sembol (!@#…)</string>
+    <string name="tools_gen_ambiguous">Karışan karakterleri çıkar</string>
+    <string name="tools_gen_ambiguous_hint">0 O 1 l I | ve tırnakları dışarıda bırakır; ekrandan bakıp yazarken karışırlar.</string>
+    <string name="tools_gen_special">Özel karakterler</string>
+    <plurals name="tools_gen_symbol_count">
+        <item quantity="one">%1$d karakter</item>
+        <item quantity="other">%1$d karakter</item>
+    </plurals>
+    <string name="tools_gen_symbols_hint">Sitenin kabul etmediği karakterlere dokunup çıkar; soluk olanlar kullanılmaz.</string>
+    <string name="tools_gen_check_title">Parola dene</string>
+    <string name="tools_gen_check_text">Ne kadar güçlü olduğunu görmek için bir parola yaz. Bu telefonda kalır, kaydedilmez.</string>
+    <string name="tools_gen_check_field">Denenecek parola</string>
+</resources>
