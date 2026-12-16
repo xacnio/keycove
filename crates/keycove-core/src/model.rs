@@ -106,6 +106,16 @@ impl Overview {
         }
     }
 
+    /// What the vault key shows of an item in the protected section: its kind and times, for
+    /// syncing to pick the newer copy, and nothing of what it is called or holds.
+    pub fn stub(&self) -> Self {
+        let mut stub = Self::new(self.kind, "");
+        stub.created_at = self.created_at;
+        stub.updated_at = self.updated_at;
+        stub.trashed = self.trashed;
+        stub
+    }
+
     pub fn new(kind: ItemKind, title: impl Into<String>) -> Self {
         let now = crate::now_ms();
         Self {

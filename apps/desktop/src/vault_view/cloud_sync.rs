@@ -174,7 +174,7 @@ impl VaultView {
         for (file, bytes) in &pulled.fresh {
             match vault.merge_snapshot(bytes) {
                 Ok(report) => {
-                    changed |= report.changed_items();
+                    changed |= report.changed_items() || report.section_changed;
                     if report.header_changed {
                         self.toast = Some((
                             "Ana parola başka bir cihazda değiştirildi; bir sonraki açılışta yenisini kullan".into(),
@@ -242,7 +242,7 @@ impl VaultView {
     /// Items changed underneath the view: reload what it shows.
     fn after_remote_change(&mut self, cx: &mut Context<Self>) {
         if self.editor.is_none() {
-            let selected = self.selected.filter(|id| self.vault().entry(*id).is_some());
+            let selected = self.selected.filter(|id| self.vault().entry(*id).is_some_and(|entry| !entry.locked));
             self.selected = None;
             match selected {
                 Some(id) => self.select(Some(id), cx),

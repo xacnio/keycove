@@ -11,6 +11,8 @@ pub enum Error {
     AlreadyExists,
     #[error("item not found")]
     NotFound,
+    #[error("the protected section is locked")]
+    SectionLocked,
     #[error("invalid authenticator setup: {0}")]
     InvalidTotp(&'static str),
     #[error("sync: {0}")]

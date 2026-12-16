@@ -102,6 +102,11 @@ impl VaultView {
     }
 
     pub(super) fn export_csv(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.section_state() == keycove_core::vault::SectionState::Locked {
+            self.backup.message = Some(("Korumalı bölüm kilitli: teknik öğelerin de dosyaya girmesi için önce bölümü aç.".into(), false));
+            cx.notify();
+            return;
+        }
         if self.backup.password.read(cx).is_empty() {
             self.backup.message = Some(("Önce ana parolanı yaz.".into(), false));
             cx.notify();

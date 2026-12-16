@@ -75,6 +75,8 @@ pub struct Settings {
     /// Ask sites for their icons when a login has none. Off by default: it is a request to every
     /// site in the vault. Icons the browser hands over need no request and arrive either way.
     pub fetch_icons: bool,
+    /// Lock the protected section after this many minutes away from it. 0 = with the vault.
+    pub section_lock_minutes: u32,
 }
 
 impl Default for Settings {
@@ -88,6 +90,7 @@ impl Default for Settings {
             never_save: Vec::new(),
             motion: crate::motion::Motion::default(),
             fetch_icons: false,
+            section_lock_minutes: 5,
         }
     }
 }

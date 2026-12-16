@@ -3,6 +3,7 @@
 //! ```text
 //! meta:  format | vault_id | kdf params | salt | vault_key (sealed by AUK) | check (sealed by vault key)
 //! items: id | revision | item_key (sealed by vault key) | overview (sealed by vault key) | details (sealed by item key)
+//!        | protected_overview (only in the protected section, see [`section`])
 //! ```
 //!
 //! Every blob's context names its purpose and binds the vault id, item id and (for content)
@@ -16,7 +17,10 @@ use keycove_crypto::{AccountSecretKey, KdfParams, Key, SecretBytes, derive_unloc
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use std::path::Path;
 
+pub mod section;
 pub mod sync;
+
+pub use section::{SectionPassword, SectionState};
 
 /// Format written by this version. Newer formats are refused rather than misread.
 pub const FORMAT: u32 = 1;
@@ -133,6 +137,8 @@ impl Vault {
             header,
             vault_key,
             entries: Vec::new(),
+            section: None,
+            section_key: None,
         };
         Ok((vault, secret_key))
     }
@@ -177,13 +183,18 @@ impl Vault {
         let checked = open(&vault_key, &self.header.check, &self.header.check_context())
             .map_err(|_| Error::WrongCredentials)
             .map(|_| ());
-        let entries = checked.and_then(|()| load_entries(&self.conn, &self.header, &vault_key));
-        match entries {
-            Ok(entries) => Ok(UnlockedVault {
+        let loaded = checked.and_then(|()| {
+            let section = section::read(&self.conn)?;
+            Ok((load_entries(&self.conn, &self.header, &vault_key, None)?, section))
+        });
+        match loaded {
+            Ok((entries, section)) => Ok(UnlockedVault {
                 conn: self.conn,
                 header: self.header,
                 vault_key,
                 entries,
+                section,
+                section_key: None,
             }),
             Err(error) => Err(UnlockError {
                 vault: Box::new(self),
@@ -199,6 +210,8 @@ pub struct Entry {
     pub id: ItemId,
     pub revision: i64,
     pub overview: Overview,
+    /// In the protected section while it is locked: the overview holds only the kind and times.
+    pub locked: bool,
 }
 
 pub struct UnlockedVault {
@@ -206,6 +219,9 @@ pub struct UnlockedVault {
     header: Header,
     vault_key: Key,
     entries: Vec<Entry>,
+    section: Option<section::SectionHeader>,
+    /// Held only while the protected section is open.
+    section_key: Option<Key>,
 }
 
 impl std::fmt::Debug for UnlockedVault {
@@ -242,6 +258,7 @@ impl UnlockedVault {
             id,
             revision: 1,
             overview,
+            locked: false,
         });
         Ok(id)
     }
@@ -263,6 +280,7 @@ impl UnlockedVault {
                 id: *id,
                 revision: 1,
                 overview,
+                locked: false,
             });
         }
         Ok(ids)
@@ -271,14 +289,15 @@ impl UnlockedVault {
     fn seal_new(&self, overview: &Overview, details: &Details) -> Result<(ItemId, SealedRow)> {
         let id = ItemId::generate()?;
         let item_key = Key::generate()?;
-        let key = seal_key(&self.vault_key, &item_key, &self.item_key_context(id))?;
-        let (overview, details) = self.seal_content(id, 1, &item_key, overview, details)?;
-        Ok((id, SealedRow { key, overview, details }))
+        let protected = self.protects(overview.kind)?;
+        let key = self.wrap_item_key(id, &item_key, protected)?;
+        let (overview, protected_overview, details) = self.seal_content(id, 1, &item_key, overview, details, protected)?;
+        Ok((id, SealedRow { key, overview, protected_overview, details }))
     }
 
     /// Decrypts one item's secrets. Drop the result as soon as it is no longer shown.
     pub fn details(&self, id: ItemId) -> Result<Details> {
-        let (item_key, revision, sealed) = self.load_item(id)?;
+        let (item_key, revision, sealed, _) = self.load_item(id)?;
         let plaintext = open(&item_key, &sealed, &self.content_context("details", id, revision))
             .map_err(|_| Error::Corrupt("item details do not open"))?;
         from_secret_json(&plaintext)
@@ -298,16 +317,16 @@ impl UnlockedVault {
                 &kept
             }
         };
-        let (item_key, revision, _) = self.load_item(id)?;
+        let (item_key, revision, _, protected) = self.load_item(id)?;
         let revision = revision + 1;
         if touch {
             overview.updated_at = crate::now_ms();
         }
-        let (sealed_overview, sealed_details) =
-            self.seal_content(id, revision, &item_key, &overview, details)?;
+        let (sealed_overview, protected_overview, sealed_details) =
+            self.seal_content(id, revision, &item_key, &overview, details, protected)?;
         self.conn.execute(
-            "UPDATE items SET revision = ?2, overview = ?3, details = ?4 WHERE id = ?1",
-            params![&id.as_bytes()[..], revision, sealed_overview, sealed_details],
+            "UPDATE items SET revision = ?2, overview = ?3, protected_overview = ?4, details = ?5 WHERE id = ?1",
+            params![&id.as_bytes()[..], revision, sealed_overview, protected_overview, sealed_details],
         )?;
         let entry = self
             .entries
@@ -316,6 +335,7 @@ impl UnlockedVault {
             .ok_or(Error::NotFound)?;
         entry.revision = revision;
         entry.overview = overview;
+        entry.locked = false;
         Ok(())
     }
 
@@ -387,21 +407,24 @@ impl UnlockedVault {
         }
     }
 
-    fn load_item(&self, id: ItemId) -> Result<(Key, i64, Vec<u8>)> {
-        let row: Option<(Vec<u8>, i64, Vec<u8>)> = self
+    /// The item's key, revision and sealed details, and whether it is in the protected section.
+    fn load_item(&self, id: ItemId) -> Result<(Key, i64, Vec<u8>, bool)> {
+        let row: Option<(Vec<u8>, i64, Vec<u8>, bool)> = self
             .conn
             .query_row(
-                "SELECT item_key, revision, details FROM items WHERE id = ?1",
+                "SELECT item_key, revision, details, protected_overview IS NOT NULL FROM items WHERE id = ?1",
                 params![&id.as_bytes()[..]],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .optional()?;
-        let (sealed_key, revision, details) = row.ok_or(Error::NotFound)?;
-        let item_key = open_key(&self.vault_key, &sealed_key, &self.item_key_context(id))
-            .map_err(|_| Error::Corrupt("item key does not open"))?;
-        Ok((item_key, revision, details))
+        let (sealed_key, revision, details, protected) = row.ok_or(Error::NotFound)?;
+        let item_key = self.unwrap_item_key(id, &sealed_key, protected)?;
+        Ok((item_key, revision, details, protected))
     }
 
+    /// The overview, the real overview of a protected item, and the details, sealed. A protected
+    /// item's overview under the vault key is only its stub.
+    #[allow(clippy::type_complexity)]
     fn seal_content(
         &self,
         id: ItemId,
@@ -409,8 +432,11 @@ impl UnlockedVault {
         item_key: &Key,
         overview: &Overview,
         details: &Details,
-    ) -> Result<(Vec<u8>, Vec<u8>)> {
-        let overview_json = to_secret_json(overview)?;
+        protected: bool,
+    ) -> Result<(Vec<u8>, Option<Vec<u8>>, Vec<u8>)> {
+        let protected_overview = protected.then(|| self.seal_protected_overview(id, revision, overview)).transpose()?;
+        let shown = if protected { overview.stub() } else { overview.clone() };
+        let overview_json = to_secret_json(&shown)?;
         let details_json = to_secret_json(details)?;
         Ok((
             seal(
@@ -418,6 +444,7 @@ impl UnlockedVault {
                 overview_json.expose(),
                 &self.content_context("overview", id, revision),
             )?,
+            protected_overview,
             seal(
                 item_key,
                 details_json.expose(),
@@ -456,13 +483,14 @@ fn context(purpose: &str, parts: &[&[u8]]) -> Vec<u8> {
 struct SealedRow {
     key: Vec<u8>,
     overview: Vec<u8>,
+    protected_overview: Option<Vec<u8>>,
     details: Vec<u8>,
 }
 
 fn insert(conn: &Connection, id: ItemId, row: &SealedRow) -> Result<()> {
     conn.execute(
-        "INSERT INTO items (id, revision, item_key, overview, details) VALUES (?1, 1, ?2, ?3, ?4)",
-        params![&id.as_bytes()[..], row.key, row.overview, row.details],
+        "INSERT INTO items (id, revision, item_key, overview, protected_overview, details) VALUES (?1, 1, ?2, ?3, ?4, ?5)",
+        params![&id.as_bytes()[..], row.key, row.overview, row.protected_overview, row.details],
     )?;
     Ok(())
 }
@@ -476,6 +504,13 @@ fn connect(path: &Path, create: bool) -> Result<Connection> {
     conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA secure_delete = ON;")?;
     // Idempotent, so vaults made by older builds gain new tables.
     conn.execute_batch(SCHEMA)?;
+    // And the protected section's column.
+    let has_column = conn
+        .prepare("SELECT 1 FROM pragma_table_info('items') WHERE name = 'protected_overview'")?
+        .exists([])?;
+    if !has_column {
+        conn.execute_batch("ALTER TABLE items ADD COLUMN protected_overview BLOB")?;
+    }
     Ok(conn)
 }
 
@@ -527,29 +562,32 @@ fn read_header(conn: &Connection) -> Result<Header> {
     })
 }
 
-fn load_entries(conn: &Connection, header: &Header, vault_key: &Key) -> Result<Vec<Entry>> {
-    let mut statement = conn.prepare("SELECT id, revision, overview FROM items")?;
+/// Every item's overview; those of the protected section only while its key is given.
+fn load_entries(conn: &Connection, header: &Header, vault_key: &Key, section_key: Option<&Key>) -> Result<Vec<Entry>> {
+    let mut statement = conn.prepare("SELECT id, revision, overview, protected_overview FROM items")?;
     let rows = statement.query_map([], |row| {
         Ok((
             row.get::<_, Vec<u8>>(0)?,
             row.get::<_, i64>(1)?,
             row.get::<_, Vec<u8>>(2)?,
+            row.get::<_, Option<Vec<u8>>>(3)?,
         ))
     })?;
     let mut entries = Vec::new();
     for row in rows {
-        let (id, revision, sealed) = row?;
+        let (id, revision, sealed, protected) = row?;
         let id = ItemId::from_slice(&id).ok_or(Error::Corrupt("bad item id"))?;
-        let plaintext = open(
-            vault_key,
-            &sealed,
-            &content_context(header, "overview", id, revision),
-        )
-        .map_err(|_| Error::Corrupt("item overview does not open"))?;
+        let (sealed, key, purpose) = match (&protected, section_key) {
+            (Some(protected), Some(section_key)) => (protected, section_key, "protected-overview"),
+            _ => (&sealed, vault_key, "overview"),
+        };
+        let plaintext = open(key, sealed, &content_context(header, purpose, id, revision))
+            .map_err(|_| Error::Corrupt("item overview does not open"))?;
         entries.push(Entry {
             id,
             revision,
             overview: from_secret_json(&plaintext)?,
+            locked: protected.is_some() && section_key.is_none(),
         });
     }
     Ok(entries)

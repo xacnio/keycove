@@ -5,8 +5,11 @@
 //! Drive folder, a LAN peer) only ever carries these bytes.
 //!
 //! ```text
-//! "KCSNAP01" | vault id | device id | counter u64 | header len u32 | header | body sealed by vault key
+//! "KCSNAP02" | vault id | device id | counter u64 | header len u32 | header | body sealed by vault key
 //! ```
+//!
+//! Version 2 adds each item's protected overview and the protected section's header (with when
+//! it last changed) to the body. Version 1 snapshots are still read.
 //!
 //! The header stays outside the seal because a new device needs it to derive the vault key from
 //! the password and Secret Key; it is bound into the body's context, so it cannot be swapped.
@@ -26,7 +29,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-const MAGIC: &[u8; 8] = b"KCSNAP01";
+const MAGIC: &[u8; 8] = b"KCSNAP02";
+const MAGIC_V1: &[u8; 8] = b"KCSNAP01";
 const MAX_BLOB: usize = 16 * 1024 * 1024;
 
 /// One device's identity in sync. Random, created on first use.
@@ -52,6 +56,8 @@ pub struct MergeReport {
     pub removed: usize,
     /// The password was changed on another device; the next unlock needs the new one.
     pub header_changed: bool,
+    /// The protected section was made, re-keyed or removed on another device.
+    pub section_changed: bool,
     /// The snapshot was already merged (or is this device's own).
     pub unchanged: bool,
 }
@@ -167,6 +173,8 @@ impl Vault {
                 header: header.clone(),
                 vault_key: vault_key.try_clone(),
                 entries: Vec::new(),
+                section: None,
+                section_key: None,
             };
             vault.apply(&parsed, body)?;
             Ok(vault)
@@ -201,7 +209,7 @@ impl UnlockedVault {
         {
             let mut statement = self
                 .conn
-                .prepare("SELECT id, revision, item_key, overview, details FROM items ORDER BY id")?;
+                .prepare("SELECT id, revision, item_key, overview, details, protected_overview FROM items ORDER BY id")?;
             let mut rows = statement.query([])?;
             let mut items = Vec::new();
             while let Some(row) = rows.next()? {
@@ -211,15 +219,18 @@ impl UnlockedVault {
                     row.get::<_, Vec<u8>>(2)?,
                     row.get::<_, Vec<u8>>(3)?,
                     row.get::<_, Vec<u8>>(4)?,
+                    row.get::<_, Option<Vec<u8>>>(5)?,
                 ));
             }
             put_u32(&mut body, items.len());
-            for (id, revision, key, overview, details) in &items {
+            for (id, revision, key, overview, details, protected_overview) in &items {
                 put_blob(&mut body, id);
                 body.extend_from_slice(&revision.to_le_bytes());
                 put_blob(&mut body, key);
                 put_blob(&mut body, overview);
                 put_blob(&mut body, details);
+                // Empty for an item outside the section: a sealed blob never is.
+                put_blob(&mut body, protected_overview.as_deref().unwrap_or_default());
             }
         }
         let tombstones = load_tombstones(&self.conn)?;
@@ -228,6 +239,8 @@ impl UnlockedVault {
             body.extend_from_slice(id.as_bytes());
             body.extend_from_slice(&deleted_at.to_le_bytes());
         }
+        body.extend_from_slice(&super::section::changed_at(&self.conn)?.to_le_bytes());
+        put_blob(&mut body, &self.section.as_ref().map(|section| section.encode()).unwrap_or_default());
         // Zero padding up to a size bucket, so the file size tells little about the item count.
         let padding = padded_len(body.len() + 4) - body.len() - 4;
         put_u32(&mut body, padding);
@@ -267,6 +280,7 @@ impl UnlockedVault {
         }
         hash.update(self.header.salt);
         hash.update(&self.header.wrapped_vault_key);
+        hash.update(self.section.as_ref().map(|section| section.encode()).unwrap_or_default());
         let mut out = [0u8; 32];
         out.copy_from_slice(&hash.finalize());
         out
@@ -328,6 +342,24 @@ impl UnlockedVault {
             *slot = (*slot).max(*deleted_at);
         }
 
+        // A newer protected section (made, re-keyed or removed elsewhere) replaces ours. If its
+        // key is not the one held here, the section locks until its password is given.
+        let new_section = match &body.section {
+            Some((changed_at, section)) if *changed_at > super::section::changed_at(&self.conn)? && *section != self.section => {
+                Some((*changed_at, section.clone()))
+            }
+            _ => None,
+        };
+        if let Some((_, section)) = &new_section {
+            let keeps_key = match (section, &self.section_key) {
+                (Some(section), Some(key)) => section.fits(self.header.vault_id, key),
+                _ => false,
+            };
+            if !keeps_key {
+                self.section_key = None;
+            }
+        }
+
         // Check every remote row before touching anything.
         let mut incoming = Vec::with_capacity(body.items.len());
         for item in body.items {
@@ -349,13 +381,14 @@ impl UnlockedVault {
             match local {
                 None => {
                     tx.execute(
-                        "INSERT INTO items (id, revision, item_key, overview, details) VALUES (?1, ?2, ?3, ?4, ?5)",
+                        "INSERT INTO items (id, revision, item_key, overview, details, protected_overview) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                         params![
                             &item.id.as_bytes()[..],
                             item.revision,
                             item.row.key,
                             item.row.overview,
-                            item.row.details
+                            item.row.details,
+                            item.row.protected_overview
                         ],
                     )?;
                     report.added += 1;
@@ -370,13 +403,14 @@ impl UnlockedVault {
                         > (local.overview.updated_at, local.revision, &local_overview);
                     if remote_wins {
                         tx.execute(
-                            "UPDATE items SET revision = ?2, item_key = ?3, overview = ?4, details = ?5 WHERE id = ?1",
+                            "UPDATE items SET revision = ?2, item_key = ?3, overview = ?4, details = ?5, protected_overview = ?6 WHERE id = ?1",
                             params![
                                 &item.id.as_bytes()[..],
                                 item.revision,
                                 item.row.key,
                                 item.row.overview,
-                                item.row.details
+                                item.row.details,
+                                item.row.protected_overview
                             ],
                         )?;
                         report.updated += 1;
@@ -408,6 +442,10 @@ impl UnlockedVault {
             set_header_changed_at(&tx, parsed.header.changed_at)?;
             report.header_changed = true;
         }
+        if let Some((changed_at, section)) = &new_section {
+            super::section::write(&tx, section.as_ref(), *changed_at)?;
+            report.section_changed = true;
+        }
         tx.execute(
             "INSERT OR REPLACE INTO sync_peers (device, counter) VALUES (?1, ?2)",
             params![&parsed.info.device.0[..], parsed.info.counter as i64],
@@ -417,8 +455,11 @@ impl UnlockedVault {
         if let Some(header) = new_header {
             self.header = header;
         }
-        if report.changed_items() {
-            self.entries = super::load_entries(&self.conn, &self.header, &self.vault_key)?;
+        if let Some((_, section)) = new_section {
+            self.section = section;
+        }
+        if report.changed_items() || report.section_changed {
+            self.reload_entries()?;
         }
         Ok(report)
     }
@@ -427,6 +468,20 @@ impl UnlockedVault {
     /// before it is stored.
     fn check_row(&self, item: &RemoteItem) -> Result<Overview> {
         let damaged = || Error::Sync("the snapshot holds a damaged item");
+        if item.row.protected_overview.is_some() {
+            // In the protected section: the vault key opens the outer layers; the inner ones are
+            // kept as they came, inside a snapshot only a holder of the vault key could seal.
+            if !self.protected_key_opens(item.id, &item.row.key) {
+                return Err(damaged());
+            }
+            let stub = open(
+                &self.vault_key,
+                &item.row.overview,
+                &content_context(&self.header, "overview", item.id, item.revision),
+            )
+            .map_err(|_| damaged())?;
+            return from_secret_json(&stub);
+        }
         let item_key = open_key(&self.vault_key, &item.row.key, &self.item_key_context(item.id))
             .map_err(|_| damaged())?;
         let overview = open(
@@ -489,6 +544,7 @@ struct SnapshotHeader {
 }
 
 struct Parsed<'a> {
+    version: u8,
     info: SnapshotInfo,
     header_bytes: &'a [u8],
     header: SnapshotHeader,
@@ -504,13 +560,17 @@ struct RemoteItem {
 struct Body {
     items: Vec<RemoteItem>,
     tombstones: Vec<(ItemId, i64)>,
+    /// When the sender's protected section last changed, and what it is (version 2 only).
+    section: Option<(i64, Option<super::section::SectionHeader>)>,
 }
 
 fn parse(snapshot: &[u8]) -> Result<Parsed<'_>> {
     let mut reader = Reader(snapshot);
-    if reader.take(8)? != MAGIC {
-        return Err(Error::Sync("not a Keycove snapshot"));
-    }
+    let version = match reader.take(8)? {
+        magic if magic == MAGIC => 2,
+        magic if magic == MAGIC_V1 => 1,
+        _ => return Err(Error::Sync("not a Keycove snapshot")),
+    };
     let vault_id = VaultId::from_slice(reader.take(16)?).ok_or(Error::Sync("bad snapshot"))?;
     let device = DeviceId(reader.array()?);
     let counter = u64::from_le_bytes(reader.array()?);
@@ -535,6 +595,7 @@ fn parse(snapshot: &[u8]) -> Result<Parsed<'_>> {
     fields.end()?;
 
     Ok(Parsed {
+        version,
         info: SnapshotInfo {
             vault_id,
             device,
@@ -568,10 +629,15 @@ fn open_body(parsed: &Parsed<'_>, vault_key: &keycove_crypto::Key) -> Result<Bod
         let key = reader.blob()?.to_vec();
         let overview = reader.blob()?.to_vec();
         let details = reader.blob()?.to_vec();
+        let protected_overview = if parsed.version >= 2 {
+            Some(reader.blob()?.to_vec()).filter(|blob| !blob.is_empty())
+        } else {
+            None
+        };
         items.push(RemoteItem {
             id,
             revision,
-            row: SealedRow { key, overview, details },
+            row: SealedRow { key, overview, protected_overview, details },
         });
     }
     let count = reader.u32()?;
@@ -580,12 +646,24 @@ fn open_body(parsed: &Parsed<'_>, vault_key: &keycove_crypto::Key) -> Result<Bod
         let id = ItemId::from_bytes(reader.array()?);
         tombstones.push((id, i64::from_le_bytes(reader.array()?)));
     }
+    let section = if parsed.version >= 2 {
+        let changed_at = i64::from_le_bytes(reader.array()?);
+        let header = reader.blob()?;
+        let header = if header.is_empty() {
+            None
+        } else {
+            Some(super::section::SectionHeader::decode(header).map_err(|_| Error::Sync("bad protected section"))?)
+        };
+        Some((changed_at, header))
+    } else {
+        None
+    };
     let padding = reader.u32()?;
     if reader.take(padding)?.iter().any(|byte| *byte != 0) {
         return Err(Error::Sync("bad snapshot padding"));
     }
     reader.end()?;
-    Ok(Body { items, tombstones })
+    Ok(Body { items, tombstones, section })
 }
 
 /// The next size bucket: steps of an eighth of the enclosing power of two (at least 4 KiB), so
@@ -676,6 +754,34 @@ mod tests {
         let snapshot = a.export_snapshot().unwrap();
         let b = Vault::join(&dir.path().join("b.kcvault"), &snapshot, &password("pw"), &secret_key).unwrap();
         (dir, a, b, secret_key)
+    }
+
+    #[test]
+    fn the_protected_section_syncs() {
+        use crate::vault::{SectionPassword, SectionState};
+        let (_dir, mut a, mut b, secret_key) = pair();
+        let mut server = Overview::new(ItemKind::Server, "Prod");
+        server.subtitle = "root@203.0.113.7".into();
+        let id = a.add(server, &Details::default()).unwrap();
+        a.create_section(&SectionPassword::fast(&password("iki"), &secret_key).unwrap()).unwrap();
+        b.merge_snapshot(&a.export_snapshot().unwrap()).unwrap();
+        assert_eq!(b.section_state(), SectionState::Locked);
+        assert!(b.entry(id).unwrap().locked);
+
+        let params = b.section_params().unwrap();
+        b.unlock_section(&SectionPassword::derive(params, &password("iki"), &secret_key).unwrap()).unwrap();
+        assert_eq!(b.entry(id).unwrap().overview.subtitle, "root@203.0.113.7");
+        b.edit_overview(id, |overview| overview.title = "Prod (eski)".into()).unwrap();
+        a.merge_snapshot(&b.export_snapshot().unwrap()).unwrap();
+        assert_eq!(a.entry(id).unwrap().overview.title, "Prod (eski)");
+
+        // Removed on A: B takes the items back out and the section goes.
+        a.remove_section().unwrap();
+        let report = b.merge_snapshot(&a.export_snapshot().unwrap()).unwrap();
+        assert!(report.section_changed);
+        assert_eq!(b.section_state(), SectionState::Off);
+        assert!(!b.entry(id).unwrap().locked);
+        assert_eq!(b.entry(id).unwrap().overview.title, "Prod (eski)");
     }
 
     #[test]

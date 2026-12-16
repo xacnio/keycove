@@ -77,7 +77,7 @@ pub(super) struct State {
     confirm: Entity<SecureInput>,
     password_message: Option<(SharedString, bool)>,
     /// `None` until the system has answered.
-    hello_available: Option<bool>,
+    pub(super) hello_available: Option<bool>,
     hello_enabled: bool,
     hello_busy: bool,
     hello_message: Option<(SharedString, bool)>,
@@ -130,7 +130,7 @@ impl State {
                 confirm,
                 password_message: None,
                 hello_available: None,
-                hello_enabled: crate::hello::is_enabled(),
+                hello_enabled: crate::hello::is_enabled(crate::hello::Slot::Vault),
                 hello_busy: false,
                 hello_message: None,
                 autostart: crate::platform::autostart_enabled(),
@@ -155,7 +155,7 @@ impl VaultView {
         &self.settings
     }
 
-    fn set_setting(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut store::Settings)) {
+    pub(super) fn set_setting(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut store::Settings)) {
         edit(&mut self.settings);
         crate::motion::apply(self.settings.motion);
         crate::motion::flipped();
@@ -199,7 +199,7 @@ impl VaultView {
         }
         page.hello_message = None;
         if page.hello_enabled {
-            crate::hello::disable();
+            crate::hello::disable(crate::hello::Slot::Vault);
             page.hello_enabled = false;
             page.hello_message = Some(("Windows Hello kapatıldı".into(), true));
             cx.notify();
@@ -215,7 +215,7 @@ impl VaultView {
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { crate::hello::enable(&key, vault_id) })
+                .spawn(async move { crate::hello::enable(crate::hello::Slot::Vault, &key, vault_id) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 let page = &mut this.settings_page;
@@ -388,7 +388,12 @@ impl VaultView {
     pub(super) fn render_settings(&self, cx: &mut Context<Self>) -> AnyElement {
         let current = self.settings_page.section;
         let sections: Vec<AnyElement> = match current {
-            Section::Security => vec![self.render_security(cx), self.render_hello(cx), self.render_password(cx)],
+            Section::Security => vec![
+                self.render_security(cx),
+                self.render_hello(cx),
+                self.render_section_settings(cx),
+                self.render_password(cx),
+            ],
             Section::Sync => vec![self.render_sync(cx), self.render_backup(cx)],
             Section::Import => vec![self.render_import(cx)],
             Section::Browser => vec![self.render_browsers(cx), self.render_never_save(cx), self.render_site_icons(cx)],
@@ -1066,6 +1071,7 @@ pub(super) fn section(glyph: &str, title: &'static str, subtitle: &'static str, 
                 .child(
                     div()
                         .flex_1()
+                        .min_w_0()
                         .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).child(title))
                         .child(div().mt(px(2.)).text_size(px(12.)).line_height(px(17.)).text_color(rgb(MUTE)).child(subtitle)),
                 ),

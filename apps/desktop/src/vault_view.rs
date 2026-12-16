@@ -22,6 +22,7 @@ mod backup_page;
 mod bridge_api;
 mod cloud_sync;
 mod linking;
+mod protected;
 mod quick_add;
 mod save_offer;
 mod totp_offer;
@@ -123,6 +124,7 @@ pub struct VaultView {
     audit_page: audit_page::State,
     cloud: cloud_sync::State,
     backup: backup_page::State,
+    protected: protected::State,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -140,6 +142,8 @@ impl VaultView {
         subscriptions.extend(page_subscriptions);
         let (backup, backup_subscription) = backup_page::State::new(window, cx);
         subscriptions.push(backup_subscription);
+        let (protected, protected_subscriptions) = protected::State::new(window, cx);
+        subscriptions.extend(protected_subscriptions);
         crate::platform::exclude_from_capture(window);
         let mut view = Self {
             vault: Some(vault),
@@ -171,6 +175,7 @@ impl VaultView {
             audit_page: audit_page::State::default(),
             cloud: cloud_sync::State::load(),
             backup,
+            protected,
             _subscriptions: subscriptions,
         };
         view.select_first_visible(cx);
@@ -318,6 +323,27 @@ impl VaultView {
                     self.link(login, otp, cx);
                 }
             }
+            "section-locked" | "section-all" | "section-open" | "section-settings" | "section-new" => {
+                if page != "section-new" {
+                    self.demo_section(cx);
+                }
+                match page {
+                    "section-locked" => {
+                        self.lock_section(cx);
+                        self.set_category(Category::Kind(ItemKind::Server), cx);
+                    }
+                    "section-all" => {
+                        self.lock_section(cx);
+                        self.set_category(Category::All, cx);
+                    }
+                    "section-open" => self.set_category(Category::Kind(ItemKind::Server), cx),
+                    _ => {
+                        self.set_category(Category::Settings, cx);
+                        self.settings_page.section = settings_page::Section::Security;
+                    }
+                }
+                self.toast = None;
+            }
             "settings" => self.set_category(Category::Settings, cx),
             page if page.starts_with("settings=") => {
                 self.set_category(Category::Settings, cx);
@@ -335,6 +361,21 @@ impl VaultView {
         cx.notify();
     }
 
+    /// Development: a protected section with the password "bolumdemo1".
+    #[cfg(debug_assertions)]
+    fn demo_section(&mut self, cx: &mut Context<Self>) {
+        let Some(secret_key) = crate::store::load_secret_key() else {
+            return;
+        };
+        let password = keycove_crypto::SecretBytes::from_slice(b"bolumdemo1");
+        if let (Ok(password), Some(vault)) =
+            (keycove_core::vault::SectionPassword::new(&password, &secret_key), self.vault.as_mut())
+        {
+            let _ = vault.create_section(&password);
+        }
+        self.select_first_visible(cx);
+    }
+
     pub fn take_vault(&mut self, cx: &mut Context<Self>) -> Option<UnlockedVault> {
         self.flush_cloud(cx);
         self.details = None;
@@ -343,6 +384,7 @@ impl VaultView {
         self.editor = None;
         self.settings_page.clear(cx);
         self.backup.clear(cx);
+        self.protected.clear(cx);
         self.forget_audit();
         self.vault.take()
     }
@@ -358,6 +400,7 @@ impl VaultView {
                 self.toast = None;
             }
         self.cloud_tick(cx);
+        self.section_tick(cx);
         cx.notify();
     }
 
@@ -377,6 +420,8 @@ impl VaultView {
         let mut entries: Vec<_> = vault
             .entries()
             .iter()
+            // What the locked section holds has no title to show; its page asks for the password.
+            .filter(|entry| !entry.locked)
             .filter(|entry| {
                 let overview = &entry.overview;
                 let in_category = match self.category {
@@ -417,6 +462,10 @@ impl VaultView {
             .iter()
             .filter(|entry| {
                 let overview = &entry.overview;
+                // The locked section's items count only under their own kind.
+                if entry.locked && !matches!(category, Category::Kind(_)) {
+                    return false;
+                }
                 match category {
                     Category::Trash => overview.trashed,
                     _ if overview.trashed => false,
@@ -577,6 +626,10 @@ impl VaultView {
                 self.notify_toast("Kaydedildi", cx);
                 Some(id)
             }
+            Err(keycove_core::Error::SectionLocked) => {
+                self.notify_toast("Kaydedilemedi: korumalı bölüm kilitli, önce aç", cx);
+                None
+            }
             Err(error) => {
                 self.notify_toast(format!("Kaydedilemedi: {error}"), cx);
                 None
@@ -639,6 +692,7 @@ impl Render for VaultView {
             Category::Settings => page(self.render_settings(cx)),
             Category::Audit => page(self.render_audit(cx)),
             Category::Authenticator if self.editor.is_none() => page(self.render_authenticators(cx)),
+            _ if self.editor.is_none() && self.section_locked_here() => page(self.render_section_lock(cx)),
             _ => div()
                 .flex_1()
                 .flex()
@@ -687,6 +741,17 @@ fn page_title(title: impl Into<SharedString>, count: Option<usize>) -> gpui::Div
 
 impl VaultView {
     fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let group = |label: &'static str| {
+            div()
+                .px(px(12.))
+                .pt(px(16.))
+                .pb(px(6.))
+                .text_size(px(12.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgb(MUTE))
+                .child(label)
+        };
+        let technical_heading = self.section_group(group("Teknik"), cx);
         let nav = |id: &'static str, glyph: &'static str, label: &'static str, category: Category, count: Option<usize>| {
             let on = self.category == category;
             // Prefixed: element ids are only unique along their ancestors' ids, and a bare
@@ -700,16 +765,6 @@ impl VaultView {
                         .child(count.to_string())
                 }))
                 .on_click(cx.listener(move |this, _, _, cx| this.set_category(category, cx)))
-        };
-        let group = |label: &'static str| {
-            div()
-                .px(px(12.))
-                .pt(px(16.))
-                .pb(px(6.))
-                .text_size(px(12.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(MUTE))
-                .child(label)
         };
         let (sync_text, synced) = self.sync_status();
         // A floating panel, as in Shotcove: inset from the window's edges, with its own corners.
@@ -747,7 +802,7 @@ impl VaultView {
                     .child(nav("card", "Card", "Kartlar", Category::Kind(ItemKind::Card), Some(self.count(Category::Kind(ItemKind::Card)))))
                     .child(nav("identity", "Identity", "Kimlikler", Category::Kind(ItemKind::Identity), Some(self.count(Category::Kind(ItemKind::Identity)))))
                     .child(nav("note", "Note", "Notlar", Category::Kind(ItemKind::Note), Some(self.count(Category::Kind(ItemKind::Note)))))
-                    .child(group("Teknik"))
+                    .child(technical_heading)
                     .children(crate::item_kinds::TECHNICAL.map(|kind| {
                         let category = Category::Kind(kind);
                         nav(crate::item_kinds::glyph(kind), crate::item_kinds::glyph(kind), crate::item_kinds::plural(kind), category, Some(self.count(category)))
@@ -1000,7 +1055,8 @@ impl VaultView {
                     .flex_col()
                     .gap(px(1.))
                     .children(rows)
-                    .when(ids.is_empty(), |list| {
+                    .children(self.locked_note(cx))
+                    .when(ids.is_empty() && self.locked_count() == 0, |list| {
                         list.child(
                             div()
                                 .pt(px(40.))

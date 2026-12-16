@@ -314,7 +314,7 @@ impl Keycove {
     }
 
     fn unlock_with_hello(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy || !crate::hello::is_enabled() {
+        if self.busy || !crate::hello::is_enabled(crate::hello::Slot::Vault) {
             return;
         }
         let Phase::Unlock { vault, .. } = &mut self.phase else {
@@ -331,7 +331,7 @@ impl Keycove {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    match crate::hello::unlock(vault_id) {
+                    match crate::hello::unlock(crate::hello::Slot::Vault, vault_id) {
                         Ok(key) => locked
                             .unlock_with_key(key)
                             .map_err(|failed| (*failed.vault, failed.error.to_string())),
@@ -553,7 +553,7 @@ impl Keycove {
                         .w_full()
                         .on_click(cx.listener(|this, _, window, cx| this.unlock(window, cx))),
                 )
-                .when(secret_key.is_none() && crate::hello::is_enabled(), |column| {
+                .when(secret_key.is_none() && crate::hello::is_enabled(crate::hello::Slot::Vault), |column| {
                     column.child(
                         theme::secondary_button("hello")
                             .w_full()

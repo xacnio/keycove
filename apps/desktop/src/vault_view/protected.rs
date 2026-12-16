@@ -1,0 +1,628 @@
+//! The protected section: the technical items behind a password of their own. The unlock panel
+//! that stands in for their list while it is locked, locking it again when it is left alone, and
+//! its card in the security settings.
+
+use super::{Category, VaultView, settings_page::section};
+use crate::hello::Slot;
+use crate::secure_input::{SecureInput, SecureInputEvent};
+use crate::store;
+use crate::theme::{self, ACCENT_TEXT, DANGER, DIM, MUTE, SUCCESS, TEXT, WARN, icon, primary_button, toggle};
+use gpui::prelude::*;
+use gpui::{AnyElement, Context, Entity, FontWeight, SharedString, Subscription, Window, div, rgb};
+use crate::theme::px;
+use keycove_core::vault::{SectionPassword, SectionState};
+use keycove_core::{Error, ItemKind};
+use std::time::{Duration, Instant};
+
+/// The shortest section password. It is stretched with the Secret Key like the master
+/// password, so a guess needs the key file too.
+const MIN_CHARS: usize = 8;
+
+pub(super) struct State {
+    /// The unlock panel's password.
+    password: Entity<SecureInput>,
+    /// A new section password and its confirmation, for making the section or changing it.
+    new: Entity<SecureInput>,
+    confirm: Entity<SecureInput>,
+    busy: bool,
+    unlock_message: Option<SharedString>,
+    settings_message: Option<(SharedString, bool)>,
+    hello_enabled: bool,
+    /// Last time the user was in the section, for locking it again.
+    used_at: Instant,
+    /// "Remove the section" was clicked once and waits for the second click.
+    confirm_remove: bool,
+}
+
+impl State {
+    pub(super) fn new(window: &mut Window, cx: &mut Context<VaultView>) -> (Self, Vec<Subscription>) {
+        let mut subscriptions = Vec::new();
+        let password = cx.new(|cx| SecureInput::new("Bölüm parolası", cx));
+        subscriptions.push(cx.subscribe_in(&password, window, |this, _, event, _, cx| match event {
+            SecureInputEvent::Submit => this.unlock_section(cx),
+            SecureInputEvent::Changed => {
+                this.protected.unlock_message = None;
+                cx.notify();
+            }
+        }));
+        let mut field = |placeholder: &'static str, cx: &mut Context<VaultView>| {
+            let field = cx.new(|cx| SecureInput::new(placeholder, cx));
+            subscriptions.push(cx.subscribe_in(&field, window, |this, _, event, _, cx| match event {
+                SecureInputEvent::Submit => this.save_section_password(cx),
+                SecureInputEvent::Changed => {
+                    this.protected.settings_message = None;
+                    cx.notify();
+                }
+            }));
+            field
+        };
+        let new = field("Bölüm parolası (en az 8 karakter)", cx);
+        let confirm = field("Parolayı tekrar yaz", cx);
+        (
+            Self {
+                password,
+                new,
+                confirm,
+                busy: false,
+                unlock_message: None,
+                settings_message: None,
+                hello_enabled: crate::hello::is_enabled(Slot::Section),
+                used_at: Instant::now(),
+                confirm_remove: false,
+            },
+            subscriptions,
+        )
+    }
+
+    pub(super) fn clear(&mut self, cx: &mut Context<VaultView>) {
+        for field in [&self.password, &self.new, &self.confirm] {
+            field.update(cx, |field, _| field.clear());
+        }
+    }
+}
+
+impl VaultView {
+    pub(super) fn section_state(&self) -> SectionState {
+        self.vault.as_ref().map_or(SectionState::Off, |vault| vault.section_state())
+    }
+
+    /// Whether this page is a technical kind's list hidden behind the lock.
+    pub(super) fn section_locked_here(&self) -> bool {
+        matches!(self.category, Category::Kind(kind) if kind.has_values()) && self.section_state() == SectionState::Locked
+    }
+
+    /// How many items the locked section holds (not counting the trash).
+    pub(super) fn locked_count(&self) -> usize {
+        self.vault.as_ref().map_or(0, |vault| {
+            vault.entries().iter().filter(|entry| entry.locked && !entry.overview.trashed).count()
+        })
+    }
+
+    /// Whether the user is looking at something of the section right now.
+    fn in_section(&self) -> bool {
+        let technical = |kind: ItemKind| kind.has_values();
+        matches!(self.category, Category::Kind(kind) if technical(kind))
+            || self.editor.is_some()
+            || self
+                .selected
+                .and_then(|id| self.vault.as_ref()?.entry(id))
+                .is_some_and(|entry| technical(entry.overview.kind))
+    }
+
+    /// Once a second: locks the section after it was left alone for the set time.
+    pub(super) fn section_tick(&mut self, cx: &mut Context<Self>) {
+        if self.section_state() != SectionState::Open {
+            return;
+        }
+        if self.in_section() {
+            self.protected.used_at = Instant::now();
+            return;
+        }
+        let minutes = self.settings.section_lock_minutes;
+        if minutes > 0 && self.protected.used_at.elapsed() > Duration::from_secs(u64::from(minutes) * 60) {
+            self.lock_section(cx);
+        }
+    }
+
+    pub(super) fn lock_section(&mut self, cx: &mut Context<Self>) {
+        let Some(vault) = self.vault.as_mut() else {
+            return;
+        };
+        if let Err(error) = vault.lock_section() {
+            self.notify_toast(format!("Kilitlenemedi: {error}"), cx);
+            return;
+        }
+        // The open item may have been one of the section's: drop it and its secrets.
+        let gone = self.selected.is_some_and(|id| self.vault().entry(id).is_none_or(|entry| entry.locked));
+        if gone {
+            self.editor = None;
+            self.selected = None;
+            self.select_first_visible(cx);
+        }
+        self.protected.confirm_remove = false;
+        self.notify_toast("Korumalı bölüm kilitlendi", cx);
+    }
+
+    fn section_opened(&mut self, cx: &mut Context<Self>) {
+        self.protected.used_at = Instant::now();
+        self.protected.unlock_message = None;
+        self.selected = None;
+        self.select_first_visible(cx);
+        self.notify_toast("Korumalı bölüm açıldı", cx);
+    }
+
+    pub(super) fn unlock_section(&mut self, cx: &mut Context<Self>) {
+        if self.protected.busy {
+            return;
+        }
+        let message = if self.protected.password.read(cx).is_empty() {
+            Some("Bölüm parolasını yaz.")
+        } else if store::load_secret_key().is_none() {
+            Some("Bu cihazda Gizli Anahtar bulunamadı.")
+        } else {
+            None
+        };
+        let (Some(params), None) = (self.vault().section_params(), message) else {
+            self.protected.unlock_message = message.map(Into::into);
+            cx.notify();
+            return;
+        };
+        let Some(secret_key) = store::load_secret_key() else {
+            return;
+        };
+        let password = self.protected.password.update(cx, |field, _| field.take());
+        self.protected.busy = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let derived = cx
+                .background_executor()
+                .spawn(async move { SectionPassword::derive(params, &password, &secret_key) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.protected.busy = false;
+                let Some(vault) = this.vault.as_mut() else {
+                    return;
+                };
+                match derived.and_then(|password| vault.unlock_section(&password)) {
+                    Ok(()) => this.section_opened(cx),
+                    Err(Error::WrongCredentials) => this.protected.unlock_message = Some("Parola yanlış.".into()),
+                    Err(error) => this.protected.unlock_message = Some(format!("Açılamadı: {error}").into()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn unlock_section_with_hello(&mut self, cx: &mut Context<Self>) {
+        if self.protected.busy {
+            return;
+        }
+        let vault_id = self.vault().header().vault_id;
+        self.protected.busy = true;
+        self.protected.unlock_message = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let key = cx
+                .background_executor()
+                .spawn(async move { crate::hello::unlock(Slot::Section, vault_id) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.protected.busy = false;
+                let Some(vault) = this.vault.as_mut() else {
+                    return;
+                };
+                match key.map(|key| vault.unlock_section_with_key(key)) {
+                    Ok(Ok(())) => this.section_opened(cx),
+                    // The section was made again elsewhere: this copy of its key is stale.
+                    Ok(Err(Error::WrongCredentials)) => {
+                        this.protected.unlock_message =
+                            Some("Bölüm başka bir cihazda yeniden oluşturulmuş; parolayla aç ve Windows Hello'yu yeniden etkinleştir.".into())
+                    }
+                    Ok(Err(error)) => this.protected.unlock_message = Some(format!("Açılamadı: {error}").into()),
+                    Err(error) => this.protected.unlock_message = Some(error.into()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Makes the section, or gives it a new password, from the two fields in its settings card.
+    fn save_section_password(&mut self, cx: &mut Context<Self>) {
+        let state = self.section_state();
+        if self.protected.busy || state == SectionState::Locked {
+            return;
+        }
+        let (new, confirm) = (self.protected.new.read(cx), self.protected.confirm.read(cx));
+        let message = if new.chars() < MIN_CHARS {
+            Some("Bölüm parolası en az 8 karakter olmalı.")
+        } else if new.secret() != confirm.secret() {
+            Some("Parolalar eşleşmiyor.")
+        } else {
+            None
+        };
+        if let Some(message) = message {
+            self.protected.settings_message = Some((message.into(), false));
+            cx.notify();
+            return;
+        }
+        let Some(secret_key) = store::load_secret_key() else {
+            self.protected.settings_message = Some(("Bu cihazda Gizli Anahtar bulunamadı.".into(), false));
+            cx.notify();
+            return;
+        };
+        // The same password as the vault's would make the second lock open with the first.
+        if self.vault().verify_password(self.protected.new.read(cx).secret(), &secret_key).unwrap_or(false) {
+            self.protected.settings_message = Some(("Ana paroladan farklı bir parola seç.".into(), false));
+            cx.notify();
+            return;
+        }
+        let password = self.protected.new.update(cx, |field, _| field.take());
+        self.protected.confirm.update(cx, |field, _| field.clear());
+        self.protected.busy = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let derived = cx
+                .background_executor()
+                .spawn(async move { SectionPassword::new(&password, &secret_key) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.protected.busy = false;
+                let Some(vault) = this.vault.as_mut() else {
+                    return;
+                };
+                let result = derived.and_then(|password| match state {
+                    SectionState::Off => vault.create_section(&password).map(Some),
+                    _ => vault.change_section_password(&password).map(|()| None),
+                });
+                this.protected.settings_message = Some(match result {
+                    Ok(Some(moved)) => {
+                        this.protected.used_at = Instant::now();
+                        let text = format!("Korumalı bölüm hazır: {moved} teknik öğe bölüme taşındı.");
+                        this.notify_toast(text.clone(), cx);
+                        (text.into(), true)
+                    }
+                    Ok(None) => ("Bölüm parolası değiştirildi.".into(), true),
+                    Err(error) => (format!("Kaydedilemedi: {error}").into(), false),
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn toggle_section_hello(&mut self, cx: &mut Context<Self>) {
+        crate::motion::flipped();
+        if self.protected.busy {
+            return;
+        }
+        if self.protected.hello_enabled {
+            crate::hello::disable(Slot::Section);
+            self.protected.hello_enabled = false;
+            self.protected.settings_message = Some(("Bölüm için Windows Hello kapatıldı".into(), true));
+            cx.notify();
+            return;
+        }
+        let Some(key) = self.vault().export_section_key() else {
+            return;
+        };
+        let vault_id = self.vault().header().vault_id;
+        self.protected.busy = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { crate::hello::enable(Slot::Section, &key, vault_id) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.protected.busy = false;
+                this.protected.settings_message = Some(match result {
+                    Ok(()) => {
+                        this.protected.hello_enabled = true;
+                        ("Hazır: bölümü Windows Hello ile açabilirsin".into(), true)
+                    }
+                    Err(error) => (error.into(), false),
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn remove_section(&mut self, cx: &mut Context<Self>) {
+        if !self.protected.confirm_remove {
+            self.protected.confirm_remove = true;
+            cx.notify();
+            return;
+        }
+        self.protected.confirm_remove = false;
+        let Some(vault) = self.vault.as_mut() else {
+            return;
+        };
+        self.protected.settings_message = Some(match vault.remove_section() {
+            Ok(moved) => {
+                crate::hello::disable(Slot::Section);
+                self.protected.hello_enabled = false;
+                (format!("Korumalı bölüm kaldırıldı; {moved} öğe artık ana parolayla açılıyor.").into(), true)
+            }
+            Err(error) => (format!("Kaldırılamadı: {error}").into(), false),
+        });
+        cx.notify();
+    }
+
+    /// The first kind the locked section has items of, to take the user to its unlock panel.
+    fn locked_kind(&self) -> ItemKind {
+        self.vault
+            .as_ref()
+            .and_then(|vault| vault.entries().iter().find(|entry| entry.locked && !entry.overview.trashed))
+            .map_or(ItemKind::Server, |entry| entry.overview.kind)
+    }
+
+    /// The sidebar's "Teknik" heading, with the section's lock on its right.
+    pub(super) fn section_group(&self, heading: gpui::Div, cx: &mut Context<Self>) -> AnyElement {
+        let state = self.section_state();
+        if state == SectionState::Off {
+            return heading.into_any_element();
+        }
+        let open = state == SectionState::Open;
+        heading
+            .flex()
+            .items_center()
+            .child(div().flex_1())
+            .child(
+                theme::tabbable(div().id("section-lock-toggle"))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .px(px(6.))
+                    .h(px(18.))
+                    .rounded(px(5.))
+                    .cursor_pointer()
+                    .text_size(px(11.))
+                    .text_color(rgb(if open { SUCCESS } else { MUTE }))
+                    .hover(|style| style.bg(rgb(theme::HOVER)))
+                    .child(icon(if open { "Unlock" } else { "Lock" }, if open { SUCCESS } else { MUTE }, 11.))
+                    .child(if open { "Açık" } else { "Kilitli" })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if open {
+                            this.lock_section(cx);
+                        } else {
+                            let kind = this.locked_kind();
+                            this.set_category(Category::Kind(kind), cx);
+                        }
+                    })),
+            )
+            .into_any_element()
+    }
+
+    /// A line under the full list saying the section's items are hidden, leading to its lock.
+    pub(super) fn locked_note(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let count = self.locked_count();
+        (count > 0 && self.category == Category::All).then(|| {
+            theme::tabbable(div().id("locked-note"))
+                .mt(px(6.))
+                .mx(px(4.))
+                .px(px(10.))
+                .py(px(8.))
+                .rounded(px(8.))
+                .border_1()
+                .border_color(rgb(theme::LINE))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .cursor_pointer()
+                .text_size(px(12.))
+                .text_color(rgb(DIM))
+                .hover(|style| style.bg(rgb(theme::HOVER)))
+                .child(icon("Lock", MUTE, 13.))
+                .child(div().flex_1().child(format!("{count} teknik öğe korumalı bölümde")))
+                .child(div().text_color(rgb(ACCENT_TEXT)).child("Aç"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let kind = this.locked_kind();
+                    this.set_category(Category::Kind(kind), cx);
+                }))
+                .into_any_element()
+        })
+    }
+
+    /// Stands in for a technical kind's list while the section is locked.
+    pub(super) fn render_section_lock(&self, cx: &mut Context<Self>) -> AnyElement {
+        let page = &self.protected;
+        let count = self.locked_count();
+        div()
+            .flex_1()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                div()
+                    .w(px(360.))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .size(px(52.))
+                            .rounded(px(14.))
+                            .bg(rgb(theme::RAISED))
+                            .border_1()
+                            .border_color(rgb(theme::LINE))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(icon("Lock", ACCENT_TEXT, 22.)),
+                    )
+                    .child(div().pt(px(4.)).text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).child("Korumalı bölüm kilitli"))
+                    .child(
+                        div()
+                            .text_center()
+                            .text_size(px(12.5))
+                            .line_height(px(18.))
+                            .text_color(rgb(MUTE))
+                            .child(format!(
+                                "Teknik öğeler ({count}) ayrı bir parolayla şifreli; ana parola onları açmaz."
+                            )),
+                    )
+                    .child(div().pt(px(6.)).w_full().flex().child(page.password.clone()))
+                    .children(page.unlock_message.as_ref().map(|message| {
+                        div().w_full().text_size(px(12.)).text_color(rgb(DANGER)).child(message.clone())
+                    }))
+                    .child(
+                        primary_button("section-unlock", if page.busy { "Açılıyor…" } else { "Bölümü aç" })
+                            .w_full()
+                            .on_click(cx.listener(|this, _, _, cx| this.unlock_section(cx))),
+                    )
+                    .when(page.hello_enabled, |column| {
+                        column.child(
+                            theme::secondary_button("section-hello")
+                                .w_full()
+                                .h(px(36.))
+                                .child(icon("Hello", DIM, 15.))
+                                .child("Windows Hello ile aç")
+                                .on_click(cx.listener(|this, _, _, cx| this.unlock_section_with_hello(cx))),
+                        )
+                    }),
+            )
+            .into_any_element()
+    }
+
+    /// The protected section's card in the security settings.
+    pub(super) fn render_section_settings(&self, cx: &mut Context<Self>) -> AnyElement {
+        let page = &self.protected;
+        let state = self.section_state();
+        let message = page.settings_message.as_ref().map(|(message, good)| {
+            div().text_size(px(12.)).text_color(rgb(if *good { SUCCESS } else { DANGER })).child(message.clone())
+        });
+        let fields = || {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .max_w(px(420.))
+                .child(div().w_full().flex().child(page.new.clone()))
+                .child(div().w_full().flex().child(page.confirm.clone()))
+        };
+        let label = |title: &'static str, hint: &'static str| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child(title))
+                .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(hint))
+        };
+        let body = match state {
+            SectionState::Off => div()
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .child(fields())
+                .child(
+                    div()
+                        .max_w(px(520.))
+                        .flex()
+                        .gap(px(8.))
+                        .child(div().pt(px(1.)).child(icon("Shield", WARN, 13.)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(11.5))
+                                .line_height(px(16.))
+                                .text_color(rgb(DIM))
+                                .child("Bu parolayı unutursan bölümdeki öğeler kurtarılamaz: ana parola ve Gizli Anahtar onları tek başına açmaz. Ana paroladan farklı olmalı."),
+                        ),
+                )
+                .children(message)
+                .child(
+                    div().flex().child(
+                        primary_button("section-create", if page.busy { "Hazırlanıyor…" } else { "Korumalı bölümü oluştur" })
+                            .on_click(cx.listener(|this, _, _, cx| this.save_section_password(cx))),
+                    ),
+                ),
+            SectionState::Locked => div()
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .child(label("Bölüm kilitli", "Ayarlarını değiştirmek için önce aç."))
+                .child(
+                    theme::secondary_button("section-go-unlock")
+                        .child(icon("Unlock", DIM, 13.))
+                        .child("Aç")
+                        .on_click(cx.listener(|this, _, _, cx| this.set_category(Category::Kind(ItemKind::Server), cx))),
+                ),
+            SectionState::Open => {
+                let minutes = self.settings.section_lock_minutes;
+                let lock_options = [(0, "Kasayla"), (1, "1 dk"), (5, "5 dk"), (15, "15 dk"), (60, "1 sa")].map(|(value, text)| {
+                    theme::choice(SharedString::from(format!("section-lock-{value}")), minutes == value)
+                        .child(text)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.set_setting(cx, |settings| settings.section_lock_minutes = value)
+                        }))
+                });
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(12.))
+                            .child(label("Kendiliğinden kilitle", "Teknik öğelerden bu kadar süre uzak kalınca bölüm yeniden kilitlenir."))
+                            .child(div().flex().gap(px(5.)).children(lock_options)),
+                    )
+                    .when(self.settings_page.hello_available == Some(true), |column| {
+                        column.child(
+                            theme::tabbable(div().id("section-hello-toggle"))
+                                .flex()
+                                .items_center()
+                                .gap(px(12.))
+                                .py(px(4.))
+                                .cursor_pointer()
+                                .child(toggle(page.hello_enabled))
+                                .child(label(
+                                    if page.busy { "Windows Hello bekleniyor…" } else { "Windows Hello ile aç" },
+                                    "Kasanınkinden ayrı bir TPM anahtarı kullanır; bölüm parolası her zaman çalışır.",
+                                ))
+                                .on_click(cx.listener(|this, _, _, cx| this.toggle_section_hello(cx))),
+                        )
+                    })
+                    .child(div().pt(px(4.)).text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child("Bölüm parolasını değiştir"))
+                    .child(fields())
+                    .children(message)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(
+                                primary_button("section-change", if page.busy { "Kaydediliyor…" } else { "Parolayı değiştir" })
+                                    .on_click(cx.listener(|this, _, _, cx| this.save_section_password(cx))),
+                            )
+                            .child(div().flex_1())
+                            .child(
+                                theme::secondary_button("section-lock-now")
+                                    .child(icon("Lock", DIM, 13.))
+                                    .child("Şimdi kilitle")
+                                    .on_click(cx.listener(|this, _, _, cx| this.lock_section(cx))),
+                            )
+                            .child(
+                                theme::secondary_button("section-remove")
+                                    .text_color(rgb(if page.confirm_remove { TEXT } else { DANGER }))
+                                    .when(page.confirm_remove, |button| button.bg(rgb(DANGER)).border_color(rgb(DANGER)))
+                                    .child(if page.confirm_remove { "Emin misin? Tekrar tıkla" } else { "Bölümü kaldır" })
+                                    .on_click(cx.listener(|this, _, _, cx| this.remove_section(cx))),
+                            ),
+                    )
+            }
+        };
+        let subtitle = match state {
+            SectionState::Off => {
+                "Sunucular, SSH anahtarları, cüzdanlar, API anahtarları, lisanslar ve Wi-Fi ayrı bir parolayla ikinci kez şifrelenir. Kasa açılınca bu bölüm kapalı kalır."
+            }
+            _ => "Teknik öğeler ayrı bir parolayla ikinci kez şifreli. Ana parola onları tek başına açmaz.",
+        };
+        section("Lock", "Korumalı bölüm", subtitle, body.into_any_element())
+    }
+}
