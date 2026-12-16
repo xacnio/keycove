@@ -21,6 +21,27 @@ impl VaultView {
         {
             rows.push(self.connection_row(details, command, cx));
         }
+        if kind == ItemKind::SshKey {
+            let fingerprint = details.value("fingerprint");
+            if !fingerprint.is_empty() {
+                let shown = div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(theme::chip(details.value("key_type").to_owned(), "Key", false))
+                    .child(div().font_family(MONO).text_size(px(12.5)).child(fingerprint.to_owned()));
+                rows.push(row("Tür ve parmak izi", shown, vec![self.copy_button("value-fingerprint".into(), "Parmak izi", cx)]));
+            } else if !details.value("private_key").is_empty() {
+                rows.push(row(
+                    "Tür",
+                    div()
+                        .text_size(px(12.5))
+                        .text_color(rgb(theme::WARN))
+                        .child("Keycove bu anahtar türünü henüz okuyamıyor; saklanıyor ama SSH agent'ta kullanılamaz."),
+                    Vec::new(),
+                ));
+            }
+        }
         let protocol = details.value("protocol");
         for spec in kinds::specs(kind) {
             if !kinds::applies(spec.key, protocol) {

@@ -12,6 +12,10 @@ pub const USERNAME: &str = "username";
 pub const PASSWORD: &str = "password";
 pub const URL: &str = "url";
 
+/// Values Keycove works out from the others on saving (an SSH key's type and fingerprint), not
+/// typed by anyone.
+pub const DERIVED: &[&str] = &["key_type", "fingerprint"];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Style {
     /// Plain text, shown.

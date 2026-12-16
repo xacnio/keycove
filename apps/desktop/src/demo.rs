@@ -201,6 +201,24 @@ fn valued(
 }
 
 fn seed_technical(vault: &mut UnlockedVault) {
+    // A real key, made for the demo vault only.
+    if let Ok((private_key, info)) = keycove_ssh::generate("alperen@laptop", None) {
+        let short: String = info.fingerprint.trim_start_matches("SHA256:").chars().take(12).collect();
+        valued(
+            vault,
+            ItemKind::SshKey,
+            "GitHub deploy anahtarı",
+            &format!("{} · {short}…", info.kind),
+            None,
+            None,
+            &[
+                ("private_key", &private_key),
+                ("public_key", &info.public_key),
+                ("key_type", &info.kind),
+                ("fingerprint", &info.fingerprint),
+            ],
+        );
+    }
     valued(
         vault,
         ItemKind::Server,

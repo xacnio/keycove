@@ -811,6 +811,7 @@ impl Editor {
                 values.push((spec.key, SecretString::from_string(value)));
             }
         }
+        let mut derived: Vec<(&'static str, SecretString)> = Vec::new();
         let value = |key: &str| values.iter().find(|(k, _)| *k == key).map_or("", |(_, value)| value.expose());
         let username = self.value(Field::Username, cx);
         let (subtitle, title) = match kind {
@@ -824,7 +825,28 @@ impl Editor {
                 };
                 (connection.summary(), value("host").to_owned())
             }
-            ItemKind::SshKey => (String::new(), "SSH anahtarı".to_owned()),
+            ItemKind::SshKey => {
+                let private_key = value("private_key");
+                let passphrase = zeroize::Zeroizing::new(self.value(Field::Password, cx));
+                match (!private_key.is_empty()).then(|| keycove_ssh::inspect(private_key, Some(&passphrase))) {
+                    Some(Ok(info)) => {
+                        let short: String = info.fingerprint.trim_start_matches("SHA256:").chars().take(12).collect();
+                        let subtitle = format!("{} · {short}…", info.kind);
+                        let title = if info.comment.is_empty() { "SSH anahtarı".to_owned() } else { info.comment.clone() };
+                        derived.push(("public_key", SecretString::from_string(info.public_key)));
+                        derived.push(("key_type", SecretString::from_string(info.kind)));
+                        derived.push(("fingerprint", SecretString::from_string(info.fingerprint)));
+                        (subtitle, title)
+                    }
+                    // A wrong passphrase would leave a key the agent cannot use.
+                    Some(Err(keycove_ssh::KeyError::WrongPassphrase)) => {
+                        return Err(keycove_ssh::KeyError::WrongPassphrase.to_string());
+                    }
+                    // A kind Keycove cannot read yet is kept all the same.
+                    Some(Err(_)) => ("Okunamayan anahtar türü".to_owned(), "SSH anahtarı".to_owned()),
+                    None => (String::new(), "SSH anahtarı".to_owned()),
+                }
+            }
             ItemKind::Wallet => {
                 let network = value("network");
                 let title = if network.is_empty() { "Kripto cüzdan".to_owned() } else { format!("{network} cüzdanı") };
@@ -838,6 +860,9 @@ impl Editor {
             }
             _ => (String::new(), String::new()),
         };
+        // What was worked out from the values replaces what was typed for it.
+        values.retain(|(key, _)| !derived.iter().any(|(derived, _)| derived == key));
+        values.extend(derived);
         Ok(Collected { values, subtitle, title })
     }
 
@@ -944,8 +969,8 @@ impl Editor {
                 }
                 // Values of the kind that were emptied go; anything else stays as it was.
                 details.values = std::mem::take(&mut self.kept.values);
-                for spec in kinds::specs(kind) {
-                    details.values.remove(spec.key);
+                for key in kinds::specs(kind).iter().map(|spec| spec.key).chain(kinds::DERIVED.iter().copied()) {
+                    details.values.remove(key);
                 }
                 if let Some(collected) = collected {
                     overview.subtitle = collected.subtitle;
@@ -1078,6 +1103,22 @@ impl Editor {
             .into_any_element()
     }
 
+    /// Makes an Ed25519 key, encrypted with the passphrase typed below it, named after the title.
+    fn generate_ssh_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let title = self.value(Field::Title, cx);
+        let comment = if title.is_empty() { "keycove".to_owned() } else { title };
+        let passphrase = zeroize::Zeroizing::new(self.value(Field::Password, cx));
+        match keycove_ssh::generate(&comment, Some(&passphrase)) {
+            Ok((private_key, info)) => {
+                self.set(Field::Value("private_key"), &private_key, window, cx);
+                self.set(Field::Value("public_key"), &info.public_key, window, cx);
+                self.error = None;
+            }
+            Err(error) => self.error = Some(error.to_string().into()),
+        }
+        cx.notify();
+    }
+
     /// A kind's choice as a row of buttons: a server's protocol, a network's security.
     fn render_choice(&self, spec: &kinds::Spec, options: &'static [(&'static str, &'static str)], cx: &mut Context<Self>) -> AnyElement {
         let key = spec.key;
@@ -1169,6 +1210,7 @@ impl Render for Editor {
         .then_some("Kart numarasından dolduruldu; istersen değiştir.");
         let kind = self.kind;
         let protocol = self.choice("protocol");
+        let key_empty = kind == ItemKind::SshKey && self.value(Field::Value("private_key"), cx).is_empty();
         let fields: Vec<AnyElement> = fields_for(self.kind)
             .iter()
             .filter(|field| !matches!(field, Field::Value(key) if !kinds::applies(key, protocol)))
@@ -1233,6 +1275,27 @@ impl Render for Editor {
                         )
                         .when(field == Field::Password && self.rules_open, |column| {
                             column.child(crate::motion::enter(div().flex().flex_col().child(self.render_rules(cx)), "rules-open", 6.))
+                        })
+                        .when(field == Field::Value("private_key") && kind == ItemKind::SshKey && key_empty, |column| {
+                            column.child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(10.))
+                                    .child(
+                                        theme::secondary_button("generate-ssh-key")
+                                            .h(px(30.))
+                                            .child(icon("Sparkle", DIM, 13.))
+                                            .child("Yeni Ed25519 anahtarı üret")
+                                            .on_click(cx.listener(|this, _, window, cx| this.generate_ssh_key(window, cx))),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(11.))
+                                            .text_color(rgb(MUTE))
+                                            .child("Aşağıya parola cümlesi yazarsan anahtar onunla şifrelenir."),
+                                    ),
+                            )
                         })
                         .when(field == Field::Url && self.kind == ItemKind::Login, |column| {
                             column.child(self.render_url_match(cx))
