@@ -110,6 +110,11 @@ fn noted_login(
 }
 
 fn seed(vault: &mut UnlockedVault) {
+    // KEYCOVE_DEMO_BULK=n: n more made-up logins, to see how long lists behave.
+    let bulk: usize = std::env::var("KEYCOVE_DEMO_BULK").ok().and_then(|n| n.parse().ok()).unwrap_or(0);
+    for n in 0..bulk {
+        login(vault, &format!("Site {n:04}"), &format!("user{n}"), &format!("site{n}.example.com"), "demo-password", None, n % 37 == 0);
+    }
     login(vault, "İŞKUR e-Şube", "alperen", "esube.iskur.gov.tr", "Kx9!mP2qLw", None, false);
     login(vault, "e-Devlet", "12345678901", "giris.turkiye.gov.tr", "short1", None, false);
     login(vault, "Riot Games", "alperen", "auth.riotgames.com", "R!ot-2026-secure#Pass", Some("JBSWY3DPEHPK3PXP"), true);

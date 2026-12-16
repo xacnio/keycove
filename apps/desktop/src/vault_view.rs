@@ -9,7 +9,7 @@ use crate::theme::{
     primary_button, well,
 };
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Entity, FontWeight, SharedString, Subscription, Window, div, relative, rgb};
+use gpui::{AnyElement, Context, Entity, FontWeight, SharedString, Subscription, Window, div, relative, rgb, uniform_list};
 use crate::theme::px;
 use gpui_component::input::{Input, InputEvent, InputState};
 use keycove_core::model::{BackupCode, Details, ItemKind};
@@ -134,6 +134,9 @@ pub struct VaultView {
     toast_serial: usize,
     /// Bumped when the page changes, so the new page's rows play their entrance.
     view_epoch: usize,
+    /// When `view_epoch` last changed: rows play their entrance only just after it, not as they
+    /// scroll into view later.
+    epoch_at: Instant,
     settings_page: settings_page::State,
     site_icons: site_icons::State,
     audit_page: audit_page::State,
@@ -185,6 +188,7 @@ impl VaultView {
             toast: None,
             toast_serial: 0,
             view_epoch: 0,
+            epoch_at: Instant::now(),
             settings_page,
             site_icons: site_icons::State::default(),
             audit_page: audit_page::State::default(),
@@ -496,7 +500,7 @@ impl VaultView {
             Sort::Recent => entries.sort_by_key(|entry| {
                 std::cmp::Reverse(entry.overview.used_at.unwrap_or(entry.overview.updated_at))
             }),
-            Sort::Name => entries.sort_by_key(|entry| entry.overview.title.to_lowercase()),
+            Sort::Name => entries.sort_by_cached_key(|entry| entry.overview.title.to_lowercase()),
         }
         entries.into_iter().map(|entry| entry.id).collect()
     }
@@ -551,6 +555,7 @@ impl VaultView {
     fn set_category(&mut self, category: Category, cx: &mut Context<Self>) {
         self.category = category;
         self.view_epoch += 1;
+        self.epoch_at = Instant::now();
         self.editor = None;
         self.authenticators.clear();
         if category == Category::Authenticator {
@@ -986,6 +991,59 @@ impl VaultView {
             )
     }
 
+
+    /// One row of the item list. Every row is the same height (`uniform_list` relies on it).
+    fn list_row(&self, id: ItemId, index: usize, slot: f32, animate: bool, cx: &Context<Self>) -> Option<AnyElement> {
+        let vault = self.vault();
+        let entry = vault.entry(id)?;
+        let on = self.selected == Some(id);
+        let overview = &entry.overview;
+        let subtitle = if overview.subtitle.is_empty() {
+            overview.urls.first().cloned().unwrap_or_default()
+        } else {
+            overview.subtitle.clone()
+        };
+        Some(
+            theme::tabbable(div().id(SharedString::from(format!("item-{id}"))))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .px(px(8.))
+                .h(px(54.))
+                .rounded(px(8.))
+                .cursor_pointer()
+                .when(on, |row| row.bg(theme::selected_fill()))
+                .when(!on, |row| row.hover(|style| style.bg(theme::hover())))
+                .child(div().w(px(slot)).flex_shrink_0().flex().justify_center().child(item_badge(overview, LIST_BADGE)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(one_line(overview.title.clone()).text_size(px(13.5)).font_weight(FontWeight::MEDIUM))
+                        .when(!subtitle.is_empty(), |text| {
+                            text.child(one_line(subtitle).text_size(px(11.5)).text_color(rgb(MUTE)))
+                        }),
+                )
+                .when(overview.has_totp, |row| row.child(glyph_tag("Otp", accent_text())))
+                .when(overview.kind == ItemKind::Passkey, |row| row.child(glyph_tag("Passkey", DIM)))
+                .children(match crate::cards::stamped_expiry(&overview.extra).or_else(|| crate::item_kinds::cert_expiry(&overview.extra)) {
+                    Some(crate::cards::Expiry::Expired) => Some(alert_tag(t("EXPIRED"), theme::DANGER)),
+                    Some(crate::cards::Expiry::Soon) => Some(alert_tag(t("EXPIRING"), WARN)),
+                    _ => None,
+                })
+                .on_click(cx.listener(move |this, _, _, cx| this.select(Some(id), cx)))
+                .into_any_element(),
+        )
+        .map(|row| {
+            let row = div().w_full().flex_shrink_0().flex().flex_col().pb(px(1.)).child(row);
+            if animate {
+                crate::motion::enter_after(row, SharedString::from(format!("row-{}-{id}", self.view_epoch)), 6., index)
+            } else {
+                row.into_any_element()
+            }
+        })
+    }
+
     fn render_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let ids = self.visible(cx);
         let vault = self.vault();
@@ -1023,57 +1081,13 @@ impl VaultView {
                 cx.notify();
             }))
         };
-        let epoch = self.view_epoch;
         // Cards are wider than the square tiles; when the list has any, every row keeps a
         // card's width for its picture so the titles line up.
         let any_card = ids.iter().any(|&id| vault.entry(id).is_some_and(|entry| entry.overview.kind == ItemKind::Card));
         let slot = if any_card { badge_width(LIST_BADGE) } else { LIST_BADGE };
-        let row = |index: usize, id: ItemId| -> Option<AnyElement> {
-            let entry = vault.entry(id)?;
-            let on = self.selected == Some(id);
-            let overview = &entry.overview;
-            let subtitle = if overview.subtitle.is_empty() {
-                overview.urls.first().cloned().unwrap_or_default()
-            } else {
-                overview.subtitle.clone()
-            };
-            Some(
-                theme::tabbable(div().id(SharedString::from(format!("item-{id}"))))
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .px(px(8.))
-                    .h(px(54.))
-                    .rounded(px(8.))
-                    .cursor_pointer()
-                    .when(on, |row| row.bg(theme::selected_fill()))
-                    .when(!on, |row| row.hover(|style| style.bg(theme::hover())))
-                    .child(div().w(px(slot)).flex_shrink_0().flex().justify_center().child(item_badge(overview, LIST_BADGE)))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(one_line(overview.title.clone()).text_size(px(13.5)).font_weight(FontWeight::MEDIUM))
-                            .when(!subtitle.is_empty(), |text| {
-                                text.child(one_line(subtitle).text_size(px(11.5)).text_color(rgb(MUTE)))
-                            }),
-                    )
-                    .when(overview.has_totp, |row| row.child(glyph_tag("Otp", accent_text())))
-                    .when(overview.kind == ItemKind::Passkey, |row| row.child(glyph_tag("Passkey", DIM)))
-                    .children(match crate::cards::stamped_expiry(&overview.extra).or_else(|| crate::item_kinds::cert_expiry(&overview.extra)) {
-                        Some(crate::cards::Expiry::Expired) => Some(alert_tag(t("EXPIRED"), theme::DANGER)),
-                        Some(crate::cards::Expiry::Soon) => Some(alert_tag(t("EXPIRING"), WARN)),
-                        _ => None,
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| this.select(Some(id), cx)))
-                    .into_any_element(),
-            )
-            .map(|row| {
-                // Rows fade up into place: all of them, staggered, on a new page; one at a time
-                // as items are added or come into the search results.
-                crate::motion::enter_after(div().flex_shrink_0().flex().flex_col().child(row), SharedString::from(format!("row-{epoch}-{id}")), 6., index)
-            })
-        };
+        // Rows fade up into place just after the page opens; later (scrolling, searching) they
+        // are simply there.
+        let animate = self.epoch_at.elapsed() < Duration::from_millis(600);
         let mut rows: Vec<AnyElement> = Vec::new();
         if self.category == Category::Kind(ItemKind::Card) {
             // Cards are grouped by bank; cards whose bank is unknown come last.
@@ -1095,11 +1109,24 @@ impl VaultView {
             for (name, members) in groups {
                 rows.push(list_heading(if name.is_empty() { t("Other") } else { &name }, members.len()));
                 let start = rows.len();
-                rows.extend(members.into_iter().enumerate().filter_map(|(index, id)| row(start + index, id)));
+                rows.extend(members.into_iter().enumerate().filter_map(|(index, id)| self.list_row(id, start + index, slot, animate, cx)));
             }
-        } else {
-            rows.extend(ids.iter().enumerate().filter_map(|(index, &id)| row(index, id)));
         }
+        // Long lists draw only the rows in view; cards (few, grouped under headings) draw all.
+        let virtual_list = rows.is_empty() && !ids.is_empty();
+        let ids = std::rc::Rc::new(ids);
+        let list = virtual_list.then(|| {
+            let (view, ids) = (cx.entity(), ids.clone());
+            uniform_list("item-list-rows", ids.len(), move |range, _, cx| {
+                view.update(cx, |this, cx| {
+                    range.filter_map(|index| this.list_row(ids[index], index, slot, animate, cx)).collect::<Vec<_>>()
+                })
+            })
+            .flex_1()
+            .min_h_0()
+            .px(px(8.))
+            .pb(px(8.))
+        });
         div()
             .flex_1()
             // Grows far faster than the detail, so it takes the spare room until LIST_MAX.
@@ -1170,7 +1197,9 @@ impl VaultView {
                         })))
                     }),
             )
-            .child(
+            .children(list)
+            .when(virtual_list, |column| column.children(self.locked_note(cx).map(|note| div().px(px(8.)).pb(px(8.)).child(note))))
+            .when(!virtual_list, |column| column.child(
                 div()
                     .id("item-list")
                     .flex_1()
@@ -1180,7 +1209,6 @@ impl VaultView {
                     .pb(px(8.))
                     .flex()
                     .flex_col()
-                    .gap(px(1.))
                     .children(rows)
                     .children(self.locked_note(cx))
                     .when(ids.is_empty() && self.locked_count() == 0, |list| {
@@ -1220,7 +1248,7 @@ impl VaultView {
                                 })),
                         )
                     }),
-            )
+            ))
     }
 
     fn render_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
