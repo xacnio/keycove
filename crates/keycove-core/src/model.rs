@@ -36,6 +36,8 @@ pub enum ItemKind {
     Wifi,
     /// A TLS certificate, its private key and chain.
     Certificate,
+    /// Anything else: a title, the common fields and fields of one's own.
+    Other,
 }
 
 impl ItemKind {
@@ -495,9 +497,64 @@ pub enum FieldKind {
     #[default]
     Text,
     Hidden,
+    /// Several lines, shown.
+    Multiline,
+    /// Several lines, hidden until revealed.
+    MultilineHidden,
     Url,
     Email,
     Phone,
+}
+
+impl FieldKind {
+    /// In the order the "add a field" menu lists them.
+    pub const ALL: [FieldKind; 7] = [
+        Self::Text,
+        Self::Hidden,
+        Self::Multiline,
+        Self::MultilineHidden,
+        Self::Url,
+        Self::Email,
+        Self::Phone,
+    ];
+
+    pub fn hidden(self) -> bool {
+        matches!(self, Self::Hidden | Self::MultilineHidden)
+    }
+
+    pub fn multiline(self) -> bool {
+        matches!(self, Self::Multiline | Self::MultilineHidden)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Text => "Metin",
+            Self::Hidden => "Gizli",
+            Self::Multiline => "Çok satırlı",
+            Self::MultilineHidden => "Çok satırlı gizli",
+            Self::Url => "Web adresi",
+            Self::Email => "E-posta",
+            Self::Phone => "Telefon",
+        }
+    }
+
+    /// What is wrong with a value of this kind, if anything.
+    pub fn check(self, value: &str) -> Option<&'static str> {
+        let value = value.trim();
+        if value.is_empty() {
+            return None;
+        }
+        match self {
+            Self::Email if !value.contains('@') || value.contains(char::is_whitespace) => {
+                Some("bir e-posta adresi gibi görünmüyor")
+            }
+            Self::Url if value.contains(char::is_whitespace) => Some("bir web adresi boşluk içeremez"),
+            Self::Phone if !value.chars().all(|c| c.is_ascii_digit() || " +-()./".contains(c)) => {
+                Some("yalnızca rakam, boşluk ve + - ( ) olabilir")
+            }
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -516,6 +573,31 @@ pub struct PastPassword {
 
 fn is_false(value: &bool) -> bool {
     !*value
+}
+
+#[cfg(test)]
+mod field_kind_tests {
+    use super::FieldKind;
+
+    #[test]
+    fn checks_values_by_kind() {
+        assert!(FieldKind::Email.check("destek@example.com").is_none());
+        assert!(FieldKind::Email.check("destek").is_some());
+        assert!(FieldKind::Url.check("https://example.com/a b").is_some());
+        assert!(FieldKind::Phone.check("+90 (216) 555-01-01").is_none());
+        assert!(FieldKind::Phone.check("ara beni").is_some());
+        // Empty is fine for every kind, and text takes anything.
+        assert!(FieldKind::ALL.iter().all(|kind| kind.check("  ").is_none()));
+        assert!(FieldKind::Text.check("her şey olur @ ").is_none());
+    }
+
+    #[test]
+    fn old_fields_read_as_text() {
+        let field: super::CustomField = serde_json::from_str(r#"{"name":"a","value":"b"}"#).unwrap();
+        assert_eq!(field.kind, FieldKind::Text);
+        let field: super::CustomField = serde_json::from_str(r#"{"name":"a","value":"b","kind":"multiline_hidden"}"#).unwrap();
+        assert!(field.kind.hidden() && field.kind.multiline());
+    }
 }
 
 #[cfg(test)]

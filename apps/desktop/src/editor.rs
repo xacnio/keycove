@@ -19,6 +19,8 @@ use std::collections::BTreeMap;
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
+mod custom_fields;
+
 pub enum EditorEvent {
     Cancel,
     /// The details travel in a cell so the receiver can take them without cloning secrets.
@@ -193,6 +195,7 @@ fn fields_for(kind: ItemKind) -> Vec<Field> {
     }
     let fields: &[Field] = match kind {
         ItemKind::Login => &[Field::Title, Field::Username, Field::Password, Field::Url, Field::Totp, Field::BackupCodes, Field::Notes],
+        ItemKind::Other => &[Field::Title, Field::Username, Field::Password, Field::Url, Field::Notes],
         ItemKind::Authenticator => &[Field::Title, Field::Account, Field::Totp, Field::BackupCodes, Field::Notes],
         // The title comes after the number, which can name the card by itself.
         ItemKind::Card => &[Field::Number, Field::Holder, Field::Expiry, Field::Cvv, Field::Pin, Field::Title, Field::Notes],
@@ -249,6 +252,10 @@ pub struct Editor {
     _scramble_task: Option<Task<()>>,
     /// Kinds the person hid from the menu; the picker leaves them out too.
     hidden_kinds: Vec<ItemKind>,
+    /// The person's own fields, and whether the menu of their kinds is open.
+    custom: Vec<custom_fields::CustomRow>,
+    custom_serial: usize,
+    field_menu: bool,
     /// Redraws the card picture as its fields are typed.
     _subscriptions: Vec<Subscription>,
 }
@@ -357,6 +364,9 @@ impl Editor {
             scramble: None,
             _scramble_task: None,
             hidden_kinds: Vec::new(),
+            custom: Vec::new(),
+            custom_serial: 0,
+            field_menu: false,
             _subscriptions: subscriptions,
         };
         if let Some((id, overview, details)) = existing {
@@ -535,11 +545,14 @@ impl Editor {
         self.old_codes = backup_codes;
         // What the form has no field for is written back as it was.
         self.kept = Details {
-            fields,
             values,
             extra,
             ..Details::default()
         };
+        self.custom.clear();
+        for field in &fields {
+            self.add_custom(field.kind, Some(field), window, cx);
+        }
         self.original = Some(overview);
     }
 
@@ -937,6 +950,10 @@ impl Editor {
         } else {
             None
         };
+        let custom = match self.custom_fields(cx) {
+            Ok(custom) => custom,
+            Err(error) => return self.fail(error, cx),
+        };
         if title.is_empty() {
             title = urls.first().map(|url| site_name(url)).unwrap_or_default();
         }
@@ -990,6 +1007,12 @@ impl Editor {
             ItemKind::Login => {
                 self.url_match.stamp(&mut overview.extra);
                 overview.set_autofill(self.autofill);
+                let username = self.value(Field::Username, cx);
+                overview.subtitle = username.clone();
+                details.username = (!username.is_empty()).then(|| SecretString::from_string(username));
+                self.take_password(&mut details, cx);
+            }
+            ItemKind::Other => {
                 let username = self.value(Field::Username, cx);
                 overview.subtitle = username.clone();
                 details.username = (!username.is_empty()).then(|| SecretString::from_string(username));
@@ -1071,7 +1094,7 @@ impl Editor {
             _ => {}
         }
         details.totp = totp;
-        details.fields = std::mem::take(&mut self.kept.fields);
+        details.fields = custom;
         details.extra = std::mem::take(&mut self.kept.extra);
         if !kind.has_values() {
             details.values = std::mem::take(&mut self.kept.values);
@@ -1507,6 +1530,11 @@ impl Render for Editor {
                 )
             })
             .collect();
+        // The person's own fields come before the notes, which close every form.
+        let mut fields = fields;
+        let notes = fields.pop();
+        fields.push(self.render_custom(cx));
+        fields.extend(notes);
         div()
             .size_full()
             .flex()

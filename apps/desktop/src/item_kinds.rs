@@ -4,12 +4,13 @@
 use keycove_core::model::ItemKind;
 
 /// Every kind a person can add, in the order the "new item" picker shows them.
-pub const ADDABLE: [ItemKind; 12] = [
+pub const ADDABLE: [ItemKind; 13] = [
     ItemKind::Login,
     ItemKind::Authenticator,
     ItemKind::Card,
     ItemKind::Identity,
     ItemKind::Note,
+    ItemKind::Other,
     ItemKind::Server,
     ItemKind::SshKey,
     ItemKind::Wallet,
@@ -47,6 +48,7 @@ pub fn id(kind: ItemKind) -> &'static str {
         ItemKind::License => "license",
         ItemKind::Wifi => "wifi",
         ItemKind::Certificate => "certificate",
+        ItemKind::Other => "other",
     }
 }
 
@@ -67,6 +69,7 @@ pub fn name(kind: ItemKind) -> &'static str {
         ItemKind::License => "Lisans",
         ItemKind::Wifi => "Wi-Fi",
         ItemKind::Certificate => "SSL sertifikası",
+        ItemKind::Other => "Diğer",
     }
 }
 
@@ -87,6 +90,7 @@ pub fn plural(kind: ItemKind) -> &'static str {
         ItemKind::License => "Lisanslar",
         ItemKind::Wifi => "Wi-Fi ağları",
         ItemKind::Certificate => "SSL sertifikaları",
+        ItemKind::Other => "Diğer",
     }
 }
 
@@ -117,6 +121,7 @@ pub fn glyph(kind: ItemKind) -> &'static str {
         ItemKind::License => "License",
         ItemKind::Wifi => "Wifi",
         ItemKind::Certificate => "Certificate",
+        ItemKind::Other => "Tag",
     }
 }
 

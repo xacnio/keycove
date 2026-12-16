@@ -33,6 +33,7 @@ pub fn to_csv(vault: &UnlockedVault) -> Result<(Zeroizing<String>, usize)> {
             ItemKind::License => "license",
             ItemKind::Wifi => "wifi",
             ItemKind::Certificate => "certificate",
+            ItemKind::Other => "other",
         };
         let totp = details.totp.as_ref().map(|totp| totp.to_uri());
         let notes = notes(overview.kind, &details);
@@ -122,7 +123,11 @@ fn notes(kind: ItemKind, details: &Details) -> Zeroizing<String> {
         line(spec.label, &value);
     }
     for field in &details.fields {
-        let value = Some(field.value.try_clone());
+        let value = Some(if field.value.expose().contains('\n') {
+            SecretString::new(&format!("\n{}", field.value.expose()))
+        } else {
+            field.value.try_clone()
+        });
         line(&field.name, &value);
     }
     if !details.backup_codes.is_empty() {

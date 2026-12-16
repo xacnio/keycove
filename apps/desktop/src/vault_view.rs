@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 mod audit_page;
 mod backup_page;
 mod cert_rows;
+mod custom_rows;
 mod bridge_api;
 mod cloud_sync;
 mod linking;
@@ -193,10 +194,11 @@ impl VaultView {
             "generator" => self.set_category(Category::Generator, cx),
             "card" => self.set_category(Category::Kind(ItemKind::Card), cx),
             "note" => self.set_category(Category::Kind(ItemKind::Note), cx),
-            "server" | "database" | "wallet" | "wallet-seed" | "wifi" | "license" | "cert" | "cert-soon" | "apikey-json" => {
+            "server" | "database" | "wallet" | "wallet-seed" | "wifi" | "license" | "cert" | "cert-soon" | "apikey-json" | "other" | "edit-other" => {
                 let title = match page {
                     "cert" => "keycove.test",
                     "apikey-json" => "keycove-demo · Google Cloud",
+                    "other" | "edit-other" => "Spor salonu",
                     "cert-soon" => "rsa.keycove.test",
                     "server" => "Prod web sunucusu",
                     "database" => "Müşteri veritabanı",
@@ -215,12 +217,16 @@ impl VaultView {
                 if page == "wallet-seed" {
                     self.revealed = Some(("value-seed".into(), Instant::now()));
                 }
+                if page == "edit-other" {
+                    self.open_editor(found, window, cx);
+                }
             }
-            "new-server" | "new-ssh" | "new-wallet" | "new-cert" => {
+            "new-server" | "new-ssh" | "new-wallet" | "new-cert" | "new-other" => {
                 let kind = match page {
                     "new-server" => ItemKind::Server,
                     "new-ssh" => ItemKind::SshKey,
                     "new-cert" => ItemKind::Certificate,
+                    "new-other" => ItemKind::Other,
                     _ => ItemKind::Wallet,
                 };
                 self.set_category(Category::Kind(kind), cx);
@@ -762,6 +768,7 @@ fn nav_entries() -> Vec<NavEntry> {
         entry("card", "Card", "Kartlar", Category::Kind(ItemKind::Card), NavGroup::Categories),
         entry("identity", "Identity", "Kimlikler", Category::Kind(ItemKind::Identity), NavGroup::Categories),
         entry("note", "Note", "Notlar", Category::Kind(ItemKind::Note), NavGroup::Categories),
+        entry("other", "Tag", "Diğer", Category::Kind(ItemKind::Other), NavGroup::Categories),
     ];
     for kind in crate::item_kinds::TECHNICAL {
         entries.push(entry(
@@ -1189,8 +1196,7 @@ impl VaultView {
         }
         // A card's values are shown, copied and revealed on the card picture itself.
         for (index, field) in details.fields.iter().enumerate() {
-            let hidden = field.kind == keycove_core::model::FieldKind::Hidden;
-            first.push(self.field_row(format!("field-{index}").into(), &field.name.clone(), &field.value, hidden, cx));
+            first.push(self.custom_row(index, field, cx));
         }
         if !first.is_empty() {
             groups.push(group(first));

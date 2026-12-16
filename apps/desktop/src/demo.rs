@@ -1,7 +1,7 @@
 //! Development only: a sample vault for looking at the interface without typing.
 //! Compiled out of release builds; needs `KEYCOVE_DATA_DIR` so it never touches a real vault.
 
-use keycove_core::model::{Card, Details, ItemKind, Overview};
+use keycove_core::model::{Card, CustomField, Details, FieldKind, ItemKind, Overview};
 use keycove_core::totp::Totp;
 use keycove_core::vault::{UnlockedVault, Vault};
 use keycove_core::SecretString;
@@ -172,6 +172,26 @@ fn seed(vault: &mut UnlockedVault) {
         note,
         &Details {
             notes: Some(SecretString::new("1a2b-3c4d\n5e6f-7g8h\n9i0j-1k2l")),
+            ..Default::default()
+        },
+    );
+    let mut gym = Overview::new(ItemKind::Other, "Spor salonu");
+    gym.subtitle = "alperen".into();
+    let field = |name: &str, value: &str, kind| CustomField { name: name.into(), value: SecretString::new(value), kind };
+    let _ = vault.add(
+        gym,
+        &Details {
+            username: Some(SecretString::new("alperen")),
+            password: Some(SecretString::new("Gym-Uye-2026")),
+            fields: vec![
+                field("Üye numarası", "UY-204811", FieldKind::Text),
+                field("Dolap şifresi", "4096", FieldKind::Hidden),
+                field("Şube", "https://example.com/sube/kadikoy", FieldKind::Url),
+                field("Destek", "destek@example.com", FieldKind::Email),
+                field("Resepsiyon", "+90 216 555 01 01", FieldKind::Phone),
+                field("Adres", "Örnek Mah. Deneme Sok. No: 7\nKadıköy / İstanbul", FieldKind::Multiline),
+                field("Kurtarma notu", "giriş kartı: 7731\nyedek kart: 7732", FieldKind::MultilineHidden),
+            ],
             ..Default::default()
         },
     );
