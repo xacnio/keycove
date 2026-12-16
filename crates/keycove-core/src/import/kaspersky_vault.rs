@@ -7,6 +7,8 @@
 //! Kaspersky Password Manager 26.0:
 //!
 //! * key = PBKDF2-HMAC-SHA256(UTF-8 main password, `CryptoInfo.salt`, `CryptoInfo.rounds`, 32 bytes)
+//!   (a few close variants are tried too, and the one whose HMAC
+//!   opens a real value of the backup wins, see [`unlock`])
 //! * key check: `CryptoInfo.magic` = AES-256-CBC(key, IV = first 16 bytes of `CryptoInfo.iv`,
 //!   PKCS#7) of the text `{ DE1706E5 - 97E3 - 47D1 - 848D - B097056D57C2 }` followed by the key
 //! * a value: base64 of IV (16) ‖ HMAC-SHA256(key, ciphertext) (32) ‖ AES-256-CBC(key, IV,
@@ -32,7 +34,8 @@ use keycove_crypto::SecretBytes;
 use keycove_i18n::{t, tr};
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags};
-use sha2::Sha256;
+use sha1::Sha1;
+use sha2::{Sha256, Sha512};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use zeroize::{Zeroize, Zeroizing};
@@ -73,11 +76,10 @@ pub enum Error {
     Unreadable(String),
     /// A Kaspersky vault laid out in a way this importer does not know.
     Unsupported(String),
-    /// Step 1, the password check: the main password did not open the key check.
-    WrongPassword,
-    /// Step 1, the password check: the key check opened but did not hold what Kaspersky 26
-    /// writes there, so the backup comes from a version that does it differently.
-    KeyCheckMismatch,
+    /// Step 1, the password check: no key made from the main password opens the backup.
+    /// `tried` keys were made (encodings and hashes), and the key check's padding opened
+    /// with `opened` of them: a hint for the developer, never about the password itself.
+    WrongPassword { tried: usize, opened: usize },
     /// Step 2, decrypting values: some values did not decrypt with the checked key. The first
     /// failure's table and column, and how many failed in all.
     Field {
@@ -96,10 +98,9 @@ impl std::fmt::Display for Error {
             Self::Unsupported(what) => {
                 f.write_str(&tr!("This Kaspersky backup uses a layout Keycove doesn’t know yet ({what}).", what))
             }
-            Self::WrongPassword => f.write_str(t("Wrong Kaspersky main password (step 1: password check).")),
-            Self::KeyCheckMismatch => {
-                let text = t("The password check of this Kaspersky backup is in an unknown form (step 1: password check). It may come from a newer Kaspersky version.");
-                f.write_str(text)
+            Self::WrongPassword { tried, opened } => {
+                let text = tr!("Wrong Kaspersky main password (step 1: password check, {opened}/{tried}).", opened, tried);
+                f.write_str(&text)
             }
             Self::Field {
                 table,
@@ -151,8 +152,7 @@ pub fn read(path: &Path, password: &[u8]) -> Result<Imported, Error> {
         return Err(Error::Unsupported("EntityCryptoInfo".to_owned()));
     }
     let info = crypto_info(&conn)?;
-    let key = derive_key(password, &info.salt, info.rounds);
-    check_key(&key, &info)?;
+    let key = unlock(&conn, password, &info)?;
 
     let mut reader = Reader {
         key: &key,
@@ -178,6 +178,8 @@ pub fn read(path: &Path, password: &[u8]) -> Result<Imported, Error> {
 
 struct CryptoInfo {
     salt: Vec<u8>,
+    /// The salt as stored, base64 text: one of the variants [`unlock`] tries.
+    salt_text: String,
     rounds: u32,
     iv: Vec<u8>,
     magic: Vec<u8>,
@@ -198,6 +200,7 @@ fn crypto_info(conn: &Connection) -> Result<CryptoInfo, Error> {
             .map_err(|_| Error::Unsupported(format!("CryptoInfo.{name} is not base64")))
     };
     let salt = text(0, "salt")?;
+    let salt_text: String = row.get::<_, String>(0).map(|text| text.trim().to_owned()).unwrap_or_default();
     let rounds: i64 = row
         .get(1)
         .map_err(|_| Error::Unsupported("CryptoInfo.rounds is not a number".to_owned()))?;
@@ -220,6 +223,7 @@ fn crypto_info(conn: &Connection) -> Result<CryptoInfo, Error> {
     }
     Ok(CryptoInfo {
         salt,
+        salt_text,
         rounds: rounds as u32,
         iv,
         magic,
@@ -228,20 +232,33 @@ fn crypto_info(conn: &Connection) -> Result<CryptoInfo, Error> {
 
 /// PBKDF2-HMAC-SHA256 with a 32-byte output (one block), as Windows' `BCryptDeriveKeyPBKDF2`.
 fn derive_key(password: &[u8], salt: &[u8], rounds: u32) -> Zeroizing<[u8; KEY_LEN]> {
-    let prf = <Hmac<Sha256> as KeyInit>::new_from_slice(password).expect("HMAC takes any key length");
-    let mut first = prf.clone();
-    first.update(salt);
-    first.update(&1u32.to_be_bytes());
-    let mut block = Zeroizing::new([0u8; KEY_LEN]);
-    block.copy_from_slice(&first.finalize().into_bytes());
-    let mut out = block.clone();
-    for _ in 1..rounds {
-        let mut next = prf.clone();
-        next.update(&block[..]);
-        block.copy_from_slice(&next.finalize().into_bytes());
-        for (byte, mixed) in out.iter_mut().zip(block.iter()) {
-            *byte ^= mixed;
+    pbkdf2::<Hmac<Sha256>>(password, salt, rounds)
+}
+
+/// PBKDF2 with any HMAC, 32 bytes out (more than one block for SHA-1).
+fn pbkdf2<M: Mac + KeyInit + Clone>(password: &[u8], salt: &[u8], rounds: u32) -> Zeroizing<[u8; KEY_LEN]> {
+    let prf = <M as KeyInit>::new_from_slice(password).expect("HMAC takes any key length");
+    let mut out = Zeroizing::new([0u8; KEY_LEN]);
+    let mut filled = 0;
+    let mut index = 1u32;
+    while filled < KEY_LEN {
+        let mut first = prf.clone();
+        first.update(salt);
+        first.update(&index.to_be_bytes());
+        let mut block = Zeroizing::new(first.finalize().into_bytes().to_vec());
+        let mut sum = block.clone();
+        for _ in 1..rounds {
+            let mut next = prf.clone();
+            next.update(&block);
+            block.copy_from_slice(&next.finalize().into_bytes());
+            for (byte, mixed) in sum.iter_mut().zip(block.iter()) {
+                *byte ^= mixed;
+            }
         }
+        let take = (KEY_LEN - filled).min(sum.len());
+        out[filled..filled + take].copy_from_slice(&sum[..take]);
+        filled += take;
+        index += 1;
     }
     out
 }
@@ -258,20 +275,91 @@ fn cbc_decrypt(key: &[u8; KEY_LEN], iv: &[u8], data: &[u8]) -> Option<SecretByte
     Some(SecretBytes::from_slice(&buffer.expose()[..len]))
 }
 
-fn check_key(key: &Zeroizing<[u8; KEY_LEN]>, info: &CryptoInfo) -> Result<(), Error> {
-    let plain = cbc_decrypt(key, &info.iv, &info.magic).ok_or(Error::WrongPassword)?;
-    let plain = plain.expose();
-    let holds_key = plain.ends_with(&key[..]);
-    // Kaspersky builds the prefix from a C string; accept it with or without its terminator.
-    let prefix = &plain[..plain.len().saturating_sub(KEY_LEN)];
-    let prefix = prefix.strip_suffix(&[0]).unwrap_or(prefix);
-    match (holds_key, prefix == KEY_CHECK_PREFIX) {
-        (true, true) => Ok(()),
-        // The key is there but not the text: the right password, another version's check.
-        (true, false) => Err(Error::KeyCheckMismatch),
-        // Random bytes that happened to end in valid padding.
-        _ => Err(Error::WrongPassword),
+/// Finds the key that opens the backup.
+///
+/// PBKDF2-HMAC-SHA256 over the UTF-8 password and the decoded salt, giving the
+/// key that encrypts every value. Close
+/// variants are tried as well: the password as UTF-16LE (what .NET holds), the salt as its
+/// base64 text, SHA-1 and SHA-512, and a value key carried inside the key check (`magic` ends
+/// with 32 key bytes). A key is right when it opens the HMAC of a real value of this backup,
+/// which random keys never do; a backup without any value falls back to the key check alone.
+fn unlock(conn: &Connection, password: &[u8], info: &CryptoInfo) -> Result<Zeroizing<[u8; KEY_LEN]>, Error> {
+    let sample = sample_value(conn);
+    let utf16: Option<Zeroizing<Vec<u8>>> = std::str::from_utf8(password)
+        .ok()
+        .map(|text| Zeroizing::new(text.encode_utf16().flat_map(u16::to_le_bytes).collect()));
+    let mut passwords: Vec<&[u8]> = vec![password];
+    if let Some(utf16) = &utf16 {
+        passwords.push(utf16);
     }
+    let salts: [&[u8]; 2] = [&info.salt, info.salt_text.as_bytes()];
+    type Derive = fn(&[u8], &[u8], u32) -> Zeroizing<[u8; KEY_LEN]>;
+    let hashes: [Derive; 3] = [pbkdf2::<Hmac<Sha256>>, pbkdf2::<Hmac<Sha1>>, pbkdf2::<Hmac<Sha512>>];
+
+    let (mut tried, mut opened) = (0, 0);
+    for derive in hashes {
+        for salt in salts {
+            for password in &passwords {
+                tried += 1;
+                let key = derive(password, salt, info.rounds);
+                let check = cbc_decrypt(&key, &info.iv, &info.magic);
+                let mut candidates = vec![key.clone()];
+                if let Some(plain) = &check {
+                    opened += 1;
+                    let plain = plain.expose();
+                    if plain.len() >= KEY_LEN {
+                        let mut carried = Zeroizing::new([0u8; KEY_LEN]);
+                        carried.copy_from_slice(&plain[plain.len() - KEY_LEN..]);
+                        candidates.push(carried);
+                    }
+                }
+                match &sample {
+                    Some(sample) => {
+                        if let Some(found) = candidates.into_iter().find(|candidate| hmac_matches(candidate, sample)) {
+                            return Ok(found);
+                        }
+                    }
+                    // Nothing to test a key on: trust a key check that ends with the key.
+                    None => {
+                        if check.is_some_and(|plain| plain.expose().ends_with(&key[..])) {
+                            return Ok(key);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Err(Error::WrongPassword { tried, opened })
+}
+
+/// One encrypted value of the backup to test keys on, from the tables every backup has.
+fn sample_value(conn: &Connection) -> Option<String> {
+    const COLUMNS: [(&str, &str); 6] = [
+        ("Login", "m_password"),
+        ("Login", "m_login"),
+        ("WebAccount", "m_name"),
+        ("SecureMemo", "m_name"),
+        ("TOTP", "m_name"),
+        ("BankCard", "m_name"),
+    ];
+    COLUMNS.iter().filter(|(table, _)| has_table(conn, table)).find_map(|(table, column)| {
+        let query = format!("SELECT \"{column}\" FROM \"{table}\" WHERE \"{column}\" <> '' LIMIT 1");
+        conn.query_row(&query, [], |row| row.get::<_, String>(0)).ok()
+    })
+}
+
+/// Whether `key` opens the HMAC of a value (IV ‖ HMAC ‖ ciphertext), without decrypting it.
+fn hmac_matches(key: &[u8; KEY_LEN], encoded: &str) -> bool {
+    let Ok(raw) = STANDARD.decode(encoded.trim()) else {
+        return false;
+    };
+    if raw.len() < IV_LEN + TAG_LEN + BLOCK {
+        return false;
+    }
+    let (tag, ciphertext) = raw[IV_LEN..].split_at(TAG_LEN);
+    let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(key).expect("HMAC takes any key length");
+    mac.update(ciphertext);
+    mac.verify_slice(tag).is_ok()
 }
 
 /// Opens one value: IV ‖ HMAC-SHA256(ciphertext) ‖ AES-256-CBC ciphertext, base64.
@@ -1491,8 +1579,8 @@ pub(crate) mod tests {
     #[test]
     fn tells_a_wrong_password() {
         let (_dir, path) = sample();
-        assert!(matches!(read(&path, b"wrong"), Err(Error::WrongPassword)));
-        assert!(matches!(read(&path, b""), Err(Error::WrongPassword)));
+        assert!(matches!(read(&path, b"wrong"), Err(Error::WrongPassword { tried: 12, .. })));
+        assert!(matches!(read(&path, b""), Err(Error::WrongPassword { .. })));
     }
 
     #[test]
@@ -1522,17 +1610,51 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn tells_a_changed_key_check() {
+    fn opens_values_sealed_with_a_key_carried_in_the_key_check() {
         let (_dir, path) = sample();
         {
+            // Re-seal every value with another key and carry that key in the key check.
             let conn = Connection::open(&path).unwrap();
-            let key = derive_key("correct horse ğüş".as_bytes(), &[7u8; 16], 1500);
-            let mut check = b"another prefix".to_vec();
-            check.extend_from_slice(&key[..]);
-            let magic = Writer::cbc(&key, &[9u8; 32], &check);
+            let password_key = derive_key("correct horse ğüş".as_bytes(), &[7u8; 16], 1500);
+            let data_key = [42u8; 32];
+            let mut writer = Writer { key: data_key, counter: 100 };
+            let mut check = KEY_CHECK_PREFIX.to_vec();
+            check.extend_from_slice(&data_key);
+            let magic = Writer::cbc(&password_key, &[9u8; 32], &check);
             conn.execute("UPDATE CryptoInfo SET magic = ?1", [STANDARD.encode(magic)]).unwrap();
+            for table in ["Login", "WebAccount"] {
+                let columns: Vec<String> = conn
+                    .prepare(&format!("SELECT name FROM pragma_table_info('{table}')"))
+                    .unwrap()
+                    .query_map([], |row| row.get(0))
+                    .unwrap()
+                    .map(Result::unwrap)
+                    .collect();
+                for column in columns {
+                    let ids: Vec<(String, Option<String>)> = conn
+                        .prepare(&format!("SELECT id, CAST({column} AS TEXT) FROM {table}"))
+                        .unwrap()
+                        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+                        .unwrap()
+                        .map(Result::unwrap)
+                        .collect();
+                    for (id, stored) in ids {
+                        // Only the values sealed with the password's key.
+                        let Some(stored) = stored.filter(|stored| hmac_matches(&password_key, stored)) else {
+                            continue;
+                        };
+                        let raw = STANDARD.decode(stored).unwrap();
+                        let plain = cbc_decrypt(&password_key, &raw[..16], &raw[48..]).unwrap();
+                        let sealed = writer.seal(plain.expose());
+                        conn.execute(&format!("UPDATE {table} SET {column} = ?1 WHERE id = ?2"), [sealed, id]).unwrap();
+                    }
+                }
+            }
+            // Leave only the re-sealed tables to read.
+            conn.execute_batch("DELETE FROM TOTP; DELETE FROM Passkey; DELETE FROM BankCard; DELETE FROM SecureMemo; DELETE FROM Address; DELETE FROM AppAccount; DELETE FROM SimpleAccount;").unwrap();
         }
-        assert!(matches!(read(&path, "correct horse ğüş".as_bytes()), Err(Error::KeyCheckMismatch)));
+        let imported = read(&path, "correct horse ğüş".as_bytes()).expect("the carried key opens the values");
+        assert!(!imported.items.is_empty());
     }
 
     #[test]
