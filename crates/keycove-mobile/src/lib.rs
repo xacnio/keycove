@@ -19,6 +19,7 @@ use zeroize::Zeroize;
 
 mod audit;
 mod catalog;
+mod files;
 mod items;
 mod matching;
 mod section;
@@ -26,6 +27,7 @@ mod tools;
 
 pub use audit::*;
 pub use catalog::*;
+pub use files::*;
 pub use items::*;
 pub use section::*;
 pub use tools::*;

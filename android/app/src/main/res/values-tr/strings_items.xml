@@ -47,6 +47,17 @@
     <string name="itm_save_file">Dosyaya kaydet</string>
     <string name="itm_saved_file">Şifrelenmemiş bir kopya dosyaya kaydedildi. İşin bitince sil.</string>
     <string name="itm_save_failed">Kaydedilemedi: %1$s</string>
+    <string name="itm_add_file">Dosya ekle</string>
+    <string name="itm_remove_file">Kaldır</string>
+    <string name="itm_remove_file_q">Dosya kaldırılsın mı?</string>
+    <string name="itm_remove_file_text">“%1$s” bu öğeden tüm cihazlarında kaldırılacak.</string>
+    <string name="itm_file_removed">Dosya kaldırıldı</string>
+    <string name="itm_attachment_too_large">Dosya çok büyük. Dosyalar en fazla 10 MB olabilir.</string>
+    <string name="itm_file_unreadable">Dosya okunamadı.</string>
+    <plurals name="itm_files_added">
+        <item quantity="one">%1$d dosya eklendi</item>
+        <item quantity="other">%1$d dosya eklendi</item>
+    </plurals>
     <string name="itm_connect">Bağlan</string>
     <string name="itm_no_app">Bu telefonda bunu açabilecek bir uygulama yok.</string>
     <string name="itm_apps">Uygulamalar</string>

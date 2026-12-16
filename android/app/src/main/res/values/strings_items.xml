@@ -47,6 +47,17 @@
     <string name="itm_save_file">Save to file</string>
     <string name="itm_saved_file">Saved an unencrypted copy to a file. Delete it when you’re done.</string>
     <string name="itm_save_failed">Couldn’t save: %1$s</string>
+    <string name="itm_add_file">Add file</string>
+    <string name="itm_remove_file">Remove</string>
+    <string name="itm_remove_file_q">Remove this file?</string>
+    <string name="itm_remove_file_text">“%1$s” will be removed from this item on all your devices.</string>
+    <string name="itm_file_removed">File removed</string>
+    <string name="itm_attachment_too_large">The file is too large. Files can be up to 10 MB.</string>
+    <string name="itm_file_unreadable">The file couldn’t be read.</string>
+    <plurals name="itm_files_added">
+        <item quantity="one">Added %1$d file</item>
+        <item quantity="other">Added %1$d files</item>
+    </plurals>
     <string name="itm_connect">Connect</string>
     <string name="itm_no_app">No app on this phone can open it.</string>
     <string name="itm_apps">Apps</string>

@@ -158,7 +158,7 @@ internal fun ItemBadge(item: Item, size: Dp) {
     val info = androidx.compose.runtime.remember(item.kind) { kindInfo(item.kind) }
     when {
         item.kind == "card" && card != null -> CardThumbnail(card.colors, card.network, size * 1.55f)
-        info != null && info.hasValues -> GlyphTile(info.glyph, size)
+        info != null && (info.hasValues || item.kind == "document") -> GlyphTile(info.glyph, size)
         else -> Monogram(item.title, size)
     }
 }

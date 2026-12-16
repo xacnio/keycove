@@ -37,7 +37,7 @@ fun AddItemSheet(first: String?, onPick: (String) -> Unit, onClosed: () -> Unit)
     BottomSheet(onClosed) { close ->
         SheetBody {
             SheetTitle(stringResource(R.string.home_new_item), stringResource(R.string.home_new_item_hint))
-            KindGrid(onPick = { onPick(it); close() }, first = first)
+            KindGrid(onPick = { onPick(it); close() }, first = first, withFiles = true)
         }
     }
 }

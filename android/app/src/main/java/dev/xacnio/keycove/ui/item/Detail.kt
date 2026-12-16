@@ -36,6 +36,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.CheckBoxOutlineBlank
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -171,12 +172,16 @@ internal fun ItemDetail(id: String, onBack: () -> Unit, onEdit: () -> Unit) {
         },
         open = { context.launch(it) },
     )
+    val files = rememberFileActions(id) { version++ }
     val current = full
     Backdrop {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             ItemTopBar(onBack) {
                 if (current != null && !current.item.trashed) {
                     val favorite = current.item.favorite
+                    IconButton(onClick = files.add) {
+                        Icon(Icons.Outlined.AttachFile, stringResource(R.string.itm_add_file), tint = Palette.Dim)
+                    }
                     IconButton(onClick = {
                         runCatching { setFavorite(id, !favorite) }
                         Session.reload()
@@ -207,7 +212,7 @@ internal fun ItemDetail(id: String, onBack: () -> Unit, onEdit: () -> Unit) {
                 }
             }
             when {
-                current != null -> DetailBody(id, current, actions, onChanged = { version++ })
+                current != null -> DetailBody(id, current, actions, files, onChanged = { version++ })
                 failure != null -> Column(
                     Modifier.fillMaxSize().padding(32.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -269,7 +274,7 @@ internal fun ItemDetail(id: String, onBack: () -> Unit, onEdit: () -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DetailBody(id: String, full: ItemFull, actions: RowActions, onChanged: () -> Unit) {
+private fun DetailBody(id: String, full: ItemFull, actions: RowActions, files: FileActions, onChanged: () -> Unit) {
     val item = full.item
     val kind = remember(item.kind) { kindInfo(item.kind) }
     val showsCard = item.kind == "card"
@@ -323,6 +328,7 @@ private fun DetailBody(id: String, full: ItemFull, actions: RowActions, onChange
             notes.forEach { field -> parts += { DetailRow(field, full, actions) } }
             RowsPanel(parts)
         }
+        if (full.files.isNotEmpty()) FilesPanel(full.files, item.trashed, files, previewOf = id.takeIf { item.kind == "document" })
         Row(
             Modifier.padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,

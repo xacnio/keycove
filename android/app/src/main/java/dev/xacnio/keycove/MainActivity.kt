@@ -28,6 +28,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import dev.xacnio.keycove.ui.CategoryListScreen
 import dev.xacnio.keycove.ui.EditItemScreen
+import dev.xacnio.keycove.ui.item.NewFilesScreen
 import dev.xacnio.keycove.ui.ItemDetailScreen
 import dev.xacnio.keycove.ui.KeycoveTheme
 import dev.xacnio.keycove.ui.SettingsScreen
@@ -145,6 +146,10 @@ private fun Screen(top: String, autofillOn: Boolean, push: (String) -> Unit, pop
             ItemDetailScreen(id, onBack = pop, onEdit = { push("edit:$id") })
         }
         top.startsWith("edit:") -> EditItemScreen(top.removePrefix("edit:").ifEmpty { null }, null) { pop() }
+        top == "new:document" -> NewFilesScreen { added ->
+            pop()
+            if (added != null) open(added)
+        }
         top.startsWith("new:") -> EditItemScreen(null, top.removePrefix("new:").ifEmpty { "login" }) { saved ->
             pop()
             // A new item opens on its own page, as the desktop selects it.

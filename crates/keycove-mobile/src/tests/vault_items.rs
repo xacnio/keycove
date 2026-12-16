@@ -347,7 +347,30 @@ fn dummy() -> ItemFull {
         json_key: None,
         seed: None,
         wifi_qr: None,
+        files: Vec::new(),
     }
+}
+
+#[test]
+fn files_stay_with_their_item() {
+    let _serial = serial();
+    let (dir, _) = fresh_vault();
+    let mut input = input("document");
+    input.title = "Kimlik".into();
+    let id = save_item(input).unwrap();
+    let file = attach_file(id.clone(), "kimlik.pdf".into(), b"%PDF-1.7".to_vec()).unwrap();
+    assert_eq!((file.name.as_str(), file.size), ("kimlik.pdf", 8));
+    // Saving the form keeps the file.
+    let full = item_full(id.clone()).unwrap();
+    assert_eq!(full.files.len(), 1);
+    save_item(full.input).unwrap();
+    assert_eq!(item_full(id.clone()).unwrap().files[0].id, file.id);
+    assert_eq!(read_file(id.clone(), file.id.clone()).unwrap(), b"%PDF-1.7");
+    assert!(attach_file(id.clone(), "big.bin".into(), vec![0; max_file_size() as usize + 1]).is_err());
+    remove_file(id.clone(), file.id.clone()).unwrap();
+    assert!(item_full(id.clone()).unwrap().files.is_empty());
+    assert!(read_file(id, file.id).is_err());
+    done(dir);
 }
 
 fn note(title: &str, tags: &[&str]) -> String {

@@ -163,9 +163,11 @@ fun TileGrid(tiles: List<Tile>, modifier: Modifier = Modifier, columns: Int = ti
  * its group (the list being looked at), [selected] is marked (the editor's current kind).
  */
 @Composable
-fun KindGrid(onPick: (String) -> Unit, first: String? = null, selected: String? = null) {
+fun KindGrid(onPick: (String) -> Unit, first: String? = null, selected: String? = null, withFiles: Boolean = false) {
     val addable = Kinds.all.filter { it.addable }
-    val everyday = addable.filter { !it.technical }.sortedBy { if (it.kind == first) 0 else 1 }
+    // A file item is picked from storage, not typed: offered when adding, never as an editor's kind.
+    val file = Kinds.of("document").takeIf { withFiles }
+    val everyday = (addable.filter { !it.technical } + listOfNotNull(file)).sortedBy { if (it.kind == first) 0 else 1 }
     val technical = addable.filter { it.technical }.sortedBy { if (it.kind == first) 0 else 1 }
     fun tiles(kinds: List<uniffi.keycove_mobile.KindInfo>) = kinds.map { kind ->
         Tile(kind.kind, glyphIcon(kind.glyph), kind.short.ifBlank { kind.name }, selected = kind.kind == selected) { onPick(kind.kind) }

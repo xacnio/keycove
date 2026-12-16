@@ -207,6 +207,8 @@ pub struct ItemFull {
     pub seed: Option<SeedCheckInfo>,
     /// What a phone camera reads to join a Wi-Fi network: show it as a QR code.
     pub wifi_qr: Option<String>,
+    /// The files sealed with it, in the order they were added.
+    pub files: Vec<crate::files::FileInfo>,
 }
 
 fn expose(value: &Option<SecretString>) -> String {
@@ -568,6 +570,7 @@ pub(crate) fn full_of(id: &str, overview: &Overview, revision: i64, details: &De
         revision,
         input: input_of(id, overview, details),
         rows: rows_of(overview, details),
+        files: details.files.iter().map(Into::into).collect(),
         totp: details.totp.as_ref().map(totp_info).transpose()?,
         backup_codes: details
             .backup_codes
@@ -887,6 +890,7 @@ pub(crate) fn build(kind: ItemKind, input: &ItemInput, original: Option<Overview
                 password_history,
                 backup_codes,
                 values,
+                files,
                 extra,
                 card,
                 identity,
@@ -896,14 +900,14 @@ pub(crate) fn build(kind: ItemKind, input: &ItemInput, original: Option<Overview
                 password,
                 password_history,
                 backup_codes,
-                Details { values, extra, ..Details::default() },
+                Details { values, files, extra, ..Details::default() },
                 card.map(|card| card.extra).unwrap_or_default(),
                 identity.map(|identity| identity.extra).unwrap_or_default(),
             )
         }
         None => Default::default(),
     };
-    let Details { values: mut kept_values, extra: kept_extra, .. } = kept;
+    let Details { values: mut kept_values, files: kept_files, extra: kept_extra, .. } = kept;
 
     let mut details = Details::default();
     let mut overview = original.unwrap_or_else(|| Overview::new(kind, ""));
@@ -1032,6 +1036,7 @@ pub(crate) fn build(kind: ItemKind, input: &ItemInput, original: Option<Overview
     details.totp = totp;
     details.fields = custom;
     details.extra = kept_extra;
+    details.files = kept_files;
     if !kind.has_values() {
         details.values = kept_values;
     }
