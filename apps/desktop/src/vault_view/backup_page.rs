@@ -3,6 +3,7 @@
 //! The backup is a sync snapshot written to a file: it opens only with the master password and
 //! the Secret Key, on this or any other computer ("Restore from a backup" on the setup screen).
 
+use keycove_i18n::{t, tr};
 use super::VaultView;
 use super::settings_page::section;
 use crate::secure_input::{SecureInput, SecureInputEvent};
@@ -20,7 +21,7 @@ pub(super) struct State {
 
 impl State {
     pub(super) fn new(window: &mut Window, cx: &mut Context<VaultView>) -> (Self, Subscription) {
-        let password = cx.new(|cx| SecureInput::new("Dışa aktarmak için ana parolanı yaz", cx));
+        let password = cx.new(|cx| SecureInput::new(t("Enter your master password to export"), cx));
         let subscription = cx.subscribe_in(&password, window, |this, _, event, window, cx| match event {
             SecureInputEvent::Submit => this.export_csv(window, cx),
             SecureInputEvent::Changed => {
@@ -76,12 +77,12 @@ impl VaultView {
         let snapshot = match vault.export_snapshot() {
             Ok(snapshot) => snapshot,
             Err(error) => {
-                self.backup.message = Some((format!("Yedek hazırlanamadı: {error}").into(), false));
+                self.backup.message = Some((tr!("Couldn’t prepare backup: {error}", error).into(), false));
                 cx.notify();
                 return;
             }
         };
-        let path = cx.prompt_for_new_path(&documents(), Some(&format!("Keycove-yedek-{}.kcbackup", today())));
+        let path = cx.prompt_for_new_path(&documents(), Some(&tr!("Keycove-backup-{date}.kcbackup", date = today())));
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(path))) = path.await else {
                 return;
@@ -90,10 +91,10 @@ impl VaultView {
             let _ = this.update(cx, |this, cx| {
                 this.backup.message = Some(match written {
                     Ok(()) => (
-                        "Şifreli yedek kaydedildi. Açmak için ana parolan ve Gizli Anahtar'ın gerekir.".into(),
+                        t("Encrypted backup saved. You’ll need your master password and Secret Key to open it.").into(),
                         true,
                     ),
-                    Err(error) => (format!("Kaydedilemedi: {error}").into(), false),
+                    Err(error) => (tr!("Couldn’t save: {error}", error).into(), false),
                 });
                 cx.notify();
             });
@@ -103,17 +104,17 @@ impl VaultView {
 
     pub(super) fn export_csv(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.section_state() == keycove_core::vault::SectionState::Locked {
-            self.backup.message = Some(("Korumalı bölüm kilitli: teknik öğelerin de dosyaya girmesi için önce bölümü aç.".into(), false));
+            self.backup.message = Some((t("Unlock the protected section first to include technical items in the file.").into(), false));
             cx.notify();
             return;
         }
         if self.backup.password.read(cx).is_empty() {
-            self.backup.message = Some(("Önce ana parolanı yaz.".into(), false));
+            self.backup.message = Some((t("Enter your master password first.").into(), false));
             cx.notify();
             return;
         }
         let Some(secret_key) = store::load_secret_key() else {
-            self.backup.message = Some(("Bu cihazda Gizli Anahtar bulunamadı.".into(), false));
+            self.backup.message = Some((t("Secret Key not found on this device.").into(), false));
             cx.notify();
             return;
         };
@@ -124,7 +125,7 @@ impl VaultView {
         match vault.verify_password(&password, &secret_key) {
             Ok(true) => {}
             Ok(false) => {
-                self.backup.message = Some(("Ana parola yanlış.".into(), false));
+                self.backup.message = Some((t("Incorrect master password.").into(), false));
                 cx.notify();
                 return;
             }
@@ -134,7 +135,7 @@ impl VaultView {
                 return;
             }
         }
-        let path = cx.prompt_for_new_path(&documents(), Some(&format!("Keycove-disa-aktarma-{}.csv", today())));
+        let path = cx.prompt_for_new_path(&documents(), Some(&tr!("Keycove-export-{date}.csv", date = today())));
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(path))) = path.await else {
                 return;
@@ -154,10 +155,10 @@ impl VaultView {
                     });
                 this.backup.message = Some(match result {
                     Ok(count) => (
-                        format!("{count} öğe dışa aktarıldı. Dosya şifresiz; işin bitince sil.").into(),
+                        tr!("Exported {count} {count|item|items}. The file is unencrypted. Delete it when you’re done.", count).into(),
                         true,
                     ),
-                    Err(error) => (format!("Dışa aktarılamadı: {error}").into(), false),
+                    Err(error) => (tr!("Couldn’t export: {error}", error).into(), false),
                 });
                 cx.notify();
             });
@@ -179,16 +180,16 @@ impl VaultView {
                     .child(
                         div()
                             .flex_1()
-                            .child(div().text_size(px(12.5)).child("Şifreli yedek"))
+                            .child(div().text_size(px(12.5)).child(t("Encrypted backup")))
                             .child(
                                 div()
                                     .text_size(px(11.))
                                     .text_color(rgb(DIM))
-                                    .child("Tüm kasanın mühürlü kopyası. Kurulum ekranındaki “Yedek dosyasından geri yükle” ile herhangi bir bilgisayarda açılır."),
+                                    .child(t("An encrypted copy of your entire vault. Choose “Restore from a backup file” during setup to open it on any computer.")),
                             ),
                     )
                     .child(
-                        primary_button("save-backup", "Yedek al…")
+                        primary_button("save-backup", t("Back up…"))
                             .on_click(cx.listener(|this, _, window, cx| this.save_backup(window, cx))),
                     ),
             )
@@ -197,7 +198,7 @@ impl VaultView {
                     .flex()
                     .flex_col()
                     .gap(px(8.))
-                    .child(div().text_size(px(12.5)).child("Düz metin CSV"))
+                    .child(div().text_size(px(12.5)).child(t("Plaintext CSV")))
                     .child(
                         div()
                             .flex()
@@ -206,7 +207,7 @@ impl VaultView {
                             .text_size(px(11.))
                             .text_color(rgb(WARN))
                             .child(icon("Shield", WARN, 13.))
-                            .child("Parolaların açık metin olarak yazılır. Yalnızca başka bir yöneticiye geçerken kullan."),
+                            .child(t("Your passwords will be saved as plain text. Use this only when switching to another password manager.")),
                     )
                     .child(
                         div()
@@ -217,7 +218,7 @@ impl VaultView {
                             .child(
                                 theme::secondary_button("export-csv")
                                     .child(icon("Upload", DIM, 13.))
-                                    .child("Dışa aktar…")
+                                    .child(t("Export…"))
                                     .on_click(cx.listener(|this, _, window, cx| this.export_csv(window, cx))),
                             ),
                     ),
@@ -230,8 +231,8 @@ impl VaultView {
             }));
         section(
             "Upload",
-            "Yedekleme ve dışa aktarma",
-            "Drive kullanmasan da kasanı kaybetme.",
+            t("Backup and export"),
+            t("Keep your vault safe even if you don’t use Drive."),
             body.into_any_element(),
         )
     }

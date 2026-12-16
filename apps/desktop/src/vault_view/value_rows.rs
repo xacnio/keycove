@@ -2,6 +2,7 @@
 //! licences and Wi-Fi networks. One row per value, in the order of the kind's spec, plus what
 //! Keycove makes of them (the command that opens a server, a wallet's words in a grid).
 
+use keycove_i18n::{t, tr};
 use super::{VaultView, code_chars, dots, row};
 use crate::theme::{self, DIM, MONO, MUTE, icon, icon_button, px};
 use gpui::prelude::*;
@@ -30,14 +31,14 @@ impl VaultView {
                     .gap(px(8.))
                     .child(theme::chip(details.value("key_type").to_owned(), "Key", false))
                     .child(div().font_family(MONO).text_size(px(12.5)).child(fingerprint.to_owned()));
-                rows.push(row("Tür ve parmak izi", shown, vec![self.copy_button("value-fingerprint".into(), "Parmak izi", cx)]));
+                rows.push(row(t("Type and fingerprint"), shown, vec![self.copy_button("value-fingerprint".into(), t("Fingerprint"), cx)]));
             } else if !details.value("private_key").is_empty() {
                 rows.push(row(
-                    "Tür",
+                    t("Type"),
                     div()
                         .text_size(px(12.5))
                         .text_color(rgb(theme::WARN))
-                        .child("Keycove bu anahtar türünü henüz okuyamıyor; saklanıyor ama SSH agent'ta kullanılamaz."),
+                        .child(t("Keycove can’t read this key type yet. It’s stored in your vault but can’t be used with the SSH agent.")),
                     Vec::new(),
                 ));
             }
@@ -50,13 +51,13 @@ impl VaultView {
         {
             let mut chips = vec![theme::chip(key.kind, "Key", true).into_any_element()];
             if !key.project.is_empty() {
-                chips.push(theme::chip(format!("Proje: {}", key.project), "Folder", false).into_any_element());
+                chips.push(theme::chip(tr!("Project: {project}", project = key.project), "Folder", false).into_any_element());
             }
             if !key.key_id.is_empty() {
                 let short: String = key.key_id.chars().take(10).collect();
-                chips.push(theme::chip(format!("Anahtar: {short}…"), "Key", false).into_any_element());
+                chips.push(theme::chip(tr!("Key: {short}…", short), "Key", false).into_any_element());
             }
-            rows.push(row("JSON anahtar", div().flex().flex_wrap().gap(px(6.)).children(chips), Vec::new()));
+            rows.push(row(t("JSON key"), div().flex().flex_wrap().gap(px(6.)).children(chips), Vec::new()));
         }
         let protocol = details.value("protocol");
         for spec in kinds::specs(kind) {
@@ -66,18 +67,18 @@ impl VaultView {
             match spec.key {
                 kinds::USERNAME => {
                     if let Some(username) = &details.username {
-                        rows.push(self.field_row("username".into(), spec.label, username, false, cx));
+                        rows.push(self.field_row("username".into(), t(spec.label), username, false, cx));
                     }
                 }
                 kinds::PASSWORD => {
                     if let Some(password) = &details.password {
-                        rows.push(self.field_row("password".into(), spec.label, password, true, cx));
+                        rows.push(self.field_row("password".into(), t(spec.label), password, true, cx));
                     }
                 }
                 kinds::URL => {}
                 key @ ("certificate" | "chain") if kind == ItemKind::Certificate => {
                     if let Some(value) = details.values.get(key).filter(|value| !value.is_empty()) {
-                        rows.push(self.cert_pem_row(spec.key, spec.label, value.expose(), cx));
+                        rows.push(self.cert_pem_row(spec.key, t(spec.label), value.expose(), cx));
                     }
                 }
                 key => {
@@ -96,12 +97,12 @@ impl VaultView {
     fn value_row(&self, kind: ItemKind, spec: &Spec, value: &SecretString, details: &Details, cx: &mut Context<Self>) -> AnyElement {
         let key = SharedString::from(format!("value-{}", spec.key));
         match spec.style {
-            Style::Choice(_) => row(spec.label, div().child(kinds::choice_label(spec, value.expose()).to_owned()), Vec::new()),
-            Style::Text => self.field_row(key, spec.label, value, false, cx),
-            Style::Secret => self.field_row(key, spec.label, value, true, cx),
+            Style::Choice(_) => row(t(spec.label), div().child(kinds::choice_label(spec, value.expose()).to_owned()), Vec::new()),
+            Style::Text => self.field_row(key, t(spec.label), value, false, cx),
+            Style::Secret => self.field_row(key, t(spec.label), value, true, cx),
             Style::Mono => {
                 let shown = div().font_family(MONO).text_size(px(13.)).child(value.expose().to_owned());
-                row(spec.label, shown, vec![self.copy_button(key, spec.label, cx)])
+                row(t(spec.label), shown, vec![self.copy_button(key, t(spec.label), cx)])
             }
             Style::Block if spec.key == "addresses" => self.lines_row(spec, value, cx),
             Style::Block => {
@@ -111,7 +112,7 @@ impl VaultView {
                     .line_height(px(18.))
                     .text_color(rgb(DIM))
                     .child(shortened(value.expose()));
-                row(spec.label, shown, vec![self.copy_button(key, spec.label, cx)])
+                row(t(spec.label), shown, vec![self.copy_button(key, t(spec.label), cx)])
             }
             Style::SecretBlock => {
                 // What a server or a tool reads from a file can be saved as one.
@@ -144,8 +145,8 @@ impl VaultView {
                     return;
                 };
                 match crate::store::write_private(&path, text.expose().as_bytes()) {
-                    Ok(()) => this.notify_toast("Dosyaya kaydedildi · şifresiz bir kopya, işin bitince sil", cx),
-                    Err(error) => this.notify_toast(format!("Kaydedilemedi: {error}"), cx),
+                    Ok(()) => this.notify_toast(t("Saved an unencrypted copy to a file · Delete it when you’re done"), cx),
+                    Err(error) => this.notify_toast(tr!("Couldn’t save: {error}", error), cx),
                 }
             });
         })
@@ -164,7 +165,7 @@ impl VaultView {
 
     /// Wallet addresses: one a line, each copied by itself.
     fn lines_row(&self, spec: &Spec, value: &SecretString, cx: &mut Context<Self>) -> AnyElement {
-        let label = spec.label;
+        let label = t(spec.label);
         let key = spec.key;
         let lines = div().flex().flex_col().mt(px(2.)).children(value.expose().lines().enumerate().filter(|(_, line)| !line.trim().is_empty()).map(
             |(index, line)| {
@@ -178,7 +179,7 @@ impl VaultView {
                         icon_button(SharedString::from(format!("copy-value-{key}-{index}")), "Copy", DIM).on_click(cx.listener(
                             move |this, _, _, cx| {
                                 if let Some(text) = this.secret_text(&format!("value-{key}-{index}")) {
-                                    this.copy(text.expose(), "Adres", cx);
+                                    this.copy(text.expose(), t("Address"), cx);
                                 }
                             },
                         )),
@@ -200,10 +201,10 @@ impl VaultView {
         let words: Vec<&str> = value.expose().split_whitespace().collect();
         let seed = spec.key == "seed";
         let summary = if seed {
-            format!("{} kelime", words.len())
+            tr!("{count} {count|word|words}", count = words.len())
         } else {
             let lines = value.expose().lines().count();
-            if lines > 1 { format!("{lines} satır") } else { String::new() }
+            if lines > 1 { tr!("{lines} {lines|line|lines}", lines) } else { String::new() }
         };
         let shown = if !revealed {
             div()
@@ -223,7 +224,7 @@ impl VaultView {
                 .children(value.expose().lines().map(|line| code_chars(line).flex_wrap().text_size(px(12.)).text_color(rgb(DIM))))
                 .into_any_element()
         };
-        let label = spec.label;
+        let label = t(spec.label);
         let reveal = icon_button(SharedString::from(format!("reveal-{key}")), if revealed { "EyeOff" } else { "Eye" }, DIM)
             .on_click(cx.listener({
                 let key = key.clone();
@@ -264,14 +265,14 @@ impl VaultView {
                 theme::secondary_button("connect")
                     .h(px(28.))
                     .child(icon("ExternalLink", DIM, 13.))
-                    .child("Bağlan")
+                    .child(t("Connect"))
                     .on_click(cx.listener(|this, _, _, cx| this.open_connection(cx)))
                     .into_any_element(),
             );
         }
-        actions.push(self.copy_button("connection".into(), "Bağlantı komutu", cx));
+        actions.push(self.copy_button("connection".into(), t("Connection command"), cx));
         row(
-            "Bağlantı",
+            t("Connection"),
             div().font_family(MONO).text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child(command),
             actions,
         )
@@ -355,10 +356,10 @@ fn plain(text: &str) -> bool {
 
 fn launch(connection: &kinds::Connection) -> Result<(), String> {
     if !plain(connection.host) {
-        return Err("Sunucu adresi beklenmedik karakterler içeriyor".into());
+        return Err(t("The server address contains unexpected characters").into());
     }
     if !connection.username.is_empty() && !plain(connection.username) {
-        return Err("Kullanıcı adı beklenmedik karakterler içeriyor; komutu kopyalayıp kullan".into());
+        return Err(t("The username contains unexpected characters. Copy and run the command manually").into());
     }
     let target = if connection.username.is_empty() {
         connection.host.to_owned()
@@ -377,9 +378,9 @@ fn launch(connection: &kinds::Connection) -> Result<(), String> {
             };
             ("mstsc", vec![format!("/v:{host}")])
         }
-        _ => return Err("Bu protokol için komutu kopyalayıp kullan".into()),
+        _ => return Err(t("Copy and run the command for this protocol").into()),
     };
-    spawn_console(program, &args).map_err(|_| format!("{program} bulunamadı; Windows'un isteğe bağlı özelliklerinden kurulabilir"))
+    spawn_console(program, &args).map_err(|_| tr!("{program} not found. You can install it from Windows optional features", program))
 }
 
 #[cfg(windows)]
@@ -416,11 +417,11 @@ fn seed_grid(words: &[&str]) -> impl IntoElement {
 /// Under the grid: whether the words make a valid BIP39 phrase.
 fn seed_check(words: &[&str]) -> Option<AnyElement> {
     let (text, color) = match keycove_core::kinds::check_seed(words) {
-        kinds::SeedCheck::Valid => ("Geçerli BIP39 kurtarma ifadesi".to_owned(), theme::SUCCESS),
+        kinds::SeedCheck::Valid => (t("Valid BIP39 recovery phrase").to_owned(), theme::SUCCESS),
         kinds::SeedCheck::NotEnglish => return None,
-        kinds::SeedCheck::WordCount(count) => (format!("{count} kelime: BIP39 ifadeleri 12, 15, 18, 21 ya da 24 kelime olur"), theme::WARN),
-        kinds::SeedCheck::UnknownWord(index) => (format!("{}. kelime BIP39 listesinde yok; yanlış yazılmış olabilir", index + 1), theme::WARN),
-        kinds::SeedCheck::Checksum => ("Kelimeler listede ama sağlama tutmuyor; biri yanlış ya da sırası karışık olabilir".to_owned(), theme::WARN),
+        kinds::SeedCheck::WordCount(count) => (tr!("{count} {count|word|words}: BIP39 phrases must have 12, 15, 18, 21, or 24 words", count), theme::WARN),
+        kinds::SeedCheck::UnknownWord(index) => (tr!("Word {index} isn’t in the BIP39 list. Check the spelling", index = index + 1), theme::WARN),
+        kinds::SeedCheck::Checksum => (t("All words are on the list, but the checksum doesn’t match. Check the words and their order").to_owned(), theme::WARN),
     };
     Some(
         div()
@@ -443,6 +444,6 @@ fn json_file_name(details: &Details) -> String {
             let id: String = key.key_id.chars().take(12).collect();
             if id.is_empty() { format!("{}.json", key.project) } else { format!("{}-{id}.json", key.project) }
         }
-        _ => "anahtar.json".to_owned(),
+        _ => t("key.json").to_owned(),
     }
 }

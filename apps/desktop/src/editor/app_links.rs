@@ -2,6 +2,7 @@
 //! for any platform (a phone app by its package or bundle id). Quick search puts the login first
 //! when the shortcut is pressed in one of them.
 
+use keycove_i18n::{t, tr};
 use super::Editor;
 use crate::theme::{self, ACCENT_TEXT, DIM, MUTE, icon, icon_button, px};
 use gpui::prelude::*;
@@ -31,7 +32,7 @@ pub(crate) fn describe(link: &AppLink) -> String {
         parts.push(link.id.clone());
     }
     if !link.title.is_empty() {
-        parts.push(format!("başlıkta “{}”", link.title));
+        parts.push(tr!("title contains “{title}”", title = link.title));
     }
     parts.join(" · ")
 }
@@ -65,8 +66,8 @@ impl Editor {
         let form = AppForm {
             platform,
             id: input(platform.id_label().1, window, cx),
-            title: input("İsteğe bağlı: pencere başlığında geçen söz", window, cx),
-            name: input("Görünen ad: Discord", window, cx),
+            title: input(t("Optional text in the window title"), window, cx),
+            name: input(t("Display name: Discord"), window, cx),
         };
         form.id.update(cx, |input, cx| input.focus(window, cx));
         self.app_form = Some(form);
@@ -108,9 +109,9 @@ impl Editor {
         };
         if link.is_empty() {
             self.error = Some(if form.platform.has_windows() {
-                "Uygulamanın kimliğini ya da pencere başlığından bir sözü yaz.".into()
+                t("Enter the app ID or part of the window title.").into()
             } else {
-                "Uygulamanın kimliğini yaz.".into()
+                t("Enter the app ID.").into()
             });
             cx.notify();
             return;
@@ -162,7 +163,7 @@ impl Editor {
                     theme::secondary_button("app-from-window")
                         .h(px(28.))
                         .child(icon("Monitor", DIM, 13.))
-                        .child("Açık pencereden seç")
+                        .child(t("Choose an open window"))
                         .on_click(cx.listener(|this, _, _, cx| this.pick_window(cx))),
                 )
             })
@@ -170,7 +171,7 @@ impl Editor {
                 theme::secondary_button("app-typed")
                     .h(px(28.))
                     .child(icon("Plus", DIM, 13.))
-                    .child("Elle ekle")
+                    .child(t("Add manually"))
                     .on_click(cx.listener(|this, _, window, cx| this.open_app_form(window, cx))),
             );
         div()
@@ -179,9 +180,9 @@ impl Editor {
             .gap(px(7.))
             .child(
                 div()
-                    .child(div().text_size(px(11.5)).text_color(rgb(DIM)).child("Uygulamalar"))
+                    .child(div().text_size(px(11.5)).text_color(rgb(DIM)).child(t("Apps")))
                     .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(
-                        "Bu girişi kullandığın programlar ve telefon uygulamaları. Hızlı aramayı onlardayken açınca bu giriş en üstte çıkar.",
+                        t("Desktop and mobile apps where you use this login. It appears first when you open quick search in those apps."),
                     )),
             )
             .children(rows)
@@ -206,7 +207,7 @@ impl Editor {
             .border_color(rgb(theme::LINE_STRONG))
             .bg(rgb(theme::FIELD));
         if windows.is_empty() {
-            list = list.child(div().p(px(8.)).text_size(px(12.)).text_color(rgb(MUTE)).child("Açık pencere bulunamadı."));
+            list = list.child(div().p(px(8.)).text_size(px(12.)).text_color(rgb(MUTE)).child(t("No open windows found.")));
         }
         for (index, focus) in windows.iter().enumerate() {
             let chosen = focus.clone();
@@ -242,7 +243,7 @@ impl Editor {
                     div().flex().child(
                         theme::secondary_button("app-windows-cancel")
                             .h(px(26.))
-                            .child("Vazgeç")
+                            .child(t("Cancel"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.app_windows = None;
                                 cx.notify();
@@ -282,27 +283,27 @@ impl Editor {
                             .flex()
                             .flex_col()
                             .gap(px(4.))
-                            .child(label("Pencere başlığı içerir"))
+                            .child(label(t("Window title contains")))
                             .child(Input::new(&form.title).h(px(32.)))
                             .child(div().text_size(px(10.5)).text_color(rgb(MUTE)).child(
-                                "Aynı programda birden çok hesap varsa (örneğin bir sunucunun adı) yalnız o pencerede öne çıkar.",
+                                t("If you use multiple accounts in one app, enter text such as a server name to prioritize this login only in matching windows."),
                             )),
                     )
                 })
-                .child(div().flex().flex_col().gap(px(4.)).child(label("Ad")).child(Input::new(&form.name).h(px(32.))))
+                .child(div().flex().flex_col().gap(px(4.)).child(label(t("Name"))).child(Input::new(&form.name).h(px(32.))))
                 .child(
                     div()
                         .flex()
                         .gap(px(6.))
                         .child(
-                            theme::primary_button("app-add", "Ekle")
+                            theme::primary_button("app-add", t("Add"))
                                 .h(px(28.))
                                 .on_click(cx.listener(|this, _, _, cx| this.add_typed_app(cx))),
                         )
                         .child(
                             theme::secondary_button("app-form-cancel")
                                 .h(px(28.))
-                                .child("Vazgeç")
+                                .child(t("Cancel"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.app_form = None;
                                     cx.notify();

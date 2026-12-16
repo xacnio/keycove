@@ -1,6 +1,7 @@
 //! Choosing the punctuation a generated password may use: some sites refuse quotes, slashes or
 //! characters that break URLs and form encoding.
 
+use keycove_i18n::{t, tr};
 use crate::theme::{self, DIM, MONO, MUTE, px};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, SharedString, Window, div, rgb};
@@ -16,7 +17,7 @@ pub fn picker<V: 'static>(
     let presets = SYMBOL_PRESETS.iter().map(|(name, chars)| {
         let preset = symbol_mask(chars);
         theme::choice(SharedString::from(format!("{id}-preset-{name}")), mask == preset)
-            .child(*name)
+            .child(t(name))
             .on_click(cx.listener(move |view, _, window, cx| change(view, preset, window, cx)))
     });
     let keys = ALL_SYMBOLS.iter().enumerate().map(|(index, symbol)| {
@@ -60,14 +61,14 @@ pub fn picker<V: 'static>(
                 .flex()
                 .items_center()
                 .gap(px(6.))
-                .child(div().text_size(px(12.)).text_color(rgb(DIM)).mr(px(4.)).child("Özel karakterler"))
+                .child(div().text_size(px(12.)).text_color(rgb(DIM)).mr(px(4.)).child(t("Special characters")))
                 .children(presets)
                 .child(div().flex_1())
                 .child(
                     div()
                         .text_size(px(11.5))
                         .text_color(rgb(MUTE))
-                        .child(format!("{} karakter", mask.count_ones())),
+                        .child(tr!("{count} {count|character|characters}", count = mask.count_ones())),
                 ),
         )
         .child(div().flex().flex_wrap().gap(px(4.)).children(keys))
@@ -75,7 +76,7 @@ pub fn picker<V: 'static>(
             div()
                 .text_size(px(11.))
                 .text_color(rgb(MUTE))
-                .child("Sitenin kabul etmediği karakterlere tıklayıp çıkar; soluk olanlar kullanılmaz."),
+                .child(t("Click characters the site doesn’t allow to exclude them. Dimmed characters won’t be used.")),
         )
         .into_any_element()
 }

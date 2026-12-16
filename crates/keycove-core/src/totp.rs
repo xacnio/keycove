@@ -1,5 +1,6 @@
 //! Time-based one-time passwords (RFC 6238) and `otpauth://` setup links.
 
+use keycove_i18n::t;
 use crate::{Error, Result, SecretString};
 use hmac::{Hmac, KeyInit, Mac};
 use keycove_crypto::SecretBytes;
@@ -88,12 +89,12 @@ impl Totp {
 
     /// Parses `otpauth://totp/Issuer:account?secret=...&issuer=...&algorithm=...&digits=...&period=...`.
     pub fn from_uri(uri: &str) -> Result<Self> {
-        let url = url::Url::parse(uri.trim()).map_err(|_| Error::InvalidTotp("not a link"))?;
+        let url = url::Url::parse(uri.trim()).map_err(|_| Error::InvalidTotp(t("not a link")))?;
         if url.scheme() != "otpauth" {
-            return Err(Error::InvalidTotp("not an otpauth link"));
+            return Err(Error::InvalidTotp(t("not an otpauth link")));
         }
         if url.host_str().map(str::to_ascii_lowercase).as_deref() != Some("totp") {
-            return Err(Error::InvalidTotp("only time-based codes are supported"));
+            return Err(Error::InvalidTotp(t("only time-based codes are supported")));
         }
 
         let label = percent_decode(url.path().trim_start_matches('/'));
@@ -116,17 +117,17 @@ impl Totp {
                         "SHA1" => Algorithm::Sha1,
                         "SHA256" => Algorithm::Sha256,
                         "SHA512" => Algorithm::Sha512,
-                        _ => return Err(Error::InvalidTotp("unknown algorithm")),
+                        _ => return Err(Error::InvalidTotp(t("unknown algorithm"))),
                     }
                 }
-                "digits" => digits = value.parse().map_err(|_| Error::InvalidTotp("bad digits"))?,
-                "period" => period = value.parse().map_err(|_| Error::InvalidTotp("bad period"))?,
+                "digits" => digits = value.parse().map_err(|_| Error::InvalidTotp(t("bad digits")))?,
+                "period" => period = value.parse().map_err(|_| Error::InvalidTotp(t("bad period")))?,
                 _ => {}
             }
         }
 
         let totp = Self {
-            secret: secret.ok_or(Error::InvalidTotp("no secret"))?,
+            secret: secret.ok_or(Error::InvalidTotp(t("no secret")))?,
             algorithm,
             digits,
             period,
@@ -139,10 +140,10 @@ impl Totp {
 
     fn validate(&self) -> Result<()> {
         if !(6..=10).contains(&self.digits) {
-            return Err(Error::InvalidTotp("digits must be 6 to 10"));
+            return Err(Error::InvalidTotp(t("digits must be 6 to 10")));
         }
         if !(1..=3600).contains(&self.period) {
-            return Err(Error::InvalidTotp("period out of range"));
+            return Err(Error::InvalidTotp(t("period out of range")));
         }
         Ok(())
     }
@@ -198,12 +199,12 @@ fn normalize_secret(text: &str) -> Result<SecretString> {
         match c {
             ' ' | '-' | '=' | '\t' => {}
             c if c.is_ascii_alphanumeric() => cleaned.push(c.to_ascii_uppercase()),
-            _ => return Err(Error::InvalidTotp("secret is not base32")),
+            _ => return Err(Error::InvalidTotp(t("secret is not base32"))),
         }
     }
     let decoded = decode_base32(&cleaned)?;
     if decoded.len() < 10 {
-        return Err(Error::InvalidTotp("secret is too short"));
+        return Err(Error::InvalidTotp(t("secret is too short")));
     }
     Ok(SecretString::new(&cleaned))
 }
@@ -219,7 +220,7 @@ fn decode_base32(text: &str) -> Result<SecretBytes> {
         let value = match symbol.to_ascii_uppercase() {
             c @ b'A'..=b'Z' => c - b'A',
             c @ b'2'..=b'7' => c - b'2' + 26,
-            _ => return Err(Error::InvalidTotp("secret is not base32")),
+            _ => return Err(Error::InvalidTotp(t("secret is not base32"))),
         };
         buffer = (buffer << 5) | u64::from(value);
         bits += 5;
@@ -233,7 +234,7 @@ fn decode_base32(text: &str) -> Result<SecretBytes> {
     }
     buffer.zeroize();
     if at == 0 {
-        return Err(Error::InvalidTotp("empty secret"));
+        return Err(Error::InvalidTotp(t("empty secret")));
     }
     out.truncate(at);
     Ok(out)

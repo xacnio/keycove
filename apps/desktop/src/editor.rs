@@ -3,6 +3,7 @@
 //! The form fields are ordinary GPUI text inputs, so values typed here live in their buffers
 //! until the form closes. Only the master password has the stricter treatment.
 
+use keycove_i18n::{t, tr};
 use crate::theme::{self, ACCENT_TEXT, DANGER, DIM, MUTE, icon, primary_button};
 use gpui::prelude::*;
 use gpui::{
@@ -86,31 +87,23 @@ fn value_style(key: &str) -> kinds::Style {
 }
 
 impl Field {
-    /// What the field is called in a form for `kind`: a server's password is just "Parola",
-    /// an SSH key's is its passphrase.
-    fn label_in(self, kind: ItemKind) -> &'static str {
-        let common = match self {
-            Field::Username => Some(kinds::USERNAME),
-            Field::Password => Some(kinds::PASSWORD),
-            Field::Url => Some(kinds::URL),
-            Field::Value(key) => Some(key),
-            _ => None,
+    /// The same field can have a different label and hint for each kind.
+    fn spec_in(self, kind: ItemKind) -> Option<&'static kinds::Spec> {
+        let key = match self {
+            Field::Username => kinds::USERNAME,
+            Field::Password => kinds::PASSWORD,
+            Field::Url => kinds::URL,
+            Field::Value(key) => key,
+            _ => return None,
         };
-        common.and_then(|key| spec_of(kind, key)).map_or_else(|| self.label(), |spec| spec.label)
+        spec_of(kind, key)
     }
 
     /// The text in the empty field, in a form for `kind`.
     fn hint_in(self, kind: ItemKind) -> &'static str {
-        let common = match self {
-            Field::Username => Some(kinds::USERNAME),
-            Field::Password => Some(kinds::PASSWORD),
-            Field::Url => Some(kinds::URL),
-            Field::Value(key) => Some(key),
-            _ => None,
-        };
-        match common.and_then(|key| spec_of(kind, key)) {
-            Some(spec) if !spec.hint.is_empty() => spec.hint,
-            Some(spec) => spec.label,
+        match self.spec_in(kind) {
+            Some(spec) if !spec.hint.is_empty() => t(spec.hint),
+            Some(spec) => t(spec.label),
             None => self.hint(),
         }
     }
@@ -118,14 +111,14 @@ impl Field {
     fn hint(self) -> &'static str {
         match self {
             Field::Number => "0000 0000 0000 0000",
-            Field::Expiry => "AA/YY",
-            Field::Cvv => "3 ya da 4 rakam",
-            Field::Holder => "Kartın üstündeki gibi",
-            Field::BackupCodes => "Sitenin verdiği kodlar, her satıra bir tane",
+            Field::Expiry => t("MM/YY"),
+            Field::Cvv => t("3 or 4 digits"),
+            Field::Holder => t("As shown on the card"),
+            Field::BackupCodes => t("Codes from the site, one per line"),
             Field::Value(key) => crate::item_kinds::TECHNICAL
                 .iter()
                 .find_map(|&kind| spec_of(kind, key))
-                .map_or("", |spec| if spec.hint.is_empty() { spec.label } else { spec.hint }),
+                .map_or("", |spec| if spec.hint.is_empty() { t(spec.label) } else { t(spec.hint) }),
             other => other.label(),
         }
     }
@@ -148,30 +141,30 @@ impl Field {
 
     fn label(self) -> &'static str {
         match self {
-            Field::Title => "Başlık",
-            Field::Username => "Kullanıcı adı veya e-posta",
-            Field::Password => "Parola",
-            Field::Url => "Web sitesi",
-            Field::Totp => "Doğrulayıcı (otpauth:// bağlantısı veya gizli anahtar)",
-            Field::BackupCodes => "Yedek kodlar (2FA)",
-            Field::Notes => "Notlar",
-            Field::Account => "Hesap",
-            Field::Holder => "Kart sahibi",
-            Field::Number => "Kart numarası",
-            Field::Expiry => "Son kullanma (AA/YY)",
-            Field::Cvv => "Güvenlik kodu",
+            Field::Title => t("Title"),
+            Field::Username => t("Username or email"),
+            Field::Password => t("Password"),
+            Field::Url => t("Website"),
+            Field::Totp => t("Authenticator (otpauth:// link or secret key)"),
+            Field::BackupCodes => t("Backup codes (2FA)"),
+            Field::Notes => t("Notes"),
+            Field::Account => t("Account"),
+            Field::Holder => t("Cardholder"),
+            Field::Number => t("Card number"),
+            Field::Expiry => t("Expiration (MM/YY)"),
+            Field::Cvv => t("Security code"),
             Field::Pin => "PIN",
-            Field::FullName => "Ad soyad",
-            Field::Email => "E-posta",
-            Field::Phone => "Telefon",
-            Field::Address => "Adres",
-            Field::City => "Şehir",
-            Field::PostalCode => "Posta kodu",
-            Field::Country => "Ülke",
+            Field::FullName => t("Full name"),
+            Field::Email => t("Email"),
+            Field::Phone => t("Phone"),
+            Field::Address => t("Address"),
+            Field::City => t("City"),
+            Field::PostalCode => t("Postal code"),
+            Field::Country => t("Country"),
             Field::Value(key) => crate::item_kinds::TECHNICAL
                 .iter()
                 .find_map(|&kind| spec_of(kind, key))
-                .map_or(key, |spec| spec.label),
+                .map_or(key, |spec| t(spec.label)),
         }
     }
 
@@ -238,7 +231,7 @@ pub struct Editor {
     card_virtual: Option<bool>,
     /// The expiry's length before the last change, to tell typing from deleting.
     expiry_length: usize,
-    /// What "Üret" makes, and whether its options are showing.
+    /// What "Generate" makes, and whether its options are showing.
     rules: PasswordRules,
     rules_open: bool,
     /// In a window of its own (a login added from the browser): no header and no kind picker.
@@ -640,11 +633,11 @@ impl Editor {
         let host = keycove_core::model::host_of(url);
         let domain = keycove_core::model::registrable_domain(url);
         let explain = match self.url_match {
-            UrlMatch::Domain if !domain.is_empty() => format!("{domain} ve tüm alt alan adlarında önerilir."),
-            UrlMatch::Domain => "Sitenin tüm alt alan adlarında önerilir.".to_owned(),
-            UrlMatch::Host if !host.is_empty() => format!("Yalnızca {host} üzerinde önerilir."),
-            UrlMatch::Host => "Yalnızca bu alt alan adında önerilir.".to_owned(),
-            UrlMatch::Prefix => "Yalnızca bu adresle başlayan sayfalarda önerilir.".to_owned(),
+            UrlMatch::Domain if !domain.is_empty() => tr!("Suggest on {domain} and all its subdomains.", domain),
+            UrlMatch::Domain => t("Suggest on all subdomains of this site.").to_owned(),
+            UrlMatch::Host if !host.is_empty() => tr!("Suggest only on {host}.", host),
+            UrlMatch::Host => t("Suggest only on this subdomain.").to_owned(),
+            UrlMatch::Prefix => t("Suggest only on pages that start with this address.").to_owned(),
         };
         let choice = |mode: UrlMatch, label: &'static str| {
             theme::choice(SharedString::from(format!("match-{}", mode.key())), self.url_match == mode)
@@ -656,10 +649,10 @@ impl Editor {
             .flex_wrap()
             .items_center()
             .gap(px(6.))
-            .child(div().text_size(px(11.5)).text_color(rgb(DIM)).mr(px(2.)).child("Tarayıcıda eşleşme"))
-            .child(choice(UrlMatch::Domain, "Alan adı"))
-            .child(choice(UrlMatch::Host, "Alt alan adı"))
-            .child(choice(UrlMatch::Prefix, "Tam adres"))
+            .child(div().text_size(px(11.5)).text_color(rgb(DIM)).mr(px(2.)).child(t("Browser matching")))
+            .child(choice(UrlMatch::Domain, t("Domain")))
+            .child(choice(UrlMatch::Host, t("Subdomain")))
+            .child(choice(UrlMatch::Prefix, t("Exact URL")))
             .child(div().w_full().text_size(px(11.)).text_color(rgb(MUTE)).child(explain))
             .child(
                 theme::tabbable(div().id("autofill"))
@@ -675,11 +668,11 @@ impl Editor {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(div().text_size(px(12.5)).child("Otomatik doldur"))
+                            .child(div().text_size(px(12.5)).child(t("Autofill")))
                             .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(if self.autofill {
-                                "Sayfa açılınca boş kullanıcı adı ve parola alanları kendiliğinden dolar."
+                                t("Fill empty username and password fields when the page loads.")
                             } else {
-                                "Yalnız Keycove menüsünden seçince doldurulur."
+                                t("Fill only when you select this login from the Keycove menu.")
                             })),
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -731,10 +724,10 @@ impl Editor {
         let rules = self.rules;
         let bits = rules.entropy_bits();
         let (label, color) = match bits {
-            bits if bits >= 100. => ("Çok güçlü", theme::SUCCESS),
-            bits if bits >= 70. => ("Güçlü", theme::SUCCESS),
-            bits if bits >= 50. => ("Orta", theme::WARN),
-            _ => ("Zayıf", theme::DANGER),
+            bits if bits >= 100. => (t("Very strong"), theme::SUCCESS),
+            bits if bits >= 70. => (t("Strong"), theme::SUCCESS),
+            bits if bits >= 50. => (t("Fair"), theme::WARN),
+            _ => (t("Weak"), theme::DANGER),
         };
         let step = |id: &'static str, glyph: &'static str, by: isize| {
             theme::icon_button(id, glyph, DIM).on_click(cx.listener(move |this, _, window, cx| {
@@ -752,7 +745,7 @@ impl Editor {
             .flex_wrap()
             .items_center()
             .gap(px(8.))
-            .child(div().text_size(px(11.5)).text_color(rgb(DIM)).child("Uzunluk"))
+            .child(div().text_size(px(11.5)).text_color(rgb(DIM)).child(t("Length")))
             .child(step("rules-shorter", "Minus", -2))
             .child(
                 div()
@@ -771,7 +764,7 @@ impl Editor {
             .child(class("rules-symbols", "!@#", rules.symbols, |rules| rules.symbols = !rules.symbols))
             .child(
                 theme::choice("rules-ambiguous", rules.avoid_ambiguous)
-                    .child("Karışanları çıkar")
+                    .child(t("Exclude similar characters"))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.change_rules(|rules| rules.avoid_ambiguous = !rules.avoid_ambiguous, window, cx);
                     })),
@@ -782,7 +775,7 @@ impl Editor {
                     .text_size(px(11.5))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(rgb(color))
-                    .child(format!("{label} · {bits:.0} bit")),
+                    .child(tr!("{label} · {bits} {bits|bit|bits}", label, bits = format!("{bits:.0}"))),
             )
     }
 
@@ -838,7 +831,7 @@ impl Editor {
                 _ => self.value(Field::Value(spec.key), cx),
             };
             if spec.key == "port" && !value.is_empty() && !value.parse::<u16>().is_ok_and(|port| port > 0) {
-                return Err("Port 1 ile 65535 arasında bir sayı olmalı.".into());
+                return Err(t("Port must be a number from 1 to 65535.").into());
             }
             if !value.is_empty() {
                 values.push((spec.key, SecretString::from_string(value)));
@@ -867,7 +860,7 @@ impl Editor {
                     Some(Ok(info)) => {
                         let short: String = info.fingerprint.trim_start_matches("SHA256:").chars().take(12).collect();
                         let subtitle = format!("{} · {short}…", info.kind);
-                        let title = if info.comment.is_empty() { "SSH anahtarı".to_owned() } else { info.comment.clone() };
+                        let title = if info.comment.is_empty() { t("SSH key").to_owned() } else { info.comment.clone() };
                         derived.push(("public_key", SecretString::from_string(info.public_key)));
                         derived.push(("key_type", SecretString::from_string(info.kind)));
                         derived.push(("fingerprint", SecretString::from_string(info.fingerprint)));
@@ -878,19 +871,19 @@ impl Editor {
                         return Err(keycove_ssh::KeyError::WrongPassphrase.to_string());
                     }
                     // A kind Keycove cannot read yet is kept all the same.
-                    Some(Err(_)) => ("Okunamayan anahtar türü".to_owned(), "SSH anahtarı".to_owned()),
-                    None => (String::new(), "SSH anahtarı".to_owned()),
+                    Some(Err(_)) => (t("Unrecognized key type").to_owned(), t("SSH key").to_owned()),
+                    None => (String::new(), t("SSH key").to_owned()),
                 }
             }
             ItemKind::Wallet => {
                 let network = value("network");
-                let title = if network.is_empty() { "Kripto cüzdan".to_owned() } else { format!("{network} cüzdanı") };
+                let title = if network.is_empty() { t("Crypto wallet").to_owned() } else { tr!("{network} wallet", network) };
                 (network.to_owned(), title)
             }
             ItemKind::ApiKey => match value("json") {
                 "" => (username.clone(), String::new()),
                 json => match kinds::read_json_key(json) {
-                    Err(kinds::NotJson) => return Err("JSON anahtar dosyası okunamadı; dosyanın tamamını yapıştır ya da dosyadan yükle.".into()),
+                    Err(kinds::NotJson) => return Err(t("Couldn’t read the JSON key file. Paste the entire file or load it from disk.").into()),
                     Ok(None) => (username.clone(), String::new()),
                     Ok(Some(key)) => {
                         if username.is_empty() {
@@ -976,7 +969,7 @@ impl Editor {
             title = crate::cards::suggested_title(&self.value(Field::Number, cx)).unwrap_or_default();
         }
         if title.is_empty() {
-            self.error = Some("Bir başlık gir.".into());
+            self.error = Some(t("Enter a title.").into());
             cx.notify();
             return;
         }
@@ -996,7 +989,7 @@ impl Editor {
             }
         };
         if kind == ItemKind::Authenticator && totp.is_none() {
-            return self.fail("Doğrulayıcı için bir otpauth:// bağlantısı ya da gizli anahtar gerekli.".into(), cx);
+            return self.fail(t("Enter an otpauth:// link or secret key for the Authenticator.").into(), cx);
         }
 
         let mut details = Details::default();
@@ -1063,12 +1056,12 @@ impl Editor {
                 let digits = crate::cards::digits(&number);
                 let expiry = self.value(Field::Expiry, cx);
                 if !expiry.is_empty() && crate::cards::parse_expiry(&expiry).is_none() {
-                    return self.fail("Son kullanma tarihini AA/YY olarak yaz, örneğin 08/29.".into(), cx);
+                    return self.fail(t("Enter the expiration date as MM/YY, for example 08/29.").into(), cx);
                 }
                 if let Some(cvv) = self.secret(Field::Cvv, cx)
                     && cvv.len() < 3
                 {
-                    return self.fail("Güvenlik kodu 3 ya da 4 rakam olur.".into(), cx);
+                    return self.fail(t("The security code must be 3 or 4 digits.").into(), cx);
                 }
                 crate::cards::stamp_expiry(&mut overview.extra, &expiry);
                 overview.subtitle = if digits.len() >= 4 {
@@ -1132,7 +1125,7 @@ impl Editor {
             .flex()
             .flex_col()
             .gap(px(5.))
-            .child(div().text_size(px(11.5)).font_weight(FontWeight::MEDIUM).text_color(rgb(DIM)).child("Kart türü"))
+            .child(div().text_size(px(11.5)).font_weight(FontWeight::MEDIUM).text_color(rgb(DIM)).child(t("Card type")))
             .child(
                 div()
                     .flex()
@@ -1140,7 +1133,7 @@ impl Editor {
                     .items_center()
                     .gap(px(6.))
                     .children(crate::cards::Kind::CHOICES.map(|kind| {
-                        theme::choice(SharedString::from(format!("card-kind-{}", kind.label())), info.kind == Some(kind))
+                        theme::choice(SharedString::from(format!("card-kind-{}", kind.label_key())), info.kind == Some(kind))
                             .h(px(30.))
                             .child(kind.label())
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -1159,7 +1152,7 @@ impl Editor {
                             .cursor_pointer()
                             .text_size(px(12.5))
                             .child(theme::toggle(virtual_on))
-                            .child("Sanal kart")
+                            .child(t("Virtual card"))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 crate::motion::flipped();
                                 this.card_virtual = Some(!virtual_on);
@@ -1172,7 +1165,7 @@ impl Editor {
                     div()
                         .text_size(px(11.5))
                         .text_color(rgb(MUTE))
-                        .child("Kart numarasından bulundu; yanlışsa değiştir."),
+                        .child(t("Detected from the card number. Change it if it’s incorrect.")),
                 )
             })
             .into_any_element()
@@ -1200,7 +1193,7 @@ impl Editor {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Yükle".into()),
+            prompt: Some(t("Load").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = paths.await else {
@@ -1232,11 +1225,11 @@ impl Editor {
             .flex()
             .flex_col()
             .gap(px(5.))
-            .child(div().text_size(px(11.5)).font_weight(FontWeight::MEDIUM).text_color(rgb(DIM)).child(spec.label))
+            .child(div().text_size(px(11.5)).font_weight(FontWeight::MEDIUM).text_color(rgb(DIM)).child(t(spec.label)))
             .child(div().flex().flex_wrap().gap(px(6.)).children(options.iter().map(|&(option, label)| {
                 theme::choice(SharedString::from(format!("choice-{key}-{option}")), picked == option)
                     .h(px(28.))
-                    .child(label)
+                    .child(t(label))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.choices.insert(key, option);
                         this.refresh_hints(window, cx);
@@ -1268,11 +1261,11 @@ fn read_key_file(path: &std::path::Path, certificate: bool) -> Result<String, St
     const MAX: u64 = 1024 * 1024;
     let size = std::fs::metadata(path).map_err(|error| error.to_string())?.len();
     if size > MAX {
-        return Err("Dosya bir anahtar ya da sertifika için fazla büyük.".into());
+        return Err(t("This file is too large for a key or certificate.").into());
     }
     let extension = path.extension().and_then(|extension| extension.to_str()).unwrap_or_default().to_lowercase();
     if matches!(extension.as_str(), "pfx" | "p12") {
-        return Err("PFX/P12 dosyaları henüz okunamıyor; openssl pkcs12 ile PEM'e çevirip yükle.".into());
+        return Err(t("PFX/P12 files aren’t supported yet. Convert the file to PEM with openssl pkcs12 and load it again.").into());
     }
     let bytes = zeroize::Zeroizing::new(std::fs::read(path).map_err(|error| error.to_string())?);
     match std::str::from_utf8(&bytes) {
@@ -1282,10 +1275,10 @@ fn read_key_file(path: &std::path::Path, certificate: bool) -> Result<String, St
             let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes[..]);
             let lines: Vec<&str> = encoded.as_bytes().chunks(64).map(|line| std::str::from_utf8(line).unwrap_or_default()).collect();
             let pem = format!("-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----", lines.join("\n"));
-            keycove_cert::read(&pem).map_err(|_| "Dosya bir sertifika gibi görünmüyor.".to_owned())?;
+            keycove_cert::read(&pem).map_err(|_| t("This file doesn’t look like a certificate.").to_owned())?;
             Ok(pem)
         }
-        Err(_) => Err("Dosya metin değil; PEM ya da JSON bir dosya seç.".into()),
+        Err(_) => Err(t("This isn’t a text file. Choose a PEM or JSON file.").into()),
     }
 }
 
@@ -1303,20 +1296,20 @@ struct ReadCertificate {
 /// is split: the first certificate stays, the rest go to the chain.
 fn certificate(text: &str, chain: &str, key: &str, password: &str) -> Result<ReadCertificate, String> {
     if text.is_empty() {
-        return Err("Sertifikayı yapıştır.".into());
+        return Err(t("Paste the certificate.").into());
     }
     let certs = keycove_cert::read(text).map_err(|error| error.to_string())?;
     if !chain.is_empty() {
-        keycove_cert::read(chain).map_err(|_| "Ara sertifikalar okunamadı; yalnızca PEM sertifikalar yapıştır.".to_owned())?;
+        keycove_cert::read(chain).map_err(|_| t("Couldn’t read the intermediate certificates. Paste only PEM certificates.").to_owned())?;
     }
     let leaf = &certs[0];
     if !key.is_empty() {
         use keycove_cert::KeyCheck;
         match keycove_cert::check_key(leaf, key, password) {
             KeyCheck::Matches | KeyCheck::Unreadable => {}
-            KeyCheck::Mismatch => return Err("Bu özel anahtar sertifikayla eşleşmiyor: başka bir sertifikanın anahtarı.".into()),
-            KeyCheck::NeedsPassword => return Err("Özel anahtar şifreli: parolasını da gir.".into()),
-            KeyCheck::WrongPassword => return Err("Özel anahtarın parolası yanlış.".into()),
+            KeyCheck::Mismatch => return Err(t("This private key belongs to a different certificate.").into()),
+            KeyCheck::NeedsPassword => return Err(t("This private key is encrypted. Enter its password too.").into()),
+            KeyCheck::WrongPassword => return Err(t("Incorrect private key password.").into()),
         }
     }
     let text = text.replace('\r', "");
@@ -1403,11 +1396,11 @@ impl Render for Editor {
                 };
                 digits.len() >= full && !crate::cards::luhn_valid(digits)
             })
-            .map(|_| "Bu kart numarası geçerli görünmüyor; bir rakam eksik ya da yanlış olabilir.");
+            .map(|_| t("This card number looks invalid. A digit may be missing or incorrect."));
         let title_hint = (self.kind == ItemKind::Card
             && self.auto_title.is_some()
             && self.auto_title.as_deref() == Some(self.value(Field::Title, cx).as_str()))
-        .then_some("Kart numarasından dolduruldu; istersen değiştir.");
+        .then_some(t("Filled in from the card number. You can change it."));
         let kind = self.kind;
         let protocol = self.choice("protocol");
         let key_empty = kind == ItemKind::SshKey && self.value(Field::Value("private_key"), cx).is_empty();
@@ -1415,8 +1408,8 @@ impl Render for Editor {
             .iter()
             .filter(|field| !matches!(field, Field::Value(key) if !kinds::applies(key, protocol)))
             .filter_map(|&field| {
-                if let Field::Value(key) = field
-                    && let Some(spec) = spec_of(kind, key)
+                let spec = field.spec_in(kind);
+                if let Some(spec) = spec
                     && let kinds::Style::Choice(options) = spec.style
                 {
                     return Some(self.render_choice(spec, options, cx));
@@ -1448,11 +1441,11 @@ impl Render for Editor {
                                         .text_size(px(11.5))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(rgb(DIM))
-                                        .child(field.label_in(kind)),
+                                        .child(spec.map_or_else(|| field.label(), |spec| t(spec.label))),
                                 )
-                                .when(loads_file(kind, field), |label| {
+                                .when_some(spec.filter(|_| loads_file(kind, field)), |label, spec| {
                                     label.child(
-                                        theme::tabbable(div().id(SharedString::from(format!("load-{}", field.label_in(kind)))))
+                                        theme::tabbable(div().id(SharedString::from(format!("load-{}", spec.label))))
                                             .flex()
                                             .items_center()
                                             .gap(px(5.))
@@ -1464,7 +1457,7 @@ impl Render for Editor {
                                             .text_color(rgb(ACCENT_TEXT))
                                             .hover(|style| style.bg(rgb(theme::HOVER)))
                                             .child(icon("Folder", ACCENT_TEXT, 11.))
-                                            .child("Dosyadan yükle")
+                                            .child(t("Load from file"))
                                             .on_click(cx.listener(move |this, _, window, cx| this.load_file(field, window, cx))),
                                     )
                                 }),
@@ -1481,7 +1474,7 @@ impl Render for Editor {
                                         theme::secondary_button("generate")
                                             .h(px(36.))
                                             .child(icon("Sparkle", DIM, 13.))
-                                            .child("Üret")
+                                            .child(t("Generate"))
                                             .on_click(cx.listener(|this, _, window, cx| this.generate_password(window, cx))),
                                     )
                                     .child(
@@ -1516,7 +1509,7 @@ impl Render for Editor {
                                                 theme::secondary_button("generate-ssh-key")
                                                     .h(px(30.))
                                                     .child(icon("Sparkle", DIM, 13.))
-                                                    .child("Ed25519 anahtarı üret")
+                                                    .child(t("Generate Ed25519 key"))
                                                     .on_click(cx.listener(|this, _, window, cx| {
                                                         this.generate_ssh_key(keycove_ssh::NewKey::Ed25519, window, cx)
                                                     })),
@@ -1525,7 +1518,7 @@ impl Render for Editor {
                                                 theme::secondary_button("generate-ssh-key-pq")
                                                     .h(px(30.))
                                                     .child(icon("Atom", DIM, 13.))
-                                                    .child("Kuantum sonrası anahtar üret")
+                                                    .child(t("Generate post-quantum key"))
                                                     .on_click(cx.listener(|this, _, window, cx| {
                                                         this.generate_ssh_key(keycove_ssh::NewKey::PostQuantum, window, cx)
                                                     })),
@@ -1535,7 +1528,7 @@ impl Render for Editor {
                                         div()
                                             .text_size(px(11.))
                                             .text_color(rgb(MUTE))
-                                            .child("Kuantum sonrası anahtar ML-DSA-44 ile Ed25519'u birlikte kullanır; sunucuda ve istemcide OpenSSH 10.6 ya da üstü gerekir. Aşağıya parola cümlesi yazarsan anahtar onunla şifrelenir."),
+                                            .child(t("Post-quantum keys combine ML-DSA-44 and Ed25519. Both the server and client need OpenSSH 10.6 or later. Enter a passphrase below to encrypt the key.")),
                                     ),
                             )
                         })
@@ -1580,7 +1573,7 @@ impl Render for Editor {
                             .flex_1()
                             .text_size(px(16.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(if self.id.is_some() { "Öğeyi düzenle" } else { "Yeni öğe" }),
+                            .child(if self.id.is_some() { t("Edit item") } else { t("New item") }),
                     )
                     .child(
                         theme::icon_button("cancel-edit", "X", DIM)
@@ -1618,11 +1611,11 @@ impl Render for Editor {
                     .child(
                         theme::secondary_button("cancel")
                             .h(px(34.))
-                            .child("Vazgeç")
+                            .child(t("Cancel"))
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(EditorEvent::Cancel))),
                     )
                     .child(
-                        primary_button("save", "Kaydet")
+                        primary_button("save", t("Save"))
                             .h(px(34.))
                             .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
                     ),
@@ -1695,7 +1688,7 @@ mod tests {
         let again = certificate(&fullchain, &read.chain, EC_KEY, "").unwrap();
         assert_eq!(keycove_cert::blocks(&again.chain).len(), 1);
 
-        assert!(certificate(EC_CERT, "", RSA_KEY, "").unwrap_err().contains("eşleşmiyor"));
+        assert!(certificate(EC_CERT, "", RSA_KEY, "").unwrap_err().contains("different certificate"));
         assert!(certificate("", "", "", "").is_err());
         assert!(certificate(EC_CERT, "garbage", "", "").is_err());
     }

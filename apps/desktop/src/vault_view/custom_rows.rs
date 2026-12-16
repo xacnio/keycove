@@ -1,6 +1,7 @@
 //! The person's own fields in the detail view, each shown as its kind asks: hidden ones behind
 //! dots, several lines as a block, an address with a button that opens it.
 
+use keycove_i18n::tr;
 use super::{VaultView, dots, row, spelled, with_scheme};
 use crate::theme::{DIM, LINK, MUTE, icon_button, px};
 use gpui::prelude::*;
@@ -22,7 +23,7 @@ impl VaultView {
                 .gap(px(8.))
                 .child(dots(if kind.multiline() { 8 } else { field.value.len() }))
                 .when(kind.multiline() && lines > 1, |line| {
-                    line.child(div().text_size(px(11.5)).text_color(rgb(MUTE)).child(format!("{lines} satır")))
+                    line.child(div().text_size(px(11.5)).text_color(rgb(MUTE)).child(tr!("{lines} {lines|line|lines}", lines)))
                 })
                 .into_any_element()
         } else if kind.multiline() {

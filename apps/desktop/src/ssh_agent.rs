@@ -7,6 +7,7 @@
 //!   person allows it, seeing which program asked.
 //! * Adding, removing and locking keys from the outside are refused.
 
+use keycove_i18n::t;
 use futures::channel::{mpsc, oneshot};
 use keycove_bridge::pipe::Server;
 use keycove_ssh::agent::{self, Request};
@@ -25,7 +26,7 @@ pub struct Client {
 
 impl Client {
     pub fn name(&self) -> String {
-        self.path.file_name().map_or_else(|| "bilinmeyen program".into(), |name| name.to_string_lossy().into_owned())
+        self.path.file_name().map_or_else(|| t("Unknown program").into(), |name| name.to_string_lossy().into_owned())
     }
 }
 

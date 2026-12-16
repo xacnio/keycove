@@ -12,6 +12,7 @@
 //! the extension displays, and if the user approves, the extension receives a random token.
 //! The app keeps only the token's SHA-256 and refuses every other request without it.
 
+use keycove_i18n::t;
 pub mod pipe;
 
 use keycove_core::SecretString;
@@ -247,7 +248,7 @@ pub fn read_frame(reader: &mut impl Read) -> std::io::Result<Option<Zeroizing<Ve
     }
     let length = u32::from_le_bytes(length) as usize;
     if length > MAX_FRAME {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "frame too large"));
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, t("Message too large")));
     }
     let mut frame = Zeroizing::new(vec![0u8; length]);
     reader.read_exact(&mut frame)?;
@@ -258,7 +259,7 @@ pub fn write_frame(writer: &mut impl Write, frame: &[u8]) -> std::io::Result<()>
     let length = u32::try_from(frame.len())
         .ok()
         .filter(|length| *length as usize <= MAX_FRAME)
-        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, "frame too large"))?;
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, t("Message too large")))?;
     writer.write_all(&length.to_le_bytes())?;
     writer.write_all(frame)?;
     writer.flush()
@@ -362,7 +363,7 @@ mod tests {
         };
         let text = String::from_utf8(encode(&status).to_vec()).unwrap();
         assert!(text.contains(r#""password_unlock":true"#) && text.contains(r#""hello":false"#), "{text}");
-        let wrong = Reply { id: 8, response: Response::error(ErrorCode::WrongPassword, "Ana parola yanlış.") };
+        let wrong = Reply { id: 8, response: Response::error(ErrorCode::WrongPassword, "Incorrect master password.") };
         assert!(String::from_utf8(encode(&wrong).to_vec()).unwrap().contains(r#""code":"wrong_password""#));
     }
 

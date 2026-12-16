@@ -1,6 +1,7 @@
 //! SSH agent requests at the root: the keys are listed once the vault and its protected section
 //! are open, and each signature waits for the person to allow it.
 
+use keycove_i18n::{t, tr};
 use super::{Keycove, Phase, centered};
 use crate::ssh_agent::{self, Ask, Client, Incoming};
 use crate::theme::{self, ACCENT_TEXT, DIM, MONO, MUTE, icon, panel, primary_button};
@@ -218,7 +219,7 @@ impl Keycove {
                     let _ = reply.send(agent::failure());
                     let _ = this.update(cx, |this, cx| {
                         if let Phase::Open(view) = &this.phase {
-                            view.update(cx, |view, cx| view.notify_toast(format!("SSH imzası atılamadı: {error}"), cx));
+                            view.update(cx, |view, cx| view.notify_toast(tr!("Couldn’t sign with SSH: {error}", error), cx));
                         }
                     });
                 }
@@ -266,10 +267,10 @@ impl Keycove {
         }
         let pending = self.ssh.queue.front()?;
         let (what, detail) = match &pending.purpose {
-            Purpose::Login { user } => ("bir sunucuya giriş", format!("Kullanıcı: {user}")),
-            Purpose::Signature { namespace } if namespace == "git" => ("bir git commit'ini imzalamak", "İmza alanı: git".to_owned()),
-            Purpose::Signature { namespace } => ("bir dosyayı imzalamak", format!("İmza alanı: {namespace}")),
-            Purpose::Unknown => ("bir imza", String::new()),
+            Purpose::Login { user } => (t("sign in to a server"), tr!("User: {user}", user)),
+            Purpose::Signature { namespace } if namespace == "git" => (t("sign a Git commit"), t("Signature namespace: git").to_owned()),
+            Purpose::Signature { namespace } => (t("sign a file"), tr!("Signature namespace: {namespace}", namespace)),
+            Purpose::Unknown => (t("create a signature"), String::new()),
         };
         let remember = self.ssh.remember;
         let waiting = self.ssh.queue.len() - 1;
@@ -294,13 +295,13 @@ impl Keycove {
                     .border_color(rgb(theme::LINE))
                     .child(icon("Terminal", DIM, 20.)),
             )
-            .child(div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).child("SSH anahtarı kullanılsın mı?"))
+            .child(div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).child(t("Use SSH key?")))
             .child(
                 div()
                     .text_center()
                     .text_size(px(12.))
                     .text_color(rgb(DIM))
-                    .child(format!("{} bu anahtarla {what} istiyor.", pending.client.name())),
+                    .child(tr!("{app} wants to use this key to {what}.", app = pending.client.name(), what)),
             )
             .child(
                 div()
@@ -340,16 +341,16 @@ impl Keycove {
                     .gap(px(10.))
                     .cursor_pointer()
                     .child(theme::toggle(remember))
-                    .child(div().text_size(px(12.)).text_color(rgb(DIM)).child("10 dakika bu programa bu anahtar için sorma"))
+                    .child(div().text_size(px(12.)).text_color(rgb(DIM)).child(t("Allow this program to use this key for 10 minutes without asking")))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.ssh.remember = !this.ssh.remember;
                         cx.notify();
                     })),
             )
             .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(if waiting > 0 {
-                format!("Bunu sen başlatmadıysan reddet. Sırada {waiting} istek daha var.")
+                tr!("Decline if you didn’t initiate this. {waiting} more {waiting|request|requests} waiting.", waiting)
             } else {
-                "Bunu sen başlatmadıysan reddet.".to_owned()
+                t("Decline if you didn’t initiate this.").to_owned()
             }))
             .child(
                 div()
@@ -362,11 +363,11 @@ impl Keycove {
                             .flex_1()
                             .h(px(40.))
                             .justify_center()
-                            .child("Reddet")
+                            .child(t("Decline"))
                             .on_click(cx.listener(|this, _, _, cx| this.answer_sign(false, cx))),
                     )
                     .child(
-                        primary_button("ssh-allow", "İzin ver")
+                        primary_button("ssh-allow", t("Allow"))
                             .flex_1()
                             .on_click(cx.listener(|this, _, _, cx| this.answer_sign(true, cx))),
                     ),
@@ -409,7 +410,7 @@ impl Keycove {
                         .child(
                             div()
                                 .text_size(px(12.))
-                                .child(format!("{} SSH anahtarlarını istiyor · kilidi açınca verilir", client.name())),
+                                .child(tr!("{app} is requesting your SSH keys · Unlock to share them", app = client.name())),
                         ),
                 )
                 .into_any_element(),

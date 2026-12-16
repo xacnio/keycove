@@ -1,5 +1,6 @@
 //! The password generator page.
 
+use keycove_i18n::{t, tr};
 use crate::theme::{self, ACCENT_TEXT, DIM, MONO, MUTE, SUCCESS, TEXT, WARN, icon, panel, primary_button};
 use gpui::prelude::*;
 use gpui::{Context, FontWeight, SharedString, Task, Window, div, rgb};
@@ -143,10 +144,10 @@ impl Render for GeneratorView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let bits = self.rules.entropy_bits();
         let (label, color) = match bits {
-            bits if bits >= 100. => ("Çok güçlü", SUCCESS),
-            bits if bits >= 70. => ("Güçlü", SUCCESS),
-            bits if bits >= 50. => ("Orta", WARN),
-            _ => ("Zayıf", theme::DANGER),
+            bits if bits >= 100. => (t("Very strong"), SUCCESS),
+            bits if bits >= 70. => (t("Strong"), SUCCESS),
+            bits if bits >= 50. => (t("Fair"), WARN),
+            _ => (t("Weak"), theme::DANGER),
         };
         let toggle = |id: &'static str, label: &'static str, on: bool, edit: fn(&mut PasswordRules)| {
             theme::tabbable(
@@ -218,7 +219,7 @@ impl Render for GeneratorView {
             .flex()
             .flex_col()
             .gap(px(14.))
-            .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child("Parola üretici"))
+            .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(t("Password generator")))
             .child(
                 panel()
                     .rounded(px(10.))
@@ -250,17 +251,17 @@ impl Render for GeneratorView {
                             .gap(px(10.))
                             .child(theme::bar((bits / 128.).min(1.) as f32, color, 120., 3.))
                             .child(div().text_size(px(12.)).text_color(rgb(color)).font_weight(FontWeight::MEDIUM).child(label))
-                            .child(div().text_size(px(11.)).text_color(rgb(MUTE)).font_family(MONO).child(format!("{bits:.0} bit")))
+                            .child(div().text_size(px(11.)).text_color(rgb(MUTE)).font_family(MONO).child(tr!("{bits} {bits|bit|bits}", bits = format!("{bits:.0}"))))
                             .child(div().flex_1())
                             .child(
                                 theme::secondary_button("regenerate")
                                     .h(px(34.))
                                     .child(icon("Refresh", DIM, 13.))
-                                    .child("Yenile")
+                                    .child(t("Regenerate"))
                                     .on_click(cx.listener(|this, _, _, cx| this.regenerate(cx))),
                             )
                             .child(
-                                primary_button("copy-generated", if self.copied { "Kopyalandı" } else { "Kopyala" })
+                                primary_button("copy-generated", if self.copied { t("Copied") } else { t("Copy") })
                                     .h(px(34.))
                                     .on_click(cx.listener(|this, _, _, cx| this.copy(cx))),
                             ),
@@ -278,7 +279,7 @@ impl Render for GeneratorView {
                             .flex()
                             .items_center()
                             .gap(px(6.))
-                            .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).mr(px(4.)).child("Uzunluk"))
+                            .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).mr(px(4.)).child(t("Length")))
                             .child(
                                 theme::icon_button("shorter", "Minus", DIM)
                                     .on_click(cx.listener(|this, _, _, cx| this.change(cx, |rules| rules.length -= 1))),
@@ -307,13 +308,13 @@ impl Render for GeneratorView {
                             .grid()
                             .grid_cols(2)
                             .gap(px(8.))
-                            .child(toggle("lower", "Küçük harf (a–z)", self.rules.lowercase, |r| r.lowercase = !r.lowercase))
-                            .child(toggle("upper", "Büyük harf (A–Z)", self.rules.uppercase, |r| r.uppercase = !r.uppercase))
-                            .child(toggle("digits", "Rakam (0–9)", self.rules.digits, |r| r.digits = !r.digits))
-                            .child(toggle("symbols", "Sembol (!@#…)", self.rules.symbols, |r| r.symbols = !r.symbols))
+                            .child(toggle("lower", t("Lowercase letters (a–z)"), self.rules.lowercase, |r| r.lowercase = !r.lowercase))
+                            .child(toggle("upper", t("Uppercase letters (A–Z)"), self.rules.uppercase, |r| r.uppercase = !r.uppercase))
+                            .child(toggle("digits", t("Numbers (0–9)"), self.rules.digits, |r| r.digits = !r.digits))
+                            .child(toggle("symbols", t("Symbols (!@#…)"), self.rules.symbols, |r| r.symbols = !r.symbols))
                             .child(toggle(
                                 "ambiguous",
-                                "Karışan karakterleri çıkar (0 O 1 l I)",
+                                t("Exclude similar characters (0 O 1 l I)"),
                                 self.rules.avoid_ambiguous,
                                 |r| r.avoid_ambiguous = !r.avoid_ambiguous,
                             )),

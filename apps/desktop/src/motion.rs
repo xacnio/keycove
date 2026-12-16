@@ -2,6 +2,7 @@
 //! animation goes through here, and all of them stop when motion is reduced (the Windows
 //! "Animation effects" setting, or Keycove's own).
 
+use keycove_i18n::t;
 use crate::theme::px;
 use gpui::prelude::*;
 use gpui::{Animation, AnimationExt, AnyElement, ElementId};
@@ -25,9 +26,9 @@ impl Motion {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::System => "Sistem gibi",
-            Self::Full => "Açık",
-            Self::Reduced => "Azaltılmış",
+            Self::System => t("System default"),
+            Self::Full => t("On"),
+            Self::Reduced => t("Reduced"),
         }
     }
 }

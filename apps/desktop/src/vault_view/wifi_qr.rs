@@ -1,6 +1,7 @@
 //! A Wi-Fi network as the QR code phones join from their camera. It holds the password, so it
 //! stays folded like one and folds itself again after a while.
 
+use keycove_i18n::t;
 use super::{VaultView, row};
 use crate::theme::{self, DIM, MUTE, icon, px};
 use gpui::prelude::*;
@@ -22,26 +23,26 @@ impl VaultView {
         let toggle = theme::secondary_button(SharedString::from("reveal-wifi-qr"))
             .h(px(28.))
             .child(icon(if revealed { "EyeOff" } else { "Scan" }, DIM, 13.))
-            .child(if revealed { "Gizle" } else { "QR göster" })
+            .child(if revealed { t("Hide") } else { t("Show QR code") })
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.revealed = if revealed { None } else { Some((KEY.into(), Instant::now())) };
                 cx.notify();
             }))
             .into_any_element();
-        let hint = div().text_size(px(12.)).text_color(rgb(MUTE)).child("Telefonun kamerasıyla okutunca ağa şifre yazmadan bağlanır.");
+        let hint = div().text_size(px(12.)).text_color(rgb(MUTE)).child(t("Scan with your phone’s camera to join the network without entering the password."));
         if !revealed {
-            return Some(row("QR kod", hint, vec![toggle]));
+            return Some(row(t("QR code"), hint, vec![toggle]));
         }
         let password = details.password.as_ref().map(|password| password.expose()).unwrap_or_default();
         let payload = wifi_payload(ssid, password, details.value("security"), details.value("hidden") == "yes");
         let code = qr(&payload).map_or_else(
-            || div().text_size(px(12.)).text_color(rgb(theme::WARN)).child("Bu ağ için QR kod çizilemedi.").into_any_element(),
+            || div().text_size(px(12.)).text_color(rgb(theme::WARN)).child(t("Couldn’t generate a QR code for this network.")).into_any_element(),
             |code| {
                 // A light margin all around: cameras look for it.
                 div().flex().child(div().p(px(14.)).rounded(px(10.)).bg(gpui::white()).child(code)).into_any_element()
             },
         );
-        Some(row("QR kod", div().flex().flex_col().gap(px(8.)).child(code).child(hint), vec![toggle]))
+        Some(row(t("QR code"), div().flex().flex_col().gap(px(8.)).child(code).child(hint), vec![toggle]))
     }
 }
 

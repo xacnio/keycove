@@ -2,6 +2,7 @@
 //! that stands in for their list while it is locked, locking it again when it is left alone, and
 //! its card in the security settings.
 
+use keycove_i18n::{t, tr};
 use super::{Category, VaultView, settings_page::section};
 use crate::hello::Slot;
 use crate::secure_input::{SecureInput, SecureInputEvent};
@@ -39,7 +40,7 @@ pub(super) struct State {
 impl State {
     pub(super) fn new(window: &mut Window, cx: &mut Context<VaultView>) -> (Self, Vec<Subscription>) {
         let mut subscriptions = Vec::new();
-        let password = cx.new(|cx| SecureInput::new("Bölüm parolası", cx));
+        let password = cx.new(|cx| SecureInput::new(t("Section password"), cx));
         subscriptions.push(cx.subscribe_in(&password, window, |this, _, event, _, cx| match event {
             SecureInputEvent::Submit => this.unlock_section(cx),
             SecureInputEvent::Changed => {
@@ -58,8 +59,8 @@ impl State {
             }));
             field
         };
-        let new = field("Bölüm parolası (en az 8 karakter)", cx);
-        let confirm = field("Parolayı tekrar yaz", cx);
+        let new = field(t("Section password (at least 8 characters)"), cx);
+        let confirm = field(t("Confirm password"), cx);
         (
             Self {
                 password,
@@ -132,7 +133,7 @@ impl VaultView {
             return;
         };
         if let Err(error) = vault.lock_section() {
-            self.notify_toast(format!("Kilitlenemedi: {error}"), cx);
+            self.notify_toast(tr!("Couldn’t lock: {error}", error), cx);
             return;
         }
         // The open item may have been one of the section's: drop it and its secrets.
@@ -143,7 +144,7 @@ impl VaultView {
             self.select_first_visible(cx);
         }
         self.protected.confirm_remove = false;
-        self.notify_toast("Korumalı bölüm kilitlendi", cx);
+        self.notify_toast(t("Protected section locked"), cx);
     }
 
     fn section_opened(&mut self, cx: &mut Context<Self>) {
@@ -157,7 +158,7 @@ impl VaultView {
         self.protected.unlock_message = None;
         self.selected = None;
         self.select_first_visible(cx);
-        self.notify_toast("Korumalı bölüm açıldı", cx);
+        self.notify_toast(t("Protected section unlocked"), cx);
     }
 
     pub(super) fn unlock_section(&mut self, cx: &mut Context<Self>) {
@@ -165,9 +166,9 @@ impl VaultView {
             return;
         }
         let message = if self.protected.password.read(cx).is_empty() {
-            Some("Bölüm parolasını yaz.")
+            Some(t("Enter your section password."))
         } else if store::load_secret_key().is_none() {
-            Some("Bu cihazda Gizli Anahtar bulunamadı.")
+            Some(t("Secret Key not found on this device."))
         } else {
             None
         };
@@ -194,8 +195,8 @@ impl VaultView {
                 };
                 match derived.and_then(|password| vault.unlock_section(&password)) {
                     Ok(()) => this.section_opened(cx),
-                    Err(Error::WrongCredentials) => this.protected.unlock_message = Some("Parola yanlış.".into()),
-                    Err(error) => this.protected.unlock_message = Some(format!("Açılamadı: {error}").into()),
+                    Err(Error::WrongCredentials) => this.protected.unlock_message = Some(t("Incorrect password.").into()),
+                    Err(error) => this.protected.unlock_message = Some(tr!("Couldn’t open: {error}", error).into()),
                 }
                 cx.notify();
             });
@@ -226,9 +227,9 @@ impl VaultView {
                     // The section was made again elsewhere: this copy of its key is stale.
                     Ok(Err(Error::WrongCredentials)) => {
                         this.protected.unlock_message =
-                            Some("Bölüm başka bir cihazda yeniden oluşturulmuş; parolayla aç ve Windows Hello'yu yeniden etkinleştir.".into())
+                            Some(t("The section was recreated on another device. Unlock it with your password and set up Windows Hello again.").into())
                     }
-                    Ok(Err(error)) => this.protected.unlock_message = Some(format!("Açılamadı: {error}").into()),
+                    Ok(Err(error)) => this.protected.unlock_message = Some(tr!("Couldn’t open: {error}", error).into()),
                     Err(error) => this.protected.unlock_message = Some(error.into()),
                 }
                 cx.notify();
@@ -245,9 +246,9 @@ impl VaultView {
         }
         let (new, confirm) = (self.protected.new.read(cx), self.protected.confirm.read(cx));
         let message = if new.chars() < MIN_CHARS {
-            Some("Bölüm parolası en az 8 karakter olmalı.")
+            Some(t("Your section password must be at least 8 characters long."))
         } else if new.secret() != confirm.secret() {
-            Some("Parolalar eşleşmiyor.")
+            Some(t("Passwords don’t match."))
         } else {
             None
         };
@@ -257,13 +258,13 @@ impl VaultView {
             return;
         }
         let Some(secret_key) = store::load_secret_key() else {
-            self.protected.settings_message = Some(("Bu cihazda Gizli Anahtar bulunamadı.".into(), false));
+            self.protected.settings_message = Some((t("Secret Key not found on this device.").into(), false));
             cx.notify();
             return;
         };
         // The same password as the vault's would make the second lock open with the first.
         if self.vault().verify_password(self.protected.new.read(cx).secret(), &secret_key).unwrap_or(false) {
-            self.protected.settings_message = Some(("Ana paroladan farklı bir parola seç.".into(), false));
+            self.protected.settings_message = Some((t("Choose a password different from your master password.").into(), false));
             cx.notify();
             return;
         }
@@ -288,12 +289,12 @@ impl VaultView {
                 this.protected.settings_message = Some(match result {
                     Ok(Some(moved)) => {
                         this.protected.used_at = Instant::now();
-                        let text = format!("Korumalı bölüm hazır: {moved} teknik öğe bölüme taşındı.");
+                        let text = tr!("Protected section ready. Moved {moved} technical {moved|item|items} into it.", moved);
                         this.notify_toast(text.clone(), cx);
                         (text.into(), true)
                     }
-                    Ok(None) => ("Bölüm parolası değiştirildi.".into(), true),
-                    Err(error) => (format!("Kaydedilemedi: {error}").into(), false),
+                    Ok(None) => (t("Section password changed.").into(), true),
+                    Err(error) => (tr!("Couldn’t save: {error}", error).into(), false),
                 });
                 cx.notify();
             });
@@ -310,7 +311,7 @@ impl VaultView {
             crate::hello::disable(Slot::Section);
             self.protected.hello_enabled = false;
             self.protected.hello_ready = false;
-            self.protected.settings_message = Some(("Bölüm için Windows Hello kapatıldı".into(), true));
+            self.protected.settings_message = Some((t("Windows Hello turned off for this section").into(), true));
             cx.notify();
             return;
         }
@@ -331,7 +332,7 @@ impl VaultView {
                     Ok(()) => {
                         this.protected.hello_enabled = true;
                         this.protected.hello_ready = true;
-                        ("Hazır: bölümü Windows Hello ile açabilirsin".into(), true)
+                        (t("You can now unlock the section with Windows Hello").into(), true)
                     }
                     Err(error) => (error.into(), false),
                 });
@@ -356,9 +357,9 @@ impl VaultView {
                 crate::hello::disable(Slot::Section);
                 self.protected.hello_enabled = false;
                 self.protected.hello_ready = false;
-                (format!("Korumalı bölüm kaldırıldı; {moved} öğe artık ana parolayla açılıyor.").into(), true)
+                (tr!("Protected section removed. Your master password now unlocks {moved} {moved|item|items}.", moved).into(), true)
             }
-            Err(error) => (format!("Kaldırılamadı: {error}").into(), false),
+            Err(error) => (tr!("Couldn’t remove: {error}", error).into(), false),
         });
         cx.notify();
     }
@@ -371,7 +372,7 @@ impl VaultView {
             .map_or(ItemKind::Server, |entry| entry.overview.kind)
     }
 
-    /// The sidebar's "Teknik" heading, with the section's lock on its right.
+    /// The sidebar's "Technical" heading, with the section's lock on its right.
     pub(super) fn section_group(&self, heading: gpui::Div, cx: &mut Context<Self>) -> AnyElement {
         let state = self.section_state();
         if state == SectionState::Off {
@@ -395,7 +396,7 @@ impl VaultView {
                     .text_color(rgb(if open { SUCCESS } else { MUTE }))
                     .hover(|style| style.bg(rgb(theme::HOVER)))
                     .child(icon(if open { "Unlock" } else { "Lock" }, if open { SUCCESS } else { MUTE }, 11.))
-                    .child(if open { "Açık" } else { "Kilitli" })
+                    .child(if open { t("Unlocked") } else { t("Locked") })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if open {
                             this.lock_section(cx);
@@ -428,8 +429,8 @@ impl VaultView {
                 .text_color(rgb(DIM))
                 .hover(|style| style.bg(rgb(theme::HOVER)))
                 .child(icon("Lock", MUTE, 13.))
-                .child(div().flex_1().child(format!("{count} teknik öğe korumalı bölümde")))
-                .child(div().text_color(rgb(ACCENT_TEXT)).child("Aç"))
+                .child(div().flex_1().child(tr!("{count} technical {count|item|items} in the protected section", count)))
+                .child(div().text_color(rgb(ACCENT_TEXT)).child(t("Unlock")))
                 .on_click(cx.listener(|this, _, _, cx| {
                     let kind = this.locked_kind();
                     this.set_category(Category::Kind(kind), cx);
@@ -466,23 +467,21 @@ impl VaultView {
                             .justify_center()
                             .child(icon("Lock", ACCENT_TEXT, 22.)),
                     )
-                    .child(div().pt(px(4.)).text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).child("Korumalı bölüm kilitli"))
+                    .child(div().pt(px(4.)).text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).child(t("Protected section locked")))
                     .child(
                         div()
                             .text_center()
                             .text_size(px(12.5))
                             .line_height(px(18.))
                             .text_color(rgb(MUTE))
-                            .child(format!(
-                                "Teknik öğeler ({count}) ayrı bir parolayla şifreli; ana parola onları açmaz."
-                            )),
+                            .child(tr!("Technical items ({count}) are encrypted with a separate password. Your master password can’t unlock them.", count)),
                     )
                     .child(div().pt(px(6.)).w_full().flex().child(page.password.clone()))
                     .children(page.unlock_message.as_ref().map(|message| {
                         div().w_full().text_size(px(12.)).text_color(rgb(DANGER)).child(message.clone())
                     }))
                     .child(
-                        primary_button("section-unlock", if page.busy { "Açılıyor…" } else { "Bölümü aç" })
+                        primary_button("section-unlock", if page.busy { t("Unlocking…") } else { t("Unlock section") })
                             .w_full()
                             .on_click(cx.listener(|this, _, _, cx| this.unlock_section(cx))),
                     )
@@ -492,7 +491,7 @@ impl VaultView {
                                 .w_full()
                                 .h(px(36.))
                                 .child(icon("Hello", DIM, 15.))
-                                .child("Windows Hello ile aç")
+                                .child(t("Unlock with Windows Hello"))
                                 .on_click(cx.listener(|this, _, _, cx| this.unlock_section_with_hello(cx))),
                         )
                     }),
@@ -542,13 +541,13 @@ impl VaultView {
                                 .text_size(px(11.5))
                                 .line_height(px(16.))
                                 .text_color(rgb(DIM))
-                                .child("Bu parolayı unutursan bölümdeki öğeler kurtarılamaz: ana parola ve Gizli Anahtar onları tek başına açmaz. Ana paroladan farklı olmalı."),
+                                .child(t("If you forget this password, you can’t recover the items in this section. Your master password and Secret Key alone can’t unlock them. Choose a different password from your master password.")),
                         ),
                 )
                 .children(message)
                 .child(
                     div().flex().child(
-                        primary_button("section-create", if page.busy { "Hazırlanıyor…" } else { "Korumalı bölümü oluştur" })
+                        primary_button("section-create", if page.busy { t("Setting up…") } else { t("Create protected section") })
                             .on_click(cx.listener(|this, _, _, cx| this.save_section_password(cx))),
                     ),
                 ),
@@ -556,16 +555,16 @@ impl VaultView {
                 .flex()
                 .items_center()
                 .gap(px(12.))
-                .child(label("Bölüm kilitli", "Ayarlarını değiştirmek için önce aç."))
+                .child(label(t("Section locked"), t("Unlock the section to change its settings.")))
                 .child(
                     theme::secondary_button("section-go-unlock")
                         .child(icon("Unlock", DIM, 13.))
-                        .child("Aç")
+                        .child(t("Unlock"))
                         .on_click(cx.listener(|this, _, _, cx| this.set_category(Category::Kind(ItemKind::Server), cx))),
                 ),
             SectionState::Open => {
                 let minutes = self.settings.section_lock_minutes;
-                let lock_options = [(0, "Kasayla"), (1, "1 dk"), (5, "5 dk"), (15, "15 dk"), (60, "1 sa")].map(|(value, text)| {
+                let lock_options = [(0, t("With vault")), (1, t("1 min")), (5, t("5 min")), (15, t("15 min")), (60, t("1 hr"))].map(|(value, text)| {
                     theme::choice(SharedString::from(format!("section-lock-{value}")), minutes == value)
                         .child(text)
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -581,7 +580,7 @@ impl VaultView {
                             .flex()
                             .items_center()
                             .gap(px(12.))
-                            .child(label("Kendiliğinden kilitle", "Teknik öğelerden bu kadar süre uzak kalınca bölüm yeniden kilitlenir."))
+                            .child(label(t("Auto-lock"), t("The section locks again after this much time without using technical items.")))
                             .child(div().flex().gap(px(5.)).children(lock_options)),
                     )
                     .when(self.settings_page.hello_available == Some(true), |column| {
@@ -594,13 +593,13 @@ impl VaultView {
                                 .cursor_pointer()
                                 .child(toggle(page.hello_enabled))
                                 .child(label(
-                                    if page.busy { "Windows Hello bekleniyor…" } else { "Windows Hello ile aç" },
-                                    "Kasanınkinden ayrı bir TPM anahtarı kullanır; bölüm parolası her zaman çalışır.",
+                                    if page.busy { t("Waiting for Windows Hello…") } else { t("Unlock with Windows Hello") },
+                                    t("Uses a separate TPM key from your vault. Your section password always works."),
                                 ))
                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_section_hello(cx))),
                         )
                     })
-                    .child(div().pt(px(4.)).text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child("Bölüm parolasını değiştir"))
+                    .child(div().pt(px(4.)).text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child(t("Change section password")))
                     .child(fields())
                     .children(message)
                     .child(
@@ -609,21 +608,21 @@ impl VaultView {
                             .items_center()
                             .gap(px(8.))
                             .child(
-                                primary_button("section-change", if page.busy { "Kaydediliyor…" } else { "Parolayı değiştir" })
+                                primary_button("section-change", if page.busy { t("Saving…") } else { t("Change password") })
                                     .on_click(cx.listener(|this, _, _, cx| this.save_section_password(cx))),
                             )
                             .child(div().flex_1())
                             .child(
                                 theme::secondary_button("section-lock-now")
                                     .child(icon("Lock", DIM, 13.))
-                                    .child("Şimdi kilitle")
+                                    .child(t("Lock now"))
                                     .on_click(cx.listener(|this, _, _, cx| this.lock_section(cx))),
                             )
                             .child(
                                 theme::secondary_button("section-remove")
                                     .text_color(rgb(if page.confirm_remove { TEXT } else { DANGER }))
                                     .when(page.confirm_remove, |button| button.bg(rgb(DANGER)).border_color(rgb(DANGER)))
-                                    .child(if page.confirm_remove { "Emin misin? Tekrar tıkla" } else { "Bölümü kaldır" })
+                                    .child(if page.confirm_remove { t("Click again to confirm") } else { t("Remove section") })
                                     .on_click(cx.listener(|this, _, _, cx| this.remove_section(cx))),
                             ),
                     )
@@ -631,10 +630,10 @@ impl VaultView {
         };
         let subtitle = match state {
             SectionState::Off => {
-                "Sunucular, SSH anahtarları, SSL sertifikaları, cüzdanlar, API anahtarları, lisanslar ve Wi-Fi ayrı bir parolayla ikinci kez şifrelenir. Kasa açılınca bu bölüm kapalı kalır."
+                t("Servers, SSH keys, SSL certificates, wallets, API keys, licenses, and Wi-Fi networks get a second layer of encryption with a separate password. This section stays locked when you unlock the vault.")
             }
-            _ => "Teknik öğeler ayrı bir parolayla ikinci kez şifreli. Ana parola onları tek başına açmaz.",
+            _ => t("Technical items have a second layer of encryption with a separate password. Your master password alone can’t unlock them."),
         };
-        section("Lock", "Korumalı bölüm", subtitle, body.into_any_element())
+        section("Lock", t("Protected section"), subtitle, body.into_any_element())
     }
 }

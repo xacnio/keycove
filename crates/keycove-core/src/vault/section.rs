@@ -13,6 +13,7 @@
 //! the section. An item's key is wrapped twice, so both keys are needed. The stub left under the
 //! vault key carries only what syncing needs to pick the newer copy of an item.
 
+use keycove_i18n::t;
 use super::{UnlockedVault, context};
 use crate::encoding::{from_secret_json, to_secret_json};
 use crate::{Error, ItemId, Result, VaultId};
@@ -119,7 +120,7 @@ impl SectionHeader {
     }
 
     pub(super) fn decode(bytes: &[u8]) -> Result<Self> {
-        let bad = || Error::Corrupt("bad protected section header");
+        let bad = || Error::Corrupt(t("bad protected section header"));
         let take = |at: &mut usize, len: usize| -> Result<&[u8]> {
             let part = bytes.get(*at..*at + len).ok_or_else(bad)?;
             *at += len;
@@ -291,7 +292,7 @@ impl UnlockedVault {
                 continue;
             }
             let plaintext = open(&item_key, &sealed_details, &self.content_context("details", entry.id, revision))
-                .map_err(|_| Error::Corrupt("item details do not open"))?;
+                .map_err(|_| Error::Corrupt(t("item details do not open")))?;
             let details: crate::Details = from_secret_json(&plaintext)?;
             let mut overview = entry.overview.clone();
             overview.updated_at = crate::now_ms().max(overview.updated_at + 1);
@@ -322,7 +323,7 @@ impl UnlockedVault {
     }
 
     pub(super) fn unwrap_item_key(&self, id: ItemId, sealed: &[u8], protected: bool) -> Result<Key> {
-        let damaged = || Error::Corrupt("item key does not open");
+        let damaged = || Error::Corrupt(t("item key does not open"));
         if !protected {
             return open_key(&self.vault_key, sealed, &self.item_key_context(id)).map_err(|_| damaged());
         }

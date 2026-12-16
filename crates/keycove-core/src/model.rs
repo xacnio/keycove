@@ -8,6 +8,7 @@
 //! Unknown fields from newer Keycove versions are kept in `extra` and written back unchanged,
 //! so an older device never drops data a newer one added.
 
+use keycove_i18n::t;
 use crate::SecretString;
 use crate::totp::Totp;
 use serde::{Deserialize, Serialize};
@@ -532,13 +533,13 @@ impl FieldKind {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Text => "Metin",
-            Self::Hidden => "Gizli",
-            Self::Multiline => "Çok satırlı",
-            Self::MultilineHidden => "Çok satırlı gizli",
-            Self::Url => "Web adresi",
-            Self::Email => "E-posta",
-            Self::Phone => "Telefon",
+            Self::Text => t("Text"),
+            Self::Hidden => t("Concealed"),
+            Self::Multiline => t("Multiline"),
+            Self::MultilineHidden => t("Concealed multiline"),
+            Self::Url => t("Web address"),
+            Self::Email => t("Email"),
+            Self::Phone => t("Phone"),
         }
     }
 
@@ -550,11 +551,11 @@ impl FieldKind {
         }
         match self {
             Self::Email if !value.contains('@') || value.contains(char::is_whitespace) => {
-                Some("bir e-posta adresi gibi görünmüyor")
+                Some(t("doesn’t look like an email address"))
             }
-            Self::Url if value.contains(char::is_whitespace) => Some("bir web adresi boşluk içeremez"),
+            Self::Url if value.contains(char::is_whitespace) => Some(t("a web address can’t contain spaces")),
             Self::Phone if !value.chars().all(|c| c.is_ascii_digit() || " +-()./".contains(c)) => {
-                Some("yalnızca rakam, boşluk ve + - ( ) olabilir")
+                Some(t("only digits, spaces, and + - ( ) are allowed"))
             }
             _ => None,
         }

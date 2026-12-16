@@ -2,6 +2,7 @@
 //! browser. The extension only reports what was typed; it draws nothing on the page, and nothing
 //! is stored until the person agrees here.
 
+use keycove_i18n::{t, tr};
 use super::VaultView;
 use crate::theme::{self, DANGER, DIM, MUTE, icon, primary_button, px};
 use gpui::prelude::*;
@@ -40,7 +41,7 @@ impl SaveOffer {
         let saved = self
             .vault
             .update(cx, |vault, cx| vault.save_from_browser(&url, username, password, icon.as_deref(), cx))
-            .unwrap_or_else(|_| Err("Keycove kilitli".into()));
+            .unwrap_or_else(|_| Err(t("Keycove is locked").into()));
         match saved {
             Ok(()) => window.remove_window(),
             Err(error) => {
@@ -54,7 +55,7 @@ impl SaveOffer {
         let domain = registrable_domain(&self.url);
         let _ = self.vault.update(cx, |vault, cx| {
             vault.set_never_save(&domain, true, cx);
-            vault.notify_toast(format!("{domain} için kaydetme artık sorulmayacak"), cx);
+            vault.notify_toast(tr!("Keycove won’t ask to save logins for {domain} again", domain), cx);
         });
         window.remove_window();
     }
@@ -125,9 +126,9 @@ impl Render for SaveOffer {
                         div()
                             .min_w_0()
                             .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(if self.update {
-                                "Parola güncellensin mi?"
+                                t("Update password?")
                             } else {
-                                "Bu giriş kaydedilsin mi?"
+                                t("Save this login?")
                             }))
                             .child(
                                 div()
@@ -141,13 +142,13 @@ impl Render for SaveOffer {
                             ),
                     ),
             )
-            .child(div().flex().flex_col().gap(px(5.)).child(label("Kullanıcı adı")).child(username))
+            .child(div().flex().flex_col().gap(px(5.)).child(label(t("Username"))).child(username))
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(5.))
-                    .child(label("Parola"))
+                    .child(label(t("Password")))
                     .child(Input::new(&self.password).h(px(34.)).text_size(px(13.)).mask_toggle()),
             )
             .children(self.error.clone().map(|error| div().text_size(px(12.)).text_color(rgb(DANGER)).child(error)))
@@ -160,11 +161,11 @@ impl Render for SaveOffer {
                         theme::secondary_button("offer-later")
                             .flex_1()
                             .h(px(36.))
-                            .child("Şimdi değil")
+                            .child(t("Not now"))
                             .on_click(|_, window, _| window.remove_window()),
                     )
                     .child(
-                        primary_button("offer-save", if self.update { "Güncelle" } else { "Kaydet" })
+                        primary_button("offer-save", if self.update { t("Update") } else { t("Save") })
                             .flex_1()
                             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                     ),
@@ -178,7 +179,7 @@ impl Render for SaveOffer {
                             .text_color(rgb(MUTE))
                             .cursor_pointer()
                             .hover(|style| style.text_color(rgb(theme::TEXT)).underline())
-                            .child("Bu sitede hiç sorma")
+                            .child(t("Never ask on this site"))
                             .on_click(cx.listener(|this, _, window, cx| this.never(window, cx))),
                     ),
                 )
@@ -229,7 +230,7 @@ impl VaultView {
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
-                title: Some("Kaydedilsin mi? · Keycove".into()),
+                title: Some(t("Save login? · Keycove").into()),
                 appears_transparent: true,
                 traffic_light_position: None,
             }),
@@ -245,7 +246,7 @@ impl VaultView {
             crate::platform::exclude_from_capture(window);
             crate::platform::keep_on_top(window);
             let username_input = cx.new(|cx| {
-                let mut input = InputState::new(window, cx).placeholder("Kullanıcı adı yok");
+                let mut input = InputState::new(window, cx).placeholder(t("No username"));
                 input.set_value(username.expose().to_owned(), window, cx);
                 input
             });
@@ -281,7 +282,7 @@ impl VaultView {
         });
         match opened {
             Ok(handle) => self.save_offer = Some(handle),
-            Err(error) => self.notify_toast(format!("Kaydetme penceresi açılamadı: {error}"), cx),
+            Err(error) => self.notify_toast(tr!("Couldn’t open the save prompt: {error}", error), cx),
         }
     }
 }

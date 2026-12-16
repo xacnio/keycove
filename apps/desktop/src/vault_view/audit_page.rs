@@ -1,5 +1,6 @@
 //! Security audit page: a score, what is wrong, and a shortcut to fix each item.
 
+use keycove_i18n::{t, tr};
 use super::{Category, VaultView};
 use crate::theme::{self, ACCENT_TEXT, DANGER, DIM, MONO, MUTE, SUCCESS, WARN, alpha, icon, monogram, one_line, panel};
 use gpui::prelude::*;
@@ -56,7 +57,7 @@ impl VaultView {
                 self.audit_page.report = Some(report);
                 self.audit_page.error = None;
             }
-            Err(error) => self.audit_page.error = Some(format!("Tarama başarısız: {error}").into()),
+            Err(error) => self.audit_page.error = Some(tr!("Scan failed: {error}", error).into()),
         }
         cx.notify();
     }
@@ -73,7 +74,7 @@ impl VaultView {
         let query = match audit::breach_query(vault) {
             Ok(query) => query,
             Err(error) => {
-                self.audit_page.error = Some(format!("Sızıntı kontrolü başlatılamadı: {error}").into());
+                self.audit_page.error = Some(tr!("Couldn’t start breach check: {error}", error).into());
                 cx.notify();
                 return;
             }
@@ -104,13 +105,13 @@ impl VaultView {
                         this.audit_page.breached = Some(found);
                         this.run_audit(cx);
                         if none {
-                            this.notify_toast("Parolaların bilinen sızıntılarda bulunmadı", cx);
+                            this.notify_toast(t("None of your passwords appeared in known breaches"), cx);
                         } else {
                             this.audit_page.filter = Filter::Breached;
                         }
                     }
                     Err(error) => {
-                        this.audit_page.error = Some(format!("Sızıntı kontrolü yapılamadı: {error}").into())
+                        this.audit_page.error = Some(tr!("Couldn’t check for breaches: {error}", error).into())
                     }
                 }
                 cx.notify();
@@ -134,25 +135,25 @@ impl VaultView {
             .flex()
             .items_center()
             .gap(px(8.))
-            .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child("Güvenlik denetimi"))
+            .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(t("Security audit")))
             .child(
                 div()
                     .text_size(px(12.))
                     .text_color(rgb(MUTE))
-                    .child("· tarama bu bilgisayarda yapılır"),
+                    .child(t("· Scans run on this computer")),
             )
             .child(div().flex_1())
             .child(
                 theme::secondary_button("breaches")
                     .child(icon("Globe", DIM, 13.))
-                    .child(if self.audit_page.checking { "Kontrol ediliyor…" } else { "Sızıntı kontrolü" })
+                    .child(if self.audit_page.checking { t("Checking…") } else { t("Check for breaches") })
                     .when(self.audit_page.checking, |button| button.opacity(0.5))
                     .on_click(cx.listener(|this, _, _, cx| this.check_breaches(cx))),
             )
             .child(
                 theme::secondary_button("rescan")
                     .child(icon("Refresh", DIM, 13.))
-                    .child("Yeniden tara")
+                    .child(t("Scan again"))
                     .on_click(cx.listener(|this, _, _, cx| this.run_audit(cx))),
             );
         let note = div()
@@ -160,8 +161,8 @@ impl VaultView {
             .line_height(px(17.))
             .text_color(rgb(MUTE))
             .child(match &self.audit_page.breached {
-                None => "Sızıntı kontrolü isteğe bağlıdır: Have I Been Pwned'a her parolanın SHA-1 özetinin yalnızca ilk 5 karakteri gider; parola ya da özetin tamamı gitmez.",
-                Some(_) => "Sızıntı kontrolü yapıldı (Have I Been Pwned · yalnızca özetlerin ilk 5 karakteri gönderildi).",
+                None => t("Breach checks are optional. Keycove sends only the first 5 characters of each password’s SHA-1 hash to Have I Been Pwned. It never sends the password or the full hash."),
+                Some(_) => t("Breach check complete. Only the first 5 characters of each hash were sent to Have I Been Pwned."),
             });
         let mut page = div().max_w(px(960.)).flex().flex_col().gap(px(12.)).pb(px(12.)).child(header).child(note);
         if let Some(error) = &self.audit_page.error {
@@ -222,12 +223,12 @@ impl VaultView {
             .flex()
             .gap(px(8.))
             .when(self.audit_page.breached.is_some(), |row| {
-                row.child(tile("f-breached", Filter::Breached, "Globe", DANGER, report.breached, "Sızdırılmış", "Bilinen sızıntılarda var"))
+                row.child(tile("f-breached", Filter::Breached, "Globe", DANGER, report.breached, t("Compromised"), t("Found in known breaches")))
             })
-            .child(tile("f-weak", Filter::Weak, "Shield", DANGER, report.weak, "Zayıf", "Kolay tahmin edilir"))
-            .child(tile("f-reused", Filter::Reused, "Copy", WARN, report.reused, "Tekrar kullanılan", "Biri sızarsa hepsi gider"))
-            .child(tile("f-2fa", Filter::Missing2fa, "Clock", theme::LINK, report.missing_2fa, "2FA eklenebilir", "Site doğrulayıcı destekliyor"))
-            .child(tile("f-old", Filter::Old, "History", DIM, report.old, "Eski", "1 yıldan uzun süredir aynı"))
+            .child(tile("f-weak", Filter::Weak, "Shield", DANGER, report.weak, t("Weak"), t("Easy to guess")))
+            .child(tile("f-reused", Filter::Reused, "Copy", WARN, report.reused, t("Reused"), t("One breach puts all these accounts at risk")))
+            .child(tile("f-2fa", Filter::Missing2fa, "Clock", theme::LINK, report.missing_2fa, t("2FA available"), t("This site supports an Authenticator")))
+            .child(tile("f-old", Filter::Old, "History", DIM, report.old, t("Old"), t("Unchanged for over a year")))
             .into_any_element()
     }
 
@@ -245,22 +246,22 @@ impl VaultView {
                 let id = *id;
                 let mut chips = div().flex().gap(px(5.));
                 if let Some(count) = issues.breached {
-                    chips = chips.child(issue_chip(format!("Sızıntıda {}", thousands(count)), DANGER));
+                    chips = chips.child(issue_chip(tr!("Seen in breaches: {count}", count = thousands(count)), DANGER));
                 }
                 if let Some(strength) = issues.weak {
                     chips = chips.child(issue_chip(
-                        if strength == Strength::VeryWeak { "Çok zayıf" } else { "Zayıf" },
+                        if strength == Strength::VeryWeak { t("Very weak") } else { t("Weak") },
                         DANGER,
                     ));
                 }
                 if issues.reused_with > 0 {
-                    chips = chips.child(issue_chip(format!("{} yerde daha", issues.reused_with), WARN));
+                    chips = chips.child(issue_chip(tr!("Used in {count} other {count|place|places}", count = issues.reused_with), WARN));
                 }
                 if issues.missing_2fa {
-                    chips = chips.child(issue_chip("2FA yok", theme::LINK));
+                    chips = chips.child(issue_chip(t("No 2FA"), theme::LINK));
                 }
                 if let Some(days) = issues.old_days {
-                    chips = chips.child(issue_chip(format!("{} yıl", (days / 365).max(1)), DIM));
+                    chips = chips.child(issue_chip(tr!("{years} {years|year|years}", years = (days / 365).max(1)), DIM));
                 }
                 Some(
                     theme::tabbable(
@@ -292,7 +293,7 @@ impl VaultView {
                                 .pl(px(8.))
                                 .text_size(px(12.))
                                 .text_color(rgb(ACCENT_TEXT))
-                                .child("Düzelt")
+                                .child(t("Fix"))
                                 .child(icon("ChevronRight", ACCENT_TEXT, 13.)),
                         )
                         .on_click(cx.listener(move |this, _, window, cx| this.fix_item(id, window, cx)))
@@ -316,8 +317,8 @@ impl VaultView {
                         .gap(px(8.))
                         .py(px(28.))
                         .child(icon("ShieldCheck", SUCCESS, 26.))
-                        .child(div().text_size(px(13.)).child("Burada sorun yok"))
-                        .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child("Bu başlıkta düzeltilecek parola bulunmadı.")),
+                        .child(div().text_size(px(13.)).child(t("No issues here")))
+                        .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(t("No passwords need attention in this category."))),
                 )
             })
             .into_any_element()
@@ -330,7 +331,10 @@ fn thousands(value: u64) -> String {
     let mut out = String::new();
     for (index, digit) in digits.chars().enumerate() {
         if index > 0 && (digits.len() - index).is_multiple_of(3) {
-            out.push('.');
+            out.push(match keycove_i18n::current() {
+                keycove_i18n::Lang::Tr => '.',
+                keycove_i18n::Lang::En => ',',
+            });
         }
         out.push(digit);
     }
@@ -356,10 +360,10 @@ fn issue_chip(text: impl Into<SharedString>, color: u32) -> AnyElement {
 fn score_card(report: &Report) -> AnyElement {
     let score = report.score;
     let (label, color) = match score {
-        90.. => ("Mükemmel", SUCCESS),
-        75..90 => ("İyi", SUCCESS),
-        50..75 => ("Geliştirilebilir", WARN),
-        _ => ("Risk altında", DANGER),
+        90.. => (t("Excellent"), SUCCESS),
+        75..90 => (t("Good"), SUCCESS),
+        50..75 => (t("Needs improvement"), WARN),
+        _ => (t("At risk"), DANGER),
     };
     let troubled = report.items.len();
     panel()
@@ -399,10 +403,7 @@ fn score_card(report: &Report) -> AnyElement {
                     div()
                         .text_size(px(12.5))
                         .text_color(rgb(DIM))
-                        .child(format!(
-                            "{} giriş tarandı · {} tanesinde düzeltilecek bir şey var",
-                            report.checked, troubled
-                        )),
+                        .child(tr!("{checked} {checked|login|logins} scanned · {troubled} {troubled|needs|need} attention", checked = report.checked, troubled)),
                 )
                 .child(
                     div()

@@ -11,6 +11,7 @@
 //! file afterwards. Parsing copies values straight into [`SecretString`]s; scratch strings are
 //! wiped when dropped.
 
+use keycove_i18n::t;
 use crate::model::{CustomField, Details, FieldKind, ItemKind, Overview, site_name};
 use crate::totp::Totp;
 use crate::SecretString;
@@ -252,7 +253,7 @@ fn kaspersky_item(record: &Record) -> Option<(Overview, Details)> {
     }
 
     if is_note {
-        let title = record.get(Label::Title).unwrap_or("Not");
+        let title = record.get(Label::Title).unwrap_or(t("Note"));
         return Some((Overview::new(ItemKind::Note, title), details));
     }
 
@@ -261,7 +262,7 @@ fn kaspersky_item(record: &Record) -> Option<(Overview, Details)> {
         .map(str::to_owned)
         .or_else(|| url.map(site_name).filter(|name| !name.is_empty()))
         .or_else(|| username.map(str::to_owned))
-        .unwrap_or_else(|| "Adsız".to_owned());
+        .unwrap_or_else(|| t("Untitled").to_owned());
     if let Some(account) = record.get(Label::Account)
         && account != title
     {
@@ -383,7 +384,7 @@ fn csv_item(columns: &Columns, row: &[Zeroizing<String>]) -> Option<(Overview, D
         .map(str::to_owned)
         .or_else(|| url.map(site_name).filter(|name| !name.is_empty()))
         .or_else(|| username.map(str::to_owned))
-        .unwrap_or_else(|| if is_note { "Not" } else { "Adsız" }.to_owned());
+        .unwrap_or_else(|| if is_note { t("Note") } else { t("Untitled") }.to_owned());
     let mut overview = Overview::new(if is_note { ItemKind::Note } else { ItemKind::Login }, title);
     let mut details = Details::default();
     if let Some(notes) = notes {
@@ -474,7 +475,7 @@ fn otpauth_list(data: &str) -> Imported {
             .clone()
             .filter(|issuer| !issuer.is_empty())
             .or_else(|| totp.account.clone())
-            .unwrap_or_else(|| "Doğrulayıcı".to_owned());
+            .unwrap_or_else(|| t("Authenticator").to_owned());
         let mut overview = Overview::new(ItemKind::Authenticator, title);
         overview.subtitle = totp.account.clone().unwrap_or_default();
         overview.has_totp = true;

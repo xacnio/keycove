@@ -1,6 +1,8 @@
 //! Keycove keeps running in the notification area: one running copy per user, the tray icon and
 //! its menu. Closing the window hides it; the browser extension and the auto-lock keep working.
 
+#[cfg(windows)]
+use keycove_i18n::{Lang, current, t};
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 
 /// Given by the Windows startup entry: start in the tray without showing the window.
@@ -98,7 +100,10 @@ mod instance {
 #[cfg(windows)]
 pub struct Tray {
     icon: tray_icon::TrayIcon,
+    show: tray_icon::menu::MenuItem,
     lock: tray_icon::menu::MenuItem,
+    quit: tray_icon::menu::MenuItem,
+    language: Lang,
     unlocked: Option<bool>,
 }
 
@@ -108,9 +113,9 @@ impl Tray {
         use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
         use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
         crate::platform::dark_menus();
-        let show = MenuItem::with_id("show", "Keycove'u aç", true, None);
-        let lock = MenuItem::with_id("lock", "Kilitle", false, None);
-        let quit = MenuItem::with_id("quit", "Çıkış", true, None);
+        let show = MenuItem::with_id("show", t("Open Keycove"), true, None);
+        let lock = MenuItem::with_id("lock", t("Lock"), false, None);
+        let quit = MenuItem::with_id("quit", t("Quit"), true, None);
         let menu = Menu::new();
         menu.append_items(&[&show, &lock, &PredefinedMenuItem::separator(), &quit])
             .map_err(|error| error.to_string())?;
@@ -146,19 +151,28 @@ impl Tray {
             .map_err(|error| error.to_string())?;
         Ok(Self {
             icon,
+            show,
             lock,
+            quit,
+            language: current(),
             unlocked: None,
         })
     }
 
     /// Keeps the tooltip and the lock entry in step with the vault.
     pub fn set_unlocked(&mut self, unlocked: bool) {
-        if self.unlocked == Some(unlocked) {
+        let language = current();
+        if self.language != language {
+            self.language = language;
+            self.show.set_text(t("Open Keycove"));
+            self.lock.set_text(t("Lock"));
+            self.quit.set_text(t("Quit"));
+        } else if self.unlocked == Some(unlocked) {
             return;
         }
         self.unlocked = Some(unlocked);
         self.lock.set_enabled(unlocked);
-        let tooltip = if unlocked { "Keycove · açık" } else { "Keycove · kilitli" };
+        let tooltip = if unlocked { t("Keycove · Unlocked") } else { t("Keycove · Locked") };
         let _ = self.icon.set_tooltip(Some(tooltip));
     }
 }

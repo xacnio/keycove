@@ -1,5 +1,6 @@
 //! The root view: first-run setup, unlock, the Emergency Kit, and the open vault.
 
+use keycove_i18n::{t, tr};
 use crate::secure_input::{SecureInput, SecureInputEvent};
 use crate::store::{self, Settings};
 use crate::theme::{self, DANGER, DIM, MUTE, TEXT, chip, icon, primary_button};
@@ -207,18 +208,18 @@ impl Keycove {
 
     fn show_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self._subscriptions.clear();
-        let password = self.password_field("Ana parola (en az 10 karakter)", window, cx, Self::create);
-        let confirm = self.password_field("Ana parolayı tekrar yaz", window, cx, Self::create);
+        let password = self.password_field(t("Master password (at least 10 characters)"), window, cx, Self::create);
+        let confirm = self.password_field(t("Confirm master password"), window, cx, Self::create);
         password.read(cx).focus(window);
         self.phase = Phase::Setup { password, confirm };
     }
 
     fn show_unlock(&mut self, vault: Option<Vault>, window: &mut Window, cx: &mut Context<Self>) {
         self._subscriptions.clear();
-        let password = self.password_field("Ana parola", window, cx, Self::unlock);
+        let password = self.password_field(t("Master password"), window, cx, Self::unlock);
         let secret_key = store::load_secret_key().is_none().then(|| {
             cx.new(|cx| {
-                InputState::new(window, cx).placeholder("Gizli Anahtar: K1-XXXX-XXXX-…")
+                InputState::new(window, cx).placeholder(t("Secret Key: K1-XXXX-XXXX-…"))
             })
         });
         password.read(cx).focus(window);
@@ -239,12 +240,12 @@ impl Keycove {
         }
         let (first, second) = (password.read(cx), confirm.read(cx));
         if first.chars() < MIN_PASSWORD_CHARS {
-            self.error = Some(format!("Ana parola en az {MIN_PASSWORD_CHARS} karakter olmalı.").into());
+            self.error = Some(tr!("Your master password must be at least {MIN_PASSWORD_CHARS} characters long.", MIN_PASSWORD_CHARS).into());
             cx.notify();
             return;
         }
         if first.secret() != second.secret() {
-            self.error = Some("Parolalar eşleşmiyor.".into());
+            self.error = Some(t("Passwords don’t match.").into());
             confirm.update(cx, |field, cx| {
                 field.invalid = true;
                 cx.notify();
@@ -267,7 +268,7 @@ impl Keycove {
                 match created {
                     Ok((vault, secret_key)) => {
                         if let Err(error) = store::save_secret_key(&secret_key) {
-                            this.error = Some(format!("Gizli Anahtar kaydedilemedi: {error}").into());
+                            this.error = Some(tr!("Couldn’t save your Secret Key: {error}", error).into());
                         }
                         this.phase = Phase::Kit {
                             secret_key,
@@ -303,7 +304,7 @@ impl Keycove {
             Some(text) => match AccountSecretKey::parse(&text) {
                 Ok(key) => key,
                 Err(_) => {
-                    self.error = Some("Gizli Anahtar geçersiz. Acil Durum Kiti'ndeki gibi yaz.".into());
+                    self.error = Some(t("Invalid Secret Key. Enter it exactly as shown in your Emergency Kit.").into());
                     cx.notify();
                     return;
                 }
@@ -368,16 +369,16 @@ impl Keycove {
             }
         };
         if !crate::hello::is_enabled(crate::hello::Slot::Vault) {
-            return refuse(reply, ErrorCode::Failed, "Windows Hello açık değil");
+            return refuse(reply, ErrorCode::Failed, t("Windows Hello is off"));
         }
         if !self.hello_ready {
-            return refuse(reply, ErrorCode::Failed, crate::hello::NEEDS_PASSWORD);
+            return refuse(reply, ErrorCode::Failed, t(crate::hello::NEEDS_PASSWORD));
         }
         if self.busy {
-            return refuse(reply, ErrorCode::Failed, "Keycove şu an kilidi açıyor");
+            return refuse(reply, ErrorCode::Failed, t("Keycove is unlocking"));
         }
         let Phase::Unlock { vault: vault @ Some(_), .. } = &mut self.phase else {
-            return refuse(reply, ErrorCode::Failed, "Kasa şu an açılamıyor");
+            return refuse(reply, ErrorCode::Failed, t("Can’t open the vault right now"));
         };
         let Some(locked) = vault.take() else {
             return;
@@ -512,7 +513,7 @@ impl Render for Keycove {
             Phase::Broken(error) => centered(
                 div()
                     .text_color(rgb(DANGER))
-                    .child(format!("Kasa açılamadı: {error}")),
+                    .child(tr!("Couldn’t open the vault: {error}", error)),
             ),
         };
         let open = matches!(self.phase, Phase::Open(_));
@@ -569,8 +570,8 @@ impl Keycove {
         let chars = password.read(cx).chars();
         let strength = (chars as f32 / 20.).min(1.);
         card(
-            "Kasanı oluştur",
-            "Ana parolanı sadece sen bilirsin. Keycove onu hiçbir yere göndermez ve geri getiremez.",
+            t("Create your vault"),
+            t("Only you know your master password. Keycove never sends it anywhere and can’t recover it."),
             div()
                 .w_full()
                 .flex()
@@ -581,7 +582,7 @@ impl Keycove {
                 .child(div().w_full().flex().child(confirm.clone()))
                 .children(self.error_line())
                 .child(
-                    primary_button("create", if self.busy { "Oluşturuluyor…" } else { "Kasayı oluştur" })
+                    primary_button("create", if self.busy { t("Creating…") } else { t("Create vault") })
                         .w_full()
                         .mt(px(4.))
                         .on_click(cx.listener(|this, _, window, cx| this.create(window, cx))),
@@ -591,7 +592,7 @@ impl Keycove {
                         .w_full()
                         .h(px(36.))
                         .child(icon("Cloud", DIM, 14.))
-                        .child("Zaten bir kasam var")
+                        .child(t("I already have a vault"))
                         .on_click(cx.listener(|this, _, window, cx| this.show_join(window, cx))),
                 )
                 .child(security_chips()),
@@ -605,12 +606,12 @@ impl Keycove {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let subtitle = if secret_key.is_some() {
-            "Bu cihazda ilk kez açıyorsun: Acil Durum Kiti'ndeki Gizli Anahtar'ı da gir."
+            t("This is your first time unlocking on this device. Enter the Secret Key from your Emergency Kit too.")
         } else {
-            "Kişisel kasa"
+            t("Personal vault")
         };
         card(
-            "Tekrar hoş geldin",
+            t("Welcome back"),
             subtitle,
             div()
                 .w_full()
@@ -621,7 +622,7 @@ impl Keycove {
                 .child(div().w_full().flex().child(password.clone()))
                 .children(self.error_line())
                 .child(
-                    primary_button("unlock", if self.busy { "Açılıyor…" } else { "Kilidi aç" })
+                    primary_button("unlock", if self.busy { t("Unlocking…") } else { t("Unlock") })
                         .w_full()
                         .on_click(cx.listener(|this, _, window, cx| this.unlock(window, cx))),
                 )
@@ -631,7 +632,7 @@ impl Keycove {
                             .w_full()
                             .h(px(36.))
                             .child(icon("Hello", DIM, 15.))
-                            .child("Windows Hello ile aç")
+                            .child(t("Unlock with Windows Hello"))
                             .on_click(cx.listener(|this, _, window, cx| this.unlock_with_hello(window, cx))),
                     )
                 })
@@ -644,7 +645,7 @@ impl Keycove {
                             .text_size(px(12.))
                             .text_color(rgb(DIM))
                             .child(icon("Hello", DIM, 14.))
-                            .child(div().flex_1().child("Bilgisayar yeniden başladı: Windows Hello, ana parolayla bir kez açtıktan sonra çalışır.")),
+                            .child(div().flex_1().child(t("Your computer restarted. Unlock once with your master password to use Windows Hello again."))),
                     )
                 })
                 .child(security_chips()),
@@ -655,8 +656,8 @@ impl Keycove {
         let text = secret_key.to_display();
         let shown: SharedString = text.as_str().to_owned().into();
         card(
-            "Acil Durum Kiti",
-            "Bu Gizli Anahtar, ana parolanla birlikte kasanı açar. Yeni bir cihazda ya da bu bilgisayar bozulursa gerekecek. Yazdır ya da güvenli bir yere not et; kaybedersen kimse kurtaramaz.",
+            t("Emergency Kit"),
+            t("You need this Secret Key and your master password to open your vault on a new device or if this computer fails. Print it or write it down and keep it safe. No one can recover it if you lose it."),
             div()
                 .w_full()
                 .flex()
@@ -683,7 +684,7 @@ impl Keycove {
                         .child(
                             theme::secondary_button("copy-kit")
                                 .child(icon("Copy", DIM, 13.))
-                                .child("Kopyala")
+                                .child(t("Copy"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     if let Phase::Kit { secret_key, .. } = &this.phase {
                                         let text = secret_key.to_display();
@@ -694,7 +695,7 @@ impl Keycove {
                         .child(
                             theme::secondary_button("saved-kit")
                                 .child(icon(if saved { "Check" } else { "Square" }, if saved { theme::ACCENT_TEXT } else { DIM }, 13.))
-                                .child("Güvenli bir yere kaydettim")
+                                .child(t("I’ve saved it somewhere safe"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     if let Phase::Kit { saved, .. } = &mut this.phase {
                                         *saved = !*saved;
@@ -705,7 +706,7 @@ impl Keycove {
                 )
                 .children(self.error_line())
                 .child(
-                    primary_button("kit-done", "Kasaya git")
+                    primary_button("kit-done", t("Go to vault"))
                         .w_full()
                         .when(!saved, |button| button.opacity(0.45))
                         .on_click(cx.listener(|this, _, window, cx| {
@@ -802,7 +803,7 @@ fn security_chips() -> impl IntoElement {
         .flex()
         .justify_center()
         .gap(px(6.))
-        .child(chip("Gizli Anahtar + parola", "Chip", true))
-        .child(chip("Kuantum sonrası", "Atom", true))
+        .child(chip(t("Secret Key + password"), "Chip", true))
+        .child(chip(t("Post-quantum"), "Atom", true))
         .child(div().text_color(rgb(MUTE)))
 }

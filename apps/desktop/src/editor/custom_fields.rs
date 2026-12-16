@@ -1,6 +1,7 @@
 //! Fields of one's own, for any kind: a name, a value and how the value is kept (shown, hidden,
 //! several lines, an address). Added from a menu under the form, each with a button to drop it.
 
+use keycove_i18n::{t, tr};
 use super::Editor;
 use crate::theme::{self, ACCENT_TEXT, DIM, MUTE, icon, icon_button, px};
 use gpui::prelude::*;
@@ -21,7 +22,7 @@ impl Editor {
     /// Adds a field. With a name and value when the item already had it.
     pub(super) fn add_custom(&mut self, kind: FieldKind, field: Option<&CustomField>, window: &mut Window, cx: &mut Context<Self>) {
         let name = cx.new(|cx| {
-            let mut state = InputState::new(window, cx).placeholder("Alan adı");
+            let mut state = InputState::new(window, cx).placeholder(t("Field name"));
             if let Some(field) = field {
                 state.set_value(field.name.clone(), window, cx);
             }
@@ -63,7 +64,7 @@ impl Editor {
             }
             let name = if name.is_empty() { row.kind.label().to_owned() } else { name };
             if let Some(problem) = row.kind.check(&value) {
-                return Err(format!("{name}: {problem}."));
+                return Err(tr!("{name}: {problem}.", name, problem));
             }
             fields.push(CustomField {
                 name,
@@ -123,7 +124,7 @@ impl Editor {
                     theme::secondary_button("custom-add")
                         .h(px(30.))
                         .child(icon(if self.field_menu { "X" } else { "Plus" }, if self.field_menu { DIM } else { ACCENT_TEXT }, 13.))
-                        .child(if self.field_menu { "Vazgeç" } else { "Alan ekle" })
+                        .child(if self.field_menu { t("Cancel") } else { t("Add field") })
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.field_menu = !this.field_menu;
                             cx.notify();
@@ -135,7 +136,7 @@ impl Editor {
                     .flex()
                     .flex_col()
                     .gap(px(6.))
-                    .child(div().text_size(px(11.)).font_weight(FontWeight::MEDIUM).text_color(rgb(MUTE)).child("Ne tür bir alan?"))
+                    .child(div().text_size(px(11.)).font_weight(FontWeight::MEDIUM).text_color(rgb(MUTE)).child(t("What type of field?")))
                     .child(menu)
             }))
             .into_any_element()
@@ -156,12 +157,12 @@ pub(super) fn glyph(kind: FieldKind) -> &'static str {
 
 fn placeholder(kind: FieldKind) -> &'static str {
     match kind {
-        FieldKind::Text => "Değer",
-        FieldKind::Hidden => "Gizli değer",
-        FieldKind::Multiline => "Birkaç satır",
-        FieldKind::MultilineHidden => "Gizli, birkaç satır",
+        FieldKind::Text => t("Value"),
+        FieldKind::Hidden => t("Concealed value"),
+        FieldKind::Multiline => t("Multiple lines"),
+        FieldKind::MultilineHidden => t("Concealed, multiple lines"),
         FieldKind::Url => "https://…",
-        FieldKind::Email => "ad@ornek.com",
-        FieldKind::Phone => "+90 5xx xxx xx xx",
+        FieldKind::Email => t("name@example.com"),
+        FieldKind::Phone => t("+1 555 123 4567"),
     }
 }

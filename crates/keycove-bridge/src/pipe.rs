@@ -28,6 +28,7 @@ fn same_path(a: &Path, b: &Path) -> bool {
 
 #[cfg(windows)]
 mod imp {
+    use keycove_i18n::{t, tr};
     use super::{APP_EXE, HOST_EXE, same_path, sibling};
     use std::fs::File;
     use std::os::windows::io::{AsRawHandle, FromRawHandle};
@@ -75,7 +76,7 @@ mod imp {
             let user = &*(buffer.as_ptr() as *const TOKEN_USER);
             let mut text = PWSTR::null();
             ConvertSidToStringSidW(user.User.Sid, &mut text).map_err(|e| error(e.message()))?;
-            let sid = text.to_string().map_err(|_| error("bad SID"));
+            let sid = text.to_string().map_err(|_| error(t("Invalid SID")));
             let _ = LocalFree(HLOCAL(text.0.cast()));
             sid
         }
@@ -146,9 +147,9 @@ mod imp {
         /// Waits for the next client and checks it is the Keycove host.
         pub fn accept(&mut self) -> std::io::Result<File> {
             let (file, client) = self.accept_any()?;
-            let expected = sibling(HOST_EXE).ok_or_else(|| error("no executable path"))?;
+            let expected = sibling(HOST_EXE).ok_or_else(|| error(t("Couldn’t find the executable path")))?;
             if !same_path(&client, &expected) {
-                return Err(error(format!("refused client {}", client.display())));
+                return Err(error(tr!("Client rejected: {path}", path = client.display())));
             }
             Ok(file)
         }
@@ -237,9 +238,9 @@ mod imp {
         unsafe { GetNamedPipeServerProcessId(HANDLE(file.as_raw_handle()), &mut pid) }
             .map_err(|e| error(e.message()))?;
         let server = process_path(pid)?;
-        let expected = sibling(APP_EXE).ok_or_else(|| error("no executable path"))?;
+        let expected = sibling(APP_EXE).ok_or_else(|| error(t("Couldn’t find the executable path")))?;
         if !same_path(&server, &expected) {
-            return Err(error(format!("refused server {}", server.display())));
+            return Err(error(tr!("Server rejected: {path}", path = server.display())));
         }
         Ok(file)
     }
@@ -256,19 +257,19 @@ pub struct Server;
 #[cfg(not(windows))]
 impl Server {
     pub fn new() -> std::io::Result<Self> {
-        Err(std::io::Error::other("not supported"))
+        Err(std::io::Error::other(keycove_i18n::t("Not supported")))
     }
 
     pub fn named(_name: String) -> std::io::Result<Self> {
-        Err(std::io::Error::other("not supported"))
+        Err(std::io::Error::other(keycove_i18n::t("Not supported")))
     }
 
     pub fn accept(&mut self) -> std::io::Result<File> {
-        Err(std::io::Error::other("not supported"))
+        Err(std::io::Error::other(keycove_i18n::t("Not supported")))
     }
 
     pub fn accept_any(&mut self) -> std::io::Result<(File, PathBuf)> {
-        Err(std::io::Error::other("not supported"))
+        Err(std::io::Error::other(keycove_i18n::t("Not supported")))
     }
 
     pub fn owns_name(&self) -> bool {
@@ -278,5 +279,5 @@ impl Server {
 
 #[cfg(not(windows))]
 pub fn connect() -> std::io::Result<File> {
-    Err(std::io::Error::other("not supported"))
+    Err(std::io::Error::other(keycove_i18n::t("Not supported")))
 }

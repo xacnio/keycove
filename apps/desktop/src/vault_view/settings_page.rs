@@ -1,5 +1,6 @@
 //! Settings: security timers, importing from other managers, changing the master password.
 
+use keycove_i18n::{t, tr};
 use super::VaultView;
 use crate::secure_input::{SecureInput, SecureInputEvent};
 use crate::store;
@@ -40,12 +41,12 @@ impl Section {
 
     fn label(self) -> &'static str {
         match self {
-            Self::Security => "Güvenlik",
-            Self::Sync => "Eşitleme ve yedek",
-            Self::Import => "İçe aktar",
-            Self::Browser => "Tarayıcı",
-            Self::App => "Uygulama",
-            Self::About => "Hakkında",
+            Self::Security => t("Security"),
+            Self::Sync => t("Sync and backup"),
+            Self::Import => t("Import"),
+            Self::Browser => t("Browser"),
+            Self::App => t("App"),
+            Self::About => t("About"),
         }
     }
 
@@ -121,9 +122,9 @@ impl State {
             }));
             field
         };
-        let current = field("Şu anki ana parola", cx);
-        let new = field("Yeni ana parola (en az 10 karakter)", cx);
-        let confirm = field("Yeni parolayı tekrar yaz", cx);
+        let current = field(t("Current master password"), cx);
+        let new = field(t("New master password (at least 10 characters)"), cx);
+        let confirm = field(t("Confirm new password"), cx);
         let shortcut_focus = cx.focus_handle();
         // Clicking elsewhere while recording gives the old shortcut back.
         subscriptions.push(cx.on_blur(&shortcut_focus, window, |this: &mut VaultView, _, cx| this.stop_recording(cx)));
@@ -174,7 +175,7 @@ impl VaultView {
         let seconds = self.settings.clipboard_seconds;
         self.generator.update(cx, |generator, _| generator.set_clipboard_seconds(seconds));
         if let Err(error) = store::save_settings(&self.settings) {
-            self.notify_toast(format!("Ayarlar kaydedilemedi: {error}"), cx);
+            self.notify_toast(tr!("Couldn’t save settings: {error}", error), cx);
         }
         cx.notify();
     }
@@ -213,7 +214,7 @@ impl VaultView {
         if page.hello_enabled {
             crate::hello::disable(crate::hello::Slot::Vault);
             page.hello_enabled = false;
-            page.hello_message = Some(("Windows Hello kapatıldı".into(), true));
+            page.hello_message = Some((t("Windows Hello turned off").into(), true));
             cx.notify();
             return;
         }
@@ -235,7 +236,7 @@ impl VaultView {
                 match result {
                     Ok(()) => {
                         page.hello_enabled = true;
-                        page.hello_message = Some(("Hazır: kilit ekranında Windows Hello ile açabilirsin".into(), true));
+                        page.hello_message = Some((t("You can now use Windows Hello on the lock screen").into(), true));
                     }
                     Err(error) => page.hello_message = Some((error.into(), false)),
                 }
@@ -250,7 +251,7 @@ impl VaultView {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("İçe aktar".into()),
+            prompt: Some(t("Import").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = paths.await else {
@@ -271,9 +272,9 @@ impl VaultView {
         page.import_error = None;
         page.imported_from = None;
         let parsed = store::read_export(&path).and_then(|text| {
-            let text = text.expose_str().map_err(|_| "Dosya okunamadı".to_owned())?;
+            let text = text.expose_str().map_err(|_| t("Couldn’t read file").to_owned())?;
             import::parse(text).ok_or_else(|| {
-                "Bu dosya tanınmadı. Kaspersky metin dışa aktarması, tarayıcı/parola yöneticisi CSV'si ya da otpauth listesi seç."
+                t("Unrecognized file. Choose a Kaspersky text export, a CSV from a browser or password manager, or an otpauth list.")
                     .to_owned()
             })
         });
@@ -335,9 +336,9 @@ impl VaultView {
         match vault.add_many(items) {
             Ok(_) => {
                 self.settings_page.imported_from = Some((path, count));
-                self.notify_toast(format!("{count} öğe içe aktarıldı"), cx);
+                self.notify_toast(tr!("Imported {count} {count|item|items}", count), cx);
             }
-            Err(error) => self.settings_page.import_error = Some(format!("İçe aktarılamadı: {error}").into()),
+            Err(error) => self.settings_page.import_error = Some(tr!("Couldn’t import: {error}", error).into()),
         }
         cx.notify();
     }
@@ -347,8 +348,8 @@ impl VaultView {
             return;
         };
         match store::shred(&path) {
-            Ok(()) => self.notify_toast("Dışa aktarma dosyası silindi", cx),
-            Err(error) => self.notify_toast(format!("Silinemedi: {error}"), cx),
+            Ok(()) => self.notify_toast(t("Export file deleted"), cx),
+            Err(error) => self.notify_toast(tr!("Couldn’t delete: {error}", error), cx),
         }
     }
 
@@ -356,11 +357,11 @@ impl VaultView {
         let page = &self.settings_page;
         let (current, new, confirm) = (page.current.read(cx), page.new.read(cx), page.confirm.read(cx));
         let message = if current.is_empty() {
-            Some("Şu anki parolanı gir.")
+            Some(t("Enter your current password."))
         } else if new.chars() < crate::app::MIN_PASSWORD_CHARS {
-            Some("Yeni parola en az 10 karakter olmalı.")
+            Some(t("Your new password must be at least 10 characters long."))
         } else if new.secret() != confirm.secret() {
-            Some("Yeni parolalar eşleşmiyor.")
+            Some(t("New passwords don’t match."))
         } else {
             None
         };
@@ -371,7 +372,7 @@ impl VaultView {
         }
         let Some(secret_key) = store::load_secret_key() else {
             self.settings_page.password_message =
-                Some(("Bu cihazda Gizli Anahtar bulunamadı.".into(), false));
+                Some((t("Secret Key not found on this device.").into(), false));
             cx.notify();
             return;
         };
@@ -389,10 +390,10 @@ impl VaultView {
         self.settings_page.password_message = Some(match result {
             Ok(true) => {
                 self.settings_page.confirm.update(cx, |field, _| field.clear());
-                ("Ana parola değiştirildi. Gizli Anahtar aynı kaldı.".into(), true)
+                (t("Master password changed. Your Secret Key is unchanged.").into(), true)
             }
-            Ok(false) => ("Şu anki parola yanlış.".into(), false),
-            Err(error) => (format!("Değiştirilemedi: {error}").into(), false),
+            Ok(false) => (t("Incorrect current password.").into(), false),
+            Err(error) => (tr!("Couldn’t change password: {error}", error).into(), false),
         });
         cx.notify();
     }
@@ -442,7 +443,7 @@ impl VaultView {
                     .flex()
                     .flex_col()
                     .gap(px(3.))
-                    .child(div().pb(px(10.)).text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child("Ayarlar"))
+                    .child(div().pb(px(10.)).text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(t("Settings")))
                     .children(Section::ALL.map(entry)),
             )
             .child(
@@ -492,7 +493,7 @@ impl VaultView {
                 )
                 .child(div().flex().gap(px(5.)).children(options))
         };
-        let lock = [(0, "Kapalı"), (1, "1 dk"), (5, "5 dk"), (15, "15 dk"), (60, "1 sa")]
+        let lock = [(0, t("Off")), (1, t("1 min")), (5, t("5 min")), (15, t("15 min")), (60, t("1 hr"))]
             .into_iter()
             .map(|(value, text)| {
                 option("lock", value, text, settings.auto_lock_minutes == value, cx, move |s| {
@@ -500,7 +501,7 @@ impl VaultView {
                 })
             })
             .collect();
-        let clipboard = [(10, "10 sn"), (30, "30 sn"), (60, "1 dk"), (90, "90 sn")]
+        let clipboard = [(10, t("10 sec")), (30, t("30 sec")), (60, t("1 min")), (90, t("90 sec"))]
             .into_iter()
             .map(|(value, text)| {
                 option("clip", value, text, settings.clipboard_seconds == value, cx, move |s| {
@@ -508,7 +509,7 @@ impl VaultView {
                 })
             })
             .collect();
-        let reveal = [(10, "10 sn"), (15, "15 sn"), (30, "30 sn"), (60, "1 dk")]
+        let reveal = [(10, t("10 sec")), (15, t("15 sec")), (30, t("30 sec")), (60, t("1 min"))]
             .into_iter()
             .map(|(value, text)| {
                 option("reveal", value, text, settings.reveal_seconds == value, cx, move |s| {
@@ -518,17 +519,17 @@ impl VaultView {
             .collect();
         section(
             "Clock",
-            "Kilit ve süreler",
-            "Kasa açıkken sırlarının ne kadar ortada kalacağı.",
+            t("Locking and timeouts"),
+            t("Choose how long sensitive information stays visible while your vault is unlocked."),
             div()
                 .flex()
                 .flex_col()
-                .child(row("Otomatik kilit", "Bu kadar süre işlem yapılmazsa kasa kilitlenir.", lock))
-                .child(row("Panoyu temizle", "Kopyalanan parola bu süre sonra panodan silinir.", clipboard))
-                .child(row("Parolayı gizle", "Gösterilen parola bu süre sonra yeniden gizlenir.", reveal))
+                .child(row(t("Auto-lock"), t("Lock the vault after this much inactivity."), lock))
+                .child(row(t("Clear clipboard"), t("Remove copied passwords from the clipboard after this long."), clipboard))
+                .child(row(t("Hide password"), t("Hide revealed passwords again after this long."), reveal))
                 .child(row(
-                    "Windows ile birlikte kilitle",
-                    "Win+L, ekran kilidi ya da uyku moduna geçince kasa da kilitlenir.",
+                    t("Lock with Windows"),
+                    t("Lock the vault when you press Win+L, lock the screen, or put your computer to sleep."),
                     vec![
                         theme::tabbable(div().id("lock-with-system"))
                             .cursor_pointer()
@@ -577,8 +578,8 @@ impl VaultView {
         };
         section(
             "Monitor",
-            "Arka planda çalışma",
-            "Pencereyi kapatınca Keycove bildirim alanında (saatin yanında) açık kalabilir.",
+            t("Run in the background"),
+            t("Keycove can stay in the system tray next to the clock when you close the window."),
             div()
                 .flex()
                 .flex_col()
@@ -586,8 +587,8 @@ impl VaultView {
                     row(
                         "close-to-tray",
                         self.settings.close_to_tray,
-                        "Kapatınca simge olarak çalışmaya devam et",
-                        "Tarayıcı eklentisi ve otomatik kilit çalışmaya devam eder. Tamamen kapatmak için simgeye sağ tıklayıp Çıkış'ı seç.",
+                        t("Keep running in the system tray when closed"),
+                        t("The browser extension and auto-lock keep working. To quit, right-click the tray icon and choose Quit."),
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.set_setting(cx, |settings| settings.close_to_tray = !settings.close_to_tray)
@@ -597,8 +598,8 @@ impl VaultView {
                     row(
                         "autostart",
                         page.autostart,
-                        "Windows açılınca başlat",
-                        "Oturum açınca Keycove kilitli olarak bildirim alanında başlar; pencere açılmaz.",
+                        t("Start with Windows"),
+                        t("When you sign in, Keycove starts locked in the system tray without opening a window."),
                     )
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_autostart(cx))),
                 )
@@ -618,7 +619,7 @@ impl VaultView {
         });
     }
 
-    /// Which sidebar entries show. Hidden ones keep their items, in "Tüm öğeler" and search.
+    /// Which sidebar entries show. Hidden ones keep their items, in "All items" and search.
     fn render_menu(&self, cx: &mut Context<Self>) -> AnyElement {
         use super::NavGroup;
         let entries = super::nav_entries();
@@ -643,13 +644,13 @@ impl VaultView {
         let technical_chips = technical_shown.then(|| chips(NavGroup::Technical, cx));
         section(
             "Grid",
-            "Menü",
-            "Kullanmadığın bölümleri kenar çubuğundan ve yeni öğe seçicisinden gizle. İçlerindeki öğeler silinmez; Tüm öğeler'de ve aramada görünmeye devam eder.",
+            t("Menu"),
+            t("Hide unused sections from the sidebar and new item menu. Your items stay in All items and search."),
             div()
                 .flex()
                 .flex_col()
                 .gap(px(10.))
-                .child(heading("Kategoriler"))
+                .child(heading(t("Categories")))
                 .child(categories)
                 .child(
                     theme::tabbable(div().id("menu-technical"))
@@ -663,9 +664,9 @@ impl VaultView {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child("Teknik bölüm"))
+                                .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child(t("Technical items")))
                                 .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(
-                                    "Sunucular, SSH anahtarları, SSL sertifikaları, kripto cüzdanlar, API anahtarları, lisanslar ve Wi-Fi. Çoğu kişinin ihtiyacı olmaz.",
+                                    t("Servers, SSH keys, SSL certificates, crypto wallets, API keys, licenses, and Wi-Fi networks. Most people won’t need these."),
                                 )),
                         )
                         .on_click(cx.listener({
@@ -674,7 +675,7 @@ impl VaultView {
                         })),
                 )
                 .children(technical_chips)
-                .child(heading("Araçlar"))
+                .child(heading(t("Tools")))
                 .child(tools)
                 .into_any_element(),
         )
@@ -685,16 +686,16 @@ impl VaultView {
         let current = self.settings.motion;
         let hint = match current {
             Motion::System if crate::motion::system_reduced() => {
-                "Windows'ta animasyon efektleri kapalı; Keycove de hareketsiz açılıyor."
+                t("Animation effects are off in Windows, so Keycove opens without animations.")
             }
-            Motion::System => "Windows'taki \"Animasyon efektleri\" ayarına uyar; şu an açık.",
-            Motion::Full => "Öğeler, sayfalar ve bildirimler kısa bir geçişle belirir.",
-            Motion::Reduced => "Her şey olduğu yerde, kaydırma ve solma olmadan belirir.",
+            Motion::System => t("Follows the Windows “Animation effects” setting, which is currently on."),
+            Motion::Full => t("Items, pages, and notifications appear with a brief transition."),
+            Motion::Reduced => t("Everything appears in place without sliding or fading."),
         };
         section(
             "Sparkle",
-            "Animasyonlar",
-            "Eklenen öğeler ve açılan sayfalar kısa bir geçişle belirir. Tarayıcı eklentisi de buna uyar.",
+            t("Animations"),
+            t("New items and pages appear with a brief transition. The browser extension follows this setting too."),
             div()
                 .flex()
                 .flex_col()
@@ -712,11 +713,11 @@ impl VaultView {
     fn render_hello(&self, cx: &mut Context<Self>) -> AnyElement {
         let page = &self.settings_page;
         let body = match page.hello_available {
-            None => div().text_size(px(12.)).text_color(rgb(MUTE)).child("Kontrol ediliyor…"),
+            None => div().text_size(px(12.)).text_color(rgb(MUTE)).child(t("Checking…")),
             Some(false) => div()
                 .text_size(px(12.))
                 .text_color(rgb(MUTE))
-                .child("Bu bilgisayarda Windows Hello kurulu değil. Ayarlar › Hesaplar › Oturum açma seçenekleri'nden PIN, yüz ya da parmak izi ekleyebilirsin."),
+                .child(t("Windows Hello isn’t set up on this computer. Add a PIN, face, or fingerprint under Settings › Accounts › Sign-in options.")),
             Some(true) => {
                 let on = page.hello_enabled;
                 div()
@@ -737,13 +738,13 @@ impl VaultView {
                                         div()
                                             .text_size(px(12.5))
                                             .font_weight(FontWeight::MEDIUM)
-                                            .child(if page.hello_busy { "Windows Hello bekleniyor…" } else { "Windows Hello ile kilidi aç" }),
+                                            .child(if page.hello_busy { t("Waiting for Windows Hello…") } else { t("Unlock with Windows Hello") }),
                                     )
                                     .child(
                                         div()
                                             .text_size(px(11.))
                                             .text_color(rgb(MUTE))
-                                            .child("Anahtar TPM'de kalır; yüzün, parmak izin ya da PIN'in olmadan çalışmaz. Ana parola her zaman çalışmaya devam eder."),
+                                            .child(t("The key stays in the TPM and requires your face, fingerprint, or PIN. You can always use your master password.")),
                                     ),
                             )
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_hello(cx))),
@@ -759,7 +760,7 @@ impl VaultView {
         section(
             "Hello",
             "Windows Hello",
-            "Her seferinde ana parolayı yazmadan, yüzün ya da parmak izinle aç.",
+            t("Unlock with your face or fingerprint without entering your master password every time."),
             body.into_any_element(),
         )
     }
@@ -779,7 +780,7 @@ impl VaultView {
                 div()
                     .text_size(px(12.))
                     .text_color(rgb(MUTE))
-                    .child("Henüz bağlı tarayıcı yok."),
+                    .child(t("No browsers connected yet.")),
             );
         } else {
             body = body.child(well().px(px(12.)).py(px(4.)).flex().flex_col().children(browsers.into_iter().map(|browser| {
@@ -798,15 +799,15 @@ impl VaultView {
                                 div()
                                     .text_size(px(11.))
                                     .text_color(rgb(MUTE))
-                                    .child(format!("Bağlandı: {}", super::relative_time(browser.paired_at))),
+                                    .child(tr!("Connected: {time}", time = super::relative_time(browser.paired_at))),
                             ),
                     )
                     .child(
                         theme::secondary_button(SharedString::from(format!("unpair-{client}")))
-                            .child("Bağlantıyı kes")
+                            .child(t("Disconnect"))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 crate::bridge::unpair(&client);
-                                this.notify_toast("Tarayıcı bağlantısı kesildi", cx);
+                                this.notify_toast(t("Browser disconnected"), cx);
                             })),
                     )
             })));
@@ -818,7 +819,7 @@ impl VaultView {
                 .gap(px(4.))
                 .text_size(px(11.5))
                 .text_color(rgb(DIM))
-                .child("Kurulum: chrome://extensions (Edge'de edge://extensions) › Geliştirici modu › Paketlenmemiş öğe yükle › şu klasörü seç:")
+                .child(t("To install, open chrome://extensions (edge://extensions in Edge), turn on Developer mode, click Load unpacked, and select this folder:"))
                 .child(
                     div()
                         .font_family(MONO)
@@ -826,12 +827,12 @@ impl VaultView {
                         .text_color(rgb(TEXT))
                         .child(folder_text),
                 )
-                .child("Sonra araç çubuğundaki Keycove simgesinden Bağlan'ı seç; burada çıkan kodu onayla."),
+                .child(t("Then click the Keycove icon in the toolbar, choose Connect, and confirm the code shown here.")),
         );
         section(
             "Globe",
-            "Tarayıcı eklentisi",
-            "Chrome, Edge ve Brave'de girişleri doldurur ve kaydetmeyi önerir. Yalnız onayladığın tarayıcılar bağlanabilir.",
+            t("Browser extension"),
+            t("Fill logins and get prompts to save them in Chrome, Edge, and Brave. Only browsers you approve can connect."),
             body.into_any_element(),
         )
     }
@@ -841,8 +842,8 @@ impl VaultView {
         let status = self.icon_status();
         section(
             "Globe",
-            "Site ikonları",
-            "Girişler sitenin ikonunu tarayıcıdan alır; bunun için istek gitmez. İkonlar kasada şifreli durur.",
+            t("Site icons"),
+            t("Keycove gets site icons from your browser without making extra requests. Icons are encrypted in your vault."),
             div()
                 .flex()
                 .flex_col()
@@ -860,12 +861,12 @@ impl VaultView {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child("Eksik ikonları sitelerden indir"))
+                                .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child(t("Download missing icons from sites")))
                                 .child(
                                     div()
                                         .text_size(px(11.))
                                         .text_color(rgb(MUTE))
-                                        .child("Yalnız sitenin kendisine sorulur, arada ikon servisi yok. Siteler isteği görür."),
+                                        .child(t("Keycove requests icons directly from each site. The sites can see these requests.")),
                                 ),
                         )
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -884,7 +885,7 @@ impl VaultView {
             div()
                 .text_size(px(12.))
                 .text_color(rgb(MUTE))
-                .child("Kaydetme önerisinde \"Bu sitede sorma\" dediğin siteler burada listelenir.")
+                .child(t("Sites where you chose “Never ask on this site” when prompted to save a login appear here."))
         } else {
             well().px(px(12.)).py(px(4.)).flex().flex_col().children(sites.iter().map(|site| {
                 let domain = site.clone();
@@ -897,15 +898,15 @@ impl VaultView {
                     .child(div().flex_1().text_size(px(12.5)).child(site.clone()))
                     .child(
                         theme::secondary_button(SharedString::from(format!("never-{site}")))
-                            .child("Yeniden sor")
+                            .child(t("Ask again"))
                             .on_click(cx.listener(move |this, _, _, cx| this.set_never_save(&domain, false, cx))),
                     )
             }))
         };
         section(
             "EyeOff",
-            "Kaydetme sorulmayan siteler",
-            "Bu sitelerde yeni giriş için kaydetme önerilmez. Kayıtlı girişlerin parolası değişirse güncellemek yine sorulur.",
+            t("Sites excluded from save prompts"),
+            t("Keycove won’t ask to save new logins on these sites. It will still ask to update saved passwords when they change."),
             body.into_any_element(),
         )
     }
@@ -924,11 +925,11 @@ impl VaultView {
                             .child(theme::chip("Kaspersky (.txt)", "File", false))
                             .child(theme::chip("Chrome · Edge · Firefox (.csv)", "Globe", false))
                             .child(theme::chip("Bitwarden · 1Password · Proton (.csv)", "Key", false))
-                            .child(theme::chip("otpauth listesi", "Clock", false)),
+                            .child(theme::chip(t("otpauth list"), "Clock", false)),
                     )
                     .child(
                         div().flex().child(
-                            primary_button("pick-import", "Dosya seç…")
+                            primary_button("pick-import", t("Choose file…"))
                                 .on_click(cx.listener(|this, _, window, cx| this.pick_import(window, cx))),
                         ),
                     );
@@ -951,25 +952,25 @@ impl VaultView {
                         div()
                             .flex_1()
                             .text_size(px(12.))
-                            .child(format!("{count} öğe kasana eklendi. "))
+                            .child(tr!("Added {count} {count|item|items} to your vault. ", count))
                             .child(
                                 div()
                                     .text_color(rgb(DIM))
-                                    .child(format!("“{name}” şifresiz duruyor; artık gerek yoksa sil.")),
+                                    .child(tr!("“{name}” is unencrypted. Delete it if you no longer need it.", name)),
                             ),
                     )
                     .child(
                         theme::secondary_button("shred")
                             .child(icon("Trash", theme::DANGER, 13.))
-                            .child("Dosyayı güvenle sil")
+                            .child(t("Securely delete file"))
                             .on_click(cx.listener(|this, _, _, cx| this.shred_export(cx))),
                     ),
             );
         }
         section(
             "Download",
-            "İçe aktar",
-            "Başka bir parola yöneticisinden ya da tarayıcıdan dışa aktardığın dosyayı seç. Dosya sadece bu bilgisayarda okunur.",
+            t("Import"),
+            t("Choose a file exported from another password manager or browser. Keycove reads it only on this computer."),
             body.into_any_element(),
         )
     }
@@ -977,19 +978,21 @@ impl VaultView {
     fn render_preview(&self, preview: &Preview, cx: &mut Context<Self>) -> AnyElement {
         let items = &preview.imported.items;
         let count = |kind: ItemKind| items.iter().filter(|(overview, _)| overview.kind == kind).count();
+        let logins = count(ItemKind::Login);
+        let notes = count(ItemKind::Note);
         let with_totp = items.iter().filter(|(overview, _)| overview.has_totp).count();
         let duplicates = preview.duplicates.iter().filter(|duplicate| **duplicate).count();
         let format = match preview.imported.format {
-            Format::KasperskyText => "Kaspersky metin dışa aktarması",
+            Format::KasperskyText => t("Kaspersky text export"),
             Format::Csv => "CSV",
-            Format::OtpAuthList => "otpauth listesi",
+            Format::OtpAuthList => t("otpauth list"),
         };
         let name = preview
             .path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let stat = |value: usize, label: &'static str| {
+        let stat = |value: usize, label: SharedString| {
             div()
                 .flex_1()
                 .p(px(10.))
@@ -1028,7 +1031,7 @@ impl VaultView {
                                     .text_color(rgb(MUTE)),
                             ),
                     )
-                    .when(*duplicate, |row| row.child(theme::chip("zaten var", "Copy", false)))
+                    .when(*duplicate, |row| row.child(theme::chip(t("already exists"), "Copy", false)))
                     .into_any_element()
             })
             .collect();
@@ -1051,11 +1054,11 @@ impl VaultView {
                 div()
                     .flex()
                     .gap(px(8.))
-                    .child(stat(count(ItemKind::Login), "giriş"))
-                    .child(stat(count(ItemKind::Note), "not"))
-                    .child(stat(with_totp, "2FA"))
-                    .child(stat(duplicates, "zaten kasada"))
-                    .child(stat(preview.imported.skipped, "okunamadı")),
+                    .child(stat(logins, tr!("{count|login|logins}", count = logins).into()))
+                    .child(stat(notes, tr!("{count|note|notes}", count = notes).into()))
+                    .child(stat(with_totp, "2FA".into()))
+                    .child(stat(duplicates, t("already in vault").into()))
+                    .child(stat(preview.imported.skipped, t("unreadable").into())),
             )
             .child(well().px(px(12.)).py(px(6.)).flex().flex_col().children(sample).when(items.len() > 8, |list| {
                 list.child(
@@ -1063,7 +1066,7 @@ impl VaultView {
                         .pt(px(4.))
                         .text_size(px(11.))
                         .text_color(rgb(MUTE))
-                        .child(format!("… ve {} öğe daha", items.len() - 8)),
+                        .child(tr!("… and {count} more {count|item|items}", count = items.len() - 8)),
                 )
             }))
             .when(duplicates > 0, |column| {
@@ -1075,7 +1078,7 @@ impl VaultView {
                         .cursor_pointer()
                         .text_size(px(12.))
                         .child(icon(if skip { "Check" } else { "Square" }, if skip { ACCENT_TEXT } else { DIM }, 14.))
-                        .child("Kasada zaten olanları atla")
+                        .child(t("Skip items already in your vault"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             if let Some(preview) = this.settings_page.import.as_mut() {
                                 preview.skip_duplicates = !preview.skip_duplicates;
@@ -1089,13 +1092,13 @@ impl VaultView {
                     .flex()
                     .gap(px(8.))
                     .child(
-                        primary_button("run-import", format!("{chosen} öğeyi içe aktar"))
+                        primary_button("run-import", tr!("Import {chosen} {chosen|item|items}", chosen))
                             .when(chosen == 0, |button| button.opacity(0.45))
                             .on_click(cx.listener(|this, _, _, cx| this.run_import(cx))),
                     )
                     .child(
                         theme::secondary_button("cancel-import")
-                            .child("Vazgeç")
+                            .child(t("Cancel"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.settings_page.import = None;
                                 cx.notify();
@@ -1109,8 +1112,8 @@ impl VaultView {
         let page = &self.settings_page;
         section(
             "Key",
-            "Ana parola",
-            "Değiştirince kasa anahtarı yeni parolanla yeniden sarılır; öğeler yeniden şifrelenmez, Gizli Anahtar değişmez.",
+            t("Master password"),
+            t("Changing your password rewraps the vault key with your new password. Your items aren’t re-encrypted and your Secret Key stays the same."),
             div()
                 .flex()
                 .flex_col()
@@ -1127,7 +1130,7 @@ impl VaultView {
                 }))
                 .child(
                     div().flex().child(
-                        primary_button("change-password", "Parolayı değiştir")
+                        primary_button("change-password", t("Change password"))
                             .on_click(cx.listener(|this, _, window, cx| this.change_password(window, cx))),
                     ),
                 )
@@ -1186,17 +1189,17 @@ fn render_about() -> AnyElement {
     };
     section(
         "Atom",
-        "Şifreleme",
-        "Kasan bu bilgisayarda böyle korunuyor.",
+        t("Encryption"),
+        t("How your vault is protected on this computer."),
         div()
             .flex()
             .flex_col()
-            .child(line("Anahtar türetme", "Argon2id · 128 MiB · 3 tur + 128-bit Gizli Anahtar".into()))
-            .child(line("Öğe şifreleme", "XChaCha20-Poly1305 · öğe başına ayrı anahtar".into()))
-            .child(line("Kuantum sonrası", "X-Wing (ML-KEM-768 + X25519) · senkron ve paylaşım için".into()))
-            .child(line("Bellek", "Kilitli sayfalar · kullanımdan sonra sıfırlama · ekran kaydına kapalı".into()))
-            .child(line("Kasa dosyası", store::vault_path().display().to_string()))
-            .child(line("Sürüm", format!("Keycove {}", env!("CARGO_PKG_VERSION"))))
+            .child(line(t("Key derivation"), t("Argon2id · 128 MiB · 3 passes + 128-bit Secret Key").into()))
+            .child(line(t("Item encryption"), t("XChaCha20-Poly1305 · separate key per item").into()))
+            .child(line(t("Post-quantum"), t("X-Wing (ML-KEM-768 + X25519) · for sync and sharing").into()))
+            .child(line(t("Memory"), t("Locked pages · cleared after use · screen capture blocked").into()))
+            .child(line(t("Vault file"), store::vault_path().display().to_string()))
+            .child(line(t("Version"), format!("Keycove {}", env!("CARGO_PKG_VERSION"))))
             .into_any_element(),
     )
 }
@@ -1219,13 +1222,13 @@ fn render_notices() -> AnyElement {
     };
     section(
         "Card",
-        "Kart verisi",
-        "Kart numarasından banka ve kart ağını bulmak için cihazda duran bir tablo kullanılır; numara hiçbir yere gönderilmez.",
+        t("Card data"),
+        t("Keycove uses a local lookup table to identify the bank and card network. Your card number never leaves this device."),
         div()
             .flex()
             .flex_col()
-            .child(source("Techbuddie Solutions · binlist-data", "CC BY 4.0", "Dünya geneli BIN aralıkları (Ian Nuttall ve Venelin Kochev listelerini birleştirir)"))
-            .child(source("mamuk0 · turkey-binlist-json", "Apache 2.0", "Türk bankalarının BIN aralıkları ve kart programları"))
+            .child(source("Techbuddie Solutions · binlist-data", "CC BY 4.0", t("Worldwide BIN ranges (combines lists by Ian Nuttall and Venelin Kochev)")))
+            .child(source("mamuk0 · turkey-binlist-json", "Apache 2.0", t("BIN ranges and card programs for Turkish banks")))
             .into_any_element(),
     )
 }

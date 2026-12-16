@@ -1,6 +1,7 @@
 //! What quick search asks of the open vault: the logins to list for a window and a query, a
 //! secret to copy, and linking a login to the program it was used in.
 
+use keycove_i18n::{t, tr};
 use super::VaultView;
 use gpui::Context;
 use keycove_core::ItemId;
@@ -26,10 +27,15 @@ pub enum QuickField {
 
 impl QuickField {
     pub fn label(self) -> &'static str {
+        t(self.label_key())
+    }
+
+    // Also used in element IDs, which stay the same in every language.
+    pub fn label_key(self) -> &'static str {
         match self {
-            QuickField::Username => "Kullanıcı adı",
-            QuickField::Password => "Parola",
-            QuickField::Code => "2FA kodu",
+            QuickField::Username => "Username",
+            QuickField::Password => "Password",
+            QuickField::Code => "2FA code",
         }
     }
 }
@@ -74,7 +80,7 @@ impl VaultView {
 
     /// The login's secret, for copying or showing.
     pub fn quick_secret(&self, id: ItemId, field: QuickField) -> Result<Zeroizing<String>, String> {
-        let vault = self.vault.as_ref().ok_or("Kasa kilitli")?;
+        let vault = self.vault.as_ref().ok_or(t("Vault locked"))?;
         let details = vault.details(id).map_err(|error| error.to_string())?;
         let text = match field {
             QuickField::Username => details.username.as_ref().map(|text| text.expose().to_owned()),
@@ -86,7 +92,7 @@ impl VaultView {
         };
         match text.filter(|text| !text.is_empty()) {
             Some(text) => Ok(Zeroizing::new(text)),
-            None => Err(format!("Bu öğede {} yok", field.label().to_lowercase())),
+            None => Err(tr!("This item has no {field}", field = field.label().to_lowercase())),
         }
     }
 
@@ -104,7 +110,7 @@ impl VaultView {
 
     /// Notes that a login is used in a program, so it comes first there next time.
     pub fn link_app(&mut self, id: ItemId, link: AppLink, cx: &mut Context<Self>) -> Result<(), String> {
-        let vault = self.vault.as_mut().ok_or("Kasa kilitli")?;
+        let vault = self.vault.as_mut().ok_or(t("Vault locked"))?;
         vault
             .edit_overview(id, |overview| {
                 if !overview.apps.contains(&link) {

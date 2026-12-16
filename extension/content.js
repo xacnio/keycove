@@ -255,47 +255,47 @@
     mount();
     place();
     menu.style.display = "block";
-    menu.innerHTML = `<div class="empty">Keycove'a soruluyor…</div>`;
+    menu.innerHTML = `<div class="empty">${escape(chrome.i18n.getMessage("asking"))}</div>`;
     const status = await send({ op: "state" });
     if (status.error === "orphaned") return;
     if (status.error === "no_host") {
-      menu.innerHTML = `<div class="empty">Keycove uygulaması bu bilgisayarda bulunamadı. Uygulamayı kurup bir kez aç.</div>`;
+      menu.innerHTML = `<div class="empty">${escape(chrome.i18n.getMessage("installApp"))}</div>`;
       return;
     }
     if (status.error === "timeout") {
-      menu.innerHTML = `<div class="empty">Keycove yanıt vermedi; başka bir işle meşgul olabilir. Birazdan yeniden dene.</div>`;
+      menu.innerHTML = `<div class="empty">${escape(chrome.i18n.getMessage("appBusy"))}</div>`;
       return;
     }
     if (status.error === "not_running") {
-      menu.innerHTML = `<div class="empty">Keycove çalışmıyor. Araç çubuğundaki Keycove simgesinden başlatabilirsin.</div>`;
+      menu.innerHTML = `<div class="empty">${escape(chrome.i18n.getMessage("startApp"))}</div>`;
       return;
     }
     if (status.error) {
-      menu.innerHTML = `<div class="empty">Keycove'a ulaşılamadı: ${escape(status.message || status.error)}</div>`;
+      menu.innerHTML = `<div class="empty">${escape(chrome.i18n.getMessage("connectionError", status.message || status.error))}</div>`;
       return;
     }
     if (!status.paired) {
-      menu.innerHTML = `<div class="empty">Bu tarayıcı henüz Keycove'a bağlı değil. Araç çubuğundaki Keycove simgesine tıklayıp <b>Bağlan</b>'ı seç.</div>`;
+      menu.innerHTML = `<div class="empty">${chrome.i18n.getMessage("connectHint", "<b>" + escape(chrome.i18n.getMessage("connect")) + "</b>")}</div>`;
       return;
     }
     if (status.state !== "unlocked") {
-      menu.innerHTML = `<div class="head"><b>Keycove kilitli</b></div><button class="action" data-act="unlock">Kilidi aç</button>`;
+      menu.innerHTML = `<div class="head"><b>${escape(chrome.i18n.getMessage("appLocked"))}</b></div><button class="action" data-act="unlock">${escape(chrome.i18n.getMessage("unlock"))}</button>`;
       return;
     }
     const list = await send({ op: "list" });
     if (list.error) {
-      menu.innerHTML = `<div class="empty">${escape(list.message || "Bir sorun oldu")}</div>`;
+      menu.innerHTML = `<div class="empty">${escape(list.message || chrome.i18n.getMessage("genericError"))}</div>`;
       return;
     }
     const items = role === "otp" ? list.items.filter((item) => item.has_totp) : list.items;
     let html = `<div class="head"><b>Keycove</b> · ${escape(location.hostname.replace(/^www\./, ""))}</div>`;
     if (items.length) {
-      html += items.map((item) => row(item, role === "otp" ? `<span class="chip">kod</span>` : item.has_totp ? `<span class="chip clock" title="Doğrulama kodu var"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>` : "")).join("");
+      html += items.map((item) => row(item, role === "otp" ? `<span class="chip">${escape(chrome.i18n.getMessage("code"))}</span>` : item.has_totp ? `<span class="chip clock" title="${escape(chrome.i18n.getMessage("hasCode"))}"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>` : "")).join("");
     } else {
-      html += `<div class="empty">${role === "otp" ? "Bu site için doğrulayıcı yok." : "Bu site için kayıtlı giriş yok."}</div>`;
+      html += `<div class="empty">${role === "otp" ? chrome.i18n.getMessage("noAuthenticator") : chrome.i18n.getMessage("noLogins")}</div>`;
     }
     if (role === "new-password" || (role === "login" && field.type === "password" && !items.length)) {
-      html += `<button class="action ghost" data-act="generate">Güçlü parola üret</button>`;
+      html += `<button class="action ghost" data-act="generate">${escape(chrome.i18n.getMessage("generateStrong"))}</button>`;
     }
     menu.innerHTML = html;
   }
@@ -318,8 +318,8 @@
     const reply = await send({ op: "generate" });
     if (!reply.password) return;
     const target = field;
-    menu.innerHTML = `<div class="head"><b>Yeni parola</b></div><div class="gen">${escape(reply.password)}</div>
-      <button class="action" data-act="use">Bu parolayı kullan</button>`;
+    menu.innerHTML = `<div class="head"><b>${escape(chrome.i18n.getMessage("newPassword"))}</b></div><div class="gen">${escape(reply.password)}</div>
+      <button class="action" data-act="use">${escape(chrome.i18n.getMessage("usePassword"))}</button>`;
     menu.querySelector("[data-act=use]").addEventListener("click", (event) => {
       if (!event.isTrusted) return;
       const fields = passwordFields(target.form || document);
@@ -340,7 +340,7 @@
     const action = event.target.closest("[data-act]")?.dataset.act;
     if (action === "unlock") {
       send({ op: "unlock" });
-      menu.innerHTML = `<div class="empty">Keycove'da kilidi aç, sonra bu alana yeniden tıkla.</div>`;
+      menu.innerHTML = `<div class="empty">${escape(chrome.i18n.getMessage("unlockAndRetry"))}</div>`;
       return;
     }
     if (action === "generate") return generate();

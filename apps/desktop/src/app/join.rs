@@ -5,6 +5,7 @@
 //! this computer; the snapshot is useless without both. A backup file from Settings works the
 //! same way, without Google.
 
+use keycove_i18n::{t, tr};
 use super::{Keycove, Phase, card};
 use crate::cloud;
 use crate::secure_input::SecureInput;
@@ -91,7 +92,7 @@ impl Keycove {
                     }
                     Ok((drive, None)) => {
                         this.error = Some(
-                            format!("{} hesabında Keycove kasası bulunamadı. Önce diğer cihazında Ayarlar › Eşitleme'den Google Drive'a bağlan.", drive.email())
+                            tr!("No Keycove vault found for {email}. On your other device, go to Settings › Sync and connect to Google Drive first.", email = drive.email())
                                 .into(),
                         );
                     }
@@ -113,9 +114,9 @@ impl Keycove {
         cx: &mut Context<Self>,
     ) {
         self._subscriptions.clear();
-        let password = self.password_field("Ana parola", window, cx, Self::join);
+        let password = self.password_field(t("Master password"), window, cx, Self::join);
         let secret_key =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Gizli Anahtar: K1-XXXX-XXXX-…"));
+            cx.new(|cx| InputState::new(window, cx).placeholder(t("Secret Key: K1-XXXX-XXXX-…")));
         secret_key.update(cx, |field, cx| field.focus(window, cx));
         self.error = None;
         self.phase = Phase::Join(Stage::Found {
@@ -133,7 +134,7 @@ impl Keycove {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Geri yükle".into()),
+            prompt: Some(t("Restore").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = paths.await else {
@@ -145,7 +146,7 @@ impl Keycove {
             let read = std::fs::read(&path).map_err(|error| error.to_string()).and_then(|bytes| {
                 keycove_core::vault::sync::peek(&bytes)
                     .map(|_| bytes)
-                    .map_err(|_| "Bu bir Keycove yedeği değil.".to_owned())
+                    .map_err(|_| t("This isn’t a Keycove backup.").to_owned())
             });
             let _ = this.update_in(cx, |this, window, cx| {
                 match read {
@@ -192,7 +193,7 @@ impl Keycove {
             return;
         }
         let Ok(key) = AccountSecretKey::parse(&secret_key.read(cx).value()) else {
-            self.error = Some("Gizli Anahtar geçersiz. Acil Durum Kiti'ndeki gibi yaz.".into());
+            self.error = Some(t("Invalid Secret Key. Enter it exactly as shown in your Emergency Kit.").into());
             cx.notify();
             return;
         };
@@ -218,7 +219,7 @@ impl Keycove {
                         if let Some(drive) = &drive
                             && let Err(error) = cloud::save(drive.tokens())
                         {
-                            this.error = Some(format!("Google oturumu kaydedilemedi: {error}").into());
+                            this.error = Some(tr!("Couldn’t save your Google session: {error}", error).into());
                         }
                         this.open(vault, window, cx);
                     }
@@ -232,9 +233,9 @@ impl Keycove {
                             password.read(cx).focus(window);
                         }
                         this.error = Some(match error {
-                            CoreError::WrongCredentials => "Ana parola ya da Gizli Anahtar yanlış.".into(),
-                            CoreError::AlreadyExists => "Bu bilgisayarda zaten bir kasa var.".into(),
-                            other => format!("Kasa kurulamadı: {other}").into(),
+                            CoreError::WrongCredentials => t("Incorrect master password or Secret Key.").into(),
+                            CoreError::AlreadyExists => t("There’s already a vault on this computer.").into(),
+                            other => tr!("Couldn’t set up the vault: {other}", other).into(),
                         });
                     }
                 }
@@ -256,7 +257,7 @@ impl Keycove {
             .w_full()
             .h(px(38.))
             .justify_center()
-            .child("Geri")
+            .child(t("Back"))
             .on_click(cx.listener(|this, _, window, cx| this.leave_join(window, cx)));
         match stage {
             Stage::SignIn { cancel } => {
@@ -266,11 +267,11 @@ impl Keycove {
                     .h(px(38.))
                     .justify_center()
                     .child(icon("File", DIM, 13.))
-                    .child("Yedek dosyasından geri yükle")
+                    .child(t("Restore from a backup file"))
                     .on_click(cx.listener(|this, _, window, cx| this.restore_from_file(window, cx)));
                 card(
-                    "Mevcut kasana bağlan",
-                    "Diğer cihazında Ayarlar › Eşitleme'den Google Drive'ı açtıysan, kasanın mühürlü kopyası oradadır. Google hesabınla giriş yap ya da aldığın yedek dosyasını seç; kasayı burada ana parolan ve Gizli Anahtar'ınla açacaksın.",
+                    t("Connect to your existing vault"),
+                    t("If you enabled Google Drive under Settings › Sync on your other device, an encrypted copy of your vault is there. Sign in with Google or choose your backup file. You’ll need your master password and Secret Key to open the vault here."),
                     div()
                         .w_full()
                         .flex()
@@ -287,14 +288,14 @@ impl Keycove {
                                         .text_size(px(12.))
                                         .text_color(rgb(DIM))
                                         .text_center()
-                                        .child("Tarayıcıda hesabını seçip izin ver, sonra buraya dön…"),
+                                        .child(t("Choose your account in the browser, grant access, then return here…")),
                                 )
                                 .child(
                                     theme::secondary_button("join-cancel")
                                         .w_full()
                                         .h(px(38.))
                                         .justify_center()
-                                        .child("Girişi iptal et")
+                                        .child(t("Cancel sign-in"))
                                         .on_click(cx.listener(|this, _, _, cx| this.cancel_join_sign_in(cx))),
                                 )
                                 .into_any_element()
@@ -302,10 +303,10 @@ impl Keycove {
                             div()
                                 .text_size(px(12.))
                                 .text_color(rgb(MUTE))
-                                .child("Bu Keycove derlemesinde Google bağlantısı ayarlanmamış.")
+                                .child(t("Google sign-in isn’t configured in this build of Keycove."))
                                 .into_any_element()
                         } else {
-                            primary_button("join-google", "Google ile giriş yap")
+                            primary_button("join-google", t("Sign in with Google"))
                                 .w_full()
                                 .on_click(cx.listener(|this, _, window, cx| this.join_sign_in(window, cx)))
                                 .into_any_element()
@@ -322,13 +323,12 @@ impl Keycove {
                 drive,
             } => {
                 let (glyph, detail) = match (drive, found.devices) {
-                    (None, _) => ("File", "Şifreli yedek dosyası".to_owned()),
-                    (Some(_), 1) => ("Cloud", "Kasa 1 cihazda eşitleniyor".to_owned()),
-                    (Some(_), count) => ("Cloud", format!("Kasa {count} cihazda eşitleniyor")),
+                    (None, _) => ("File", t("Encrypted backup file").to_owned()),
+                    (Some(_), count) => ("Cloud", tr!("Vault syncing on {count} {count|device|devices}", count)),
                 };
                 card(
-                    "Kasan bulundu",
-                    "Bu cihazda açmak için Acil Durum Kiti'ndeki Gizli Anahtar'ı ve ana parolanı gir.",
+                    t("Vault found"),
+                    t("Enter the Secret Key from your Emergency Kit and your master password to open your vault on this device."),
                     div()
                         .w_full()
                         .flex()
@@ -361,7 +361,7 @@ impl Keycove {
                         .child(div().w_full().flex().child(password.clone()))
                         .children(self.error_line())
                         .child(
-                            primary_button("join-open", if self.busy { "Açılıyor…" } else { "Bu cihazda aç" })
+                            primary_button("join-open", if self.busy { t("Unlocking…") } else { t("Open on this device") })
                                 .w_full()
                                 .on_click(cx.listener(|this, _, window, cx| this.join(window, cx))),
                         )

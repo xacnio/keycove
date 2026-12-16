@@ -5,6 +5,7 @@
 //! [`Details::password`](crate::model::Details) like a login's, and the address in the overview's
 //! URLs; everything else lives in [`Details::values`](crate::model::Details) under the keys below.
 
+use keycove_i18n::t;
 use crate::model::ItemKind;
 
 /// Stand-in keys for the values a kind keeps in the common fields.
@@ -74,68 +75,68 @@ pub const PROTOCOLS: &[(&str, &str)] = &[
     ("mssql", "SQL Server"),
     ("smb", "SMB"),
     ("telnet", "Telnet"),
-    ("other", "Diğer"),
+    ("other", "Other"),
 ];
 
-pub const WIFI_SECURITY: &[(&str, &str)] = &[("wpa", "WPA / WPA2 / WPA3"), ("wep", "WEP"), ("open", "Açık")];
+pub const WIFI_SECURITY: &[(&str, &str)] = &[("wpa", "WPA / WPA2 / WPA3"), ("wep", "WEP"), ("open", "Open")];
 
-pub const WIFI_HIDDEN: &[(&str, &str)] = &[("no", "Görünür"), ("yes", "Gizli ağ")];
+pub const WIFI_HIDDEN: &[(&str, &str)] = &[("no", "Visible"), ("yes", "Hidden network")];
 
 const SERVER: &[Spec] = &[
-    spec("protocol", "Protokol", Style::Choice(PROTOCOLS), ""),
-    spec("host", "Sunucu", Style::Mono, "IP adresi ya da alan adı"),
+    spec("protocol", "Protocol", Style::Choice(PROTOCOLS), ""),
+    spec("host", "Server", Style::Mono, "IP address or domain"),
     spec("port", "Port", Style::Mono, ""),
-    spec(USERNAME, "Kullanıcı adı", Style::Text, "root, admin…"),
-    spec(PASSWORD, "Parola", Style::Secret, "Parola"),
-    spec("database", "Veritabanı", Style::Mono, "Veritabanı adı"),
+    spec(USERNAME, "Username", Style::Text, "root, admin…"),
+    spec(PASSWORD, "Password", Style::Secret, "Password"),
+    spec("database", "Database", Style::Mono, "Database name"),
 ];
 
 const SSH_KEY: &[Spec] = &[
-    spec("private_key", "Özel anahtar", Style::SecretBlock, "-----BEGIN OPENSSH PRIVATE KEY-----"),
-    spec(PASSWORD, "Parola cümlesi (passphrase)", Style::Secret, "Anahtar şifreliyse"),
-    spec("public_key", "Açık anahtar", Style::Block, "ssh-ed25519 AAAA… (özel anahtardan bulunur)"),
+    spec("private_key", "Private key", Style::SecretBlock, "-----BEGIN OPENSSH PRIVATE KEY-----"),
+    spec(PASSWORD, "Passphrase", Style::Secret, "If the key is encrypted"),
+    spec("public_key", "Public key", Style::Block, "ssh-ed25519 AAAA… (derived from the private key)"),
 ];
 
 const WALLET: &[Spec] = &[
-    spec("network", "Ağ", Style::Text, "Bitcoin, Ethereum, Solana…"),
-    spec("seed", "Kurtarma kelimeleri", Style::SecretBlock, "12 ya da 24 kelime, aralarında boşlukla"),
-    spec("seed_passphrase", "Ek parola (25. kelime)", Style::Secret, "Kullanıyorsan"),
-    spec(PASSWORD, "Cüzdan parolası / PIN", Style::Secret, "Uygulamanın ya da cihazın kilidi"),
-    spec("addresses", "Adresler", Style::Block, "Her satıra bir adres"),
+    spec("network", "Network", Style::Text, "Bitcoin, Ethereum, Solana…"),
+    spec("seed", "Recovery phrase", Style::SecretBlock, "12 or 24 words separated by spaces"),
+    spec("seed_passphrase", "Extra passphrase (25th word)", Style::Secret, "If you use one"),
+    spec(PASSWORD, "Wallet password / PIN", Style::Secret, "Unlocks your app or device"),
+    spec("addresses", "Addresses", Style::Block, "One address per line"),
     // A block like an SSH key's: the editor keeps one field per key.
-    spec("private_key", "Özel anahtar", Style::SecretBlock, "Varsa"),
+    spec("private_key", "Private key", Style::SecretBlock, "If available"),
 ];
 
 const API_KEY: &[Spec] = &[
-    spec(USERNAME, "Anahtar kimliği / Client ID", Style::Mono, "Varsa"),
-    spec(PASSWORD, "Gizli anahtar / Token", Style::Secret, "sk-…, ghp_…"),
-    spec(URL, "Servis adresi", Style::Text, "https://…"),
-    spec("expires", "Geçerlilik sonu", Style::Text, "Süresi varsa"),
-    spec("json", "JSON anahtar dosyası", Style::SecretBlock, "Google hizmet hesabı gibi JSON anahtarları; dosyadan yükleyebilirsin"),
+    spec(USERNAME, "Key ID / Client ID", Style::Mono, "If available"),
+    spec(PASSWORD, "Secret key / Token", Style::Secret, "sk-…, ghp_…"),
+    spec(URL, "Service URL", Style::Text, "https://…"),
+    spec("expires", "Valid until", Style::Text, "If it expires"),
+    spec("json", "JSON key file", Style::SecretBlock, "Paste a JSON key such as a Google service account key, or load it from a file"),
 ];
 
 const LICENSE: &[Spec] = &[
-    spec("license_key", "Lisans anahtarı", Style::SecretBlock, "XXXXX-XXXXX-XXXXX-XXXXX"),
-    spec("licensed_to", "Lisans sahibi", Style::Text, "Ad ya da şirket"),
-    spec("email", "E-posta", Style::Text, "Lisansın kayıtlı olduğu adres"),
-    spec("version", "Sürüm", Style::Text, ""),
-    spec("order", "Sipariş no", Style::Mono, ""),
-    spec("expires", "Geçerlilik sonu", Style::Text, "Süresiz ise boş bırak"),
-    spec(URL, "Ürün sitesi", Style::Text, "https://…"),
+    spec("license_key", "License key", Style::SecretBlock, "XXXXX-XXXXX-XXXXX-XXXXX"),
+    spec("licensed_to", "Licensed to", Style::Text, "Name or company"),
+    spec("email", "Email", Style::Text, "Email address registered with the license"),
+    spec("version", "Version", Style::Text, ""),
+    spec("order", "Order number", Style::Mono, ""),
+    spec("expires", "Valid until", Style::Text, "Leave blank if it never expires"),
+    spec(URL, "Product website", Style::Text, "https://…"),
 ];
 
 const WIFI: &[Spec] = &[
-    spec("ssid", "Ağ adı (SSID)", Style::Text, "Ev, Ofis…"),
-    spec(PASSWORD, "Şifre", Style::Secret, "Ağ şifresi"),
-    spec("security", "Güvenlik", Style::Choice(WIFI_SECURITY), ""),
-    spec("hidden", "Görünürlük", Style::Choice(WIFI_HIDDEN), ""),
+    spec("ssid", "Network name (SSID)", Style::Text, "Home, Office…"),
+    spec(PASSWORD, "Password", Style::Secret, "Network password"),
+    spec("security", "Security", Style::Choice(WIFI_SECURITY), ""),
+    spec("hidden", "Visibility", Style::Choice(WIFI_HIDDEN), ""),
 ];
 
 const CERTIFICATE: &[Spec] = &[
-    spec("certificate", "Sertifika", Style::Block, "-----BEGIN CERTIFICATE----- (fullchain.pem da olur)"),
-    spec("private_key", "Özel anahtar", Style::SecretBlock, "-----BEGIN PRIVATE KEY-----"),
-    spec(PASSWORD, "Anahtar parolası", Style::Secret, "Anahtar şifreliyse"),
-    spec("chain", "Ara sertifikalar (zincir)", Style::Block, "Sağlayıcının verdiği ara sertifikalar"),
+    spec("certificate", "Certificate", Style::Block, "-----BEGIN CERTIFICATE----- (fullchain.pem also works)"),
+    spec("private_key", "Private key", Style::SecretBlock, "-----BEGIN PRIVATE KEY-----"),
+    spec(PASSWORD, "Key password", Style::Secret, "If the key is encrypted"),
+    spec("chain", "Intermediate certificates (chain)", Style::Block, "Intermediate certificates from your provider"),
 ];
 
 /// The values a kind keeps, in the order they are asked for. Empty for the kinds with forms of
@@ -164,13 +165,13 @@ pub fn default_choice(spec: &Spec) -> &'static str {
 /// The label of a choice's option, or the key itself when it is not one of them.
 pub fn choice_label<'a>(spec: &Spec, key: &'a str) -> &'a str {
     match spec.style {
-        Style::Choice(options) => options.iter().find(|(option, _)| *option == key).map_or(key, |(_, label)| label),
+        Style::Choice(options) => options.iter().find(|(option, _)| *option == key).map_or(key, |(_, label)| t(label)),
         _ => key,
     }
 }
 
 pub fn protocol_label(key: &str) -> &str {
-    PROTOCOLS.iter().find(|(option, _)| *option == key).map_or(key, |(_, label)| label)
+    PROTOCOLS.iter().find(|(option, _)| *option == key).map_or(key, |(_, label)| t(label))
 }
 
 /// Whether a value belongs to the protocol: a database name only to databases.
@@ -329,7 +330,7 @@ fn url_encode(text: &str) -> String {
 /// What Keycove recognises in a JSON key file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JsonKey {
-    /// "Google hizmet hesabı".
+    /// "Google service account".
     pub kind: &'static str,
     /// The account the key signs in as.
     pub account: String,
@@ -348,7 +349,7 @@ pub fn read_json_key(text: &str) -> Result<Option<JsonKey>, NotJson> {
     let field = |name: &str| value.get(name).and_then(serde_json::Value::as_str).unwrap_or_default().to_owned();
     if field("type") == "service_account" && !field("client_email").is_empty() {
         return Ok(Some(JsonKey {
-            kind: "Google hizmet hesabı",
+            kind: t("Google service account"),
             account: field("client_email"),
             project: field("project_id"),
             key_id: field("private_key_id"),

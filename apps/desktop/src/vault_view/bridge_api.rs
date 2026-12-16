@@ -1,5 +1,6 @@
 //! Answers browser requests that need the open vault.
 
+use keycove_i18n::{t, tr};
 use super::VaultView;
 use gpui::Context;
 use keycove_bridge::{ErrorCode, LoginSummary, Request, Response};
@@ -25,7 +26,7 @@ fn parse_id(hex: &str) -> Option<ItemId> {
 impl VaultView {
     pub fn answer_browser(&mut self, request: Request, cx: &mut Context<Self>) -> Response {
         let Some(vault) = self.vault.as_ref() else {
-            return Response::error(ErrorCode::Locked, "Keycove kilitli");
+            return Response::error(ErrorCode::Locked, t("Keycove is locked"));
         };
         match request {
             Request::List { url, wide } => {
@@ -75,7 +76,7 @@ impl VaultView {
                     Err(response) => return response,
                 };
                 let Some(vault) = self.vault.as_mut() else {
-                    return Response::error(ErrorCode::Locked, "Keycove kilitli");
+                    return Response::error(ErrorCode::Locked, t("Keycove is locked"));
                 };
                 let details = match vault.details(id) {
                     Ok(details) => details,
@@ -93,7 +94,7 @@ impl VaultView {
                 if lacks_icon && let Some(icon) = icon.as_deref().and_then(crate::site_icon::from_browser) {
                     self.give_icon(id, &icon, false, cx);
                 }
-                self.notify_toast(format!("{title} tarayıcıda dolduruldu"), cx);
+                self.notify_toast(tr!("Filled {title} in the browser", title), cx);
                 Response::Credentials {
                     username: details.username.as_ref().map(SecretString::try_clone),
                     password: details.password.as_ref().map(SecretString::try_clone),
@@ -102,7 +103,7 @@ impl VaultView {
             }
             Request::AutoFill { url } => {
                 if !is_web(&url) {
-                    return Response::error(ErrorCode::BadRequest, "geçersiz adres");
+                    return Response::error(ErrorCode::BadRequest, t("Invalid URL"));
                 }
                 // Several accounts can belong here: the one saved for this very address wins, then
                 // this subdomain, then the whole site; among equals the one used last, then a
@@ -123,7 +124,7 @@ impl VaultView {
                         (specificity(overview, &url), overview.used_at.unwrap_or(0), overview.favorite)
                     });
                 let Some(chosen) = chosen else {
-                    return Response::error(ErrorCode::NotFound, "otomatik doldurulacak giriş yok");
+                    return Response::error(ErrorCode::NotFound, t("No login available for autofill"));
                 };
                 match vault.details(chosen.id) {
                     Ok(details) => Response::Credentials {
@@ -140,7 +141,7 @@ impl VaultView {
                     Err(response) => return response,
                 };
                 let Some(vault) = self.vault.as_ref() else {
-                    return Response::error(ErrorCode::Locked, "Keycove kilitli");
+                    return Response::error(ErrorCode::Locked, t("Keycove is locked"));
                 };
                 let details = match vault.details(id) {
                     Ok(details) => details,
@@ -154,12 +155,12 @@ impl VaultView {
                         },
                         Err(error) => Response::error(ErrorCode::Failed, error.to_string()),
                     },
-                    None => Response::error(ErrorCode::NotFound, "Bu öğede doğrulayıcı yok"),
+                    None => Response::error(ErrorCode::NotFound, t("This item has no Authenticator")),
                 }
             }
             Request::OfferSave { url, username, password, icon } => {
                 if password.is_empty() || !is_web(&url) || username.expose().len() > 256 {
-                    return Response::error(ErrorCode::BadRequest, "eksik bilgi");
+                    return Response::error(ErrorCode::BadRequest, t("Missing information"));
                 }
                 if let Some(update) = self.save_state(&url, &username, &password) {
                     let icon = icon.as_deref().and_then(crate::site_icon::from_browser);
@@ -169,7 +170,7 @@ impl VaultView {
             }
             Request::OfferTotp { url, uri, secret, icon } => {
                 if !is_web(&url) {
-                    return Response::error(ErrorCode::BadRequest, "eksik bilgi");
+                    return Response::error(ErrorCode::BadRequest, t("Missing information"));
                 }
                 let totp = if let Some(uri) = uri {
                     Totp::from_uri(uri.expose()).ok()
@@ -180,7 +181,7 @@ impl VaultView {
                     None
                 };
                 let Some(totp) = totp else {
-                    return Response::error(ErrorCode::NotFound, "kurulum anahtarı bulunamadı");
+                    return Response::error(ErrorCode::NotFound, t("Setup key not found"));
                 };
                 if !self.totp_known(&totp) {
                     let icon = icon.as_deref().and_then(crate::site_icon::from_browser);
@@ -190,7 +191,7 @@ impl VaultView {
             }
             Request::BackupCodes { url, codes } => {
                 if !is_web(&url) || codes.is_empty() || codes.len() > 4096 {
-                    return Response::error(ErrorCode::BadRequest, "eksik bilgi");
+                    return Response::error(ErrorCode::BadRequest, t("Missing information"));
                 }
                 self.receive_backup_codes(&url, codes, cx);
                 Response::Ok
@@ -216,30 +217,30 @@ impl VaultView {
             }
             Request::Copy { text } => {
                 if text.is_empty() || text.len() > 4096 {
-                    return Response::error(ErrorCode::BadRequest, "kopyalanacak metin yok");
+                    return Response::error(ErrorCode::BadRequest, t("No text to copy"));
                 }
                 self.copy_from_browser(text.expose(), cx);
                 Response::Ok
             }
-            _ => Response::error(ErrorCode::BadRequest, "beklenmeyen istek"),
+            _ => Response::error(ErrorCode::BadRequest, t("Unexpected request")),
         }
     }
 
     /// The item, if it exists and belongs on the page; with `wide`, anywhere on the page's site.
     fn checked_item(&self, url: &str, item: &str, wide: bool) -> Result<ItemId, Response> {
-        let id = parse_id(item).ok_or_else(|| Response::error(ErrorCode::BadRequest, "geçersiz öğe"))?;
+        let id = parse_id(item).ok_or_else(|| Response::error(ErrorCode::BadRequest, t("Invalid item")))?;
         let entry = self
             .vault
             .as_ref()
             .and_then(|vault| vault.entry(id))
-            .ok_or_else(|| Response::error(ErrorCode::NotFound, "öğe bulunamadı"))?;
+            .ok_or_else(|| Response::error(ErrorCode::NotFound, t("Item not found")))?;
         let allowed = match placement(&entry.overview, url) {
             Some(Place::Here) => true,
             Some(Place::Nearby) => wide,
             None => false,
         };
         if entry.overview.trashed || !allowed {
-            return Err(Response::error(ErrorCode::WrongSite, "Bu öğe bu siteye ait değil"));
+            return Err(Response::error(ErrorCode::WrongSite, t("This item doesn’t belong to this site")));
         }
         Ok(id)
     }
@@ -289,12 +290,12 @@ impl VaultView {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         if password.is_empty() || !is_web(url) {
-            return Err("Parola boş".into());
+            return Err(t("Password is empty").into());
         }
         // Same site and same username: this is a password change.
         let existing = self.find_login(url, &username);
         let Some(vault) = self.vault.as_mut() else {
-            return Err("Keycove kilitli".into());
+            return Err(t("Keycove is locked").into());
         };
         let result = match existing {
             Some((_, details)) if details.password.as_ref().map(SecretString::expose) == Some(password.expose()) => {
@@ -311,7 +312,7 @@ impl VaultView {
                 let overview = vault.entry(id).map(|entry| entry.overview.clone());
                 match overview {
                     Some(overview) => vault.update(id, overview, Some(&details)).map(|()| (id, true)),
-                    None => return Err("Öğe bulunamadı".into()),
+                    None => return Err(t("Item not found").into()),
                 }
             }
             None => {
@@ -337,9 +338,9 @@ impl VaultView {
                 }
                 self.notify_toast(
                     if updated {
-                        format!("{title}: parola tarayıcıdan güncellendi")
+                        tr!("{title}: password updated from the browser", title)
                     } else {
-                        format!("{title} tarayıcıdan kaydedildi")
+                        tr!("Saved {title} from the browser", title)
                     },
                     cx,
                 );
@@ -439,11 +440,11 @@ impl VaultView {
                     && placement(&entry.overview, url) == Some(Place::Here)
             });
             if !fits {
-                return Err("Bu giriş artık bu siteye ait değil".into());
+                return Err(t("This login no longer belongs to this site").into());
             }
         }
         let Some(vault) = self.vault.as_mut() else {
-            return Err("Keycove kilitli".into());
+            return Err(t("Keycove is locked").into());
         };
         let (id, toast) = match login {
             Some(id) => {
@@ -453,11 +454,11 @@ impl VaultView {
                 if let Some(codes) = &backup_codes {
                     details.backup_codes = BackupCode::parse(codes.expose(), &details.backup_codes);
                 }
-                let mut overview = vault.entry(id).ok_or("Giriş bulunamadı")?.overview.clone();
+                let mut overview = vault.entry(id).ok_or(t("Login not found"))?.overview.clone();
                 overview.has_totp = true;
                 let title = overview.title.clone();
                 vault.update(id, overview, Some(&details)).map_err(|error| error.to_string())?;
-                (id, format!("{title}: iki adımlı doğrulama eklendi"))
+                (id, tr!("{title}: added two-step verification", title))
             }
             None => {
                 let title = totp
@@ -475,7 +476,7 @@ impl VaultView {
                     ..Details::default()
                 };
                 let id = vault.add(overview, &details).map_err(|error| error.to_string())?;
-                (id, format!("{title} doğrulayıcı olarak eklendi"))
+                (id, tr!("Added {title} as an Authenticator", title))
             }
         };
         // Codes the site hands out after the key is set up are offered for this item.

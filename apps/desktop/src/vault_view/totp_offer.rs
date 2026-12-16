@@ -7,6 +7,7 @@
 //! person copies them on the same site they are filled in, or, if the key was already kept a
 //! moment ago, offered for that item in the same window.
 
+use keycove_i18n::{t, tr};
 use super::VaultView;
 use super::bridge_api::TotpTarget;
 use crate::theme::{self, ACCENT, ACCENT_TEXT, DANGER, DIM, LINE, LINE_STRONG, MUTE, TEXT, WARN, icon, primary_button, px};
@@ -73,8 +74,8 @@ impl TotpOffer {
                 Some(codes) => self
                     .vault
                     .update(cx, |vault, cx| vault.save_backup_codes(id, codes, cx))
-                    .unwrap_or_else(|_| Err("Keycove kilitli".into())),
-                None => Err("Yedek kodları yapıştır".into()),
+                    .unwrap_or_else(|_| Err(t("Keycove is locked").into())),
+                None => Err(t("Paste backup codes").into()),
             }
         } else {
             // A copy goes in (through its setup link, which carries every setting), so the key
@@ -85,7 +86,7 @@ impl TotpOffer {
             let chosen = self.chosen;
             self.vault
                 .update(cx, |vault, cx| vault.save_totp_from_browser(&url, chosen, totp, codes, cx))
-                .unwrap_or_else(|_| Err("Keycove kilitli".into()))
+                .unwrap_or_else(|_| Err(t("Keycove is locked").into()))
         };
         match saved {
             Ok(()) => window.remove_window(),
@@ -124,7 +125,7 @@ impl TotpOffer {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child("Sitenin istediği kod"))
+                    .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(t("Code requested by the site")))
                     .child(
                         div()
                             .flex()
@@ -142,7 +143,7 @@ impl TotpOffer {
                                 div()
                                     .text_size(px(11.5))
                                     .text_color(rgb(if remaining <= 5 { WARN } else { MUTE }))
-                                    .child(format!("{remaining} sn")),
+                                    .child(tr!("{remaining} sec", remaining)),
                             ),
                     )
                     .children(self.label.clone().map(|label| {
@@ -206,7 +207,7 @@ impl TotpOffer {
                     }),
             )
             .when(replaces, |row| {
-                row.child(div().flex_shrink_0().text_size(px(10.5)).text_color(rgb(WARN)).child("var olanın yerine"))
+                row.child(div().flex_shrink_0().text_size(px(10.5)).text_color(rgb(WARN)).child(t("replace existing")))
             })
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.chosen = id;
@@ -274,7 +275,7 @@ impl Render for TotpOffer {
             .flex()
             .flex_col()
             .gap(px(5.))
-            .child(div().text_size(px(11.5)).font_weight(FontWeight::MEDIUM).text_color(rgb(DIM)).child("Yedek kodlar"))
+            .child(div().text_size(px(11.5)).font_weight(FontWeight::MEDIUM).text_color(rgb(DIM)).child(t("Backup codes")))
             .child(Input::new(&self.codes).h(px(CODES_HEIGHT)).font_family(theme::MONO).text_size(px(12.5)));
         let targets: Vec<(ItemId, String, String, bool)> =
             self.targets.iter().map(|target| (target.id, target.title.clone(), target.username.clone(), target.replaces)).collect();
@@ -282,25 +283,25 @@ impl Render for TotpOffer {
             div()
                 .text_size(px(12.))
                 .text_color(rgb(MUTE))
-                .child(format!("Az önce iki adımlı doğrulaması eklenen “{title}” öğesine kaydedilir; notlarından ayrı tutulur."))
+                .child(tr!("Save these codes separately from your notes in “{title}”, where you just added two-step verification.", title))
                 .into_any_element()
         } else if targets.is_empty() {
             div()
                 .text_size(px(12.))
                 .text_color(rgb(MUTE))
-                .child("Bu site için kayıtlı giriş yok; ayrı bir doğrulayıcı olarak eklenir.")
+                .child(t("No login saved for this site. The code will be added as a separate Authenticator."))
                 .into_any_element()
         } else {
             let mut choices: Vec<AnyElement> = targets
                 .into_iter()
                 .map(|(id, title, username, replaces)| self.choice(Some(id), title, username, replaces, cx))
                 .collect();
-            choices.push(self.choice(None, "Ayrı doğrulayıcı olarak".into(), String::new(), false, cx));
+            choices.push(self.choice(None, t("As a separate Authenticator").into(), String::new(), false, cx));
             div()
                 .flex()
                 .flex_col()
                 .gap(px(6.))
-                .child(div().text_size(px(11.5)).font_weight(FontWeight::MEDIUM).text_color(rgb(DIM)).child("Nereye eklensin?"))
+                .child(div().text_size(px(11.5)).font_weight(FontWeight::MEDIUM).text_color(rgb(DIM)).child(t("Where should this go?")))
                 .child(
                     div()
                         .id("totp-choices")
@@ -336,9 +337,9 @@ impl Render for TotpOffer {
                         div()
                             .min_w_0()
                             .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(if codes_only {
-                                "Yedek kodlar eklensin mi?"
+                                t("Add backup codes?")
                             } else {
-                                "İki adımlı doğrulama eklensin mi?"
+                                t("Add two-step verification?")
                             }))
                             .child(
                                 div()
@@ -365,11 +366,11 @@ impl Render for TotpOffer {
                         theme::secondary_button("totp-later")
                             .flex_1()
                             .h(px(36.))
-                            .child("Şimdi değil")
+                            .child(t("Not now"))
                             .on_click(|_, window, _| window.remove_window()),
                     )
                     .child(
-                        primary_button("totp-save", "Ekle")
+                        primary_button("totp-save", t("Add"))
                             .flex_1()
                             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                     ),
@@ -463,21 +464,21 @@ impl VaultView {
     /// Keeps backup codes with an item, apart from its notes.
     pub(super) fn save_backup_codes(&mut self, id: ItemId, codes: SecretString, cx: &mut Context<Self>) -> Result<(), String> {
         let Some(vault) = self.vault.as_mut() else {
-            return Err("Keycove kilitli".into());
+            return Err(t("Keycove is locked").into());
         };
         let mut details = vault.details(id).map_err(|error| error.to_string())?;
         details.backup_codes = BackupCode::parse(codes.expose(), &details.backup_codes);
         if details.backup_codes.is_empty() {
-            return Err("Kod bulunamadı".into());
+            return Err(t("No code found").into());
         }
-        let overview = vault.entry(id).ok_or("Öğe bulunamadı")?.overview.clone();
+        let overview = vault.entry(id).ok_or(t("Item not found"))?.overview.clone();
         let title = overview.title.clone();
         vault.update(id, overview, Some(&details)).map_err(|error| error.to_string())?;
         self.recent_totp = None;
         if self.selected == Some(id) {
             self.select(Some(id), cx);
         }
-        self.notify_toast(format!("{title}: yedek kodlar kaydedildi"), cx);
+        self.notify_toast(tr!("{title}: backup codes saved", title), cx);
         cx.notify();
         Ok(())
     }
@@ -504,7 +505,7 @@ impl VaultView {
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
-                title: Some("İki adımlı doğrulama · Keycove".into()),
+                title: Some(t("Two-step verification · Keycove").into()),
                 appears_transparent: true,
                 traffic_light_position: None,
             }),
@@ -525,7 +526,7 @@ impl VaultView {
             let codes_input = cx.new(|cx| {
                 let mut input = InputState::new(window, cx)
                     .multi_line(true)
-                    .placeholder("İsteğe bağlı: sitenin verdiği yedek kodlar");
+                    .placeholder(t("Optional backup codes from the site"));
                 if let Some(codes) = &codes {
                     input.set_value(codes.expose().to_owned(), window, cx);
                 }
@@ -576,7 +577,7 @@ impl VaultView {
                 self.totp_offer = Some(handle);
                 self.totp_offer_view = made;
             }
-            Err(error) => self.notify_toast(format!("2FA penceresi açılamadı: {error}"), cx),
+            Err(error) => self.notify_toast(tr!("Couldn’t open the 2FA window: {error}", error), cx),
         }
     }
 }

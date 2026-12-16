@@ -1,6 +1,7 @@
 //! Linking a standalone authenticator to the login it belongs to: the code moves into the login,
 //! so the login shows its 2FA code next to the password and the browser extension can fill it.
 
+use keycove_i18n::{t, tr};
 use super::{Category, VaultView};
 use crate::theme::{self, ACCENT_TEXT, DIM, MUTE, TEXT, icon, monogram, one_line, well};
 use gpui::prelude::*;
@@ -78,13 +79,13 @@ impl VaultView {
                 .map_err(|error| error.to_string())?
                 .totp
                 .take()
-                .ok_or("Bu doğrulayıcıda kod yok")?;
+                .ok_or(t("This Authenticator has no code"))?;
             let mut details = vault.details(login).map_err(|error| error.to_string())?;
             if details.totp.is_some() {
-                return Err("Bu girişte zaten bir doğrulayıcı var".into());
+                return Err(t("This login already has an Authenticator").into());
             }
             details.totp = Some(totp);
-            let mut overview = vault.entry(login).ok_or("Giriş bulunamadı")?.overview.clone();
+            let mut overview = vault.entry(login).ok_or(t("Login not found"))?.overview.clone();
             overview.has_totp = true;
             let title = overview.title.clone();
             vault.update(login, overview, Some(&details)).map_err(|error| error.to_string())?;
@@ -101,9 +102,9 @@ impl VaultView {
                 } else {
                     self.select(Some(login), cx);
                 }
-                self.notify_toast(format!("Doğrulayıcı “{title}” girişine bağlandı · eski kaydı çöp kutusunda"), cx);
+                self.notify_toast(tr!("Authenticator linked to “{title}” · Original item moved to Trash", title), cx);
             }
-            Err(error) => self.notify_toast(format!("Bağlanamadı: {error}"), cx),
+            Err(error) => self.notify_toast(tr!("Couldn’t link: {error}", error), cx),
         }
     }
 
@@ -129,7 +130,7 @@ impl VaultView {
             return Some(
                 theme::secondary_button("link-open")
                     .child(icon("Link", DIM, 13.))
-                    .child("Doğrulayıcı bağla")
+                    .child(t("Link Authenticator"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.link_open = true;
                         cx.notify();
@@ -164,21 +165,21 @@ impl VaultView {
                             .child(one_line(overview.title.clone()).text_size(px(12.5)).font_weight(FontWeight::MEDIUM))
                             .child(one_line(overview.subtitle.clone()).text_size(px(11.)).text_color(rgb(MUTE))),
                     )
-                    .when(score >= 2, |row| row.child(theme::chip("eşleşiyor", "Sparkle", true)))
-                    .child(div().text_size(px(12.)).text_color(rgb(ACCENT_TEXT)).font_weight(FontWeight::MEDIUM).child("Bağla"))
+                    .when(score >= 2, |row| row.child(theme::chip(t("match"), "Sparkle", true)))
+                    .child(div().text_size(px(12.)).text_color(rgb(ACCENT_TEXT)).font_weight(FontWeight::MEDIUM).child(t("Link")))
                     .on_click(cx.listener(move |this, _, _, cx| this.link(login, authenticator, cx))),
             )
         });
         let hidden = candidates.len() - shown.len();
         let (title, hint) = if from_login {
             (
-                "Doğrulayıcı bağla",
-                "Bu girişin 2FA kodu ayrı bir doğrulayıcı olarak kayıtlıysa buraya taşı; kod parolanın yanında görünür.",
+                t("Link Authenticator"),
+                t("If this login’s 2FA code is saved as a separate Authenticator, move it here to see the code next to your password."),
             )
         } else {
             (
-                "Bir girişe bağla",
-                "Bu kod bir hesabın 2FA'sı ise o girişe taşı; kod parolanın yanında görünür, tarayıcı eklentisi de doldurabilir.",
+                t("Link to a login"),
+                t("Move this 2FA code to its login to see it next to your password and fill it with the browser extension."),
             )
         };
         Some(
@@ -219,9 +220,9 @@ impl VaultView {
                             .text_color(rgb(DIM))
                             .hover(|style| style.text_color(rgb(TEXT)))
                             .child(if from_login {
-                                format!("Tüm doğrulayıcılar ({hidden} daha)")
+                                tr!("All authenticators ({hidden} more)", hidden)
                             } else {
-                                format!("Tüm girişler ({hidden} daha)")
+                                tr!("All logins ({hidden} more)", hidden)
                             })
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.link_open = true;

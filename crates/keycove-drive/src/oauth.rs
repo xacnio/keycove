@@ -1,6 +1,7 @@
 //! Google sign-in for a desktop app: the system browser, a one-shot loopback listener and PKCE
 //! (RFC 8252), so no password ever passes through Keycove and an intercepted code is useless.
 
+use keycove_i18n::t;
 use crate::{API, SCOPE, TOKEN_URL, Tokens, agent, client, now, offline, read, urlencode};
 use keycove_core::SecretString;
 use serde::Deserialize;
@@ -27,10 +28,10 @@ pub enum AuthError {
 impl std::fmt::Display for AuthError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            AuthError::NotConfigured => f.write_str("bu sürümde Google Drive desteği yok"),
-            AuthError::Cancelled => f.write_str("giriş iptal edildi"),
-            AuthError::TimedOut => f.write_str("tarayıcıda onay beklenirken süre doldu"),
-            AuthError::Denied => f.write_str("Google erişimi reddedildi"),
+            AuthError::NotConfigured => f.write_str(t("Google Drive isn’t available in this build")),
+            AuthError::Cancelled => f.write_str(t("Sign-in canceled")),
+            AuthError::TimedOut => f.write_str(t("Timed out waiting for approval in the browser")),
+            AuthError::Denied => f.write_str(t("Google denied access")),
             AuthError::Failed(reason) => f.write_str(reason),
         }
     }
@@ -95,7 +96,7 @@ pub fn authorize(
     let tokens: TokenResponse = serde_json::from_slice(&body).map_err(|e| failed(&e))?;
     let refresh = tokens
         .refresh_token
-        .ok_or_else(|| AuthError::Failed("Google kalıcı erişim vermedi; yeniden deneyin".into()))?;
+        .ok_or_else(|| AuthError::Failed(t("Google didn’t grant ongoing access. Try again").into()))?;
 
     #[derive(Deserialize)]
     struct About {
@@ -163,10 +164,10 @@ fn wait_for_code(listener: &TcpListener, state: &str, cancel: &AtomicBool) -> Re
             continue;
         }
         if let Some(code) = code {
-            respond(&mut stream, "200 OK", PAGE_DONE);
+            respond(&mut stream, "200 OK", &result_page(true));
             return Ok(code);
         }
-        respond(&mut stream, "200 OK", PAGE_DENIED);
+        respond(&mut stream, "200 OK", &result_page(false));
         return Err(match error.as_deref() {
             Some("access_denied") | None => AuthError::Denied,
             Some(other) => AuthError::Failed(other.to_owned()),
@@ -204,13 +205,16 @@ fn respond(stream: &mut TcpStream, status: &str, body: &str) {
     let _ = stream.write_all(response.as_bytes());
 }
 
-const PAGE_DONE: &str = "<!doctype html><meta charset=utf-8><title>Keycove</title>\
+fn result_page(connected: bool) -> String {
+    let (heading, message) = if connected {
+        (t("Keycove is connected to Google Drive ✓"), t("You can close this tab and return to Keycove."))
+    } else {
+        (t("Connection failed"), t("Return to Keycove to try again."))
+    };
+    format!("<!doctype html><meta charset=utf-8><title>Keycove</title>\
 <body style=\"margin:0;height:100vh;display:grid;place-items:center;background:#0d1117;color:#e6edf3;font-family:system-ui\">\
-<div style=\"text-align:center\"><h2>Keycove Google Drive'a bağlandı \u{2713}</h2><p style=\"opacity:.7\">Bu sekmeyi kapatıp Keycove'a dönebilirsiniz.</p></div>";
-
-const PAGE_DENIED: &str = "<!doctype html><meta charset=utf-8><title>Keycove</title>\
-<body style=\"margin:0;height:100vh;display:grid;place-items:center;background:#0d1117;color:#e6edf3;font-family:system-ui\">\
-<div style=\"text-align:center\"><h2>Bağlantı yapılmadı</h2><p style=\"opacity:.7\">Keycove'a dönüp yeniden deneyebilirsiniz.</p></div>";
+<div style=\"text-align:center\"><h2>{heading}</h2><p style=\"opacity:.7\">{message}</p></div>")
+}
 
 fn base64url(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";

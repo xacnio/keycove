@@ -2,6 +2,7 @@
 //! over stdin/stdout; it relays each message to the running Keycove app over the bridge pipe.
 //! It holds no keys and keeps nothing: every frame is wiped once relayed.
 
+use keycove_i18n::t;
 use keycove_bridge::pipe::{self, APP_EXE};
 use keycove_bridge::{ErrorCode, Reply, Response, encode, read_frame, write_frame};
 use serde::Deserialize;
@@ -54,19 +55,20 @@ fn launch_app(show: bool) -> bool {
 }
 
 fn main() -> std::io::Result<()> {
+    keycove_i18n::set(keycove_i18n::Lang::system());
     let mut input = std::io::stdin().lock();
     let mut output = std::io::stdout().lock();
     let mut connection: Option<File> = None;
     while let Some(frame) = read_frame(&mut input)? {
         let Ok(head) = serde_json::from_slice::<Head>(&frame) else {
-            reply(&mut output, 0, Response::error(ErrorCode::BadRequest, "unreadable message"))?;
+            reply(&mut output, 0, Response::error(ErrorCode::BadRequest, t("Couldn’t read message")))?;
             continue;
         };
         if head.kind == "launch" {
             let response = if launch_app(head.show) {
                 Response::Ok
             } else {
-                Response::error(ErrorCode::Failed, "Keycove başlatılamadı")
+                Response::error(ErrorCode::Failed, t("Couldn’t start Keycove"))
             };
             reply(&mut output, head.id, response)?;
             continue;
@@ -76,7 +78,7 @@ fn main() -> std::io::Result<()> {
             None => reply(
                 &mut output,
                 head.id,
-                Response::error(ErrorCode::NotRunning, "Keycove çalışmıyor"),
+                Response::error(ErrorCode::NotRunning, t("Keycove isn’t running")),
             )?,
         }
     }

@@ -1,0 +1,308 @@
+{
+  "extensionName": {
+    "message": "Keycove"
+  },
+  "extensionDescription": {
+    "message": "Keycove password manager: fill and save logins and get one-time codes."
+  },
+  "fillCommand": {
+    "message": "Fill the login on this page"
+  },
+  "addSite": {
+    "message": "Add a login for this site in Keycove"
+  },
+  "logins": {
+    "message": "Logins"
+  },
+  "generate": {
+    "message": "Generate password"
+  },
+  "connecting": {
+    "message": "Connecting…"
+  },
+  "newPassword": {
+    "message": "New password"
+  },
+  "length": {
+    "message": "Length"
+  },
+  "uppercase": {
+    "message": "Uppercase"
+  },
+  "lowercase": {
+    "message": "Lowercase"
+  },
+  "digits": {
+    "message": "Numbers"
+  },
+  "symbols": {
+    "message": "Symbols"
+  },
+  "defaultPreset": {
+    "message": "Default"
+  },
+  "safePreset": {
+    "message": "Compatible"
+  },
+  "safeHint": {
+    "message": "Works in URLs, forms, and SQL"
+  },
+  "allPreset": {
+    "message": "All"
+  },
+  "allowedSymbols": {
+    "message": "Allowed symbols"
+  },
+  "removeSymbols": {
+    "message": "Remove symbols the site doesn’t allow."
+  },
+  "avoidAmbiguous": {
+    "message": "Exclude similar characters"
+  },
+  "copy": {
+    "message": "Copy"
+  },
+  "copied": {
+    "message": "Copied"
+  },
+  "connectTitle": {
+    "message": "Connect to Keycove"
+  },
+  "pairInstructions": {
+    "message": "A confirmation window will open in Keycove. If the code matches this one, click $1."
+  },
+  "approve": {
+    "message": "Approve"
+  },
+  "pending": {
+    "message": "Waiting for approval…"
+  },
+  "retry": {
+    "message": "Try again"
+  },
+  "waiting": {
+    "message": "Waiting for approval in Keycove…"
+  },
+  "connected": {
+    "message": "Connected ✓ This window will close now."
+  },
+  "unlockFirst": {
+    "message": "Unlock Keycove first."
+  },
+  "denied": {
+    "message": "Pairing declined."
+  },
+  "timeout": {
+    "message": "Request timed out."
+  },
+  "notRunning": {
+    "message": "Keycove isn’t running."
+  },
+  "notFound": {
+    "message": "Keycove wasn’t found on this computer."
+  },
+  "connectFailed": {
+    "message": "Couldn’t connect."
+  },
+  "disconnected": {
+    "message": "Disconnected from Keycove"
+  },
+  "noResponse": {
+    "message": "Keycove didn’t respond"
+  },
+  "enterPassword": {
+    "message": "Enter your master password."
+  },
+  "vaultLocked": {
+    "message": "Vault locked"
+  },
+  "passwordHint": {
+    "message": "Unlock with your master password without opening the Keycove window."
+  },
+  "helloHint": {
+    "message": "Unlock with Windows Hello."
+  },
+  "masterPassword": {
+    "message": "Master password"
+  },
+  "unlock": {
+    "message": "Unlock"
+  },
+  "unlockHello": {
+    "message": "Unlock with Windows Hello"
+  },
+  "openInApp": {
+    "message": "Open in Keycove"
+  },
+  "unlockFailed": {
+    "message": "Couldn’t unlock."
+  },
+  "unlocking": {
+    "message": "Unlocking…"
+  },
+  "notInstalled": {
+    "message": "Keycove isn’t installed"
+  },
+  "installHint": {
+    "message": "This extension works with the Keycove desktop app, where your passwords stay in an encrypted vault. Download and install Keycove, then open it once so the extension can find it."
+  },
+  "download": {
+    "message": "Download Keycove"
+  },
+  "unresponsive": {
+    "message": "Keycove isn’t responding"
+  },
+  "busyHint": {
+    "message": "The app is running but didn’t respond. It may be busy."
+  },
+  "unreachable": {
+    "message": "Can’t reach Keycove"
+  },
+  "connectionHint": {
+    "message": "The extension couldn’t connect to the app."
+  },
+  "closed": {
+    "message": "Keycove is closed"
+  },
+  "backgroundHint": {
+    "message": "Keycove starts in the background without opening a window. You can unlock it here."
+  },
+  "launch": {
+    "message": "Start Keycove"
+  },
+  "launchFailed": {
+    "message": "Couldn’t start Keycove"
+  },
+  "launchHint": {
+    "message": "Try opening the app manually."
+  },
+  "launching": {
+    "message": "Starting…"
+  },
+  "pairBrowser": {
+    "message": "Connect this browser"
+  },
+  "pairHint": {
+    "message": "Approve this extension once in Keycove to give it access to your vault."
+  },
+  "connect": {
+    "message": "Connect"
+  },
+  "noVault": {
+    "message": "No vault yet"
+  },
+  "setupHint": {
+    "message": "Create your vault in the Keycove app."
+  },
+  "openApp": {
+    "message": "Open Keycove"
+  },
+  "unlockHint": {
+    "message": "Unlock in Keycove with your master password or Windows Hello."
+  },
+  "unlockInApp": {
+    "message": "Unlock in Keycove…"
+  },
+  "siteHint": {
+    "message": "When you visit a website, its logins appear here."
+  },
+  "listFailed": {
+    "message": "Couldn’t load logins."
+  },
+  "untitled": {
+    "message": "Untitled"
+  },
+  "noUsername": {
+    "message": "no username"
+  },
+  "copyCode": {
+    "message": "Copy one-time code"
+  },
+  "fill": {
+    "message": "Fill"
+  },
+  "thisSite": {
+    "message": "This site"
+  },
+  "noLoginsFor": {
+    "message": "No saved logins for $1."
+  },
+  "saveHint": {
+    "message": "Keycove will offer to save your login when you sign in."
+  },
+  "addInApp": {
+    "message": "Add in Keycove"
+  },
+  "otherLogins": {
+    "message": "Other logins for this site"
+  },
+  "openFailed": {
+    "message": "Couldn’t open Keycove."
+  },
+  "generateFailed": {
+    "message": "Can’t generate a password with these settings."
+  },
+  "veryStrong": {
+    "message": "Very strong"
+  },
+  "strong": {
+    "message": "Strong"
+  },
+  "fair": {
+    "message": "Fair"
+  },
+  "weak": {
+    "message": "Weak"
+  },
+  "strengthBits": {
+    "message": "$1 · $2 bits"
+  },
+  "strengthBit": {
+    "message": "$1 · $2 bit"
+  },
+  "asking": {
+    "message": "Checking with Keycove…"
+  },
+  "installApp": {
+    "message": "Keycove wasn’t found on this computer. Install the app and open it once."
+  },
+  "appBusy": {
+    "message": "Keycove didn’t respond. It may be busy. Try again shortly."
+  },
+  "startApp": {
+    "message": "Keycove isn’t running. Click its toolbar icon to start it."
+  },
+  "connectionError": {
+    "message": "Can’t reach Keycove: $1"
+  },
+  "connectHint": {
+    "message": "This browser isn’t connected to Keycove yet. Click the Keycove toolbar icon and choose $1."
+  },
+  "appLocked": {
+    "message": "Keycove is locked"
+  },
+  "genericError": {
+    "message": "Something went wrong"
+  },
+  "code": {
+    "message": "code"
+  },
+  "hasCode": {
+    "message": "One-time code available"
+  },
+  "noAuthenticator": {
+    "message": "No Authenticator for this site."
+  },
+  "noLogins": {
+    "message": "No saved logins for this site."
+  },
+  "generateStrong": {
+    "message": "Generate strong password"
+  },
+  "usePassword": {
+    "message": "Use this password"
+  },
+  "unlockAndRetry": {
+    "message": "Unlock Keycove, then click this field again."
+  }
+}

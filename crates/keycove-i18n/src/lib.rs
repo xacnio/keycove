@@ -1,15 +1,18 @@
-//! Keycove's languages: Turkish, which the code is written in, and English.
+//! Keycove's languages. The code is written in English; every other language is a catalog.
 //!
 //! Every text shown to a person goes through [`t`] (a fixed text) or [`tr!`] (a text with values
-//! in it). The Turkish text is the key: in Turkish it comes back as written, in English it is
-//! looked up in the catalog under `src/en/`. A text missing there shows in Turkish; the test at
-//! the bottom finds every `t("…")` and `tr!("…")` in the workspace and fails on a missing one.
+//! in it). The English text is the key: in English it comes back as written, in another language
+//! it is looked up in that language's catalog (Turkish: `src/tr/`). A text the catalog lacks
+//! shows in English. Logs and other texts nobody translates are plain English.
+//!
+//! Adding a language: a variant in [`Lang`] (code, name, system match), a catalog module like
+//! `tr`, and its arm in [`Lang::catalog`].
 //!
 //! ```ignore
 //! use keycove_i18n::{t, tr};
-//! div().child(t("Kasa kilitli"));
-//! let text = tr!("{what} kopyalandı · {seconds} sn sonra panodan silinecek", what, seconds);
-//! let count = tr!("{n} giriş", n = items.len()); // English catalog: "{n} {n|login|logins}"
+//! div().child(t("Vault locked"));
+//! let text = tr!("{what} copied · Clipboard clears in {seconds} sec", what, seconds);
+//! let count = tr!("{n} {n|login|logins}", n = items.len()); // Turkish catalog: "{n} giriş"
 //! ```
 
 use std::collections::HashMap;
@@ -17,22 +20,25 @@ use std::fmt::{Display, Write};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU8, Ordering};
 
-mod en;
+mod tr;
+
+type Catalog = &'static [&'static [(&'static str, &'static str)]];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
 pub enum Lang {
-    Tr,
     En,
+    Tr,
 }
 
 impl Lang {
-    pub const ALL: [Lang; 2] = [Lang::Tr, Lang::En];
+    pub const ALL: [Lang; 2] = [Lang::En, Lang::Tr];
 
-    /// The code kept in the settings: "tr", "en".
+    /// The code kept in the settings: "en", "tr".
     pub fn code(self) -> &'static str {
         match self {
-            Lang::Tr => "tr",
             Lang::En => "en",
+            Lang::Tr => "tr",
         }
     }
 
@@ -40,48 +46,56 @@ impl Lang {
         Lang::ALL.into_iter().find(|lang| lang.code() == code)
     }
 
-    /// The language's own name, the same in every language: "Türkçe", "English".
+    /// The language's own name, the same in every language: "English", "Türkçe".
     pub fn name(self) -> &'static str {
         match self {
-            Lang::Tr => "Türkçe",
             Lang::En => "English",
+            Lang::Tr => "Türkçe",
         }
     }
 
-    /// The system's display language: Turkish for a Turkish system, English otherwise.
+    /// The system's display language when Keycove has it, English otherwise.
     pub fn system() -> Lang {
-        match sys_locale::get_locale() {
-            Some(locale) if locale.to_lowercase().starts_with("tr") => Lang::Tr,
-            _ => Lang::En,
+        let locale = sys_locale::get_locale().unwrap_or_default().to_lowercase();
+        let code = locale.split(['-', '_']).next().unwrap_or_default();
+        Lang::from_code(code).unwrap_or(Lang::En)
+    }
+
+    /// The translations, English text to this language. English has none: it is the source.
+    fn catalog(self) -> Catalog {
+        match self {
+            Lang::En => &[],
+            Lang::Tr => tr::ALL,
         }
+    }
+
+    /// The catalog as a map, built on first use.
+    fn table(self) -> &'static HashMap<&'static str, &'static str> {
+        static TABLES: [OnceLock<HashMap<&'static str, &'static str>>; Lang::ALL.len()] = [const { OnceLock::new() }; Lang::ALL.len()];
+        TABLES[self as usize].get_or_init(|| self.catalog().iter().flat_map(|entries| entries.iter().copied()).collect())
+    }
+
+    /// `text` in this language; English when the catalog has no translation for it.
+    pub fn translate(self, text: &'static str) -> &'static str {
+        self.table().get(text).copied().unwrap_or(text)
     }
 }
 
-/// Turkish until [`set`] says otherwise, so tests see the texts as written.
-static CURRENT: AtomicU8 = AtomicU8::new(0);
+/// English until [`set`] says otherwise.
+static CURRENT: AtomicU8 = AtomicU8::new(Lang::En as u8);
 
 pub fn set(lang: Lang) {
     CURRENT.store(lang as u8, Ordering::Relaxed);
 }
 
 pub fn current() -> Lang {
-    match CURRENT.load(Ordering::Relaxed) {
-        1 => Lang::En,
-        _ => Lang::Tr,
-    }
-}
-
-fn english() -> &'static HashMap<&'static str, &'static str> {
-    static MAP: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
-    MAP.get_or_init(|| en::ALL.iter().flat_map(|entries| entries.iter().copied()).collect())
+    let code = CURRENT.load(Ordering::Relaxed);
+    Lang::ALL.into_iter().find(|lang| *lang as u8 == code).unwrap_or(Lang::En)
 }
 
 /// A fixed text in the language in use.
 pub fn t(text: &'static str) -> &'static str {
-    match current() {
-        Lang::Tr => text,
-        Lang::En => english().get(text).copied().unwrap_or(text),
-    }
+    current().translate(text)
 }
 
 /// Puts values into a translated text: `{name}` becomes the value of `name`, and
@@ -124,8 +138,8 @@ pub fn fill(template: &str, values: &[(&str, &dyn Display)]) -> String {
     out
 }
 
-/// A text with values, in the language in use: `tr!("{n} öğe", n = items.len())`, or with
-/// variables of the same name, `tr!("{app} ile eşleştir", app)`. Returns a `String`.
+/// A text with values, in the language in use: `tr!("{n} {n|item|items}", n = items.len())`, or with
+/// variables of the same name, `tr!("Pair with {app}", app)`. Returns a `String`.
 #[macro_export]
 macro_rules! tr {
     ($text:literal $(,)?) => {
@@ -162,15 +176,22 @@ mod tests {
         assert_eq!(fill("{n} {n|item|items}", &[("n", &1)]), "1 item");
         assert_eq!(fill("{{x}} {missing} {a}", &[("a", &"b")]), "{x} {missing} b");
         let app = "Discord";
-        assert_eq!(tr!("{app} ile eşleştir", app), "Discord ile eşleştir");
-        assert_eq!(tr!("{n} öğe", n = 2 + 2), "4 öğe");
+        assert_eq!(tr!("Pair with {app}", app), "Pair with Discord");
+        assert_eq!(fill(Lang::Tr.translate("Pair with {app}"), &[("app", &app)]), "Discord ile eşleştir");
+    }
+
+    #[test]
+    fn falls_back_to_english() {
+        assert_eq!(Lang::Tr.translate("Vault locked"), "Kasa kilitli");
+        assert_eq!(Lang::Tr.translate("A text nobody translated"), "A text nobody translated");
+        assert_eq!(Lang::En.translate("Vault locked"), "Vault locked");
     }
 
     #[test]
     fn languages_by_code() {
         assert_eq!(Lang::from_code("en"), Some(Lang::En));
         assert_eq!(Lang::from_code("xx"), None);
-        assert_eq!(current(), Lang::Tr);
+        assert_eq!(current(), Lang::En);
     }
 
     /// The body of the string literal `rest` starts in (after its opening quote), as written.
@@ -223,9 +244,9 @@ mod tests {
         }
     }
 
-    /// The catalog's entries as written in its source: lines of `("Türkçe", "English"),`.
-    fn catalog() -> Vec<(String, String)> {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/en");
+    /// A catalog's entries as written in its source: lines of `("English", "Türkçe"),`.
+    fn catalog(lang: Lang) -> Vec<(String, String)> {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join(lang.code());
         let mut entries = Vec::new();
         for file in std::fs::read_dir(&dir).unwrap().flatten() {
             let source = std::fs::read_to_string(file.path()).unwrap();
@@ -245,20 +266,22 @@ mod tests {
 
     #[test]
     fn finds_the_texts_in_source() {
-        let source = r#"x.set("a"); div().child(t("Kasa \"kilitli\"")); tr!("{n} öğe", n); keycove_i18n::t("Kilit"); split("b")"#;
+        let source = r#"x.set("a"); div().child(t("Vault \"locked\"")); tr!("{n} items", n); keycove_i18n::t("Lock"); split("b")"#;
         let mut keys = keys_in(source);
         keys.sort();
-        assert_eq!(keys, ["Kasa \\\"kilitli\\\"", "Kilit", "{n} öğe"]);
+        assert_eq!(keys, ["Lock", "Vault \\\"locked\\\"", "{n} items"]);
     }
 
+    /// Every text in the code has Turkish. A missing one would show in English; this keeps the
+    /// Turkish catalog complete.
     #[test]
-    fn every_text_has_english() {
+    fn every_text_has_turkish() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mut files = Vec::new();
         rust_files(&root.join("apps"), &mut files);
         rust_files(&root.join("crates"), &mut files);
-        files.retain(|file| !file.components().any(|part| part.as_os_str() == "en"));
-        let catalog = catalog();
+        files.retain(|file| !file.components().any(|part| part.as_os_str() == "tr"));
+        let catalog = catalog(Lang::Tr);
         let mut missing = Vec::new();
         for file in files {
             let source = std::fs::read_to_string(&file).unwrap();
@@ -270,12 +293,12 @@ mod tests {
         }
         missing.sort();
         missing.dedup();
-        assert!(missing.is_empty(), "{} texts without English:\n{}", missing.len(), missing.join("\n"));
+        assert!(missing.is_empty(), "{} texts without Turkish:\n{}", missing.len(), missing.join("\n"));
     }
 
     #[test]
     fn the_catalog_agrees_with_itself() {
-        let catalog = catalog();
+        let catalog = catalog(Lang::Tr);
         let mut conflicts = Vec::new();
         for (index, (key, value)) in catalog.iter().enumerate() {
             if let Some((_, other)) = catalog[..index].iter().find(|(known, _)| known == key)

@@ -1,5 +1,6 @@
 //! Settings for quick search: on or off, and the shortcut, recorded by pressing it.
 
+use keycove_i18n::{t, tr};
 use super::VaultView;
 use super::settings_page::section;
 use crate::global_key::{self, Shortcut};
@@ -110,7 +111,7 @@ impl VaultView {
             .bg(rgb(RAISED))
             .border_color(rgb(if page.recording { theme::ACCENT } else { theme::LINE }))
             .when(page.recording, |field| {
-                field.child(div().flex_1().text_size(px(12.5)).text_color(rgb(ACCENT_TEXT)).child("Yeni kısayola bas… (vazgeçmek için Esc)"))
+                field.child(div().flex_1().text_size(px(12.5)).text_color(rgb(ACCENT_TEXT)).child(t("Press a new shortcut… (Esc to cancel)")))
             })
             .when(!page.recording, |field| {
                 field
@@ -118,17 +119,17 @@ impl VaultView {
                     .child(
                         theme::secondary_button("shortcut-change")
                             .h(px(26.))
-                            .child("Değiştir")
+                            .child(t("Change"))
                             .on_click(cx.listener(|this, _, window, cx| this.record_shortcut(window, cx))),
                     )
             });
         let warning = (!page.recording && shortcut.clashes_with_altgr()).then(|| {
-            note(WARN, "Ctrl + Alt, Türkçe klavyede AltGr ile aynı: @ ya da € yazarken hızlı arama açılabilir.")
+            note(WARN, t("On Turkish keyboards, Ctrl + Alt is the same as AltGr. Typing @ or € may open quick search."))
         });
         section(
             "Search",
-            "Hızlı arama",
-            "Hangi programda olursan ol bu kısayol küçük bir arama penceresi açar: kullanıcı adını, parolayı ya da 2FA kodunu kopyalarsın, pencere kapanır ve yapıştırırsın. O programa ya da sayfaya uyan girişler en üstte çıkar.",
+            t("Quick search"),
+            t("Use this shortcut in any app to open a small search window. Copy a username, password, or 2FA code. The window closes so you can paste it. Logins that match the current app or page appear first."),
             div()
                 .flex()
                 .flex_col()
@@ -145,8 +146,8 @@ impl VaultView {
                         .child(
                             div()
                                 .flex_1()
-                                .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child("Kısayolla aç"))
-                                .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child("Keycove arka planda çalışırken de çalışır; kasa kilitliyse pencerede açabilirsin.")),
+                                .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child(t("Open with a shortcut")))
+                                .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(t("Works even when Keycove is running in the background. You can unlock your vault in the search window."))),
                         )
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_quick_search(cx))),
                 )
@@ -162,10 +163,10 @@ impl VaultView {
                             .gap_y(px(4.))
                             .text_size(px(11.))
                             .text_color(rgb(MUTE))
-                            .child(hint("Enter", "önerileni kopyala"))
-                            .child(hint("Shift + Enter", "kullanıcı adı"))
-                            .child(hint("Ctrl + Enter", "2FA kodu"))
-                            .child(hint("Esc", "kapat")),
+                            .child(hint("Enter", t("copy suggestion")))
+                            .child(hint("Shift + Enter", t("username")))
+                            .child(hint("Ctrl + Enter", t("2FA code")))
+                            .child(hint("Esc", t("close"))),
                     )
                 })
                 .into_any_element(),
@@ -224,13 +225,13 @@ impl VaultView {
         };
         section(
             "Globe",
-            keycove_i18n::t("Dil"),
-            keycove_i18n::t("Keycove'un metinleri. Sistem dili Türkçe değilse İngilizce gösterilir."),
+            t("Language"),
+            t("Keycove uses English unless your system language is Turkish."),
             div()
                 .flex()
                 .flex_wrap()
                 .gap(px(6.))
-                .child(option("", keycove_i18n::tr!("Sistem ({name})", name = system.name())))
+                .child(option("", tr!("System ({name})", name = system.name())))
                 .children(keycove_i18n::Lang::ALL.map(|lang| option(lang.code(), lang.name().to_owned())))
                 .into_any_element(),
         )

@@ -4,6 +4,7 @@
 //! Windows registers the shortcut with `RegisterHotKey` on a thread of its own. macOS and Linux
 //! come later; there the shortcut reports itself unavailable.
 
+use keycove_i18n::t;
 use futures::channel::mpsc::UnboundedSender;
 use keycove_core::apps::Focus;
 use serde::{Deserialize, Serialize};
@@ -35,15 +36,15 @@ impl Shortcut {
         let key = match key {
             "space" => "Space".to_owned(),
             key if key.len() == 1 && key.chars().all(|c| c.is_ascii_alphanumeric()) => key.to_ascii_uppercase(),
-            _ => return Err("Boşluk, bir harf (A–Z) ya da bir rakam seç."),
+            _ => return Err(t("Choose Space, a letter (A–Z), or a number.")),
         };
         if !(ctrl || alt || win) {
-            return Err("Ctrl, Alt ya da Windows tuşundan en az birini de basılı tut.");
+            return Err(t("Also hold down Ctrl, Alt, or the Windows key."));
         }
         Ok(Self { ctrl, alt, shift, win, key })
     }
 
-    /// The keys one by one, for drawing them as key caps: "Ctrl", "Shift", "Boşluk".
+    /// The keys one by one, for drawing them as key caps: "Ctrl", "Shift", "Space".
     pub fn parts(&self) -> Vec<&str> {
         let mut parts = Vec::new();
         for (on, name) in [(self.ctrl, "Ctrl"), (self.alt, "Alt"), (self.shift, "Shift"), (self.win, "Win")] {
@@ -51,7 +52,7 @@ impl Shortcut {
                 parts.push(name);
             }
         }
-        parts.push(if self.key == "Space" { "Boşluk" } else { &self.key });
+        parts.push(if self.key == "Space" { t("Space") } else { &self.key });
         parts
     }
 
@@ -112,6 +113,7 @@ pub fn restore(window: isize) {
 #[cfg(windows)]
 mod imp {
     use super::{Pressed, Shortcut};
+    use keycove_i18n::t;
     use futures::channel::mpsc::UnboundedSender;
     use keycove_core::apps::{Focus, Platform};
     use windows::Win32::Foundation::{BOOL, CloseHandle, HWND, LPARAM, WPARAM};
@@ -158,7 +160,7 @@ mod imp {
     }
 
     pub fn register(shortcut: &Shortcut, sender: UnboundedSender<Pressed>) -> Result<Handle, String> {
-        let key = virtual_key(&shortcut.key).ok_or("Bu tuş kullanılamıyor.")?;
+        let key = virtual_key(&shortcut.key).ok_or(t("This key can’t be used."))?;
         let mut modifiers = MOD_NOREPEAT;
         for (on, flag) in [(shortcut.ctrl, MOD_CONTROL), (shortcut.alt, MOD_ALT), (shortcut.shift, MOD_SHIFT), (shortcut.win, MOD_WIN)] {
             if on {
@@ -166,7 +168,7 @@ mod imp {
             }
         }
         if modifiers == MOD_NOREPEAT {
-            return Err("En az bir değiştirici tuş gerekli.".into());
+            return Err(t("At least one modifier key is required.").into());
         }
         let (ready, outcome) = std::sync::mpsc::channel::<Result<u32, String>>();
         std::thread::Builder::new()
@@ -183,7 +185,7 @@ mod imp {
         // the thread ends.
         unsafe {
             if RegisterHotKey(None, ID, modifiers, key).is_err() {
-                let _ = ready.send(Err("Bu kısayolu başka bir program kullanıyor; başka bir tuş seç.".into()));
+                let _ = ready.send(Err(t("Another program uses this shortcut. Choose a different key.").into()));
                 return;
             }
             let _ = ready.send(Ok(GetCurrentThreadId()));
@@ -361,13 +363,14 @@ mod imp {
 #[cfg(not(windows))]
 mod imp {
     use super::{Pressed, Shortcut};
+    use keycove_i18n::t;
     use futures::channel::mpsc::UnboundedSender;
     use keycove_core::apps::Focus;
 
     pub struct Handle;
 
     pub fn register(_: &Shortcut, _: UnboundedSender<Pressed>) -> Result<Handle, String> {
-        Err("Hızlı arama kısayolu bu sistemde henüz yok.".into())
+        Err(t("Quick search shortcuts aren’t available on this system yet.").into())
     }
 
     pub fn focused() -> Pressed {
@@ -388,7 +391,7 @@ mod tests {
     #[test]
     fn labels_and_defaults() {
         let shortcut = Shortcut::default();
-        assert_eq!(shortcut.label(), "Ctrl + Shift + Boşluk");
+        assert_eq!(shortcut.label(), "Ctrl + Shift + Space");
         let other = Shortcut { ctrl: true, alt: true, shift: false, win: false, key: "K".into() };
         assert_eq!(other.label(), "Ctrl + Alt + K");
         assert!(other.clashes_with_altgr() && !shortcut.clashes_with_altgr());

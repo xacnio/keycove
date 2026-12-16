@@ -2,6 +2,7 @@
 //! opt-out, DPAPI for the device-held Secret Key, and a clipboard that keeps secrets out of
 //! clipboard history.
 
+use keycove_i18n::{t, tr};
 use gpui::Window;
 
 #[cfg(windows)]
@@ -146,14 +147,14 @@ pub fn set_registry_default(key: &str, value: &str) -> Result<(), String> {
             None,
         );
         if status.is_err() {
-            return Err(format!("kayıt defteri: {key}"));
+            return Err(tr!("Registry: {key}", key));
         }
         let wide: Vec<u16> = value.encode_utf16().chain([0]).collect();
         let bytes = std::slice::from_raw_parts(wide.as_ptr().cast::<u8>(), wide.len() * 2);
         let status = RegSetValueExW(handle, PCWSTR::null(), 0, REG_SZ, Some(bytes));
         let _ = RegCloseKey(handle);
         if status.is_err() {
-            return Err(format!("kayıt defteri: {key}"));
+            return Err(tr!("Registry: {key}", key));
         }
     }
     Ok(())
@@ -356,7 +357,7 @@ pub fn autostart_enabled() -> bool {
 pub fn set_autostart(on: bool) -> Result<(), String> {
     // A development build would leave Windows starting a file in target\debug.
     if cfg!(debug_assertions) {
-        return Err("Geliştirme sürümünde Windows ile başlatma kapalı".into());
+        return Err(t("Start with Windows is disabled in development builds").into());
     }
     #[cfg(windows)]
     {
@@ -368,7 +369,7 @@ pub fn set_autostart(on: bool) -> Result<(), String> {
             let _ = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, &key, &name) };
             return Ok(());
         }
-        let command = autostart_command().ok_or("Uygulamanın yolu bulunamadı")?;
+        let command = autostart_command().ok_or(t("Couldn’t find the app path"))?;
         let wide: Vec<u16> = command.encode_utf16().chain([0]).collect();
         // SAFETY: the buffer and its byte length describe the same NUL-terminated string.
         let status = unsafe {
@@ -381,12 +382,12 @@ pub fn set_autostart(on: bool) -> Result<(), String> {
                 (wide.len() * 2) as u32,
             )
         };
-        status.ok().map_err(|error| format!("Başlangıç kaydı yazılamadı: {}", error.message()))
+        status.ok().map_err(|error| tr!("Couldn’t save the startup entry: {error}", error = error.message()))
     }
     #[cfg(not(windows))]
     {
         let _ = on;
-        Err("Bu sistemde desteklenmiyor".into())
+        Err(t("Not supported on this system").into())
     }
 }
 

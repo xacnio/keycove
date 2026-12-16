@@ -32,7 +32,7 @@ function connect() {
     const code = /not found|forbidden/i.test(reason) ? "no_host" : "not_running";
     for (const [id, waiter] of pending) {
       pending.delete(id);
-      waiter({ type: "error", code, message: reason || "Keycove bağlantısı kapandı" });
+      waiter({ type: "error", code, message: reason || chrome.i18n.getMessage("disconnected") });
     }
   });
 }
@@ -88,7 +88,7 @@ async function callOnce(request) {
     const limit =
       request.type === "pair" ? PAIR_TIMEOUT_MS : /^unlock_/.test(request.type) ? UNLOCK_TIMEOUT_MS : CALL_TIMEOUT_MS;
     setTimeout(() => {
-      if (pending.delete(id)) resolve({ type: "error", code: "timeout", message: "Keycove yanıt vermedi" });
+      if (pending.delete(id)) resolve({ type: "error", code: "timeout", message: chrome.i18n.getMessage("noResponse") });
     }, limit);
   });
 }
@@ -266,7 +266,7 @@ async function handle(message, sender) {
       // not kept anywhere here.
       if (fromPage) return { error: "denied" };
       const password = typeof message.password === "string" ? message.password : "";
-      if (!password || password.length > 1024) return { error: "bad_request", message: "Ana parolayı yaz." };
+      if (!password || password.length > 1024) return { error: "bad_request", message: chrome.i18n.getMessage("enterPassword") };
       const reply = await call({ type: "unlock_password", password });
       return reply.type === "ok" ? { ok: true } : { error: reply.code, message: reply.message };
     }

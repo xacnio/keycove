@@ -5,6 +5,7 @@
 //! issued it, when it runs out and its fingerprint. Checking a key tells whether it is the one
 //! the certificate was made for, the mix-up that breaks a server's TLS.
 
+use keycove_i18n::t;
 use der::{Decode, DecodePem, Encode};
 use der::asn1::{Ia5StringRef, PrintableStringRef, TeletexStringRef, Utf8StringRef};
 use der::oid::ObjectIdentifier;
@@ -28,13 +29,22 @@ const ED25519: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.101.112");
 /// Days before the end that count as running out.
 pub const SOON_DAYS: i64 = 30;
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CertError {
-    #[error("Sertifika bulunamadı: -----BEGIN CERTIFICATE----- ile başlayan PEM metnini yapıştır.")]
     NotACertificate,
-    #[error("Sertifika okunamadı; metin eksik ya da bozuk olabilir.")]
     Damaged,
 }
+
+impl std::fmt::Display for CertError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotACertificate => f.write_str(t("Certificate not found. Paste PEM text starting with -----BEGIN CERTIFICATE-----.")),
+            Self::Damaged => f.write_str(t("Couldn’t read the certificate. The text may be incomplete or damaged.")),
+        }
+    }
+}
+
+impl std::error::Error for CertError {}
 
 /// What Keycove shows of a certificate.
 #[derive(Debug, Clone, PartialEq, Eq)]

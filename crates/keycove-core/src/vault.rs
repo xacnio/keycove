@@ -9,6 +9,7 @@
 //! Every blob's context names its purpose and binds the vault id, item id and (for content)
 //! the revision, so blobs cannot be swapped between items, vaults or purposes.
 
+use keycove_i18n::t;
 use crate::encoding::{from_secret_json, to_secret_json};
 use crate::{Details, Error, ItemId, Overview, Result, VaultId};
 use keycove_crypto::kdf::SALT_LEN;
@@ -299,7 +300,7 @@ impl UnlockedVault {
     pub fn details(&self, id: ItemId) -> Result<Details> {
         let (item_key, revision, sealed, _) = self.load_item(id)?;
         let plaintext = open(&item_key, &sealed, &self.content_context("details", id, revision))
-            .map_err(|_| Error::Corrupt("item details do not open"))?;
+            .map_err(|_| Error::Corrupt(t("item details do not open")))?;
         from_secret_json(&plaintext)
     }
 
@@ -529,19 +530,19 @@ fn read_header(conn: &Connection) -> Result<Header> {
     let get = |key: &str| -> Result<Vec<u8>> {
         conn.query_row("SELECT value FROM meta WHERE key = ?1", params![key], |row| row.get(0))
             .optional()?
-            .ok_or(Error::Corrupt("missing vault header"))
+            .ok_or(Error::Corrupt(t("missing vault header")))
     };
     let format = u32::from_le_bytes(
         get("format")?
             .try_into()
-            .map_err(|_| Error::Corrupt("bad format field"))?,
+            .map_err(|_| Error::Corrupt(t("bad format field")))?,
     );
     if format > FORMAT {
         return Err(Error::UnsupportedFormat(format));
     }
     let kdf = get("kdf")?;
     if kdf.len() != 12 {
-        return Err(Error::Corrupt("bad key derivation field"));
+        return Err(Error::Corrupt(t("bad key derivation field")));
     }
     let word = |at: usize| u32::from_le_bytes(kdf[at..at + 4].try_into().expect("4 bytes"));
     let kdf = KdfParams {
@@ -552,11 +553,11 @@ fn read_header(conn: &Connection) -> Result<Header> {
     kdf.validate()?;
     Ok(Header {
         format,
-        vault_id: VaultId::from_slice(&get("vault_id")?).ok_or(Error::Corrupt("bad vault id"))?,
+        vault_id: VaultId::from_slice(&get("vault_id")?).ok_or(Error::Corrupt(t("bad vault id")))?,
         kdf,
         salt: get("salt")?
             .try_into()
-            .map_err(|_| Error::Corrupt("bad salt"))?,
+            .map_err(|_| Error::Corrupt(t("bad salt")))?,
         wrapped_vault_key: get("vault_key")?,
         check: get("check")?,
     })
@@ -576,13 +577,13 @@ fn load_entries(conn: &Connection, header: &Header, vault_key: &Key, section_key
     let mut entries = Vec::new();
     for row in rows {
         let (id, revision, sealed, protected) = row?;
-        let id = ItemId::from_slice(&id).ok_or(Error::Corrupt("bad item id"))?;
+        let id = ItemId::from_slice(&id).ok_or(Error::Corrupt(t("bad item id")))?;
         let (sealed, key, purpose) = match (&protected, section_key) {
             (Some(protected), Some(section_key)) => (protected, section_key, "protected-overview"),
             _ => (&sealed, vault_key, "overview"),
         };
         let plaintext = open(key, sealed, &content_context(header, purpose, id, revision))
-            .map_err(|_| Error::Corrupt("item overview does not open"))?;
+            .map_err(|_| Error::Corrupt(t("item overview does not open")))?;
         entries.push(Entry {
             id,
             revision,

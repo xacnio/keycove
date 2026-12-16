@@ -6,6 +6,7 @@
 //! program, or whose site the browser is showing. A login copied from a moment ago stays at the
 //! top with its next field ready: username, then password, then the 2FA code.
 
+use keycove_i18n::{t, tr};
 use crate::app::Keycove;
 use crate::global_key::{self, Pressed};
 use crate::secure_input::{SecureInput, SecureInputEvent};
@@ -89,7 +90,7 @@ pub fn open(root: WeakEntity<Keycove>, asks: UnboundedSender<QuickAsk>, pressed:
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
-                    title: Some("Keycove hızlı arama".into()),
+                    title: Some(t("Keycove quick search").into()),
                     appears_transparent: true,
                     traffic_light_position: None,
                 }),
@@ -147,8 +148,8 @@ pub struct QuickView {
 
 impl QuickView {
     fn new(root: WeakEntity<Keycove>, asks: UnboundedSender<QuickAsk>, pressed: Pressed, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Ara: site, kullanıcı, uygulama…"));
-        let password = cx.new(|cx| SecureInput::new("Ana parola", cx));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(t("Search sites, users, apps…")));
+        let password = cx.new(|cx| SecureInput::new(t("Master password"), cx));
         let mut subscriptions = vec![
             cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -438,7 +439,7 @@ impl QuickView {
                     .justify_center()
                     .text_size(px(12.5))
                     .text_color(rgb(MUTE))
-                    .child(if query.trim().is_empty() { "Kasada giriş yok" } else { "Sonuç yok" }),
+                    .child(if query.trim().is_empty() { t("No logins in this vault") } else { t("No results") }),
             );
         }
         for (index, row) in rows.iter().enumerate() {
@@ -465,7 +466,7 @@ impl QuickView {
                 .text_color(rgb(if done { theme::SUCCESS } else { DIM }))
                 .when(!done, |button| button.cursor_pointer().hover(|style| style.bg(rgb(theme::HOVER)).text_color(rgb(TEXT))))
                 .child(icon(if done { "Check" } else { "Link" }, if done { theme::SUCCESS } else { MUTE }, 12.))
-                .child(if done { format!("{app} eşleşti") } else { format!("{app} ile eşleştir") })
+                .child(if done { tr!("Paired with {app}", app) } else { tr!("Pair with {app}", app) })
                 .when(!done, |button| button.on_click(cx.listener(move |this, _, _, cx| this.link(id, cx))))
         });
 
@@ -486,7 +487,7 @@ impl QuickView {
                     .child(icon(if focus.is_browser() { "Globe" } else { "Monitor" }, MUTE, 12.))
                     .child(theme::one_line(focus.label()).text_color(rgb(DIM)).max_w(px(260.)))
                     .when(fitting > 0 && query.trim().is_empty(), |line| {
-                        line.child(format!("· {fitting} uygun"))
+                        line.child(tr!("· {fitting} {fitting|match|matches}", fitting))
                     })
             }))
             .child(list)
@@ -504,8 +505,8 @@ impl QuickView {
                     .children(self.error.clone().map(|error| div().text_color(rgb(theme::DANGER)).child(error)))
                     .when(self.error.is_none(), |footer| {
                         footer
-                            .child(hint("↵", "Kopyala"))
-                            .child(hint("⇧↵", "Kullanıcı"))
+                            .child(hint("↵", t("Copy")))
+                            .child(hint("⇧↵", t("Username")))
                             .child(hint("Ctrl ↵", "2FA"))
                     })
                     .child(div().flex_1())
@@ -549,8 +550,8 @@ impl QuickView {
                     })
                     .unwrap_or_else(|_| "2FA".into()),
                 QuickField::Code => "2FA".into(),
-                QuickField::Username => "Kullanıcı".into(),
-                QuickField::Password => "Parola".into(),
+                QuickField::Username => t("Username").into(),
+                QuickField::Password => t("Password").into(),
             };
             let glyph = match field {
                 QuickField::Username => "User",
@@ -559,7 +560,7 @@ impl QuickView {
             };
             actions = actions.child(
                 div()
-                    .id(SharedString::from(format!("copy-{index}-{}", field.label())))
+                    .id(SharedString::from(format!("copy-{index}-{}", field.label_key())))
                     .h(px(24.))
                     .px(px(7.))
                     .rounded(px(6.))
@@ -588,11 +589,11 @@ impl QuickView {
             );
         }
         let tag = if is_pinned {
-            Some(("Az önce", ACCENT_TEXT))
+            Some((t("Just now"), ACCENT_TEXT))
         } else {
             match row.reason {
-                Some(Reason::App) => Some(("Bu uygulama", ACCENT_TEXT)),
-                Some(Reason::Site | Reason::Title) => Some(("Bu pencere", DIM)),
+                Some(Reason::App) => Some((t("This app"), ACCENT_TEXT)),
+                Some(Reason::Site | Reason::Title) => Some((t("This window"), DIM)),
                 None => None,
             }
         };
@@ -659,16 +660,16 @@ impl QuickView {
             .gap(px(12.))
             .px(px(90.))
             .child(theme::logo_tile(40.))
-            .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child("Kasa kilitli"))
+            .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(t("Vault locked")))
             .child(
                 div()
                     .text_size(px(12.5))
                     .text_color(rgb(DIM))
-                    .child(if password { "Ana parolanla aç; Keycove'un penceresi açılmaz." } else { "Keycove'da aç." }),
+                    .child(if password { t("Unlock with your master password without opening the Keycove window.") } else { t("Open in Keycove.") }),
             )
             .when(password, |column| {
                 column.child(div().w_full().child(self.password.clone())).child(
-                    theme::primary_button("quick-unlock", if busy { "Açılıyor…" } else { "Kilidi aç" })
+                    theme::primary_button("quick-unlock", if busy { t("Unlocking…") } else { t("Unlock") })
                         .w_full()
                         .on_click(cx.listener(|this, _, window, cx| this.unlock(window, cx))),
                 )
@@ -679,13 +680,13 @@ impl QuickView {
                         .w_full()
                         .h(px(36.))
                         .child(icon("Hello", DIM, 14.))
-                        .child("Windows Hello ile aç")
+                        .child(t("Unlock with Windows Hello"))
                         .on_click(cx.listener(|this, _, _, cx| this.hello(cx))),
                 )
             })
             .when(!password && !hello, |column| {
                 column.child(
-                    theme::primary_button("quick-main", "Keycove'u aç").on_click(cx.listener(|this, _, window, _| {
+                    theme::primary_button("quick-main", t("Open Keycove")).on_click(cx.listener(|this, _, window, _| {
                         let _ = this.asks.unbounded_send(QuickAsk::ShowMain);
                         this.close(false, window);
                     })),
@@ -705,8 +706,8 @@ impl QuickView {
             .justify_center()
             .gap(px(12.))
             .child(theme::logo_tile(40.))
-            .child(div().text_size(px(14.)).text_color(rgb(DIM)).child("Kasanı Keycove'un penceresinde aç."))
-            .child(theme::primary_button("quick-main", "Keycove'u aç").on_click(cx.listener(|this, _, window, _| {
+            .child(div().text_size(px(14.)).text_color(rgb(DIM)).child(t("Open your vault in the Keycove window.")))
+            .child(theme::primary_button("quick-main", t("Open Keycove")).on_click(cx.listener(|this, _, window, _| {
                 let _ = this.asks.unbounded_send(QuickAsk::ShowMain);
                 this.close(false, window);
             })))

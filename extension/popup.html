@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="tr">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <link rel="stylesheet" href="ui.css">
@@ -12,22 +12,22 @@
       Keycove
     </div>
     <div id="site" class="site"></div>
-    <button id="add" class="icon" title="Bu site için Keycove'da giriş ekle" hidden>
+    <button id="add" class="icon" data-i18n-title="addSite" hidden>
       <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
     </button>
   </header>
 
   <nav id="tabs" class="tabs" hidden>
-    <button class="tab on" data-tab="logins">Girişler</button>
-    <button class="tab" data-tab="generator">Parola üret</button>
+    <button class="tab on" data-tab="logins" data-i18n="logins"></button>
+    <button class="tab" data-tab="generator" data-i18n="generate"></button>
   </nav>
 
-  <main id="main"><p class="note">Bağlanıyor…</p></main>
+  <main id="main"><p class="note" data-i18n="connecting"></p></main>
 
   <section id="generator" class="generator" hidden>
     <div class="output">
       <div id="password" class="password mono" aria-live="polite"></div>
-      <button id="regen" class="icon" title="Yeni parola">
+      <button id="regen" class="icon" data-i18n-title="newPassword">
         <svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/><path d="M4 3v5h5"/><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M20 21v-5h-5"/></svg>
       </button>
     </div>
@@ -35,31 +35,32 @@
 
     <div class="form">
       <div class="field length">
-        <label for="length">Uzunluk</label>
+        <label for="length" data-i18n="length"></label>
         <input id="length" type="range" min="8" max="64" step="1">
         <input id="length-num" class="num" type="number" min="8" max="64">
       </div>
-      <label class="check"><input type="checkbox" data-class="uppercase">Büyük harf <span class="hint mono">A–Z</span></label>
-      <label class="check"><input type="checkbox" data-class="lowercase">Küçük harf <span class="hint mono">a–z</span></label>
-      <label class="check"><input type="checkbox" data-class="digits">Rakam <span class="hint mono">0–9</span></label>
+      <label class="check"><input type="checkbox" data-class="uppercase"><span data-i18n="uppercase"></span> <span class="hint mono">A–Z</span></label>
+      <label class="check"><input type="checkbox" data-class="lowercase"><span data-i18n="lowercase"></span> <span class="hint mono">a–z</span></label>
+      <label class="check"><input type="checkbox" data-class="digits"><span data-i18n="digits"></span> <span class="hint mono">0–9</span></label>
       <div class="check-row">
-        <label class="check"><input type="checkbox" data-class="symbols">Sembol</label>
+        <label class="check"><input type="checkbox" data-class="symbols"><span data-i18n="symbols"></span></label>
         <span id="presets" class="presets">
-          <button class="link" data-preset="default">Varsayılan</button>
-          <button class="link" data-preset="safe" title="URL, form ve SQL'de sorun çıkarmayanlar">Sorunsuz</button>
-          <button class="link" data-preset="all">Tümü</button>
+          <button class="link" data-preset="default" data-i18n="defaultPreset"></button>
+          <button class="link" data-preset="safe" data-i18n-title="safeHint" data-i18n="safePreset"></button>
+          <button class="link" data-preset="all" data-i18n="allPreset"></button>
         </span>
       </div>
       <div id="symbol-box" class="symbols">
-        <input id="symbol-set" class="text mono" spellcheck="false" autocomplete="off" aria-label="İzin verilen semboller">
-        <span class="hint">Sitenin kabul etmediği sembolleri buradan sil.</span>
+        <input id="symbol-set" class="text mono" spellcheck="false" autocomplete="off" data-i18n-label="allowedSymbols">
+        <span class="hint" data-i18n="removeSymbols"></span>
       </div>
-      <label class="check"><input id="ambiguous" type="checkbox">Karışan karakterleri çıkar <span class="hint mono">0 O 1 l I</span></label>
+      <label class="check"><input id="ambiguous" type="checkbox"><span data-i18n="avoidAmbiguous"></span> <span class="hint mono">0 O 1 l I</span></label>
     </div>
 
-    <button id="copy" class="primary wide">Kopyala</button>
+    <button id="copy" class="primary wide" data-i18n="copy"></button>
   </section>
 
+  <script src="localize.js"></script>
   <script src="popup.js" type="module"></script>
 </body>
 </html>

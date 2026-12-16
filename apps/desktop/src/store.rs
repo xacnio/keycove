@@ -1,5 +1,6 @@
 //! Where the vault, the device-held Secret Key and settings live on disk.
 
+use keycove_i18n::t;
 use keycove_crypto::AccountSecretKey;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -160,7 +161,7 @@ pub fn read_export(path: &std::path::Path) -> Result<keycove_crypto::SecretBytes
         });
         let mut text = zeroize::Zeroizing::new(String::with_capacity(bytes.len()));
         for unit in char::decode_utf16(units) {
-            text.push(unit.map_err(|_| "Dosya okunamadı: geçersiz UTF-16".to_owned())?);
+            text.push(unit.map_err(|_| t("Couldn’t read file: invalid UTF-16").to_owned())?);
         }
         Ok(keycove_crypto::SecretBytes::from_slice(text.as_bytes()))
     };
@@ -169,7 +170,7 @@ pub fn read_export(path: &std::path::Path) -> Result<keycove_crypto::SecretBytes
         [0xfe, 0xff, ..] => utf16(false),
         _ => {
             let text = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes);
-            std::str::from_utf8(text).map_err(|_| "Dosya UTF-8 değil".to_owned())?;
+            std::str::from_utf8(text).map_err(|_| t("File isn’t encoded in UTF-8").to_owned())?;
             Ok(keycove_crypto::SecretBytes::from_slice(text))
         }
     }

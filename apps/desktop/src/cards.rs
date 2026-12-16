@@ -4,6 +4,7 @@
 //! `data/cards.bin`, built by `scripts/build_card_data.py` from open BIN lists (see
 //! THIRD_PARTY_NOTICES.md). Nothing about a card ever leaves the machine.
 
+use keycove_i18n::{t, tr};
 use std::io::Read;
 use std::sync::OnceLock;
 
@@ -137,11 +138,16 @@ impl Kind {
     }
 
     pub fn label(self) -> &'static str {
+        t(self.label_key())
+    }
+
+    // Also used in element IDs, which stay the same in every language.
+    pub fn label_key(self) -> &'static str {
         match self {
-            Self::Credit => "Kredi kartı",
-            Self::Debit => "Banka kartı",
-            Self::Prepaid => "Ön ödemeli",
-            Self::Charge => "Charge kart",
+            Self::Credit => "Credit card",
+            Self::Debit => "Debit card",
+            Self::Prepaid => "Prepaid card",
+            Self::Charge => "Charge card",
         }
     }
 }
@@ -196,7 +202,7 @@ pub fn lookup(number: &str) -> Info {
     info
 }
 
-/// A name for a new card from its number: "Garanti BBVA Bonus", "Akbank Visa", "Mastercard kart".
+/// A name for a new card from its number: "Garanti BBVA Bonus", "Akbank Visa", "Mastercard card".
 pub fn suggested_title(number: &str) -> Option<String> {
     let info = lookup(number);
     let network = info.network.map(Network::name);
@@ -204,7 +210,7 @@ pub fn suggested_title(number: &str) -> Option<String> {
         (Some(issuer), Some(product), _) if !issuer.contains(product) => Some(format!("{issuer} {product}")),
         (Some(issuer), _, Some(network)) => Some(format!("{issuer} {network}")),
         (Some(issuer), _, None) => Some(issuer.to_owned()),
-        (None, _, Some(network)) if digits(number).len() >= 4 => Some(format!("{network} kart")),
+        (None, _, Some(network)) if digits(number).len() >= 4 => Some(tr!("{network} card", network)),
         _ => None,
     }
 }
@@ -562,7 +568,7 @@ mod tests {
     #[test]
     fn suggests_titles() {
         assert_eq!(suggested_title("4543 6000 0000 0000").as_deref(), Some("İş Bankası Maximum"));
-        assert_eq!(suggested_title("5555").as_deref(), Some("Mastercard kart"));
+        assert_eq!(suggested_title("5555").as_deref(), Some("Mastercard card"));
         assert_eq!(suggested_title("55"), None);
     }
 

@@ -1,5 +1,6 @@
 //! The SSH agent's settings: on or off, whether it got the pipe, and how to point git at it.
 
+use keycove_i18n::{t, tr};
 use super::VaultView;
 use super::settings_page::section;
 use crate::ssh_agent::{self, Status};
@@ -20,16 +21,15 @@ impl VaultView {
         let on = self.settings.ssh_agent;
         let status = ssh_agent::status();
         let (color, text) = match (&status, on) {
-            (_, false) => (MUTE, "Kapalı".to_owned()),
-            (Status::Running, true) => (SUCCESS, format!("Çalışıyor · {}", ssh_agent::PIPE)),
+            (_, false) => (MUTE, t("Off").to_owned()),
+            (Status::Running, true) => (SUCCESS, tr!("Running · {pipe}", pipe = ssh_agent::PIPE)),
             (Status::Taken, true) => (
                 WARN,
-                "Bu adı başka bir SSH agent tutuyor, büyük ihtimalle Windows'un \"OpenSSH Authentication Agent\" hizmeti. \
-                 Hizmetler'den onu durdurup başlangıç türünü Devre dışı yap, sonra burayı kapatıp aç."
+                t("Another SSH agent is using this name, most likely the Windows “OpenSSH Authentication Agent” service. Stop it in Services, set its startup type to Disabled, then turn this setting off and back on.")
                     .to_owned(),
             ),
-            (Status::Failed(error), true) => (DANGER, format!("Başlatılamadı: {error}")),
-            (Status::Off, true) => (MUTE, "Başlıyor…".to_owned()),
+            (Status::Failed(error), true) => (DANGER, tr!("Couldn’t start: {error}", error)),
+            (Status::Off, true) => (MUTE, t("Starting…").to_owned()),
         };
         let note = |glyph: &'static str, text: &'static str| {
             div()
@@ -52,7 +52,7 @@ impl VaultView {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child("Keycove'u SSH agent olarak kullan"))
+                            .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child(t("Use Keycove as your SSH agent")))
                             .child(div().text_size(px(11.)).text_color(rgb(color)).child(text)),
                     )
                     .child(toggle(on))
@@ -71,8 +71,8 @@ impl VaultView {
                         .detach();
                     })),
             )
-            .child(note("Shield", "Anahtarlar kasa (ve korumalı bölüm) açıkken verilir. Her imza için hangi programın istediği gösterilir ve onayın sorulur."))
-            .child(note("Terminal", "Windows'un kendi ssh, scp ve sftp komutları bunu kendiliğinden kullanır. Git for Windows kendi ssh'ını getirir; Keycove'u kullanması için bir kez şunu çalıştır:"))
+            .child(note("Shield", t("Keys are available when the vault and protected section are unlocked. For each signature, Keycove shows you which program is requesting it and asks for approval.")))
+            .child(note("Terminal", t("The Windows versions of ssh, scp, and sftp use Keycove automatically. Git for Windows includes its own ssh. Run this command once to use Keycove with Git:")))
             .child(
                 div()
                     .flex()
@@ -87,9 +87,9 @@ impl VaultView {
                     .child(div().flex_1().min_w_0().font_family(MONO).text_size(px(11.5)).child(GIT_COMMAND))
                     .child(
                         icon_button("copy-git-ssh", "Copy", DIM)
-                            .on_click(cx.listener(|this, _, _, cx| this.copy(GIT_COMMAND, "Komut", cx))),
+                            .on_click(cx.listener(|this, _, _, cx| this.copy(GIT_COMMAND, t("Command"), cx))),
                     ),
             );
-        Some(section("Terminal", "SSH agent", "ssh ve git, anahtarları Keycove'dan alsın.", body.into_any_element()))
+        Some(section("Terminal", t("SSH agent"), t("Let ssh and Git use keys from Keycove."), body.into_any_element()))
     }
 }

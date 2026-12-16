@@ -21,6 +21,7 @@
 //!
 //! Every call that signs blocks while the system prompt is up: run it off the UI thread.
 
+use keycove_i18n::t;
 use keycove_core::VaultId;
 use keycove_crypto::seal::{open_key, seal_key};
 use keycove_crypto::{Key, SecretBytes, derive_key};
@@ -103,12 +104,12 @@ struct Kept {
 }
 
 fn read_kept(slot: Slot) -> Result<Kept, String> {
-    let protected = std::fs::read(slot.path()).map_err(|_| "Windows Hello açık değil".to_owned())?;
+    let protected = std::fs::read(slot.path()).map_err(|_| t("Windows Hello is off").to_owned())?;
     let file = crate::platform::unprotect(&protected)?;
     let file = file.expose();
     let version = file.first().copied().unwrap_or_default();
     if !matches!(version, OLD_VERSION | FILE_VERSION) || file.len() < 1 + CHALLENGE_LEN {
-        return Err("Windows Hello kaydı bozuk; parolayla aç ve yeniden etkinleştir.".into());
+        return Err(t("Windows Hello data is damaged. Unlock with your password and set up Windows Hello again.").into());
     }
     Ok(Kept { version, challenge: file[1..1 + CHALLENGE_LEN].to_vec(), sealed: file[1 + CHALLENGE_LEN..].to_vec() })
 }
@@ -191,7 +192,7 @@ pub fn arm(slot: Slot, key: &Key, vault_id: VaultId) {
 pub fn unlock(slot: Slot, vault_id: VaultId) -> Result<Key, String> {
     let kept = read_kept(slot)?;
     let session = match kept.version {
-        FILE_VERSION => Some(read_session(slot, &kept.challenge).ok_or_else(|| NEEDS_PASSWORD.to_owned())?),
+        FILE_VERSION => Some(read_session(slot, &kept.challenge).ok_or_else(|| t(NEEDS_PASSWORD).to_owned())?),
         _ => None,
     };
     let signature = platform::sign(slot.credential(), &kept.challenge)?;
@@ -201,7 +202,7 @@ pub fn unlock(slot: Slot, vault_id: VaultId) -> Result<Key, String> {
 
 /// The part of [`unlock`] after the prompt.
 fn open_with(slot: Slot, vault_id: VaultId, kept: &Kept, session: Option<Vec<u8>>, hello_key: &Key) -> Result<Key, String> {
-    let changed = || "Windows Hello anahtarı değişmiş; parolayla aç ve yeniden etkinleştir.".to_owned();
+    let changed = || t("Your Windows Hello key has changed. Unlock with your password and set up Windows Hello again.").to_owned();
     match session {
         Some(sealed) => open_key(hello_key, &sealed, &slot.context(vault_id, b"/session")).map_err(|_| changed()),
         None => {
@@ -215,7 +216,7 @@ fn open_with(slot: Slot, vault_id: VaultId, kept: &Kept, session: Option<Vec<u8>
 }
 
 /// Why Hello waits: shown on the lock screen and wherever Hello is offered.
-pub const NEEDS_PASSWORD: &str = "Bilgisayar yeniden başladığı için önce ana parolanı gir; sonra Windows Hello açılır.";
+pub const NEEDS_PASSWORD: &str = "Your computer restarted. Enter your master password first to use Windows Hello again.";
 
 pub fn disable(slot: Slot) {
     let _ = std::fs::remove_file(slot.path());
@@ -230,6 +231,7 @@ pub fn available() -> bool {
 #[cfg(windows)]
 mod platform {
     use super::SecretBytes;
+    use keycove_i18n::t;
     use windows::Foundation::IAsyncOperation;
     use windows::Security::Credentials::{
         KeyCredential, KeyCredentialCreationOption, KeyCredentialManager, KeyCredentialStatus,
@@ -247,11 +249,11 @@ mod platform {
 
     fn status_error(status: KeyCredentialStatus) -> String {
         match status {
-            KeyCredentialStatus::UserCanceled => "İptal edildi".into(),
-            KeyCredentialStatus::UserPrefersPassword => "Parolayla açmayı seçtin".into(),
-            KeyCredentialStatus::NotFound => "Windows Hello kaydı bulunamadı; yeniden etkinleştir.".into(),
-            KeyCredentialStatus::SecurityDeviceLocked => "Güvenlik cihazı kilitli; biraz sonra dene.".into(),
-            _ => "Windows Hello başarısız oldu".into(),
+            KeyCredentialStatus::UserCanceled => t("Canceled").into(),
+            KeyCredentialStatus::UserPrefersPassword => t("You chose to unlock with your password").into(),
+            KeyCredentialStatus::NotFound => t("Windows Hello setup not found. Set it up again.").into(),
+            KeyCredentialStatus::SecurityDeviceLocked => t("Your security device is locked. Try again later.").into(),
+            _ => t("Windows Hello failed").into(),
         }
     }
 
@@ -331,7 +333,7 @@ mod platform {
             CRYPTPROTECTMEMORY_BLOCK_SIZE, CRYPTPROTECTMEMORY_SAME_LOGON, CryptUnprotectMemory,
         };
         if data.is_empty() || !data.len().is_multiple_of(CRYPTPROTECTMEMORY_BLOCK_SIZE as usize) {
-            return Err("bozuk".into());
+            return Err(t("damaged").into());
         }
         let mut buffer = SecretBytes::from_slice(&data);
         let plain = buffer.expose_mut();
@@ -367,27 +369,28 @@ mod platform {
 #[cfg(not(windows))]
 mod platform {
     use super::SecretBytes;
+    use keycove_i18n::t;
 
     pub fn available() -> bool {
         false
     }
 
     pub fn create_and_sign(_: &str, _: &[u8]) -> Result<SecretBytes, String> {
-        Err("Bu sistemde desteklenmiyor".into())
+        Err(t("Not supported on this system").into())
     }
 
     pub fn sign(_: &str, _: &[u8]) -> Result<SecretBytes, String> {
-        Err("Bu sistemde desteklenmiyor".into())
+        Err(t("Not supported on this system").into())
     }
 
     pub fn delete(_: &str) {}
 
     pub fn protect_for_session(_: Vec<u8>) -> Result<Vec<u8>, String> {
-        Err("Bu sistemde desteklenmiyor".into())
+        Err(t("Not supported on this system").into())
     }
 
     pub fn unprotect_for_session(_: Vec<u8>) -> Result<SecretBytes, String> {
-        Err("Bu sistemde desteklenmiyor".into())
+        Err(t("Not supported on this system").into())
     }
 }
 

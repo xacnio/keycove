@@ -1,5 +1,6 @@
 //! The open vault: sidebar, item list, item details, authenticator grid and generator.
 
+use keycove_i18n::{t, tr};
 use crate::editor::{Editor, EditorEvent};
 use crate::generator_view::GeneratorView;
 use crate::store::Settings;
@@ -62,11 +63,16 @@ impl CardFilter {
     const ALL: [CardFilter; 4] = [Self::All, Self::Credit, Self::Debit, Self::Virtual];
 
     fn label(self) -> &'static str {
+        t(self.label_key())
+    }
+
+    // Also used in element IDs, which stay the same in every language.
+    fn label_key(self) -> &'static str {
         match self {
-            Self::All => "Tümü",
-            Self::Credit => "Kredi",
-            Self::Debit => "Banka",
-            Self::Virtual => "Sanal",
+            Self::All => "All",
+            Self::Credit => "Credit",
+            Self::Debit => "Debit",
+            Self::Virtual => "Virtual",
         }
     }
 
@@ -137,7 +143,7 @@ pub struct VaultView {
 
 impl VaultView {
     pub fn new(vault: UnlockedVault, settings: Settings, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Ara: site, kullanıcı, not…"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(t("Search sites, users, notes…")));
         let generator = cx.new(|cx| GeneratorView::new(settings.clipboard_seconds, cx));
         let mut subscriptions = vec![cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
@@ -533,7 +539,7 @@ impl VaultView {
         if let Some(id) = id {
             match self.vault().details(id) {
                 Ok(details) => self.details = Some((id, details)),
-                Err(error) => self.notify_toast(format!("Öğe açılamadı: {error}"), cx),
+                Err(error) => self.notify_toast(tr!("Couldn’t open item: {error}", error), cx),
             }
         }
         cx.notify();
@@ -588,7 +594,7 @@ impl VaultView {
             && let Some(vault) = self.vault.as_mut() {
                 let _ = vault.edit_overview(id, |overview| overview.used_at = Some(keycove_core::now_ms()));
             }
-        self.notify_toast(format!("{what} kopyalandı · {seconds} sn sonra panodan silinecek"), cx);
+        self.notify_toast(tr!("{what} copied · Clipboard clears in {seconds} sec", what, seconds), cx);
     }
 
     /// Copies with the clipboard protections and schedules the wipe. Returns the delay.
@@ -606,7 +612,7 @@ impl VaultView {
     /// A copy the browser extension asked for (a 2FA code or a generated password).
     pub(super) fn copy_from_browser(&mut self, text: &str, cx: &mut Context<Self>) {
         let seconds = self.copy_and_clear(text, cx);
-        self.notify_toast(format!("Tarayıcıdan kopyalandı · {seconds} sn sonra panodan silinecek"), cx);
+        self.notify_toast(tr!("Copied from browser · Clipboard clears in {seconds} sec", seconds), cx);
     }
 
     fn open_editor(&mut self, id: Option<ItemId>, window: &mut Window, cx: &mut Context<Self>) {
@@ -670,15 +676,15 @@ impl VaultView {
                     self.load_authenticators(cx);
                 }
                 self.select(Some(id), cx);
-                self.notify_toast("Kaydedildi", cx);
+                self.notify_toast(t("Saved"), cx);
                 Some(id)
             }
             Err(keycove_core::Error::SectionLocked) => {
-                self.notify_toast("Kaydedilemedi: korumalı bölüm kilitli, önce aç", cx);
+                self.notify_toast(t("Couldn’t save. Unlock the protected section first"), cx);
                 None
             }
             Err(error) => {
-                self.notify_toast(format!("Kaydedilemedi: {error}"), cx);
+                self.notify_toast(tr!("Couldn’t save: {error}", error), cx);
                 None
             }
         }
@@ -697,7 +703,7 @@ impl VaultView {
         }
         self.selected = None;
         self.select_first_visible(cx);
-        self.notify_toast(if trashed { "Çöp kutusuna taşındı" } else { "Geri yüklendi" }, cx);
+        self.notify_toast(if trashed { t("Moved to Trash") } else { t("Restored") }, cx);
     }
 
     fn delete_forever(&mut self, id: ItemId, cx: &mut Context<Self>) {
@@ -706,7 +712,7 @@ impl VaultView {
         }
         self.selected = None;
         self.select_first_visible(cx);
-        self.notify_toast("Kalıcı olarak silindi", cx);
+        self.notify_toast(t("Permanently deleted"), cx);
     }
 }
 
@@ -775,7 +781,7 @@ enum NavGroup {
     Tools,
 }
 
-/// A sidebar entry that can be hidden in the settings. "Tüm öğeler", the trash and the settings
+/// A sidebar entry that can be hidden in the settings. "All items", the trash and the settings
 /// always stay.
 struct NavEntry {
     id: &'static str,
@@ -789,14 +795,14 @@ struct NavEntry {
 fn nav_entries() -> Vec<NavEntry> {
     let entry = |id, glyph, label, category, group| NavEntry { id, glyph, label, category, group, counted: true };
     let mut entries = vec![
-        entry("fav", "Star", "Favoriler", Category::Favorites, NavGroup::Top),
-        entry("login", "User", "Girişler", Category::Kind(ItemKind::Login), NavGroup::Categories),
-        entry("otp", "Clock", "Doğrulayıcı", Category::Authenticator, NavGroup::Categories),
+        entry("fav", "Star", t("Favorites"), Category::Favorites, NavGroup::Top),
+        entry("login", "User", t("Logins"), Category::Kind(ItemKind::Login), NavGroup::Categories),
+        entry("otp", "Clock", t("Authenticator"), Category::Authenticator, NavGroup::Categories),
         entry("passkey", "Passkey", "Passkey", Category::Kind(ItemKind::Passkey), NavGroup::Categories),
-        entry("card", "Card", "Kartlar", Category::Kind(ItemKind::Card), NavGroup::Categories),
-        entry("identity", "Identity", "Kimlikler", Category::Kind(ItemKind::Identity), NavGroup::Categories),
-        entry("note", "Note", "Notlar", Category::Kind(ItemKind::Note), NavGroup::Categories),
-        entry("other", "Tag", "Diğer", Category::Kind(ItemKind::Other), NavGroup::Categories),
+        entry("card", "Card", t("Cards"), Category::Kind(ItemKind::Card), NavGroup::Categories),
+        entry("identity", "Identity", t("Identities"), Category::Kind(ItemKind::Identity), NavGroup::Categories),
+        entry("note", "Note", t("Notes"), Category::Kind(ItemKind::Note), NavGroup::Categories),
+        entry("other", "Tag", t("Other"), Category::Kind(ItemKind::Other), NavGroup::Categories),
     ];
     for kind in crate::item_kinds::TECHNICAL {
         entries.push(entry(
@@ -807,8 +813,8 @@ fn nav_entries() -> Vec<NavEntry> {
             NavGroup::Technical,
         ));
     }
-    entries.push(NavEntry { counted: false, ..entry("generator", "Sparkle", "Üretici", Category::Generator, NavGroup::Tools) });
-    entries.push(NavEntry { counted: false, ..entry("audit", "ShieldCheck", "Güvenlik denetimi", Category::Audit, NavGroup::Tools) });
+    entries.push(NavEntry { counted: false, ..entry("generator", "Sparkle", t("Generator"), Category::Generator, NavGroup::Tools) });
+    entries.push(NavEntry { counted: false, ..entry("audit", "ShieldCheck", t("Security audit"), Category::Audit, NavGroup::Tools) });
     entries
 }
 
@@ -843,7 +849,7 @@ impl VaultView {
                 .text_color(rgb(MUTE))
                 .child(label)
         };
-        let technical_heading = self.section_group(group("Teknik"), cx);
+        let technical_heading = self.section_group(group(t("Technical")), cx);
         let nav = |id: &'static str, glyph: &'static str, label: &'static str, category: Category, count: Option<usize>| {
             let on = self.category == category;
             // Prefixed: element ids are only unique along their ancestors' ids, and a bare
@@ -869,10 +875,10 @@ impl VaultView {
                 .collect();
             match group_of {
                 NavGroup::Top => {}
-                NavGroup::Categories if !shown.is_empty() => rows.push(group("Kategoriler").into_any_element()),
+                NavGroup::Categories if !shown.is_empty() => rows.push(group(t("Categories")).into_any_element()),
                 NavGroup::Technical if !shown.is_empty() => rows.extend(technical_heading.take()),
                 // The trash is always there, so the tools always have their heading.
-                NavGroup::Tools => rows.push(group("Araçlar").into_any_element()),
+                NavGroup::Tools => rows.push(group(t("Tools")).into_any_element()),
                 _ => {}
             }
             for entry in shown {
@@ -907,9 +913,9 @@ impl VaultView {
                     .flex()
                     .flex_col()
                     .gap(px(3.))
-                    .child(nav("all", "Grid", "Tüm öğeler", Category::All, Some(self.count(Category::All))))
+                    .child(nav("all", "Grid", t("All items"), Category::All, Some(self.count(Category::All))))
                     .children(rows)
-                    .child(nav("trash", "Trash", "Çöp kutusu", Category::Trash, Some(self.count(Category::Trash)))),
+                    .child(nav("trash", "Trash", t("Trash"), Category::Trash, Some(self.count(Category::Trash)))),
             )
             .child(
                 div()
@@ -941,7 +947,7 @@ impl VaultView {
                                     .gap(px(9.))
                                     .text_color(rgb(DIM))
                                     .child(icon("ShieldCheck", theme::SUCCESS, 14.))
-                                    .child("Yerel kasa · şifreli"),
+                                    .child(t("Local vault · Encrypted")),
                             )
                             .child(
                                 div()
@@ -960,7 +966,7 @@ impl VaultView {
                             )
                             .on_click(cx.listener(|this, _, _, cx| this.set_category(Category::Settings, cx))),
                     )
-                    .child(nav("settings", "Gear", "Ayarlar", Category::Settings, None)),
+                    .child(nav("settings", "Gear", t("Settings"), Category::Settings, None)),
             )
     }
 
@@ -968,14 +974,14 @@ impl VaultView {
         let ids = self.visible(cx);
         let vault = self.vault();
         let title = match self.category {
-            Category::All => "Tüm öğeler",
-            Category::Favorites => "Favoriler",
+            Category::All => t("All items"),
+            Category::Favorites => t("Favorites"),
             Category::Kind(kind) => crate::item_kinds::plural(kind),
-            Category::Authenticator => "Doğrulayıcı",
-            Category::Trash => "Çöp kutusu",
-            Category::Generator => "Üretici",
-            Category::Settings => "Ayarlar",
-            Category::Audit => "Güvenlik denetimi",
+            Category::Authenticator => t("Authenticator"),
+            Category::Trash => t("Trash"),
+            Category::Generator => t("Generator"),
+            Category::Settings => t("Settings"),
+            Category::Audit => t("Security audit"),
         };
         let sort_chip = |id: &'static str, label: &'static str, sort: Sort| {
             let on = self.sort == sort;
@@ -1039,8 +1045,8 @@ impl VaultView {
                     .when(overview.has_totp, |row| row.child(glyph_tag("Clock", ACCENT_TEXT)))
                     .when(overview.kind == ItemKind::Passkey, |row| row.child(glyph_tag("Passkey", DIM)))
                     .children(match crate::cards::stamped_expiry(&overview.extra).or_else(|| crate::item_kinds::cert_expiry(&overview.extra)) {
-                        Some(crate::cards::Expiry::Expired) => Some(alert_tag("SÜRESİ DOLDU", theme::DANGER)),
-                        Some(crate::cards::Expiry::Soon) => Some(alert_tag("DOLUYOR", WARN)),
+                        Some(crate::cards::Expiry::Expired) => Some(alert_tag(t("EXPIRED"), theme::DANGER)),
+                        Some(crate::cards::Expiry::Soon) => Some(alert_tag(t("EXPIRING"), WARN)),
                         _ => None,
                     })
                     .on_click(cx.listener(move |this, _, _, cx| this.select(Some(id), cx)))
@@ -1071,7 +1077,7 @@ impl VaultView {
             }
             groups.sort_by_key(|(name, _)| (name.is_empty(), name.to_lowercase()));
             for (name, members) in groups {
-                rows.push(list_heading(if name.is_empty() { "Diğer" } else { &name }, members.len()));
+                rows.push(list_heading(if name.is_empty() { t("Other") } else { &name }, members.len()));
                 let start = rows.len();
                 rows.extend(members.into_iter().enumerate().filter_map(|(index, id)| row(start + index, id)));
             }
@@ -1099,7 +1105,7 @@ impl VaultView {
                             .child(div().flex_1())
                             .when(self.category != Category::Trash, |row| {
                                 row.child(
-                                    primary_button("new", "Yeni")
+                                    primary_button("new", t("New"))
                                         .h(px(28.))
                                         .px(px(10.))
                                         .text_size(px(12.))
@@ -1124,12 +1130,12 @@ impl VaultView {
                             .border_color(rgb(theme::LINE))
                             .flex()
                             .gap(px(2.))
-                            .child(sort_chip("sort-recent", "Son kullanılan", Sort::Recent))
+                            .child(sort_chip("sort-recent", t("Recently used"), Sort::Recent))
                             .child(sort_chip("sort-name", "A–Z", Sort::Name)),
                     )
                     .when(self.category == Category::Kind(ItemKind::Card), |header| {
                         header.child(div().flex().gap(px(5.)).children(CardFilter::ALL.map(|filter| {
-                            theme::choice(SharedString::from(format!("card-filter-{}", filter.label())), self.card_filter == filter)
+                            theme::choice(SharedString::from(format!("card-filter-{}", filter.label_key())), self.card_filter == filter)
                                 .h(px(26.))
                                 .px(px(10.))
                                 .text_size(px(12.))
@@ -1162,7 +1168,7 @@ impl VaultView {
                                 .text_center()
                                 .text_color(rgb(MUTE))
                                 .text_size(px(12.))
-                                .child(if self.query(cx).is_empty() { "Henüz öğe yok" } else { "Sonuç yok" }),
+                                .child(if self.query(cx).is_empty() { t("No items yet") } else { t("No results") }),
                         )
                     }),
             )
@@ -1183,7 +1189,7 @@ impl VaultView {
                 .text_size(px(12.5))
                 .text_color(rgb(MUTE))
                 .child(icon("Key", theme::LINE_STRONG, 28.))
-                .child("Bir öğe seç")
+                .child(t("Select an item"))
                 .into_any_element();
         };
         let id = *id;
@@ -1210,7 +1216,7 @@ impl VaultView {
             first.extend(self.value_rows(overview.kind, details, cx));
         } else {
             if let Some(username) = &details.username {
-                first.push(self.field_row("username".into(), "Kullanıcı adı", username, false, cx));
+                first.push(self.field_row("username".into(), t("Username"), username, false, cx));
             }
             if let Some(password) = &details.password {
                 first.push(self.password_row(password, cx));
@@ -1233,7 +1239,7 @@ impl VaultView {
         let url_label = keycove_core::kinds::specs(overview.kind)
             .iter()
             .find(|spec| spec.key == keycove_core::kinds::URL)
-            .map_or("Web sitesi", |spec| spec.label);
+            .map_or(t("Website"), |spec| t(spec.label));
         for (index, url) in overview.urls.iter().enumerate() {
             let url = url.clone();
             second.push(
@@ -1258,17 +1264,17 @@ impl VaultView {
                     .child(div().child(link.display().to_owned()))
                     .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(crate::editor::describe(link)))
             }));
-            second.push(row("Uygulamalar", apps, Vec::new()));
+            second.push(row(t("Apps"), apps, Vec::new()));
         }
         if let Some(view) = notes_view {
             second.push(row(
-                "Notlar",
+                t("Notes"),
                 Input::new(&view).disabled(true).appearance(false).p_0().text_size(px(12.5)).line_height(px(19.)),
                 vec![
                     icon_button("copy-notes", "Copy", DIM)
                         .on_click(cx.listener(|this, _, _, cx| {
                             if let Some(text) = this.secret_text("notes") {
-                                this.copy(text.expose(), "Notlar", cx);
+                                this.copy(text.expose(), t("Notes"), cx);
                             }
                         }))
                         .into_any_element(),
@@ -1327,7 +1333,7 @@ impl VaultView {
                                         theme::secondary_button("edit")
                                             .ml(px(4.))
                                             .child(icon("Pencil", DIM, 13.))
-                                            .child("Düzenle")
+                                            .child(t("Edit"))
                                             .on_click(cx.listener(move |this, _, window, cx| this.open_editor(Some(id), window, cx))),
                                     )
                             })
@@ -1335,13 +1341,13 @@ impl VaultView {
                                 actions
                                     .child(
                                         theme::secondary_button("restore")
-                                            .child("Geri yükle")
+                                            .child(t("Restore"))
                                             .on_click(cx.listener(move |this, _, _, cx| this.set_trashed(id, false, cx))),
                                     )
                                     .child(
                                         theme::secondary_button("delete")
                                             .text_color(rgb(theme::DANGER))
-                                            .child("Kalıcı sil")
+                                            .child(t("Delete permanently"))
                                             .on_click(cx.listener(move |this, _, _, cx| this.delete_forever(id, cx))),
                                     )
                             }),
@@ -1366,13 +1372,13 @@ impl VaultView {
                             .gap(px(6.))
                             .flex_wrap()
                             .child(theme::chip(
-                                format!("{} · {} sürüm", relative_time(overview.updated_at), entry.revision),
+                                tr!("{time} · {count} {count|version|versions}", time = relative_time(overview.updated_at), count = entry.revision),
                                 "History",
                                 false,
                             ))
-                            .child(theme::chip("Bellekte şifreli", "Lock", true))
+                            .child(theme::chip(t("Encrypted in memory"), "Lock", true))
                             .when(overview.kind == ItemKind::Login && !overview.autofill(), |chips| {
-                                chips.child(theme::chip("Otomatik doldurma kapalı", "EyeOff", false))
+                                chips.child(theme::chip(t("Autofill off"), "EyeOff", false))
                             }),
                     ),
             )
@@ -1412,9 +1418,9 @@ impl VaultView {
             };
             let revealed = shown("number");
             let actions = FrontActions {
-                number: copy("number", "Kart numarası", &card.number),
-                holder: copy("holder", "Kart sahibi", &card.holder),
-                expiry: copy("expiry", "Son kullanma tarihi", &card.expiry),
+                number: copy("number", t("Card number"), &card.number),
+                holder: copy("holder", t("Cardholder"), &card.holder),
+                expiry: copy("expiry", t("Expiration date"), &card.expiry),
                 reveal: card.number.as_ref().map(|_| {
                     card_art::card_button("reveal-number", if revealed { "EyeOff" } else { "Eye" })
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -1440,7 +1446,7 @@ impl VaultView {
         };
         let back = {
             let mut values = Vec::new();
-            for (key, label, value) in [("cvv", "GÜVENLİK KODU", &card.cvv), ("pin", "PIN", &card.pin)] {
+            for (key, label, value) in [("cvv", t("SECURITY CODE"), &card.cvv), ("pin", "PIN", &card.pin)] {
                 let Some(value) = value else { continue };
                 let revealed = shown(key);
                 let actions = vec![
@@ -1453,7 +1459,7 @@ impl VaultView {
                     card_art::card_button(format!("copy-{key}"), "Copy")
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if let Some(secret) = this.secret_text(key) {
-                                this.copy(secret.expose(), if key == "pin" { "PIN" } else { "Güvenlik kodu" }, cx);
+                                this.copy(secret.expose(), if key == "pin" { "PIN" } else { t("Security code") }, cx);
                             }
                         }))
                         .into_any_element(),
@@ -1468,9 +1474,9 @@ impl VaultView {
             let date = format!("{month:02}/{}", year % 100);
             match crate::cards::expiry_state((year, month), crate::cards::this_month()) {
                 crate::cards::Expiry::Expired => {
-                    Some((theme::DANGER, format!("Bu kartın süresi {date} sonunda doldu. Yenisini aldıysan bilgilerini güncelle.")))
+                    Some((theme::DANGER, tr!("This card expired at the end of {date}. Update the details if you’ve received a new card.", date)))
                 }
-                crate::cards::Expiry::Soon => Some((WARN, format!("Bu kartın süresi {date} sonunda doluyor."))),
+                crate::cards::Expiry::Soon => Some((WARN, tr!("This card expires at the end of {date}.", date))),
                 crate::cards::Expiry::Valid => None,
             }
         });
@@ -1499,7 +1505,7 @@ impl VaultView {
                 div()
                     .text_size(px(11.5))
                     .text_color(rgb(MUTE))
-                    .child("Karttaki numara, isim ya da tarihe tıklayınca kopyalanır."),
+                    .child(t("Click the number, name, or date on the card to copy it.")),
             )
             .into_any_element()
     }
@@ -1578,9 +1584,9 @@ impl VaultView {
         let revealed = self.revealed.as_ref().is_some_and(|(key, _)| key.as_ref() == "backup_codes");
         let used = codes.iter().filter(|code| code.used_at.is_some()).count();
         let summary = match used {
-            0 => format!("{} kod", codes.len()),
-            used if used == codes.len() => format!("{} kod · hepsi kullanıldı", codes.len()),
-            used => format!("{} kod · {} kullanılmadı", codes.len(), codes.len() - used),
+            0 => tr!("{count} {count|code|codes}", count = codes.len()),
+            used if used == codes.len() => tr!("{count} {count|code|codes} · All used", count = codes.len()),
+            used => tr!("{count} {count|code|codes} · {unused} unused", count = codes.len(), unused = codes.len() - used),
         };
         let reveal = icon_button("reveal-backup_codes", if revealed { "EyeOff" } else { "Eye" }, DIM)
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -1591,7 +1597,7 @@ impl VaultView {
         let copy_all = icon_button("copy-backup_codes", "Copy", DIM)
             .on_click(cx.listener(|this, _, _, cx| {
                 if let Some(text) = this.secret_text("backup_codes") {
-                    this.copy(text.expose(), "Yedek kodlar", cx);
+                    this.copy(text.expose(), t("Backup codes"), cx);
                 }
             }))
             .into_any_element();
@@ -1602,7 +1608,7 @@ impl VaultView {
                 .gap(px(8.))
                 .child(dots(8))
                 .child(div().text_size(px(11.5)).text_color(rgb(MUTE)).child(summary));
-            return row("Yedek kodlar", shown, vec![reveal, copy_all]);
+            return row(t("Backup codes"), shown, vec![reveal, copy_all]);
         }
         // Open, the buttons for all the codes head the list and each code has its own copy
         // button under the one that copies them all.
@@ -1616,7 +1622,7 @@ impl VaultView {
                     .flex()
                     .items_center()
                     .gap(px(4.))
-                    .child(div().flex_1().text_size(px(11.)).text_color(rgb(MUTE)).child("Yedek kodlar"))
+                    .child(div().flex_1().text_size(px(11.)).text_color(rgb(MUTE)).child(t("Backup codes")))
                     .child(reveal)
                     .child(copy_all),
             )
@@ -1649,7 +1655,7 @@ impl VaultView {
                         div()
                             .text_size(px(11.))
                             .text_color(rgb(MUTE))
-                            .child(format!("kullanıldı · {}", relative_time(ms).to_lowercase()))
+                            .child(tr!("used · {time}", time = relative_time(ms).to_lowercase()))
                     }))
                     .child(div().flex_1())
                     .child(
@@ -1657,7 +1663,7 @@ impl VaultView {
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if let Some(text) = this.secret_text(&format!("backup_code-{index}")) {
                                     this.revealed = Some(("backup_codes".into(), Instant::now()));
-                                    this.copy(text.expose(), "Yedek kod", cx);
+                                    this.copy(text.expose(), t("Backup code"), cx);
                                 }
                             })),
                     )
@@ -1667,7 +1673,7 @@ impl VaultView {
                     .mt(px(4.))
                     .text_size(px(11.))
                     .text_color(rgb(MUTE))
-                    .child(format!("{summary} · Kullandığın kodun kutusunu işaretle")),
+                    .child(tr!("{summary} · Check off each code after you use it", summary)),
             )
             .into_any_element()
     }
@@ -1701,14 +1707,14 @@ impl VaultView {
                 }
                 self.revealed = Some(("backup_codes".into(), Instant::now()));
             }
-            Err(error) => self.notify_toast(format!("Kaydedilemedi: {error}"), cx),
+            Err(error) => self.notify_toast(tr!("Couldn’t save: {error}", error), cx),
         }
         cx.notify();
     }
 
     fn password_row(&self, password: &SecretString, cx: &mut Context<Self>) -> AnyElement {
         let strength = password_strength(password.expose());
-        let element = self.field_row("password".into(), "Parola", password, true, cx);
+        let element = self.field_row("password".into(), t("Password"), password, true, cx);
         div()
             .child(element)
             .child(
@@ -1735,7 +1741,7 @@ impl VaultView {
         let low = left <= 5;
         let fraction = left as f32 / totp.period.max(1) as f32;
         row(
-            "Tek kullanımlık kod",
+            t("One-time code"),
             div()
                 .flex()
                 .items_center()
@@ -1758,7 +1764,7 @@ impl VaultView {
                             .and_then(|(_, details)| details.totp.as_ref())
                             .and_then(|totp| totp.code_now().ok());
                         if let Some(code) = code {
-                            this.copy(&code, "Kod", cx);
+                            this.copy(&code, t("Code"), cx);
                         }
                     }))
                     .into_any_element(),
@@ -1815,7 +1821,7 @@ impl VaultView {
                                 .text_size(px(10.5))
                                 .text_color(rgb(MUTE))
                                 .child(icon("Key", MUTE, 11.))
-                                .child("girişe bağlı"),
+                                .child(t("linked to login")),
                         )
                     })
                     .when(!in_login, |header| {
@@ -1858,7 +1864,7 @@ impl VaultView {
                     .font_family(MONO)
                     .text_size(px(10.5))
                     .text_color(rgb(MUTE))
-                    .when(low, |line| line.child(format!("sıradaki {next}"))),
+                    .when(low, |line| line.child(tr!("next {next}", next))),
             )
             .child(
                 // Inside the padding: GPUI clips children to the box, not to its rounded corners.
@@ -1873,7 +1879,7 @@ impl VaultView {
             .on_click(cx.listener(move |this, _, _, cx| {
                 let code = this.authenticators.get(index).and_then(|(_, _, _, totp)| totp.code_now().ok());
                 if let Some(code) = code {
-                    this.copy(&code, "Kod", cx);
+                    this.copy(&code, t("Code"), cx);
                 }
             }))
             .into_any_element()
@@ -1893,14 +1899,14 @@ impl VaultView {
             .flex()
             .flex_col()
             .child(
-                page_title("Doğrulayıcı", Some(self.authenticators.len()))
+                page_title(t("Authenticator"), Some(self.authenticators.len()))
                     .pb(px(14.))
-                    .child(div().text_size(px(12.)).text_color(rgb(MUTE)).child("· koda tıkla, kopyalansın"))
+                    .child(div().text_size(px(12.)).text_color(rgb(MUTE)).child(t("· click code to copy")))
                     .child(div().flex_1())
                     .child(
                         theme::secondary_button("add-otp")
                             .child(icon("Plus", DIM, 13.))
-                            .child("Doğrulayıcı ekle")
+                            .child(t("Add Authenticator"))
                             .on_click(cx.listener(|this, _, window, cx| this.open_editor(None, window, cx))),
                     ),
             )
@@ -1922,7 +1928,7 @@ impl VaultView {
                                         .pt(px(40.))
                                         .text_center()
                                         .text_color(rgb(MUTE))
-                                        .child("2FA kodu olan öğe yok. Bir girişe doğrulayıcı ekleyebilirsin."),
+                                        .child(t("No items with 2FA codes. You can add an Authenticator to a login.")),
                                 )
                             }),
                     ),
@@ -2137,11 +2143,11 @@ pub(crate) fn password_strength(password: &str) -> (f32, u32, &'static str) {
     use keycove_core::strength::{Strength, estimate};
     let estimate = estimate(password);
     let (color, label) = match estimate.strength {
-        Strength::VeryStrong => (ACCENT, "Çok güçlü"),
-        Strength::Strong => (ACCENT, "Güçlü"),
-        Strength::Fair => (WARN, "Orta"),
-        Strength::Weak => (theme::DANGER, "Zayıf"),
-        Strength::VeryWeak => (theme::DANGER, if estimate.common { "Çok yaygın" } else { "Çok zayıf" }),
+        Strength::VeryStrong => (ACCENT, t("Very strong")),
+        Strength::Strong => (ACCENT, t("Strong")),
+        Strength::Fair => (WARN, t("Fair")),
+        Strength::Weak => (theme::DANGER, t("Weak")),
+        Strength::VeryWeak => (theme::DANGER, if estimate.common { t("Very common") } else { t("Very weak") }),
     };
     (estimate.fraction(), color, label)
 }
@@ -2149,9 +2155,9 @@ pub(crate) fn password_strength(password: &str) -> (f32, u32, &'static str) {
 fn relative_time(ms: i64) -> String {
     let seconds = (keycove_core::now_ms() - ms).max(0) / 1000;
     match seconds {
-        0..60 => "Az önce".into(),
-        60..3600 => format!("{} dk önce", seconds / 60),
-        3600..86400 => format!("{} sa önce", seconds / 3600),
-        _ => format!("{} gün önce", seconds / 86400),
+        0..60 => t("Just now").into(),
+        60..3600 => tr!("{minutes} min ago", minutes = seconds / 60),
+        3600..86400 => tr!("{hours} hr ago", hours = seconds / 3600),
+        _ => tr!("{days} {days|day|days} ago", days = seconds / 86400),
     }
 }

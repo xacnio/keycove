@@ -3940,6 +3940,7 @@ name = "keycove-bridge"
 version = "0.1.0"
 dependencies = [
  "keycove-core",
+ "keycove-i18n",
  "serde",
  "serde_json",
  "windows 0.58.0",
@@ -3952,6 +3953,7 @@ version = "0.1.0"
 dependencies = [
  "der 0.7.10",
  "ed25519-dalek",
+ "keycove-i18n",
  "p256",
  "p384",
  "pkcs8 0.10.2",
@@ -3959,7 +3961,6 @@ dependencies = [
  "sec1",
  "sha2 0.10.9",
  "spki 0.7.3",
- "thiserror 2.0.21",
  "x509-cert",
  "zeroize",
 ]
@@ -3971,13 +3972,13 @@ dependencies = [
  "bip39",
  "hmac 0.13.0",
  "keycove-crypto",
+ "keycove-i18n",
  "rusqlite",
  "serde",
  "serde_json",
  "sha1",
  "sha2 0.11.3",
  "tempfile",
- "thiserror 2.0.21",
  "url",
  "zeroize",
 ]
@@ -3990,10 +3991,10 @@ dependencies = [
  "chacha20poly1305",
  "getrandom 0.4.4",
  "hkdf 0.13.0",
+ "keycove-i18n",
  "region",
  "sha2 0.11.3",
  "subtle",
- "thiserror 2.0.21",
  "unicode-normalization",
  "windows 0.58.0",
  "x-wing",
@@ -4007,6 +4008,7 @@ dependencies = [
  "base64 0.22.1",
  "keycove-core",
  "keycove-crypto",
+ "keycove-i18n",
  "rustls",
  "serde",
  "serde_json",
@@ -4021,6 +4023,7 @@ name = "keycove-host"
 version = "0.1.0"
 dependencies = [
  "keycove-bridge",
+ "keycove-i18n",
  "serde",
  "serde_json",
  "zeroize",
@@ -4039,13 +4042,13 @@ version = "0.1.0"
 dependencies = [
  "base64ct",
  "ed25519-dalek",
+ "keycove-i18n",
  "ml-dsa",
  "rsa",
  "sha2 0.10.9",
  "signature 2.2.0",
  "ssh-encoding",
  "ssh-key",
- "thiserror 2.0.21",
  "zeroize",
 ]
 

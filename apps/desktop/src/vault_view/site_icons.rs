@@ -1,6 +1,7 @@
 //! Site icons for logins that have none: shared from another login on the same host, or, when
 //! the person allows it, asked of the site itself (see `keycove_drive::favicon`).
 
+use keycove_i18n::tr;
 use super::VaultView;
 use gpui::Context;
 use keycove_core::ItemId;
@@ -145,9 +146,9 @@ impl VaultView {
     pub(super) fn icon_status(&self) -> Option<String> {
         let state = &self.site_icons;
         if state.running {
-            return Some(format!("İkonlar alınıyor… {} site kaldı", state.left));
+            return Some(tr!("Getting icons… {count} {count|site|sites} left", count = state.left));
         }
         (self.settings.fetch_icons && !state.failed.is_empty())
-            .then(|| format!("{} site ikon vermedi; Keycove yeniden açılınca tekrar denenir.", state.failed.len()))
+            .then(|| tr!("{count} {count|site|sites} didn’t return an icon. Keycove will try again next time it starts.", count = state.failed.len()))
     }
 }

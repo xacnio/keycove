@@ -1,0 +1,308 @@
+{
+  "extensionName": {
+    "message": "Keycove"
+  },
+  "extensionDescription": {
+    "message": "Keycove parola yöneticisi: girişleri doldurur, kaydeder, doğrulayıcı kodlarını getirir."
+  },
+  "fillCommand": {
+    "message": "Bu sayfadaki girişi doldur"
+  },
+  "addSite": {
+    "message": "Bu site için Keycove'da giriş ekle"
+  },
+  "logins": {
+    "message": "Girişler"
+  },
+  "generate": {
+    "message": "Parola üret"
+  },
+  "connecting": {
+    "message": "Bağlanıyor…"
+  },
+  "newPassword": {
+    "message": "Yeni parola"
+  },
+  "length": {
+    "message": "Uzunluk"
+  },
+  "uppercase": {
+    "message": "Büyük harf"
+  },
+  "lowercase": {
+    "message": "Küçük harf"
+  },
+  "digits": {
+    "message": "Rakam"
+  },
+  "symbols": {
+    "message": "Sembol"
+  },
+  "defaultPreset": {
+    "message": "Varsayılan"
+  },
+  "safePreset": {
+    "message": "Sorunsuz"
+  },
+  "safeHint": {
+    "message": "URL, form ve SQL'de sorun çıkarmayanlar"
+  },
+  "allPreset": {
+    "message": "Tümü"
+  },
+  "allowedSymbols": {
+    "message": "İzin verilen semboller"
+  },
+  "removeSymbols": {
+    "message": "Sitenin kabul etmediği sembolleri buradan sil."
+  },
+  "avoidAmbiguous": {
+    "message": "Karışan karakterleri çıkar"
+  },
+  "copy": {
+    "message": "Kopyala"
+  },
+  "copied": {
+    "message": "Kopyalandı"
+  },
+  "connectTitle": {
+    "message": "Keycove'a bağlan"
+  },
+  "pairInstructions": {
+    "message": "Keycove uygulamasında bir onay penceresi açılacak. Oradaki kod bununla aynıysa $1'ya bas."
+  },
+  "approve": {
+    "message": "Onayla"
+  },
+  "pending": {
+    "message": "Onay bekleniyor…"
+  },
+  "retry": {
+    "message": "Yeniden dene"
+  },
+  "waiting": {
+    "message": "Keycove'da onay bekleniyor…"
+  },
+  "connected": {
+    "message": "Bağlandı ✓ Bu pencere kapanıyor."
+  },
+  "unlockFirst": {
+    "message": "Önce Keycove'un kilidini aç."
+  },
+  "denied": {
+    "message": "Eşleştirme reddedildi."
+  },
+  "timeout": {
+    "message": "Süre doldu."
+  },
+  "notRunning": {
+    "message": "Keycove çalışmıyor."
+  },
+  "notFound": {
+    "message": "Keycove bu bilgisayarda bulunamadı."
+  },
+  "connectFailed": {
+    "message": "Bağlanılamadı."
+  },
+  "disconnected": {
+    "message": "Keycove bağlantısı kapandı"
+  },
+  "noResponse": {
+    "message": "Keycove yanıt vermedi"
+  },
+  "enterPassword": {
+    "message": "Ana parolayı yaz."
+  },
+  "vaultLocked": {
+    "message": "Kasa kilitli"
+  },
+  "passwordHint": {
+    "message": "Ana parolanla aç; Keycove'un penceresi açılmaz."
+  },
+  "helloHint": {
+    "message": "Windows Hello ile aç."
+  },
+  "masterPassword": {
+    "message": "Ana parola"
+  },
+  "unlock": {
+    "message": "Kilidi aç"
+  },
+  "unlockHello": {
+    "message": "Windows Hello ile aç"
+  },
+  "openInApp": {
+    "message": "Keycove'un penceresinde aç"
+  },
+  "unlockFailed": {
+    "message": "Kilit açılamadı."
+  },
+  "unlocking": {
+    "message": "Açılıyor…"
+  },
+  "notInstalled": {
+    "message": "Keycove kurulu değil"
+  },
+  "installHint": {
+    "message": "Bu eklenti bilgisayarındaki Keycove uygulamasıyla çalışır; parolaların uygulamada, şifreli kasanda durur. Keycove'u indirip kur ve bir kez aç: eklenti onu kendiliğinden bulur."
+  },
+  "download": {
+    "message": "Keycove'u indir"
+  },
+  "unresponsive": {
+    "message": "Keycove yanıt vermiyor"
+  },
+  "busyHint": {
+    "message": "Uygulama açık ama şu an yanıt vermedi; başka bir işle meşgul olabilir."
+  },
+  "unreachable": {
+    "message": "Keycove'a ulaşılamadı"
+  },
+  "connectionHint": {
+    "message": "Eklentiyle uygulama arasındaki bağlantı kurulamadı."
+  },
+  "closed": {
+    "message": "Keycove kapalı"
+  },
+  "backgroundHint": {
+    "message": "Arka planda başlar, penceresi açılmaz; kilidini buradan açarsın."
+  },
+  "launch": {
+    "message": "Keycove'u başlat"
+  },
+  "launchFailed": {
+    "message": "Keycove başlatılamadı"
+  },
+  "launchHint": {
+    "message": "Uygulamayı kendin açmayı dene."
+  },
+  "launching": {
+    "message": "Başlatılıyor…"
+  },
+  "pairBrowser": {
+    "message": "Bu tarayıcıyı bağla"
+  },
+  "pairHint": {
+    "message": "Eklentinin kasana ulaşabilmesi için Keycove'da bir kez onay vermen gerekiyor."
+  },
+  "connect": {
+    "message": "Bağlan"
+  },
+  "noVault": {
+    "message": "Kasa henüz yok"
+  },
+  "setupHint": {
+    "message": "Kasanı Keycove uygulamasında oluştur."
+  },
+  "openApp": {
+    "message": "Keycove'u aç"
+  },
+  "unlockHint": {
+    "message": "Keycove'da ana parolanla ya da Windows Hello ile aç."
+  },
+  "unlockInApp": {
+    "message": "Keycove'da kilidi aç…"
+  },
+  "siteHint": {
+    "message": "Bir web sayfasında, o siteye ait girişler burada görünür."
+  },
+  "listFailed": {
+    "message": "Girişler alınamadı."
+  },
+  "untitled": {
+    "message": "Adsız"
+  },
+  "noUsername": {
+    "message": "kullanıcı adı yok"
+  },
+  "copyCode": {
+    "message": "Doğrulama kodunu kopyala"
+  },
+  "fill": {
+    "message": "Doldur"
+  },
+  "thisSite": {
+    "message": "Bu site"
+  },
+  "noLoginsFor": {
+    "message": "$1 için kayıtlı giriş yok."
+  },
+  "saveHint": {
+    "message": "Giriş yaptığında Keycove kaydetmeyi önerir."
+  },
+  "addInApp": {
+    "message": "Keycove'da ekle"
+  },
+  "otherLogins": {
+    "message": "Sitenin diğer girişleri"
+  },
+  "openFailed": {
+    "message": "Keycove açılamadı."
+  },
+  "generateFailed": {
+    "message": "Bu ayarlarla parola üretilemiyor."
+  },
+  "veryStrong": {
+    "message": "Çok güçlü"
+  },
+  "strong": {
+    "message": "Güçlü"
+  },
+  "fair": {
+    "message": "Orta"
+  },
+  "weak": {
+    "message": "Zayıf"
+  },
+  "strengthBits": {
+    "message": "$1 · $2 bit"
+  },
+  "strengthBit": {
+    "message": "$1 · $2 bit"
+  },
+  "asking": {
+    "message": "Keycove'a soruluyor…"
+  },
+  "installApp": {
+    "message": "Keycove uygulaması bu bilgisayarda bulunamadı. Uygulamayı kurup bir kez aç."
+  },
+  "appBusy": {
+    "message": "Keycove yanıt vermedi; başka bir işle meşgul olabilir. Birazdan yeniden dene."
+  },
+  "startApp": {
+    "message": "Keycove çalışmıyor. Araç çubuğundaki Keycove simgesinden başlatabilirsin."
+  },
+  "connectionError": {
+    "message": "Keycove'a ulaşılamadı: $1"
+  },
+  "connectHint": {
+    "message": "Bu tarayıcı henüz Keycove'a bağlı değil. Araç çubuğundaki Keycove simgesine tıklayıp $1'ı seç."
+  },
+  "appLocked": {
+    "message": "Keycove kilitli"
+  },
+  "genericError": {
+    "message": "Bir sorun oldu"
+  },
+  "code": {
+    "message": "kod"
+  },
+  "hasCode": {
+    "message": "Doğrulama kodu var"
+  },
+  "noAuthenticator": {
+    "message": "Bu site için doğrulayıcı yok."
+  },
+  "noLogins": {
+    "message": "Bu site için kayıtlı giriş yok."
+  },
+  "generateStrong": {
+    "message": "Güçlü parola üret"
+  },
+  "usePassword": {
+    "message": "Bu parolayı kullan"
+  },
+  "unlockAndRetry": {
+    "message": "Keycove'da kilidi aç, sonra bu alana yeniden tıkla."
+  }
+}

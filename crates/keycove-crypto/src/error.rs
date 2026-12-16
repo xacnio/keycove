@@ -1,23 +1,34 @@
+use keycove_i18n::{t, tr};
+
 /// Errors carry no secret material and deliberately say little: a failed open never
 /// reveals whether the key, the data or the context was wrong.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
-    #[error("decryption failed")]
     Decrypt,
-    #[error("unsupported format version {0}")]
     Version(u8),
-    #[error("malformed data")]
     Malformed,
-    #[error("key derivation parameters are out of the allowed range")]
     KdfParams,
-    #[error("key derivation failed")]
     Kdf,
-    #[error("invalid secret key")]
     InvalidSecretKey,
-    #[error("invalid public key")]
     InvalidPublicKey,
-    #[error("the system random number generator failed")]
     Rng,
 }
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Decrypt => f.write_str(t("decryption failed")),
+            Self::Version(version) => f.write_str(&tr!("unsupported format version {version}", version)),
+            Self::Malformed => f.write_str(t("malformed data")),
+            Self::KdfParams => f.write_str(t("key derivation parameters are out of the allowed range")),
+            Self::Kdf => f.write_str(t("key derivation failed")),
+            Self::InvalidSecretKey => f.write_str(t("invalid Secret Key")),
+            Self::InvalidPublicKey => f.write_str(t("invalid public key")),
+            Self::Rng => f.write_str(t("the system random number generator failed")),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
 
 pub type Result<T> = std::result::Result<T, Error>;

@@ -19,6 +19,7 @@
 //! unless another device changed it after the deletion. Each device counts its snapshots, and a
 //! counter lower than one already merged is refused as a rollback.
 
+use keycove_i18n::t;
 use super::{Header, SealedRow, UnlockedVault, Vault, connect, context, content_context, write_header};
 use crate::encoding::from_secret_json;
 use crate::{Error, ItemId, Overview, Result, VaultId};
@@ -102,7 +103,7 @@ fn meta_i64(conn: &Connection, key: &str) -> Result<Option<i64>> {
             bytes
                 .try_into()
                 .map(i64::from_le_bytes)
-                .map_err(|_| Error::Corrupt("bad sync field"))
+                .map_err(|_| Error::Corrupt(t("bad sync field")))
         })
         .transpose()
 }
@@ -123,7 +124,7 @@ fn device_id(conn: &Connection) -> Result<DeviceId> {
         return bytes
             .try_into()
             .map(DeviceId)
-            .map_err(|_| Error::Corrupt("bad device id"));
+            .map_err(|_| Error::Corrupt(t("bad device id")));
     }
     let id = DeviceId(keycove_crypto::random_array()?);
     conn.execute(
@@ -290,7 +291,7 @@ impl UnlockedVault {
     pub fn merge_snapshot(&mut self, snapshot: &[u8]) -> Result<MergeReport> {
         let parsed = parse(snapshot)?;
         if parsed.info.vault_id != self.header.vault_id {
-            return Err(Error::Sync("the snapshot belongs to another vault"));
+            return Err(Error::Sync(t("the snapshot belongs to another vault")));
         }
         if parsed.info.device == device_id(&self.conn)? {
             return Ok(MergeReport {
@@ -308,7 +309,7 @@ impl UnlockedVault {
             .optional()?;
         let seen = seen.map(|counter| counter as u64);
         if seen.is_some_and(|seen| parsed.info.counter < seen) {
-            return Err(Error::Sync("an older snapshot was replayed"));
+            return Err(Error::Sync(t("an older snapshot was replayed")));
         }
         if seen == Some(parsed.info.counter) {
             return Ok(MergeReport {
@@ -329,7 +330,7 @@ impl UnlockedVault {
             let candidate = parsed.header.header.clone();
             candidate.kdf.validate()?;
             open(&self.vault_key, &candidate.check, &candidate.check_context())
-                .map_err(|_| Error::Sync("the snapshot's header does not match this vault"))?;
+                .map_err(|_| Error::Sync(t("the snapshot's header does not match this vault")))?;
             Some(candidate)
         } else {
             None
@@ -467,7 +468,7 @@ impl UnlockedVault {
     /// Opens a remote row's key, overview and details, so a damaged or foreign row is refused
     /// before it is stored.
     fn check_row(&self, item: &RemoteItem) -> Result<Overview> {
-        let damaged = || Error::Sync("the snapshot holds a damaged item");
+        let damaged = || Error::Sync(t("the snapshot holds a damaged item"));
         if item.row.protected_overview.is_some() {
             // In the protected section: the vault key opens the outer layers; the inner ones are
             // kept as they came, inside a snapshot only a holder of the vault key could seal.
@@ -510,7 +511,7 @@ fn load_tombstones(conn: &Connection) -> Result<Vec<(ItemId, i64)>> {
     let mut out = Vec::new();
     for row in rows {
         let (id, deleted_at) = row?;
-        out.push((ItemId::from_slice(&id).ok_or(Error::Corrupt("bad item id"))?, deleted_at));
+        out.push((ItemId::from_slice(&id).ok_or(Error::Corrupt(t("bad item id")))?, deleted_at));
     }
     Ok(out)
 }
@@ -569,9 +570,9 @@ fn parse(snapshot: &[u8]) -> Result<Parsed<'_>> {
     let version = match reader.take(8)? {
         magic if magic == MAGIC => 2,
         magic if magic == MAGIC_V1 => 1,
-        _ => return Err(Error::Sync("not a Keycove snapshot")),
+        _ => return Err(Error::Sync(t("not a Keycove snapshot"))),
     };
-    let vault_id = VaultId::from_slice(reader.take(16)?).ok_or(Error::Sync("bad snapshot"))?;
+    let vault_id = VaultId::from_slice(reader.take(16)?).ok_or(Error::Sync(t("bad snapshot")))?;
     let device = DeviceId(reader.array()?);
     let counter = u64::from_le_bytes(reader.array()?);
     let header_bytes = reader.blob()?;
@@ -619,12 +620,12 @@ fn parse(snapshot: &[u8]) -> Result<Parsed<'_>> {
 
 fn open_body(parsed: &Parsed<'_>, vault_key: &keycove_crypto::Key) -> Result<Body> {
     let plain = open(vault_key, parsed.sealed, &body_context(&parsed.info, parsed.header_bytes))
-        .map_err(|_| Error::Sync("the snapshot does not open with this vault's key"))?;
+        .map_err(|_| Error::Sync(t("the snapshot does not open with this vault's key")))?;
     let mut reader = Reader(plain.expose());
     let count = reader.u32()?;
     let mut items = Vec::with_capacity(count.min(100_000));
     for _ in 0..count {
-        let id = ItemId::from_slice(reader.blob()?).ok_or(Error::Sync("bad item id"))?;
+        let id = ItemId::from_slice(reader.blob()?).ok_or(Error::Sync(t("bad item id")))?;
         let revision = i64::from_le_bytes(reader.array()?);
         let key = reader.blob()?.to_vec();
         let overview = reader.blob()?.to_vec();
@@ -652,7 +653,7 @@ fn open_body(parsed: &Parsed<'_>, vault_key: &keycove_crypto::Key) -> Result<Bod
         let header = if header.is_empty() {
             None
         } else {
-            Some(super::section::SectionHeader::decode(header).map_err(|_| Error::Sync("bad protected section"))?)
+            Some(super::section::SectionHeader::decode(header).map_err(|_| Error::Sync(t("bad protected section")))?)
         };
         Some((changed_at, header))
     } else {
@@ -660,7 +661,7 @@ fn open_body(parsed: &Parsed<'_>, vault_key: &keycove_crypto::Key) -> Result<Bod
     };
     let padding = reader.u32()?;
     if reader.take(padding)?.iter().any(|byte| *byte != 0) {
-        return Err(Error::Sync("bad snapshot padding"));
+        return Err(Error::Sync(t("bad snapshot padding")));
     }
     reader.end()?;
     Ok(Body { items, tombstones, section })
@@ -687,7 +688,7 @@ struct Reader<'a>(&'a [u8]);
 impl<'a> Reader<'a> {
     fn take(&mut self, len: usize) -> Result<&'a [u8]> {
         if self.0.len() < len {
-            return Err(Error::Sync("the snapshot is cut short"));
+            return Err(Error::Sync(t("the snapshot is cut short")));
         }
         let (head, rest) = self.0.split_at(len);
         self.0 = rest;
@@ -705,7 +706,7 @@ impl<'a> Reader<'a> {
     fn blob(&mut self) -> Result<&'a [u8]> {
         let len = self.u32()?;
         if len > MAX_BLOB {
-            return Err(Error::Sync("the snapshot holds an oversized blob"));
+            return Err(Error::Sync(t("the snapshot holds an oversized blob")));
         }
         self.take(len)
     }
@@ -714,7 +715,7 @@ impl<'a> Reader<'a> {
         if self.0.is_empty() {
             Ok(())
         } else {
-            Err(Error::Sync("the snapshot has trailing bytes"))
+            Err(Error::Sync(t("the snapshot has trailing bytes")))
         }
     }
 }

@@ -3,6 +3,7 @@
 //! The text is built in a wiping buffer. Writing it to disk is the caller's choice, after the
 //! user confirmed the master password and was told the file is unprotected.
 
+use keycove_i18n::t;
 use crate::model::{Card, Details, Identity, ItemKind};
 use crate::{Result, SecretString, UnlockedVault};
 use zeroize::Zeroizing;
@@ -85,9 +86,9 @@ fn notes(kind: ItemKind, details: &Details) -> Zeroizing<String> {
         ..
     }) = &details.card
     {
-        line("Kart sahibi", holder);
-        line("Kart numarası", number);
-        line("Son kullanma", expiry);
+        line(t("Cardholder"), holder);
+        line(t("Card number"), number);
+        line(t("Expiration"), expiry);
         line("CVV", cvv);
         line("PIN", pin);
     }
@@ -104,15 +105,15 @@ fn notes(kind: ItemKind, details: &Details) -> Zeroizing<String> {
         ..
     }) = &details.identity
     {
-        line("Ad soyad", full_name);
-        line("E-posta", email);
-        line("Telefon", phone);
-        line("Adres", address);
-        line("Şehir", city);
-        line("Posta kodu", postal_code);
-        line("Ülke", country);
-        line("Doğum tarihi", birth_date);
-        line("Kimlik no", national_id);
+        line(t("Full name"), full_name);
+        line(t("Email"), email);
+        line(t("Phone"), phone);
+        line(t("Address"), address);
+        line(t("City"), city);
+        line(t("Postal code"), postal_code);
+        line(t("Country"), country);
+        line(t("Date of birth"), birth_date);
+        line(t("ID number"), national_id);
     }
     for spec in crate::kinds::specs(kind) {
         let value = details.values.get(spec.key).map(|value| match spec.style {
@@ -120,7 +121,7 @@ fn notes(kind: ItemKind, details: &Details) -> Zeroizing<String> {
             _ if spec.style.multiline() && value.expose().contains('\n') => SecretString::new(&format!("\n{}", value.expose())),
             _ => value.try_clone(),
         });
-        line(spec.label, &value);
+        line(t(spec.label), &value);
     }
     for field in &details.fields {
         let value = Some(if field.value.expose().contains('\n') {
@@ -136,10 +137,10 @@ fn notes(kind: ItemKind, details: &Details) -> Zeroizing<String> {
             codes.push('\n');
             codes.push_str(code.code.expose());
             if code.used_at.is_some() {
-                codes.push_str(" (kullanıldı)");
+                codes.push_str(t(" (used)"));
             }
         }
-        line("2FA yedek kodları", &Some(SecretString::new(&codes)));
+        line(t("2FA backup codes"), &Some(SecretString::new(&codes)));
     }
     if let Some(notes) = details.notes.as_ref().filter(|notes| !notes.is_empty()) {
         if !out.is_empty() {
@@ -224,7 +225,7 @@ mod tests {
         let (csv, count) = to_csv(&vault).unwrap();
         assert_eq!(count, 2);
         assert!(csv.contains("\"'=cmd\""), "formula cells are defused");
-        assert!(csv.contains("Kart numarası: 4242424242424242"));
+        assert!(csv.contains("Card number: 4242424242424242"));
 
         let imported = import::parse(&csv).unwrap();
         assert_eq!(imported.items.len(), 2);

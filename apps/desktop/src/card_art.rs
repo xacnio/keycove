@@ -1,6 +1,7 @@
 //! The picture of a payment card: the bank's colour, a chip, the number and the network mark.
 //! Everything is drawn from the number itself (see `cards`), offline.
 
+use keycove_i18n::t;
 use crate::cards::{self, Info, Network};
 use crate::theme::{self, MONO};
 use gpui::prelude::*;
@@ -122,10 +123,10 @@ fn product_line(info: &Info) -> String {
         parts.push(kind.label());
     }
     if info.business {
-        parts.push("Ticari");
+        parts.push(t("Business"));
     }
     if info.virtual_only {
-        parts.push("Sanal");
+        parts.push(t("Virtual"));
     }
     parts.join(" · ")
 }
@@ -159,7 +160,7 @@ pub fn face(face: Face, width: f32) -> AnyElement {
                         .text_size(s(15.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(white(0.95))
-                        .child(info.issuer.unwrap_or(if digits.len() >= 6 { "Kart" } else { "" }).to_owned()),
+                        .child(info.issuer.unwrap_or(if digits.len() >= 6 { t("Card") } else { "" }).to_owned()),
                 )
                 .child(div().text_size(s(10.5)).text_color(white(0.62)).child(product_line(&info))),
         )
@@ -185,8 +186,8 @@ pub fn face(face: Face, width: f32) -> AnyElement {
     // An expired card's date is printed in red, with the caption saying so.
     let expired = cards::parse_expiry(face.expiry)
         .is_some_and(|expiry| cards::expiry_state(expiry, cards::this_month()) == cards::Expiry::Expired);
-    let holder = if face.holder.is_empty() { "AD SOYAD".to_owned() } else { face.holder.to_uppercase() };
-    let expiry = if face.expiry.is_empty() { "AA/YY".to_owned() } else { face.expiry.to_owned() };
+    let holder = if face.holder.is_empty() { t("FULL NAME").to_owned() } else { face.holder.to_uppercase() };
+    let expiry = if face.expiry.is_empty() { t("MM/YY").to_owned() } else { face.expiry.to_owned() };
     let bottom = div()
         .flex()
         .items_end()
@@ -198,7 +199,7 @@ pub fn face(face: Face, width: f32) -> AnyElement {
                 .flex()
                 .flex_col()
                 .gap(s(3.))
-                .child(caption("KART SAHİBİ"))
+                .child(caption(t("CARDHOLDER")))
                 .child(
                     div().flex().child(copyable(
                         "holder",
@@ -222,9 +223,9 @@ pub fn face(face: Face, width: f32) -> AnyElement {
                         .text_size(s(8.5))
                         .font_weight(FontWeight::BOLD)
                         .text_color(hsla(0., 0.95, 0.78, 1.))
-                        .child("SÜRESİ DOLDU")
+                        .child(t("EXPIRED"))
                 } else {
-                    caption("SON KULLANMA")
+                    caption(t("VALID THRU"))
                 })
                 .child(
                     div().flex().child(copyable(

@@ -1,28 +1,59 @@
-#[derive(Debug, thiserror::Error)]
+use keycove_i18n::{t, tr};
+
+#[derive(Debug)]
 pub enum Error {
     /// The master password or Secret Key is wrong (deliberately not saying which).
-    #[error("the master password or Secret Key is wrong")]
     WrongCredentials,
-    #[error("this vault was made by a newer Keycove (format {0})")]
     UnsupportedFormat(u32),
-    #[error("the vault file is damaged: {0}")]
     Corrupt(&'static str),
-    #[error("a vault already exists there")]
     AlreadyExists,
-    #[error("item not found")]
     NotFound,
-    #[error("the protected section is locked")]
     SectionLocked,
-    #[error("invalid authenticator setup: {0}")]
     InvalidTotp(&'static str),
-    #[error("sync: {0}")]
     Sync(&'static str),
-    #[error("invalid generator settings: {0}")]
     InvalidRules(&'static str),
-    #[error(transparent)]
-    Crypto(#[from] keycove_crypto::Error),
-    #[error("storage: {0}")]
-    Storage(#[from] rusqlite::Error),
+    Crypto(keycove_crypto::Error),
+    Storage(rusqlite::Error),
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::WrongCredentials => f.write_str(t("Incorrect master password or Secret Key.")),
+            Self::UnsupportedFormat(version) => f.write_str(&tr!("This vault was created with a newer version of Keycove (format {version})", version)),
+            Self::Corrupt(reason) => f.write_str(&tr!("Damaged vault file: {reason}", reason)),
+            Self::AlreadyExists => f.write_str(t("A vault already exists here")),
+            Self::NotFound => f.write_str(t("Item not found")),
+            Self::SectionLocked => f.write_str(t("Protected section locked")),
+            Self::InvalidTotp(reason) => f.write_str(&tr!("Invalid Authenticator settings: {reason}", reason)),
+            Self::Sync(reason) => f.write_str(&tr!("Sync: {reason}", reason)),
+            Self::InvalidRules(reason) => f.write_str(&tr!("Invalid generator settings: {reason}", reason)),
+            Self::Crypto(error) => error.fmt(f),
+            Self::Storage(reason) => f.write_str(&tr!("Storage: {reason}", reason)),
+        }
+    }
+}
+
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Crypto(error) => error.source(),
+            Self::Storage(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+impl From<keycove_crypto::Error> for Error {
+    fn from(error: keycove_crypto::Error) -> Self {
+        Self::Crypto(error)
+    }
+}
+
+impl From<rusqlite::Error> for Error {
+    fn from(error: rusqlite::Error) -> Self {
+        Self::Storage(error)
+    }
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

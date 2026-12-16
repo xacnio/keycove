@@ -6,6 +6,7 @@
 //! phone app by its package or bundle id. Without any, the window title still tells a lot: a
 //! browser shows the page's title (`Instagram`), many programs their own name.
 
+use keycove_i18n::t;
 use crate::model::{Overview, registrable_domain};
 use serde::{Deserialize, Serialize};
 
@@ -50,10 +51,10 @@ impl Platform {
     /// What identifies an app there, and an example.
     pub fn id_label(self) -> (&'static str, &'static str) {
         match self {
-            Platform::Windows => ("Program dosyası", "discord.exe"),
+            Platform::Windows => (t("Executable file"), "discord.exe"),
             Platform::Macos => ("Bundle ID", "com.hnc.Discord"),
-            Platform::Linux => ("Uygulama kimliği (WM_CLASS)", "discord"),
-            Platform::Android => ("Paket adı", "com.discord"),
+            Platform::Linux => (t("App ID (WM_CLASS)"), "discord"),
+            Platform::Android => (t("Package name"), "com.discord"),
             Platform::Ios => ("Bundle ID", "com.hammerandchisel.discord"),
         }
     }

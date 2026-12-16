@@ -1,6 +1,7 @@
 //! The app's end of the browser bridge: the pipe server, paired browsers, and registering the
 //! native host with the browsers.
 
+use keycove_i18n::{t, tr};
 use futures::channel::{mpsc, oneshot};
 use keycove_bridge::pipe::{HOST_EXE, Server, sibling};
 use keycove_bridge::{Envelope, ErrorCode, HOST_NAME, Reply, Response, encode, read_frame, write_frame};
@@ -65,12 +66,12 @@ fn serve(mut connection: std::fs::File, sender: mpsc::UnboundedSender<Incoming>)
                     return;
                 }
                 let response = futures::executor::block_on(answer)
-                    .unwrap_or_else(|_| Response::error(ErrorCode::Failed, "Keycove kapanıyor"));
+                    .unwrap_or_else(|_| Response::error(ErrorCode::Failed, t("Keycove is closing")));
                 Reply { id, response }
             }
             Err(_) => Reply {
                 id: serde_json::from_slice::<Head>(&frame).map(|head| head.id).unwrap_or(0),
-                response: Response::error(ErrorCode::BadRequest, "anlaşılamayan istek"),
+                response: Response::error(ErrorCode::BadRequest, t("Invalid request")),
             },
         };
         if write_frame(&mut connection, &encode(&reply)).is_err() {
@@ -155,9 +156,9 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 
 /// Tells Chrome, Edge, Brave and Chromium where the native host is (per user, no admin).
 pub fn register_native_host() -> Result<(), String> {
-    let host = sibling(HOST_EXE).ok_or("no executable path")?;
+    let host = sibling(HOST_EXE).ok_or(t("Couldn’t find the executable path"))?;
     if !host.exists() {
-        return Err(format!("{} bulunamadı", host.display()));
+        return Err(tr!("{path} not found", path = host.display()));
     }
     let manifest = serde_json::json!({
         "name": HOST_NAME,

@@ -4,6 +4,7 @@
 //! `kc-<vault id>-<device id>.kcsnap`, holding its sealed snapshot. A round trip downloads the
 //! other devices' files that changed since the last look and uploads this device's own.
 
+use keycove_i18n::t;
 use keycove_core::VaultId;
 use keycove_core::vault::sync::{self as vault_sync, DeviceId};
 use keycove_drive::{Drive, RemoteFile, Tokens};
@@ -104,7 +105,7 @@ pub fn find_vault(drive: &mut Drive) -> Result<Option<Found>, String> {
     let snapshot = drive.download(&newest.id).map_err(|error| error.to_string())?;
     let info = vault_sync::peek(&snapshot).map_err(|error| error.to_string())?;
     if info.vault_id != vault {
-        return Err("Drive'daki kasa dosyası tutarsız".into());
+        return Err(t("The vault file on Drive is inconsistent").into());
     }
     Ok(Some(Found {
         devices,

@@ -1,5 +1,6 @@
 //! Random passwords from the OS CSPRNG, built directly in protected memory.
 
+use keycove_i18n::t;
 use crate::{Error, Result, SecretString};
 use keycove_crypto::SecretBytes;
 use zeroize::Zeroize;
@@ -15,10 +16,10 @@ const AMBIGUOUS: &[u8] = b"0O1lI|`'\"";
 
 /// Ready-made symbol sets, for sites that refuse some characters.
 pub const SYMBOL_PRESETS: [(&str, &str); 3] = [
-    ("Varsayılan", "!@#$%^&*()-_=+[]{};:,.?/~"),
+    ("Default", "!@#$%^&*()-_=+[]{};:,.?/~"),
     // Characters that survive URLs, form encoding, SQL quoting and shells without escaping.
-    ("Sorunsuz", "!@#$*-_."),
-    ("Tümü", "!@#$%^&*()-_=+[]{};:,.?/~'\"`\\|<>"),
+    ("Compatible", "!@#$*-_."),
+    ("All", "!@#$%^&*()-_=+[]{};:,.?/~'\"`\\|<>"),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,11 +106,11 @@ impl PasswordRules {
 /// A password with at least one character from every enabled class, every position uniform.
 pub fn generate(rules: &PasswordRules) -> Result<SecretString> {
     if !(PasswordRules::MIN_LENGTH..=PasswordRules::MAX_LENGTH).contains(&rules.length) {
-        return Err(Error::InvalidRules("length out of range"));
+        return Err(Error::InvalidRules(t("length out of range")));
     }
     let classes = rules.classes();
     if classes.is_empty() {
-        return Err(Error::InvalidRules("no character classes"));
+        return Err(Error::InvalidRules(t("no character classes")));
     }
     let pool: Vec<u8> = classes.concat();
     let mut out = SecretBytes::zeroed(rules.length);

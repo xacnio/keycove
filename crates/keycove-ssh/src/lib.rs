@@ -4,6 +4,7 @@
 //! Private keys arrive as text (OpenSSH's own format, or the older PEM RSA ones) and leave this
 //! crate only as signatures. Nothing here touches the disk or the network.
 
+use keycove_i18n::t;
 pub mod agent;
 mod container;
 mod hybrid;
@@ -13,23 +14,32 @@ use sha2::{Digest, Sha256};
 use ssh_key::{Algorithm, HashAlg, LineEnding, PrivateKey, PublicKey};
 use zeroize::Zeroizing;
 
-#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum KeyError {
-    #[error("Bu bir SSH özel anahtarı gibi görünmüyor.")]
     NotAKey,
-    #[error("PuTTY anahtarı: PuTTYgen'de Conversions → Export OpenSSH key ile dışa aktarıp yapıştır.")]
     Putty,
-    #[error("Şifreli PEM anahtarı okunamıyor; `ssh-keygen -p -f anahtar` ile OpenSSH biçimine çevir.")]
     EncryptedPem,
-    #[error("Anahtar şifreli; parola cümlesini gir.")]
     NeedsPassphrase,
-    #[error("Parola cümlesi bu anahtarı açmıyor.")]
     WrongPassphrase,
-    #[error("Bu anahtar türü desteklenmiyor.")]
     Unsupported,
-    #[error("Bu, OpenSSH 10.4'ün deneysel ML-DSA anahtarı; OpenSSH 10.6 bunları artık kabul etmiyor. Yeni bir anahtar üret.")]
     OldHybrid,
 }
+
+impl std::fmt::Display for KeyError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotAKey => f.write_str(t("This doesn’t look like an SSH private key.")),
+            Self::Putty => f.write_str(t("This is a PuTTY key. In PuTTYgen, choose Conversions → Export OpenSSH key, then paste the exported key.")),
+            Self::EncryptedPem => f.write_str(t("Can’t read this encrypted PEM key. Convert it to OpenSSH format with `ssh-keygen -p -f key`.")),
+            Self::NeedsPassphrase => f.write_str(t("This key is encrypted. Enter its passphrase.")),
+            Self::WrongPassphrase => f.write_str(t("Incorrect passphrase for this key.")),
+            Self::Unsupported => f.write_str(t("This key type isn’t supported.")),
+            Self::OldHybrid => f.write_str(t("This experimental ML-DSA key from OpenSSH 10.4 is no longer accepted by OpenSSH 10.6. Generate a new key.")),
+        }
+    }
+}
+
+impl std::error::Error for KeyError {}
 
 /// What a private key is, shown with it and kept beside it.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -6,6 +6,7 @@
 //!
 //! Every call blocks. Run them off the UI thread.
 
+use keycove_i18n::{t, tr};
 pub mod favicon;
 mod oauth;
 pub mod pwned;
@@ -68,10 +69,10 @@ pub enum Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Error::NotConfigured => f.write_str("bu sürümde Google Drive desteği yok"),
-            Error::SignedOut => f.write_str("Google hesabına yeniden giriş yapın"),
-            Error::Offline(reason) => write!(f, "Google Drive'a ulaşılamadı ({reason})"),
-            Error::Api(status, message) => write!(f, "Google Drive hatası {status}: {message}"),
+            Error::NotConfigured => f.write_str(t("Google Drive isn’t available in this build")),
+            Error::SignedOut => f.write_str(t("Sign in to your Google account again")),
+            Error::Offline(reason) => f.write_str(&tr!("Couldn’t reach Google Drive ({reason})", reason)),
+            Error::Api(status, message) => f.write_str(&tr!("Google Drive error {status}: {message}", status, message)),
         }
     }
 }

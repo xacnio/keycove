@@ -1,6 +1,7 @@
 //! What each kind of item is called and drawn with, in one place for the sidebar, the list,
 //! the detail view and the editor.
 
+use keycove_i18n::t;
 use keycove_core::model::ItemKind;
 
 /// Every kind a person can add, in the order the "new item" picker shows them.
@@ -20,7 +21,7 @@ pub const ADDABLE: [ItemKind; 13] = [
     ItemKind::Certificate,
 ];
 
-/// The kinds the sidebar lists under "Teknik".
+/// The kinds the sidebar lists under "Technical".
 pub const TECHNICAL: [ItemKind; 7] = [
     ItemKind::Server,
     ItemKind::SshKey,
@@ -52,55 +53,55 @@ pub fn id(kind: ItemKind) -> &'static str {
     }
 }
 
-/// One item of the kind: "Sunucu".
+/// One item of the kind: "Server".
 pub fn name(kind: ItemKind) -> &'static str {
     match kind {
-        ItemKind::Login => "Giriş",
-        ItemKind::Card => "Kart",
-        ItemKind::Identity => "Kimlik",
-        ItemKind::Note => "Güvenli not",
-        ItemKind::Authenticator => "Doğrulayıcı",
+        ItemKind::Login => t("Login"),
+        ItemKind::Card => t("Card"),
+        ItemKind::Identity => t("Identity"),
+        ItemKind::Note => t("Secure note"),
+        ItemKind::Authenticator => t("Authenticator"),
         ItemKind::Passkey => "Passkey",
-        ItemKind::Document => "Belge",
-        ItemKind::Server => "Sunucu",
-        ItemKind::SshKey => "SSH anahtarı",
-        ItemKind::Wallet => "Kripto cüzdan",
-        ItemKind::ApiKey => "API anahtarı",
-        ItemKind::License => "Lisans",
+        ItemKind::Document => t("Document"),
+        ItemKind::Server => t("Server"),
+        ItemKind::SshKey => t("SSH key"),
+        ItemKind::Wallet => t("Crypto wallet"),
+        ItemKind::ApiKey => t("API key"),
+        ItemKind::License => t("License"),
         ItemKind::Wifi => "Wi-Fi",
-        ItemKind::Certificate => "SSL sertifikası",
-        ItemKind::Other => "Diğer",
+        ItemKind::Certificate => t("SSL certificate"),
+        ItemKind::Other => t("Other"),
     }
 }
 
-/// The kind's list: "Sunucular".
+/// The kind's list: "Servers".
 pub fn plural(kind: ItemKind) -> &'static str {
     match kind {
-        ItemKind::Login => "Girişler",
-        ItemKind::Card => "Kartlar",
-        ItemKind::Identity => "Kimlikler",
-        ItemKind::Note => "Notlar",
-        ItemKind::Authenticator => "Doğrulayıcı",
+        ItemKind::Login => t("Logins"),
+        ItemKind::Card => t("Cards"),
+        ItemKind::Identity => t("Identities"),
+        ItemKind::Note => t("Notes"),
+        ItemKind::Authenticator => t("Authenticator"),
         ItemKind::Passkey => "Passkey",
-        ItemKind::Document => "Belgeler",
-        ItemKind::Server => "Sunucular",
-        ItemKind::SshKey => "SSH anahtarları",
-        ItemKind::Wallet => "Kripto cüzdanlar",
-        ItemKind::ApiKey => "API anahtarları",
-        ItemKind::License => "Lisanslar",
-        ItemKind::Wifi => "Wi-Fi ağları",
-        ItemKind::Certificate => "SSL sertifikaları",
-        ItemKind::Other => "Diğer",
+        ItemKind::Document => t("Documents"),
+        ItemKind::Server => t("Servers"),
+        ItemKind::SshKey => t("SSH keys"),
+        ItemKind::Wallet => t("Crypto wallets"),
+        ItemKind::ApiKey => t("API keys"),
+        ItemKind::License => t("Licenses"),
+        ItemKind::Wifi => t("Wi-Fi networks"),
+        ItemKind::Certificate => t("SSL certificates"),
+        ItemKind::Other => t("Other"),
     }
 }
 
 /// The word the picker uses, short enough for a button.
 pub fn short(kind: ItemKind) -> &'static str {
     match kind {
-        ItemKind::Note => "Not",
-        ItemKind::Wallet => "Cüzdan",
-        ItemKind::SshKey => "SSH anahtarı",
-        ItemKind::Certificate => "Sertifika",
+        ItemKind::Note => t("Note"),
+        ItemKind::Wallet => t("Wallet"),
+        ItemKind::SshKey => t("SSH key"),
+        ItemKind::Certificate => t("Certificate"),
         other => name(other),
     }
 }

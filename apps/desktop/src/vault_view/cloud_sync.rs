@@ -5,6 +5,7 @@
 //! change, every few minutes, and once right after unlocking. Network calls run in the
 //! background; merging and sealing happen here, where the vault lives.
 
+use keycove_i18n::{t, tr};
 use super::VaultView;
 use crate::cloud;
 use crate::theme::{self, ACCENT_TEXT, DANGER, DIM, MUTE, icon, primary_button, well};
@@ -177,14 +178,14 @@ impl VaultView {
                     changed |= report.changed_items() || report.section_changed;
                     if report.header_changed {
                         self.toast = Some((
-                            "Ana parola başka bir cihazda değiştirildi; bir sonraki açılışta yenisini kullan".into(),
+                            t("Your master password changed on another device. Use the new one next time you unlock.").into(),
                             Instant::now(),
                         ));
                     }
                     self.cloud.seen.insert(file.id.clone(), file.modified.clone());
                 }
                 // Keep going: one bad file must not stop the rest from syncing.
-                Err(error) => problem = Some(format!("Bir cihazın kopyası birleştirilemedi: {error}")),
+                Err(error) => problem = Some(tr!("Couldn’t merge a copy from another device: {error}", error)),
             }
         }
         self.cloud.devices = pulled.files.iter().filter(|file| file.name != own).count();
@@ -205,7 +206,7 @@ impl VaultView {
             Err(error) => {
                 self.cloud.drive = Some(drive);
                 self.cloud.busy = false;
-                self.cloud.error = Some(format!("Kopya hazırlanamadı: {error}").into());
+                self.cloud.error = Some(tr!("Couldn’t prepare a copy: {error}", error).into());
                 cx.notify();
                 None
             }
@@ -228,7 +229,7 @@ impl VaultView {
             Some(keycove_drive::Error::SignedOut) => {
                 cloud::forget();
                 self.cloud.email = None;
-                self.cloud.error = Some("Google oturumu sona erdi; eşitlemeye devam etmek için yeniden bağlan.".into());
+                self.cloud.error = Some(t("Your Google session expired. Reconnect to keep syncing.").into());
             }
             Some(error) => {
                 self.cloud.next_pull = Instant::now() + RETRY_AFTER;
@@ -293,16 +294,16 @@ impl VaultView {
     pub(super) fn sync_status(&self) -> (String, bool) {
         let state = &self.cloud;
         if state.email.is_none() {
-            return ("Eşitleme kapalı".into(), false);
+            return (t("Sync off").into(), false);
         }
         let text = if state.busy {
-            "Eşitleniyor…".into()
+            t("Syncing…").into()
         } else if state.error.is_some() {
-            "Eşitleme bekliyor".into()
+            t("Sync pending").into()
         } else if let Some(at) = state.last_sync {
-            format!("Eşitlendi · {}", super::relative_time(at).to_lowercase())
+            tr!("Synced · {time}", time = super::relative_time(at).to_lowercase())
         } else {
-            "Drive'a bağlı".into()
+            t("Connected to Drive").into()
         };
         (text, true)
     }
@@ -334,7 +335,7 @@ impl VaultView {
                 match result {
                     Ok(tokens) => {
                         if let Err(error) = cloud::save(&tokens) {
-                            this.cloud.error = Some(format!("Oturum kaydedilemedi: {error}").into());
+                            this.cloud.error = Some(tr!("Couldn’t save session: {error}", error).into());
                         }
                         this.cloud.email = Some(tokens.email.clone().into());
                         this.cloud.drive = Some(Drive::new(tokens));
@@ -370,7 +371,7 @@ impl VaultView {
         self.cloud.error = None;
         self.cloud.last_sync = None;
         self.cloud.devices = 0;
-        self.notify_toast("Google Drive bağlantısı kesildi", cx);
+        self.notify_toast(t("Disconnected from Google Drive"), cx);
     }
 
     pub(super) fn render_sync(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -381,20 +382,20 @@ impl VaultView {
                 div()
                     .text_size(px(12.))
                     .text_color(rgb(MUTE))
-                    .child("Bu Keycove derlemesinde Google bağlantısı ayarlanmamış (KEYCOVE_GOOGLE_CLIENT_ID)."),
+                    .child(t("Google sign-in isn’t configured in this build of Keycove (KEYCOVE_GOOGLE_CLIENT_ID).")),
             );
         } else if let Some(email) = &state.email {
             let status = if state.busy {
-                "Eşitleniyor…".to_owned()
+                t("Syncing…").to_owned()
             } else {
                 match state.last_sync {
-                    Some(at) => format!("Son eşitleme: {}", super::relative_time(at).to_lowercase()),
-                    None => "Henüz eşitlenmedi".to_owned(),
+                    Some(at) => tr!("Last sync: {time}", time = super::relative_time(at).to_lowercase()),
+                    None => t("Not synced yet").to_owned(),
                 }
             };
             let devices = match state.devices {
-                0 => "Başka cihaz yok: diğer cihazında Keycove'u kurup “Mevcut kasaya bağlan”ı seç.".to_owned(),
-                count => format!("{count} başka cihazla eşitleniyor"),
+                0 => t("No other devices. Install Keycove on another device and choose “Connect to your existing vault”.").to_owned(),
+                count => tr!("Syncing with {count} other {count|device|devices}", count),
             };
             body = body
                 .child(
@@ -415,13 +416,13 @@ impl VaultView {
                         .child(
                             theme::secondary_button("sync-now")
                                 .child(icon("Refresh", DIM, 13.))
-                                .child("Şimdi eşitle")
+                                .child(t("Sync now"))
                                 .when(state.busy, |button| button.opacity(0.45))
                                 .on_click(cx.listener(|this, _, _, cx| this.sync_now(cx))),
                         )
                         .child(
                             theme::secondary_button("drive-off")
-                                .child("Bağlantıyı kes")
+                                .child(t("Disconnect"))
                                 .when(state.busy, |button| button.opacity(0.45))
                                 .on_click(cx.listener(|this, _, _, cx| this.disconnect_drive(cx))),
                         ),
@@ -437,18 +438,18 @@ impl VaultView {
                             .flex_1()
                             .text_size(px(12.))
                             .text_color(rgb(DIM))
-                            .child("Tarayıcıda Google hesabını seçip izin ver; sonra buraya dön."),
+                            .child(t("Choose your Google account in the browser, grant access, then return here.")),
                     )
                     .child(
                         theme::secondary_button("drive-cancel")
-                            .child("Vazgeç")
+                            .child(t("Cancel"))
                             .on_click(cx.listener(|this, _, _, cx| this.cancel_sign_in(cx))),
                     ),
             );
         } else {
             body = body.child(
                 div().flex().child(
-                    primary_button("drive-on", "Google Drive'a bağlan")
+                    primary_button("drive-on", t("Connect to Google Drive"))
                         .on_click(cx.listener(|this, _, _, cx| this.connect_drive(cx))),
                 ),
             );
@@ -460,12 +461,12 @@ impl VaultView {
             div()
                 .text_size(px(11.))
                 .text_color(rgb(MUTE))
-                .child("Drive'a yalnızca kasa anahtarınla mühürlenmiş kopya gider; Google içeriği okuyamaz. Keycove de Drive'ındaki diğer dosyaları göremez: yalnızca gizli uygulama klasörünü kullanır."),
+                .child(t("Only a copy encrypted with your vault key goes to Drive. Google can’t read it. Keycove uses a hidden app folder and can’t see your other Drive files.")),
         );
         super::settings_page::section(
             "Cloud",
-            "Eşitleme",
-            "Kasanı diğer cihazlarınla Google Drive üzerinden ücretsiz eşitle.",
+            t("Sync"),
+            t("Sync your vault across devices for free with Google Drive."),
             body.into_any_element(),
         )
     }

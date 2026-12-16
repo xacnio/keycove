@@ -1,3 +1,4 @@
+use keycove_i18n::t;
 use crate::theme::{self, DIM, icon};
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, FontWeight, MouseButton, Window, WindowControlArea, div, rgb, rgba};
@@ -59,7 +60,7 @@ pub fn titlebar(
                     .h(px(26.))
                     .mr(px(8.))
                     .child(icon("Lock", DIM, 12.))
-                    .child("Kilitle")
+                    .child(t("Lock"))
                     .on_click(on_lock),
             )
         })

@@ -45,13 +45,13 @@ function pollUntil(predicate) {
 function unlockView(status) {
   showTabs(false);
   main.innerHTML = `<form class="state unlock rise" id="unlock" autocomplete="off">
-    <h2>Kasa kilitli</h2>
-    <p>${status.passwordUnlock ? "Ana parolanla aç; Keycove'un penceresi açılmaz." : "Windows Hello ile aç."}</p>
-    ${status.passwordUnlock ? `<input id="master" class="text secret" type="password" placeholder="Ana parola" aria-label="Ana parola" spellcheck="false" autocomplete="off">` : ""}
+    <h2>${escape(chrome.i18n.getMessage("vaultLocked"))}</h2>
+    <p>${status.passwordUnlock ? chrome.i18n.getMessage("passwordHint") : chrome.i18n.getMessage("helloHint")}</p>
+    ${status.passwordUnlock ? `<input id="master" class="text secret" type="password" placeholder="${escape(chrome.i18n.getMessage("masterPassword"))}" aria-label="${escape(chrome.i18n.getMessage("masterPassword"))}" spellcheck="false" autocomplete="off">` : ""}
     <p id="unlock-error" class="error" role="alert" hidden></p>
-    ${status.passwordUnlock ? `<button id="unlock-go" class="primary wide" type="submit">Kilidi aç</button>` : ""}
-    ${status.hello ? `<button id="unlock-hello" class="${status.passwordUnlock ? "ghost" : "primary"} wide" type="button">Windows Hello ile aç</button>` : ""}
-    <button id="unlock-app" class="link" type="button">Keycove'un penceresinde aç</button>
+    ${status.passwordUnlock ? `<button id="unlock-go" class="primary wide" type="submit">${escape(chrome.i18n.getMessage("unlock"))}</button>` : ""}
+    ${status.hello ? `<button id="unlock-hello" class="${status.passwordUnlock ? "ghost" : "primary"} wide" type="button">${escape(chrome.i18n.getMessage("unlockHello"))}</button>` : ""}
+    <button id="unlock-app" class="link" type="button">${escape(chrome.i18n.getMessage("openInApp"))}</button>
   </form>`;
   const form = document.getElementById("unlock");
   const input = document.getElementById("master");
@@ -61,11 +61,11 @@ function unlockView(status) {
     for (const button of buttons) button.disabled = on;
     if (input) input.disabled = on;
     const go = document.getElementById("unlock-go");
-    if (go) go.textContent = on && label ? label : "Kilidi aç";
+    if (go) go.textContent = on && label ? label : chrome.i18n.getMessage("unlock");
   };
   const failed = (reply) => {
     busy(false);
-    error.textContent = reply.message || "Kilit açılamadı.";
+    error.textContent = reply.message || chrome.i18n.getMessage("unlockFailed");
     error.hidden = false;
     if (input) {
       input.classList.add("invalid");
@@ -83,7 +83,7 @@ function unlockView(status) {
     if (!input || !input.value) return;
     const password = input.value;
     input.value = "";
-    busy(true, "Açılıyor…");
+    busy(true, chrome.i18n.getMessage("unlocking"));
     const reply = await send({ op: "unlockPassword", password });
     if (reply.ok) return render();
     failed(reply);
@@ -154,9 +154,9 @@ async function render() {
   document.documentElement.classList.toggle("reduce-motion", status.reduceMotion === true);
   if (status.error === "no_host") {
     return stateView(
-      "Keycove kurulu değil",
-      "Bu eklenti bilgisayarındaki Keycove uygulamasıyla çalışır; parolaların uygulamada, şifreli kasanda durur. Keycove'u indirip kur ve bir kez aç: eklenti onu kendiliğinden bulur.",
-      "Keycove'u indir",
+      chrome.i18n.getMessage("notInstalled"),
+      chrome.i18n.getMessage("installHint"),
+      chrome.i18n.getMessage("download"),
       async () => {
         await send({ op: "download" });
         window.close();
@@ -164,26 +164,26 @@ async function render() {
     );
   }
   if (status.error === "timeout") {
-    return stateView("Keycove yanıt vermiyor", "Uygulama açık ama şu an yanıt vermedi; başka bir işle meşgul olabilir.", "Yeniden dene", () => render());
+    return stateView(chrome.i18n.getMessage("unresponsive"), chrome.i18n.getMessage("busyHint"), chrome.i18n.getMessage("retry"), () => render());
   }
   if (status.error && status.error !== "not_running") {
-    return stateView("Keycove'a ulaşılamadı", status.message || "Eklentiyle uygulama arasındaki bağlantı kurulamadı.", "Yeniden dene", () => render());
+    return stateView(chrome.i18n.getMessage("unreachable"), status.message || chrome.i18n.getMessage("connectionHint"), chrome.i18n.getMessage("retry"), () => render());
   }
   if (status.error) {
-    return stateView("Keycove kapalı", "Arka planda başlar, penceresi açılmaz; kilidini buradan açarsın.", "Keycove'u başlat", async () => {
+    return stateView(chrome.i18n.getMessage("closed"), chrome.i18n.getMessage("backgroundHint"), chrome.i18n.getMessage("launch"), async () => {
       const launched = await send({ op: "launch" });
       if (launched.error) {
-        return stateView("Keycove başlatılamadı", launched.message || "Uygulamayı kendin açmayı dene.", "Yeniden dene", () => render());
+        return stateView(chrome.i18n.getMessage("launchFailed"), launched.message || chrome.i18n.getMessage("launchHint"), chrome.i18n.getMessage("retry"), () => render());
       }
-      main.innerHTML = `<p class="note">Başlatılıyor…</p>`;
+      main.innerHTML = `<p class="note">${escape(chrome.i18n.getMessage("launching"))}</p>`;
       pollUntil((next) => !next.error);
     });
   }
   if (!status.paired) {
     return stateView(
-      "Bu tarayıcıyı bağla",
-      "Eklentinin kasana ulaşabilmesi için Keycove'da bir kez onay vermen gerekiyor.",
-      "Bağlan",
+      chrome.i18n.getMessage("pairBrowser"),
+      chrome.i18n.getMessage("pairHint"),
+      chrome.i18n.getMessage("connect"),
       () => {
         chrome.windows.create({ url: "pair.html", type: "popup", width: 380, height: 440 });
         window.close();
@@ -191,16 +191,16 @@ async function render() {
     );
   }
   if (status.state === "setup") {
-    return stateView("Kasa henüz yok", "Kasanı Keycove uygulamasında oluştur.", "Keycove'u aç", async () => {
+    return stateView(chrome.i18n.getMessage("noVault"), chrome.i18n.getMessage("setupHint"), chrome.i18n.getMessage("openApp"), async () => {
       await send({ op: "launch", show: true });
       window.close();
     });
   }
   if (status.state !== "unlocked") {
     if (status.passwordUnlock || status.hello) return unlockView(status);
-    return stateView("Kasa kilitli", "Keycove'da ana parolanla ya da Windows Hello ile aç.", "Kilidi aç", async () => {
+    return stateView(chrome.i18n.getMessage("vaultLocked"), chrome.i18n.getMessage("unlockHint"), chrome.i18n.getMessage("unlock"), async () => {
       await send({ op: "unlock" });
-      main.innerHTML = `<p class="note">Keycove'da kilidi aç…</p>`;
+      main.innerHTML = `<p class="note">${escape(chrome.i18n.getMessage("unlockInApp"))}</p>`;
       pollUntil((next) => next.state === "unlocked");
     });
   }
@@ -210,13 +210,13 @@ async function render() {
   // The popup always opens on the page's logins; the generator is one click away.
   selectTab("logins");
   if (!web) {
-    main.innerHTML = `<p class="note">Bir web sayfasında, o siteye ait girişler burada görünür.</p>`;
+    main.innerHTML = `<p class="note">${escape(chrome.i18n.getMessage("siteHint"))}</p>`;
     return;
   }
   // `wide` also brings the site's logins saved for another subdomain or address, marked `nearby`.
   const list = await send({ op: "list", wide: true });
   if (list.error) {
-    main.innerHTML = `<p class="note">${escape(list.message || "Girişler alınamadı.")}</p>`;
+    main.innerHTML = `<p class="note">${escape(list.message || chrome.i18n.getMessage("listFailed"))}</p>`;
     return;
   }
   here = list.items.filter((item) => !item.nearby);
@@ -254,14 +254,14 @@ function avatar(item, hue, letter) {
 
 /** One login; `index` staggers its entrance, and -1 shows it without one. */
 const loginRow = (item, index = -1) => {
-  const title = item.title || "Adsız";
-  const letter = ([...title].find((c) => /[\p{L}\p{N}]/u.test(c)) || "•").toLocaleUpperCase("tr");
+  const title = item.title || chrome.i18n.getMessage("untitled");
+  const letter = ([...title].find((c) => /[\p{L}\p{N}]/u.test(c)) || "•").toLocaleUpperCase(chrome.i18n.getUILanguage());
   const hue = hueOf(title);
   // For another subdomain the address says more than the username, so it comes first.
   const user = item.username ? escape(item.username) : "";
   const sub = item.nearby && item.host
     ? `<span class="host">${escape(item.host)}</span>${user ? ` · ${user}` : ""}`
-    : user || "kullanıcı adı yok";
+    : user || chrome.i18n.getMessage("noUsername");
   const wide = item.nearby ? " data-wide" : "";
   const classes = `row${index >= 0 ? " rise" : ""}${item.nearby ? " near" : ""}`;
   const stagger = index >= 0 ? ` style="--i:${Math.min(index, 10)}"` : "";
@@ -272,8 +272,8 @@ const loginRow = (item, index = -1) => {
       <div class="sub${user || item.nearby ? "" : " empty"}">${sub}</div>
     </div>
     <div class="actions">
-      ${item.has_totp ? `<button class="code" data-totp="${escape(item.id)}"${wide} title="Doğrulama kodunu kopyala" aria-label="Doğrulama kodunu kopyala">${CLOCK}</button>` : ""}
-      <button class="fill" data-fill="${escape(item.id)}"${wide}>Doldur</button>
+      ${item.has_totp ? `<button class="code" data-totp="${escape(item.id)}"${wide} title="${escape(chrome.i18n.getMessage("copyCode"))}" aria-label="${escape(chrome.i18n.getMessage("copyCode"))}">${CLOCK}</button>` : ""}
+      <button class="fill" data-fill="${escape(item.id)}"${wide}>${escape(chrome.i18n.getMessage("fill"))}</button>
     </div>
   </div>`;
 };
@@ -282,15 +282,15 @@ const loginRow = (item, index = -1) => {
 function showLogins(animate = "all") {
   let html = "";
   if (here.length) {
-    html += `<div class="section">Bu site<span class="n">${here.length}</span></div>`;
+    html += `<div class="section">${escape(chrome.i18n.getMessage("thisSite"))}<span class="n">${here.length}</span></div>`;
     html += `<div class="list">${here.map((item, index) => loginRow(item, animate === "all" ? index : -1)).join("")}</div>`;
   } else {
-    html += `<p class="note">${escape(host)} için kayıtlı giriş yok.<br>
-      Giriş yaptığında Keycove kaydetmeyi önerir.<br><button class="fill" data-add>Keycove'da ekle</button></p>`;
+    html += `<p class="note">${escape(chrome.i18n.getMessage("noLoginsFor", host))}<br>
+      ${escape(chrome.i18n.getMessage("saveHint"))}<br><button class="fill" data-add>${escape(chrome.i18n.getMessage("addInApp"))}</button></p>`;
   }
   if (nearby.length) {
     html += `<button class="nearby-toggle${nearbyOpen ? " open" : ""}" data-nearby>
-      <svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>Sitenin diğer girişleri
+      <svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>${escape(chrome.i18n.getMessage("otherLogins"))}
       <span class="hint">${nearby.length}</span></button>`;
     if (nearbyOpen) {
       html += `<div class="list">${nearby.map((item, index) => loginRow(item, animate === "none" ? -1 : index)).join("")}</div>`;
@@ -331,7 +331,7 @@ async function addInKeycove() {
     return;
   }
   selectTab("logins");
-  main.innerHTML = `<p class="note">${escape(reply.message || "Keycove açılamadı.")}</p>`;
+  main.innerHTML = `<p class="note">${escape(reply.message || chrome.i18n.getMessage("openFailed"))}</p>`;
 }
 addButton.addEventListener("click", addInKeycove);
 
@@ -404,7 +404,7 @@ async function generate() {
   if (!reply.password) {
     current = "";
     passwordView.textContent = "";
-    strengthView.textContent = reply.message || "Bu ayarlarla parola üretilemiyor.";
+    strengthView.textContent = reply.message || chrome.i18n.getMessage("generateFailed");
     bar.style.width = "0";
     return;
   }
@@ -451,15 +451,15 @@ function decode(text) {
 
 function showStrength(bits) {
   const [label, color] =
-    bits >= 100 ? ["Çok güçlü", "var(--success)"] : bits >= 70 ? ["Güçlü", "var(--success)"] : bits >= 50 ? ["Orta", "var(--warn)"] : ["Zayıf", "var(--danger)"];
-  strengthView.textContent = bits ? `${label} · ${bits} bit` : label;
+    bits >= 100 ? [chrome.i18n.getMessage("veryStrong"), "var(--success)"] : bits >= 70 ? [chrome.i18n.getMessage("strong"), "var(--success)"] : bits >= 50 ? [chrome.i18n.getMessage("fair"), "var(--warn)"] : [chrome.i18n.getMessage("weak"), "var(--danger)"];
+  strengthView.textContent = bits ? chrome.i18n.getMessage(bits === 1 ? "strengthBit" : "strengthBits", [label, String(bits)]) : label;
   bar.style.width = `${Math.min(100, (bits / 128) * 100)}%`;
   bar.style.background = color;
 }
 
 function resetCopy() {
   copyButton.classList.remove("done");
-  copyButton.textContent = "Kopyala";
+  copyButton.textContent = chrome.i18n.getMessage("copy");
 }
 
 function setLength(value) {
@@ -516,7 +516,7 @@ copyButton.addEventListener("click", async () => {
   if (!current) return;
   await copyText(current);
   copyButton.classList.add("done");
-  copyButton.textContent = "Kopyalandı";
+  copyButton.textContent = chrome.i18n.getMessage("copied");
   setTimeout(resetCopy, 1500);
 });
 

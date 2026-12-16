@@ -1,6 +1,7 @@
 //! A certificate's detail view: whether it is still valid, whether its key fits, the names it
 //! covers and who issued it, read from the PEM each time it is shown.
 
+use keycove_i18n::{t, tr};
 use super::{VaultView, row};
 use crate::theme::{self, DIM, MONO, MUTE, icon, icon_button, px};
 use gpui::prelude::*;
@@ -18,7 +19,7 @@ impl VaultView {
         let cert = match keycove_cert::read(pem) {
             Ok(certs) => certs.into_iter().next(),
             Err(error) => {
-                return vec![row("Durum", warning(error.to_string(), theme::WARN), Vec::new())];
+                return vec![row(t("Status"), warning(error.to_string(), theme::WARN), Vec::new())];
             }
         };
         let Some(cert) = cert else {
@@ -30,31 +31,31 @@ impl VaultView {
         if !key.is_empty() {
             let password = details.password.as_ref().map(|password| password.expose()).unwrap_or_default();
             chips.push(match keycove_cert::check_key(&cert, key, password) {
-                KeyCheck::Matches => status_chip("Anahtar eşleşiyor", "Check", theme::SUCCESS),
-                KeyCheck::Mismatch => status_chip("Anahtar bu sertifikanın değil", "Shield", theme::DANGER),
+                KeyCheck::Matches => status_chip(t("Key matches"), "Check", theme::SUCCESS),
+                KeyCheck::Mismatch => status_chip(t("Key doesn’t match this certificate"), "Shield", theme::DANGER),
                 KeyCheck::NeedsPassword | KeyCheck::WrongPassword => {
-                    status_chip("Anahtar şifreli; parolası eksik", "Lock", theme::WARN)
+                    status_chip(t("Encrypted key · Password missing"), "Lock", theme::WARN)
                 }
-                KeyCheck::Unreadable => status_chip("Anahtar türü okunamadı", "Key", MUTE),
+                KeyCheck::Unreadable => status_chip(t("Couldn’t read key type"), "Key", MUTE),
             });
         }
         chips.push(theme::chip(cert.key_type.clone(), "Key", false).into_any_element());
         if cert.self_signed {
-            chips.push(theme::chip("Kendinden imzalı", "Shield", false).into_any_element());
+            chips.push(theme::chip(t("Self-signed"), "Shield", false).into_any_element());
         }
-        let mut rows = vec![row("Durum", div().flex().flex_wrap().gap(px(6.)).children(chips), Vec::new())];
+        let mut rows = vec![row(t("Status"), div().flex().flex_wrap().gap(px(6.)).children(chips), Vec::new())];
         rows.push(self.names_row(&cert, cx));
-        rows.push(row("Veren", div().child(cert.issuer.clone()), Vec::new()));
+        rows.push(row(t("Issued by"), div().child(cert.issuer.clone()), Vec::new()));
         rows.push(row(
-            "Geçerlilik",
+            t("Validity"),
             div().child(format!("{} – {}", date(cert.not_before), date(cert.not_after))),
             Vec::new(),
         ));
         let fingerprint = cert.fingerprint.clone();
         rows.push(row(
-            "SHA-256 parmak izi",
+            t("SHA-256 fingerprint"),
             div().font_family(MONO).text_size(px(11.5)).text_color(rgb(DIM)).child(cert.fingerprint.clone()),
-            vec![self.copy_text_button("copy-cert-fingerprint", fingerprint, "Parmak izi", cx)],
+            vec![self.copy_text_button("copy-cert-fingerprint", fingerprint, t("Fingerprint"), cx)],
         ));
         rows
     }
@@ -65,9 +66,9 @@ impl VaultView {
             .map(|certs| certs.iter().map(|cert| cert.subject.clone()).collect())
             .unwrap_or_default();
         let summary = match (key, names.len()) {
-            ("chain", 0) => "Okunamadı".to_owned(),
+            ("chain", 0) => t("Couldn’t read").to_owned(),
             ("chain", _) => names.join(" → "),
-            _ => format!("PEM · {} satır", pem.lines().count()),
+            _ => tr!("PEM · {lines} {lines|line|lines}", lines = pem.lines().count()),
         };
         let mut actions = vec![self.copy_button(SharedString::from(format!("value-{key}")), label, cx)];
         if key == "certificate" {
@@ -77,10 +78,10 @@ impl VaultView {
                 theme::secondary_button("copy-fullchain")
                     .h(px(28.))
                     .child(icon("Copy", DIM, 12.))
-                    .child("Tam zincir")
+                    .child(t("Full chain"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         if let Some(text) = this.secret_text("value-fullchain") {
-                            this.copy(text.expose(), "Sertifika ve zincir", cx);
+                            this.copy(text.expose(), t("Certificate and chain"), cx);
                         }
                     }))
                     .into_any_element(),
@@ -99,12 +100,12 @@ impl VaultView {
                 .gap(px(8.))
                 .min_h(px(30.))
                 .child(div().flex_1().min_w_0().font_family(MONO).text_size(px(12.5)).child(name.clone()))
-                .child(self.copy_text_button(SharedString::from(format!("copy-cert-name-{index}")), name, "Alan adı", cx))
+                .child(self.copy_text_button(SharedString::from(format!("copy-cert-name-{index}")), name, t("Domain"), cx))
         }));
         div()
             .px(px(14.))
             .py(px(8.))
-            .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child("Alan adları"))
+            .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(t("Domains")))
             .child(lines)
             .into_any_element()
     }
@@ -125,12 +126,12 @@ pub(super) fn fullchain(details: &Details) -> String {
 
 fn validity_chip(validity: Validity) -> AnyElement {
     match validity {
-        Validity::Valid { days_left } => status_chip(format!("Geçerli · {days_left} gün kaldı"), "Check", theme::SUCCESS),
-        Validity::Soon { days_left: 0 } => status_chip("Bugün bitiyor", "Clock", theme::WARN),
-        Validity::Soon { days_left } => status_chip(format!("{days_left} gün içinde bitiyor"), "Clock", theme::WARN),
-        Validity::Expired { days_ago: 0 } => status_chip("Süresi bugün doldu", "Clock", theme::DANGER),
-        Validity::Expired { days_ago } => status_chip(format!("Süresi {days_ago} gün önce doldu"), "Clock", theme::DANGER),
-        Validity::NotYet => status_chip("Henüz geçerli değil", "Clock", theme::WARN),
+        Validity::Valid { days_left } => status_chip(tr!("Valid · {days_left} {days_left|day|days} left", days_left), "Check", theme::SUCCESS),
+        Validity::Soon { days_left: 0 } => status_chip(t("Expires today"), "Clock", theme::WARN),
+        Validity::Soon { days_left } => status_chip(tr!("Expires in {days_left} {days_left|day|days}", days_left), "Clock", theme::WARN),
+        Validity::Expired { days_ago: 0 } => status_chip(t("Expired today"), "Clock", theme::DANGER),
+        Validity::Expired { days_ago } => status_chip(tr!("Expired {days_ago} {days_ago|day|days} ago", days_ago), "Clock", theme::DANGER),
+        Validity::NotYet => status_chip(t("Not valid yet"), "Clock", theme::WARN),
     }
 }
 
@@ -156,12 +157,12 @@ fn warning(text: String, color: u32) -> impl IntoElement {
     div().text_size(px(12.5)).text_color(rgb(color)).child(text)
 }
 
-/// `13.12.2036` from Unix seconds (UTC).
+/// Certificate date in the selected language, from Unix seconds (UTC).
 fn date(seconds: i64) -> String {
     let iso = super::backup_page::date_of(seconds * 1000);
     let mut parts = iso.split('-');
     match (parts.next(), parts.next(), parts.next()) {
-        (Some(year), Some(month), Some(day)) => format!("{day}.{month}.{year}"),
+        (Some(year), Some(month), Some(day)) => tr!("{year}-{month}-{day}", day, month, year),
         _ => iso,
     }
 }

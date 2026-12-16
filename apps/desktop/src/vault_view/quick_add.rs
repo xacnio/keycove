@@ -1,6 +1,7 @@
 //! A small window of its own for a login added from the browser: the person types it in Keycove,
 //! without the whole vault opening, and nothing secret passes through the extension.
 
+use keycove_i18n::{t, tr};
 use super::VaultView;
 use crate::editor::{Editor, EditorEvent};
 use crate::theme::{self, DIM, MUTE, icon, px};
@@ -84,7 +85,7 @@ impl Render for QuickAdd {
                     .occlude()
                     .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
                     .child(theme::logo_tile(18.))
-                    .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child("Yeni giriş"))
+                    .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(t("New login")))
                     .child(
                         div()
                             .min_w_0()
@@ -127,7 +128,7 @@ impl VaultView {
     /// The extension's "+": opens (or brings back) the small window for a new login on `url`.
     pub fn new_login_from_browser(&mut self, url: &str, icon: Option<&str>, cx: &mut Context<Self>) -> Response {
         if !(url.starts_with("https://") || url.starts_with("http://")) || url.len() > 2048 {
-            return Response::error(ErrorCode::BadRequest, "geçersiz adres");
+            return Response::error(ErrorCode::BadRequest, t("Invalid URL"));
         }
         // One at a time: a second "+" brings the open window forward.
         if let Some(handle) = self.quick_add
@@ -151,7 +152,7 @@ impl VaultView {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(400.), px(420.))),
             titlebar: Some(TitlebarOptions {
-                title: Some("Yeni giriş · Keycove".into()),
+                title: Some(t("New login · Keycove").into()),
                 appears_transparent: true,
                 traffic_light_position: None,
             }),
@@ -189,7 +190,7 @@ impl VaultView {
                 .detach();
                 Response::Ok
             }
-            Err(error) => Response::error(ErrorCode::Failed, format!("pencere açılamadı: {error}")),
+            Err(error) => Response::error(ErrorCode::Failed, tr!("Couldn’t open window: {error}", error)),
         }
     }
 }

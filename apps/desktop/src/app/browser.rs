@@ -1,6 +1,7 @@
 //! Browser requests at the root: pairing approval, unlock requests, and routing the rest to the
 //! open vault.
 
+use keycove_i18n::{t, tr};
 use super::{Keycove, Phase, centered};
 use crate::bridge::{self, Incoming};
 use crate::theme::{self, ACCENT_TEXT, DIM, MONO, MUTE, icon, panel, primary_button};
@@ -143,15 +144,15 @@ impl Keycove {
             Request::Pair { browser, code } => {
                 let client = envelope.client.unwrap_or_default();
                 if self.vault_state() != VaultState::Unlocked {
-                    Response::error(ErrorCode::Locked, "Eşleştirmek için önce Keycove'un kilidini aç")
+                    Response::error(ErrorCode::Locked, t("Unlock Keycove first to pair"))
                 } else if client.is_empty() || client.len() > 64 || code.len() > 16 || browser.len() > 40 {
-                    Response::error(ErrorCode::BadRequest, "geçersiz eşleştirme isteği")
+                    Response::error(ErrorCode::BadRequest, t("Invalid pairing request"))
                 } else {
                     self.ask_to_pair(client, browser, code, reply, window, cx);
                     return;
                 }
             }
-            _ if !paired => Response::error(ErrorCode::NotPaired, "Bu tarayıcı Keycove ile eşleştirilmemiş"),
+            _ if !paired => Response::error(ErrorCode::NotPaired, t("This browser isn’t paired with Keycove")),
             Request::Unlock => {
                 self.raise(window, cx);
                 if matches!(self.phase, Phase::Unlock { .. }) {
@@ -174,11 +175,11 @@ impl Keycove {
             Request::Launch => Response::Ok,
             Request::NewLogin { url, icon } => match &self.phase {
                 Phase::Open(view) => view.update(cx, |view, cx| view.new_login_from_browser(&url, icon.as_deref(), cx)),
-                _ => Response::error(ErrorCode::Locked, "Keycove kilitli"),
+                _ => Response::error(ErrorCode::Locked, t("Keycove is locked")),
             },
             request => match &self.phase {
                 Phase::Open(view) => view.update(cx, |view, cx| view.answer_browser(request, cx)),
-                _ => Response::error(ErrorCode::Locked, "Keycove kilitli"),
+                _ => Response::error(ErrorCode::Locked, t("Keycove is locked")),
             },
         };
         let _ = reply.send(response);
@@ -195,20 +196,20 @@ impl Keycove {
             return;
         }
         if let Some(wait) = self.browser_unlock.blocked() {
-            return refuse(reply, ErrorCode::TryLater, format!("Çok fazla yanlış deneme; {} saniye sonra yeniden dene.", wait.as_secs() + 1));
+            return refuse(reply, ErrorCode::TryLater, tr!("Too many failed attempts. Try again in {seconds} {seconds|second|seconds}.", seconds = wait.as_secs() + 1));
         }
         if password.is_empty() || password.len() > 1024 {
-            return refuse(reply, ErrorCode::BadRequest, "Ana parolayı yaz.".into());
+            return refuse(reply, ErrorCode::BadRequest, t("Enter your master password.").into());
         }
         if self.busy {
-            return refuse(reply, ErrorCode::Failed, "Keycove şu an kilidi açıyor.".into());
+            return refuse(reply, ErrorCode::Failed, t("Keycove is unlocking.").into());
         }
         // A device without its Secret Key asks for it in Keycove's own window.
         let Phase::Unlock { vault: vault @ Some(_), secret_key: None, .. } = &mut self.phase else {
-            return refuse(reply, ErrorCode::Failed, "Kasa buradan açılamıyor; Keycove'da aç.".into());
+            return refuse(reply, ErrorCode::Failed, t("Open your vault in Keycove to continue.").into());
         };
         let Some(key) = store::load_secret_key() else {
-            return refuse(reply, ErrorCode::Failed, "Bu cihazda Gizli Anahtar yok; Keycove'da aç.".into());
+            return refuse(reply, ErrorCode::Failed, t("Your Secret Key isn’t on this device. Open your vault in Keycove.").into());
         };
         let Some(locked) = vault.take() else {
             return;
@@ -235,7 +236,7 @@ impl Keycove {
                         }
                         if wrong {
                             this.browser_unlock.failed();
-                            Response::error(ErrorCode::WrongPassword, "Ana parola yanlış.")
+                            Response::error(ErrorCode::WrongPassword, t("Incorrect master password."))
                         } else {
                             Response::error(ErrorCode::Failed, failed.error.to_string())
                         }
@@ -258,7 +259,7 @@ impl Keycove {
         cx: &mut Context<Self>,
     ) {
         if let Some(previous) = self.pending_pair.take() {
-            let _ = previous.reply.send(Response::error(ErrorCode::Denied, "Yeni bir istek geldi"));
+            let _ = previous.reply.send(Response::error(ErrorCode::Denied, t("A new request came in")));
         }
         self.pair_serial += 1;
         let serial = self.pair_serial;
@@ -278,7 +279,7 @@ impl Keycove {
                 {
                     let _ = pending
                         .reply
-                        .send(Response::error(ErrorCode::Denied, "Keycove'da onay verilmedi, süre doldu"));
+                        .send(Response::error(ErrorCode::Denied, t("The request timed out before you approved it in Keycove")));
                     cx.notify();
                 }
             });
@@ -308,7 +309,7 @@ impl Keycove {
                 Err(error) => Response::error(ErrorCode::Failed, error),
             }
         } else {
-            Response::error(ErrorCode::Denied, "Eşleştirme reddedildi")
+            Response::error(ErrorCode::Denied, t("Pairing declined"))
         };
         let _ = pending.reply.send(response);
         cx.notify();
@@ -317,7 +318,7 @@ impl Keycove {
     /// Drops a pending pairing when the vault locks.
     pub(super) fn cancel_pairing(&mut self) {
         if let Some(pending) = self.pending_pair.take() {
-            let _ = pending.reply.send(Response::error(ErrorCode::Locked, "Keycove kilitlendi"));
+            let _ = pending.reply.send(Response::error(ErrorCode::Locked, t("Keycove locked")));
         }
     }
 
@@ -344,16 +345,13 @@ impl Keycove {
                     .border_color(rgb(theme::LINE))
                     .child(icon("Globe", DIM, 20.)),
             )
-            .child(div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).child("Tarayıcıyı bağla"))
+            .child(div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).child(t("Connect browser")))
             .child(
                 div()
                     .text_center()
                     .text_size(px(12.))
                     .text_color(rgb(DIM))
-                    .child(format!(
-                        "{} içindeki Keycove eklentisi kasana bağlanmak istiyor. Eklentide gördüğün kod bununla aynıysa onayla.",
-                        pending.browser
-                    )),
+                    .child(tr!("The Keycove extension in {browser} wants to connect to your vault. Approve only if this code matches the one in the extension.", browser = pending.browser)),
             )
             .child(
                 div()
@@ -374,7 +372,7 @@ impl Keycove {
                 div()
                     .text_size(px(11.))
                     .text_color(rgb(MUTE))
-                    .child("Bu isteği sen başlatmadıysan reddet."),
+                    .child(t("Decline if you didn’t make this request.")),
             )
             .child(
                 div()
@@ -387,11 +385,11 @@ impl Keycove {
                             .flex_1()
                             .h(px(40.))
                             .justify_center()
-                            .child("Reddet")
+                            .child(t("Decline"))
                             .on_click(cx.listener(|this, _, _, cx| this.answer_pair(false, cx))),
                     )
                     .child(
-                        primary_button("pair-approve", "Onayla")
+                        primary_button("pair-approve", t("Approve"))
                             .flex_1()
                             .on_click(cx.listener(|this, _, _, cx| this.answer_pair(true, cx))),
                     ),
