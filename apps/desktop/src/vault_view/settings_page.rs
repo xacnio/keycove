@@ -139,7 +139,7 @@ impl State {
         // Kaspersky's own field reads AltGr characters (@, €, { on a Turkish keyboard) as typed.
         let kaspersky_password = cx.new(|cx| {
             let mut input = SecureInput::new(t("Kaspersky main password"), cx);
-            input.altgr = true;
+            input.system_text = true;
             input
         });
         subscriptions.push(cx.subscribe_in(&kaspersky_password, window, |this, _, event, _, cx| match event {
@@ -1050,7 +1050,7 @@ impl VaultView {
             Some(preview) => body = body.child(self.render_preview(preview, cx)),
         }
         if let Some(error) = &page.import_error {
-            body = body.child(div().text_size(px(12.)).text_color(rgb(DANGER)).child(error.clone()));
+            body = body.child(div().flex_shrink_0().text_size(px(12.)).text_color(rgb(DANGER)).child(error.clone()));
         }
         if let Some((path, count, plaintext)) = &page.imported_from {
             let plaintext = *plaintext;
@@ -1108,6 +1108,7 @@ impl VaultView {
             .flex_col()
             .gap(px(10.))
             .max_w(px(460.))
+            .flex_shrink_0()
             .child(
                 div()
                     .flex()

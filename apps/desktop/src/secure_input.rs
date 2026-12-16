@@ -1,13 +1,15 @@
 //! Master password entry that never touches an ordinary string.
 //!
-//! Every keystroke goes straight into a [`SecretBytes`]; the field only ever renders bullets,
-//! so the text never reaches GPUI's text buffers or layout caches.
+//! Every keystroke goes straight into a [`SecretBytes`]; the field renders bullets, so the text
+//! reaches GPUI's text buffers and layout caches only while the person reveals it with the eye.
 
-use crate::theme::{self, MUTE, TEXT, alpha, icon};
+use crate::theme::{self, DIM, MUTE, TEXT, alpha, icon, icon_button};
 use gpui::prelude::*;
 use gpui::{
-    Animation, AnimationExt, Context, EventEmitter, FocusHandle, KeyDownEvent, SharedString, Window, div, rgb,
+    Animation, AnimationExt, Bounds, Context, ElementInputHandler, EntityInputHandler, EventEmitter, FocusHandle,
+    KeyDownEvent, Pixels, Point, SharedString, UTF16Selection, Window, canvas, div, rgb,
 };
+use std::ops::Range;
 use crate::theme::px;
 use keycove_crypto::SecretBytes;
 use std::time::Duration;
@@ -24,9 +26,12 @@ pub struct SecureInput {
     focus: FocusHandle,
     placeholder: SharedString,
     pub invalid: bool,
-    /// Reads AltGr characters as Windows types them (see [`altgr_char`]). Off for the fields
-    /// whose passwords may already have been saved through the old reading.
-    pub altgr: bool,
+    /// Shown as text instead of bullets (the eye button).
+    revealed: bool,
+    /// Takes typed text from the system (Windows' own character for the key) instead of
+    /// working it out from the key, so Caps Lock, AltGr and dead keys type what they show.
+    /// Off for the fields whose passwords may already have been saved through the old reading.
+    pub system_text: bool,
 }
 
 impl EventEmitter<SecureInputEvent> for SecureInput {}
@@ -39,7 +44,8 @@ impl SecureInput {
             focus: cx.focus_handle().tab_stop(true),
             placeholder: placeholder.into(),
             invalid: false,
-            altgr: false,
+            revealed: false,
+            system_text: false,
         }
     }
 
@@ -62,6 +68,7 @@ impl SecureInput {
     /// Hands the entered secret over and empties the field.
     pub fn take(&mut self) -> SecretBytes {
         self.chars = 0;
+        self.revealed = false;
         std::mem::replace(&mut self.secret, SecretBytes::zeroed(0))
     }
 
@@ -110,13 +117,12 @@ impl SecureInput {
                 }
             }
             _ if shortcut => return,
-            _ => {
-                let altgr = if self.altgr { altgr_char(&keystroke.key, keystroke.modifiers.shift) } else { None };
-                match altgr.as_ref().or(keystroke.key_char.as_ref()) {
-                    Some(typed) if !typed.chars().any(char::is_control) => self.insert(typed),
-                    _ => return,
-                }
-            }
+            // The system types it and hands it to `replace_text_in_range`.
+            _ if self.system_text => return,
+            _ => match keystroke.key_char.as_ref() {
+                Some(typed) if !typed.chars().any(char::is_control) => self.insert(typed),
+                _ => return,
+            },
         }
         self.invalid = false;
         cx.stop_propagation();
@@ -146,7 +152,32 @@ impl Render for SecureInput {
         } else {
             theme::accent()
         };
-        let dots = "•".repeat(self.chars.min(48));
+        // Revealed, each character is its own piece of text, so the whole password never sits
+        // in one of GPUI's text buffers or layout caches.
+        let shown: Vec<SharedString> = if self.revealed {
+            let text = self.secret.expose_str().unwrap_or_default();
+            text.chars().map(|c| SharedString::from(c.to_string())).collect()
+        } else {
+            vec!["•".repeat(self.chars.min(48)).into()]
+        };
+        let eye = if self.revealed { "EyeOff" } else { "Eye" };
+        let reveal = icon_button("secure-input-reveal", eye, DIM)
+            .size(px(26.))
+            .mr(px(-6.))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.revealed = !this.revealed;
+                this.focus(window);
+                cx.notify();
+            }));
+        let input = self.system_text.then(|| {
+            let (focus, entity) = (self.focus.clone(), cx.entity());
+            canvas(
+                |_, _, _| {},
+                move |bounds, _, window, cx| window.handle_input(&focus, ElementInputHandler::new(bounds, entity), cx),
+            )
+            .absolute()
+            .size_full()
+        });
         div()
             .id("secure-input")
             .track_focus(&self.focus)
@@ -174,6 +205,7 @@ impl Render for SecureInput {
                 }])
             })
             .cursor_text()
+            .children(input)
             .child(icon("Key", MUTE, 14.))
             .child(
                 div()
@@ -184,7 +216,7 @@ impl Render for SecureInput {
                     .when(self.chars > 0, |row| {
                         row.text_color(rgb(TEXT))
                             .text_size(px(14.))
-                            .child(div().child(dots))
+                            .child(div().flex().whitespace_nowrap().children(shown))
                     })
                     .when(focused, |row| {
                         row.child(
@@ -208,55 +240,57 @@ impl Render for SecureInput {
                             .child(self.placeholder.clone())
                     }),
             )
+            .when(self.chars > 0, |field| field.child(reveal))
     }
 }
 
-/// The character a key types with AltGr held, on Windows.
-///
-/// GPUI drops AltGr (left Ctrl + right Alt) from a keystroke's modifiers and asks Windows for
-/// the key's character without it, so AltGr+Q on a Turkish keyboard arrives as "q" instead of
-/// "@". This asks again with AltGr down. `None` when AltGr is not held or the key types nothing
-/// with it.
-#[cfg(windows)]
-fn altgr_char(key: &str, shift: bool) -> Option<String> {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{
-        GetKeyState, MAPVK_VK_TO_VSC, MapVirtualKeyW, ToUnicode, VK_CONTROL, VK_LCONTROL, VK_MENU, VK_RMENU, VK_SHIFT,
-        VkKeyScanW,
-    };
-    let mut chars = key.chars();
-    let (Some(base), None) = (chars.next(), chars.next()) else {
-        return None;
-    };
-    let mut unit = [0u16; 2];
-    let [unit] = base.encode_utf16(&mut unit) else {
-        return None;
-    };
-    // SAFETY: plain Win32 keyboard queries on this thread's layout, with buffers we own.
-    unsafe {
-        if GetKeyState(i32::from(VK_RMENU.0)) >= 0 || GetKeyState(i32::from(VK_LCONTROL.0)) >= 0 {
-            return None;
-        }
-        let scan = VkKeyScanW(*unit);
-        if scan == -1 {
-            return None;
-        }
-        let vk = u32::from(scan as u16 & 0xff);
-        let mut state = [0u8; 256];
-        for down in [VK_CONTROL, VK_LCONTROL, VK_MENU, VK_RMENU] {
-            state[usize::from(down.0)] = 0x80;
-        }
-        if shift || scan as u16 & 0x100 != 0 {
-            state[usize::from(VK_SHIFT.0)] = 0x80;
-        }
-        let mut typed = [0u16; 8];
-        // Flag 4: leave the keyboard's dead-key state alone.
-        let len = ToUnicode(vk, MapVirtualKeyW(vk, MAPVK_VK_TO_VSC), Some(&state), &mut typed, 4);
-        let text = String::from_utf16(&typed[..usize::try_from(len).ok()?]).ok()?;
-        (!text.is_empty() && !text.chars().any(char::is_control)).then_some(text)
+/// Typed text from the system, for fields with `system_text`. The field never hands its text
+/// back: there is no selection to read and nothing is marked, so a dead key waits for the
+/// character it makes.
+impl EntityInputHandler for SecureInput {
+    fn text_for_range(&mut self, _: Range<usize>, _: &mut Option<Range<usize>>, _: &mut Window, _: &mut Context<Self>) -> Option<String> {
+        None
     }
-}
 
-#[cfg(not(windows))]
-fn altgr_char(_: &str, _: bool) -> Option<String> {
-    None
+    fn selected_text_range(&mut self, _: bool, _: &mut Window, _: &mut Context<Self>) -> Option<UTF16Selection> {
+        let end = self.secret.expose_str().map_or(0, |text| text.encode_utf16().count());
+        Some(UTF16Selection {
+            range: end..end,
+            reversed: false,
+        })
+    }
+
+    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
+        None
+    }
+
+    fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {}
+
+    fn replace_text_in_range(&mut self, _: Option<Range<usize>>, text: &str, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.system_text || text.is_empty() || text.chars().any(char::is_control) {
+            return;
+        }
+        self.insert(text);
+        self.invalid = false;
+        cx.emit(SecureInputEvent::Changed);
+        cx.notify();
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        _: Option<Range<usize>>,
+        _: &str,
+        _: Option<Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) {
+    }
+
+    fn bounds_for_range(&mut self, _: Range<usize>, bounds: Bounds<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<Bounds<Pixels>> {
+        Some(bounds)
+    }
+
+    fn character_index_for_point(&mut self, _: Point<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
+        None
+    }
 }
