@@ -65,6 +65,21 @@ pub fn exclude_from_capture(window: &Window) {
     let _ = window;
 }
 
+/// Keeps the window above other programs' windows, the browser included.
+pub fn keep_on_top(window: &Window) {
+    #[cfg(windows)]
+    if let Some(hwnd) = hwnd(window) {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos,
+        };
+        // SAFETY: the window belongs to this thread; only its z-order changes.
+        unsafe {
+            let _ = SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+    }
+    let _ = window;
+}
+
 /// Sets the default value of `HKEY_CURRENT_USER\<key>` to a string, creating the key.
 #[cfg(windows)]
 pub fn set_registry_default(key: &str, value: &str) -> Result<(), String> {

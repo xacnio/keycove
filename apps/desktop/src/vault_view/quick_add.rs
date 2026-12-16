@@ -55,31 +55,39 @@ impl QuickAdd {
 
 impl Render for QuickAdd {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Everything but the close button moves the window, the title included.
         let titlebar = div()
             .h(px(40.))
             .flex_shrink_0()
             .flex()
             .items_center()
-            .pl(px(14.))
             .bg(rgb(theme::SIDEBAR))
             .border_b_1()
             .border_color(rgb(theme::LINE))
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .pl(px(14.))
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(theme::logo_tile(18.))
-                    .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child("Yeni giriş"))
-                    .child(div().text_size(px(12.)).text_color(rgb(MUTE)).child(self.host.clone())),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .h_full()
                     .window_control_area(WindowControlArea::Drag)
                     .occlude()
-                    .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move()),
+                    .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
+                    .child(theme::logo_tile(18.))
+                    .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child("Yeni giriş"))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .text_size(px(12.))
+                            .text_color(rgb(MUTE))
+                            .child(self.host.clone()),
+                    ),
             )
             .child(
                 div()
@@ -147,14 +155,16 @@ impl VaultView {
         let opened = cx.open_window(options, |window, cx| {
             crate::platform::dark_frame(window);
             crate::platform::exclude_from_capture(window);
+            // Stays above the browser it was opened from while the login is typed.
+            crate::platform::keep_on_top(window);
             let editor = cx.new(|cx| Editor::new(None, ItemKind::Login, window, cx));
             editor.update(cx, |editor, cx| editor.prefill_login(&title, &origin, &page, window, cx));
             #[cfg(debug_assertions)]
             if quiet {
-                if crate::demo::screen() == "newlogin-url" {
-                    editor.update(cx, |editor, cx| editor.demo_url_match(window, cx));
-                } else {
-                    editor.update(cx, |editor, cx| editor.demo_rules(window, cx));
+                match crate::demo::screen().as_str() {
+                    "newlogin-url" => editor.update(cx, |editor, cx| editor.demo_url_match(window, cx)),
+                    "newlogin" => editor.update(cx, |editor, cx| editor.demo_rules(window, cx)),
+                    _ => {}
                 }
             }
             let quick = cx.new(|cx| QuickAdd::new(editor, host, vault, window, cx));

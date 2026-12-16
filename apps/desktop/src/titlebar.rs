@@ -29,22 +29,20 @@ pub fn titlebar(
         .flex_shrink_0()
         .flex()
         .items_center()
-        .pl(px(12.))
         .bg(rgb(theme::SIDEBAR))
         .border_b_1()
         .border_color(rgb(theme::LINE))
         .child(
+            // The brand moves the window too.
             div()
+                .flex_1()
+                .h_full()
+                .pl(px(12.))
                 .flex()
                 .items_center()
                 .gap(px(8.))
                 .child(theme::logo_tile(20.))
-                .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child("Keycove")),
-        )
-        .child(
-            div()
-                .flex_1()
-                .h_full()
+                .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child("Keycove"))
                 .window_control_area(WindowControlArea::Drag)
                 .occlude()
                 .on_mouse_down(MouseButton::Left, |event, window, _| {

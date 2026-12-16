@@ -230,6 +230,8 @@ impl VaultView {
                 let name = if title.trim().is_empty() { site_name(url) } else { title.trim().to_owned() };
                 let mut overview = Overview::new(ItemKind::Login, name);
                 overview.urls = vec![origin(url)];
+                // Like the "+" in the popup: offered on the subdomain it was saved from.
+                UrlMatch::Host.stamp(&mut overview.extra);
                 overview.subtitle = username.expose().to_owned();
                 let details = Details {
                     username: (!username.is_empty()).then_some(username),

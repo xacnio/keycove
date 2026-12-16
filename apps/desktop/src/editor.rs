@@ -569,6 +569,8 @@ impl Editor {
         self.page_url = Some(page.to_owned());
         self.set(Field::Title, title, window, cx);
         self.set(Field::Url, url, window, cx);
+        // Added from a page: offered on that subdomain only, until widened.
+        self.url_match = UrlMatch::Host;
         if let Some(input) = self.input(Field::Username) {
             input.update(cx, |input, cx| input.focus(window, cx));
         }
