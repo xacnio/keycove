@@ -87,6 +87,9 @@ pub struct VaultView {
     selected: Option<ItemId>,
     /// Secrets of the selected item only; dropped (and wiped) when the selection changes.
     details: Option<(ItemId, Details)>,
+    /// The selected item's notes, in a read-only box so they can be selected and copied.
+    /// Made when first shown and dropped with the details.
+    notes_view: Option<Entity<InputState>>,
     revealed: Option<(SharedString, Instant)>,
     authenticators: Vec<(ItemId, SharedString, SharedString, Totp)>,
     /// The linking panel lists every candidate, not just the matching ones.
@@ -134,6 +137,7 @@ impl VaultView {
             search,
             selected: None,
             details: None,
+            notes_view: None,
             revealed: None,
             authenticators: Vec::new(),
             link_open: false,
@@ -164,6 +168,11 @@ impl VaultView {
             "otp" => self.set_category(Category::Authenticator, cx),
             "generator" => self.set_category(Category::Generator, cx),
             "card" => self.set_category(Category::Kind(ItemKind::Card), cx),
+            "note" => self.set_category(Category::Kind(ItemKind::Note), cx),
+            "loginnote" => {
+                let found = self.vault().entries().iter().find(|entry| entry.overview.title == "AWS Console").map(|entry| entry.id);
+                self.select(found, cx);
+            }
             "cardback" => {
                 self.set_category(Category::Kind(ItemKind::Card), cx);
                 self.revealed = Some(("cvv".into(), Instant::now()));
@@ -238,6 +247,7 @@ impl VaultView {
     pub fn take_vault(&mut self, cx: &mut Context<Self>) -> Option<UnlockedVault> {
         self.flush_cloud(cx);
         self.details = None;
+        self.notes_view = None;
         self.authenticators.clear();
         self.editor = None;
         self.settings_page.clear(cx);
@@ -338,6 +348,7 @@ impl VaultView {
     fn select(&mut self, id: Option<ItemId>, cx: &mut Context<Self>) {
         self.revealed = None;
         self.details = None;
+        self.notes_view = None;
         self.link_open = false;
         self.selected = id;
         if let Some(id) = id {
@@ -746,6 +757,10 @@ impl VaultView {
             }))
         };
         let epoch = self.view_epoch;
+        // Cards are wider than the square tiles; when the list has any, every row keeps a
+        // card's width for its picture so the titles line up.
+        let any_card = ids.iter().any(|&id| vault.entry(id).is_some_and(|entry| entry.overview.kind == ItemKind::Card));
+        let slot = if any_card { badge_width(LIST_BADGE) } else { LIST_BADGE };
         let row = |index: usize, id: ItemId| -> Option<AnyElement> {
             let entry = vault.entry(id)?;
             let on = self.selected == Some(id);
@@ -761,19 +776,19 @@ impl VaultView {
                     .items_center()
                     .gap(px(10.))
                     .px(px(8.))
-                    .h(px(46.))
-                    .rounded(px(7.))
+                    .h(px(54.))
+                    .rounded(px(8.))
                     .cursor_pointer()
                     .when(on, |row| row.bg(rgb(theme::SELECTED)))
                     .when(!on, |row| row.hover(|style| style.bg(rgb(theme::HOVER))))
-                    .child(item_badge(overview, 30.))
+                    .child(div().w(px(slot)).flex_shrink_0().flex().justify_center().child(item_badge(overview, LIST_BADGE)))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(one_line(overview.title.clone()).text_size(px(12.5)).font_weight(FontWeight::MEDIUM))
+                            .child(one_line(overview.title.clone()).text_size(px(13.5)).font_weight(FontWeight::MEDIUM))
                             .when(!subtitle.is_empty(), |text| {
-                                text.child(one_line(subtitle).text_size(px(11.)).text_color(rgb(MUTE)))
+                                text.child(one_line(subtitle).text_size(px(11.5)).text_color(rgb(MUTE)))
                             }),
                     )
                     .when(overview.has_totp, |row| row.child(glyph_tag("Clock", ACCENT_TEXT)))
@@ -907,8 +922,7 @@ impl VaultView {
             )
     }
 
-    fn render_detail(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let _ = window;
+    fn render_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if let Some(editor) = &self.editor {
             return div().flex_1().min_w_0().h_full().child(editor.clone()).into_any_element();
         }
@@ -927,6 +941,17 @@ impl VaultView {
                 .into_any_element();
         };
         let id = *id;
+        let notes_view = details.notes.as_ref().map(|notes| {
+            self.notes_view
+                .get_or_insert_with(|| {
+                    cx.new(|cx| {
+                        let mut state = InputState::new(window, cx).auto_grow(1, 400);
+                        state.set_value(notes.expose().to_owned(), window, cx);
+                        state
+                    })
+                })
+                .clone()
+        });
         let Some(entry) = self.vault().entry(id) else {
             return div().into_any_element();
         };
@@ -975,11 +1000,19 @@ impl VaultView {
                 ),
             );
         }
-        if let Some(notes) = &details.notes {
+        if let Some(view) = notes_view {
             second.push(row(
                 "Notlar",
-                div().text_size(px(12.5)).line_height(px(19.)).text_color(rgb(DIM)).child(notes.expose().to_owned()),
-                vec![],
+                Input::new(&view).disabled(true).appearance(false).p_0().text_size(px(12.5)).line_height(px(19.)),
+                vec![
+                    icon_button("copy-notes", "Copy", DIM)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(text) = this.secret_text("notes") {
+                                this.copy(text.expose(), "Notlar", cx);
+                            }
+                        }))
+                        .into_any_element(),
+                ],
             ));
         }
         if !second.is_empty() {
@@ -1259,6 +1292,7 @@ impl VaultView {
             "expiry" => card.and_then(|card| card.expiry.as_ref()),
             "cvv" => card.and_then(|card| card.cvv.as_ref()),
             "pin" => card.and_then(|card| card.pin.as_ref()),
+            "notes" => details.notes.as_ref(),
             other => other
                 .strip_prefix("field-")
                 .and_then(|index| index.parse::<usize>().ok())
@@ -1521,7 +1555,16 @@ fn item_badge(overview: &keycove_core::model::Overview, size: f32) -> AnyElement
     }
     let text = |key: &str| overview.extra.get(key).and_then(|value| value.as_str());
     let network = text(crate::cards::NETWORK_KEY).and_then(crate::cards::Network::from_name);
-    crate::card_art::thumbnail(text(crate::cards::ISSUER_KEY), network, &overview.title, size)
+    crate::card_art::thumbnail(text(crate::cards::ISSUER_KEY), network, &overview.title, badge_width(size))
+}
+
+/// The size of the tiles in the item list.
+const LIST_BADGE: f32 = 36.;
+
+/// How wide a card's picture is next to a tile of `size`: about as tall as the tile, so it
+/// doesn't look like a sliver beside the square tiles.
+fn badge_width(size: f32) -> f32 {
+    (size * 1.55).round()
 }
 
 fn group(rows: Vec<AnyElement>) -> AnyElement {

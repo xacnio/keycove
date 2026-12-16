@@ -80,6 +80,20 @@ pub fn icon() -> Option<String> {
 }
 
 fn login(vault: &mut UnlockedVault, title: &str, user: &str, url: &str, password: &str, totp: Option<&str>, favorite: bool) {
+    noted_login(vault, title, user, url, password, totp, favorite, None);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn noted_login(
+    vault: &mut UnlockedVault,
+    title: &str,
+    user: &str,
+    url: &str,
+    password: &str,
+    totp: Option<&str>,
+    favorite: bool,
+    notes: Option<&str>,
+) {
     let mut overview = Overview::new(ItemKind::Login, title);
     overview.subtitle = user.into();
     overview.urls = vec![url.into()];
@@ -89,6 +103,7 @@ fn login(vault: &mut UnlockedVault, title: &str, user: &str, url: &str, password
         username: Some(SecretString::new(user)),
         password: Some(SecretString::new(password)),
         totp: totp.and_then(|secret| Totp::from_secret(secret).ok()),
+        notes: notes.map(SecretString::new),
         ..Default::default()
     };
     let _ = vault.add(overview, &details);
@@ -100,7 +115,16 @@ fn seed(vault: &mut UnlockedVault) {
     login(vault, "Riot Games", "alperen", "auth.riotgames.com", "R!ot-2026-secure#Pass", Some("JBSWY3DPEHPK3PXP"), true);
     login(vault, "Google", "alperen@example.com", "accounts.google.com", "g00gle-Very-Long-Passphrase!", Some("KRUGS4ZANFZSAYJAORSXG5A"), false);
     login(vault, "GitHub", "xacnio", "github.com", "gh_9f8e7d6c5b4a!", Some("GEZDGNBVGY3TQOJQGEZDGNBV"), true);
-    login(vault, "AWS Console", "root", "signin.aws.amazon.com", "Aws#Root#Key#2026", Some("MFRGGZDFMZTWQ2LKNNWG23TP"), true);
+    noted_login(
+        vault,
+        "AWS Console",
+        "root",
+        "signin.aws.amazon.com",
+        "Aws#Root#Key#2026",
+        Some("MFRGGZDFMZTWQ2LKNNWG23TP"),
+        true,
+        Some("Hesap ID: 4821-7730-1956\nAccess key: AKIAEXAMPLE7Q3Z\nKurtarma e-postası: ops@example.com"),
+    );
     login(vault, "Apple ID", "alperen@icloud.com", "idmsa.apple.com", "Apple-Pass-42!", None, false);
     login(vault, "Cloudflare", "alperen@example.com", "dash.cloudflare.com", "cf_Token!2026xyz", Some("NBSWY3DPEB3W64TMMQQQ"), false);
     login(vault, "Discord", "alperen@example.com", "discord.com", "D1sc0rd!Strong#Pass", Some("OBQXG43XN5ZGIZLSMVZXG4Q"), true);
