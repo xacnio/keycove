@@ -34,8 +34,18 @@ pub struct Imported {
     pub items: Vec<(Overview, Details)>,
     /// Records that held nothing worth keeping, or could not be read.
     pub skipped: usize,
-    /// Attached files and pictures the source held; Keycove doesn't import them.
+    /// Files and pictures the source held that couldn't be imported (too large, unreadable).
     pub files: usize,
+    /// The files to seal into their items once the items are added.
+    pub attachments: Vec<ImportedFile>,
+}
+
+/// A file of an imported item.
+pub struct ImportedFile {
+    /// Its item's index in [`Imported::items`].
+    pub item: usize,
+    pub name: String,
+    pub bytes: keycove_crypto::SecretBytes,
 }
 
 impl std::fmt::Debug for Imported {
@@ -45,6 +55,7 @@ impl std::fmt::Debug for Imported {
             .field("items", &self.items.len())
             .field("skipped", &self.skipped)
             .field("files", &self.files)
+            .field("attachments", &self.attachments.len())
             .finish()
     }
 }
@@ -222,6 +233,7 @@ fn kaspersky_text(data: &str) -> Imported {
         items,
         skipped,
         files: 0,
+        attachments: Vec::new(),
     }
 }
 
@@ -363,6 +375,7 @@ fn csv(data: &str) -> Option<Imported> {
         items,
         skipped,
         files: 0,
+        attachments: Vec::new(),
     })
 }
 
@@ -500,6 +513,7 @@ fn otpauth_list(data: &str) -> Imported {
         items,
         skipped,
         files: 0,
+        attachments: Vec::new(),
     }
 }
 

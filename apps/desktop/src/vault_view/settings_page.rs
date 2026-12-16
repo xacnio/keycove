@@ -428,21 +428,36 @@ impl VaultView {
             skip_duplicates,
         } = preview;
         let plaintext = imported.format != Format::KasperskyVault;
-        let items: Vec<_> = imported
+        let (kept, items): (Vec<usize>, Vec<_>) = imported
             .items
             .into_iter()
             .zip(duplicates)
-            .filter(|(_, duplicate)| !(skip_duplicates && *duplicate))
-            .map(|(item, _)| item)
-            .collect();
+            .enumerate()
+            .filter(|(_, (_, duplicate))| !(skip_duplicates && *duplicate))
+            .map(|(index, (item, _))| (index, item))
+            .unzip();
         let count = items.len();
         let Some(vault) = self.vault.as_mut() else {
             return;
         };
         match vault.add_many(items) {
-            Ok(_) => {
+            Ok(ids) => {
+                // The files go into their items once those exist.
+                let mut failed = 0usize;
+                for file in imported.attachments {
+                    let Some(at) = kept.iter().position(|index| *index == file.item) else {
+                        continue;
+                    };
+                    if vault.attach(ids[at], &file.name, file.bytes.expose()).is_err() {
+                        failed += 1;
+                    }
+                }
                 self.settings_page.imported_from = Some((path, count, plaintext));
-                self.notify_toast(tr!("Imported {count} {count|item|items}", count), cx);
+                if failed > 0 {
+                    self.notify_toast(tr!("Imported {count} {count|item|items} · {failed} {failed|file|files} couldn’t be added", count, failed), cx);
+                } else {
+                    self.notify_toast(tr!("Imported {count} {count|item|items}", count), cx);
+                }
             }
             Err(error) => self.settings_page.import_error = Some(tr!("Couldn’t import: {error}", error).into()),
         }
@@ -1163,6 +1178,7 @@ impl VaultView {
             (ItemKind::Identity, tr!("{count|identity|identities}", count = count(ItemKind::Identity))),
             (ItemKind::Authenticator, tr!("{count|authenticator|authenticators}", count = count(ItemKind::Authenticator))),
             (ItemKind::Passkey, tr!("{count|passkey|passkeys}", count = count(ItemKind::Passkey))),
+            (ItemKind::Document, tr!("{count|file|files}", count = count(ItemKind::Document))),
         ]
         .into_iter()
         .map(|(kind, label)| (count(kind), label.into()))
@@ -1255,7 +1271,7 @@ impl VaultView {
                     div()
                         .text_size(px(11.5))
                         .text_color(rgb(MUTE))
-                        .child(tr!("Attached files and pictures ({files}) aren’t imported. Save them from Kaspersky if you need them.", files)),
+                        .child(tr!("{files} {files|file|files} couldn’t be read and won’t be imported. Save them from Kaspersky if you need them.", files)),
                 )
             })
             .child(well().px(px(12.)).py(px(6.)).flex().flex_col().children(sample).when(items.len() > 8, |list| {

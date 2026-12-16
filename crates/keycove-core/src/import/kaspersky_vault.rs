@@ -16,10 +16,13 @@
 //! * `EntityMetadataBase` says, per record, whether it is deleted and which columns are
 //!   encrypted (`propertiesMetadata[].fields[isEncrypted]`), and when each one last changed.
 //!
+//! Files and pictures (`GenericFile`, `Image`) keep their bytes in `EntityDataContent` (same id),
+//! as one value like the others: the decrypted bytes are the file. They become file items.
+//!
 //! Each failure names its step, never a value: opening the file, the password check, decrypting
 //! a value (with its table and column), or the layout of the file.
 
-use super::{Format, Imported};
+use super::{Format, Imported, ImportedFile};
 use crate::SecretString;
 use crate::apps::{AppLink, Platform};
 use crate::model::{Card, CustomField, Details, FieldKind, Identity, ItemKind, Overview, PastPassword, site_name};
@@ -451,19 +454,14 @@ struct Tables {
     cards: Vec<Row>,
     memos: Vec<Row>,
     addresses: Vec<Row>,
-    files: usize,
+    generic_files: Vec<Row>,
+    images: Vec<Row>,
+    /// The files' bytes, by their record's id.
+    contents: Vec<Row>,
 }
 
 impl Tables {
     fn load(conn: &Connection) -> Result<Self, Error> {
-        let count = |table: &str| -> usize {
-            if has_table(conn, table) {
-                conn.query_row(&format!("SELECT count(*) FROM \"{table}\""), [], |row| row.get::<_, i64>(0))
-                    .map_or(0, |count| count as usize)
-            } else {
-                0
-            }
-        };
         Ok(Self {
             web: rows(conn, "WebAccount")?,
             app: rows(conn, "AppAccount")?,
@@ -474,7 +472,9 @@ impl Tables {
             cards: rows(conn, "BankCard")?,
             memos: rows(conn, "SecureMemo")?,
             addresses: rows(conn, "Address")?,
-            files: count("GenericFile") + count("Image"),
+            generic_files: rows(conn, "GenericFile")?,
+            images: rows(conn, "Image")?,
+            contents: rows(conn, "EntityDataContent")?,
         })
     }
 }
@@ -850,11 +850,71 @@ fn build(reader: &mut Reader, tables: &Tables) -> Imported {
         items.push(address(reader, row));
     }
 
+    // Files and pictures, each an item of its own.
+    let contents: HashMap<&str, &Row> = tables.contents.iter().map(|row| (row.id.as_str(), row)).collect();
+    let mut attachments = Vec::new();
+    let mut files = 0;
+    for (table, rows) in [("GenericFile", &tables.generic_files), ("Image", &tables.images)] {
+        for row in live(reader, rows) {
+            let bytes = contents.get(row.id.as_str()).and_then(|content| match content.cells.get("blob") {
+                Some(Cell::Text(blob)) if !blob.trim().is_empty() => open_value(reader.key, blob).ok(),
+                _ => None,
+            });
+            let Some(bytes) = bytes.filter(|bytes| bytes.len() <= crate::vault::files::MAX_FILE_SIZE) else {
+                files += 1;
+                continue;
+            };
+            let (item, name) = file_item(reader, table, row, &bytes);
+            attachments.push(ImportedFile { item: items.len(), name, bytes });
+            items.push(item);
+        }
+    }
+
     Imported {
         format: Format::KasperskyVault,
         items,
         skipped,
-        files: tables.files,
+        files,
+        attachments,
+    }
+}
+
+/// A file or picture's item, and the name its file is kept under.
+fn file_item(reader: &mut Reader, table: &str, row: &Row, bytes: &SecretBytes) -> ((Overview, Details), String) {
+    use crate::vault::files::{file_subtitle, file_title};
+    let file_name = reader.text(table, row, "m_fileName").filter(|name| !name.trim().is_empty());
+    let title = reader
+        .text(table, row, "m_name")
+        .filter(|name| !name.trim().is_empty())
+        .or_else(|| file_name.as_deref().map(file_title))
+        .unwrap_or_else(|| t("File").to_owned());
+    let mut name = file_name.unwrap_or_else(|| title.clone()).trim().to_owned();
+    // A picture saved without an extension gets the one its bytes show, so it opens.
+    if !name.contains('.')
+        && let Some(extension) = picture_extension(bytes.expose())
+    {
+        name = format!("{name}.{extension}");
+    }
+    let mut overview = Overview::new(ItemKind::Document, title);
+    overview.subtitle = file_subtitle(&name, bytes.len() as u64);
+    overview.favorite = reader.favorite(table, row);
+    stamp(reader, &mut overview, &[&row.id]);
+    let details = Details {
+        notes: reader.secret(table, row, "m_comment"),
+        ..Details::default()
+    };
+    ((overview, details), name)
+}
+
+fn picture_extension(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        Some("jpg")
+    } else if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        Some("png")
+    } else if bytes.starts_with(b"%PDF") {
+        Some("pdf")
+    } else {
+        None
     }
 }
 
@@ -1480,7 +1540,9 @@ pub(crate) mod tests {
              CREATE TABLE BankCard(id TEXT PRIMARY KEY, m_guid TEXT, m_parentGroupGuid TEXT, m_name TEXT, m_cardType TEXT, m_cardNumber TEXT, m_expDate TEXT, m_validationCode TEXT, m_pin TEXT, m_cardHolderName TEXT, m_issuingBank TEXT, m_validFrom TEXT, m_customerServicePhone TEXT, m_internationalServicePhone TEXT, m_colour TEXT, m_comment TEXT, m_isGeneratedName INTEGER, m_isDefault INTEGER, m_isFavorite INTEGER);
              CREATE TABLE SecureMemo(id TEXT PRIMARY KEY, m_guid TEXT, m_parentGroupGuid TEXT, m_name TEXT, m_content TEXT, m_isGeneratedName INTEGER, m_isFavorite INTEGER);
              CREATE TABLE Address(id TEXT PRIMARY KEY, m_guid TEXT, m_parentGroupGuid TEXT, m_name TEXT, m_firstName TEXT, m_lastName TEXT, m_middleName TEXT, m_state TEXT, m_city TEXT, m_country TEXT, m_zip TEXT, m_address TEXT, m_countryCode TEXT, m_contactPhone TEXT, m_defaultContactPhone TEXT, m_eMail TEXT, m_defaultEMail TEXT, m_isGeneratedName INTEGER, m_isDefault INTEGER, m_isFavorite INTEGER);
-             CREATE TABLE GenericFile(id TEXT PRIMARY KEY, m_guid TEXT, m_name TEXT);",
+             CREATE TABLE GenericFile(id TEXT PRIMARY KEY, m_guid TEXT, m_name TEXT, m_fileName TEXT, m_comment TEXT, m_isFavorite INTEGER);
+             CREATE TABLE Image(id TEXT PRIMARY KEY, m_guid TEXT, m_name TEXT, m_fileName TEXT, m_comment TEXT, m_isFavorite INTEGER);
+             CREATE TABLE EntityDataContent(id TEXT PRIMARY KEY, blob TEXT);",
         )
         .unwrap();
         conn.execute(
@@ -1657,7 +1719,28 @@ pub(crate) mod tests {
             ],
         )
         .unwrap();
-        conn.execute("INSERT INTO GenericFile VALUES ('12121212-0000-0000-0000-000000000001', '', '')", []).unwrap();
+        // A file whose bytes are missing, a document and a picture saved without an extension.
+        conn.execute("INSERT INTO GenericFile VALUES ('12121212-0000-0000-0000-000000000001', '', '', '', '', 0)", []).unwrap();
+        conn.execute(
+            "INSERT INTO GenericFile VALUES ('12121212-0000-0000-0000-000000000002', '', ?1, ?2, ?3, 1)",
+            rusqlite::params![writer.text("Kira sözleşmesi"), writer.text("kira.pdf"), writer.text("Noter onaylı")],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO EntityDataContent VALUES ('12121212-0000-0000-0000-000000000002', ?1)",
+            [writer.seal(b"%PDF-1.7 kira")],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO Image VALUES ('13131313-0000-0000-0000-000000000001', '', ?1, ?2, '', 0)",
+            rusqlite::params![writer.text("Tapu"), writer.text("tapu")],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO EntityDataContent VALUES ('13131313-0000-0000-0000-000000000001', ?1)",
+            [writer.seal(&[0xff, 0xd8, 0xff, 0xe0, 1, 2, 3])],
+        )
+        .unwrap();
     }
 
     fn sample() -> (tempfile::TempDir, std::path::PathBuf) {
@@ -1687,6 +1770,18 @@ pub(crate) mod tests {
         let imported = read(&path, "correct horse ğüş".as_bytes()).unwrap();
         assert_eq!(imported.format, Format::KasperskyVault);
         assert_eq!(imported.files, 1);
+        let file_of = |title: &str| {
+            let index = imported.items.iter().position(|(overview, _)| overview.kind == ItemKind::Document && overview.title == title).unwrap();
+            imported.attachments.iter().find(|file| file.item == index).unwrap()
+        };
+        assert_eq!(imported.attachments.len(), 2);
+        let kira = file_of("Kira sözleşmesi");
+        assert_eq!((kira.name.as_str(), kira.bytes.expose()), ("kira.pdf", &b"%PDF-1.7 kira"[..]));
+        let (kira_item, kira_details) = &imported.items[kira.item];
+        assert!(kira_item.favorite);
+        assert_eq!(kira_item.subtitle, "PDF · 13 B");
+        assert_eq!(kira_details.notes.as_ref().unwrap().expose(), "Noter onaylı");
+        assert_eq!(file_of("Tapu").name, "tapu.jpg");
         let find = |kind: ItemKind, title: &str| {
             imported
                 .items
@@ -1756,9 +1851,9 @@ pub(crate) mod tests {
         let (_, details) = find(ItemKind::Login, "Notes app");
         assert_eq!(field(details, "Program"), Some("Notes App"));
 
-        // GitHub, Steam, the named program, the authenticator, the passkey, the card, the note
-        // and the address.
-        assert_eq!(imported.items.len(), 8);
+        // GitHub, Steam, the named program, the authenticator, the passkey, the card, the note,
+        // the address and the two files.
+        assert_eq!(imported.items.len(), 10);
     }
 
     #[test]
