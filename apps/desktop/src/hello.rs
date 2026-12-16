@@ -147,9 +147,10 @@ pub fn is_enabled(slot: Slot) -> bool {
 }
 
 /// Whether Hello can open `slot` now: it is on, and the password opened it in this sign-in.
+/// A file from before that rule is ready too: its next Hello unlock moves it to the new format.
 /// No prompt; reads two small files.
 pub fn is_ready(slot: Slot) -> bool {
-    read_kept(slot).is_ok_and(|kept| kept.version == FILE_VERSION && read_session(slot, &kept.challenge).is_some())
+    read_kept(slot).is_ok_and(|kept| kept.version == OLD_VERSION || read_session(slot, &kept.challenge).is_some())
 }
 
 /// Asks for Hello, then stores the Hello key under `key` and makes Hello ready for this sign-in.
@@ -463,7 +464,7 @@ mod tests {
         file.extend_from_slice(&challenge);
         file.extend_from_slice(&seal_key(&hello_key, &key, &slot.context(vault_id, b"")).unwrap());
         std::fs::write(slot.path(), crate::platform::protect(&file).unwrap()).unwrap();
-        assert!(!is_ready(slot));
+        assert!(is_ready(slot), "offered once, to move it");
 
         let kept = read_kept(slot).unwrap();
         let opened = open_with(slot, vault_id, &kept, None, &hello_key).unwrap();
