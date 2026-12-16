@@ -557,6 +557,173 @@
   );
 
   // ---------------------------------------------------------------------------------------
+  // Two-factor setup
+  //
+  // A page that sets up an authenticator shows, next to its QR code, the key to type by hand
+  // (and sometimes an `otpauth://` link). Keycove offers, in its own window, to keep the key
+  // with the site's login, and shows the code the site asks for next. Pictures are never read.
+  //
+  // Nothing is polled and the page is never read as a whole: what a page adds is looked at once,
+  // in idle time. A key that is added hidden (in a closed dialog, behind a "can't scan?" link)
+  // is handed to an IntersectionObserver and offered when it comes on screen. Single-page
+  // sites that show the setup without changing the address work the same way.
+
+  const SETUP_HINT =
+    /authenticator|two.?factor|2fa|\bmfa\b|totp|iki.?(adım|faktör|aşama)|doğrulayıcı|doğrulama uygulama|setup key|secret key|gizli anahtar|kurulum anahtar|can.?t scan|unable to scan|tarayamıyor|enter (this|the) (code|key) manually|elle gir/i;
+  const OTPAUTH = /otpauth:\/\/totp\/[^\s"'<>]+/i;
+  // Keys to type are base32, often in groups: "JBSW Y3DP EHPK 3PXP" or "jbsw-y3dp-…".
+  const KEY_TEXT = /^[a-z2-7]{2,8}(?:[ -][a-z2-7]{2,8}){2,15}=*$|^[a-z2-7]{16,64}=*$/i;
+  const KEY_GROUP = /^[a-z2-7]{2,8}$/i;
+  const SETUP_LINKS = 'a[href^="otpauth:" i]';
+  const KEY_FIELDS = "input[readonly], input[disabled], textarea[readonly]";
+  const SKIPPED = /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|TEXTAREA)$/;
+
+  const handed = new Set(); // links and keys already given to Keycove
+  const waiting = new Map(); // keys not on screen yet, by element
+  let asking = Promise.resolve();
+
+  /** Whether the page, or the part of it around `el`, is about setting up two-factor sign-in. */
+  function aboutSetup(el, reach = 4000) {
+    if (SETUP_HINT.test(document.title)) return true;
+    for (let node = el; node && node !== document.documentElement; node = node.parentElement) {
+      for (const name of ["aria-label", "title"]) {
+        const label = node.getAttribute(name);
+        if (label && SETUP_HINT.test(label)) return true;
+      }
+      // textContent needs no layout; climbing stops once the text gets long.
+      const text = node.textContent || "";
+      if (SETUP_HINT.test(text.length > reach ? text.slice(0, reach) : text)) return true;
+      if (text.length > reach) return false;
+    }
+    return false;
+  }
+
+  /** On screen and not hidden: drawn where the person can see it. */
+  function shown(el) {
+    if (!el?.isConnected) return false;
+    if (el.checkVisibility && !el.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true })) return false;
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.right > 0 && rect.top < innerHeight && rect.left < innerWidth;
+  }
+
+  function keyIn(text) {
+    if (text.length < 16 || text.length > 100 || !KEY_TEXT.test(text)) return "";
+    const key = text.replace(/[\s-]/g, "").replace(/=+$/, "").toUpperCase();
+    // Random keys mix letters and digits; a run of letters alone is more likely a word.
+    return key.length >= 16 && key.length <= 64 && /[2-7]/.test(key) && /[A-Z]/.test(key) ? key : "";
+  }
+
+  const watcher = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (entry.isIntersecting && waiting.has(entry.target)) offerFound(entry.target, waiting.get(entry.target));
+    }
+  });
+
+  function offerFound(el, found) {
+    const value = found.uri || found.secret;
+    if (handed.has(value)) return;
+    // A setup link says what it is; a key must be seen, among words about two-factor setup.
+    if (found.secret) {
+      if (!shown(el)) {
+        if (!waiting.has(el)) {
+          waiting.set(el, found);
+          watcher.observe(el);
+        }
+        return;
+      }
+      if (!aboutSetup(el)) return;
+    }
+    handed.add(value);
+    if (waiting.delete(el)) watcher.unobserve(el);
+    // One question to Keycove at a time.
+    asking = asking.then(() => (retired ? null : send({ op: "totpSetup", ...found }))).catch(() => {});
+  }
+
+  function checkText(value, el) {
+    if (!value || !el) return;
+    if (value.includes("otpauth:")) {
+      const match = OTPAUTH.exec(value);
+      if (match) offerFound(el, { uri: match[0] });
+      return;
+    }
+    // Keys are short: longer text is passed over without a closer look.
+    if (value.length > 120) return;
+    const text = value.trim();
+    const key = keyIn(text);
+    if (key) {
+      offerFound(el, { secret: key });
+    } else if (KEY_GROUP.test(text) && !el.childElementCount && el.parentElement && el.parentElement.childElementCount <= 16) {
+      // A key split into one element per group: the groups' parent holds it whole.
+      const parent = el.parentElement;
+      const whole = keyIn((parent.textContent || "").trim());
+      if (whole) offerFound(parent, { secret: whole });
+    }
+  }
+
+  function lookAt(root) {
+    if (retired || !root.isConnected) return;
+    if (root.nodeType === Node.TEXT_NODE) {
+      const parent = root.parentElement;
+      if (parent && !SKIPPED.test(parent.tagName)) checkText(root.nodeValue, parent);
+      return;
+    }
+    if (!(root instanceof Element) || SKIPPED.test(root.tagName)) return;
+    const pick = (selector) => (root.matches(selector) ? [root] : []).concat([...root.querySelectorAll(selector)]);
+    for (const link of pick(SETUP_LINKS)) checkText(link.getAttribute("href"), link);
+    for (const field of pick(KEY_FIELDS)) checkText(field.value, field);
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const parent = node.parentElement;
+      if (parent && !SKIPPED.test(parent.tagName)) checkText(node.nodeValue, parent);
+    }
+  }
+
+  /** Keys that were on screen but hidden (faded, behind visibility) may show without other changes. */
+  function recheck() {
+    for (const [el, found] of waiting) {
+      if (!el.isConnected) {
+        waiting.delete(el);
+        watcher.unobserve(el);
+      } else {
+        offerFound(el, found);
+      }
+    }
+  }
+
+  if (window === window.top) {
+    const queue = [];
+    let idle = 0;
+    const later = window.requestIdleCallback
+      ? (work) => requestIdleCallback(work, { timeout: 1500 })
+      : (work) => setTimeout(() => work({ timeRemaining: () => 8 }), 80);
+    const work = (deadline) => {
+      idle = 0;
+      while (queue.length && deadline.timeRemaining() > 1) lookAt(queue.shift());
+      if (queue.length) idle = later(work);
+    };
+    const add = (node) => {
+      queue.push(node);
+      if (!idle) idle = later(work);
+    };
+    add(document.body || document.documentElement);
+    new MutationObserver((records) => {
+      if (retired) return;
+      for (const record of records) {
+        if (record.type === "childList") record.addedNodes.forEach(add);
+        else add(record.target);
+      }
+    }).observe(document.documentElement, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ["href", "value"],
+    });
+    for (const type of ["transitionend", "animationend"]) document.addEventListener(type, () => waiting.size && recheck(), true);
+    document.addEventListener("click", (event) => event.isTrusted && waiting.size && setTimeout(recheck, 300), true);
+  }
+
+  // ---------------------------------------------------------------------------------------
   // From the extension
 
   chrome.runtime.onMessage.addListener((message, sender, respond) => {

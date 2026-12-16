@@ -88,6 +88,18 @@ pub enum Request {
         #[serde(default)]
         icon: Option<String>,
     },
+    /// A page setting up two-factor sign-in showed its key, as the key to type by hand or as an
+    /// `otpauth://` link. Keycove asks in its own window whether to keep it, with the site's
+    /// login or on its own.
+    OfferTotp {
+        url: String,
+        #[serde(default)]
+        uri: Option<SecretString>,
+        #[serde(default)]
+        secret: Option<SecretString>,
+        #[serde(default)]
+        icon: Option<String>,
+    },
     /// Open Keycove's editor on a new login for `url`; the person types and saves it there.
     NewLogin {
         url: String,
@@ -342,6 +354,12 @@ mod tests {
 
         let auto: Envelope = serde_json::from_str(r#"{"id":6,"type":"auto_fill","url":"https://x.com/login"}"#).unwrap();
         assert!(matches!(auto.request, Request::AutoFill { ref url } if url == "https://x.com/login"));
+
+        let setup: Envelope =
+            serde_json::from_str(r#"{"id":7,"type":"offer_totp","url":"https://x.com/2fa","secret":"JBSW Y3DP"}"#).unwrap();
+        let Request::OfferTotp { secret, uri, .. } = setup.request else { panic!() };
+        assert_eq!(secret.map(|secret| secret.expose().to_owned()).as_deref(), Some("JBSW Y3DP"));
+        assert!(uri.is_none());
     }
 
     #[test]

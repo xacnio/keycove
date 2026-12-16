@@ -203,6 +203,20 @@ async function offerSave(frameUrl, username, password) {
   call({ type: "offer_save", url: frameUrl, username: (username || "").slice(0, 256), password, ...(icon ? { icon } : {}) });
 }
 
+/** A setup link or key the page script found on a two-factor setup page, handed to Keycove. */
+async function offerSetup(message, url) {
+  let found;
+  if (typeof message.uri === "string" && /^otpauth:\/\/totp\//i.test(message.uri)) {
+    found = { uri: message.uri.slice(0, 2048) };
+  } else if (typeof message.secret === "string" && /^[A-Z2-7]{16,64}$/.test(message.secret)) {
+    found = { secret: message.secret };
+  } else {
+    return { error: "bad_request" };
+  }
+  const icon = await siteIcon(url);
+  const reply = await call({ type: "offer_totp", url, ...found, ...(icon ? { icon } : {}) });
+  return reply.type === "ok" ? { ok: true } : { error: reply.code, message: reply.message };
+}
 
 /** The generator options in the shape the app expects. */
 function generateRules(rules) {
@@ -302,6 +316,10 @@ async function handle(message, sender) {
       offerSave(page, String(message.username || ""), String(message.password || ""));
       return { ok: true };
     }
+    case "totpSetup":
+      // The tab's own page only: a frame from another site is not the site being set up.
+      if (!fromPage || sender.frameId !== 0 || !isWeb(frameUrl)) return { error: "denied" };
+      return offerSetup(message, frameUrl);
     case "unpair":
       if (fromPage) return { error: "denied" };
       await chrome.storage.local.remove("token");

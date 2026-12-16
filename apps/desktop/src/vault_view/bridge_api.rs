@@ -7,6 +7,7 @@ use keycove_core::model::{
     Details, ItemKind, Overview, PastPassword, UrlMatch, host_of, page_address, registrable_domain, same_site,
     site_name,
 };
+use keycove_core::totp::Totp;
 use keycove_core::{ItemId, SecretString};
 
 fn parse_id(hex: &str) -> Option<ItemId> {
@@ -165,6 +166,27 @@ impl VaultView {
                 }
                 Response::Ok
             }
+            Request::OfferTotp { url, uri, secret, icon } => {
+                if !is_web(&url) {
+                    return Response::error(ErrorCode::BadRequest, "eksik bilgi");
+                }
+                let totp = if let Some(uri) = uri {
+                    Totp::from_uri(uri.expose()).ok()
+                } else if let Some(secret) = secret {
+                    // Typed keys are long; a short run of letters is more likely just a word.
+                    Totp::from_secret(secret.expose()).ok().filter(|totp| totp.secret.len() >= 16)
+                } else {
+                    None
+                };
+                let Some(totp) = totp else {
+                    return Response::error(ErrorCode::NotFound, "kurulum anahtarı bulunamadı");
+                };
+                if !self.totp_known(&totp) {
+                    let icon = icon.as_deref().and_then(crate::site_icon::from_browser);
+                    self.offer_totp(url, totp, icon, cx);
+                }
+                Response::Ok
+            }
             Request::Generate { rules } => {
                 use keycove_core::generator::{DEFAULT_SYMBOLS, PasswordRules, symbol_mask};
                 let rules = rules.map_or_else(PasswordRules::default, |rules| PasswordRules {
@@ -319,6 +341,144 @@ impl VaultView {
             Err(error) => Err(error.to_string()),
         }
     }
+}
+
+/// A login a two-factor key set up on a page can be kept with.
+pub(super) struct TotpTarget {
+    pub id: ItemId,
+    pub title: String,
+    pub username: String,
+    /// The login already has another key, which this one replaces.
+    pub replaces: bool,
+}
+
+impl VaultView {
+    /// Whether this key is already kept, or was already offered since the vault was opened
+    /// (pages show the QR code and the typed key together, and redraw them).
+    fn totp_known(&mut self, totp: &Totp) -> bool {
+        let fingerprint = totp_fingerprint(totp);
+        if self.offered_totps.contains(&fingerprint) {
+            return true;
+        }
+        let Some(vault) = self.vault.as_ref() else {
+            return true;
+        };
+        vault
+            .entries()
+            .iter()
+            .filter(|entry| entry.overview.has_totp && !entry.overview.trashed)
+            .any(|entry| {
+                vault
+                    .details(entry.id)
+                    .ok()
+                    .and_then(|details| details.totp)
+                    .is_some_and(|saved| saved.secret.expose() == totp.secret.expose())
+            })
+    }
+
+    /// Notes a key as offered, so the page cannot ask again.
+    pub(super) fn note_totp_offered(&mut self, totp: &Totp) {
+        self.offered_totps.insert(totp_fingerprint(totp));
+    }
+
+    /// The logins on `url` a key set up there can go with, the likeliest first: the one named
+    /// like the key's account, then in the order the browser offers them.
+    pub(super) fn totp_targets(&self, url: &str, account: Option<&str>) -> Vec<TotpTarget> {
+        let Some(vault) = self.vault.as_ref() else {
+            return Vec::new();
+        };
+        let mut logins: Vec<_> = vault
+            .entries()
+            .iter()
+            .filter(|entry| entry.overview.kind == ItemKind::Login && !entry.overview.trashed)
+            .filter(|entry| placement(&entry.overview, url) == Some(Place::Here))
+            .collect();
+        let account = account.map(|account| account.trim().to_lowercase()).filter(|account| !account.is_empty());
+        logins.sort_by_key(|entry| {
+            (
+                account.as_deref() != Some(entry.overview.subtitle.trim().to_lowercase().as_str()),
+                std::cmp::Reverse(specificity(&entry.overview, url)),
+                std::cmp::Reverse(entry.overview.used_at.unwrap_or(0)),
+                !entry.overview.favorite,
+            )
+        });
+        logins
+            .into_iter()
+            .map(|entry| TotpTarget {
+                id: entry.id,
+                title: entry.overview.title.clone(),
+                username: entry.overview.subtitle.clone(),
+                replaces: entry.overview.has_totp,
+            })
+            .collect()
+    }
+
+    /// Keeps a key the person agreed to in the offer window: with `login`, or as an
+    /// authenticator of its own.
+    pub(super) fn save_totp_from_browser(
+        &mut self,
+        url: &str,
+        login: Option<ItemId>,
+        totp: Totp,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        // The login must still belong on the page: the window may have stayed open a while.
+        if let Some(id) = login {
+            let fits = self.vault.as_ref().and_then(|vault| vault.entry(id)).is_some_and(|entry| {
+                entry.overview.kind == ItemKind::Login
+                    && !entry.overview.trashed
+                    && placement(&entry.overview, url) == Some(Place::Here)
+            });
+            if !fits {
+                return Err("Bu giriş artık bu siteye ait değil".into());
+            }
+        }
+        let Some(vault) = self.vault.as_mut() else {
+            return Err("Keycove kilitli".into());
+        };
+        let (id, toast) = match login {
+            Some(id) => {
+                let mut details = vault.details(id).map_err(|error| error.to_string())?;
+                details.totp = Some(totp);
+                let mut overview = vault.entry(id).ok_or("Giriş bulunamadı")?.overview.clone();
+                overview.has_totp = true;
+                let title = overview.title.clone();
+                vault.update(id, overview, Some(&details)).map_err(|error| error.to_string())?;
+                (id, format!("{title}: iki adımlı doğrulama eklendi"))
+            }
+            None => {
+                let title = totp
+                    .issuer
+                    .clone()
+                    .filter(|issuer| !issuer.trim().is_empty())
+                    .unwrap_or_else(|| site_name(url));
+                let mut overview = Overview::new(ItemKind::Authenticator, title.clone());
+                overview.subtitle = totp.account.clone().unwrap_or_default();
+                overview.urls = vec![page_address(url)];
+                overview.has_totp = true;
+                let details = Details {
+                    totp: Some(totp),
+                    ..Details::default()
+                };
+                let id = vault.add(overview, &details).map_err(|error| error.to_string())?;
+                (id, format!("{title} doğrulayıcı olarak eklendi"))
+            }
+        };
+        if self.category == super::Category::Authenticator {
+            self.load_authenticators(cx);
+        } else if self.selected == Some(id) {
+            self.select(Some(id), cx);
+        }
+        self.notify_toast(toast, cx);
+        cx.notify();
+        Ok(())
+    }
+}
+
+/// Tells keys apart without keeping them: a hash of the key.
+fn totp_fingerprint(totp: &Totp) -> String {
+    use sha2::{Digest, Sha256};
+    keycove_bridge::to_hex(&Sha256::digest(totp.secret.expose().as_bytes()))
 }
 
 fn is_web(url: &str) -> bool {

@@ -24,6 +24,7 @@ mod cloud_sync;
 mod linking;
 mod quick_add;
 mod save_offer;
+mod totp_offer;
 mod settings_page;
 mod site_icons;
 
@@ -98,6 +99,11 @@ pub struct VaultView {
     quick_add: Option<gpui::WindowHandle<gpui_component::Root>>,
     /// The open "save this login?" window, if any.
     save_offer: Option<gpui::WindowHandle<gpui_component::Root>>,
+    /// The open "add this two-factor key?" window, if any.
+    totp_offer: Option<gpui::WindowHandle<gpui_component::Root>>,
+    /// Hashes of the two-factor keys offered since the vault was opened, so a page that shows
+    /// one (or redraws it) asks only once.
+    offered_totps: std::collections::HashSet<String>,
     editor: Option<Entity<Editor>>,
     generator: Entity<GeneratorView>,
     toast: Option<(SharedString, Instant)>,
@@ -143,6 +149,8 @@ impl VaultView {
             link_open: false,
             quick_add: None,
             save_offer: None,
+            totp_offer: None,
+            offered_totps: Default::default(),
             editor: None,
             generator,
             toast: None,
@@ -199,6 +207,16 @@ impl VaultView {
                 use keycove_core::SecretString;
                 let (user, password) = (SecretString::new("alperen@example.com"), SecretString::new("x7#Kp!2mQv9_Lw4z"));
                 self.offer_save("https://console.ca.ovhcloud.com/login".into(), user, password, crate::demo::icon(), false, cx);
+            }
+            "totpoffer" | "totpoffer-new" => {
+                let (url, uri) = if page == "totpoffer" {
+                    ("https://github.com/settings/two_factor_authentication/setup/intro", "otpauth://totp/GitHub:xacnio?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&issuer=GitHub")
+                } else {
+                    ("https://panel.example.net/account/security", "otpauth://totp/Example%20Panel:alperen%40example.com?secret=JBSWY3DPEHPK3PXPJBSWY3DP&issuer=Example%20Panel")
+                };
+                if let Ok(totp) = Totp::from_uri(uri) {
+                    self.offer_totp(url.into(), totp, crate::demo::icon_named("dark"), cx);
+                }
             }
             "icons" => {
                 // Drawn stand-ins for what the browser would send.
