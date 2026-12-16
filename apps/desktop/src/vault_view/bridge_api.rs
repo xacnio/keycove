@@ -3,7 +3,7 @@
 use super::VaultView;
 use gpui::Context;
 use keycove_bridge::{ErrorCode, LoginSummary, Request, Response, SaveState};
-use keycove_core::model::{Details, ItemKind, Overview, PastPassword, same_site, site_name};
+use keycove_core::model::{Details, ItemKind, Overview, PastPassword, UrlMatch, host_of, same_site, site_name};
 use keycove_core::{ItemId, SecretString};
 
 fn parse_id(hex: &str) -> Option<ItemId> {
@@ -23,19 +23,19 @@ impl VaultView {
             return Response::error(ErrorCode::Locked, "Keycove kilitli");
         };
         match request {
-            Request::List { url } => {
+            Request::List { url, wide } => {
                 let mut items: Vec<_> = vault
                     .entries()
                     .iter()
-                    .filter(|entry| {
-                        let overview = &entry.overview;
-                        overview.kind == ItemKind::Login
-                            && !overview.trashed
-                            && overview.urls.iter().any(|saved| fits(saved, &url))
+                    .filter(|entry| entry.overview.kind == ItemKind::Login && !entry.overview.trashed)
+                    .filter_map(|entry| {
+                        let place = placement(&entry.overview, &url)?;
+                        (place == Place::Here || wide).then_some((entry, place == Place::Nearby))
                     })
                     .collect();
-                items.sort_by_key(|entry| {
+                items.sort_by_key(|(entry, nearby)| {
                     (
+                        *nearby,
                         !entry.overview.favorite,
                         std::cmp::Reverse(entry.overview.used_at.unwrap_or(0)),
                     )
@@ -43,18 +43,20 @@ impl VaultView {
                 Response::Logins {
                     items: items
                         .into_iter()
-                        .map(|entry| LoginSummary {
+                        .map(|(entry, nearby)| LoginSummary {
                             id: entry.id.to_string(),
                             title: entry.overview.title.clone(),
                             username: entry.overview.subtitle.clone(),
                             has_totp: entry.overview.has_totp,
                             favorite: entry.overview.favorite,
+                            nearby,
+                            host: entry.overview.urls.first().map(|saved| host_of(saved)).unwrap_or_default(),
                         })
                         .collect(),
                 }
             }
-            Request::Fill { url, item } => {
-                let id = match self.checked_item(&url, &item) {
+            Request::Fill { url, item, wide } => {
+                let id = match self.checked_item(&url, &item, wide) {
                     Ok(id) => id,
                     Err(response) => return response,
                 };
@@ -79,8 +81,8 @@ impl VaultView {
                     totp,
                 }
             }
-            Request::Totp { url, item } => {
-                let id = match self.checked_item(&url, &item) {
+            Request::Totp { url, item, wide } => {
+                let id = match self.checked_item(&url, &item, wide) {
                     Ok(id) => id,
                     Err(response) => return response,
                 };
@@ -151,15 +153,20 @@ impl VaultView {
         }
     }
 
-    /// The item, if it exists and belongs to the page's site.
-    fn checked_item(&self, url: &str, item: &str) -> Result<ItemId, Response> {
+    /// The item, if it exists and belongs on the page; with `wide`, anywhere on the page's site.
+    fn checked_item(&self, url: &str, item: &str, wide: bool) -> Result<ItemId, Response> {
         let id = parse_id(item).ok_or_else(|| Response::error(ErrorCode::BadRequest, "geçersiz öğe"))?;
         let entry = self
             .vault
             .as_ref()
             .and_then(|vault| vault.entry(id))
             .ok_or_else(|| Response::error(ErrorCode::NotFound, "öğe bulunamadı"))?;
-        if entry.overview.trashed || !entry.overview.urls.iter().any(|saved| fits(saved, url)) {
+        let allowed = match placement(&entry.overview, url) {
+            Some(Place::Here) => true,
+            Some(Place::Nearby) => wide,
+            None => false,
+        };
+        if entry.overview.trashed || !allowed {
             return Err(Response::error(ErrorCode::WrongSite, "Bu öğe bu siteye ait değil"));
         }
         Ok(id)
@@ -172,7 +179,7 @@ impl VaultView {
             let overview = &entry.overview;
             let candidate = overview.kind == ItemKind::Login
                 && !overview.trashed
-                && overview.urls.iter().any(|saved| fits(saved, url));
+                && placement(overview, url) == Some(Place::Here);
             if !candidate {
                 return None;
             }
@@ -260,25 +267,64 @@ pub(super) fn origin(url: &str) -> String {
     format!("{scheme}://{host}")
 }
 
-/// Whether a login saved for `saved` belongs on the page `page`: the same site, and never a
-/// login kept for an encrypted (https) address on an unencrypted (http) page, where anyone on the
-/// network could read or change what is filled.
-fn fits(saved: &str, page: &str) -> bool {
+/// Never a login kept for an encrypted (https) address on an unencrypted (http) page, where
+/// anyone on the network could read or change what is filled.
+fn scheme_ok(saved: &str, page: &str) -> bool {
     let secure = |url: &str| url.trim_start().get(..8).is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"));
     let plain = |url: &str| url.trim_start().get(..7).is_some_and(|scheme| scheme.eq_ignore_ascii_case("http://"));
-    same_site(saved, page) && !(secure(saved) && plain(page))
+    !(secure(saved) && plain(page))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    /// Within what the login is limited to: offered and filled.
+    Here,
+    /// Elsewhere on the same site: shown only when asked for.
+    Nearby,
+}
+
+/// Where a login stands for a page; None when it belongs to another site.
+fn placement(overview: &Overview, page: &str) -> Option<Place> {
+    let mode = UrlMatch::of(overview);
+    let urls = || overview.urls.iter().filter(|saved| scheme_ok(saved, page));
+    if urls().any(|saved| mode.matches(saved, page)) {
+        Some(Place::Here)
+    } else if urls().any(|saved| same_site(saved, page)) {
+        Some(Place::Nearby)
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::fits;
+    use super::{Place, placement};
+    use keycove_core::model::{ItemKind, Overview, UrlMatch};
+
+    fn login(url: &str, mode: UrlMatch) -> Overview {
+        let mut overview = Overview::new(ItemKind::Login, "x");
+        overview.urls = vec![url.to_owned()];
+        mode.stamp(&mut overview.extra);
+        overview
+    }
 
     #[test]
     fn keeps_https_logins_off_http_pages() {
-        assert!(fits("https://github.com", "https://github.com/login"));
-        assert!(fits("github.com", "http://github.com/login"));
-        assert!(fits("http://router.local", "http://router.local/admin"));
-        assert!(!fits("https://github.com", "http://github.com/login"));
-        assert!(!fits("https://github.com", "https://evil.com"));
+        let domain = login("https://github.com", UrlMatch::Domain);
+        assert_eq!(placement(&domain, "https://github.com/login"), Some(Place::Here));
+        assert_eq!(placement(&domain, "http://github.com/login"), None);
+        assert_eq!(placement(&login("github.com", UrlMatch::Domain), "http://github.com"), Some(Place::Here));
+        assert_eq!(placement(&domain, "https://evil.com"), None);
+    }
+
+    #[test]
+    fn narrow_logins_are_nearby_elsewhere_on_the_site() {
+        let host = login("https://mail.example.com", UrlMatch::Host);
+        assert_eq!(placement(&host, "https://mail.example.com/inbox"), Some(Place::Here));
+        assert_eq!(placement(&host, "https://shop.example.com"), Some(Place::Nearby));
+        let prefix = login("https://example.com/admin", UrlMatch::Prefix);
+        assert_eq!(placement(&prefix, "https://example.com/admin/x"), Some(Place::Here));
+        assert_eq!(placement(&prefix, "https://example.com/blog"), Some(Place::Nearby));
+        assert_eq!(placement(&prefix, "https://other.com/admin"), None);
     }
 }

@@ -50,11 +50,28 @@ pub enum Request {
     /// Start Keycove if it is not running (answered by the host).
     Launch,
     /// Logins for a page, without secrets.
-    List { url: String },
-    /// Username, password and current code of one login, for filling `url`.
-    Fill { url: String, item: String },
+    /// `wide`: also the logins elsewhere on the site that their own setting keeps off this page
+    /// (marked `nearby`); only the popup asks, when the person wants to see them.
+    List {
+        url: String,
+        #[serde(default)]
+        wide: bool,
+    },
+    /// Username, password and current code of one login, for filling `url`. `wide` lets a login
+    /// from elsewhere on the same site through: the person picked it in the popup.
+    Fill {
+        url: String,
+        item: String,
+        #[serde(default)]
+        wide: bool,
+    },
     /// The current authenticator code of one item.
-    Totp { url: String, item: String },
+    Totp {
+        url: String,
+        item: String,
+        #[serde(default)]
+        wide: bool,
+    },
     /// Whether a login typed on a page is new, a changed password, or already saved.
     Check {
         url: String,
@@ -175,6 +192,12 @@ pub struct LoginSummary {
     pub username: String,
     pub has_totp: bool,
     pub favorite: bool,
+    /// On the same site but outside the address the login is limited to.
+    #[serde(default)]
+    pub nearby: bool,
+    /// Where the login is saved, for telling nearby ones apart (`mail.example.com`).
+    #[serde(default)]
+    pub host: String,
 }
 
 /// Reads one length-prefixed frame (u32, little-endian, as native messaging uses on x86).

@@ -172,7 +172,7 @@ impl VaultView {
                 self.set_category(Category::Kind(ItemKind::Card), cx);
                 self.open_editor(None, window, cx);
             }
-            "newlogin" => {
+            "newlogin" | "newlogin-url" => {
                 let _ = self.new_login_from_browser("https://console.ca.ovhcloud.com/manager", cx);
             }
             "link" | "linkall" => {

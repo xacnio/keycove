@@ -6,15 +6,16 @@
 use crate::theme::{self, ACCENT_TEXT, DANGER, DIM, MUTE, icon, primary_button};
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Context, Entity, EventEmitter, FontWeight, SharedString, Subscription, Window, div, rgb,
+    AnyElement, Context, Entity, EventEmitter, FontWeight, SharedString, Subscription, Task, Window, div, rgb,
 };
 use crate::theme::px;
 use gpui_component::input::{Input, InputEvent, InputState};
 use keycove_core::generator::{PasswordRules, generate};
-use keycove_core::model::{Card, Details, Identity, ItemKind, Overview, PastPassword};
+use keycove_core::model::{Card, Details, Identity, ItemKind, Overview, PastPassword, UrlMatch};
 use keycove_core::totp::Totp;
 use keycove_core::{ItemId, SecretString};
 use std::cell::RefCell;
+use std::time::{Duration, Instant};
 
 pub enum EditorEvent {
     Cancel,
@@ -124,6 +125,13 @@ pub struct Editor {
     rules_open: bool,
     /// In a window of its own (a login added from the browser): no header and no kind picker.
     compact: bool,
+    /// How narrowly the browser matches this login's addresses.
+    url_match: UrlMatch,
+    /// The page a login from the browser was started on, for a full-address match.
+    page_url: Option<String>,
+    /// A generated password decoding into the field, and when it started.
+    scramble: Option<(SecretString, Instant)>,
+    _scramble_task: Option<Task<()>>,
     /// Redraws the card picture as its fields are typed.
     _subscriptions: Vec<Subscription>,
 }
@@ -190,7 +198,7 @@ impl Editor {
             .collect::<Vec<(Field, Entity<InputState>)>>();
         let subscriptions = inputs
             .iter()
-            .filter(|(field, _)| matches!(field, Field::Number | Field::Holder | Field::Expiry))
+            .filter(|(field, _)| matches!(field, Field::Number | Field::Holder | Field::Expiry | Field::Url))
             .map(|(field, input)| {
                 let field = *field;
                 cx.subscribe_in(input, window, move |this: &mut Self, _, event: &InputEvent, window, cx| {
@@ -222,6 +230,10 @@ impl Editor {
             rules: PasswordRules::default(),
             rules_open: false,
             compact: false,
+            url_match: UrlMatch::Domain,
+            page_url: None,
+            scramble: None,
+            _scramble_task: None,
             _subscriptions: subscriptions,
         };
         if let Some((id, overview, details)) = existing {
@@ -271,6 +283,12 @@ impl Editor {
     }
 
     fn value(&self, field: Field, cx: &Context<Self>) -> String {
+        // While a generated password decodes, the field shows glyphs; the password is this.
+        if field == Field::Password
+            && let Some((password, _)) = &self.scramble
+        {
+            return password.expose().to_owned();
+        }
         self.input(field)
             .map(|input| input.read(cx).value().trim().to_owned())
             .unwrap_or_default()
@@ -290,6 +308,7 @@ impl Editor {
 
     fn fill(&mut self, id: ItemId, overview: Overview, details: Details, window: &mut Window, cx: &mut Context<Self>) {
         self.id = Some(id);
+        self.url_match = UrlMatch::of(&overview);
         self.set(Field::Title, &overview.title, window, cx);
         self.set(Field::Url, &overview.urls.join(", "), window, cx);
         if overview.kind == ItemKind::Authenticator {
@@ -337,13 +356,96 @@ impl Editor {
         self.original = Some(overview);
     }
 
+    /// Makes a password and lets it decode into the field out of random glyphs, left to right,
+    /// as on the generator page.
     fn generate_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Ok(password) = generate(&self.rules) {
-            self.set(Field::Password, password.expose(), window, cx);
-            if let Some(input) = self.input(Field::Password) {
-                input.update(cx, |input, cx| input.set_masked(false, window, cx));
+        let Ok(password) = generate(&self.rules) else {
+            return;
+        };
+        if let Some(input) = self.input(Field::Password) {
+            input.update(cx, |input, cx| input.set_masked(false, window, cx));
+        }
+        self.scramble = Some((password, Instant::now()));
+        self._scramble_task = Some(cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(30)).await;
+                let running = this.update_in(cx, |this, window, cx| this.scramble_step(window, cx)).unwrap_or(false);
+                if !running {
+                    break;
+                }
+            }
+        }));
+        self.scramble_step(window, cx);
+    }
+
+    /// Shows the next frame of the decode; false once the real password is in the field.
+    fn scramble_step(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some((password, start)) = &self.scramble else {
+            return false;
+        };
+        let length = password.expose().chars().count();
+        let Some((settled, frame)) = crate::generator_view::scramble_progress(start.elapsed(), length) else {
+            if let Some((password, _)) = self.scramble.take() {
+                self.set(Field::Password, password.expose(), window, cx);
+            }
+            return false;
+        };
+        let pool = crate::generator_view::glyph_pool(&self.rules);
+        let shown: zeroize::Zeroizing<String> = zeroize::Zeroizing::new(
+            password
+                .expose()
+                .chars()
+                .enumerate()
+                .map(|(index, c)| if index < settled { c } else { crate::generator_view::glyph(&pool, index, frame) })
+                .collect(),
+        );
+        self.set(Field::Password, &shown, window, cx);
+        true
+    }
+
+    fn set_url_match(&mut self, mode: UrlMatch, window: &mut Window, cx: &mut Context<Self>) {
+        self.url_match = mode;
+        // A full-address match needs the path: take the page the login was started on.
+        if mode == UrlMatch::Prefix
+            && let Some(page) = self.page_url.clone()
+        {
+            let current = self.value(Field::Url, cx);
+            if current.is_empty() || !current[current.find("://").map_or(0, |at| at + 3)..].contains('/') {
+                self.set(Field::Url, &page, window, cx);
             }
         }
+        cx.notify();
+    }
+
+    /// Domain, host or address prefix, under the website field.
+    fn render_url_match(&self, cx: &mut Context<Self>) -> AnyElement {
+        let url = self.value(Field::Url, cx);
+        let url = url.split(',').next().unwrap_or_default().trim();
+        let host = keycove_core::model::host_of(url);
+        let domain = keycove_core::model::registrable_domain(url);
+        let explain = match self.url_match {
+            UrlMatch::Domain if !domain.is_empty() => format!("{domain} ve tüm alt alan adlarında önerilir."),
+            UrlMatch::Domain => "Sitenin tüm alt alan adlarında önerilir.".to_owned(),
+            UrlMatch::Host if !host.is_empty() => format!("Yalnızca {host} üzerinde önerilir."),
+            UrlMatch::Host => "Yalnızca bu alt alan adında önerilir.".to_owned(),
+            UrlMatch::Prefix => "Yalnızca bu adresle başlayan sayfalarda önerilir.".to_owned(),
+        };
+        let choice = |mode: UrlMatch, label: &'static str| {
+            theme::choice(SharedString::from(format!("match-{}", mode.key())), self.url_match == mode)
+                .child(label)
+                .on_click(cx.listener(move |this, _, window, cx| this.set_url_match(mode, window, cx)))
+        };
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.))
+            .child(div().text_size(px(11.5)).text_color(rgb(DIM)).mr(px(2.)).child("Tarayıcıda eşleşme"))
+            .child(choice(UrlMatch::Domain, "Alan adı"))
+            .child(choice(UrlMatch::Host, "Alt alan adı"))
+            .child(choice(UrlMatch::Prefix, "Tam adres"))
+            .child(div().w_full().text_size(px(11.)).text_color(rgb(MUTE)).child(explain))
+            .into_any_element()
     }
 
     /// Changes the generator's rules (keeping one kind of character on) and makes a new password.
@@ -448,9 +550,23 @@ impl Editor {
         self.generate_password(window, cx);
     }
 
+    /// Demo: matched by the full address of the page.
+    #[cfg(debug_assertions)]
+    pub fn demo_url_match(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_url_match(UrlMatch::Prefix, window, cx);
+    }
+
     /// A new login for the page the browser is on, in its own small window.
-    pub fn prefill_login(&mut self, title: &str, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn prefill_login(
+        &mut self,
+        title: &str,
+        url: &str,
+        page: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.compact = true;
+        self.page_url = Some(page.to_owned());
         self.set(Field::Title, title, window, cx);
         self.set(Field::Url, url, window, cx);
         if let Some(input) = self.input(Field::Username) {
@@ -506,6 +622,7 @@ impl Editor {
         details.notes = self.secret(Field::Notes, cx);
         match kind {
             ItemKind::Login => {
+                self.url_match.stamp(&mut overview.extra);
                 let username = self.value(Field::Username, cx);
                 overview.subtitle = username.clone();
                 details.username = (!username.is_empty()).then(|| SecretString::from_string(username));
@@ -758,6 +875,9 @@ impl Render for Editor {
                         )
                         .when(field == Field::Password && self.rules_open, |column| {
                             column.child(self.render_rules(cx))
+                        })
+                        .when(field == Field::Url && self.kind == ItemKind::Login, |column| {
+                            column.child(self.render_url_match(cx))
                         })
                         .when(field == Field::Title, |column| {
                             column.children(title_hint.map(|hint| {

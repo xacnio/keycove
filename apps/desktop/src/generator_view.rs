@@ -19,12 +19,44 @@ pub struct GeneratorView {
 }
 
 /// How long a new password takes to settle, for one of `length` characters.
-fn scramble_time(length: usize) -> Duration {
+pub(crate) fn scramble_time(length: usize) -> Duration {
     Duration::from_millis((160 + 10 * length as u64).min(560))
 }
 
+/// The characters a scramble may show, from the classes the rules allow.
+pub(crate) fn glyph_pool(rules: &PasswordRules) -> Vec<u8> {
+    let mut pool = Vec::new();
+    if rules.lowercase {
+        pool.extend_from_slice(b"abcdefghijkmnopqrstuvwxyz");
+    }
+    if rules.uppercase {
+        pool.extend_from_slice(b"ABCDEFGHJKLMNPQRSTUVWXYZ");
+    }
+    if rules.digits {
+        pool.extend_from_slice(b"23456789");
+    }
+    if rules.symbols {
+        pool.extend_from_slice(keycove_core::generator::symbol_chars(rules.symbol_mask).as_bytes());
+    }
+    if pool.is_empty() {
+        pool.extend_from_slice(b"#");
+    }
+    pool
+}
+
+/// How far a scramble that started `elapsed` ago has settled, and its glyph frame.
+pub(crate) fn scramble_progress(elapsed: Duration, length: usize) -> Option<(usize, u64)> {
+    let total = scramble_time(length);
+    if elapsed >= total {
+        return None;
+    }
+    let progress = elapsed.as_secs_f32() / total.as_secs_f32();
+    let eased = 1. - (1. - progress).powi(2);
+    Some(((eased * length as f32) as usize, elapsed.as_millis() as u64 / 45))
+}
+
 /// A throwaway glyph for position `index` at `frame`: decoration only, never part of the password.
-fn glyph(pool: &[u8], index: usize, frame: u64) -> char {
+pub(crate) fn glyph(pool: &[u8], index: usize, frame: u64) -> char {
     let mut x = (frame << 20) ^ (index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xD1B5_4A32_D192_ED03;
     x ^= x >> 30;
     x = x.wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -70,27 +102,6 @@ impl GeneratorView {
             }
         }));
         cx.notify();
-    }
-
-    /// The characters the scramble may show, from the classes the rules allow.
-    fn pool(&self) -> Vec<u8> {
-        let mut pool = Vec::new();
-        if self.rules.lowercase {
-            pool.extend_from_slice(b"abcdefghijkmnopqrstuvwxyz");
-        }
-        if self.rules.uppercase {
-            pool.extend_from_slice(b"ABCDEFGHJKLMNPQRSTUVWXYZ");
-        }
-        if self.rules.digits {
-            pool.extend_from_slice(b"23456789");
-        }
-        if self.rules.symbols {
-            pool.extend_from_slice(keycove_core::generator::symbol_chars(self.rules.symbol_mask).as_bytes());
-        }
-        if pool.is_empty() {
-            pool.extend_from_slice(b"#");
-        }
-        pool
     }
 
     fn change(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut PasswordRules)) {
@@ -160,18 +171,14 @@ impl Render for GeneratorView {
         };
         // While a new password decodes, characters past `settled` show random glyphs.
         let length = self.password.as_ref().map_or(0, |password| password.expose().chars().count());
-        let (settled, frame) = match self.scramble {
-            Some(start) if start.elapsed() < scramble_time(length) => {
-                let progress = start.elapsed().as_secs_f32() / scramble_time(length).as_secs_f32();
-                let eased = 1. - (1. - progress).powi(2);
-                ((eased * length as f32) as usize, start.elapsed().as_millis() as u64 / 45)
-            }
-            _ => {
+        let (settled, frame) = match self.scramble.and_then(|start| scramble_progress(start.elapsed(), length)) {
+            Some(progress) => progress,
+            None => {
                 self.scramble = None;
                 (length, 0)
             }
         };
-        let pool = self.pool();
+        let pool = glyph_pool(&self.rules);
         let characters = self.password.as_ref().map(|password| {
             password
                 .expose()

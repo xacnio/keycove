@@ -121,6 +121,8 @@ impl VaultView {
             return Response::Ok;
         }
         let (title, origin) = (site_name(url), super::bridge_api::origin(url));
+        // The page without query or fragment, for a login limited to this address.
+        let page = url.split(['?', '#']).next().unwrap_or(url).to_owned();
         let host: SharedString = keycove_core::model::host_of(url).into();
         let vault = cx.entity().downgrade();
         let bounds = Bounds::centered(None, size(px(480.), px(640.)), cx);
@@ -146,10 +148,14 @@ impl VaultView {
             crate::platform::dark_frame(window);
             crate::platform::exclude_from_capture(window);
             let editor = cx.new(|cx| Editor::new(None, ItemKind::Login, window, cx));
-            editor.update(cx, |editor, cx| editor.prefill_login(&title, &origin, window, cx));
+            editor.update(cx, |editor, cx| editor.prefill_login(&title, &origin, &page, window, cx));
             #[cfg(debug_assertions)]
             if quiet {
-                editor.update(cx, |editor, cx| editor.demo_rules(window, cx));
+                if crate::demo::screen() == "newlogin-url" {
+                    editor.update(cx, |editor, cx| editor.demo_url_match(window, cx));
+                } else {
+                    editor.update(cx, |editor, cx| editor.demo_rules(window, cx));
+                }
             }
             let quick = cx.new(|cx| QuickAdd::new(editor, host, vault, window, cx));
             cx.new(|cx| gpui_component::Root::new(quick, window, cx))

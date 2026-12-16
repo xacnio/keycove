@@ -114,39 +114,65 @@ async function render() {
     main.innerHTML = `<p class="note">Bir web sayfasında, o siteye ait girişler burada görünür.</p>`;
     return;
   }
-  const list = await send({ op: "list" });
+  // `wide` also brings the site's logins saved for another subdomain or address, marked `nearby`.
+  const list = await send({ op: "list", wide: true });
   if (list.error) {
     main.innerHTML = `<p class="note">${escape(list.message || "Girişler alınamadı.")}</p>`;
     return;
   }
-  if (!list.items.length) {
-    main.innerHTML = `<p class="note">${escape(host)} için kayıtlı giriş yok.<br>
+  here = list.items.filter((item) => !item.nearby);
+  nearby = list.items.filter((item) => item.nearby);
+  showLogins();
+}
+
+let here = [];
+let nearby = [];
+let nearbyOpen = false;
+
+const loginRow = (item) => {
+  // For another subdomain the address says more than the username, so it comes first.
+  const user = escape(item.username || "kullanıcı adı yok");
+  const sub = item.nearby && item.host ? `<span class="host">${escape(item.host)}</span> · ${user}` : user;
+  const wide = item.nearby ? " data-wide" : "";
+  return `<div class="row${item.nearby ? " near" : ""}">
+    <div class="avatar">${escape((item.title || "?").charAt(0).toUpperCase())}</div>
+    <div class="text"><div class="title">${escape(item.title)}</div><div class="sub">${sub}</div></div>
+    ${item.has_totp ? `<button class="code" data-totp="${escape(item.id)}"${wide} title="Doğrulama kodunu kopyala">2FA</button>` : ""}
+    <button class="fill" data-fill="${escape(item.id)}"${wide}>Doldur</button>
+  </div>`;
+};
+
+function showLogins() {
+  let html = here.length
+    ? here.map(loginRow).join("")
+    : `<p class="note">${escape(host)} için kayıtlı giriş yok.<br>
       Giriş yaptığında Keycove kaydetmeyi önerir.<br><button class="fill" data-add>Keycove'da ekle</button></p>`;
-    return;
+  if (nearby.length) {
+    html += `<button class="nearby-toggle${nearbyOpen ? " open" : ""}" data-nearby>
+      <svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>Bu sitenin diğer girişleri
+      <span class="hint">${nearby.length}</span></button>`;
+    if (nearbyOpen) html += nearby.map(loginRow).join("");
   }
-  main.innerHTML = list.items
-    .map(
-      (item) => `<div class="row">
-        <div class="avatar">${escape((item.title || "?").charAt(0).toUpperCase())}</div>
-        <div class="text"><div class="title">${escape(item.title)}</div><div class="sub">${escape(item.username || "kullanıcı adı yok")}</div></div>
-        ${item.has_totp ? `<button class="code" data-totp="${escape(item.id)}" title="Doğrulama kodunu kopyala">2FA</button>` : ""}
-        <button class="fill" data-fill="${escape(item.id)}">Doldur</button>
-      </div>`,
-    )
-    .join("");
+  main.innerHTML = html;
 }
 
 main.addEventListener("click", async (event) => {
   if (event.target.closest("[data-add]")) return addInKeycove();
-  const fill = event.target.closest("[data-fill]")?.dataset.fill;
-  if (fill) {
-    const reply = await send({ op: "fill", item: fill });
+  if (event.target.closest("[data-nearby]")) {
+    nearbyOpen = !nearbyOpen;
+    chrome.storage.local.set({ nearbyOpen });
+    showLogins();
+    return;
+  }
+  const fillButton = event.target.closest("[data-fill]");
+  if (fillButton) {
+    const reply = await send({ op: "fill", item: fillButton.dataset.fill, wide: "wide" in fillButton.dataset });
     if (reply.ok) window.close();
     return;
   }
   const totpButton = event.target.closest("[data-totp]");
   if (totpButton) {
-    const reply = await send({ op: "totp", item: totpButton.dataset.totp });
+    const reply = await send({ op: "totp", item: totpButton.dataset.totp, wide: "wide" in totpButton.dataset });
     if (reply.code) {
       await copyText(reply.code);
       totpButton.textContent = reply.code;
@@ -205,7 +231,8 @@ let animation = 0;
 const cleanSymbols = (text) => [...new Set([...String(text)].filter((c) => ALL_SYMBOLS.includes(c)))].join("");
 
 async function loadGenerator() {
-  const saved = await chrome.storage.local.get("generator");
+  const saved = await chrome.storage.local.get(["generator", "nearbyOpen"]);
+  nearbyOpen = saved.nearbyOpen === true;
   if (saved.generator && typeof saved.generator === "object") rules = { ...DEFAULT_RULES, ...saved.generator };
   rules.symbolSet = cleanSymbols(rules.symbolSet);
   chrome.storage.local.remove("tab");

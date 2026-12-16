@@ -160,6 +160,83 @@ pub fn same_site(a: &str, b: &str) -> bool {
     !a.is_empty() && a == registrable_domain(b)
 }
 
+/// How narrowly a login's addresses must match the page before the browser offers or fills it.
+/// The vault itself always groups logins by their domain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UrlMatch {
+    /// Any page of the site: `mail.example.com` for a login saved on `example.com`.
+    #[default]
+    Domain,
+    /// Only the same host: `mail.example.com` but not `shop.example.com`.
+    Host,
+    /// Only pages under the saved address: `example.com/admin/…`.
+    Prefix,
+}
+
+impl UrlMatch {
+    pub const KEY: &'static str = "url_match";
+    pub const ALL: [UrlMatch; 3] = [UrlMatch::Domain, UrlMatch::Host, UrlMatch::Prefix];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            UrlMatch::Domain => "domain",
+            UrlMatch::Host => "host",
+            UrlMatch::Prefix => "url",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|mode| mode.key() == key)
+    }
+
+    /// The login's setting; the domain when none was chosen.
+    pub fn of(overview: &Overview) -> Self {
+        overview
+            .extra
+            .get(Self::KEY)
+            .and_then(serde_json::Value::as_str)
+            .and_then(Self::from_key)
+            .unwrap_or_default()
+    }
+
+    /// Records the setting (the default leaves no trace).
+    pub fn stamp(self, extra: &mut Extra) {
+        if self == UrlMatch::Domain {
+            extra.remove(Self::KEY);
+        } else {
+            extra.insert(Self::KEY.to_owned(), serde_json::Value::String(self.key().to_owned()));
+        }
+    }
+
+    /// Whether a login saved for `saved` belongs on the page `page`.
+    pub fn matches(self, saved: &str, page: &str) -> bool {
+        match self {
+            UrlMatch::Domain => same_site(saved, page),
+            UrlMatch::Host => {
+                let host = host_of(saved);
+                !host.is_empty() && host == host_of(page)
+            }
+            UrlMatch::Prefix => {
+                let host = host_of(saved);
+                if host.is_empty() || host != host_of(page) {
+                    return false;
+                }
+                let base = path_of(saved);
+                let base = base.trim_end_matches('/');
+                let path = path_of(page);
+                base.is_empty() || path == base || path.starts_with(&format!("{base}/"))
+            }
+        }
+    }
+}
+
+/// The path of a URL, without query or fragment: `https://a.com/x/y?q` → `/x/y`.
+fn path_of(url: &str) -> String {
+    let rest = url.trim().split_once("://").map_or(url.trim(), |(_, rest)| rest);
+    let rest = rest.split(['?', '#']).next().unwrap_or_default();
+    rest.find('/').map(|slash| rest[slash..].to_owned()).unwrap_or_default()
+}
+
 /// A display name for a site: `https://accounts.google.com/x` → `Google`,
 /// `www.example.co.uk` → `Example`.
 pub fn site_name(url: &str) -> String {
@@ -306,6 +383,22 @@ mod site_name_tests {
         assert!(!same_site("https://notgithub.com", "https://github.com"));
         assert!(same_site("http://192.168.1.1:8080", "192.168.1.1"));
         assert!(!same_site("", ""));
+    }
+
+    #[test]
+    fn matches_by_the_chosen_width() {
+        use super::UrlMatch;
+        let saved = "https://example.com/admin";
+        assert!(UrlMatch::Domain.matches(saved, "https://mail.example.com/x"));
+        assert!(!UrlMatch::Host.matches(saved, "https://mail.example.com/x"));
+        assert!(UrlMatch::Host.matches(saved, "https://www.example.com/x"));
+        assert!(UrlMatch::Prefix.matches(saved, "https://example.com/admin"));
+        assert!(UrlMatch::Prefix.matches(saved, "https://example.com/admin/users?id=1"));
+        assert!(!UrlMatch::Prefix.matches(saved, "https://example.com/administrator"));
+        assert!(!UrlMatch::Prefix.matches(saved, "https://example.com/"));
+        assert!(UrlMatch::Prefix.matches("https://example.com", "https://example.com/anything"));
+        assert!(!UrlMatch::Prefix.matches(saved, "https://other.example.com/admin"));
+        assert_eq!(UrlMatch::from_key(UrlMatch::Host.key()), Some(UrlMatch::Host));
     }
 
     #[test]

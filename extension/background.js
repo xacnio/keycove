@@ -99,8 +99,8 @@ async function pair(code) {
 }
 
 /** Fills a tab with a login, handing the secrets to the page script of the frames on that site. */
-async function fillTab(tabId, url, item) {
-  const reply = await call({ type: "fill", url, item });
+async function fillTab(tabId, url, item, wide = false) {
+  const reply = await call({ type: "fill", url, item, ...(wide ? { wide: true } : {}) });
   if (reply.type !== "credentials") return { error: reply.code, message: reply.message };
   await chrome.tabs.sendMessage(tabId, {
     op: "doFill",
@@ -174,7 +174,9 @@ async function handle(message, sender) {
     case "list": {
       const url = fromPage ? frameUrl : (await activeTab())?.url;
       if (!isWeb(url)) return { items: [], url: "" };
-      const reply = await call({ type: "list", url });
+      // Only the popup may ask for the site's other logins; a page sees what matches it.
+      const wide = !fromPage && message.wide === true;
+      const reply = await call({ type: "list", url, ...(wide ? { wide: true } : {}) });
       return reply.type === "logins" ? { items: reply.items, url } : { error: reply.code, message: reply.message };
     }
     case "fill": {
@@ -185,11 +187,12 @@ async function handle(message, sender) {
       }
       const tab = await activeTab();
       if (!tab || !isWeb(tab.url)) return { error: "no_page" };
-      return fillTab(tab.id, tab.url, String(message.item));
+      return fillTab(tab.id, tab.url, String(message.item), message.wide === true);
     }
     case "totp": {
       const url = fromPage ? frameUrl : (await activeTab())?.url;
-      const reply = await call({ type: "totp", url, item: String(message.item) });
+      const wide = !fromPage && message.wide === true;
+      const reply = await call({ type: "totp", url, item: String(message.item), ...(wide ? { wide: true } : {}) });
       return reply.type === "code" ? { code: reply.code, remaining: reply.remaining } : { error: reply.code, message: reply.message };
     }
     case "copy": {
