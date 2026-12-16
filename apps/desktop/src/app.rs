@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 mod background;
 mod browser;
 mod join;
+mod quick_host;
 mod ssh;
 
 pub const MIN_PASSWORD_CHARS: usize = 10;
@@ -55,6 +56,12 @@ pub struct Keycove {
     pair_serial: u64,
     /// Wrong master passwords typed in the browser in a row, which slow the next tries down.
     browser_unlock: browser::Attempts,
+    /// Quick search's window while it is open, and its way to ask for an unlock.
+    quick_window: Option<gpui::AnyWindowHandle>,
+    /// Whether Hello can open the vault on the lock screen: on, and the password opened the
+    /// vault since Windows started. Read when the lock screen shows.
+    hello_ready: bool,
+    quick_asks: Option<futures::channel::mpsc::UnboundedSender<crate::quick::QuickAsk>>,
     ssh: ssh::State,
     /// The notification-area icon; without one, closing the window quits.
     tray: Option<crate::shell::Tray>,
@@ -97,6 +104,9 @@ impl Keycove {
             pending_pair: None,
             pair_serial: 0,
             browser_unlock: browser::Attempts::default(),
+            quick_window: None,
+            hello_ready: false,
+            quick_asks: None,
             ssh: ssh::State::default(),
             tray: None,
             _subscriptions: Vec::new(),
@@ -105,6 +115,7 @@ impl Keycove {
         app.start_ticker(window, cx);
         app.start_bridge(window, cx);
         app.start_ssh_agent(window, cx);
+        app.start_quick(window, cx);
         app.start_background(launch, window, cx);
         #[cfg(debug_assertions)]
         if crate::demo::enabled() {
@@ -118,7 +129,7 @@ impl Keycove {
                 return app;
             }
             if let Some(vault) = crate::demo::open() {
-                if screen == "lock" || screen == "ssh-wait" || screen.starts_with("browser-unlock") {
+                if screen == "lock" || screen == "ssh-wait" || screen == "quick-locked" || screen.starts_with("browser-unlock") {
                     app.show_unlock(Some(vault.lock()), window, cx);
                     if screen == "ssh-wait" {
                         app.demo_ssh_wait();
@@ -133,6 +144,9 @@ impl Keycove {
                     if let Some(attempts) = attempts {
                         app.demo_browser_unlock(attempts, window, cx);
                     }
+                    if screen == "quick-locked" {
+                        app.demo_quick(&screen, cx);
+                    }
                 } else {
                     app.open(vault, window, cx);
                     if screen == "pair" {
@@ -143,6 +157,9 @@ impl Keycove {
                     }
                     if let Phase::Open(view) = &app.phase {
                         view.update(cx, |view, cx| view.show_page(&screen, window, cx));
+                    }
+                    if screen.starts_with("quick") {
+                        app.demo_quick(&screen, cx);
                     }
                 }
                 return app;
@@ -205,6 +222,7 @@ impl Keycove {
             })
         });
         password.read(cx).focus(window);
+        self.hello_ready = crate::hello::is_ready(crate::hello::Slot::Vault);
         self.phase = Phase::Unlock {
             vault,
             password,
@@ -352,6 +370,9 @@ impl Keycove {
         if !crate::hello::is_enabled(crate::hello::Slot::Vault) {
             return refuse(reply, ErrorCode::Failed, "Windows Hello açık değil");
         }
+        if !self.hello_ready {
+            return refuse(reply, ErrorCode::Failed, crate::hello::NEEDS_PASSWORD);
+        }
         if self.busy {
             return refuse(reply, ErrorCode::Failed, "Keycove şu an kilidi açıyor");
         }
@@ -404,6 +425,8 @@ impl Keycove {
 
     fn open(&mut self, vault: UnlockedVault, window: &mut Window, cx: &mut Context<Self>) {
         self._subscriptions.clear();
+        // Opened with the password: Hello works again until Windows restarts.
+        crate::hello::arm(crate::hello::Slot::Vault, &vault.export_vault_key(), vault.header().vault_id);
         let settings = self.settings.clone();
         let view = cx.new(|cx| VaultView::new(vault, settings, window, cx));
         self.last_input = Instant::now();
@@ -602,7 +625,7 @@ impl Keycove {
                         .w_full()
                         .on_click(cx.listener(|this, _, window, cx| this.unlock(window, cx))),
                 )
-                .when(secret_key.is_none() && crate::hello::is_enabled(crate::hello::Slot::Vault), |column| {
+                .when(secret_key.is_none() && self.hello_ready, |column| {
                     column.child(
                         theme::secondary_button("hello")
                             .w_full()
@@ -610,6 +633,18 @@ impl Keycove {
                             .child(icon("Hello", DIM, 15.))
                             .child("Windows Hello ile aç")
                             .on_click(cx.listener(|this, _, window, cx| this.unlock_with_hello(window, cx))),
+                    )
+                })
+                .when(secret_key.is_none() && !self.hello_ready && crate::hello::is_enabled(crate::hello::Slot::Vault), |column| {
+                    column.child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .gap(px(8.))
+                            .text_size(px(12.))
+                            .text_color(rgb(DIM))
+                            .child(icon("Hello", DIM, 14.))
+                            .child(div().flex_1().child("Bilgisayar yeniden başladı: Windows Hello, ana parolayla bir kez açtıktan sonra çalışır.")),
                     )
                 })
                 .child(security_chips()),

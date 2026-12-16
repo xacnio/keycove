@@ -80,6 +80,49 @@ pub fn keep_on_top(window: &Window) {
     let _ = window;
 }
 
+/// Where a window should go, in physical pixels: see [`place`].
+pub struct Placement {
+    #[cfg(windows)]
+    hwnd: windows::Win32::Foundation::HWND,
+    rect: [i32; 4],
+}
+
+/// Works out the physical position and size for `bounds` (logical pixels). GPUI opens pop-up
+/// windows at the system's default size on Windows, so they are placed by hand.
+pub fn placement(window: &Window, bounds: gpui::Bounds<gpui::Pixels>) -> Option<Placement> {
+    let scale = window.scale_factor();
+    let physical = |value: gpui::Pixels| (f32::from(value) * scale).round() as i32;
+    let rect = [physical(bounds.origin.x), physical(bounds.origin.y), physical(bounds.size.width), physical(bounds.size.height)];
+    #[cfg(windows)]
+    return hwnd(window).map(|hwnd| Placement { hwnd, rect });
+    #[cfg(not(windows))]
+    return Some(Placement { rect });
+}
+
+/// Moves, sizes and shows the window, taking the focus when `activate` is set. Call it outside
+/// any update of the app, or GPUI misses the new size.
+pub fn place(placement: Placement, activate: bool) {
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowPos,
+        };
+        let [x, y, width, height] = placement.rect;
+        let mut flags = SWP_NOZORDER | SWP_SHOWWINDOW;
+        if !activate {
+            flags |= SWP_NOACTIVATE;
+        }
+        // SAFETY: the window belongs to this thread; it moves, shows and may take the focus.
+        unsafe {
+            let _ = SetWindowPos(placement.hwnd, None, x, y, width, height, flags);
+            if activate {
+                let _ = SetForegroundWindow(placement.hwnd);
+            }
+        }
+    }
+    let _ = (placement.rect, activate);
+}
+
 /// Sets the default value of `HKEY_CURRENT_USER\<key>` to a string, creating the key.
 #[cfg(windows)]
 pub fn set_registry_default(key: &str, value: &str) -> Result<(), String> {
@@ -396,6 +439,49 @@ pub fn harden_process() {
     if let Err(error) = restrict_process_access() {
         eprintln!("keycove: process access not restricted: {error}");
     }
+    #[cfg(windows)]
+    block_injection();
+}
+
+/// Closes the ways other programs push code into Keycove without opening it:
+///
+/// - legacy extension points: global window hooks (`SetWindowsHookEx` DLLs), AppInit DLLs,
+///   Winsock LSPs and legacy IMEs no longer load here. Keyboard layouts and modern (TSF) input
+///   methods keep working.
+/// - DLLs come only from System32 and Keycove's own folder, never from the working directory
+///   or `PATH`, and never from a network share or a low-integrity location (a file a browser
+///   download or sandbox could write).
+///
+/// Each step is best effort: an older Windows that lacks one keeps the rest.
+#[cfg(windows)]
+fn block_injection() {
+    use windows::Win32::System::LibraryLoader::{
+        LOAD_LIBRARY_SEARCH_APPLICATION_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories,
+    };
+    use windows::Win32::System::Threading::{
+        PROCESS_MITIGATION_POLICY, ProcessExtensionPointDisablePolicy, ProcessImageLoadPolicy,
+        SetProcessMitigationPolicy,
+    };
+    // Both policies are a DWORD of flags.
+    const DISABLE_EXTENSION_POINTS: u32 = 1;
+    const NO_REMOTE_IMAGES: u32 = 1;
+    const NO_LOW_LABEL_IMAGES: u32 = 1 << 1;
+    const PREFER_SYSTEM32_IMAGES: u32 = 1 << 2;
+    let set = |policy: PROCESS_MITIGATION_POLICY, flags: u32, name: &str| {
+        // SAFETY: the buffer is the policy's DWORD, alive for the call.
+        let result = unsafe {
+            SetProcessMitigationPolicy(policy, std::ptr::from_ref(&flags).cast(), std::mem::size_of::<u32>())
+        };
+        if let Err(error) = result {
+            eprintln!("keycove: {name} not set: {}", error.message());
+        }
+    };
+    // SAFETY: plain call; only changes where later loads look.
+    if let Err(error) = unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_APPLICATION_DIR) } {
+        eprintln!("keycove: DLL search not narrowed: {}", error.message());
+    }
+    set(ProcessExtensionPointDisablePolicy, DISABLE_EXTENSION_POINTS, "extension point policy");
+    set(ProcessImageLoadPolicy, NO_REMOTE_IMAGES | NO_LOW_LABEL_IMAGES | PREFER_SYSTEM32_IMAGES, "image load policy");
 }
 
 /// Replaces the process DACL: the user may only query, wait for and end Keycove; SYSTEM keeps

@@ -27,6 +27,7 @@ mod cloud_sync;
 mod linking;
 mod protected;
 mod quick_add;
+pub mod quick_api;
 mod save_offer;
 mod totp_offer;
 mod value_rows;
@@ -1930,7 +1931,7 @@ fn list_heading(name: &str, count: usize) -> AnyElement {
 
 /// The little picture before an item's title: a card for cards, the site's icon for logins
 /// that have one, a letter for the rest.
-fn item_badge(overview: &keycove_core::model::Overview, size: f32) -> AnyElement {
+pub(crate) fn item_badge(overview: &keycove_core::model::Overview, size: f32) -> AnyElement {
     if overview.kind.has_values() && overview.icon().is_none() {
         return theme::glyph_tile(crate::item_kinds::glyph(overview.kind), crate::item_kinds::hue(overview.kind), size);
     }

@@ -1,0 +1,762 @@
+//! Quick search: a small window over every other program, opened with a shortcut from anywhere.
+//! Type to find a login, copy its username, password or 2FA code, and the window goes away and
+//! hands the focus back so the copy can be pasted. Esc, or clicking elsewhere, closes it too.
+//!
+//! The window the shortcut was pressed in decides what comes first: a login linked to that
+//! program, or whose site the browser is showing. A login copied from a moment ago stays at the
+//! top with its next field ready: username, then password, then the 2FA code.
+
+use crate::app::Keycove;
+use crate::global_key::{self, Pressed};
+use crate::secure_input::{SecureInput, SecureInputEvent};
+use crate::theme::{self, ACCENT_TEXT, DIM, LINE, MUTE, PANEL, TEXT, icon, px};
+use crate::vault_view::VaultView;
+use crate::vault_view::quick_api::{QuickField, QuickRow};
+use futures::channel::mpsc::UnboundedSender;
+use futures::channel::oneshot;
+use gpui::prelude::*;
+use gpui::{
+    AnyElement, App, Bounds, Context, Entity, FontWeight, KeyDownEvent, SharedString, Subscription, TitlebarOptions,
+    WeakEntity, Window, WindowBounds, WindowKind, WindowOptions, div, point, rgb, size,
+};
+use gpui_component::input::{Input, InputEvent, InputState};
+use keycove_bridge::Response;
+use keycove_core::apps::{AppLink, Focus, Reason, app_stem};
+use keycove_core::model::ItemKind;
+use keycove_core::{ItemId, SecretString};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+/// What the window asks of the main one, which owns the vault and its window.
+pub enum QuickAsk {
+    Unlock(SecretString, oneshot::Sender<Response>),
+    Hello(oneshot::Sender<Response>),
+    ShowMain,
+}
+
+/// The vault as quick search sees it.
+pub enum Vault {
+    Open(Entity<VaultView>),
+    Locked { password: bool, hello: bool },
+    /// No vault yet, or one that must be opened in the main window first.
+    Elsewhere,
+}
+
+/// The last copy, which keeps its login at the top for a while.
+struct Last {
+    id: ItemId,
+    field: QuickField,
+    at: Instant,
+}
+
+static LAST: Mutex<Option<Last>> = Mutex::new(None);
+const PINNED_FOR: Duration = Duration::from_secs(3 * 60);
+
+const WIDTH: f32 = 480.;
+const HEIGHT: f32 = 340.;
+
+/// Opens the window for a press of the shortcut. `screen`: the logical origin and size of the
+/// display it belongs on.
+pub fn open(root: WeakEntity<Keycove>, asks: UnboundedSender<QuickAsk>, pressed: Pressed, cx: &mut App) -> Option<gpui::AnyWindowHandle> {
+    let display = pressed
+        .monitor
+        .and_then(|(x, y)| {
+            cx.displays().into_iter().find(|display| {
+                let origin = display.bounds().origin;
+                (f32::from(origin.x) - x).abs() < 2. && (f32::from(origin.y) - y).abs() < 2.
+            })
+        })
+        .or_else(|| cx.primary_display());
+    let window_size = size(px(WIDTH), px(HEIGHT));
+    let mut bounds = Bounds::centered(display.as_ref().map(|display| display.id()), window_size, cx);
+    if let Some(display) = &display {
+        let screen = display.bounds();
+        bounds.origin = point(
+            screen.origin.x + (screen.size.width - window_size.width) / 2.,
+            screen.origin.y + screen.size.height * 0.16,
+        );
+    }
+    // Demo runs open off screen and never take the focus.
+    #[cfg(debug_assertions)]
+    let quiet = crate::demo::quiet();
+    #[cfg(not(debug_assertions))]
+    let quiet = false;
+    if quiet {
+        bounds.origin = point(px(-3000.), px(80.));
+    }
+    let handle = cx
+        .open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("Keycove hızlı arama".into()),
+                    appears_transparent: true,
+                    traffic_light_position: None,
+                }),
+                kind: WindowKind::PopUp,
+                focus: !quiet,
+                // It shows once placed: see below.
+                show: false,
+                is_movable: false,
+                is_resizable: false,
+                is_minimizable: false,
+                display_id: display.as_ref().map(|display| display.id()),
+                window_decorations: cfg!(target_os = "linux").then_some(gpui::WindowDecorations::Client),
+                ..Default::default()
+            },
+            |window, cx| {
+                crate::platform::dark_frame(window);
+                crate::platform::exclude_from_capture(window);
+                crate::platform::keep_on_top(window);
+                let view = cx.new(|cx| QuickView::new(root, asks, pressed, window, cx));
+                cx.new(|cx| gpui_component::Root::new(view, window, cx))
+            },
+        )
+        .ok()?;
+    // GPUI opens pop-ups at the system's default size, and only hears of a new size while the
+    // app is not being updated: the window is placed and shown from a task.
+    let handle: gpui::AnyWindowHandle = handle.into();
+    cx.spawn(async move |cx| {
+        if let Ok(Some(placement)) = cx.update_window(handle, |_, window, _| crate::platform::placement(window, bounds)) {
+            crate::platform::place(placement, !quiet);
+        }
+    })
+    .detach();
+    Some(handle)
+}
+
+pub struct QuickView {
+    root: WeakEntity<Keycove>,
+    asks: UnboundedSender<QuickAsk>,
+    focus: Option<Focus>,
+    /// The window to hand the focus back to.
+    target: isize,
+    search: Entity<InputState>,
+    password: Entity<SecureInput>,
+    selected: usize,
+    /// The rows as last drawn, for the keyboard: each login and the field Enter copies.
+    shown: Vec<(ItemId, QuickField)>,
+    error: Option<SharedString>,
+    busy: bool,
+    /// Set once the window had the focus; only then does losing it close the window.
+    was_active: bool,
+    /// A login just linked to the window's program, to say so.
+    linked: Option<ItemId>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl QuickView {
+    fn new(root: WeakEntity<Keycove>, asks: UnboundedSender<QuickAsk>, pressed: Pressed, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Ara: site, kullanıcı, uygulama…"));
+        let password = cx.new(|cx| SecureInput::new("Ana parola", cx));
+        let mut subscriptions = vec![
+            cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.selected = 0;
+                    this.error = None;
+                    cx.notify();
+                }
+            }),
+            cx.subscribe_in(&password, window, |this, _, event, window, cx| match event {
+                SecureInputEvent::Submit => this.unlock(window, cx),
+                SecureInputEvent::Changed => {
+                    this.error = None;
+                    cx.notify();
+                }
+            }),
+            // Clicking anywhere else closes it, as a menu would.
+            cx.observe_window_activation(window, |this: &mut Self, window, _| {
+                #[cfg(debug_assertions)]
+                if crate::demo::quiet() {
+                    return;
+                }
+                if window.is_window_active() {
+                    this.was_active = true;
+                } else if this.was_active {
+                    window.remove_window();
+                }
+            }),
+        ];
+        if let Some(root) = root.upgrade() {
+            subscriptions.push(cx.observe(&root, |_, _, cx| cx.notify()));
+        }
+        // 2FA codes count down.
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        let view = Self {
+            root,
+            asks,
+            focus: pressed.focus,
+            target: pressed.window,
+            search,
+            password,
+            selected: 0,
+            shown: Vec::new(),
+            error: None,
+            busy: false,
+            was_active: false,
+            linked: None,
+            _subscriptions: subscriptions,
+        };
+        view.focus_input(window, cx);
+        view
+    }
+
+    fn focus_input(&self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.vault(cx) {
+            Vault::Locked { password: true, .. } => self.password.read(cx).focus(window),
+            _ => self.search.update(cx, |search, cx| search.focus(window, cx)),
+        }
+    }
+
+    fn vault(&self, cx: &App) -> Vault {
+        self.root.upgrade().map_or(Vault::Elsewhere, |root| root.read(cx).quick_vault())
+    }
+
+    fn view(&self, cx: &App) -> Option<Entity<VaultView>> {
+        match self.vault(cx) {
+            Vault::Open(view) => Some(view),
+            _ => None,
+        }
+    }
+
+    fn close(&mut self, give_back: bool, window: &mut Window) {
+        window.remove_window();
+        if give_back {
+            global_key::restore(self.target);
+        }
+    }
+
+    fn copy(&mut self, id: ItemId, field: QuickField, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.view(cx) else {
+            return;
+        };
+        match view.update(cx, |view, cx| view.quick_copy(id, field, cx)) {
+            Ok(_) => {
+                *LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Last { id, field, at: Instant::now() });
+                self.close(true, window);
+            }
+            Err(error) => {
+                self.error = Some(error.into());
+                cx.notify();
+            }
+        }
+    }
+
+    fn link(&mut self, id: ItemId, cx: &mut Context<Self>) {
+        let (Some(view), Some(focus)) = (self.view(cx), self.focus.clone()) else {
+            return;
+        };
+        let link = AppLink { platform: focus.platform, id: focus.app.clone(), title: String::new(), name: app_stem(&focus.app) };
+        match view.update(cx, |view, cx| view.link_app(id, link, cx)) {
+            Ok(()) => self.linked = Some(id),
+            Err(error) => self.error = Some(error.into()),
+        }
+        cx.notify();
+    }
+
+    fn unlock(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        if self.busy || self.password.read(cx).is_empty() {
+            return;
+        }
+        let secret = self.password.update(cx, |field, _| field.take());
+        let Ok(text) = std::str::from_utf8(secret.expose()).map(SecretString::new) else {
+            return;
+        };
+        let (reply, answer) = oneshot::channel();
+        if self.asks.unbounded_send(QuickAsk::Unlock(text, reply)).is_err() {
+            return;
+        }
+        self.wait_for(answer, cx);
+    }
+
+    fn hello(&mut self, cx: &mut Context<Self>) {
+        let (reply, answer) = oneshot::channel();
+        if !self.busy && self.asks.unbounded_send(QuickAsk::Hello(reply)).is_ok() {
+            self.wait_for(answer, cx);
+        }
+    }
+
+    fn wait_for(&mut self, answer: oneshot::Receiver<Response>, cx: &mut Context<Self>) {
+        self.busy = true;
+        self.error = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            let _ = this.update(cx, |this, cx| {
+                this.busy = false;
+                if let Ok(Response::Error { message, .. }) = answer {
+                    this.error = Some(message.into());
+                    this.password.update(cx, |field, cx| {
+                        field.invalid = true;
+                        cx.notify();
+                    });
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let key = event.keystroke.key.as_str();
+        let modifiers = event.keystroke.modifiers;
+        if key == "escape" {
+            cx.stop_propagation();
+            self.close(true, window);
+            return;
+        }
+        if self.shown.is_empty() {
+            return;
+        }
+        match key {
+            "down" | "up" => {
+                let last = self.shown.len() - 1;
+                self.selected = match key {
+                    "down" => (self.selected + 1).min(last),
+                    _ => self.selected.saturating_sub(1),
+                };
+                cx.stop_propagation();
+                cx.notify();
+            }
+            "enter" => {
+                let Some(&(id, suggested)) = self.shown.get(self.selected.min(self.shown.len() - 1)) else {
+                    return;
+                };
+                let field = if modifiers.shift {
+                    QuickField::Username
+                } else if modifiers.control || modifiers.platform {
+                    QuickField::Code
+                } else {
+                    suggested
+                };
+                cx.stop_propagation();
+                self.copy(id, field, window, cx);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Demo: as if a field of `id` had just been copied.
+#[cfg(debug_assertions)]
+pub fn demo_pin(id: ItemId, field: QuickField) {
+    *LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Last { id, field, at: Instant::now() });
+}
+
+/// The last copy, while it still pins its login.
+fn last() -> Option<(ItemId, QuickField)> {
+    let last = LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    last.as_ref().filter(|last| last.at.elapsed() < PINNED_FOR).map(|last| (last.id, last.field))
+}
+
+/// The fields a row offers.
+fn fields(row: &QuickRow) -> Vec<QuickField> {
+    let mut fields = Vec::new();
+    if row.overview.kind == ItemKind::Login {
+        fields.push(QuickField::Username);
+        fields.push(QuickField::Password);
+    }
+    if row.overview.has_totp {
+        fields.push(QuickField::Code);
+    }
+    fields
+}
+
+/// What Enter copies: the field after the one copied last, else the password (or the code).
+fn suggested(row: &QuickRow, copied: Option<QuickField>) -> QuickField {
+    let offered = fields(row);
+    let next = match copied {
+        Some(QuickField::Username) => Some(QuickField::Password),
+        Some(QuickField::Password) => Some(QuickField::Code),
+        Some(QuickField::Code) => Some(QuickField::Code),
+        None => None,
+    };
+    next.filter(|field| offered.contains(field))
+        .or_else(|| offered.iter().copied().find(|field| *field == QuickField::Password))
+        .or_else(|| offered.first().copied())
+        .unwrap_or(QuickField::Password)
+}
+
+impl Render for QuickView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let body = match self.vault(cx) {
+            Vault::Open(view) => self.render_list(view, window, cx),
+            Vault::Locked { password, hello } => self.render_locked(password, hello, cx),
+            Vault::Elsewhere => self.render_elsewhere(cx),
+        };
+        div()
+            .id("quick")
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(rgb(PANEL))
+            .border_1()
+            .border_color(rgb(theme::LINE_STRONG))
+            .text_color(rgb(TEXT))
+            .font_family("Geist")
+            .capture_key_down(cx.listener(Self::key_down))
+            .child(body)
+    }
+}
+
+impl QuickView {
+    fn render_list(&mut self, view: Entity<VaultView>, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let query = self.search.read(cx).value().to_string();
+        let mut rows = view.read(cx).quick_rows(self.focus.as_ref(), &query);
+        // The login copied a moment ago comes first, whatever the window.
+        let pinned = last().filter(|(id, _)| rows.iter().any(|row| row.id == *id));
+        if let Some((id, _)) = pinned
+            && let Some(at) = rows.iter().position(|row| row.id == id)
+        {
+            let row = rows.remove(at);
+            rows.insert(0, row);
+        }
+        self.shown = rows
+            .iter()
+            .map(|row| {
+                let copied = pinned.filter(|(id, _)| *id == row.id).map(|(_, field)| field);
+                (row.id, suggested(row, copied))
+            })
+            .collect();
+        self.selected = self.selected.min(rows.len().saturating_sub(1));
+        let fitting = rows.iter().filter(|row| row.reason.is_some()).count();
+
+        let mut list = div().id("quick-list").flex_1().min_h_0().overflow_y_scroll().px(px(6.)).pb(px(4.)).flex().flex_col().gap(px(1.));
+        if rows.is_empty() {
+            list = list.child(
+                div()
+                    .py(px(28.))
+                    .flex()
+                    .justify_center()
+                    .text_size(px(12.5))
+                    .text_color(rgb(MUTE))
+                    .child(if query.trim().is_empty() { "Kasada giriş yok" } else { "Sonuç yok" }),
+            );
+        }
+        for (index, row) in rows.iter().enumerate() {
+            let is_pinned = pinned.is_some_and(|(id, _)| id == row.id);
+            list = list.child(self.render_row(index, row, is_pinned, &view, cx));
+        }
+
+        let selected_row = rows.get(self.selected);
+        let can_link = self.focus.as_ref().is_some_and(|focus| !focus.app.is_empty() && !focus.is_browser())
+            && selected_row.is_some_and(|row| row.reason != Some(Reason::App) && row.overview.kind == ItemKind::Login);
+        let link_button = selected_row.filter(|_| can_link).map(|row| {
+            let id = row.id;
+            let app = self.focus.as_ref().map(|focus| app_stem(&focus.app)).unwrap_or_default();
+            let done = self.linked == Some(id);
+            div()
+                .id("quick-link")
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .px(px(6.))
+                .h(px(20.))
+                .rounded(px(5.))
+                .text_size(px(10.5))
+                .text_color(rgb(if done { theme::SUCCESS } else { DIM }))
+                .when(!done, |button| button.cursor_pointer().hover(|style| style.bg(rgb(theme::HOVER)).text_color(rgb(TEXT))))
+                .child(icon(if done { "Check" } else { "Link" }, if done { theme::SUCCESS } else { MUTE }, 12.))
+                .child(if done { format!("{app} eşleşti") } else { format!("{app} ile eşleştir") })
+                .when(!done, |button| button.on_click(cx.listener(move |this, _, _, cx| this.link(id, cx))))
+        });
+
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(self.render_search(cx))
+            .children(self.focus.as_ref().filter(|focus| !focus.title.is_empty() || !focus.app.is_empty()).map(|focus| {
+                div()
+                    .px(px(12.))
+                    .pb(px(5.))
+                    .flex()
+                    .items_center()
+                    .gap(px(5.))
+                    .text_size(px(11.))
+                    .text_color(rgb(MUTE))
+                    .child(icon(if focus.is_browser() { "Globe" } else { "Monitor" }, MUTE, 12.))
+                    .child(theme::one_line(focus.label()).text_color(rgb(DIM)).max_w(px(260.)))
+                    .when(fitting > 0 && query.trim().is_empty(), |line| {
+                        line.child(format!("· {fitting} uygun"))
+                    })
+            }))
+            .child(list)
+            .child(
+                div()
+                    .h(px(28.))
+                    .px(px(10.))
+                    .border_t_1()
+                    .border_color(rgb(LINE))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .text_size(px(10.5))
+                    .text_color(rgb(MUTE))
+                    .children(self.error.clone().map(|error| div().text_color(rgb(theme::DANGER)).child(error)))
+                    .when(self.error.is_none(), |footer| {
+                        footer
+                            .child(hint("↵", "Kopyala"))
+                            .child(hint("⇧↵", "Kullanıcı"))
+                            .child(hint("Ctrl ↵", "2FA"))
+                    })
+                    .child(div().flex_1())
+                    .children(link_button),
+            )
+            .into_any_element()
+    }
+
+    fn render_search(&self, _: &mut Context<Self>) -> AnyElement {
+        div()
+            .p(px(8.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(theme::logo_tile(20.))
+            .child(
+                div().flex_1().child(
+                    Input::new(&self.search)
+                        .h(px(32.))
+                        .text_size(px(13.))
+                        .prefix(icon("Search", MUTE, 13.)),
+                ),
+            )
+            .into_any_element()
+    }
+
+    fn render_row(&self, index: usize, row: &QuickRow, is_pinned: bool, view: &Entity<VaultView>, cx: &mut Context<Self>) -> AnyElement {
+        let on = index == self.selected;
+        let id = row.id;
+        let &(_, suggested_field) = self.shown.get(index).unwrap_or(&(id, QuickField::Password));
+        let mut actions = div().flex().items_center().gap(px(4.)).flex_shrink_0();
+        for field in fields(row).into_iter().filter(|_| on) {
+            let highlighted = on && field == suggested_field;
+            let label: SharedString = match field {
+                QuickField::Code if on => view
+                    .read(cx)
+                    .quick_secret(id, QuickField::Code)
+                    .map(|code| {
+                        let (left, right) = code.split_at(code.len() / 2);
+                        format!("{left} {right}").into()
+                    })
+                    .unwrap_or_else(|_| "2FA".into()),
+                QuickField::Code => "2FA".into(),
+                QuickField::Username => "Kullanıcı".into(),
+                QuickField::Password => "Parola".into(),
+            };
+            let glyph = match field {
+                QuickField::Username => "User",
+                QuickField::Password => "Key",
+                QuickField::Code => "Clock",
+            };
+            actions = actions.child(
+                div()
+                    .id(SharedString::from(format!("copy-{index}-{}", field.label())))
+                    .h(px(24.))
+                    .px(px(7.))
+                    .rounded(px(6.))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .when(field == QuickField::Code && on, |button| button.font_family(theme::MONO))
+                    .cursor_pointer()
+                    .when(highlighted, |button| button.bg(rgb(theme::ACCENT)).text_color(rgb(theme::ON_ACCENT)))
+                    .when(!highlighted, |button| {
+                        button
+                            .bg(rgb(theme::RAISED))
+                            .border_1()
+                            .border_color(rgb(LINE))
+                            .text_color(rgb(if on { TEXT } else { DIM }))
+                            .hover(|style| style.bg(rgb(theme::HOVER)).text_color(rgb(TEXT)))
+                    })
+                    .child(icon(glyph, if highlighted { theme::ON_ACCENT } else { MUTE }, 12.))
+                    .when(highlighted || field == QuickField::Code, |button| button.child(label))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.copy(id, field, window, cx);
+                    })),
+            );
+        }
+        let tag = if is_pinned {
+            Some(("Az önce", ACCENT_TEXT))
+        } else {
+            match row.reason {
+                Some(Reason::App) => Some(("Bu uygulama", ACCENT_TEXT)),
+                Some(Reason::Site | Reason::Title) => Some(("Bu pencere", DIM)),
+                None => None,
+            }
+        };
+        div()
+            .id(SharedString::from(format!("quick-row-{index}")))
+            .h(px(42.))
+            .px(px(6.))
+            .rounded(px(7.))
+            .flex()
+            .items_center()
+            .gap(px(9.))
+            .when(on, |row| row.bg(rgb(theme::SELECTED)))
+            .when(!on, |row| row.hover(|style| style.bg(rgb(theme::HOVER))))
+            .cursor_pointer()
+            .child(crate::vault_view::item_badge(&row.overview, 26.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(5.))
+                            .min_w_0()
+                            .child(theme::one_line(row.overview.title.clone()).text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD))
+                            .children(tag.map(|(text, color)| {
+                                div()
+                                    .flex_shrink_0()
+                                    .px(px(4.))
+                                    .rounded(px(4.))
+                                    .bg(rgb(theme::RAISED))
+                                    .text_size(px(9.5))
+                                    .text_color(rgb(color))
+                                    .child(text)
+                            })),
+                    )
+                    .child(
+                        theme::one_line(if row.overview.subtitle.is_empty() { "—".to_owned() } else { row.overview.subtitle.clone() })
+                            .text_size(px(11.))
+                            .text_color(rgb(DIM)),
+                    ),
+            )
+            .child(actions)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.selected = index;
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
+    fn render_locked(&mut self, password: bool, hello: bool, cx: &mut Context<Self>) -> AnyElement {
+        self.shown.clear();
+        let busy = self.busy;
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(12.))
+            .px(px(90.))
+            .child(theme::logo_tile(40.))
+            .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child("Kasa kilitli"))
+            .child(
+                div()
+                    .text_size(px(12.5))
+                    .text_color(rgb(DIM))
+                    .child(if password { "Ana parolanla aç; Keycove'un penceresi açılmaz." } else { "Keycove'da aç." }),
+            )
+            .when(password, |column| {
+                column.child(div().w_full().child(self.password.clone())).child(
+                    theme::primary_button("quick-unlock", if busy { "Açılıyor…" } else { "Kilidi aç" })
+                        .w_full()
+                        .on_click(cx.listener(|this, _, window, cx| this.unlock(window, cx))),
+                )
+            })
+            .when(hello, |column| {
+                column.child(
+                    theme::secondary_button("quick-hello")
+                        .w_full()
+                        .h(px(36.))
+                        .child(icon("Hello", DIM, 14.))
+                        .child("Windows Hello ile aç")
+                        .on_click(cx.listener(|this, _, _, cx| this.hello(cx))),
+                )
+            })
+            .when(!password && !hello, |column| {
+                column.child(
+                    theme::primary_button("quick-main", "Keycove'u aç").on_click(cx.listener(|this, _, window, _| {
+                        let _ = this.asks.unbounded_send(QuickAsk::ShowMain);
+                        this.close(false, window);
+                    })),
+                )
+            })
+            .children(self.error.clone().map(|error| div().text_size(px(12.)).text_color(rgb(theme::DANGER)).child(error)))
+            .into_any_element()
+    }
+
+    fn render_elsewhere(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        self.shown.clear();
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(12.))
+            .child(theme::logo_tile(40.))
+            .child(div().text_size(px(14.)).text_color(rgb(DIM)).child("Kasanı Keycove'un penceresinde aç."))
+            .child(theme::primary_button("quick-main", "Keycove'u aç").on_click(cx.listener(|this, _, window, _| {
+                let _ = this.asks.unbounded_send(QuickAsk::ShowMain);
+                this.close(false, window);
+            })))
+            .into_any_element()
+    }
+}
+
+fn hint(keys: &'static str, label: &'static str) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(5.))
+        .child(
+            div()
+                .px(px(5.))
+                .h(px(18.))
+                .flex()
+                .items_center()
+                .rounded(px(4.))
+                .border_1()
+                .border_color(rgb(theme::LINE_STRONG))
+                .text_size(px(10.))
+                .text_color(rgb(DIM))
+                .child(keys),
+        )
+        .child(label)
+        .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use keycove_core::model::Overview;
+
+    fn row(kind: ItemKind, totp: bool) -> QuickRow {
+        let mut overview = Overview::new(kind, "x");
+        overview.has_totp = totp;
+        QuickRow { id: ItemId::from_bytes([7; 16]), overview, reason: None }
+    }
+
+    #[test]
+    fn enter_copies_the_next_field() {
+        let login = row(ItemKind::Login, true);
+        assert_eq!(suggested(&login, None), QuickField::Password);
+        assert_eq!(suggested(&login, Some(QuickField::Username)), QuickField::Password);
+        assert_eq!(suggested(&login, Some(QuickField::Password)), QuickField::Code);
+        let plain = row(ItemKind::Login, false);
+        assert_eq!(suggested(&plain, Some(QuickField::Password)), QuickField::Password);
+        let authenticator = row(ItemKind::Authenticator, true);
+        assert_eq!(suggested(&authenticator, None), QuickField::Code);
+        assert_eq!(fields(&authenticator), vec![QuickField::Code]);
+    }
+}

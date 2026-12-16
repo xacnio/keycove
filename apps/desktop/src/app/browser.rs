@@ -128,7 +128,7 @@ impl Keycove {
                 // The ways the popup itself can unlock: only for a paired browser.
                 let (password_unlock, hello) = match &self.phase {
                     Phase::Unlock { vault: Some(_), secret_key, .. } if paired => {
-                        (secret_key.is_none(), crate::hello::is_enabled(crate::hello::Slot::Vault))
+                        (secret_key.is_none(), crate::hello::is_ready(crate::hello::Slot::Vault))
                     }
                     _ => (false, false),
                 };
@@ -186,7 +186,7 @@ impl Keycove {
 
     /// Unlocks with the master password typed in the browser. The window stays as it is: in the
     /// tray when Keycove was started for the browser.
-    fn unlock_from_browser(&mut self, password: SecretString, reply: oneshot::Sender<Response>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn unlock_from_browser(&mut self, password: SecretString, reply: oneshot::Sender<Response>, window: &mut Window, cx: &mut Context<Self>) {
         let refuse = |reply: oneshot::Sender<Response>, code, message: String| {
             let _ = reply.send(Response::error(code, message));
         };

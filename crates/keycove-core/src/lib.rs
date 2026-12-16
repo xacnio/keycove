@@ -1,6 +1,7 @@
 //! The Keycove vault: what an item is, how items are stored encrypted, and the tools that work
 //! on them (authenticator codes, password generator).
 
+pub mod apps;
 mod encoding;
 mod error;
 pub mod export;

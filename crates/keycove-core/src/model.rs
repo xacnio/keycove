@@ -68,6 +68,9 @@ pub struct Overview {
     pub updated_at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub used_at: Option<i64>,
+    /// Programs and phone apps the login is used in besides its sites.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub apps: Vec<crate::apps::AppLink>,
     #[serde(flatten)]
     pub extra: Extra,
 }
@@ -134,6 +137,7 @@ impl Overview {
             created_at: now,
             updated_at: now,
             used_at: None,
+            apps: Vec::new(),
             extra: Extra::new(),
         }
     }

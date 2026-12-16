@@ -82,6 +82,9 @@ pub struct Settings {
     pub hidden_nav: Vec<String>,
     /// Serve the SSH keys to Windows' OpenSSH as its agent. Off by default.
     pub ssh_agent: bool,
+    /// Open quick search from any program with `quick_shortcut`.
+    pub quick_search: bool,
+    pub quick_shortcut: crate::global_key::Shortcut,
 }
 
 impl Default for Settings {
@@ -98,6 +101,8 @@ impl Default for Settings {
             section_lock_minutes: 5,
             hidden_nav: crate::item_kinds::TECHNICAL.iter().map(|&kind| crate::item_kinds::id(kind).to_owned()).collect(),
             ssh_agent: false,
+            quick_search: true,
+            quick_shortcut: crate::global_key::Shortcut::default(),
         }
     }
 }
