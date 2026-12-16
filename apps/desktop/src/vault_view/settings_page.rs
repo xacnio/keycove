@@ -85,6 +85,10 @@ pub(super) struct State {
     /// Read from the registry once; the registry is the truth.
     autostart: bool,
     autostart_error: Option<SharedString>,
+    /// Takes the key press while a new quick search shortcut is being recorded.
+    pub(super) shortcut_focus: gpui::FocusHandle,
+    pub(super) recording: bool,
+    pub(super) shortcut_error: Option<SharedString>,
 }
 
 struct Preview {
@@ -120,6 +124,9 @@ impl State {
         let current = field("Şu anki ana parola", cx);
         let new = field("Yeni ana parola (en az 10 karakter)", cx);
         let confirm = field("Yeni parolayı tekrar yaz", cx);
+        let shortcut_focus = cx.focus_handle();
+        // Clicking elsewhere while recording gives the old shortcut back.
+        subscriptions.push(cx.on_blur(&shortcut_focus, window, |this: &mut VaultView, _, cx| this.stop_recording(cx)));
         (
             Self {
                 section: Section::Security,
@@ -137,6 +144,9 @@ impl State {
                 hello_message: None,
                 autostart: crate::platform::autostart_enabled(),
                 autostart_error: None,
+                shortcut_focus,
+                recording: false,
+                shortcut_error: None,
             },
             subscriptions,
         )
@@ -403,7 +413,12 @@ impl VaultView {
             Section::Sync => vec![self.render_sync(cx), self.render_backup(cx)],
             Section::Import => vec![self.render_import(cx)],
             Section::Browser => vec![self.render_browsers(cx), self.render_never_save(cx), self.render_site_icons(cx)],
-            Section::App => vec![self.render_menu(cx), self.render_background(cx), self.render_motion(cx)],
+            Section::App => vec![
+                self.render_quick_settings(cx),
+                self.render_menu(cx),
+                self.render_background(cx),
+                self.render_motion(cx),
+            ],
             Section::About => vec![render_about(), render_notices()],
         };
         let entry = |section: Section| {

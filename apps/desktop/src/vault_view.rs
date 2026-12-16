@@ -28,6 +28,7 @@ mod linking;
 mod protected;
 mod quick_add;
 pub mod quick_api;
+mod quick_settings;
 mod save_offer;
 mod totp_offer;
 mod value_rows;
@@ -198,8 +199,9 @@ impl VaultView {
             "generator" => self.set_category(Category::Generator, cx),
             "card" => self.set_category(Category::Kind(ItemKind::Card), cx),
             "note" => self.set_category(Category::Kind(ItemKind::Note), cx),
-            "server" | "database" | "wallet" | "wallet-seed" | "wifi" | "wifi-qr" | "license" | "cert" | "cert-soon" | "apikey-json" | "other" | "edit-other" | "ssh-pq" => {
+            "server" | "database" | "wallet" | "wallet-seed" | "wifi" | "wifi-qr" | "license" | "cert" | "cert-soon" | "apikey-json" | "other" | "edit-other" | "ssh-pq" | "apps" | "edit-apps" | "edit-apps-form" => {
                 let title = match page {
+                    "apps" | "edit-apps" | "edit-apps-form" => "Discord",
                     "ssh-pq" => "Yedek sunucu (kuantum sonrası)",
                     "cert" => "keycove.test",
                     "apikey-json" => "keycove-demo · Google Cloud",
@@ -225,8 +227,13 @@ impl VaultView {
                 if page == "wifi-qr" {
                     self.revealed = Some(("wifi-qr".into(), Instant::now()));
                 }
-                if page == "edit-other" {
+                if page == "edit-other" || page.starts_with("edit-apps") {
                     self.open_editor(found, window, cx);
+                }
+                if page == "edit-apps-form"
+                    && let Some(editor) = self.editor.clone()
+                {
+                    editor.update(cx, |editor, cx| editor.demo_app_form(window, cx));
                 }
             }
             "new-server" | "new-ssh" | "new-wallet" | "new-cert" | "new-other" => {
@@ -1240,6 +1247,18 @@ impl VaultView {
                     ],
                 ),
             );
+        }
+        if !overview.apps.is_empty() {
+            let apps = div().flex().flex_col().gap(px(4.)).children(overview.apps.iter().map(|link| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(7.))
+                    .child(icon(crate::editor::platform_glyph(link.platform), DIM, 13.))
+                    .child(div().child(link.display().to_owned()))
+                    .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(crate::editor::describe(link)))
+            }));
+            second.push(row("Uygulamalar", apps, Vec::new()));
         }
         if let Some(view) = notes_view {
             second.push(row(

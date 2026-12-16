@@ -19,6 +19,8 @@ use std::collections::BTreeMap;
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
+mod app_links;
+pub(crate) use app_links::{describe, platform_glyph};
 mod custom_fields;
 
 pub enum EditorEvent {
@@ -256,6 +258,10 @@ pub struct Editor {
     custom: Vec<custom_fields::CustomRow>,
     custom_serial: usize,
     field_menu: bool,
+    /// A login's apps, and the open window list or the form for adding one.
+    apps: Vec<keycove_core::apps::AppLink>,
+    app_windows: Option<Vec<keycove_core::apps::Focus>>,
+    app_form: Option<app_links::AppForm>,
     /// Redraws the card picture as its fields are typed.
     _subscriptions: Vec<Subscription>,
 }
@@ -367,6 +373,9 @@ impl Editor {
             custom: Vec::new(),
             custom_serial: 0,
             field_menu: false,
+            apps: Vec::new(),
+            app_windows: None,
+            app_form: None,
             _subscriptions: subscriptions,
         };
         if let Some((id, overview, details)) = existing {
@@ -481,6 +490,7 @@ impl Editor {
         self.id = Some(id);
         self.url_match = UrlMatch::of(&overview);
         self.autofill = overview.autofill();
+        self.apps = overview.apps.clone();
         self.set(Field::Title, &overview.title, window, cx);
         self.set(Field::Url, &overview.urls.join(", "), window, cx);
         if overview.kind == ItemKind::Authenticator {
@@ -1007,6 +1017,7 @@ impl Editor {
             ItemKind::Login => {
                 self.url_match.stamp(&mut overview.extra);
                 overview.set_autofill(self.autofill);
+                overview.apps = self.apps.clone();
                 let username = self.value(Field::Username, cx);
                 overview.subtitle = username.clone();
                 details.username = (!username.is_empty()).then(|| SecretString::from_string(username));
@@ -1529,7 +1540,7 @@ impl Render for Editor {
                             )
                         })
                         .when(field == Field::Url && self.kind == ItemKind::Login, |column| {
-                            column.child(self.render_url_match(cx))
+                            column.child(self.render_url_match(cx)).child(div().pt(px(6.)).child(self.render_apps(cx)))
                         })
                         .when(field == Field::Title, |column| {
                             column.children(title_hint.map(|hint| {

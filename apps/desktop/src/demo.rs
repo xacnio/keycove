@@ -128,6 +128,15 @@ fn seed(vault: &mut UnlockedVault) {
     login(vault, "Apple ID", "alperen@icloud.com", "idmsa.apple.com", "Apple-Pass-42!", None, false);
     login(vault, "Cloudflare", "alperen@example.com", "dash.cloudflare.com", "cf_Token!2026xyz", Some("NBSWY3DPEB3W64TMMQQQ"), false);
     login(vault, "Discord", "alperen@example.com", "discord.com", "D1sc0rd!Strong#Pass", Some("OBQXG43XN5ZGIZLSMVZXG4Q"), true);
+    // Discord is used in its desktop program and on the phone too.
+    let discord = vault.entries().iter().find(|entry| entry.overview.title == "Discord").map(|entry| entry.id);
+    if let Some(id) = discord {
+        use keycove_core::apps::{AppLink, Platform};
+        let link = |platform, id: &str| AppLink { platform, id: id.into(), title: String::new(), name: "Discord".into() };
+        let _ = vault.edit_overview_quietly(id, |overview| {
+            overview.apps = vec![link(Platform::Windows, "Discord.exe"), link(Platform::Android, "com.discord")];
+        });
+    }
 
     // Made-up numbers on real Turkish BINs, valid for the Luhn check only.
     for (title, number, expiry) in [

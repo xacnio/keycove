@@ -28,35 +28,41 @@ impl Default for Shortcut {
     }
 }
 
-/// The modifier sets offered in the settings. Ctrl+Alt is AltGr on many keyboards (Turkish
-/// included), where it types characters, so it is not the default.
-pub const MODIFIERS: [(&str, bool, bool, bool, bool); 5] = [
-    ("Ctrl + Shift", true, false, true, false),
-    ("Ctrl + Alt", true, true, false, false),
-    ("Alt + Shift", false, true, true, false),
-    ("Win + Shift", false, false, true, true),
-    ("Ctrl + Win", true, false, false, true),
-];
-
-/// The keys offered: Space, A–Z, 0–9.
-pub fn keys() -> Vec<String> {
-    std::iter::once("Space".to_owned())
-        .chain(('A'..='Z').map(String::from))
-        .chain(('0'..='9').map(String::from))
-        .collect()
-}
-
 impl Shortcut {
-    pub fn modifiers_label(&self) -> &'static str {
-        MODIFIERS
-            .iter()
-            .find(|(_, ctrl, alt, shift, win)| (*ctrl, *alt, *shift, *win) == (self.ctrl, self.alt, self.shift, self.win))
-            .map_or("Ctrl + Shift", |(label, ..)| label)
+    /// A pressed key as a shortcut: Space, a letter or a digit, with Ctrl, Alt or Win (Shift alone
+    /// would take a capital letter from every program). `key` is GPUI's name for the key.
+    pub fn from_keys(ctrl: bool, alt: bool, shift: bool, win: bool, key: &str) -> Result<Self, &'static str> {
+        let key = match key {
+            "space" => "Space".to_owned(),
+            key if key.len() == 1 && key.chars().all(|c| c.is_ascii_alphanumeric()) => key.to_ascii_uppercase(),
+            _ => return Err("Boşluk, bir harf (A–Z) ya da bir rakam seç."),
+        };
+        if !(ctrl || alt || win) {
+            return Err("Ctrl, Alt ya da Windows tuşundan en az birini de basılı tut.");
+        }
+        Ok(Self { ctrl, alt, shift, win, key })
     }
 
-    pub fn label(&self) -> String {
-        let key = if self.key == "Space" { "Boşluk" } else { &self.key };
-        format!("{} + {key}", self.modifiers_label())
+    /// The keys one by one, for drawing them as key caps: "Ctrl", "Shift", "Boşluk".
+    pub fn parts(&self) -> Vec<&str> {
+        let mut parts = Vec::new();
+        for (on, name) in [(self.ctrl, "Ctrl"), (self.alt, "Alt"), (self.shift, "Shift"), (self.win, "Win")] {
+            if on {
+                parts.push(name);
+            }
+        }
+        parts.push(if self.key == "Space" { "Boşluk" } else { &self.key });
+        parts
+    }
+
+    #[cfg(test)]
+    fn label(&self) -> String {
+        self.parts().join(" + ")
+    }
+
+    /// Ctrl+Alt is AltGr on many keyboards (Turkish included), which types characters like @.
+    pub fn clashes_with_altgr(&self) -> bool {
+        self.ctrl && self.alt && !self.win
     }
 }
 
@@ -89,11 +95,6 @@ pub fn apply(shortcut: Option<&Shortcut>) -> Result<(), String> {
     };
     *running = Some(imp::register(shortcut, sender.clone())?);
     Ok(())
-}
-
-/// The window in front right now, unless it is one of Keycove's own.
-pub fn focused() -> Pressed {
-    imp::focused()
 }
 
 /// The programs with windows open now (one per program and title), for linking a login to one.
@@ -390,6 +391,17 @@ mod tests {
         assert_eq!(shortcut.label(), "Ctrl + Shift + Boşluk");
         let other = Shortcut { ctrl: true, alt: true, shift: false, win: false, key: "K".into() };
         assert_eq!(other.label(), "Ctrl + Alt + K");
-        assert_eq!(keys().len(), 37);
+        assert!(other.clashes_with_altgr() && !shortcut.clashes_with_altgr());
+    }
+
+    #[test]
+    fn reads_pressed_keys() {
+        let pressed = Shortcut::from_keys(true, false, true, false, "space").unwrap();
+        assert_eq!(pressed, Shortcut::default());
+        assert_eq!(Shortcut::from_keys(false, true, false, false, "k").unwrap().label(), "Alt + K");
+        assert_eq!(Shortcut::from_keys(false, false, false, true, "7").unwrap().label(), "Win + 7");
+        assert!(Shortcut::from_keys(false, false, true, false, "a").is_err(), "Shift alone");
+        assert!(Shortcut::from_keys(true, false, false, false, "f5").is_err());
+        assert!(Shortcut::from_keys(true, false, false, false, "ş").is_err());
     }
 }
