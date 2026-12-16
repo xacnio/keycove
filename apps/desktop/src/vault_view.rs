@@ -11,7 +11,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, FontWeight, SharedString, Subscription, Window, div, relative, rgb};
 use crate::theme::px;
 use gpui_component::input::{Input, InputEvent, InputState};
-use keycove_core::model::{Details, ItemKind};
+use keycove_core::model::{BackupCode, Details, ItemKind};
 use keycove_core::totp::{Totp, unix_seconds};
 use keycove_core::vault::UnlockedVault;
 use keycove_core::{ItemId, SecretString};
@@ -92,7 +92,6 @@ pub struct VaultView {
     /// Made when first shown and dropped with the details.
     notes_view: Option<Entity<InputState>>,
     /// The selected item's 2FA backup codes while they are revealed, likewise.
-    codes_view: Option<Entity<InputState>>,
     revealed: Option<(SharedString, Instant)>,
     authenticators: Vec<(ItemId, SharedString, SharedString, Totp)>,
     /// The linking panel lists every candidate, not just the matching ones.
@@ -151,7 +150,6 @@ impl VaultView {
             selected: None,
             details: None,
             notes_view: None,
-            codes_view: None,
             revealed: None,
             authenticators: Vec::new(),
             link_open: false,
@@ -248,6 +246,16 @@ impl VaultView {
                     let codes = SecretString::new("a1b2c-3d4e5\nf6a7b-8c9d0\n1a2b3-c4d5e\n6f7a8-b9c0d\ne1f2a-3b4c5");
                     let _ = self.save_backup_codes(id, codes, cx);
                     self.select(Some(id), cx);
+                    // One already used, a day ago.
+                    if let Some(vault) = self.vault.as_mut()
+                        && let Ok(mut details) = vault.details(id)
+                        && let Some(entry) = vault.entry(id)
+                    {
+                        let overview = entry.overview.clone();
+                        details.backup_codes[1].used_at = Some(keycove_core::now_ms() - 26 * 3600 * 1000);
+                        let _ = vault.update(id, overview, Some(&details));
+                    }
+                    self.select(Some(id), cx);
                     if page == "codesreveal" {
                         self.revealed = Some(("backup_codes".into(), Instant::now()));
                     }
@@ -301,7 +309,6 @@ impl VaultView {
         self.flush_cloud(cx);
         self.details = None;
         self.notes_view = None;
-        self.codes_view = None;
         self.authenticators.clear();
         self.editor = None;
         self.settings_page.clear(cx);
@@ -403,7 +410,6 @@ impl VaultView {
         self.revealed = None;
         self.details = None;
         self.notes_view = None;
-        self.codes_view = None;
         self.link_open = false;
         self.selected = id;
         if let Some(id) = id {
@@ -1007,22 +1013,6 @@ impl VaultView {
                 })
                 .clone()
         });
-        // Backup codes are drawn as text only while revealed; hidden again, the copy goes.
-        let codes_revealed = self.revealed.as_ref().is_some_and(|(key, _)| key.as_ref() == "backup_codes");
-        if !codes_revealed {
-            self.codes_view = None;
-        }
-        let codes_view = details.backup_codes.as_ref().filter(|_| codes_revealed).map(|codes| {
-            self.codes_view
-                .get_or_insert_with(|| {
-                    cx.new(|cx| {
-                        let mut state = InputState::new(window, cx).auto_grow(1, 400);
-                        state.set_value(codes.expose().to_owned(), window, cx);
-                        state
-                    })
-                })
-                .clone()
-        });
         let Some(entry) = self.vault().entry(id) else {
             return div().into_any_element();
         };
@@ -1048,8 +1038,8 @@ impl VaultView {
         if let Some(totp) = &details.totp {
             first.push(self.totp_row(totp, cx));
         }
-        if let Some(codes) = details.backup_codes.as_ref().filter(|codes| !codes.is_empty()) {
-            first.push(self.backup_codes_row(codes, codes_view, cx));
+        if !details.backup_codes.is_empty() {
+            first.push(self.backup_codes_row(&details.backup_codes, cx));
         }
         // A card's values are shown, copied and revealed on the card picture itself.
         for (index, field) in details.fields.iter().enumerate() {
@@ -1357,6 +1347,13 @@ impl VaultView {
     /// Looks a field up again at click time, so no plaintext is captured by the closure.
     fn secret_text(&self, key: &str) -> Option<SecretString> {
         let (_, details) = self.details.as_ref()?;
+        let codes = &details.backup_codes;
+        if key == "backup_codes" {
+            return (!codes.is_empty()).then(|| SecretString::new(&BackupCode::text(codes)));
+        }
+        if let Some(index) = key.strip_prefix("backup_code-") {
+            return codes.get(index.parse::<usize>().ok()?).map(|code| code.code.try_clone());
+        }
         let card = details.card.as_ref();
         let value = match key {
             "username" => details.username.as_ref(),
@@ -1367,7 +1364,6 @@ impl VaultView {
             "cvv" => card.and_then(|card| card.cvv.as_ref()),
             "pin" => card.and_then(|card| card.pin.as_ref()),
             "notes" => details.notes.as_ref(),
-            "backup_codes" => details.backup_codes.as_ref(),
             other => other
                 .strip_prefix("field-")
                 .and_then(|index| index.parse::<usize>().ok())
@@ -1377,48 +1373,138 @@ impl VaultView {
         Some(value.try_clone())
     }
 
-    /// 2FA backup codes: hidden like a password, and shown as selectable text when revealed.
-    fn backup_codes_row(&self, codes: &SecretString, view: Option<Entity<InputState>>, cx: &mut Context<Self>) -> AnyElement {
-        let revealed = view.is_some();
-        let shown = match view {
-            Some(view) => Input::new(&view)
-                .disabled(true)
-                .appearance(false)
-                .p_0()
-                .font_family(MONO)
-                .text_size(px(12.5))
-                .line_height(px(19.))
-                .into_any_element(),
-            None => div()
+    /// 2FA backup codes: hidden like a password. Revealed, each code has its own copy button
+    /// and a box to tick once it has been used; a used code stays listed, struck through.
+    fn backup_codes_row(&self, codes: &[BackupCode], cx: &mut Context<Self>) -> AnyElement {
+        let revealed = self.revealed.as_ref().is_some_and(|(key, _)| key.as_ref() == "backup_codes");
+        let used = codes.iter().filter(|code| code.used_at.is_some()).count();
+        let summary = match used {
+            0 => format!("{} kod", codes.len()),
+            used if used == codes.len() => format!("{} kod · hepsi kullanıldı", codes.len()),
+            used => format!("{} kod · {} kullanılmadı", codes.len(), codes.len() - used),
+        };
+        let reveal = icon_button("reveal-backup_codes", if revealed { "EyeOff" } else { "Eye" }, DIM)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.revealed = if revealed { None } else { Some(("backup_codes".into(), Instant::now())) };
+                cx.notify();
+            }))
+            .into_any_element();
+        let copy_all = icon_button("copy-backup_codes", "Copy", DIM)
+            .on_click(cx.listener(|this, _, _, cx| {
+                if let Some(text) = this.secret_text("backup_codes") {
+                    this.copy(text.expose(), "Yedek kodlar", cx);
+                }
+            }))
+            .into_any_element();
+        if !revealed {
+            let shown = div()
                 .flex()
                 .items_center()
                 .gap(px(8.))
                 .child(dots(8))
-                .child(div().text_size(px(11.5)).text_color(rgb(MUTE)).child(match backup_code_count(codes.expose()) {
-                    1 => "1 kod".to_owned(),
-                    count => format!("{count} kod"),
-                }))
-                .into_any_element(),
+                .child(div().text_size(px(11.5)).text_color(rgb(MUTE)).child(summary));
+            return row("Yedek kodlar", shown, vec![reveal, copy_all]);
+        }
+        // Open, the buttons for all the codes head the list and each code has its own copy
+        // button under the one that copies them all.
+        div()
+            .flex()
+            .flex_col()
+            .px(px(14.))
+            .py(px(8.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .child(div().flex_1().text_size(px(11.)).text_color(rgb(MUTE)).child("Yedek kodlar"))
+                    .child(reveal)
+                    .child(copy_all),
+            )
+            .children(codes.iter().enumerate().map(|(index, code)| {
+                let is_used = code.used_at.is_some();
+                let text = code_chars(code.code.expose()).when(is_used, |text| text.line_through().text_color(rgb(MUTE)));
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .h(px(30.))
+                    .child(
+                        theme::tabbable(
+                            div()
+                                .id(SharedString::from(format!("used-backup_code-{index}")))
+                                .size(px(24.))
+                                .flex_shrink_0()
+                                .rounded(px(6.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .hover(|style| style.bg(rgb(theme::HOVER)))
+                                .child(icon(if is_used { "Check" } else { "Square" }, if is_used { theme::SUCCESS } else { DIM }, 14.)),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_backup_code(index, cx))),
+                    )
+                    .child(text)
+                    .children(code.used_at.map(|ms| {
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(MUTE))
+                            .child(format!("kullanıldı · {}", relative_time(ms).to_lowercase()))
+                    }))
+                    .child(div().flex_1())
+                    .child(
+                        icon_button(SharedString::from(format!("copy-backup_code-{index}")), "Copy", DIM)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(text) = this.secret_text(&format!("backup_code-{index}")) {
+                                    this.revealed = Some(("backup_codes".into(), Instant::now()));
+                                    this.copy(text.expose(), "Yedek kod", cx);
+                                }
+                            })),
+                    )
+            }))
+            .child(
+                div()
+                    .mt(px(4.))
+                    .text_size(px(11.))
+                    .text_color(rgb(MUTE))
+                    .child(format!("{summary} · Kullandığın kodun kutusunu işaretle")),
+            )
+            .into_any_element()
+    }
+
+    /// Marks a backup code used, or not used after all. The list stays open as it is.
+    fn toggle_backup_code(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(id) = self.selected else {
+            return;
         };
-        row(
-            "Yedek kodlar",
-            shown,
-            vec![
-                icon_button("reveal-backup_codes", if revealed { "EyeOff" } else { "Eye" }, DIM)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.revealed = if revealed { None } else { Some(("backup_codes".into(), Instant::now())) };
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-                icon_button("copy-backup_codes", "Copy", DIM)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(text) = this.secret_text("backup_codes") {
-                            this.copy(text.expose(), "Yedek kodlar", cx);
-                        }
-                    }))
-                    .into_any_element(),
-            ],
-        )
+        let Some(vault) = self.vault.as_mut() else {
+            return;
+        };
+        let result = vault.details(id).and_then(|mut details| {
+            let code = details.backup_codes.get_mut(index).ok_or(keycove_core::Error::NotFound)?;
+            code.used_at = match code.used_at {
+                Some(_) => None,
+                None => Some(keycove_core::now_ms()),
+            };
+            let used_at = code.used_at;
+            let overview = vault.entry(id).ok_or(keycove_core::Error::NotFound)?.overview.clone();
+            vault.update(id, overview, Some(&details))?;
+            Ok(used_at)
+        });
+        match result {
+            Ok(used_at) => {
+                if let Some((shown, details)) = self.details.as_mut()
+                    && *shown == id
+                    && let Some(code) = details.backup_codes.get_mut(index)
+                {
+                    code.used_at = used_at;
+                }
+                self.revealed = Some(("backup_codes".into(), Instant::now()));
+            }
+            Err(error) => self.notify_toast(format!("Kaydedilemedi: {error}"), cx),
+        }
+        cx.notify();
     }
 
     fn password_row(&self, password: &SecretString, cx: &mut Context<Self>) -> AnyElement {
@@ -1749,13 +1835,13 @@ fn glyph_tag(glyph: &'static str, color: u32) -> impl IntoElement {
         .child(icon(glyph, color, 12.))
 }
 
-/// How many codes a list of backup codes holds: one a line, or comma-separated on one line.
-fn backup_code_count(codes: &str) -> usize {
-    let lines: Vec<&str> = codes.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
-    match lines.as_slice() {
-        [single] => single.split([',', ';']).filter(|code| !code.trim().is_empty()).count(),
-        lines => lines.len(),
-    }
+/// A backup code, one element a character like [`spelled`] so the code stays out of the text cache.
+fn code_chars(text: &str) -> gpui::Div {
+    div()
+        .flex()
+        .font_family(MONO)
+        .text_size(px(13.))
+        .children(text.chars().map(|c| div().child(c.to_string())))
 }
 
 fn dots(count: usize) -> impl IntoElement {

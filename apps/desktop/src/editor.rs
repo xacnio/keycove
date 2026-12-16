@@ -11,7 +11,7 @@ use gpui::{
 use crate::theme::px;
 use gpui_component::input::{Input, InputEvent, InputState};
 use keycove_core::generator::{PasswordRules, generate};
-use keycove_core::model::{Card, Details, Identity, ItemKind, Overview, PastPassword, UrlMatch};
+use keycove_core::model::{BackupCode, Card, Details, Identity, ItemKind, Overview, PastPassword, UrlMatch};
 use keycove_core::totp::Totp;
 use keycove_core::{ItemId, SecretString};
 use std::cell::RefCell;
@@ -113,6 +113,8 @@ pub struct Editor {
     original: Option<Overview>,
     old_password: Option<SecretString>,
     old_history: Vec<PastPassword>,
+    /// The codes as loaded, so the ones marked used stay marked after an edit.
+    old_codes: Vec<BackupCode>,
     inputs: Vec<(Field, Entity<InputState>)>,
     error: Option<SharedString>,
     /// The title last filled in from the card number; a title typed by hand is never replaced.
@@ -229,6 +231,7 @@ impl Editor {
             original: None,
             old_password: None,
             old_history: Vec::new(),
+            old_codes: Vec::new(),
             inputs,
             error: None,
             auto_title: None,
@@ -328,7 +331,7 @@ impl Editor {
         self.set(Field::Username, &text(&details.username), window, cx);
         self.set(Field::Password, &text(&details.password), window, cx);
         self.set(Field::Notes, &text(&details.notes), window, cx);
-        self.set(Field::BackupCodes, &text(&details.backup_codes), window, cx);
+        self.set(Field::BackupCodes, &BackupCode::text(&details.backup_codes), window, cx);
         if let Some(totp) = &details.totp {
             self.set(Field::Totp, &totp_to_uri(totp, &overview.title), window, cx);
         }
@@ -360,10 +363,12 @@ impl Editor {
         let Details {
             password,
             password_history,
+            backup_codes,
             ..
         } = details;
         self.old_password = password;
         self.old_history = password_history;
+        self.old_codes = backup_codes;
         self.original = Some(overview);
     }
 
@@ -672,7 +677,7 @@ impl Editor {
         overview.has_totp = totp.is_some();
         details.notes = self.secret(Field::Notes, cx);
         if matches!(kind, ItemKind::Login | ItemKind::Authenticator) {
-            details.backup_codes = self.secret(Field::BackupCodes, cx);
+            details.backup_codes = BackupCode::parse(&zeroize::Zeroizing::new(self.value(Field::BackupCodes, cx)), &self.old_codes);
         }
         match kind {
             ItemKind::Login => {

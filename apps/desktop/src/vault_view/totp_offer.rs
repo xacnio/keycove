@@ -16,7 +16,7 @@ use gpui::{
     WeakEntity, Window, WindowBounds, WindowControlArea, WindowOptions, div, point, rgb, rgba, size,
 };
 use gpui_component::input::{Input, InputState};
-use keycove_core::model::{host_of, registrable_domain, site_name};
+use keycove_core::model::{BackupCode, host_of, registrable_domain, site_name};
 use keycove_core::{ItemId, SecretString};
 use keycove_core::totp::{Totp, unix_seconds};
 use std::time::{Duration, Instant};
@@ -466,7 +466,10 @@ impl VaultView {
             return Err("Keycove kilitli".into());
         };
         let mut details = vault.details(id).map_err(|error| error.to_string())?;
-        details.backup_codes = Some(codes);
+        details.backup_codes = BackupCode::parse(codes.expose(), &details.backup_codes);
+        if details.backup_codes.is_empty() {
+            return Err("Kod bulunamadı".into());
+        }
         let overview = vault.entry(id).ok_or("Öğe bulunamadı")?.overview.clone();
         let title = overview.title.clone();
         vault.update(id, overview, Some(&details)).map_err(|error| error.to_string())?;

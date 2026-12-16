@@ -325,8 +325,8 @@ pub struct Details {
     pub totp: Option<Totp>,
     /// The one-time codes a site gives when two-factor sign-in is set up, for when the
     /// authenticator is not at hand. Kept apart from the notes, and shown only when asked for.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub backup_codes: Option<SecretString>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "backup_codes_or_text")]
+    pub backup_codes: Vec<BackupCode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<SecretString>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -339,6 +339,74 @@ pub struct Details {
     pub password_history: Vec<PastPassword>,
     #[serde(flatten)]
     pub extra: Extra,
+}
+
+/// Reads backup codes as a list, or as the plain text early builds kept them in.
+fn backup_codes_or_text<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<BackupCode>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Stored {
+        List(Vec<BackupCode>),
+        Text(SecretString),
+    }
+    Ok(match Stored::deserialize(deserializer)? {
+        Stored::List(codes) => codes,
+        Stored::Text(text) => BackupCode::parse(text.expose(), &[]),
+    })
+}
+
+/// One two-factor backup code. Each works once; a used one stays listed, marked.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+pub struct BackupCode {
+    pub code: SecretString,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub used_at: Option<i64>,
+}
+
+impl BackupCode {
+    /// Codes as a site lists them: one a line (numbering and bullets dropped), or several on
+    /// one line between commas. A code already in `before` keeps its "used" mark.
+    pub fn parse(text: &str, before: &[BackupCode]) -> Vec<BackupCode> {
+        let strip = |line: &str| -> String {
+            let line = line.trim();
+            let unnumbered = line
+                .split_once(['.', ')'])
+                .filter(|(number, rest)| !number.is_empty() && number.len() <= 2 && number.chars().all(|c| c.is_ascii_digit()) && rest.starts_with(' '))
+                .map_or(line, |(_, rest)| rest);
+            unnumbered.trim_start_matches(['-', '•', '*', '·']).trim().to_owned()
+        };
+        let lines: Vec<String> = text.lines().map(strip).filter(|line| !line.is_empty()).collect();
+        let items: Vec<String> = match lines.as_slice() {
+            [single] if single.contains([',', ';']) => {
+                single.split([',', ';']).map(|code| code.trim().to_owned()).filter(|code| !code.is_empty()).collect()
+            }
+            _ => lines,
+        };
+        let mut codes: Vec<BackupCode> = Vec::new();
+        for item in items {
+            if codes.iter().any(|code| code.code.expose() == item) {
+                continue;
+            }
+            let used_at = before.iter().find(|code| code.code.expose() == item).and_then(|code| code.used_at);
+            codes.push(BackupCode {
+                code: SecretString::new(&item),
+                used_at,
+            });
+        }
+        codes
+    }
+
+    /// The codes one a line, as they are typed.
+    pub fn text(codes: &[BackupCode]) -> zeroize::Zeroizing<String> {
+        let mut text = zeroize::Zeroizing::new(String::new());
+        for (index, code) in codes.iter().enumerate() {
+            if index > 0 {
+                text.push('\n');
+            }
+            text.push_str(code.code.expose());
+        }
+        text
+    }
 }
 
 #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -479,20 +547,44 @@ mod site_name_tests {
 
     #[test]
     fn backup_codes_are_their_own_field() {
-        use super::Details;
+        use super::{BackupCode, Details};
         use crate::SecretString;
+        let mut codes = BackupCode::parse("1234 5678\n8765 4321", &[]);
+        codes[1].used_at = Some(5);
         let details = Details {
-            backup_codes: Some(SecretString::new("1234 5678\n8765 4321")),
+            backup_codes: codes,
             notes: Some(SecretString::new("note")),
             ..Default::default()
         };
         let json = serde_json::to_string(&details).unwrap();
         let back: Details = serde_json::from_str(&json).unwrap();
-        assert_eq!(back.backup_codes.unwrap().expose(), "1234 5678\n8765 4321");
+        assert_eq!(back.backup_codes.len(), 2);
+        assert_eq!(back.backup_codes[1].code.expose(), "8765 4321");
+        assert_eq!((back.backup_codes[0].used_at, back.backup_codes[1].used_at), (None, Some(5)));
         assert_eq!(back.notes.unwrap().expose(), "note");
         // Items saved before the field existed read as having none.
         let old: Details = serde_json::from_str(r#"{"notes":"x"}"#).unwrap();
-        assert!(old.backup_codes.is_none() && old.extra.is_empty());
+        assert!(old.backup_codes.is_empty() && old.extra.is_empty());
+        // Early builds kept them as one text.
+        let text: Details = serde_json::from_str(r#"{"backup_codes":"a1b2\nc3d4"}"#).unwrap();
+        assert_eq!(text.backup_codes.len(), 2);
+        assert_eq!(text.backup_codes[1].code.expose(), "c3d4");
+    }
+
+    #[test]
+    fn reads_backup_codes_as_sites_list_them() {
+        use super::BackupCode;
+        let codes = |text: &str| BackupCode::parse(text, &[]).iter().map(|code| code.code.expose().to_owned()).collect::<Vec<_>>();
+        assert_eq!(codes("1. 1234 5678\n2. 2345 6789\n\n - abcd-ef12 "), ["1234 5678", "2345 6789", "abcd-ef12"]);
+        assert_eq!(codes("a1b2, c3d4; e5f6"), ["a1b2", "c3d4", "e5f6"]);
+        assert_eq!(codes("x1\nx1"), ["x1"]);
+        // Edited by hand: codes still there keep their mark, removed ones go.
+        let mut before = BackupCode::parse("a1\nb2\nc3", &[]);
+        before[1].used_at = Some(9);
+        let after = BackupCode::parse("b2\nc3\nd4", &before);
+        let marks: Vec<_> = after.iter().map(|code| code.used_at).collect();
+        assert_eq!(marks, [Some(9), None, None]);
+        assert_eq!(BackupCode::text(&after).as_str(), "b2\nc3\nd4");
     }
 
     #[test]

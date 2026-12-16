@@ -110,7 +110,17 @@ fn notes(details: &Details) -> Zeroizing<String> {
         let value = Some(field.value.try_clone());
         line(&field.name, &value);
     }
-    line("2FA yedek kodları", &details.backup_codes);
+    if !details.backup_codes.is_empty() {
+        let mut codes = Zeroizing::new(String::new());
+        for code in &details.backup_codes {
+            codes.push('\n');
+            codes.push_str(code.code.expose());
+            if code.used_at.is_some() {
+                codes.push_str(" (kullanıldı)");
+            }
+        }
+        line("2FA yedek kodları", &Some(SecretString::new(&codes)));
+    }
     if let Some(notes) = details.notes.as_ref().filter(|notes| !notes.is_empty()) {
         if !out.is_empty() {
             out.push_str("\n\n");

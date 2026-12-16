@@ -4,6 +4,7 @@ use super::VaultView;
 use gpui::Context;
 use keycove_bridge::{ErrorCode, LoginSummary, Request, Response};
 use keycove_core::model::{
+    BackupCode,
     Details, ItemKind, Overview, PastPassword, UrlMatch, host_of, page_address, registrable_domain, same_site,
     site_name,
 };
@@ -449,8 +450,8 @@ impl VaultView {
                 let mut details = vault.details(id).map_err(|error| error.to_string())?;
                 details.totp = Some(totp);
                 // New codes come with a new key; without new ones the saved ones stay.
-                if backup_codes.is_some() {
-                    details.backup_codes = backup_codes;
+                if let Some(codes) = &backup_codes {
+                    details.backup_codes = BackupCode::parse(codes.expose(), &details.backup_codes);
                 }
                 let mut overview = vault.entry(id).ok_or("Giriş bulunamadı")?.overview.clone();
                 overview.has_totp = true;
@@ -470,7 +471,7 @@ impl VaultView {
                 overview.has_totp = true;
                 let details = Details {
                     totp: Some(totp),
-                    backup_codes,
+                    backup_codes: backup_codes.map(|codes| BackupCode::parse(codes.expose(), &[])).unwrap_or_default(),
                     ..Details::default()
                 };
                 let id = vault.add(overview, &details).map_err(|error| error.to_string())?;
