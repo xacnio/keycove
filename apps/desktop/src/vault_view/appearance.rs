@@ -9,7 +9,7 @@ use gpui::{AnyElement, Context, FontWeight, PathPromptOptions, SharedString, Win
 use std::path::{Path, PathBuf};
 
 /// Pictures larger than this are refused: a background has no use for more.
-const MAX_PICTURE: u64 = 25 * 1024 * 1024;
+pub(super) const MAX_PICTURE: u64 = 25 * 1024 * 1024;
 /// Chosen pictures are copied into the data folder with this prefix; the last one replaces the rest.
 const CUSTOM_PREFIX: &str = "background-";
 
@@ -19,7 +19,10 @@ const TILE_HEIGHT: f32 = 76.;
 
 impl VaultView {
     fn set_accent(&mut self, id: &'static str, window: &mut Window, cx: &mut Context<Self>) {
-        self.set_setting(cx, |settings| settings.accent = id.to_owned());
+        self.set_setting(cx, |settings| {
+            settings.accent = id.to_owned();
+            settings.look_changed_at = keycove_core::now_ms();
+        });
         theme::set_accent(id);
         theme::apply_component_theme(cx);
         window.refresh();
@@ -29,7 +32,10 @@ impl VaultView {
     fn set_wallpaper(&mut self, wallpaper: Wallpaper, window: &mut Window, cx: &mut Context<Self>) {
         let id = wallpaper.id();
         theme::set_backdrop(&id);
-        self.set_setting(cx, |settings| settings.backdrop = id);
+        self.set_setting(cx, |settings| {
+            settings.backdrop = id;
+            settings.look_changed_at = keycove_core::now_ms();
+        });
         window.refresh();
         cx.refresh_windows();
     }
@@ -89,6 +95,43 @@ impl VaultView {
             t("Buttons, the selection, and highlights take this colour."),
             div().flex().flex_wrap().gap(px(6.)).children(swatches).into_any_element(),
         )
+    }
+
+    pub(super) fn render_look_sync(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.settings.sync_look;
+        theme::panel()
+            .rounded(px(10.))
+            .px(px(16.))
+            .py(px(10.))
+            .child(
+                theme::tabbable(div().id("sync-look"))
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .py(px(6.))
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .child(theme::toggle(on))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child(t("Sync the look across devices")))
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(MUTE))
+                                    .child(t("Accent and background, the picture too, go to your other devices through Google Drive.")),
+                            ),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.set_setting(cx, |settings| settings.sync_look = !settings.sync_look);
+                        if this.settings.sync_look {
+                            this.sync_now(cx);
+                        }
+                    })),
+            )
+            .into_any_element()
     }
 
     pub(super) fn render_wallpaper(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -206,17 +249,39 @@ fn copy_picture(path: &Path) -> Result<String, String> {
         Ok(image::ImageFormat::Gif) => "gif",
         _ => return Err(t("That file isn’t a picture Keycove can show. Choose a PNG, JPEG, WebP, BMP, or GIF.").to_owned()),
     };
-    let folder: PathBuf = crate::store::data_dir().join("backgrounds");
-    std::fs::create_dir_all(&folder).map_err(|error| tr!("Couldn’t save the picture: {error}", error))?;
     let name = format!("{CUSTOM_PREFIX}{}.{extension}", keycove_core::now_ms());
-    std::fs::write(folder.join(&name), &bytes).map_err(|error| tr!("Couldn’t save the picture: {error}", error))?;
-    // Only the newest picture is kept.
+    store_picture(&name, &bytes)?;
+    Ok(name)
+}
+
+/// Where chosen pictures are kept. Only Keycove writes here, one picture at a time.
+fn backgrounds() -> PathBuf {
+    crate::store::data_dir().join("backgrounds")
+}
+
+/// The custom picture `name` as it is on this device, if it is there.
+pub(super) fn read_picture(name: &str) -> Option<Vec<u8>> {
+    if !theme::is_plain_file_name(name) {
+        return None;
+    }
+    std::fs::read(backgrounds().join(name)).ok()
+}
+
+/// Saves a picture under `name` in the backgrounds folder and removes the one kept before: only
+/// the newest picture is kept. A picture from another device keeps its name, whatever prefix that
+/// device gives it, so every other file goes.
+pub(super) fn store_picture(name: &str, bytes: &[u8]) -> Result<(), String> {
+    if !theme::is_plain_file_name(name) {
+        return Err(tr!("Couldn’t save the picture: {error}", error = name));
+    }
+    let folder = backgrounds();
+    std::fs::create_dir_all(&folder).map_err(|error| tr!("Couldn’t save the picture: {error}", error))?;
+    crate::store::write_private(&folder.join(name), bytes).map_err(|error| tr!("Couldn’t save the picture: {error}", error))?;
     for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
-        let file = entry.file_name();
-        let file = file.to_string_lossy();
-        if file.starts_with(CUSTOM_PREFIX) && file != name {
+        let is_file = entry.file_type().is_ok_and(|kind| kind.is_file());
+        if is_file && entry.file_name().to_string_lossy() != name {
             let _ = std::fs::remove_file(entry.path());
         }
     }
-    Ok(name)
+    Ok(())
 }

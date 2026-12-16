@@ -238,6 +238,8 @@ pub(crate) const ENTRIES: &[(&str, &str)] = &[
     ("Choose a picture…", "Resim seç…"),
     ("Couldn’t read the picture: {error}", "Resim okunamadı: {error}"),
     ("Couldn’t save the picture: {error}", "Resim kaydedilemedi: {error}"),
+    ("Sync the look across devices", "Görünümü cihazlar arasında eşitle"),
+    ("Accent and background, the picture too, go to your other devices through Google Drive.", "Vurgu rengi ve arka plan, resim de dahil, Google Drive üzerinden diğer cihazlarına gider."),
     ("That file isn’t a picture Keycove can show. Choose a PNG, JPEG, WebP, BMP, or GIF.", "Bu dosya Keycove'un gösterebileceği bir resim değil. PNG, JPEG, WebP, BMP ya da GIF seç."),
     ("That picture is too large. Choose one under 25 MB.", "Bu resim çok büyük. 25 MB'den küçük bir resim seç."),
 ];

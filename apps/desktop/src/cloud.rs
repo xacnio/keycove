@@ -3,6 +3,9 @@
 //! Each device keeps one file in the account's hidden app folder,
 //! `kc-<vault id>-<device id>.kcsnap`, holding its sealed snapshot. A round trip downloads the
 //! other devices' files that changed since the last look and uploads this device's own.
+//!
+//! Next to the snapshots, one file per vault shared by all devices carries the look (see
+//! `keycove_core::vault::shared`): `kc-<vault id>-look.kclook` and `kc-<vault id>-picture.kcpic`.
 
 use keycove_i18n::t;
 use keycove_core::VaultId;
@@ -12,6 +15,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 const EXTENSION: &str = ".kcsnap";
+const LOOK_EXTENSION: &str = ".kclook";
+const PICTURE_EXTENSION: &str = ".kcpic";
 
 fn token_path() -> PathBuf {
     crate::store::data_dir().join("drive.token")
@@ -41,6 +46,16 @@ pub fn file_name(vault: VaultId, device: DeviceId) -> String {
     format!("kc-{vault}-{}{EXTENSION}", device.to_hex())
 }
 
+/// The vault's look, shared by all its devices: accent and background.
+pub fn look_name(vault: VaultId) -> String {
+    format!("kc-{vault}-look{LOOK_EXTENSION}")
+}
+
+/// The vault's custom background picture, shared by all its devices.
+pub fn picture_name(vault: VaultId) -> String {
+    format!("kc-{vault}-picture{PICTURE_EXTENSION}")
+}
+
 /// The vault a snapshot file belongs to, read from its name.
 fn vault_of(name: &str) -> Option<VaultId> {
     let hex = name.strip_prefix("kc-")?.strip_suffix(EXTENSION)?.split('-').next()?;
@@ -59,6 +74,11 @@ pub struct Pulled {
     /// Every snapshot of this vault, this device's included.
     pub files: Vec<RemoteFile>,
     pub fresh: Vec<(RemoteFile, Vec<u8>)>,
+    /// The shared look file and picture file, if any device uploaded them.
+    pub look: Option<RemoteFile>,
+    pub picture: Option<RemoteFile>,
+    /// The look file's sealed bytes, when it changed since the last look and `fetch_look` asked.
+    pub look_bytes: Option<Vec<u8>>,
 }
 
 pub fn pull(
@@ -66,12 +86,13 @@ pub fn pull(
     vault: VaultId,
     own: &str,
     seen: &HashMap<String, String>,
+    fetch_look: bool,
 ) -> keycove_drive::Result<Pulled> {
-    let files: Vec<RemoteFile> = drive
-        .list(&prefix(vault))?
-        .into_iter()
-        .filter(|file| file.name.ends_with(EXTENSION))
-        .collect();
+    let all = drive.list(&prefix(vault))?;
+    let (look_name, picture_name) = (look_name(vault), picture_name(vault));
+    let look = all.iter().find(|file| file.name == look_name).cloned();
+    let picture = all.iter().find(|file| file.name == picture_name).cloned();
+    let files: Vec<RemoteFile> = all.into_iter().filter(|file| file.name.ends_with(EXTENSION)).collect();
     let mut fresh = Vec::new();
     for file in &files {
         if file.name == own || seen.get(&file.id) == Some(&file.modified) {
@@ -80,7 +101,11 @@ pub fn pull(
         let bytes = drive.download(&file.id)?;
         fresh.push((file.clone(), bytes));
     }
-    Ok(Pulled { files, fresh })
+    let look_bytes = match &look {
+        Some(file) if fetch_look && seen.get(&file.id) != Some(&file.modified) => Some(drive.download(&file.id)?),
+        _ => None,
+    };
+    Ok(Pulled { files, fresh, look, picture, look_bytes })
 }
 
 /// A vault found in the account, for setting up this device from it.
@@ -125,5 +150,19 @@ mod tests {
         assert_eq!(vault_of("kc-zz-00.kcsnap"), None);
         assert_eq!(vault_of("other.txt"), None);
         assert!(name.starts_with(&prefix(vault)));
+    }
+
+    #[test]
+    fn shared_files_are_not_snapshots() {
+        let vault = VaultId::from_bytes([0xab; 16]);
+        let (look, picture) = (look_name(vault), picture_name(vault));
+        assert_eq!(look, format!("kc-{vault}-look.kclook"));
+        assert_eq!(picture, format!("kc-{vault}-picture.kcpic"));
+        // `find_vault` and `pull` only take `.kcsnap` files.
+        for name in [&look, &picture] {
+            assert!(name.starts_with(&prefix(vault)));
+            assert!(!name.ends_with(EXTENSION));
+            assert_eq!(vault_of(name), None);
+        }
     }
 }

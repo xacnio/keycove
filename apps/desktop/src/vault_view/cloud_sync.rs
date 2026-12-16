@@ -3,10 +3,12 @@
 //! A round trip: download the snapshots other devices uploaded since the last look, merge them,
 //! then upload this device's snapshot if anything changed. It runs a few seconds after a local
 //! change, every few minutes, and once right after unlocking. Network calls run in the
-//! background; merging and sealing happen here, where the vault lives.
+//! background; merging and sealing happen here, where the vault lives. The look (accent and
+//! background) rides along, see `look_sync`.
 
 use keycove_i18n::{t, tr};
 use super::VaultView;
+use super::look_sync;
 use crate::cloud;
 use crate::theme::{self, accent_text, DANGER, DIM, MUTE, icon, primary_button, well};
 use gpui::prelude::*;
@@ -30,7 +32,11 @@ pub(super) struct State {
     busy: bool,
     signing_in: Option<Arc<AtomicBool>>,
     /// Remote file id → modified time already merged.
-    seen: HashMap<String, String>,
+    pub(super) seen: HashMap<String, String>,
+    /// The look on Drive as last read or written, kept while its file stays unchanged.
+    pub(super) look_remote: Option<look_sync::Look>,
+    /// The `changed_at` of the look on Drive; `None` until a round has looked.
+    pub(super) look_synced_at: Option<i64>,
     uploaded: Option<[u8; 32]>,
     changed_since: Option<Instant>,
     next_pull: Instant,
@@ -48,6 +54,8 @@ impl State {
             busy: false,
             signing_in: None,
             seen: HashMap::new(),
+            look_remote: None,
+            look_synced_at: None,
             uploaded: None,
             changed_since: None,
             next_pull: Instant::now(),
@@ -64,6 +72,16 @@ struct Pulled {
     result: keycove_drive::Result<cloud::Pulled>,
 }
 
+/// What a round still has to send after merging.
+struct Outgoing {
+    drive: Drive,
+    /// The existing file's id, this device's snapshot and its fingerprint.
+    snapshot: Option<(Option<String>, Vec<u8>, [u8; 32])>,
+    look: look_sync::Plan,
+    /// A copy from another device that couldn't be merged.
+    problem: Option<String>,
+}
+
 impl VaultView {
     /// Called every second: starts a round trip when one is due.
     pub(super) fn cloud_tick(&mut self, cx: &mut Context<Self>) {
@@ -73,7 +91,9 @@ impl VaultView {
         if self.cloud.busy {
             return;
         }
-        let dirty = self.cloud.uploaded != Some(vault.sync_fingerprint());
+        let look_dirty = self.settings.sync_look
+            && self.cloud.look_synced_at.is_some_and(|at| self.settings.look_changed_at > at);
+        let dirty = self.cloud.uploaded != Some(vault.sync_fingerprint()) || look_dirty;
         let settled = match (dirty, self.cloud.changed_since) {
             (false, _) => {
                 self.cloud.changed_since = None;
@@ -111,6 +131,7 @@ impl VaultView {
         let vault_id = vault.header().vault_id;
         let own = cloud::file_name(vault_id, device);
         let seen = self.cloud.seen.clone();
+        let fetch_look = self.settings.sync_look;
         self.cloud.busy = true;
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -118,44 +139,50 @@ impl VaultView {
             let pulled = cx
                 .background_executor()
                 .spawn(async move {
-                    let result = cloud::pull(&mut drive, vault_id, &own_name, &seen);
+                    let result = cloud::pull(&mut drive, vault_id, &own_name, &seen, fetch_look);
                     Pulled { drive, result }
                 })
                 .await;
-            let upload = this.update(cx, |this, cx| this.merge_pulled(pulled, &own, cx));
-            let Ok(Some((mut drive, existing, snapshot, fingerprint))) = upload else {
+            let outgoing = this.update(cx, |this, cx| this.merge_pulled(pulled, &own, cx));
+            let Ok(Some(Outgoing { mut drive, snapshot, look, problem })) = outgoing else {
                 return;
             };
-            let pushed = cx
-                .background_executor()
-                .spawn(async move {
-                    let result = drive.upload(&own, existing.as_deref(), &snapshot);
-                    (drive, result)
-                })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                let (drive, result) = pushed;
+            if let Some((existing, snapshot, fingerprint)) = snapshot {
+                let (back, result) = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let result = drive.upload(&own, existing.as_deref(), &snapshot);
+                        (drive, result)
+                    })
+                    .await;
+                drive = back;
                 match result {
                     Ok(file) => {
-                        this.cloud.seen.insert(file.id, file.modified);
-                        this.cloud.uploaded = Some(fingerprint);
-                        this.finish_round(drive, None, cx);
+                        let _ = this.update(cx, |this, _| {
+                            this.cloud.seen.insert(file.id, file.modified);
+                            this.cloud.uploaded = Some(fingerprint);
+                        });
                     }
-                    Err(error) => this.finish_round(drive, Some(error), cx),
+                    Err(error) => {
+                        let _ = this.update(cx, |this, cx| this.finish_round(drive, Some(error), cx));
+                        return;
+                    }
+                }
+            }
+            let (drive, error) = look_sync::run(this.clone(), cx, drive, look).await;
+            let _ = this.update(cx, |this, cx| {
+                let failed = error.is_some();
+                this.finish_round(drive, error, cx);
+                if !failed && let Some(problem) = problem {
+                    this.cloud.error = Some(problem.into());
                 }
             });
         })
         .detach();
     }
 
-    /// Merges what came down. Returns what to upload, or `None` when the round ends here.
-    #[allow(clippy::type_complexity)]
-    fn merge_pulled(
-        &mut self,
-        pulled: Pulled,
-        own: &str,
-        cx: &mut Context<Self>,
-    ) -> Option<(Drive, Option<String>, Vec<u8>, [u8; 32])> {
+    /// Merges what came down. Returns what to send, or `None` when the round ends here.
+    fn merge_pulled(&mut self, pulled: Pulled, own: &str, cx: &mut Context<Self>) -> Option<Outgoing> {
         let Pulled { drive, result } = pulled;
         let pulled = match result {
             Ok(pulled) => pulled,
@@ -192,25 +219,30 @@ impl VaultView {
         if changed {
             self.after_remote_change(cx);
         }
-        let vault = self.vault.as_mut()?;
         let existing = pulled.files.iter().find(|file| file.name == own).map(|file| file.id.clone());
+        let look = self.plan_look(pulled.look, pulled.picture, pulled.look_bytes, cx);
+        let vault = self.vault.as_mut()?;
         let fingerprint = vault.sync_fingerprint();
-        if existing.is_some() && self.cloud.uploaded == Some(fingerprint) {
+        let snapshot = if existing.is_some() && self.cloud.uploaded == Some(fingerprint) {
+            None
+        } else {
+            match vault.export_snapshot() {
+                Ok(snapshot) => Some((existing, snapshot, fingerprint)),
+                Err(error) => {
+                    self.cloud.drive = Some(drive);
+                    self.cloud.busy = false;
+                    self.cloud.error = Some(tr!("Couldn’t prepare a copy: {error}", error).into());
+                    cx.notify();
+                    return None;
+                }
+            }
+        };
+        if snapshot.is_none() && matches!(look, look_sync::Plan::Nothing) {
             self.finish_round(drive, None, cx);
             self.cloud.error = problem.map(Into::into);
             return None;
         }
-        self.cloud.error = problem.map(Into::into);
-        match vault.export_snapshot() {
-            Ok(snapshot) => Some((drive, existing, snapshot, fingerprint)),
-            Err(error) => {
-                self.cloud.drive = Some(drive);
-                self.cloud.busy = false;
-                self.cloud.error = Some(tr!("Couldn’t prepare a copy: {error}", error).into());
-                cx.notify();
-                None
-            }
-        }
+        Some(Outgoing { drive, snapshot, look, problem })
     }
 
     fn finish_round(&mut self, mut drive: Drive, error: Option<keycove_drive::Error>, cx: &mut Context<Self>) {
@@ -340,6 +372,8 @@ impl VaultView {
                         this.cloud.email = Some(tokens.email.clone().into());
                         this.cloud.drive = Some(Drive::new(tokens));
                         this.cloud.seen.clear();
+                        this.cloud.look_remote = None;
+                        this.cloud.look_synced_at = None;
                         this.cloud.uploaded = None;
                         this.sync_now(cx);
                     }

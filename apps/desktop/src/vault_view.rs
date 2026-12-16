@@ -26,6 +26,7 @@ mod cert_rows;
 mod custom_rows;
 mod bridge_api;
 mod cloud_sync;
+mod look_sync;
 mod linking;
 mod protected;
 mod quick_add;

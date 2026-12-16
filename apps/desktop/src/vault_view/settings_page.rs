@@ -424,7 +424,12 @@ impl VaultView {
                 self.render_menu(cx),
                 self.render_background(cx),
             ],
-            Section::Appearance => vec![self.render_accent(cx), self.render_wallpaper(cx), self.render_motion(cx)],
+            Section::Appearance => vec![
+                self.render_accent(cx),
+                self.render_wallpaper(cx),
+                self.render_look_sync(cx),
+                self.render_motion(cx),
+            ],
             Section::About => vec![render_about(), render_notices()],
         };
         let entry = |section: Section| {

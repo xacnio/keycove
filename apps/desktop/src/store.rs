@@ -93,6 +93,12 @@ pub struct Settings {
     pub accent: String,
     /// The window background's id, from `theme::Backdrop`.
     pub backdrop: String,
+    /// Share the accent and background (the picture too) with the vault's other devices through
+    /// Google Drive.
+    pub sync_look: bool,
+    /// When the accent or background last changed, here or on another device (Unix ms). The
+    /// newer look wins.
+    pub look_changed_at: i64,
 }
 
 impl Settings {
@@ -121,6 +127,8 @@ impl Default for Settings {
             language: String::new(),
             accent: crate::theme::ACCENTS[0].0.to_owned(),
             backdrop: crate::theme::Backdrop::Aurora.id().to_owned(),
+            sync_look: true,
+            look_changed_at: 0,
         }
     }
 }
@@ -183,8 +191,22 @@ pub fn read_export(path: &std::path::Path) -> Result<keycove_crypto::SecretBytes
 }
 
 pub fn load_settings() -> Settings {
-    std::fs::read(data_dir().join("settings.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+    load_settings_from(std::fs::read(data_dir().join("settings.json")).ok())
+}
+
+fn load_settings_from(bytes: Option<Vec<u8>>) -> Settings {
+    bytes.and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn older_settings_sync_the_look() {
+        let settings = load_settings_from(Some(br#"{"accent":"rose","backdrop":"ocean"}"#.to_vec()));
+        assert_eq!(settings.accent, "rose");
+        assert!(settings.sync_look);
+        assert_eq!(settings.look_changed_at, 0);
+    }
 }

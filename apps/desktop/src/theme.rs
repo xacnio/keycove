@@ -303,7 +303,7 @@ impl Wallpaper {
 }
 
 /// A file name with no folder in it, so a setting can never point outside the backgrounds folder.
-fn is_plain_file_name(name: &str) -> bool {
+pub fn is_plain_file_name(name: &str) -> bool {
     !name.is_empty() && !name.contains(['/', '\\', ':']) && name != "." && name != ".."
 }
 

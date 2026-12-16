@@ -19,6 +19,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use std::path::Path;
 
 pub mod section;
+pub mod shared;
 pub mod sync;
 
 pub use section::{SectionPassword, SectionState};

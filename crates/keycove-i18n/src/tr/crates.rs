@@ -129,6 +129,7 @@ pub(crate) const ENTRIES: &[(&str, &str)] = &[
     ("item key does not open", "öğe anahtarı açılamadı"),
     ("bad sync field", "eşitleme alanı geçersiz"),
     ("bad device id", "cihaz kimliği geçersiz"),
+    ("not a shared file", "paylaşılan dosya değil"),
     ("the snapshot belongs to another vault", "kopya başka bir kasaya ait"),
     ("an older snapshot was replayed", "eski bir kopya yeniden gönderildi"),
     ("the snapshot's header does not match this vault", "kopyanın başlığı bu kasayla eşleşmiyor"),
