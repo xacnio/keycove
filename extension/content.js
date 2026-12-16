@@ -507,7 +507,19 @@
     return filled.find((el) => el.autocomplete === "new-password") || filled[filled.length - 1];
   }
 
-  function capture(form) {
+  // The address of the page the password was typed on. Sites move to the next page (or
+  // rewrite the address) as the form is sent, so the address at that moment is the login
+  // page's only if it was noted before.
+  let typedOn = "";
+  document.addEventListener(
+    "input",
+    (event) => {
+      if (event.isTrusted && event.target instanceof HTMLInputElement && event.target.type === "password") typedOn = location.href;
+    },
+    true,
+  );
+
+  function capture(form, at = location.href) {
     if (retired) return;
     const password = chosenPassword(form || document);
     if (!password) return;
@@ -515,7 +527,7 @@
     const key = `${username?.value}\u0000${password.value}`;
     if (key === lastCaptured) return;
     lastCaptured = key;
-    send({ op: "captured", username: username?.value || "", password: password.value });
+    send({ op: "captured", username: username?.value || "", password: password.value, url: typedOn || at });
   }
 
   // Only the person's own actions count: a page cannot make Keycove ask by faking a submit.
@@ -527,7 +539,10 @@
       const clicked = event.target.closest?.("button, input[type=submit], [role=button]");
       if (!clicked) return;
       const form = clicked.form || clicked.closest("form");
-      if (passwordFields(form || document).some((el) => el.value)) setTimeout(() => capture(form), 0);
+      if (passwordFields(form || document).some((el) => el.value)) {
+        const at = location.href;
+        setTimeout(() => capture(form, at), 0);
+      }
     },
     true,
   );

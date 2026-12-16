@@ -95,6 +95,22 @@ async function activeTab() {
 
 const isWeb = (url) => /^https?:\/\//i.test(url || "");
 
+const SECOND_LEVEL = new Set(["co", "com", "org", "net", "gov", "edu", "ac", "gen", "web", "biz", "info", "k12", "bel", "av", "dr", "pol", "tsk", "name", "tv"]);
+
+/** The registrable domain, as Keycove reckons it (`accounts.example.com.tr` → `example.com.tr`). */
+function siteOf(url) {
+  try {
+    const host = new URL(url).hostname.toLowerCase().replace(/^www\./, "");
+    if (/^[\d.]+$/.test(host) || host.includes(":") || !host.includes(".")) return host;
+    const labels = host.split(".");
+    const n = labels.length;
+    const keep = n >= 3 && labels[n - 1].length === 2 && SECOND_LEVEL.has(labels[n - 2]) ? 3 : 2;
+    return labels.slice(-keep).join(".");
+  } catch {
+    return "";
+  }
+}
+
 function originOf(url) {
   try {
     return new URL(url).origin;
@@ -276,10 +292,16 @@ async function handle(message, sender) {
       const reply = await call({ type: "new_login", url: tab.url, ...(icon ? { icon } : {}) });
       return reply.type === "ok" ? { ok: true } : { error: reply.code, message: reply.message };
     }
-    case "captured":
+    case "captured": {
       if (!fromPage) return { error: "denied" };
-      offerSave(frameUrl, String(message.username || ""), String(message.password || ""));
+      // The page notes its own address when the password is typed: by the time this message
+      // arrives the frame may already be on the page after signing in. Only an address on the
+      // same site as the frame is taken from it.
+      const noted = String(message.url || "");
+      const page = isWeb(noted) && siteOf(noted) && siteOf(noted) === siteOf(frameUrl) ? noted : frameUrl;
+      offerSave(page, String(message.username || ""), String(message.password || ""));
       return { ok: true };
+    }
     case "unpair":
       if (fromPage) return { error: "denied" };
       await chrome.storage.local.remove("token");
