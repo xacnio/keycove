@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_all_items">Tüm öğeler</string>
+    <string name="home_favorites">Favoriler</string>
+    <string name="home_authenticator">Doğrulayıcı</string>
+    <string name="home_trash">Çöp kutusu</string>
+    <string name="home_categories">Kategoriler</string>
+    <string name="home_technical">Teknik</string>
+    <string name="home_tags">Etiketler</string>
+    <string name="home_tools">Araçlar</string>
+    <string name="home_more">Daha fazla</string>
+    <string name="home_protected">Korumalı</string>
+    <string name="home_protected_section">Korumalı bölüm</string>
+    <string name="home_locked">Kilitli</string>
+    <string name="home_unlocked">Açık</string>
+    <string name="home_unlock">Kilidi aç</string>
+    <string name="home_lock_section">Korumalı bölümü kilitle</string>
+    <string name="home_section_locked">Korumalı bölüm kilitlendi</string>
+    <plurals name="home_locked_note">
+        <item quantity="one">Korumalı bölümde %1$d teknik öğe var</item>
+        <item quantity="other">Korumalı bölümde %1$d teknik öğe var</item>
+    </plurals>
+    <string name="home_generator">Parola üretici</string>
+    <string name="home_audit">Güvenlik denetimi</string>
+    <string name="home_sort_used">Son kullanılan</string>
+    <string name="home_sort_changed">Son değiştirilen</string>
+    <string name="home_sort_name">A–Z</string>
+    <string name="home_card_all">Tümü</string>
+    <string name="home_card_credit">Kredi</string>
+    <string name="home_card_debit">Banka</string>
+    <string name="home_card_virtual">Sanal</string>
+    <string name="home_other_bank">Diğer</string>
+    <string name="home_badge_expired">SÜRESİ DOLDU</string>
+    <string name="home_badge_expiring">SÜRESİ DOLUYOR</string>
+    <string name="home_add_with_plus">+ ile bir tane ekle.</string>
+
+    <string name="home_moved_to_trash">Çöp kutusuna taşındı</string>
+    <string name="home_undo">Geri al</string>
+    <string name="home_add_favorite">Favorilere ekle</string>
+    <string name="home_unfavorite">Favorilerden çıkar</string>
+    <string name="home_copy_username">Kullanıcı adını kopyala</string>
+    <string name="home_copy_password">Parolayı kopyala</string>
+    <string name="home_copy_code">Tek kullanımlık kodu kopyala</string>
+    <string name="home_nothing_to_copy">Kopyalanacak bir şey yok</string>
+
+    <string name="home_new_item">Yeni öğe</string>
+    <string name="home_new_item_hint">Neyi saklamak istersin?</string>
+
+    <string name="home_trash_hint">Öğeler sen silene kadar burada kalır. Geri yükle, onları eski yerlerine koyar.</string>
+    <string name="home_trash_empty">Çöp kutusu boş</string>
+    <string name="home_trash_empty_text">Çöp kutusuna taşıdığın öğeler burada bekler.</string>
+    <string name="home_trashed_ago">Değişiklik: %1$s</string>
+    <string name="home_restore">Geri yükle</string>
+    <string name="home_restored">Geri yüklendi</string>
+    <string name="home_delete_forever">Kalıcı olarak sil</string>
+    <string name="home_delete_forever_q">Kalıcı olarak silinsin mi?</string>
+    <string name="home_delete_forever_text">“%1$s” tüm cihazlarındaki kasadan silinir. Bu geri alınamaz.</string>
+    <string name="home_deleted_forever">Kalıcı olarak silindi</string>
+    <string name="home_empty_trash">Çöp kutusunu boşalt</string>
+    <string name="home_empty_trash_q">Çöp kutusu boşaltılsın mı?</string>
+    <plurals name="home_empty_trash_text">
+        <item quantity="one">%1$d öğe tüm cihazlarındaki kasadan silinir. Bu geri alınamaz.</item>
+        <item quantity="other">%1$d öğe tüm cihazlarındaki kasadan silinir. Bu geri alınamaz.</item>
+    </plurals>
+    <plurals name="home_trash_emptied">
+        <item quantity="one">%1$d öğe silindi</item>
+        <item quantity="other">%1$d öğe silindi</item>
+    </plurals>
+
+    <string name="home_generator_text">Güçlü bir parola ya da parola cümlesi oluştur</string>
+    <string name="home_audit_text">Zayıf, tekrar kullanılan, eski ve sızmış parolalar</string>
+    <string name="home_section_off_text">Sunucular, anahtarlar ve cüzdanlar için ikinci bir kilit</string>
+    <plurals name="home_section_locked_text">
+        <item quantity="one">Kilitli · %1$d öğe</item>
+        <item quantity="other">Kilitli · %1$d öğe</item>
+    </plurals>
+    <string name="home_section_open_text">Açık</string>
+    <plurals name="home_trash_text">
+        <item quantity="one">%1$d öğe</item>
+        <item quantity="other">%1$d öğe</item>
+    </plurals>
+    <string name="home_trash_empty_short">Boş</string>
+</resources>
