@@ -829,26 +829,6 @@ fn nav_entries() -> Vec<NavEntry> {
     entries
 }
 
-/// Each category's own icon colour in the sidebar; the fixed entries (all, trash, settings) have none.
-fn nav_color(id: &str, category: Category) -> Option<u32> {
-    Some(match id {
-        "fav" => 0xf5c04a,
-        "login" => 0x6aa8ff,
-        "otp" => 0xa98bff,
-        "passkey" => 0x35d0bd,
-        "card" => 0xff9a4d,
-        "identity" => 0x56d68a,
-        "note" => 0xf47bb8,
-        "other" => 0x9aa3b8,
-        "generator" => 0x5ed8f0,
-        "audit" => theme::SUCCESS,
-        _ => match category {
-            Category::Kind(kind) => theme::hue_color(crate::item_kinds::hue(kind)),
-            _ => return None,
-        },
-    })
-}
-
 /// The sidebar's width, panel and margin together.
 const SIDEBAR: f32 = 248.;
 /// The detail pane's width before the list takes any spare room; past the list's widest it grows.
@@ -890,7 +870,7 @@ impl VaultView {
             let on = self.category == category;
             // Prefixed: element ids are only unique along their ancestors' ids, and a bare
             // "trash" here shared its focus handle with the detail pane's trash button.
-            theme::nav_row_colored(SharedString::from(format!("nav-{id}")), glyph, label, on, nav_color(id, category))
+            theme::nav_row(SharedString::from(format!("nav-{id}")), glyph, label, on)
                 .children(count.map(|count| {
                     div()
                         .text_size(px(12.))
@@ -2045,7 +2025,7 @@ fn list_heading(name: &str, count: usize) -> AnyElement {
 /// that have one, a letter for the rest.
 pub(crate) fn item_badge(overview: &keycove_core::model::Overview, size: f32) -> AnyElement {
     if overview.kind.has_values() && overview.icon().is_none() {
-        return theme::glyph_tile(crate::item_kinds::glyph(overview.kind), crate::item_kinds::hue(overview.kind), size);
+        return theme::glyph_tile(crate::item_kinds::glyph(overview.kind), size);
     }
     if overview.kind != ItemKind::Card {
         return overview

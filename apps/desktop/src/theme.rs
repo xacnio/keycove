@@ -422,11 +422,6 @@ pub fn accent_glow() -> Vec<BoxShadow> {
     }]
 }
 
-/// A bright colour of `hue` (0–1) for icons, as the `u32` the other colours are.
-pub fn hue_color(hue: f32) -> u32 {
-    to_u32(hsla(hue, 0.75, 0.68, 1.))
-}
-
 pub fn alpha(color: u32, alpha: f32) -> Hsla {
     let mut color: Hsla = rgb(color).into();
     color.a = alpha;
@@ -498,13 +493,9 @@ fn focus_ring() -> Vec<BoxShadow> {
     vec![ring(alpha(accent_text(), 1.), 3.5), ring(alpha(BG, 1.), 1.5)]
 }
 
-/// A row of a side menu: icon, label and room for a count, roomy like Shotcove's.
+/// A row of a side menu: icon, label and room for a count, roomy like Shotcove's. The icon is
+/// grey; only the chosen row takes the accent.
 pub fn nav_row(id: impl Into<SharedString>, glyph: &str, label: &'static str, on: bool) -> Stateful<Div> {
-    nav_row_colored(id, glyph, label, on, None)
-}
-
-/// [`nav_row`] whose icon keeps `color` (a category's own) instead of going grey.
-pub fn nav_row_colored(id: impl Into<SharedString>, glyph: &str, label: &'static str, on: bool, color: Option<u32>) -> Stateful<Div> {
     tabbable(div().id(id.into()))
         .h(px(34.))
         .flex_shrink_0()
@@ -520,7 +511,7 @@ pub fn nav_row_colored(id: impl Into<SharedString>, glyph: &str, label: &'static
         .when(on, |row| row.bg(selected_fill()))
         .when(!on, |row| row.hover(|style| style.bg(hover()).text_color(rgb(TEXT))))
         .active(|style| style.bg(pressed()))
-        .child(icon(glyph, color.unwrap_or(if on { accent_text() } else { MUTE }), 15.))
+        .child(icon(glyph, if on { accent_text() } else { MUTE }, 15.))
         .child(div().flex_1().min_w_0().child(label))
 }
 
@@ -682,37 +673,29 @@ pub fn hue_of(title: &str) -> f32 {
     keycove_core::tint::hue_of(title)
 }
 
-/// A tile with the first letter of the item title: a dark tint of a hue derived from the title,
-/// with the letter in a light tint of the same hue.
+/// A tile with the first letter of the item title, for items without a picture of their own.
 pub fn monogram(title: &str, size: f32) -> AnyElement {
     let letter: String = title
         .chars()
         .find(|c| c.is_alphanumeric())
         .map(|c| c.to_uppercase().collect())
         .unwrap_or_else(|| "•".into());
-    let hue = hue_of(title);
-    div()
-        .size(px(size))
-        .flex_shrink_0()
-        .rounded(px(size * 0.25))
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(tile_fill(hue))
+    quiet_tile(size)
         .text_size(px(size * 0.42))
         .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(hsla(hue, 0.9, 0.8, 1.))
+        .text_color(rgb(DIM))
         .child(letter)
         .into_any_element()
 }
 
-/// A tile's background: the hue, a little brighter at the top left.
-fn tile_fill(hue: f32) -> Background {
-    linear_gradient(135., linear_color_stop(hsla(hue, 0.55, 0.3, 1.), 0.), linear_color_stop(hsla(hue, 0.5, 0.19, 1.), 1.))
+/// A tile like [`monogram`] with the kind's glyph instead of a letter: servers, keys, wallets.
+pub fn glyph_tile(glyph: &str, size: f32) -> AnyElement {
+    quiet_tile(size).child(icon(glyph, DIM, (size * 0.46).round())).into_any_element()
 }
 
-/// A tile like [`monogram`] with the kind's glyph instead of a letter: servers, keys, wallets.
-pub fn glyph_tile(glyph: &str, hue: f32, size: f32) -> AnyElement {
+/// The square behind a letter or a glyph: plain glass in one grey for every item, so colour in
+/// the list comes only from real pictures (site icons, cards).
+fn quiet_tile(size: f32) -> Div {
     div()
         .size(px(size))
         .flex_shrink_0()
@@ -720,14 +703,9 @@ pub fn glyph_tile(glyph: &str, hue: f32, size: f32) -> AnyElement {
         .flex()
         .items_center()
         .justify_center()
-        .bg(tile_fill(hue))
-        .child(
-            gpui::svg()
-                .path(format!("icons/{glyph}.svg"))
-                .size(px((size * 0.46).round()))
-                .text_color(hsla(hue, 0.9, 0.8, 1.)),
-        )
-        .into_any_element()
+        .bg(raised())
+        .border_1()
+        .border_color(edge())
 }
 
 static ICONS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/assets/icons");

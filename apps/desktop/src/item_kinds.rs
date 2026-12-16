@@ -3,7 +3,7 @@
 
 use keycove_core::model::ItemKind;
 
-pub use keycove_core::kinds::{ADDABLE, TECHNICAL, glyph, hue, name, plural, short};
+pub use keycove_core::kinds::{ADDABLE, TECHNICAL, glyph, name, plural, short};
 
 /// A name for the kind that stays the same, for settings: "ssh_key".
 pub fn id(kind: ItemKind) -> &'static str {
