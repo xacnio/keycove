@@ -204,7 +204,30 @@
     menu.style.bottom = fitsBelow ? "auto" : `${innerHeight - rect.top + 6}px`;
   }
 
+  // Pages move fields after they appear (a message inserted above, a step sliding in): while
+  // the button shows, follow the field every frame, and hide when it is gone.
+  let tracking = 0;
+  let lastRect = "";
+
+  function track() {
+    cancelAnimationFrame(tracking);
+    lastRect = "";
+    const step = () => {
+      if (!field || retired) return;
+      const rect = field.getBoundingClientRect();
+      if (!field.isConnected || (rect.width === 0 && rect.height === 0)) return hideAll();
+      const key = `${rect.left},${rect.top},${rect.width},${rect.height}`;
+      if (key !== lastRect) {
+        lastRect = key;
+        place();
+      }
+      tracking = requestAnimationFrame(step);
+    };
+    tracking = requestAnimationFrame(step);
+  }
+
   function hideAll() {
+    cancelAnimationFrame(tracking);
     button.style.display = "none";
     menu.style.display = "none";
     field = null;
@@ -348,6 +371,7 @@
       mount();
       place();
       button.style.display = "grid";
+      track();
       menu.style.display = "none";
     },
     true,
@@ -533,6 +557,7 @@
       if (roleOf(target)) {
         field = target;
         role = roleOf(target);
+        track();
         openMenu();
       }
     }
