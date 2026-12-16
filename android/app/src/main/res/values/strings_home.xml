@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Vault home: categories, list, sorting -->
+    <string name="home_all_items">All items</string>
+    <string name="home_favorites">Favorites</string>
+    <string name="home_authenticator">Authenticator</string>
+    <string name="home_trash">Trash</string>
+    <string name="home_categories">Categories</string>
+    <string name="home_technical">Technical</string>
+    <string name="home_tags">Tags</string>
+    <string name="home_tools">Tools</string>
+    <string name="home_more">More</string>
+    <string name="home_protected">Protected</string>
+    <string name="home_protected_section">Protected section</string>
+    <string name="home_locked">Locked</string>
+    <string name="home_unlocked">Unlocked</string>
+    <string name="home_unlock">Unlock</string>
+    <string name="home_lock_section">Lock the protected section</string>
+    <string name="home_section_locked">Protected section locked</string>
+    <plurals name="home_locked_note">
+        <item quantity="one">%1$d technical item in the protected section</item>
+        <item quantity="other">%1$d technical items in the protected section</item>
+    </plurals>
+    <string name="home_generator">Password generator</string>
+    <string name="home_audit">Security check</string>
+    <string name="home_sort_used">Recently used</string>
+    <string name="home_sort_changed">Recently changed</string>
+    <string name="home_sort_name">A–Z</string>
+    <string name="home_card_all">All</string>
+    <string name="home_card_credit">Credit</string>
+    <string name="home_card_debit">Debit</string>
+    <string name="home_card_virtual">Virtual</string>
+    <string name="home_other_bank">Other</string>
+    <string name="home_badge_expired">EXPIRED</string>
+    <string name="home_badge_expiring">EXPIRING</string>
+    <string name="home_add_with_plus">Add one with +.</string>
+
+    <!-- Row actions -->
+    <string name="home_moved_to_trash">Moved to Trash</string>
+    <string name="home_undo">Undo</string>
+    <string name="home_add_favorite">Add to favorites</string>
+    <string name="home_unfavorite">Remove from favorites</string>
+    <string name="home_copy_username">Copy username</string>
+    <string name="home_copy_password">Copy password</string>
+    <string name="home_copy_code">Copy one-time code</string>
+    <string name="home_nothing_to_copy">Nothing to copy</string>
+
+    <!-- New item -->
+    <string name="home_new_item">New item</string>
+    <string name="home_new_item_hint">What do you want to keep?</string>
+
+    <!-- Trash -->
+    <string name="home_trash_hint">Items stay here until you delete them. Restore puts them back where they were.</string>
+    <string name="home_trash_empty">The trash is empty</string>
+    <string name="home_trash_empty_text">Items you move to the trash wait here.</string>
+    <string name="home_trashed_ago">Changed %1$s</string>
+    <string name="home_restore">Restore</string>
+    <string name="home_restored">Restored</string>
+    <string name="home_delete_forever">Delete forever</string>
+    <string name="home_delete_forever_q">Delete forever?</string>
+    <string name="home_delete_forever_text">“%1$s” is deleted from the vault on all your devices. This can’t be undone.</string>
+    <string name="home_deleted_forever">Permanently deleted</string>
+    <string name="home_empty_trash">Empty trash</string>
+    <string name="home_empty_trash_q">Empty the trash?</string>
+    <plurals name="home_empty_trash_text">
+        <item quantity="one">%1$d item is deleted from the vault on all your devices. This can’t be undone.</item>
+        <item quantity="other">%1$d items are deleted from the vault on all your devices. This can’t be undone.</item>
+    </plurals>
+    <plurals name="home_trash_emptied">
+        <item quantity="one">%1$d item deleted</item>
+        <item quantity="other">%1$d items deleted</item>
+    </plurals>
+
+    <!-- Settings: tools -->
+    <string name="home_generator_text">Make a strong password or passphrase</string>
+    <string name="home_audit_text">Weak, reused, old and breached passwords</string>
+    <string name="home_section_off_text">A second lock for servers, keys and wallets</string>
+    <plurals name="home_section_locked_text">
+        <item quantity="one">Locked · %1$d item</item>
+        <item quantity="other">Locked · %1$d items</item>
+    </plurals>
+    <string name="home_section_open_text">Unlocked</string>
+    <plurals name="home_trash_text">
+        <item quantity="one">%1$d item</item>
+        <item quantity="other">%1$d items</item>
+    </plurals>
+    <string name="home_trash_empty_short">Empty</string>
+</resources>

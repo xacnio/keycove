@@ -54,12 +54,21 @@ import uniffi.keycove_mobile.KeycoveException
 import uniffi.keycove_mobile.deleteVault
 import uniffi.keycove_mobile.exportBackup
 import uniffi.keycove_mobile.mergeBackup
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.res.pluralStringResource
+import dev.xacnio.keycove.ui.home.glyphIcon
+import uniffi.keycove_mobile.lockedCount
+import uniffi.keycove_mobile.sectionState
+import uniffi.keycove_mobile.trashedItems
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 @Composable
-fun SettingsScreen(onBack: () -> Unit) {
+/** [onOpen] opens a tool by its route: `generator`, `audit`, `section`, `trash`. */
+fun SettingsScreen(onBack: () -> Unit, onOpen: (String) -> Unit = {}) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
     val toast = rememberToast(context)
@@ -156,6 +165,8 @@ fun SettingsScreen(onBack: () -> Unit) {
             LinkRow(null, stringResource(R.string.auto_lock), lockLabel(lockMinutes)) { choosingLock = true }
         }
 
+        ToolsSection(refresh, onOpen)
+
         SectionLabel(stringResource(R.string.section_backup))
         Panel {
             LinkRow(Icons.Outlined.Download, stringResource(R.string.save_backup), stringResource(R.string.save_backup_text)) {
@@ -220,6 +231,48 @@ fun SettingsScreen(onBack: () -> Unit) {
             },
             dismissButton = { QuietButton(stringResource(R.string.cancel), { confirmRemove = false }, color = Palette.Dim) },
         )
+    }
+}
+
+/** The desktop's sidebar tools, which have no room of their own on the phone's home. */
+@Composable
+private fun ToolsSection(refresh: Int, onOpen: (String) -> Unit) {
+    val all by Session.itemList.collectAsState()
+    val section = remember(all, refresh) {
+        try {
+            sectionState() to lockedCount().toInt()
+        } catch (_: KeycoveException) {
+            "off" to 0
+        }
+    }
+    val trash = remember(all, refresh) {
+        try {
+            trashedItems().size
+        } catch (_: KeycoveException) {
+            0
+        }
+    }
+    SectionLabel(stringResource(R.string.home_tools))
+    Panel {
+        LinkRow(glyphIcon("Sparkle"), stringResource(R.string.home_generator), stringResource(R.string.home_generator_text)) { onOpen("generator") }
+        HorizontalDivider(color = Palette.Line)
+        LinkRow(glyphIcon("ShieldCheck"), stringResource(R.string.home_audit), stringResource(R.string.home_audit_text)) { onOpen("audit") }
+        HorizontalDivider(color = Palette.Line)
+        LinkRow(
+            if (section.first == "open") Icons.Outlined.LockOpen else Icons.Outlined.Lock,
+            stringResource(R.string.home_protected_section),
+            when (section.first) {
+                "locked" -> pluralStringResource(R.plurals.home_section_locked_text, section.second, section.second)
+                "open" -> stringResource(R.string.home_section_open_text)
+                else -> stringResource(R.string.home_section_off_text)
+            },
+        ) { onOpen("section") }
+        HorizontalDivider(color = Palette.Line)
+        LinkRow(
+            glyphIcon("Trash"),
+            stringResource(R.string.home_trash),
+            if (trash == 0) stringResource(R.string.home_trash_empty_short) else pluralStringResource(R.plurals.home_trash_text, trash, trash),
+        ) { onOpen("trash") }
     }
 }
 

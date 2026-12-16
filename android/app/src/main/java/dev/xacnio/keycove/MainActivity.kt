@@ -2,6 +2,7 @@ package dev.xacnio.keycove
 
 import android.os.Bundle
 import android.view.WindowManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
@@ -12,17 +13,22 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import dev.xacnio.keycove.ui.EditLoginScreen
+import dev.xacnio.keycove.ui.EditItemScreen
 import dev.xacnio.keycove.ui.ItemDetailScreen
 import dev.xacnio.keycove.ui.KeycoveTheme
 import dev.xacnio.keycove.ui.SettingsScreen
 import dev.xacnio.keycove.ui.SetupFlow
 import dev.xacnio.keycove.ui.UnlockScreen
 import dev.xacnio.keycove.ui.VaultHome
+import dev.xacnio.keycove.ui.home.TrashScreen
+import dev.xacnio.keycove.ui.tools.AuditScreen
+import dev.xacnio.keycove.ui.tools.GeneratorScreen
+import dev.xacnio.keycove.ui.tools.SectionScreen
 
 /**
  * Dark edge-to-edge window, kept out of screenshots and the recent-apps preview (debug builds
@@ -67,11 +73,17 @@ private fun Root(activity: FragmentActivity) {
     }
 }
 
-/** The open vault: a small stack of screens, kept across rotation. */
+/**
+ * The open vault: a small stack of screens, kept across rotation. Routes: `home`,
+ * `detail:<id>`, `edit:<id>`, `new:<kind>`, `trash`, `settings`, `audit`, `section`, `generator`.
+ * System back pops.
+ */
 @Composable
 private fun Vault() {
     val context = LocalContext.current
     var stack by rememberSaveable { mutableStateOf(listOf("home")) }
+    // Screens under the top keep their state (search, category, scroll) while another is open.
+    val screens = rememberSaveableStateHolder()
     var resumed by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) {
         resumed++
@@ -82,25 +94,42 @@ private fun Vault() {
         stack = stack + screen
     }
     fun pop() {
+        val left = stack.last()
         stack = stack.dropLast(1).ifEmpty { listOf("home") }
+        // A screen that is gone for good starts fresh next time.
+        if (left !in stack) screens.removeState(left)
     }
+    // Composed before the screen, so a screen's own back handling (a sheet, a dialog) comes first.
+    BackHandler(enabled = stack.size > 1) { pop() }
     val top = stack.last()
+    screens.SaveableStateProvider(top) { Screen(top, autofillOn, ::push, ::pop) }
+}
+
+@Composable
+private fun Screen(top: String, autofillOn: Boolean, push: (String) -> Unit, pop: () -> Unit) {
+    val open = { id: String -> push("detail:$id") }
     when {
         top.startsWith("detail:") -> {
             val id = top.removePrefix("detail:")
-            ItemDetailScreen(id, onBack = ::pop, onEdit = { push("edit:$id") })
+            ItemDetailScreen(id, onBack = pop, onEdit = { push("edit:$id") })
         }
-        top.startsWith("edit:") -> EditLoginScreen(top.removePrefix("edit:").ifEmpty { null }) { saved ->
+        top.startsWith("edit:") -> EditItemScreen(top.removePrefix("edit:").ifEmpty { null }, null) { pop() }
+        top.startsWith("new:") -> EditItemScreen(null, top.removePrefix("new:").ifEmpty { "login" }) { saved ->
             pop()
-            if (saved != null && stack.last() == "home") push("detail:$saved")
+            // A new item opens on its own page, as the desktop selects it.
+            if (saved != null) open(saved)
         }
-        top == "settings" -> SettingsScreen(onBack = ::pop)
+        top == "trash" -> TrashScreen(onBack = pop, onOpen = open)
+        top == "settings" -> SettingsScreen(onBack = pop, onOpen = push)
+        top == "audit" -> AuditScreen(onBack = pop, onOpen = open)
+        top == "section" -> SectionScreen(onBack = pop, onOpen = open)
+        top == "generator" -> GeneratorScreen(onBack = pop)
         else -> VaultHome(
             autofillOn = autofillOn,
-            onOpen = { push("detail:${it.id}") },
-            onAdd = { push("edit:") },
+            onOpen = { open(it.id) },
+            onAdd = { kind -> push("new:$kind") },
             onSettings = { push("settings") },
+            onNavigate = push,
         )
     }
 }
-
