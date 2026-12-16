@@ -6,6 +6,10 @@
 // reacts to real (isTrusted) clicks. Secrets are put into fields and then dropped.
 
 (() => {
+  // HTML pages only: XML, feeds and SVG files opened on their own have no forms, and their
+  // elements cannot hold Keycove's button (no style, no shadow root).
+  if (!(document instanceof HTMLDocument) || !(document.documentElement instanceof HTMLElement)) return;
+
   // One page script per extension run. After a reload the old one is cut off from the
   // extension (`chrome.runtime.id` is gone) and a new one is injected beside it.
   const run = chrome.runtime.id + ":" + chrome.runtime.getManifest().version;
