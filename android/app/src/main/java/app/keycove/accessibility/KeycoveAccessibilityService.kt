@@ -13,7 +13,6 @@ import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
-import android.view.ViewAnimationUtils
 import android.view.ViewConfiguration
 import android.view.animation.PathInterpolator
 import android.view.WindowManager
@@ -53,7 +52,7 @@ class KeycoveAccessibilityService : AccessibilityService() {
     private var bubble: View? = null
     private var bubbleParams: WindowManager.LayoutParams? = null
     private var list: View? = null
-    private var listShape: Shape? = null
+    private var listMorph: Morph? = null
     private var listClosedAt = 0L
     private var target: Target? = null
     private var field: AccessibilityNodeInfo? = null
@@ -437,16 +436,22 @@ class KeycoveAccessibilityService : AccessibilityService() {
                 false
             }
         }
-        // The panel grows out of the tab and shrinks back into it.
-        val centerX = builder.width - builder.tabCircleFromRight
-        val centerY = (tab.y + tabHeight / 2 - params.y).coerceIn(0, height)
-        val tabRadius = builder.tabCircleRadius
-        val fullRadius = Math.hypot(centerX.toDouble(), maxOf(centerY, height - centerY).toDouble()).toFloat()
+        // The panel grows out of the tab and shrinks back into it: a rounded rectangle from the
+        // tab's bounds to the panel's, rounded at every step.
+        val tabTop = (tab.y - params.y).coerceIn(0, (height - tabHeight).coerceAtLeast(0))
+        val morph = Morph(
+            view,
+            from = android.graphics.RectF((builder.width - builder.tabWidth).toFloat(), tabTop.toFloat(), builder.width.toFloat(), (tabTop + tabHeight).toFloat()),
+            to = android.graphics.RectF(0f, 0f, builder.width.toFloat(), height.toFloat()),
+            fromRadius = builder.tabRadius,
+            toRadius = builder.panelRadius,
+            tab = { bubble },
+        )
         try {
             getSystemService(WindowManager::class.java).addView(view, params)
             view.visibility = View.INVISIBLE
             list = view
-            listShape = Shape(centerX, centerY, tabRadius, fullRadius)
+            listMorph = morph
             // Start once the new window is on screen: started earlier, its first frames are lost
             // and the panel jumps out half open.
             view.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
@@ -454,15 +459,9 @@ class KeycoveAccessibilityService : AccessibilityService() {
                     view.viewTreeObserver.removeOnPreDrawListener(this)
                     view.postOnAnimationDelayed({
                         if (list !== view || !view.isAttachedToWindow) return@postOnAnimationDelayed
-                        ViewAnimationUtils.createCircularReveal(view, centerX, centerY, tabRadius, fullRadius).apply {
-                            duration = 300
-                            interpolator = PathInterpolator(0.2f, 0f, 0f, 1f)
-                            view.visibility = View.VISIBLE
-                            start()
-                        }
-                        // A tab still fading back in from the last close stops where it is.
-                        bubble?.animate()?.cancel()
-                        bubble?.alpha = 0f
+                        morph.at(0f)
+                        view.visibility = View.VISIBLE
+                        morph.run(to = 1f, duration = 320, PathInterpolator(0.2f, 0f, 0f, 1f))
                     }, 32)
                     return true
                 }
@@ -472,15 +471,72 @@ class KeycoveAccessibilityService : AccessibilityService() {
         }
     }
 
-    /** Where the open panel grows from, to shrink it back there. */
-    private class Shape(val x: Int, val y: Int, val small: Float, val large: Float)
+    /**
+     * The panel's shape between the tab (0) and the open panel (1): its outline, which clips
+     * it, is a rounded rectangle whose right side runs past the screen edge, so only the left
+     * corners show rounded. The list fades in over the second half; the tab under it shows
+     * only near 0, where the panel has its shape, so the two hand over without a seam.
+     */
+    private class Morph(
+        private val view: View,
+        private val from: android.graphics.RectF,
+        private val to: android.graphics.RectF,
+        private val fromRadius: Float,
+        private val toRadius: Float,
+        private val tab: () -> View?,
+    ) {
+        private var fraction = 0f
+        private var animator: android.animation.ValueAnimator? = null
+        private val body: View? = view.findViewWithTag(EdgeList.BODY)
+
+        init {
+            view.clipToOutline = true
+            view.outlineProvider = object : android.view.ViewOutlineProvider() {
+                override fun getOutline(target: View, outline: android.graphics.Outline) {
+                    val f = fraction
+                    val radius = lerp(fromRadius, toRadius, f)
+                    outline.setRoundRect(
+                        lerp(from.left, to.left, f).toInt(),
+                        lerp(from.top, to.top, f).toInt(),
+                        (lerp(from.right, to.right, f) + radius).toInt(),
+                        lerp(from.bottom, to.bottom, f).toInt(),
+                        radius,
+                    )
+                }
+            }
+        }
+
+        fun at(value: Float) {
+            fraction = value
+            body?.alpha = ((value - 0.45f) / 0.55f).coerceIn(0f, 1f)
+            tab()?.alpha = (1f - value / 0.1f).coerceIn(0f, 1f)
+            view.invalidateOutline()
+        }
+
+        fun run(to: Float, duration: Long, interpolator: android.animation.TimeInterpolator, then: (() -> Unit)? = null) {
+            animator?.cancel()
+            animator = android.animation.ValueAnimator.ofFloat(fraction, to).apply {
+                this.duration = duration
+                this.interpolator = interpolator
+                addUpdateListener { at(it.animatedValue as Float) }
+                if (then != null) {
+                    addListener(object : android.animation.AnimatorListenerAdapter() {
+                        override fun onAnimationEnd(animation: android.animation.Animator) = then()
+                    })
+                }
+                start()
+            }
+        }
+
+        private fun lerp(a: Float, b: Float, f: Float) = a + (b - a) * f
+    }
 
     /** Shrinks the panel back into the tab, which then takes its place. */
     private fun hideList() {
         val view = list ?: return
-        val shape = listShape
+        val morph = listMorph
         list = null
-        listShape = null
+        listMorph = null
         listClosedAt = SystemClock.elapsedRealtime()
         val manager = getSystemService(WindowManager::class.java)
         val done = {
@@ -490,24 +546,15 @@ class KeycoveAccessibilityService : AccessibilityService() {
             } catch (_: Exception) {
             }
         }
-        if (shape == null || !view.isAttachedToWindow || view.visibility != View.VISIBLE) {
+        if (morph == null || !view.isAttachedToWindow || view.visibility != View.VISIBLE) {
             done()
             return
         }
-        val duration = 240L
-        ViewAnimationUtils.createCircularReveal(view, shape.x, shape.y, shape.large, shape.small).apply {
-            this.duration = duration
-            interpolator = PathInterpolator(0.4f, 0f, 0.2f, 1f)
-            addListener(object : android.animation.AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: android.animation.Animator) {
-                    view.visibility = View.INVISIBLE
-                    view.post { done() }
-                }
-            })
-            start()
+        val duration = 260L
+        morph.run(to = 0f, duration = duration, PathInterpolator(0.4f, 0f, 0.2f, 1f)) {
+            view.visibility = View.INVISIBLE
+            view.post { done() }
         }
-        // The tab fades in under the last of the panel, which by then has the tab's shape.
-        bubble?.animate()?.alpha(1f)?.setStartDelay(duration - 90)?.setDuration(90)?.start()
     }
 
     /** Types the focused field's part of [item]: its username, password or current code. */

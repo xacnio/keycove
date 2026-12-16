@@ -33,13 +33,10 @@ class EdgeList(private val context: Context) {
 
     val width: Int get() = dp(288)
 
-    /**
-     * The tab's rounded side as a circle: its centre from the right edge, and its radius. The
-     * panel grows from this circle and shrinks back into it, so its first and last frames are
-     * the tab itself.
-     */
-    val tabCircleFromRight: Int get() = dp(46 - 32)
-    val tabCircleRadius: Float get() = dp(32).toFloat()
+    /** The tab's size and corner radius, and the panel's: the panel morphs between the two. */
+    val tabWidth: Int get() = dp(46)
+    val tabRadius: Float get() = dp(32).toFloat()
+    val panelRadius: Float get() = dp(24).toFloat()
 
     /**
      * The panel the tab opens into: flat against the right edge of the screen, its header in the
@@ -96,6 +93,7 @@ class EdgeList(private val context: Context) {
         val body = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(6), dp(6), dp(6), dp(6))
+            tag = BODY
         }
         root.addView(body, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         if (rows.isEmpty() && empty != null) {
@@ -181,4 +179,9 @@ class EdgeList(private val context: Context) {
     }
 
     fun dp(value: Int) = (value * density).toInt()
+
+    companion object {
+        /** Tag of the panel's list part, faded in once the panel has grown. */
+        const val BODY = "body"
+    }
 }
