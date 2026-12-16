@@ -24,6 +24,7 @@ mod audit_page;
 mod backup_page;
 mod cert_rows;
 mod custom_rows;
+pub(crate) mod file_rows;
 mod bridge_api;
 mod cloud_sync;
 mod look_sync;
@@ -113,6 +114,10 @@ pub struct VaultView {
     authenticators: Vec<(ItemId, SharedString, SharedString, Totp)>,
     /// The linking panel lists every candidate, not just the matching ones.
     link_open: bool,
+    /// The file whose Remove button is showing, waiting for a second click.
+    removing_file: Option<String>,
+    /// The selected file item's picture, opened to show; dropped with the details.
+    file_preview: Option<(String, std::sync::Arc<gpui::Image>)>,
     /// The small window a login from the browser is typed in, while it is open.
     quick_add: Option<gpui::WindowHandle<gpui_component::Root>>,
     /// The open "save this login?" window, if any.
@@ -176,6 +181,8 @@ impl VaultView {
             revealed: None,
             authenticators: Vec::new(),
             link_open: false,
+            removing_file: None,
+            file_preview: None,
             quick_add: None,
             save_offer: None,
             totp_offer: None,
@@ -212,13 +219,15 @@ impl VaultView {
             "generator" => self.set_category(Category::Generator, cx),
             "card" => self.set_category(Category::Kind(ItemKind::Card), cx),
             "note" => self.set_category(Category::Kind(ItemKind::Note), cx),
-            "server" | "database" | "wallet" | "wallet-seed" | "wifi" | "wifi-qr" | "license" | "cert" | "cert-soon" | "apikey-json" | "other" | "edit-other" | "ssh-pq" | "apps" | "edit-apps" | "edit-apps-form" => {
+            "files" => self.set_category(Category::Kind(ItemKind::Document), cx),
+            "server" | "database" | "wallet" | "wallet-seed" | "wifi" | "wifi-qr" | "license" | "cert" | "cert-soon" | "apikey-json" | "other" | "edit-other" | "files-photo" | "ssh-pq" | "apps" | "edit-apps" | "edit-apps-form" => {
                 let title = match page {
                     "apps" | "edit-apps" | "edit-apps-form" => "Discord",
                     "ssh-pq" => "Yedek sunucu (kuantum sonrası)",
                     "cert" => "keycove.test",
                     "apikey-json" => "keycove-demo · Google Cloud",
                     "other" | "edit-other" => "Spor salonu",
+                    "files-photo" => "Tapu fotoğrafı",
                     "cert-soon" => "rsa.keycove.test",
                     "server" => "Prod web sunucusu",
                     "database" => "Müşteri veritabanı",
@@ -542,6 +551,8 @@ impl VaultView {
         self.details = None;
         self.notes_view = None;
         self.link_open = false;
+        self.removing_file = None;
+        self.file_preview = None;
         self.selected = id;
         if let Some(id) = id {
             match self.vault().details(id) {
@@ -624,6 +635,11 @@ impl VaultView {
     }
 
     fn open_editor(&mut self, id: Option<ItemId>, window: &mut Window, cx: &mut Context<Self>) {
+        // A new file is picked from disk; it needs no form.
+        if id.is_none() && self.category == Category::Kind(ItemKind::Document) {
+            self.pick_new_files(window, cx);
+            return;
+        }
         let kind = match self.category {
             Category::Kind(kind) => kind,
             Category::Authenticator => ItemKind::Authenticator,
@@ -818,6 +834,7 @@ fn nav_entries() -> Vec<NavEntry> {
         entry("card", "Card", t("Cards"), Category::Kind(ItemKind::Card), NavGroup::Categories),
         entry("identity", "Identity", t("Identities"), Category::Kind(ItemKind::Identity), NavGroup::Categories),
         entry("note", "Note", t("Notes"), Category::Kind(ItemKind::Note), NavGroup::Categories),
+        entry("document", "File", t("Files"), Category::Kind(ItemKind::Document), NavGroup::Categories),
         entry("other", "Tag", t("Other"), Category::Kind(ItemKind::Other), NavGroup::Categories),
     ];
     for kind in crate::item_kinds::TECHNICAL {
@@ -1255,7 +1272,7 @@ impl VaultView {
         if let Some(editor) = &self.editor {
             return div().flex_1().min_w_0().h_full().child(editor.clone()).into_any_element();
         }
-        let Some((id, details)) = self.details.as_ref() else {
+        let Some((id, _)) = self.details.as_ref() else {
             return div()
                 .flex_1()
                 .flex()
@@ -1270,6 +1287,10 @@ impl VaultView {
                 .into_any_element();
         };
         let id = *id;
+        self.load_preview();
+        let Some((_, details)) = self.details.as_ref() else {
+            return div().into_any_element();
+        };
         let notes_view = details.notes.as_ref().map(|notes| {
             self.notes_view
                 .get_or_insert_with(|| {
@@ -1361,6 +1382,12 @@ impl VaultView {
         if !second.is_empty() {
             groups.push(group(second));
         }
+        let files = self.files_group(id, overview.kind, &details.files, overview.trashed, cx);
+        // A file item leads with its file.
+        if let Some(files) = files {
+            let at = if overview.kind == ItemKind::Document { 0 } else { groups.len() };
+            groups.insert(at, files);
+        }
         if !overview.trashed
             && let Some(link) = self.render_link(id, cx)
         {
@@ -1398,6 +1425,10 @@ impl VaultView {
                             .gap(px(4.))
                             .when(!trashed, |actions| {
                                 actions
+                                    .child(
+                                        icon_button("attach", "Paperclip", DIM)
+                                            .on_click(cx.listener(move |this, _, window, cx| this.pick_files(id, window, cx))),
+                                    )
                                     .child(
                                         icon_button("favorite", if favorite { "StarFilled" } else { "Star" }, if favorite { WARN } else { DIM })
                                             .on_click(cx.listener(move |this, _, _, cx| this.toggle_favorite(id, cx))),
@@ -2052,7 +2083,7 @@ fn list_heading(name: &str, count: usize) -> AnyElement {
 /// The little picture before an item's title: a card for cards, the site's icon for logins
 /// that have one, a letter for the rest.
 pub(crate) fn item_badge(overview: &keycove_core::model::Overview, size: f32) -> AnyElement {
-    if overview.kind.has_values() && overview.icon().is_none() {
+    if (overview.kind.has_values() || overview.kind == ItemKind::Document) && overview.icon().is_none() {
         return theme::glyph_tile(crate::item_kinds::glyph(overview.kind), size);
     }
     if overview.kind != ItemKind::Card {

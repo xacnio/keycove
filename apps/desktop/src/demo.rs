@@ -209,6 +209,22 @@ fn seed(vault: &mut UnlockedVault) {
             ..Default::default()
         },
     );
+    // Two files on it: the membership contract and a photo of the card.
+    let gym = vault.entries().iter().find(|entry| entry.overview.title == "Spor salonu").map(|entry| entry.id);
+    if let Some(id) = gym {
+        let _ = vault.attach(id, "Üyelik sözleşmesi.pdf", &vec![b'%'; 182_400]);
+        let _ = vault.attach(id, "Üye kartı.jpg", &vec![0xff; 48_120]);
+    }
+    // The Files category: a photo and a document.
+    use crate::vault_view::file_rows::add_file_item;
+    let _ = add_file_item(vault, "Tapu fotoğrafı", "Tapu fotoğrafı.jpg", include_bytes!("../assets/backgrounds/aurora.jpg"), None);
+    let _ = add_file_item(
+        vault,
+        "Kira sözleşmesi",
+        "Kira sözleşmesi.pdf",
+        &vec![b'%'; 254_000],
+        Some(SecretString::new("Noter onaylı, 2026")),
+    );
     seed_technical(vault);
 }
 

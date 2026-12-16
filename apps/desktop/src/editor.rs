@@ -540,6 +540,7 @@ impl Editor {
             backup_codes,
             fields,
             values,
+            files,
             extra,
             ..
         } = details;
@@ -549,6 +550,7 @@ impl Editor {
         // What the form has no field for is written back as it was.
         self.kept = Details {
             values,
+            files,
             extra,
             ..Details::default()
         };
@@ -1100,6 +1102,7 @@ impl Editor {
         details.totp = totp;
         details.fields = custom;
         details.extra = std::mem::take(&mut self.kept.extra);
+        details.files = std::mem::take(&mut self.kept.files);
         if !kind.has_values() {
             details.values = std::mem::take(&mut self.kept.values);
         }
