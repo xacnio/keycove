@@ -165,6 +165,18 @@ impl VaultView {
         cx.notify();
     }
 
+    /// Adds or removes a site from the ones where the browser never offers to save.
+    pub(super) fn set_never_save(&mut self, domain: &str, on: bool, cx: &mut Context<Self>) {
+        let domain = domain.to_owned();
+        self.set_setting(cx, |settings| {
+            settings.never_save.retain(|site| *site != domain);
+            if on {
+                settings.never_save.push(domain);
+                settings.never_save.sort();
+            }
+        });
+    }
+
     /// Asks the system once whether Hello can be used here.
     pub(super) fn check_hello(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
@@ -376,7 +388,7 @@ impl VaultView {
             Section::Security => vec![self.render_security(cx), self.render_hello(cx), self.render_password(cx)],
             Section::Sync => vec![self.render_sync(cx), self.render_backup(cx)],
             Section::Import => vec![self.render_import(cx)],
-            Section::Browser => vec![self.render_browsers(cx)],
+            Section::Browser => vec![self.render_browsers(cx), self.render_never_save(cx)],
             Section::App => vec![self.render_background(cx)],
             Section::About => vec![render_about(), render_notices()],
         };
@@ -684,6 +696,38 @@ impl VaultView {
             "Globe",
             "Tarayıcı eklentisi",
             "Chrome, Edge ve Brave'de girişleri doldurur, yeni girişleri kaydetmeyi önerir. Yalnız senin onayladığın tarayıcılar bağlanabilir.",
+            body.into_any_element(),
+        )
+    }
+
+    fn render_never_save(&self, cx: &mut Context<Self>) -> AnyElement {
+        let sites = &self.settings.never_save;
+        let body = if sites.is_empty() {
+            div()
+                .text_size(px(12.))
+                .text_color(rgb(MUTE))
+                .child("Kaydetme önerisinde \"Bu sitede sorma\" dediğin siteler burada listelenir.")
+        } else {
+            well().px(px(12.)).py(px(4.)).flex().flex_col().children(sites.iter().map(|site| {
+                let domain = site.clone();
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .py(px(5.))
+                    .child(icon("Globe", MUTE, 14.))
+                    .child(div().flex_1().text_size(px(12.5)).child(site.clone()))
+                    .child(
+                        theme::secondary_button(SharedString::from(format!("never-{site}")))
+                            .child("Yeniden sor")
+                            .on_click(cx.listener(move |this, _, _, cx| this.set_never_save(&domain, false, cx))),
+                    )
+            }))
+        };
+        section(
+            "EyeOff",
+            "Kaydetme sorulmayan siteler",
+            "Bu sitelerde yeni giriş için kaydetme önerilmez. Kayıtlı girişlerin parolası değişirse güncellemek yine sorulur.",
             body.into_any_element(),
         )
     }

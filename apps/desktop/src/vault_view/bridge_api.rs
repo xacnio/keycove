@@ -3,7 +3,9 @@
 use super::VaultView;
 use gpui::Context;
 use keycove_bridge::{ErrorCode, LoginSummary, Request, Response, SaveState};
-use keycove_core::model::{Details, ItemKind, Overview, PastPassword, UrlMatch, host_of, same_site, site_name};
+use keycove_core::model::{
+    Details, ItemKind, Overview, PastPassword, UrlMatch, host_of, registrable_domain, same_site, site_name,
+};
 use keycove_core::{ItemId, SecretString};
 
 fn parse_id(hex: &str) -> Option<ItemId> {
@@ -106,6 +108,8 @@ impl VaultView {
             }
             Request::Check { url, username, password } => {
                 let state = match self.find_login(&url, &username) {
+                    // "Never on this site" stops new logins; a saved one still gets its new password.
+                    None if self.never_saves(&url) => SaveState::Ignored,
                     None => SaveState::New,
                     Some((_, details)) => {
                         if details.password.as_ref().map(SecretString::expose) == Some(password.expose()) {
@@ -123,6 +127,17 @@ impl VaultView {
                 username,
                 password,
             } => self.save_from_browser(&url, &title, username, password, cx),
+            Request::NeverSave { url } => {
+                if !is_web(&url) {
+                    return Response::error(ErrorCode::BadRequest, "geçersiz adres");
+                }
+                let domain = registrable_domain(&url);
+                if !self.never_saves(&url) {
+                    self.set_never_save(&domain, true, cx);
+                }
+                self.notify_toast(format!("{domain} için kaydetme artık sorulmayacak"), cx);
+                Response::Ok
+            }
             Request::Generate { rules } => {
                 use keycove_core::generator::{DEFAULT_SYMBOLS, PasswordRules, symbol_mask};
                 let rules = rules.map_or_else(PasswordRules::default, |rules| PasswordRules {
@@ -172,6 +187,11 @@ impl VaultView {
         Ok(id)
     }
 
+    /// Whether the person asked never to be offered saving on this page's site.
+    fn never_saves(&self, url: &str) -> bool {
+        self.settings.never_save.contains(&registrable_domain(url))
+    }
+
     /// The login for this site with this username, with its secrets.
     fn find_login(&self, url: &str, username: &SecretString) -> Option<(ItemId, Details)> {
         let vault = self.vault.as_ref()?;
@@ -197,7 +217,7 @@ impl VaultView {
         password: SecretString,
         cx: &mut Context<Self>,
     ) -> Response {
-        if password.is_empty() || !(url.starts_with("https://") || url.starts_with("http://")) {
+        if password.is_empty() || !is_web(url) {
             return Response::error(ErrorCode::BadRequest, "eksik bilgi");
         }
         // Same site and same username: this is a password change.
@@ -260,6 +280,10 @@ impl VaultView {
             Err(error) => Response::error(ErrorCode::Failed, error.to_string()),
         }
     }
+}
+
+fn is_web(url: &str) -> bool {
+    (url.starts_with("https://") || url.starts_with("http://")) && url.len() <= 2048
 }
 
 /// `https://accounts.example.com/login?x` → `https://accounts.example.com`

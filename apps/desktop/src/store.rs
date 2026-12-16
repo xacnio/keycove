@@ -68,6 +68,8 @@ pub struct Settings {
     pub lock_with_system: bool,
     /// Closing the window keeps Keycove running in the notification area.
     pub close_to_tray: bool,
+    /// Sites (registrable domains) where the browser never offers to save a login.
+    pub never_save: Vec<String>,
 }
 
 impl Default for Settings {
@@ -78,6 +80,7 @@ impl Default for Settings {
             reveal_seconds: 15,
             lock_with_system: true,
             close_to_tray: true,
+            never_save: Vec::new(),
         }
     }
 }

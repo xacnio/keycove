@@ -86,6 +86,8 @@ pub enum Request {
         username: SecretString,
         password: SecretString,
     },
+    /// The person chose "never on this site": stop offering to save logins on `url`'s site.
+    NeverSave { url: String },
     /// Open Keycove's editor on a new login for `url`; the person types and saves it there.
     NewLogin { url: String },
     /// A new password, with the default rules unless the extension sends its own.
@@ -161,6 +163,8 @@ pub enum SaveState {
     Changed,
     /// Already saved as typed.
     Same,
+    /// The person asked never to be offered saving on this site.
+    Ignored,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -310,6 +314,15 @@ mod tests {
         .unwrap();
         assert_eq!(envelope.client.as_deref(), Some("c1"));
         assert!(matches!(envelope.request, Request::Pair { ref code, .. } if code == "491 340"));
+    }
+
+    #[test]
+    fn parses_never_save_and_its_state() {
+        let envelope: Envelope =
+            serde_json::from_str(r#"{"id":4,"type":"never_save","url":"https://shop.example.com/login"}"#).unwrap();
+        assert!(matches!(envelope.request, Request::NeverSave { ref url } if url.ends_with("/login")));
+        let reply = serde_json::to_string(&Response::Checked { state: SaveState::Ignored }).unwrap();
+        assert_eq!(reply, r#"{"type":"checked","state":"ignored"}"#);
     }
 
     #[test]
