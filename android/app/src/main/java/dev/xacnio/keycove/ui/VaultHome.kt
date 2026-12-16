@@ -1,13 +1,14 @@
 package dev.xacnio.keycove.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -21,10 +22,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Sort
@@ -39,7 +39,6 @@ import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Star
-import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
@@ -80,22 +79,16 @@ import dev.xacnio.keycove.Session
 import dev.xacnio.keycove.ui.home.AddItemSheet
 import dev.xacnio.keycove.ui.home.CardChip
 import dev.xacnio.keycove.ui.home.Category
-import dev.xacnio.keycove.ui.home.CategoryChip
-import dev.xacnio.keycove.ui.home.CategorySheet
+import dev.xacnio.keycove.ui.home.CategoryGrid
 import dev.xacnio.keycove.ui.home.ExpiryTag
 import dev.xacnio.keycove.ui.home.FavoriteColor
 import dev.xacnio.keycove.ui.home.GeneratorColor
 import dev.xacnio.keycove.ui.home.HomeRow
 import dev.xacnio.keycove.ui.home.ItemBadge
 import dev.xacnio.keycove.ui.home.Kinds
-import dev.xacnio.keycove.ui.home.ListHeading
-import dev.xacnio.keycove.ui.home.LockedNote
 import dev.xacnio.keycove.ui.home.RowActions
 import dev.xacnio.keycove.ui.home.SectionInfo
 import dev.xacnio.keycove.ui.home.cardWidth
-import dev.xacnio.keycove.ui.home.categoryColor
-import dev.xacnio.keycove.ui.home.categoryIcon
-import dev.xacnio.keycove.ui.home.categoryLabel
 import dev.xacnio.keycove.ui.home.glyphIcon
 import kotlinx.coroutines.launch
 import uniffi.keycove_mobile.Item
@@ -122,7 +115,7 @@ fun Item.fits(query: String): Boolean {
 }
 
 /** Which cards the card list shows, as on desktop. */
-private enum class CardFilter(val label: Int) {
+internal enum class CardFilter(val label: Int) {
     All(R.string.home_card_all),
     Credit(R.string.home_card_credit),
     Debit(R.string.home_card_debit),
@@ -140,37 +133,15 @@ private enum class CardFilter(val label: Int) {
     }
 }
 
-private fun sorted(items: List<Item>, sort: String): List<Item> = when (sort) {
+internal fun sorted(items: List<Item>, sort: String): List<Item> = when (sort) {
     Category.SORT_NAME -> items.sortedBy { it.title.lowercase() }
     Category.SORT_CHANGED -> items.sortedByDescending { it.updatedAt }
     else -> items.sortedByDescending { if (it.usedAt > 0) it.usedAt else it.updatedAt }
 }
 
-/**
- * The open vault: search, the categories as a chip row (all of them, with tags, tools and the
- * trash, in a sheet behind the first chip), the list, and "New" for every kind.
- * [onNavigate] opens another screen by its route: `trash`, `settings`, `audit`, `section`, `generator`.
- */
+/** The protected section and the trash as home shows them; read again on resume and whenever items change. */
 @Composable
-fun VaultHome(
-    autofillOn: Boolean,
-    onOpen: (Item) -> Unit,
-    onAdd: (kind: String) -> Unit,
-    onSettings: () -> Unit,
-    onNavigate: (String) -> Unit = {},
-) {
-    val context = LocalContext.current
-    val toast = rememberToast(context)
-    val scope = rememberCoroutineScope()
-    val snackbar = remember { SnackbarHostState() }
-    val all by Session.itemList.collectAsState()
-    var query by rememberSaveable { mutableStateOf("") }
-    var chosen by rememberSaveable { mutableStateOf(Category.saved) }
-    var sort by rememberSaveable { mutableStateOf(Category.sort) }
-    var cardFilter by rememberSaveable { mutableStateOf(CardFilter.All) }
-    var picking by rememberSaveable { mutableStateOf(false) }
-    var adding by rememberSaveable { mutableStateOf(false) }
-    var menu by remember { mutableStateOf(false) }
+internal fun rememberPlaces(all: List<Item>): Pair<SectionInfo, Int> {
     var resumed by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) {
         resumed++
@@ -190,31 +161,18 @@ fun VaultHome(
             0
         }
     }
-    // A kind or tag that lost its last item shows All, but stays chosen for when it comes back.
-    val category = if (Category.valid(chosen, all)) chosen else Category.ALL
-    fun choose(next: String) {
-        chosen = next
-        Category.saved = next
-        cardFilter = CardFilter.All
-    }
-    val isCards = category == Category.kind("card")
-    val shown = remember(all, query, category, sort, cardFilter) {
-        sorted(all.filter { Category.accepts(category, it) && it.fits(query) && (!isCards || cardFilter.keeps(it)) }, sort)
-    }
-    val (everyday, technical) = remember(all) { Category.groups(all) }
-    val tags = remember(all) { Category.tags(all) }
-    val listState = rememberLazyListState()
-    // Back to the top when the list changes what it shows, not when coming back to home.
-    val listKey = "$category|$sort|$cardFilter"
-    var shownKey by rememberSaveable { mutableStateOf(listKey) }
-    LaunchedEffect(listKey) {
-        if (shownKey != listKey) listState.scrollToItem(0)
-        shownKey = listKey
-    }
+    return section to trashCount
+}
 
+/** What a list's rows do: open, star, and move to the trash with Undo in [snackbar]. */
+@Composable
+internal fun rememberRowActions(onOpen: (Item) -> Unit, snackbar: SnackbarHostState): RowActions {
+    val context = LocalContext.current
+    val toast = rememberToast(context)
+    val scope = rememberCoroutineScope()
     val movedText = stringResource(R.string.home_moved_to_trash)
     val undoText = stringResource(R.string.home_undo)
-    val actions = RowActions(
+    return RowActions(
         open = onOpen,
         favorite = { item ->
             try {
@@ -246,6 +204,76 @@ fun VaultHome(
         },
         toast = toast,
     )
+}
+
+/** The Undo bar and the "New item" button, over the bottom of a list. */
+@Composable
+internal fun BoxScope.ListOverlay(snackbar: SnackbarHostState, onAdd: () -> Unit) {
+    SnackbarHost(
+        snackbar,
+        Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 84.dp),
+    ) { data ->
+        Snackbar(
+            data,
+            shape = RoundedCornerShape(14.dp),
+            containerColor = Palette.Raised,
+            contentColor = Palette.Text,
+            actionColor = Palette.AccentText,
+        )
+    }
+    FloatingActionButton(
+        onClick = onAdd,
+        containerColor = Palette.Accent,
+        contentColor = Color.White,
+        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(20.dp),
+    ) {
+        Icon(Icons.Outlined.Add, contentDescription = stringResource(R.string.home_new_item))
+    }
+}
+
+/**
+ * Keeps [state] where it was when coming back to the screen, and goes to the top only when
+ * [key] (what the list shows) changes.
+ */
+@Composable
+internal fun ScrollToTopOn(key: String, state: LazyListState) {
+    var shownKey by rememberSaveable { mutableStateOf(key) }
+    LaunchedEffect(key) {
+        if (shownKey != key) state.scrollToItem(0)
+        shownKey = key
+    }
+}
+
+/**
+ * The open vault's home: search across everything on top, then the places in the vault as a
+ * grid of boxes (each opens its list), and the few items used last, one tap away.
+ * [onNavigate] opens another screen by its route: `list:<category>`, `trash`, `settings`,
+ * `audit`, `section`, `generator`.
+ */
+@Composable
+fun VaultHome(
+    autofillOn: Boolean,
+    onOpen: (Item) -> Unit,
+    onAdd: (kind: String) -> Unit,
+    onSettings: () -> Unit,
+    onNavigate: (String) -> Unit = {},
+) {
+    val snackbar = remember { SnackbarHostState() }
+    val all by Session.itemList.collectAsState()
+    var query by rememberSaveable { mutableStateOf("") }
+    var sort by rememberSaveable { mutableStateOf(Category.sort) }
+    var adding by rememberSaveable { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    val (section, trashCount) = rememberPlaces(all)
+    val actions = rememberRowActions(onOpen, snackbar)
+    val searching = query.isNotBlank()
+    val results = remember(all, query, sort) { if (searching) sorted(all.filter { it.fits(query) }, sort) else emptyList() }
+    val recent = remember(all) { sorted(all, Category.SORT_USED).take(5) }
+    val listState = rememberLazyListState()
+    ScrollToTopOn("$searching|$sort", listState)
+    // Back leaves the search first.
+    BackHandler(enabled = searching) { query = "" }
 
     Backdrop {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
@@ -270,58 +298,10 @@ fun VaultHome(
                 }
             }
             SearchBar(query, { query = it }, Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
-            Row(
-                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                // Everything, the tools and the trash included, in a sheet.
-                Box(
-                    Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(Palette.Field)
-                        .border(1.dp, Palette.Line, CircleShape)
-                        .clickable { picking = true },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Outlined.Tune, stringResource(R.string.home_categories), tint = Palette.Dim, modifier = Modifier.size(18.dp))
-                }
-                val chips = buildList {
-                    add(Category.ALL)
-                    if (all.any { it.favorite }) add(Category.FAVORITES)
-                    addAll(everyday)
-                    addAll(technical)
-                    addAll(tags.map { Category.tag(it) })
-                }
-                chips.forEach { option ->
-                    CategoryChip(
-                        categoryIcon(option),
-                        categoryColor(option),
-                        categoryLabel(option),
-                        all.count { Category.accepts(option, it) },
-                        option == category,
-                    ) { choose(option) }
-                }
-                if (section.state == "locked") {
-                    CategoryChip(glyphIcon("Lock"), Palette.Warn, stringResource(R.string.home_protected), section.lockedCount, false) { onNavigate("section") }
-                }
-                if (trashCount > 0) {
-                    CategoryChip(glyphIcon("Trash"), Palette.Dim, stringResource(R.string.home_trash), trashCount, false) { onNavigate("trash") }
-                }
-            }
-            ListHeader(category, shown.size, sort) {
-                sort = it
-                Category.sort = it
-            }
-            if (isCards) {
-                Row(
-                    Modifier.horizontalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    CardFilter.entries.forEach { filter ->
-                        SmallChoice(stringResource(filter.label), filter == cardFilter) { cardFilter = filter }
-                    }
+            if (searching) {
+                ListHeader(stringResource(R.string.home_results), results.size, sort) {
+                    sort = it
+                    Category.sort = it
                 }
             }
             Box(Modifier.weight(1f)) {
@@ -330,68 +310,36 @@ fun VaultHome(
                     state = listState,
                     contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 104.dp),
                 ) {
-                    if (!autofillOn && query.isEmpty() && category == Category.ALL) {
-                        item(key = "banner") { AutofillBanner(onSettings) }
-                    }
-                    val codes = category == Category.CODES
-                    if (isCards) {
-                        // Grouped by bank, as on desktop; cards of an unknown bank come last.
-                        val groups = shown.groupBy { it.card?.issuer.orEmpty() }.toList()
-                            .sortedWith(compareBy({ it.first.isEmpty() }, { it.first.lowercase() }))
-                        groups.forEach { (bank, members) ->
-                            item(key = "bank:$bank") {
-                                ListHeading(bank.ifEmpty { stringResource(R.string.home_other_bank) }, members.size)
-                            }
-                            items(members, key = { it.id }) { item -> HomeRow(item, actions, codes) }
+                    if (searching) {
+                        items(results, key = { it.id }) { item -> HomeRow(item, actions, false) }
+                        if (results.isEmpty()) {
+                            item(key = "empty") { EmptyList(all.isEmpty(), true) }
                         }
                     } else {
-                        items(shown, key = { it.id }) { item -> HomeRow(item, actions, codes) }
-                    }
-                    if (category == Category.ALL && query.isEmpty() && section.state == "locked" && section.lockedCount > 0) {
-                        item(key = "locked") { LockedNote(section.lockedCount) { onNavigate("section") } }
-                    }
-                    if (shown.isEmpty()) {
-                        item(key = "empty") { EmptyList(all.isEmpty(), query.isNotEmpty()) }
+                        if (!autofillOn) {
+                            item(key = "banner") { AutofillBanner(onSettings) }
+                        }
+                        item(key = "grid") {
+                            Column(Modifier.padding(horizontal = 8.dp)) {
+                                CategoryGrid(all, section, trashCount, onPick = { onNavigate("list:$it") }, onNavigate = onNavigate)
+                            }
+                        }
+                        if (all.isEmpty()) {
+                            item(key = "empty") { EmptyList(vaultEmpty = true, searching = false) }
+                        } else {
+                            item(key = "recent") {
+                                SectionLabel(stringResource(R.string.home_recent), Modifier.padding(start = 8.dp, top = 22.dp))
+                            }
+                            items(recent, key = { it.id }) { item -> HomeRow(item, actions, false) }
+                        }
                     }
                 }
-                SnackbarHost(
-                    snackbar,
-                    Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 84.dp),
-                ) { data ->
-                    Snackbar(
-                        data,
-                        shape = RoundedCornerShape(14.dp),
-                        containerColor = Palette.Raised,
-                        contentColor = Palette.Text,
-                        actionColor = Palette.AccentText,
-                    )
-                }
-                FloatingActionButton(
-                    onClick = { adding = true },
-                    containerColor = Palette.Accent,
-                    contentColor = Color.White,
-                    shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(20.dp),
-                ) {
-                    Icon(Icons.Outlined.Add, contentDescription = stringResource(R.string.home_new_item))
-                }
+                ListOverlay(snackbar) { adding = true }
             }
         }
-        if (picking) {
-            CategorySheet(
-                all, category, section, trashCount,
-                onPick = ::choose,
-                onNavigate = { route ->
-                    picking = false
-                    onNavigate(route)
-                },
-                onClosed = { picking = false },
-            )
-        }
         if (adding) {
-            val first = Category.kindOf(category) ?: if (category == Category.CODES) "authenticator" else null
             AddItemSheet(
-                first,
+                null,
                 onPick = { kind ->
                     adding = false
                     onAdd(kind)
@@ -402,15 +350,15 @@ fun VaultHome(
     }
 }
 
-/** The category's name and count, and how the list is sorted. */
+/** What the list shows and how many, and how it is sorted. */
 @Composable
-private fun ListHeader(category: String, count: Int, sort: String, onSort: (String) -> Unit) {
+internal fun ListHeader(label: String, count: Int, sort: String, onSort: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(categoryLabel(category), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        Text(label, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
         Spacer(Modifier.width(8.dp))
         Text(count.toString(), color = Palette.Mute, fontFamily = GeistMono, style = MaterialTheme.typography.labelMedium)
         Spacer(Modifier.weight(1f))
@@ -450,7 +398,7 @@ private fun sortLabel(sort: String): String = stringResource(
 
 /** The tools behind ⋮: the generator, the security check, the protected section, the trash. */
 @Composable
-private fun OverflowMenu(expanded: Boolean, onDismiss: () -> Unit, section: SectionInfo, trashCount: Int, onNavigate: (String) -> Unit) {
+internal fun OverflowMenu(expanded: Boolean, onDismiss: () -> Unit, section: SectionInfo, trashCount: Int, onNavigate: (String) -> Unit) {
     val context = LocalContext.current
     val toast = rememberToast(context)
     val lockedText = stringResource(R.string.home_section_locked)
@@ -501,7 +449,7 @@ private fun OverflowMenu(expanded: Boolean, onDismiss: () -> Unit, section: Sect
 }
 
 @Composable
-private fun SmallChoice(label: String, selected: Boolean, onClick: () -> Unit) {
+internal fun SmallChoice(label: String, selected: Boolean, onClick: () -> Unit) {
     val shape = RoundedCornerShape(9.dp)
     Box(
         Modifier
@@ -516,12 +464,12 @@ private fun SmallChoice(label: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun SearchBar(query: String, onChange: (String) -> Unit, modifier: Modifier = Modifier) {
+internal fun SearchBar(query: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, hint: String? = null) {
     TextField(
         value = query,
         onValueChange = onChange,
         modifier = modifier.fillMaxWidth().border(1.dp, Palette.Line, FieldShape),
-        placeholder = { Text(stringResource(R.string.search_hint), color = Palette.Mute) },
+        placeholder = { Text(hint ?: stringResource(R.string.search_hint), color = Palette.Mute, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         leadingIcon = { Icon(Icons.Outlined.Search, null, tint = Palette.Mute) },
         trailingIcon = if (query.isNotEmpty()) {
             { IconButton(onClick = { onChange("") }) { Icon(Icons.Outlined.Close, stringResource(R.string.clear), tint = Palette.Dim) } }
@@ -604,7 +552,7 @@ fun hostOf(url: String): String =
     url.substringAfter("://").substringBefore('/').substringBefore('?').removePrefix("www.")
 
 @Composable
-private fun AutofillBanner(onSettings: () -> Unit) {
+internal fun AutofillBanner(onSettings: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -626,9 +574,9 @@ private fun AutofillBanner(onSettings: () -> Unit) {
 }
 
 @Composable
-private fun EmptyList(vaultEmpty: Boolean, searching: Boolean) {
+internal fun EmptyList(vaultEmpty: Boolean, searching: Boolean) {
     Column(
-        Modifier.fillMaxWidth().padding(top = 72.dp),
+        Modifier.fillMaxWidth().padding(top = if (vaultEmpty && !searching) 40.dp else 72.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(

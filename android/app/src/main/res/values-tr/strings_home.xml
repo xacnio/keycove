@@ -33,6 +33,13 @@
     <string name="home_badge_expired">SÜRESİ DOLDU</string>
     <string name="home_badge_expiring">SÜRESİ DOLUYOR</string>
     <string name="home_add_with_plus">+ ile bir tane ekle.</string>
+    <string name="home_recent">Son kullanılanlar</string>
+    <string name="home_results">Sonuçlar</string>
+    <string name="home_items">Öğeler</string>
+    <string name="home_search_in">%1$s içinde ara</string>
+    <string name="home_switch_category">Kategoriyi değiştir</string>
+    <string name="home_choose_kind">Bu ne?</string>
+    <string name="home_choose_kind_hint">Başlık, notlar, alanlar ve etiketler olduğu gibi kalır.</string>
 
     <string name="home_moved_to_trash">Çöp kutusuna taşındı</string>
     <string name="home_undo">Geri al</string>
