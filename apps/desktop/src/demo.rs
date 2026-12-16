@@ -202,6 +202,24 @@ fn valued(
 
 fn seed_technical(vault: &mut UnlockedVault) {
     seed_certificates(vault);
+    // A service account's shape with a made-up key.
+    let json = r#"{
+  "type": "service_account",
+  "project_id": "keycove-demo",
+  "private_key_id": "5f2c9a0e7b1d4c3a",
+  "private_key": "-----BEGIN PRIVATE KEY-----\nDEMO-NOT-A-REAL-KEY\n-----END PRIVATE KEY-----\n",
+  "client_email": "deploy@keycove-demo.iam.gserviceaccount.com",
+  "client_id": "104857600000000000000"
+}"#;
+    valued(
+        vault,
+        ItemKind::ApiKey,
+        "keycove-demo · Google Cloud",
+        "deploy@keycove-demo.iam.gserviceaccount.com",
+        Some("deploy@keycove-demo.iam.gserviceaccount.com"),
+        None,
+        &[("json", json)],
+    );
     // A real key, made for the demo vault only.
     if let Ok((private_key, info)) = keycove_ssh::generate("alperen@laptop", None) {
         let short: String = info.fingerprint.trim_start_matches("SHA256:").chars().take(12).collect();

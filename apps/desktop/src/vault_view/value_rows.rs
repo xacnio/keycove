@@ -45,6 +45,19 @@ impl VaultView {
         if kind == ItemKind::Certificate {
             rows.extend(self.cert_rows(details, cx));
         }
+        if kind == ItemKind::ApiKey
+            && let Ok(Some(key)) = kinds::read_json_key(details.value("json"))
+        {
+            let mut chips = vec![theme::chip(key.kind, "Key", true).into_any_element()];
+            if !key.project.is_empty() {
+                chips.push(theme::chip(format!("Proje: {}", key.project), "Folder", false).into_any_element());
+            }
+            if !key.key_id.is_empty() {
+                let short: String = key.key_id.chars().take(10).collect();
+                chips.push(theme::chip(format!("Anahtar: {short}…"), "Key", false).into_any_element());
+            }
+            rows.push(row("JSON anahtar", div().flex().flex_wrap().gap(px(6.)).children(chips), Vec::new()));
+        }
         let protocol = details.value("protocol");
         for spec in kinds::specs(kind) {
             if !kinds::applies(spec.key, protocol) {
@@ -69,7 +82,7 @@ impl VaultView {
                 }
                 key => {
                     if let Some(value) = details.values.get(key).filter(|value| !value.is_empty()) {
-                        rows.push(self.value_row(spec, value, cx));
+                        rows.push(self.value_row(kind, spec, value, details, cx));
                     }
                 }
             }
@@ -77,7 +90,7 @@ impl VaultView {
         rows
     }
 
-    fn value_row(&self, spec: &Spec, value: &SecretString, cx: &mut Context<Self>) -> AnyElement {
+    fn value_row(&self, kind: ItemKind, spec: &Spec, value: &SecretString, details: &Details, cx: &mut Context<Self>) -> AnyElement {
         let key = SharedString::from(format!("value-{}", spec.key));
         match spec.style {
             Style::Choice(_) => row(spec.label, div().child(kinds::choice_label(spec, value.expose()).to_owned()), Vec::new()),
@@ -97,8 +110,43 @@ impl VaultView {
                     .child(value.expose().to_owned());
                 row(spec.label, shown, vec![self.copy_button(key, spec.label, cx)])
             }
-            Style::SecretBlock => self.secret_block_row(spec, value, cx),
+            Style::SecretBlock => {
+                // What a server or a tool reads from a file can be saved as one.
+                let file = match (kind, spec.key) {
+                    (ItemKind::ApiKey, "json") => Some(json_file_name(details)),
+                    (ItemKind::Certificate, "private_key") => Some("privkey.pem".to_owned()),
+                    _ => None,
+                };
+                let save = file.map(|name| self.save_button(spec.key, name, cx));
+                self.secret_block_row(spec, value, save, cx)
+            }
         }
+    }
+
+    /// Saves a value as a file, for the tools that want one (`gcloud`, a web server).
+    pub(super) fn save_button(&self, key: &'static str, name: String, cx: &mut Context<Self>) -> AnyElement {
+        icon_button(SharedString::from(format!("save-{key}")), "Download", DIM)
+            .on_click(cx.listener(move |this, _, window, cx| this.save_to_file(key, name.clone(), window, cx)))
+            .into_any_element()
+    }
+
+    fn save_to_file(&mut self, key: &'static str, name: String, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        let path = cx.prompt_for_new_path(&super::backup_page::documents(), Some(&name));
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(path))) = path.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                let Some(text) = this.secret_text(&format!("value-{key}")) else {
+                    return;
+                };
+                match crate::store::write_private(&path, text.expose().as_bytes()) {
+                    Ok(()) => this.notify_toast("Dosyaya kaydedildi · şifresiz bir kopya, işin bitince sil", cx),
+                    Err(error) => this.notify_toast(format!("Kaydedilemedi: {error}"), cx),
+                }
+            });
+        })
+        .detach();
     }
 
     pub(super) fn copy_button(&self, key: SharedString, label: &'static str, cx: &mut Context<Self>) -> AnyElement {
@@ -143,7 +191,7 @@ impl VaultView {
     }
 
     /// A private key, licence key or recovery phrase: hidden, then shown in full when asked for.
-    fn secret_block_row(&self, spec: &Spec, value: &SecretString, cx: &mut Context<Self>) -> AnyElement {
+    fn secret_block_row(&self, spec: &Spec, value: &SecretString, save: Option<AnyElement>, cx: &mut Context<Self>) -> AnyElement {
         let key = SharedString::from(format!("value-{}", spec.key));
         let revealed = self.revealed.as_ref().is_some_and(|(shown, _)| *shown == key);
         let words: Vec<&str> = value.expose().split_whitespace().collect();
@@ -184,7 +232,7 @@ impl VaultView {
             .into_any_element();
         let copy = self.copy_button(key, label, cx);
         if !revealed {
-            return row(label, shown, vec![reveal, copy]);
+            return row(label, shown, [Some(reveal), save, Some(copy)].into_iter().flatten().collect());
         }
         // Open, the buttons head the block instead of sitting beside its middle.
         div()
@@ -197,6 +245,7 @@ impl VaultView {
                     .gap(px(4.))
                     .child(div().flex_1().text_size(px(11.)).text_color(rgb(MUTE)).child(label))
                     .child(reveal)
+                    .children(save)
                     .child(copy),
             )
             .child(shown)
@@ -367,4 +416,15 @@ fn seed_check(words: &[&str]) -> Option<AnyElement> {
             .child(text)
             .into_any_element(),
     )
+}
+
+/// `keycove-demo-0123abcd.json`, as Google names a downloaded key.
+fn json_file_name(details: &Details) -> String {
+    match kinds::read_json_key(details.value("json")) {
+        Ok(Some(key)) if !key.project.is_empty() => {
+            let id: String = key.key_id.chars().take(12).collect();
+            if id.is_empty() { format!("{}.json", key.project) } else { format!("{}-{id}.json", key.project) }
+        }
+        _ => "anahtar.json".to_owned(),
+    }
 }

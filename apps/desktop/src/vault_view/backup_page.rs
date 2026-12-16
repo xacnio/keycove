@@ -43,7 +43,7 @@ impl State {
     }
 }
 
-fn documents() -> PathBuf {
+pub(super) fn documents() -> PathBuf {
     dirs::document_dir()
         .or_else(dirs::home_dir)
         .unwrap_or_else(|| PathBuf::from("."))

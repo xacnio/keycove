@@ -71,6 +71,7 @@ impl VaultView {
         };
         let mut actions = vec![self.copy_button(SharedString::from(format!("value-{key}")), label, cx)];
         if key == "certificate" {
+            actions.insert(0, self.save_button("fullchain", "fullchain.pem".to_owned(), cx));
             actions.insert(
                 0,
                 theme::secondary_button("copy-fullchain")

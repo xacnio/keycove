@@ -193,9 +193,10 @@ impl VaultView {
             "generator" => self.set_category(Category::Generator, cx),
             "card" => self.set_category(Category::Kind(ItemKind::Card), cx),
             "note" => self.set_category(Category::Kind(ItemKind::Note), cx),
-            "server" | "database" | "wallet" | "wallet-seed" | "wifi" | "license" | "cert" | "cert-soon" => {
+            "server" | "database" | "wallet" | "wallet-seed" | "wifi" | "license" | "cert" | "cert-soon" | "apikey-json" => {
                 let title = match page {
                     "cert" => "keycove.test",
+                    "apikey-json" => "keycove-demo · Google Cloud",
                     "cert-soon" => "rsa.keycove.test",
                     "server" => "Prod web sunucusu",
                     "database" => "Müşteri veritabanı",

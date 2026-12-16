@@ -818,6 +818,7 @@ impl Editor {
         let value = |key: &str| values.iter().find(|(k, _)| *k == key).map_or("", |(_, value)| value.expose());
         let username = self.value(Field::Username, cx);
         let mut expires = None;
+        let mut found_username = None;
         let (subtitle, title) = match kind {
             ItemKind::Server => {
                 let connection = kinds::Connection {
@@ -856,7 +857,20 @@ impl Editor {
                 let title = if network.is_empty() { "Kripto cüzdan".to_owned() } else { format!("{network} cüzdanı") };
                 (network.to_owned(), title)
             }
-            ItemKind::ApiKey => (username.clone(), String::new()),
+            ItemKind::ApiKey => match value("json") {
+                "" => (username.clone(), String::new()),
+                json => match kinds::read_json_key(json) {
+                    Err(()) => return Err("JSON anahtar dosyası okunamadı; dosyanın tamamını yapıştır ya da dosyadan yükle.".into()),
+                    Ok(None) => (username.clone(), String::new()),
+                    Ok(Some(key)) => {
+                        if username.is_empty() {
+                            found_username = Some(key.account.clone());
+                        }
+                        let title = if key.project.is_empty() { key.kind.to_owned() } else { format!("{} · Google Cloud", key.project) };
+                        (key.account, title)
+                    }
+                },
+            },
             ItemKind::License => (value("licensed_to").to_owned(), String::new()),
             ItemKind::Certificate => {
                 let password = zeroize::Zeroizing::new(self.value(Field::Password, cx));
@@ -877,7 +891,7 @@ impl Editor {
         values.extend(derived);
         // An emptied chain goes rather than staying as an empty value.
         values.retain(|(_, value)| !value.expose().is_empty());
-        Ok(Collected { values, subtitle, title, expires })
+        Ok(Collected { values, subtitle, title, expires, username: found_username })
     }
 
     /// The password as typed, with the one it replaces added to the history.
@@ -988,6 +1002,9 @@ impl Editor {
                 }
                 if let Some(collected) = collected {
                     overview.subtitle = collected.subtitle;
+                    if let Some(username) = collected.username {
+                        details.username = Some(SecretString::from_string(username));
+                    }
                     if kind == ItemKind::Certificate {
                         crate::item_kinds::stamp_cert_expiry(&mut overview.extra, collected.expires);
                     }
@@ -1136,6 +1153,36 @@ impl Editor {
         cx.notify();
     }
 
+    /// Fills a PEM or JSON field from a file: a certificate, a key, a service account.
+    fn load_file(&mut self, field: Field, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Yükle".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let text = read_key_file(&path, field == Field::Value("certificate") || field == Field::Value("chain"));
+            let _ = this.update_in(cx, |this, window, cx| {
+                match text {
+                    Ok(text) => {
+                        this.set(field, &text, window, cx);
+                        this.error = None;
+                    }
+                    Err(error) => this.error = Some(error.into()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// A kind's choice as a row of buttons: a server's protocol, a network's security.
     fn render_choice(&self, spec: &kinds::Spec, options: &'static [(&'static str, &'static str)], cx: &mut Context<Self>) -> AnyElement {
         let key = spec.key;
@@ -1165,6 +1212,42 @@ impl Editor {
 }
 
 /// What the form makes of a kind's named values.
+/// The fields a file can be loaded into.
+fn loads_file(kind: ItemKind, field: Field) -> bool {
+    matches!(
+        (kind, field),
+        (ItemKind::Certificate, Field::Value("certificate" | "private_key" | "chain"))
+            | (ItemKind::SshKey, Field::Value("private_key"))
+            | (ItemKind::ApiKey, Field::Value("json"))
+    )
+}
+
+/// A key or certificate file's text. A binary (DER) certificate is turned into PEM.
+fn read_key_file(path: &std::path::Path, certificate: bool) -> Result<String, String> {
+    const MAX: u64 = 1024 * 1024;
+    let size = std::fs::metadata(path).map_err(|error| error.to_string())?.len();
+    if size > MAX {
+        return Err("Dosya bir anahtar ya da sertifika için fazla büyük.".into());
+    }
+    let extension = path.extension().and_then(|extension| extension.to_str()).unwrap_or_default().to_lowercase();
+    if matches!(extension.as_str(), "pfx" | "p12") {
+        return Err("PFX/P12 dosyaları henüz okunamıyor; openssl pkcs12 ile PEM'e çevirip yükle.".into());
+    }
+    let bytes = zeroize::Zeroizing::new(std::fs::read(path).map_err(|error| error.to_string())?);
+    match std::str::from_utf8(&bytes) {
+        Ok(text) => Ok(text.trim_start_matches('\u{feff}').trim().to_owned()),
+        Err(_) if certificate => {
+            use base64::Engine;
+            let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes[..]);
+            let lines: Vec<&str> = encoded.as_bytes().chunks(64).map(|line| std::str::from_utf8(line).unwrap_or_default()).collect();
+            let pem = format!("-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----", lines.join("\n"));
+            keycove_cert::read(&pem).map_err(|_| "Dosya bir sertifika gibi görünmüyor.".to_owned())?;
+            Ok(pem)
+        }
+        Err(_) => Err("Dosya metin değil; PEM ya da JSON bir dosya seç.".into()),
+    }
+}
+
 /// A certificate as it is saved: the server's own in its field, any others in the chain.
 #[derive(Debug)]
 struct ReadCertificate {
@@ -1226,6 +1309,8 @@ struct Collected {
     title: String,
     /// A certificate's end, Unix seconds.
     expires: Option<i64>,
+    /// Read from a key file when the username was left empty.
+    username: Option<String>,
 }
 
 impl Render for Editor {
@@ -1314,10 +1399,34 @@ impl Render for Editor {
                         .gap(px(5.))
                         .child(
                             div()
-                                .text_size(px(11.5))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(rgb(DIM))
-                                .child(field.label_in(kind)),
+                                .flex()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .text_size(px(11.5))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(rgb(DIM))
+                                        .child(field.label_in(kind)),
+                                )
+                                .when(loads_file(kind, field), |label| {
+                                    label.child(
+                                        theme::tabbable(div().id(SharedString::from(format!("load-{}", field.label_in(kind)))))
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(5.))
+                                            .px(px(6.))
+                                            .h(px(20.))
+                                            .rounded(px(5.))
+                                            .cursor_pointer()
+                                            .text_size(px(11.))
+                                            .text_color(rgb(ACCENT_TEXT))
+                                            .hover(|style| style.bg(rgb(theme::HOVER)))
+                                            .child(icon("Folder", ACCENT_TEXT, 11.))
+                                            .child("Dosyadan yükle")
+                                            .on_click(cx.listener(move |this, _, window, cx| this.load_file(field, window, cx))),
+                                    )
+                                }),
                         )
                         .child(
                             div()

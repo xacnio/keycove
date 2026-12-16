@@ -111,6 +111,7 @@ const API_KEY: &[Spec] = &[
     spec(PASSWORD, "Gizli anahtar / Token", Style::Secret, "sk-…, ghp_…"),
     spec(URL, "Servis adresi", Style::Text, "https://…"),
     spec("expires", "Geçerlilik sonu", Style::Text, "Süresi varsa"),
+    spec("json", "JSON anahtar dosyası", Style::SecretBlock, "Google hizmet hesabı gibi JSON anahtarları; dosyadan yükleyebilirsin"),
 ];
 
 const LICENSE: &[Spec] = &[
@@ -325,6 +326,33 @@ fn url_encode(text: &str) -> String {
     out
 }
 
+/// What Keycove recognises in a JSON key file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JsonKey {
+    /// "Google hizmet hesabı".
+    pub kind: &'static str,
+    /// The account the key signs in as.
+    pub account: String,
+    pub project: String,
+    pub key_id: String,
+}
+
+/// Reads a JSON key file. `Err` when the text is not JSON at all, `Ok(None)` for JSON Keycove
+/// does not know the shape of.
+pub fn read_json_key(text: &str) -> Result<Option<JsonKey>, ()> {
+    let value: serde_json::Value = serde_json::from_str(text.trim()).map_err(|_| ())?;
+    let field = |name: &str| value.get(name).and_then(serde_json::Value::as_str).unwrap_or_default().to_owned();
+    if field("type") == "service_account" && !field("client_email").is_empty() {
+        return Ok(Some(JsonKey {
+            kind: "Google hizmet hesabı",
+            account: field("client_email"),
+            project: field("project_id"),
+            key_id: field("private_key_id"),
+        }));
+    }
+    Ok(None)
+}
+
 /// What a wallet's recovery phrase looks like against the BIP39 English word list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SeedCheck {
@@ -460,6 +488,23 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn reads_a_google_service_account() {
+        let json = r#"{
+  "type": "service_account",
+  "project_id": "keycove-demo",
+  "private_key_id": "0123abcd",
+  "private_key": "-----BEGIN PRIVATE KEY-----\nMII…\n-----END PRIVATE KEY-----\n",
+  "client_email": "deploy@keycove-demo.iam.gserviceaccount.com"
+}"#;
+        let key = read_json_key(json).unwrap().unwrap();
+        assert_eq!(key.account, "deploy@keycove-demo.iam.gserviceaccount.com");
+        assert_eq!(key.project, "keycove-demo");
+        assert_eq!(key.key_id, "0123abcd");
+        assert_eq!(read_json_key(r#"{"token": "x"}"#), Ok(None));
+        assert_eq!(read_json_key("not json"), Err(()));
     }
 
     #[test]
