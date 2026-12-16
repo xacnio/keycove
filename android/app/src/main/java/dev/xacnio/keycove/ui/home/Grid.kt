@@ -7,6 +7,20 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
@@ -30,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -40,11 +55,10 @@ import dev.xacnio.keycove.ui.Palette
 import dev.xacnio.keycove.ui.SectionLabel
 import uniffi.keycove_mobile.Item
 
-/** One box in a grid: a coloured glyph badge, a label and, when it has one, a count. */
+/** One box in a grid: a plain icon, a label and, when it has one, a count. */
 class Tile(
     val key: String,
     val icon: ImageVector,
-    val color: Color,
     val label: String,
     val count: Int? = null,
     val selected: Boolean = false,
@@ -52,56 +66,88 @@ class Tile(
     val onClick: () -> Unit,
 )
 
-private val TileShape = RoundedCornerShape(18.dp)
+private val TileShape = RoundedCornerShape(16.dp)
 
-/** The box itself; the home's categories, the category sheet and the kind pickers all use it. */
+/**
+ * The box itself; the home's categories, the category sheet and the kind pickers all use it.
+ * Quiet on purpose: one tone for every icon, the accent only on the chosen box. Laid out from
+ * the top left so a long label or a large system font wraps in place instead of pushing the
+ * count out.
+ */
 @Composable
 fun GridTile(tile: Tile, modifier: Modifier = Modifier) {
+    val tint = if (tile.selected) Palette.AccentText else Palette.Dim
     Column(
         modifier
-            .heightIn(min = 104.dp)
+            .heightIn(min = 88.dp)
             .clip(TileShape)
-            .background(if (tile.selected) Palette.Accent.copy(alpha = 0.18f) else Palette.Surface.copy(alpha = 0.85f))
-            .border(1.dp, if (tile.selected) Palette.Accent.copy(alpha = 0.6f) else Palette.Line, TileShape)
+            .background(if (tile.selected) Palette.Accent.copy(alpha = 0.14f) else Palette.Surface.copy(alpha = 0.8f))
+            .border(1.dp, if (tile.selected) Palette.Accent.copy(alpha = 0.55f) else Palette.Line, TileShape)
             .clickable(onClick = tile.onClick)
-            .padding(top = 14.dp, bottom = 12.dp, start = 6.dp, end = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Box(
-            Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(tile.color.copy(alpha = 0.16f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(tile.icon, null, tint = tile.color, modifier = Modifier.size(22.dp))
-        }
-        Text(
-            tile.label,
-            style = MaterialTheme.typography.labelLarge,
-            color = Palette.Text,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        if (tile.count != null || tile.locked) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Icon(tile.icon, null, tint = tint, modifier = Modifier.size(22.dp))
             Spacer(Modifier.weight(1f))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (tile.locked) Icon(glyphIcon("Lock"), stringResource(R.string.home_locked), tint = Palette.Warn, modifier = Modifier.size(12.dp))
-                if (tile.count != null) {
-                    Text(
-                        tile.count.toString(),
-                        color = if (tile.selected) Palette.AccentText else Palette.Mute,
-                        fontFamily = GeistMono,
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                }
+            if (tile.locked) Icon(glyphIcon("Lock"), stringResource(R.string.home_locked), tint = Palette.Mute, modifier = Modifier.size(13.dp))
+            if (tile.count != null) {
+                Text(
+                    tile.count.toString(),
+                    color = if (tile.selected) Palette.AccentText else Palette.Mute,
+                    fontFamily = GeistMono,
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.padding(start = 4.dp),
+                )
             }
         }
+        Spacer(Modifier.weight(1f))
+        TileLabel(tile.label)
     }
 }
 
+/**
+ * A tile's label on up to two lines, never broken inside a word: when a word is wider than the
+ * box (a long Turkish word under a large system font), the text steps down just enough to fit.
+ */
+@Composable
+private fun TileLabel(label: String) {
+    val base = MaterialTheme.typography.labelLarge.copy(color = Palette.Text)
+    val measurer = rememberTextMeasurer()
+    // Measured in the layout pass (a plain Layout, so the grid's equal-height rows can ask for
+    // its intrinsic height), drawn from here.
+    var laidOut by remember { mutableStateOf<TextLayoutResult?>(null) }
+    Layout(
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics { text = AnnotatedString(label) }
+            .drawBehind { laidOut?.let { drawText(it) } },
+    ) { _, constraints ->
+        val words = label.split(' ').filter { it.isNotEmpty() }
+        fun wordWidth(word: String, size: Float) =
+            measurer.measure(word, base.copy(fontSize = size.sp), maxLines = 1, softWrap = false).size.width
+        val width = if (constraints.hasBoundedWidth) constraints.maxWidth else words.maxOfOrNull { wordWidth(it, base.fontSize.value) } ?: 0
+        var size = base.fontSize.value
+        while (size > 9f && words.any { wordWidth(it, size) > width }) size -= 0.5f
+        val result = measurer.measure(
+            label,
+            base.copy(fontSize = size.sp),
+            overflow = TextOverflow.Ellipsis,
+            maxLines = 2,
+            constraints = Constraints(maxWidth = width),
+        )
+        laidOut = result
+        layout(width, result.size.height) {}
+    }
+}
+
+/** Three boxes a row; two when the system font is large, so labels keep their room. */
+@Composable
+fun tileColumns(): Int = if (LocalDensity.current.fontScale >= 1.2f) 2 else 3
+
 /** Tiles in rows of [columns]; every box in a row is as tall as the tallest. Not lazy, to sit in any list. */
 @Composable
-fun TileGrid(tiles: List<Tile>, modifier: Modifier = Modifier, columns: Int = 3) {
+fun TileGrid(tiles: List<Tile>, modifier: Modifier = Modifier, columns: Int = tileColumns()) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         tiles.chunked(columns).forEach { row ->
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -122,7 +168,7 @@ fun KindGrid(onPick: (String) -> Unit, first: String? = null, selected: String? 
     val everyday = addable.filter { !it.technical }.sortedBy { if (it.kind == first) 0 else 1 }
     val technical = addable.filter { it.technical }.sortedBy { if (it.kind == first) 0 else 1 }
     fun tiles(kinds: List<uniffi.keycove_mobile.KindInfo>) = kinds.map { kind ->
-        Tile(kind.kind, glyphIcon(kind.glyph), kindColor(kind.kind), kind.short.ifBlank { kind.name }, selected = kind.kind == selected) { onPick(kind.kind) }
+        Tile(kind.kind, glyphIcon(kind.glyph), kind.short.ifBlank { kind.name }, selected = kind.kind == selected) { onPick(kind.kind) }
     }
     TileGrid(tiles(everyday))
     if (technical.isNotEmpty()) {
@@ -157,7 +203,7 @@ fun CategoryGrid(
         addAll(technical)
     }
     val tiles = categories.map { category ->
-        Tile(category, categoryIcon(category), categoryColor(category), categoryLabel(category), count(category), category == selected) { onPick(category) }
+        Tile(category, categoryIcon(category), categoryLabel(category), count(category), category == selected) { onPick(category) }
     } + listOfNotNull(
         if (section.state == "off") {
             null
@@ -166,13 +212,12 @@ fun CategoryGrid(
             Tile(
                 "section",
                 if (locked) glyphIcon("Lock") else Icons.Outlined.LockOpen,
-                if (locked) Palette.Warn else Palette.Success,
                 stringResource(R.string.home_protected),
                 count = if (locked) section.lockedCount else null,
                 locked = locked,
             ) { onNavigate("section") }
         },
-        if (trashCount > 0) Tile("trash", glyphIcon("Trash"), Palette.Dim, stringResource(R.string.home_trash), trashCount) { onNavigate("trash") } else null,
+        if (trashCount > 0) Tile("trash", glyphIcon("Trash"), stringResource(R.string.home_trash), trashCount) { onNavigate("trash") } else null,
     )
     TileGrid(tiles)
     if (tags.isNotEmpty()) {

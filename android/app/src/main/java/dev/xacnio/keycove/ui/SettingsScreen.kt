@@ -136,19 +136,19 @@ private fun SettingsHome(autofill: Boolean, accessibility: Boolean, tools: Tools
         CategoryRow(Icons.Outlined.Password, Hue.Autofill, stringResource(R.string.settings_autofill), autofillSummary(autofill, accessibility)) {
             onPage("autofill")
         }
-        RowDivider(70.dp)
+        RowDivider()
         CategoryRow(Icons.Outlined.Shield, Hue.Security, stringResource(R.string.section_security), securitySummary()) {
             onPage("security")
         }
-        RowDivider(70.dp)
+        RowDivider()
         CategoryRow(Icons.Outlined.CloudSync, Hue.Sync, stringResource(R.string.settings_sync_backup), syncSummary()) {
             onPage("sync")
         }
-        RowDivider(70.dp)
+        RowDivider()
         CategoryRow(Icons.Outlined.Palette, Hue.Appearance, stringResource(R.string.section_appearance), lookSummary()) {
             onPage("appearance")
         }
-        RowDivider(70.dp)
+        RowDivider()
         CategoryRow(Icons.Outlined.Handyman, Hue.Tools, stringResource(R.string.home_tools), toolsSummary(tools)) {
             onPage("tools")
         }
@@ -172,14 +172,12 @@ private fun SettingsHome(autofill: Boolean, accessibility: Boolean, tools: Tools
             }
             runCatching { context.startActivity(intent) }
         }
-        RowDivider(70.dp)
+        RowDivider()
         SettingRow(
             "Keycove",
             stringResource(R.string.settings_version, BuildConfig.VERSION_NAME),
             Icons.Outlined.Info,
             Hue.About,
-            solid = true,
-            badge = 40.dp,
         )
     }
 
@@ -216,5 +214,5 @@ private fun SettingsHome(autofill: Boolean, accessibility: Boolean, tools: Tools
 /** A category on the settings home: a coloured badge, its name, and where it stands now. */
 @Composable
 private fun CategoryRow(icon: ImageVector, color: Color, title: String, summary: String, onClick: () -> Unit) {
-    SettingRow(title, summary, icon, color, solid = true, badge = 40.dp, onClick = onClick) { Chevron() }
+    SettingRow(title, summary, icon, color, solid = true, onClick = onClick) { Chevron() }
 }

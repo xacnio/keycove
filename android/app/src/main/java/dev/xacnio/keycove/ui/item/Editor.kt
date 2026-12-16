@@ -383,7 +383,6 @@ internal fun ItemEditor(id: String?, kind: String?, onDone: (String?) -> Unit) {
 /** What a new item is: its kind's glyph and name; a tap brings up every kind in a sheet. */
 @Composable
 private fun KindButton(info: KindInfo, onClick: () -> Unit) {
-    val color = kindColor(info.kind)
     val shape = RoundedCornerShape(16.dp)
     Row(
         Modifier
@@ -396,12 +395,7 @@ private fun KindButton(info: KindInfo, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Box(
-            Modifier.size(38.dp).clip(RoundedCornerShape(11.dp)).background(color.copy(alpha = 0.16f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(glyphIcon(info.glyph), null, tint = color, modifier = Modifier.size(20.dp))
-        }
+        Icon(glyphIcon(info.glyph), null, tint = Palette.Dim, modifier = Modifier.padding(horizontal = 4.dp).size(22.dp))
         Column(Modifier.weight(1f)) {
             Text(stringResource(R.string.itm_kind), color = Palette.Mute, style = MaterialTheme.typography.labelMedium)
             Text(info.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)

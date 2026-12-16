@@ -101,13 +101,7 @@ fun CategoryListScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    val color = categoryColor(category)
-                    Box(
-                        Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(color.copy(alpha = 0.16f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(categoryIcon(category), null, tint = color, modifier = Modifier.size(18.dp))
-                    }
+                    Icon(categoryIcon(category), null, tint = Palette.Dim, modifier = Modifier.size(22.dp))
                     Text(label, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     Icon(Icons.Outlined.ExpandMore, stringResource(R.string.home_switch_category), tint = Palette.Dim)
                 }

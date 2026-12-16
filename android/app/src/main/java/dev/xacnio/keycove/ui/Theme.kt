@@ -19,7 +19,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.sp
 import dev.xacnio.keycove.R
 import androidx.compose.foundation.Image
@@ -112,14 +111,7 @@ private fun colors() = darkColorScheme(
 
 @Composable
 fun KeycoveTheme(content: @Composable () -> Unit) {
-    // A phone set to large text (Samsung ships 1.3x on some models) wraps every row of this
-    // dense UI. Follow the setting, but only a third of the way, and never past 1.15x.
-    val density = LocalDensity.current
-    val scale = density.fontScale
-    val tamed = if (scale <= 1f) scale else minOf(1f + (scale - 1f) / 3f, 1.15f)
-    CompositionLocalProvider(LocalDensity provides Density(density.density, tamed)) {
-        MaterialTheme(colorScheme = colors(), typography = typography, content = content)
-    }
+    MaterialTheme(colorScheme = colors(), typography = typography, content = content)
 }
 
 /**

@@ -155,8 +155,9 @@ internal fun AutofillPage(autofill: Boolean, accessibility: Boolean) {
 internal fun autofillSummary(autofill: Boolean, accessibility: Boolean): String {
     val on = stringResource(R.string.settings_state_on)
     val off = stringResource(R.string.settings_state_off)
-    return stringResource(R.string.settings_sum_autofill, if (autofill) on else off) + " · " +
-        stringResource(R.string.settings_sum_floating, if (accessibility) on else off)
+    // The row's title already says "Autofill": the line starts with its state, capitalised.
+    val state = stringResource(R.string.settings_sum_autofill, if (autofill) on else off).replaceFirstChar { it.titlecase() }
+    return state + " · " + stringResource(R.string.settings_sum_floating, if (accessibility) on else off)
 }
 
 /* ---------- Security ---------- */

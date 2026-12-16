@@ -13,7 +13,7 @@
     <!-- Ana sayfadaki tek satırlık özetler -->
     <string name="settings_state_on">açık</string>
     <string name="settings_state_off">kapalı</string>
-    <string name="settings_sum_autofill">Otomatik doldurma %1$s</string>
+    <string name="settings_sum_autofill">%1$s</string>
     <string name="settings_sum_floating">Yüzen düğme %1$s</string>
     <string name="settings_sum_lock_minutes">%1$d dk sonra kilitlenir</string>
     <string name="settings_sum_lock_hour">Bir saat sonra kilitlenir</string>
@@ -24,7 +24,7 @@
     <string name="settings_sum_drive_never">Google Drive · henüz eşitlenmedi</string>
     <string name="settings_sum_drive_syncing">Google Drive · eşitleniyor…</string>
     <string name="settings_sum_drive_problem">Google Drive · ilgilenmen gerekiyor</string>
-    <string name="settings_sum_tools">Üretici, güvenlik denetimi</string>
+    <string name="settings_sum_tools">Üretici, denetim</string>
     <string name="settings_sum_section_locked">Korumalı bölüm kilitli</string>
     <string name="settings_sum_section_open">Korumalı bölüm açık</string>
     <string name="settings_sum_trash_empty">Çöp kutusu boş</string>

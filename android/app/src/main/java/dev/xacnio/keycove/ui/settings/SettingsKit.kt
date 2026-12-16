@@ -127,17 +127,14 @@ internal fun Note(text: String, color: Color = Palette.Mute) {
     Text(text, color = color, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp))
 }
 
-/** A rounded square with the row's icon: soft in pages, [solid] for the home's categories. */
+/**
+ * The row's icon, plain and quiet: one tone for every row, so the titles lead. Only the danger
+ * zone keeps its red. [size] is the column the icon sits in.
+ */
 @Composable
-internal fun IconBadge(icon: ImageVector, color: Color, size: Dp = 34.dp, solid: Boolean = false) {
-    Box(
-        Modifier
-            .size(size)
-            .clip(RoundedCornerShape(size * 0.3f))
-            .background(if (solid) Brush.linearGradient(listOf(color, color.copy(alpha = 0.7f))) else SolidColor(color.copy(alpha = 0.16f))),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(icon, null, tint = if (solid) Color.White else color, modifier = Modifier.size(size * 0.55f))
+internal fun IconBadge(icon: ImageVector, color: Color, size: Dp = 24.dp, solid: Boolean = false) {
+    Box(Modifier.size(size), contentAlignment = Alignment.Center) {
+        Icon(icon, null, tint = if (color == Palette.Danger) Palette.Danger else Palette.Dim, modifier = Modifier.size(22.dp))
     }
 }
 
@@ -155,7 +152,7 @@ internal fun SettingRow(
     detail: String? = null,
     detailColor: Color = Palette.Mute,
     solid: Boolean = false,
-    badge: Dp = 34.dp,
+    badge: Dp = 24.dp,
     enabled: Boolean = true,
     onClick: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
@@ -225,6 +222,6 @@ internal fun StatusTrailing(on: Boolean, chevron: Boolean = true) {
 
 /** Between rows, starting under the text so the badges stand in a column. */
 @Composable
-internal fun RowDivider(inset: Dp = 64.dp) {
+internal fun RowDivider(inset: Dp = 54.dp) {
     HorizontalDivider(color = Palette.Line, modifier = Modifier.padding(start = inset))
 }

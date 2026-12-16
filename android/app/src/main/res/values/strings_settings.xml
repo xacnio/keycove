@@ -13,7 +13,7 @@
     <!-- One-line summaries on the home -->
     <string name="settings_state_on">on</string>
     <string name="settings_state_off">off</string>
-    <string name="settings_sum_autofill">Autofill %1$s</string>
+    <string name="settings_sum_autofill">%1$s</string>
     <string name="settings_sum_floating">Floating button %1$s</string>
     <string name="settings_sum_lock_minutes">Locks after %1$d min</string>
     <string name="settings_sum_lock_hour">Locks after an hour</string>
