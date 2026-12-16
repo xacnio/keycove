@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 mod background;
 mod browser;
 mod join;
+mod ssh;
 
 pub const MIN_PASSWORD_CHARS: usize = 10;
 
@@ -50,6 +51,7 @@ pub struct Keycove {
     last_input: Instant,
     pending_pair: Option<browser::PendingPair>,
     pair_serial: u64,
+    ssh: ssh::State,
     /// The notification-area icon; without one, closing the window quits.
     tray: Option<crate::shell::Tray>,
     _subscriptions: Vec<Subscription>,
@@ -90,12 +92,14 @@ impl Keycove {
             last_input: Instant::now(),
             pending_pair: None,
             pair_serial: 0,
+            ssh: ssh::State::default(),
             tray: None,
             _subscriptions: Vec::new(),
             _keys: keys,
         };
         app.start_ticker(window, cx);
         app.start_bridge(window, cx);
+        app.start_ssh_agent(window, cx);
         app.start_background(launch, window, cx);
         #[cfg(debug_assertions)]
         if crate::demo::enabled() {
@@ -109,12 +113,18 @@ impl Keycove {
                 return app;
             }
             if let Some(vault) = crate::demo::open() {
-                if screen == "lock" {
+                if screen == "lock" || screen == "ssh-wait" {
                     app.show_unlock(Some(vault.lock()), window, cx);
+                    if screen == "ssh-wait" {
+                        app.demo_ssh_wait();
+                    }
                 } else {
                     app.open(vault, window, cx);
                     if screen == "pair" {
                         app.demo_pairing();
+                    }
+                    if screen == "ssh" {
+                        app.demo_ssh(cx);
                     }
                     if let Phase::Open(view) = &app.phase {
                         view.update(cx, |view, cx| view.show_page(&screen, window, cx));
@@ -369,6 +379,7 @@ impl Keycove {
 
     pub fn lock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.cancel_pairing();
+        self.cancel_ssh();
         let vault = match std::mem::replace(&mut self.phase, Phase::Broken(SharedString::default()))
         {
             Phase::Open(view) => {
@@ -398,6 +409,7 @@ impl Keycove {
                 last_tick = now;
                 let alive = this.update_in(cx, |this, window, cx| {
                     this.sync_tray();
+                    this.ssh_tick(cx);
                     if let Phase::Open(view) = &this.phase {
                         let (limit, with_system) = view.update(cx, |view, cx| {
                             view.tick(cx);
@@ -483,7 +495,9 @@ impl Render for Keycove {
             .on_mouse_move(cx.listener(|this, _, _, _| this.touch()))
             .child(titlebar(open, cx.listener(|this, _, window, cx| this.lock(window, cx)), window))
             .child(div().flex_1().min_h_0().child(body))
+            .children(self.render_ssh_waiting())
             .children(self.render_pairing(cx))
+            .children(self.render_ssh_request(cx))
     }
 }
 

@@ -80,6 +80,8 @@ pub struct Settings {
     /// Sidebar entries the person hid. The technical kinds start hidden: most people never
     /// keep a server or an SSH key.
     pub hidden_nav: Vec<String>,
+    /// Serve the SSH keys to Windows' OpenSSH as its agent. Off by default.
+    pub ssh_agent: bool,
 }
 
 impl Default for Settings {
@@ -95,6 +97,7 @@ impl Default for Settings {
             fetch_icons: false,
             section_lock_minutes: 5,
             hidden_nav: crate::item_kinds::TECHNICAL.iter().map(|&kind| crate::item_kinds::id(kind).to_owned()).collect(),
+            ssh_agent: false,
         }
     }
 }

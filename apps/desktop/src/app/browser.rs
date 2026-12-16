@@ -148,7 +148,7 @@ impl Keycove {
 
     /// Brings the window up for a browser request. A window coming back from the tray is shown
     /// asynchronously, so the foreground is taken again once it is on screen.
-    fn raise(&self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn raise(&self, window: &mut Window, cx: &mut Context<Self>) {
         crate::platform::bring_to_front(window);
         cx.spawn_in(window, async move |_, cx| {
             cx.background_executor().timer(Duration::from_millis(200)).await;

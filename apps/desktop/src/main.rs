@@ -16,6 +16,7 @@ mod platform;
 mod secure_input;
 mod shell;
 mod site_icon;
+mod ssh_agent;
 mod store;
 mod symbols;
 mod theme;

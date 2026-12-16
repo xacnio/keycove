@@ -54,7 +54,6 @@ mod imp {
         std::io::Error::other(message.into())
     }
 
-    /// The current user's SID as `S-1-5-21-…`.
     /// The current user's SID in string form (`S-1-5-21-…`).
     pub fn user_sid() -> std::io::Result<String> {
         // SAFETY: the token handle is closed; buffers are sized from the first call.
@@ -119,6 +118,11 @@ mod imp {
 
     impl Server {
         pub fn new() -> std::io::Result<Self> {
+            Self::named(pipe_name()?)
+        }
+
+        /// A pipe of another name with the same rules, such as the SSH agent's.
+        pub fn named(name: String) -> std::io::Result<Self> {
             let sid = user_sid()?;
             let sddl = HSTRING::from(format!("D:P(A;;GA;;;{sid})(A;;GA;;;SY)"));
             let mut descriptor = PSECURITY_DESCRIPTOR::default();
@@ -128,7 +132,7 @@ mod imp {
                     .map_err(|e| error(e.message()))?;
             }
             Ok(Self {
-                name: HSTRING::from(pipe_name()?),
+                name: HSTRING::from(name),
                 descriptor,
                 first: true,
             })
@@ -141,6 +145,16 @@ mod imp {
 
         /// Waits for the next client and checks it is the Keycove host.
         pub fn accept(&mut self) -> std::io::Result<File> {
+            let (file, client) = self.accept_any()?;
+            let expected = sibling(HOST_EXE).ok_or_else(|| error("no executable path"))?;
+            if !same_path(&client, &expected) {
+                return Err(error(format!("refused client {}", client.display())));
+            }
+            Ok(file)
+        }
+
+        /// Waits for the next client of this user, whatever program it is, and says which one.
+        pub fn accept_any(&mut self) -> std::io::Result<(File, PathBuf)> {
             let attributes = SECURITY_ATTRIBUTES {
                 nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
                 lpSecurityDescriptor: self.descriptor.0,
@@ -179,11 +193,7 @@ mod imp {
             // SAFETY: valid connected pipe handle.
             unsafe { GetNamedPipeClientProcessId(handle, &mut pid) }.map_err(|e| error(e.message()))?;
             let client = process_path(pid)?;
-            let expected = sibling(HOST_EXE).ok_or_else(|| error("no executable path"))?;
-            if !same_path(&client, &expected) {
-                return Err(error(format!("refused client {}", client.display())));
-            }
-            Ok(file)
+            Ok((file, client))
         }
     }
 
@@ -249,7 +259,15 @@ impl Server {
         Err(std::io::Error::other("not supported"))
     }
 
+    pub fn named(_name: String) -> std::io::Result<Self> {
+        Err(std::io::Error::other("not supported"))
+    }
+
     pub fn accept(&mut self) -> std::io::Result<File> {
+        Err(std::io::Error::other("not supported"))
+    }
+
+    pub fn accept_any(&mut self) -> std::io::Result<(File, PathBuf)> {
         Err(std::io::Error::other("not supported"))
     }
 

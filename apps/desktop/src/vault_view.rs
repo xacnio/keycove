@@ -17,6 +17,7 @@ use keycove_core::vault::UnlockedVault;
 use keycove_core::{ItemId, SecretString};
 use std::time::{Duration, Instant};
 
+mod agent_settings;
 mod audit_page;
 mod backup_page;
 mod cert_rows;
@@ -32,6 +33,7 @@ mod value_rows;
 mod wifi_qr;
 mod settings_page;
 mod site_icons;
+pub mod ssh_keys;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Category {
@@ -360,6 +362,19 @@ impl VaultView {
                 self.toast = None;
             }
             "settings" => self.set_category(Category::Settings, cx),
+            "settings-ssh" => {
+                self.settings.hidden_nav.retain(|id| id != "ssh_key");
+                self.set_category(Category::Settings, cx);
+                self.settings_page.section = settings_page::Section::Security;
+                // Once laid out, down to the agent's block.
+                let scroll = self.settings_page.scroll.clone();
+                cx.spawn(async move |_, cx| {
+                    cx.background_executor().timer(std::time::Duration::from_millis(600)).await;
+                    scroll.scroll_to_bottom();
+                    let _ = cx.update(|cx| cx.refresh_windows());
+                })
+                .detach();
+            }
             page if page.starts_with("settings=") => {
                 self.set_category(Category::Settings, cx);
                 if let Some(section) = settings_page::Section::from_id(&page["settings=".len()..]) {
@@ -551,7 +566,7 @@ impl VaultView {
             .collect();
     }
 
-    fn notify_toast(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+    pub fn notify_toast(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.toast = Some((text.into(), Instant::now()));
         self.toast_serial += 1;
         cx.notify();

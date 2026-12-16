@@ -49,6 +49,39 @@ pub fn parse(message: &[u8]) -> Request {
     }
 }
 
+/// What a client wants signed, as far as the data tells, to show in the approval.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Purpose {
+    /// Signing in to a server as `user`.
+    Login { user: String },
+    /// A signature on a file or a commit (`ssh-keygen -Y sign`), in `namespace` ("git", "file").
+    Signature { namespace: String },
+    Unknown,
+}
+
+const USERAUTH_REQUEST: u8 = 50;
+
+pub fn purpose(data: &[u8]) -> Purpose {
+    let text = |bytes: Vec<u8>| String::from_utf8(bytes).ok().filter(|text| text.len() <= 256);
+    // An SSHSIG blob is signed as the magic preamble, then the namespace.
+    if let Some(mut rest) = data.strip_prefix(b"SSHSIG") {
+        return take_string(&mut rest).and_then(text).map_or(Purpose::Unknown, |namespace| Purpose::Signature { namespace });
+    }
+    let mut rest = data;
+    let login = (|| {
+        take_string(&mut rest)?;
+        let (&kind, after) = rest.split_first()?;
+        rest = after;
+        if kind != USERAUTH_REQUEST {
+            return None;
+        }
+        let user = text(take_string(&mut rest)?)?;
+        let service = take_string(&mut rest)?;
+        (service == b"ssh-connection").then_some(user)
+    })();
+    login.map_or(Purpose::Unknown, |user| Purpose::Login { user })
+}
+
 fn take_u32(input: &mut &[u8]) -> Option<u32> {
     let (head, rest) = input.split_at_checked(4)?;
     *input = rest;
@@ -211,6 +244,24 @@ mod tests {
         assert_eq!(parse(&[SIGN_REQUEST, 0, 0]), Request::Other(SIGN_REQUEST));
         assert_eq!(parse(&[]), Request::Other(0));
         assert_eq!(unframe(&failure()), &[FAILURE]);
+    }
+
+    #[test]
+    fn tells_what_is_signed() {
+        let mut login = Vec::new();
+        put_string(&mut login, &[7; 32]);
+        login.push(USERAUTH_REQUEST);
+        put_string(&mut login, b"git");
+        put_string(&mut login, b"ssh-connection");
+        put_string(&mut login, b"publickey");
+        assert_eq!(purpose(&login), Purpose::Login { user: "git".into() });
+
+        let mut commit = b"SSHSIG".to_vec();
+        put_string(&mut commit, b"git");
+        assert_eq!(purpose(&commit), Purpose::Signature { namespace: "git".into() });
+
+        assert_eq!(purpose(b"random bytes"), Purpose::Unknown);
+        assert_eq!(purpose(&[]), Purpose::Unknown);
     }
 
     #[test]

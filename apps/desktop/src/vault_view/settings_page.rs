@@ -79,6 +79,7 @@ pub(super) struct State {
     /// `None` until the system has answered.
     pub(super) hello_available: Option<bool>,
     hello_enabled: bool,
+    pub(super) scroll: gpui::ScrollHandle,
     hello_busy: bool,
     hello_message: Option<(SharedString, bool)>,
     /// Read from the registry once; the registry is the truth.
@@ -131,6 +132,7 @@ impl State {
                 password_message: None,
                 hello_available: None,
                 hello_enabled: crate::hello::is_enabled(crate::hello::Slot::Vault),
+                scroll: gpui::ScrollHandle::new(),
                 hello_busy: false,
                 hello_message: None,
                 autostart: crate::platform::autostart_enabled(),
@@ -388,12 +390,16 @@ impl VaultView {
     pub(super) fn render_settings(&self, cx: &mut Context<Self>) -> AnyElement {
         let current = self.settings_page.section;
         let sections: Vec<AnyElement> = match current {
-            Section::Security => vec![
-                self.render_security(cx),
-                self.render_hello(cx),
-                self.render_section_settings(cx),
-                self.render_password(cx),
-            ],
+            Section::Security => [
+                Some(self.render_security(cx)),
+                Some(self.render_hello(cx)),
+                Some(self.render_section_settings(cx)),
+                self.render_ssh_agent(cx),
+                Some(self.render_password(cx)),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
             Section::Sync => vec![self.render_sync(cx), self.render_backup(cx)],
             Section::Import => vec![self.render_import(cx)],
             Section::Browser => vec![self.render_browsers(cx), self.render_never_save(cx), self.render_site_icons(cx)],
@@ -426,6 +432,7 @@ impl VaultView {
             .child(
                 div()
                     .id("settings-scroll")
+                    .track_scroll(&self.settings_page.scroll)
                     .flex_1()
                     .min_w_0()
                     .overflow_y_scroll()
