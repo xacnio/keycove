@@ -101,7 +101,7 @@ pub(crate) const ENTRIES: &[(&str, &str)] = &[
     ("Protected section", "Korumalı bölüm"),
     ("Press a new shortcut… (Esc to cancel)", "Yeni kısayola bas… (vazgeçmek için Esc)"),
     ("Change", "Değiştir"),
-    ("On Turkish keyboards, Ctrl + Alt is the same as AltGr. Typing @ or € may open quick search.", "Ctrl + Alt, Türkçe klavyede AltGr ile aynı: @ ya da € yazarken hızlı arama açılabilir."),
+    ("Ctrl + Alt is AltGr on your keyboard: AltGr + {key} types {typed}. With this shortcut it opens quick search instead.", "Ctrl + Alt klavyende AltGr ile aynı: AltGr + {key} {typed} yazar. Bu kısayolla o tuş yazmak yerine hızlı aramayı açar."),
     ("Quick search", "Hızlı arama"),
     ("Use this shortcut in any app to open a small search window. Copy a username, password, or 2FA code. The window closes so you can paste it. Logins that match the current app or page appear first.", "Hangi programda olursan ol bu kısayol küçük bir arama penceresi açar: kullanıcı adını, parolayı ya da 2FA kodunu kopyalarsın, pencere kapanır ve yapıştırırsın. O programa ya da sayfaya uyan girişler en üstte çıkar."),
     ("Open with a shortcut", "Kısayolla aç"),

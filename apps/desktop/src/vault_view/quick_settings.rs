@@ -123,8 +123,9 @@ impl VaultView {
                             .on_click(cx.listener(|this, _, window, cx| this.record_shortcut(window, cx))),
                     )
             });
-        let warning = (!page.recording && shortcut.clashes_with_altgr()).then(|| {
-            note(WARN, t("On Turkish keyboards, Ctrl + Alt is the same as AltGr. Typing @ or € may open quick search."))
+        let warning = shortcut.altgr_clash().filter(|_| !page.recording).map(|typed| {
+            let key = shortcut.key.clone();
+            note(WARN, tr!("Ctrl + Alt is AltGr on your keyboard: AltGr + {key} types {typed}. With this shortcut it opens quick search instead.", key, typed))
         });
         section(
             "Search",

@@ -25,7 +25,7 @@ pub struct Shortcut {
 
 impl Default for Shortcut {
     fn default() -> Self {
-        Self { ctrl: true, alt: false, shift: true, win: false, key: "X".into() }
+        Self { ctrl: true, alt: true, shift: false, win: false, key: "X".into() }
     }
 }
 
@@ -61,9 +61,11 @@ impl Shortcut {
         self.parts().join(" + ")
     }
 
-    /// Ctrl+Alt is AltGr on many keyboards (Turkish included), which types characters like @.
-    pub fn clashes_with_altgr(&self) -> bool {
-        self.ctrl && self.alt && !self.win
+    /// Ctrl+Alt is AltGr on Windows. When this shortcut is Ctrl+Alt+key and AltGr+key types a
+    /// character on one of the person's keyboards (Turkish Q: AltGr+Q is @), the character it
+    /// would take over.
+    pub fn altgr_clash(&self) -> Option<char> {
+        (self.ctrl && self.alt && !self.win).then(|| imp::altgr_char(&self.key, self.shift)).flatten()
     }
 }
 
@@ -123,7 +125,8 @@ mod imp {
         QueryFullProcessImageNameW,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey, UnregisterHotKey,
+        GetKeyboardLayoutList, HKL, HOT_KEY_MODIFIERS, MAPVK_VK_TO_VSC, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT,
+        MOD_WIN, MapVirtualKeyExW, RegisterHotKey, ToUnicodeEx, UnregisterHotKey,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumChildWindows, EnumWindows, GA_ROOTOWNER, GW_OWNER, GWL_EXSTYLE, GetAncestor, GetClassNameW,
@@ -157,6 +160,34 @@ mod imp {
             }
             _ => None,
         }
+    }
+
+    /// What AltGr+`key` (with Shift when `shift`) types on any of the installed keyboard layouts.
+    pub fn altgr_char(key: &str, shift: bool) -> Option<char> {
+        let vk = virtual_key(key)?;
+        let mut state = [0u8; 256];
+        // Ctrl, Alt, left Ctrl and right Alt down: AltGr as Windows sees it.
+        for down in [0x11, 0x12, 0xA2, 0xA5] {
+            state[down] = 0x80;
+        }
+        if shift {
+            state[0x10] = 0x80;
+            state[0xA0] = 0x80;
+        }
+        let mut layouts = [HKL::default(); 32];
+        // SAFETY: reads the installed layouts into a buffer of the given length.
+        let count = unsafe { GetKeyboardLayoutList(Some(&mut layouts)) }.clamp(0, 32) as usize;
+        layouts[..count].iter().find_map(|&layout| {
+            let mut typed = [0u16; 8];
+            // SAFETY: plain lookups; flag 4 keeps the keyboard's dead-key state as it is.
+            let written = unsafe {
+                let scan = MapVirtualKeyExW(vk, MAPVK_VK_TO_VSC, layout);
+                ToUnicodeEx(vk, scan, &state, &mut typed, 4, layout)
+            };
+            // A negative count is a dead key, which types a character too.
+            let length = (written.unsigned_abs() as usize).min(typed.len());
+            char::decode_utf16(typed[..length].iter().copied()).next()?.ok().filter(|c| !c.is_control())
+        })
     }
 
     pub fn register(shortcut: &Shortcut, sender: UnboundedSender<Pressed>) -> Result<Handle, String> {
@@ -369,6 +400,10 @@ mod imp {
 
     pub struct Handle;
 
+    pub fn altgr_char(_: &str, _: bool) -> Option<char> {
+        None
+    }
+
     pub fn register(_: &Shortcut, _: UnboundedSender<Pressed>) -> Result<Handle, String> {
         Err(t("Quick search shortcuts aren’t available on this system yet.").into())
     }
@@ -391,15 +426,16 @@ mod tests {
     #[test]
     fn labels_and_defaults() {
         let shortcut = Shortcut::default();
-        assert_eq!(shortcut.label(), "Ctrl + Shift + X");
-        let other = Shortcut { ctrl: true, alt: true, shift: false, win: false, key: "K".into() };
-        assert_eq!(other.label(), "Ctrl + Alt + K");
-        assert!(other.clashes_with_altgr() && !shortcut.clashes_with_altgr());
+        assert_eq!(shortcut.label(), "Ctrl + Alt + X");
+        let other = Shortcut { ctrl: true, alt: false, shift: true, win: false, key: "K".into() };
+        assert_eq!(other.label(), "Ctrl + Shift + K");
+        // Without Ctrl+Alt there is no AltGr to clash with.
+        assert_eq!(other.altgr_clash(), None);
     }
 
     #[test]
     fn reads_pressed_keys() {
-        assert_eq!(Shortcut::from_keys(true, false, true, false, "x").unwrap(), Shortcut::default());
+        assert_eq!(Shortcut::from_keys(true, true, false, false, "x").unwrap(), Shortcut::default());
         assert_eq!(Shortcut::from_keys(true, false, true, false, "space").unwrap().label(), "Ctrl + Shift + Space");
         assert_eq!(Shortcut::from_keys(false, true, false, false, "k").unwrap().label(), "Alt + K");
         assert_eq!(Shortcut::from_keys(false, false, false, true, "7").unwrap().label(), "Win + 7");
