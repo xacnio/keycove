@@ -1,0 +1,121 @@
+import org.gradle.internal.os.OperatingSystem
+
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
+android {
+    namespace = "app.keycove"
+    compileSdk = 35
+    ndkVersion = "27.0.12077973"
+
+    defaultConfig {
+        applicationId = "app.keycove"
+        // The autofill framework arrived in Android 8.
+        minSdk = 26
+        targetSdk = 35
+        versionCode = 1
+        versionName = "0.1.0"
+        ndk {
+            abiFilters += listOf("arm64-v8a", "x86_64")
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+    packaging {
+        jniLibs {
+            useLegacyPackaging = false
+        }
+    }
+}
+
+dependencies {
+    val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
+    implementation(composeBom)
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-extended")
+    implementation("androidx.compose.ui:ui-tooling-preview")
+    debugImplementation("androidx.compose.ui:ui-tooling")
+    implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.activity:activity-compose:1.9.3")
+    implementation("androidx.fragment:fragment-ktx:1.8.5")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-process:2.8.7")
+    implementation("androidx.biometric:biometric:1.1.0")
+    implementation("androidx.autofill:autofill:1.1.0")
+    implementation("net.java.dev.jna:jna:5.15.0@aar")
+}
+
+// ---- The Rust vault (crates/keycove-mobile) ----
+
+val repoRoot: File = rootDir.parentFile
+val cargo = if (OperatingSystem.current().isWindows) "cargo.exe" else "cargo"
+val hostLibrary = when {
+    OperatingSystem.current().isWindows -> "keycove_mobile.dll"
+    OperatingSystem.current().isMacOsX -> "libkeycove_mobile.dylib"
+    else -> "libkeycove_mobile.so"
+}
+val rustSources = fileTree(repoRoot.resolve("crates")) { include("**/*.rs", "**/Cargo.toml") }
+
+val cargoAndroid by tasks.registering(Exec::class) {
+    description = "Builds libkeycove_mobile.so for the phone ABIs"
+    workingDir = repoRoot
+    inputs.files(rustSources)
+    outputs.dir("src/main/jniLibs")
+    doFirst {
+        environment("ANDROID_HOME", android.sdkDirectory.path)
+        environment("ANDROID_NDK_HOME", android.ndkDirectory.path)
+    }
+    commandLine(
+        cargo, "ndk", "-t", "arm64-v8a", "-t", "x86_64", "--platform", "26",
+        "-o", "android/app/src/main/jniLibs", "build", "--release", "-p", "keycove-mobile", "--lib",
+    )
+}
+
+val cargoHost by tasks.registering(Exec::class) {
+    description = "Builds keycove-mobile for this computer, to read its interface"
+    workingDir = repoRoot
+    inputs.files(rustSources)
+    outputs.file(repoRoot.resolve("target/debug/$hostLibrary"))
+    commandLine(cargo, "build", "-p", "keycove-mobile", "--lib")
+}
+
+val kotlinBindings by tasks.registering(Exec::class) {
+    description = "Writes the Kotlin side of keycove-mobile"
+    dependsOn(cargoHost)
+    workingDir = repoRoot
+    inputs.file(repoRoot.resolve("target/debug/$hostLibrary"))
+    outputs.dir("src/main/java/uniffi")
+    commandLine(
+        cargo, "run", "-q", "-p", "keycove-mobile", "--bin", "uniffi-bindgen", "--",
+        "generate", "--library", "target/debug/$hostLibrary", "--language", "kotlin",
+        "--out-dir", "android/app/src/main/java", "--no-format",
+    )
+}
+
+tasks.named("preBuild") {
+    if (!project.hasProperty("skipCargo")) {
+        dependsOn(cargoAndroid, kotlinBindings)
+    }
+}

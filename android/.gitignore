@@ -1,0 +1,9 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.kotlin/
+# Built from crates/keycove-mobile by the cargoBuild task.
+app/src/main/jniLibs/
+app/src/main/java/uniffi/

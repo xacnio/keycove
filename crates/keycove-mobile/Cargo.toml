@@ -1,0 +1,23 @@
+[package]
+name = "keycove-mobile"
+description = "The vault for the Keycove phone apps, through UniFFI"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "keycove_mobile"
+
+[[bin]]
+# Writes the Kotlin bindings: cargo run -p keycove-mobile --bin uniffi-bindgen -- generate ...
+name = "uniffi-bindgen"
+path = "src/bindgen.rs"
+
+[dependencies]
+keycove-i18n.workspace = true
+keycove-crypto.workspace = true
+keycove-core.workspace = true
+uniffi = { version = "0.33", features = ["cli"] }
+zeroize = "1.9"
