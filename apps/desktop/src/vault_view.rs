@@ -197,8 +197,9 @@ impl VaultView {
             "generator" => self.set_category(Category::Generator, cx),
             "card" => self.set_category(Category::Kind(ItemKind::Card), cx),
             "note" => self.set_category(Category::Kind(ItemKind::Note), cx),
-            "server" | "database" | "wallet" | "wallet-seed" | "wifi" | "wifi-qr" | "license" | "cert" | "cert-soon" | "apikey-json" | "other" | "edit-other" => {
+            "server" | "database" | "wallet" | "wallet-seed" | "wifi" | "wifi-qr" | "license" | "cert" | "cert-soon" | "apikey-json" | "other" | "edit-other" | "ssh-pq" => {
                 let title = match page {
+                    "ssh-pq" => "Yedek sunucu (kuantum sonrası)",
                     "cert" => "keycove.test",
                     "apikey-json" => "keycove-demo · Google Cloud",
                     "other" | "edit-other" => "Spor salonu",

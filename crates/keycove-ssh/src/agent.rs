@@ -4,7 +4,7 @@
 //!
 //! Every message is a 32-bit big-endian length, then a type byte and its contents.
 
-use crate::{KeyError, unlock};
+use crate::{KeyError, Unlocked, unlock};
 use ssh_encoding::Encode;
 use ssh_key::{Algorithm, HashAlg, Signature};
 
@@ -124,7 +124,11 @@ pub fn identities(keys: &[(Vec<u8>, String)]) -> Vec<u8> {
 
 /// Signs `data` with the key, the way the client asked, and returns the framed answer.
 pub fn sign(private_key: &str, passphrase: Option<&str>, data: &[u8], flags: u32) -> Result<Vec<u8>, KeyError> {
-    let key = unlock(private_key, passphrase)?;
+    let key = match unlock(private_key, passphrase)? {
+        Unlocked::Classic(key) => key,
+        // The hybrid signature comes back already in its wire form.
+        Unlocked::Hybrid(key) => return Ok(response(&key.sign(data))),
+    };
     let signature = match key.key_data() {
         ssh_key::private::KeypairData::Rsa(rsa) => {
             use rsa::signature::{SignatureEncoding, Signer};
@@ -147,9 +151,13 @@ pub fn sign(private_key: &str, passphrase: Option<&str>, data: &[u8], flags: u32
     };
     let mut encoded = Vec::new();
     signature.encode(&mut encoded).map_err(|_| KeyError::Unsupported)?;
+    Ok(response(&encoded))
+}
+
+fn response(signature: &[u8]) -> Vec<u8> {
     let mut body = vec![SIGN_RESPONSE];
-    put_string(&mut body, &encoded);
-    Ok(framed(body))
+    put_string(&mut body, signature);
+    framed(body)
 }
 
 /// The RSA key for signing. Built here because ssh-key 0.6's own conversion passes the first
@@ -183,7 +191,7 @@ pub fn read_message(reader: &mut impl std::io::Read) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{generate, public_blob};
+    use crate::{NewKey, generate, public_blob};
     use ssh_encoding::Decode;
 
     fn unframe(message: &[u8]) -> &[u8] {
@@ -194,7 +202,7 @@ mod tests {
 
     #[test]
     fn lists_and_signs_like_an_agent() {
-        let (private, info) = generate("test", None).unwrap();
+        let (private, info) = generate(NewKey::Ed25519, "test", None).unwrap();
         let blob = public_blob(&info.public_key).unwrap();
 
         let list = identities(&[(blob.clone(), "GitHub".into())]);
@@ -236,6 +244,19 @@ mod tests {
         use signature::Verifier;
         public.key_data().verify(b"x", &signature).unwrap();
         assert!(sign(&pem, None, b"x", 0).is_err());
+    }
+
+    #[test]
+    fn signs_with_a_post_quantum_key() {
+        let (private, info) = generate(NewKey::PostQuantum, "pq", Some("parola")).unwrap();
+        let blob = public_blob(&info.public_key).unwrap();
+        assert!(sign(&private, None, b"session", 0).is_err());
+        let answer = sign(&private, Some("parola"), b"session", 0).unwrap();
+        let body = unframe(&answer);
+        assert_eq!(body[0], SIGN_RESPONSE);
+        let mut rest = &body[1..];
+        let signature = take_string(&mut rest).unwrap();
+        assert!(crate::hybrid::verify(&blob, b"session", &signature));
     }
 
     #[test]

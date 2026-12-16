@@ -171,14 +171,20 @@ mod tests {
         let generation = GENERATION.load(Ordering::SeqCst);
         let pipe = name.to_owned();
         std::thread::spawn(move || serve(&pipe, generation, sender));
-        let (private, info) = keycove_ssh::generate("test", None).unwrap();
+        let (private, info) = keycove_ssh::generate(keycove_ssh::NewKey::Ed25519, "test", None).unwrap();
         let blob = keycove_ssh::public_blob(&info.public_key).unwrap();
+        // A post-quantum key listed first: clients older than OpenSSH 10.6 must skip it.
+        let (hybrid, hybrid_info) = keycove_ssh::generate(keycove_ssh::NewKey::PostQuantum, "pq", None).unwrap();
+        let hybrid_blob = keycove_ssh::public_blob(&hybrid_info.public_key).unwrap();
         std::thread::spawn(move || {
             futures::executor::block_on(async {
                 while let Some(incoming) = receiver.next().await {
                     let answer = match incoming.ask {
-                        Ask::List => agent::identities(&[(blob.clone(), "Keycove test".into())]),
-                        Ask::Sign { data, flags, .. } => agent::sign(&private, None, &data, flags).unwrap(),
+                        Ask::List => agent::identities(&[(hybrid_blob.clone(), "Keycove PQ".into()), (blob.clone(), "Keycove test".into())]),
+                        Ask::Sign { key, data, flags } => {
+                            let private = if key == hybrid_blob { &hybrid } else { &private };
+                            agent::sign(private, None, &data, flags).unwrap()
+                        }
                     };
                     let _ = incoming.reply.send(answer);
                 }
@@ -205,7 +211,7 @@ mod tests {
         let mut pipe = open(&name);
         pipe.write_all(&[0, 0, 0, 1, 11]).unwrap();
         let list = agent::read_message(&mut pipe).unwrap();
-        assert_eq!((list[0], &list[1..5]), (12, &1u32.to_be_bytes()[..]));
+        assert_eq!((list[0], &list[1..5]), (12, &2u32.to_be_bytes()[..]));
         // Something the agent does not do (adding a key) is refused, and the pipe stays usable.
         pipe.write_all(&[0, 0, 0, 1, 17]).unwrap();
         assert_eq!(agent::read_message(&mut pipe).unwrap(), vec![5]);

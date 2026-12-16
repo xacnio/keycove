@@ -240,13 +240,20 @@ fn seed_technical(vault: &mut UnlockedVault) {
         None,
         &[("json", json)],
     );
-    // A real key, made for the demo vault only.
-    if let Ok((private_key, info)) = keycove_ssh::generate("alperen@laptop", None) {
+    // Real keys, made for the demo vault only: a classic one and a post-quantum one.
+    let keys = [
+        (keycove_ssh::NewKey::Ed25519, "GitHub deploy anahtarı", "alperen@laptop"),
+        (keycove_ssh::NewKey::PostQuantum, "Yedek sunucu (kuantum sonrası)", "alperen@backup"),
+    ];
+    for (kind, title, comment) in keys {
+        let Ok((private_key, info)) = keycove_ssh::generate(kind, comment, None) else {
+            continue;
+        };
         let short: String = info.fingerprint.trim_start_matches("SHA256:").chars().take(12).collect();
         valued(
             vault,
             ItemKind::SshKey,
-            "GitHub deploy anahtarı",
+            title,
             &format!("{} · {short}…", info.kind),
             None,
             None,

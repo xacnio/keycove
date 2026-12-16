@@ -110,7 +110,7 @@ impl VaultView {
                     .text_size(px(12.))
                     .line_height(px(18.))
                     .text_color(rgb(DIM))
-                    .child(value.expose().to_owned());
+                    .child(shortened(value.expose()));
                 row(spec.label, shown, vec![self.copy_button(key, spec.label, cx)])
             }
             Style::SecretBlock => {
@@ -315,6 +315,21 @@ impl VaultView {
         let line = details.values.get(name)?.expose().lines().filter(|line| !line.trim().is_empty()).nth(index)?;
         Some(SecretString::new(line.trim()))
     }
+}
+
+/// A long one-line value (a post-quantum public key is 1.8 KB) shown by its two ends; the copy
+/// button still copies all of it.
+fn shortened(text: &str) -> String {
+    const LONG: usize = 400;
+    const END: usize = 48;
+    let length = text.chars().count();
+    if length <= LONG || text.contains('\n') {
+        return text.to_owned();
+    }
+    let start: String = text.chars().take(2 * END).collect();
+    let end: String = text.chars().skip(length - END).collect();
+    let size = format!("{:.1}", text.len() as f64 / 1024.).replace('.', ",");
+    format!("{start} … {end}  ({size} KB)")
 }
 
 pub(super) fn connection(details: &Details) -> kinds::Connection<'_> {

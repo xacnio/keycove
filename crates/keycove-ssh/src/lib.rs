@@ -5,7 +5,11 @@
 //! crate only as signatures. Nothing here touches the disk or the network.
 
 pub mod agent;
+mod container;
+mod hybrid;
 
+use base64ct::{Base64, Base64Unpadded, Encoding};
+use sha2::{Digest, Sha256};
 use ssh_key::{Algorithm, HashAlg, LineEnding, PrivateKey, PublicKey};
 use zeroize::Zeroizing;
 
@@ -23,6 +27,8 @@ pub enum KeyError {
     WrongPassphrase,
     #[error("Bu anahtar türü desteklenmiyor.")]
     Unsupported,
+    #[error("Bu, OpenSSH 10.4'ün deneysel ML-DSA anahtarı; OpenSSH 10.6 bunları artık kabul etmiyor. Yeni bir anahtar üret.")]
+    OldHybrid,
 }
 
 /// What a private key is, shown with it and kept beside it.
@@ -42,32 +48,76 @@ pub struct KeyInfo {
 /// Reads a pasted private key. An OpenSSH key shows its public half even while encrypted; the
 /// passphrase, when given, is checked.
 pub fn inspect(private_key: &str, passphrase: Option<&str>) -> Result<KeyInfo, KeyError> {
-    let key = read(private_key)?;
-    if key.is_encrypted()
-        && let Some(passphrase) = passphrase.filter(|passphrase| !passphrase.is_empty())
-    {
-        key.decrypt(passphrase).map_err(|_| KeyError::WrongPassphrase)?;
+    let passphrase = passphrase.filter(|passphrase| !passphrase.is_empty());
+    match read(private_key)? {
+        Read::Classic(key) => {
+            if key.is_encrypted()
+                && let Some(passphrase) = passphrase
+            {
+                key.decrypt(passphrase).map_err(|_| KeyError::WrongPassphrase)?;
+            }
+            info(&key)
+        }
+        Read::Hybrid(file) => {
+            let comment = match (file.encrypted(), passphrase) {
+                (true, None) => String::new(),
+                _ => hybrid::open(&file, passphrase)?.1,
+            };
+            Ok(KeyInfo {
+                kind: HYBRID_KIND.into(),
+                fingerprint: fingerprint(file.public()),
+                public_key: authorized_key(hybrid::NAME, file.public(), &comment),
+                comment,
+                encrypted: file.encrypted(),
+            })
+        }
     }
-    info(&key)
+}
+
+const HYBRID_KIND: &str = "ML-DSA-44 + ED25519";
+
+/// A private key ready to sign.
+#[derive(Debug)]
+pub(crate) enum Unlocked {
+    Classic(Box<PrivateKey>),
+    /// ML-DSA-44 and Ed25519 together, post-quantum.
+    Hybrid(hybrid::Keypair),
 }
 
 /// The private key ready to sign: decrypted with the passphrase when it needs one.
-pub(crate) fn unlock(private_key: &str, passphrase: Option<&str>) -> Result<PrivateKey, KeyError> {
-    let key = read(private_key)?;
-    if !key.is_encrypted() {
-        return Ok(key);
+pub(crate) fn unlock(private_key: &str, passphrase: Option<&str>) -> Result<Unlocked, KeyError> {
+    let passphrase = passphrase.filter(|passphrase| !passphrase.is_empty());
+    match read(private_key)? {
+        Read::Hybrid(file) => Ok(Unlocked::Hybrid(hybrid::open(&file, passphrase)?.0)),
+        Read::Classic(key) if !key.is_encrypted() => Ok(Unlocked::Classic(key)),
+        Read::Classic(key) => {
+            let passphrase = passphrase.ok_or(KeyError::NeedsPassphrase)?;
+            key.decrypt(passphrase).map(|key| Unlocked::Classic(Box::new(key))).map_err(|_| KeyError::WrongPassphrase)
+        }
     }
-    let passphrase = passphrase.filter(|passphrase| !passphrase.is_empty()).ok_or(KeyError::NeedsPassphrase)?;
-    key.decrypt(passphrase).map_err(|_| KeyError::WrongPassphrase)
 }
 
-fn read(private_key: &str) -> Result<PrivateKey, KeyError> {
+enum Read {
+    Classic(Box<PrivateKey>),
+    Hybrid(container::File),
+}
+
+fn read(private_key: &str) -> Result<Read, KeyError> {
     let text = private_key.trim();
     if text.starts_with("PuTTY-User-Key-File") {
         return Err(KeyError::Putty);
     }
     if text.contains("BEGIN OPENSSH PRIVATE KEY") {
-        return PrivateKey::from_openssh(text).map_err(|_| KeyError::NotAKey);
+        if let Ok(key) = PrivateKey::from_openssh(text) {
+            return Ok(Read::Classic(Box::new(key)));
+        }
+        let file = container::read(text).ok_or(KeyError::NotAKey)?;
+        return match file.algorithm().as_deref() {
+            Some(hybrid::NAME) => Ok(Read::Hybrid(file)),
+            Some(hybrid::OLD_NAME) => Err(KeyError::OldHybrid),
+            Some(_) => Err(KeyError::Unsupported),
+            None => Err(KeyError::NotAKey),
+        };
     }
     if text.contains("BEGIN ENCRYPTED PRIVATE KEY") || text.contains("Proc-Type: 4,ENCRYPTED") {
         return Err(KeyError::EncryptedPem);
@@ -79,9 +129,24 @@ fn read(private_key: &str) -> Result<PrivateKey, KeyError> {
             .or_else(|_| rsa::RsaPrivateKey::from_pkcs8_pem(text))
             .map_err(|_| KeyError::Unsupported)?;
         let keypair = ssh_key::private::RsaKeypair::try_from(rsa).map_err(|_| KeyError::Unsupported)?;
-        return PrivateKey::new(ssh_key::private::KeypairData::Rsa(keypair), "").map_err(|_| KeyError::Unsupported);
+        return PrivateKey::new(ssh_key::private::KeypairData::Rsa(keypair), "").map(|key| Read::Classic(Box::new(key))).map_err(|_| KeyError::Unsupported);
     }
     Err(KeyError::NotAKey)
+}
+
+/// `SHA256:…`, as `ssh-keygen -l` prints it.
+fn fingerprint(blob: &[u8]) -> String {
+    format!("SHA256:{}", Base64Unpadded::encode_string(&Sha256::digest(blob)))
+}
+
+/// The `authorized_keys` line: `type base64 comment`.
+fn authorized_key(kind: &str, blob: &[u8], comment: &str) -> String {
+    let mut line = format!("{kind} {}", Base64::encode_string(blob));
+    if !comment.is_empty() {
+        line.push(' ');
+        line.push_str(comment);
+    }
+    line
 }
 
 fn info(key: &PrivateKey) -> Result<KeyInfo, KeyError> {
@@ -107,13 +172,36 @@ fn kind_name(public: &PublicKey) -> String {
     }
 }
 
-/// A new Ed25519 key, in OpenSSH's format, protected by `passphrase` when one is given.
-pub fn generate(comment: &str, passphrase: Option<&str>) -> Result<(Zeroizing<String>, KeyInfo), KeyError> {
+/// The kinds of key Keycove makes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NewKey {
+    Ed25519,
+    /// ML-DSA-44 with Ed25519 (`ssh-mldsa44-ed25519`): safe against quantum computers too, but
+    /// only OpenSSH 10.6 and later know it.
+    PostQuantum,
+}
+
+/// A new key, in OpenSSH's format, protected by `passphrase` when one is given.
+pub fn generate(kind: NewKey, comment: &str, passphrase: Option<&str>) -> Result<(Zeroizing<String>, KeyInfo), KeyError> {
+    let passphrase = passphrase.filter(|passphrase| !passphrase.is_empty());
+    if kind == NewKey::PostQuantum {
+        let key = hybrid::Keypair::random();
+        let text = key.to_openssh(comment, passphrase)?;
+        let blob = key.public_blob();
+        let info = KeyInfo {
+            kind: HYBRID_KIND.into(),
+            fingerprint: fingerprint(&blob),
+            public_key: authorized_key(hybrid::NAME, &blob, comment),
+            comment: comment.to_owned(),
+            encrypted: passphrase.is_some(),
+        };
+        return Ok((text, info));
+    }
     let mut rng = ssh_key::rand_core::OsRng;
     let mut key = PrivateKey::random(&mut rng, Algorithm::Ed25519).map_err(|_| KeyError::Unsupported)?;
     key.set_comment(comment);
     let info = info(&key)?;
-    let key = match passphrase.filter(|passphrase| !passphrase.is_empty()) {
+    let key = match passphrase {
         Some(passphrase) => key.encrypt(&mut rng, passphrase).map_err(|_| KeyError::Unsupported)?,
         None => key,
     };
@@ -123,7 +211,18 @@ pub fn generate(comment: &str, passphrase: Option<&str>) -> Result<(Zeroizing<St
 
 /// The public key in the agent protocol's wire form, from its `authorized_keys` line.
 pub fn public_blob(public_key: &str) -> Option<Vec<u8>> {
-    PublicKey::from_openssh(public_key.trim()).ok()?.to_bytes().ok()
+    if let Ok(key) = PublicKey::from_openssh(public_key.trim()) {
+        return key.to_bytes().ok();
+    }
+    // Types ssh-key cannot name: the blob must start with the type the line names.
+    let mut parts = public_key.split_whitespace();
+    let (kind, base64) = (parts.next()?, parts.next()?);
+    if kind != hybrid::NAME {
+        return None;
+    }
+    let blob = Base64::decode_vec(base64).ok()?;
+    let mut rest = blob.as_slice();
+    (container::take_string(&mut rest)? == kind.as_bytes()).then_some(blob)
 }
 
 #[cfg(test)]
@@ -132,7 +231,7 @@ mod tests {
 
     #[test]
     fn makes_and_reads_back_a_key() {
-        let (private, made) = generate("alperen@laptop", None).unwrap();
+        let (private, made) = generate(NewKey::Ed25519, "alperen@laptop", None).unwrap();
         assert!(private.starts_with("-----BEGIN OPENSSH PRIVATE KEY-----"));
         let read = inspect(&private, None).unwrap();
         assert_eq!(read, made);
@@ -144,7 +243,7 @@ mod tests {
 
     #[test]
     fn an_encrypted_key_shows_itself_and_checks_the_passphrase() {
-        let (private, made) = generate("x", Some("doğru parola")).unwrap();
+        let (private, made) = generate(NewKey::Ed25519, "x", Some("doğru parola")).unwrap();
         assert!(made.encrypted);
         let shown = inspect(&private, None).unwrap();
         assert_eq!(shown.fingerprint, made.fingerprint);
@@ -173,5 +272,54 @@ mod tests {
         let read = inspect(&pem, None).unwrap();
         assert_eq!(read.kind, "RSA 2048");
         assert!(read.public_key.starts_with("ssh-rsa AAAA"));
+    }
+
+    const PLAIN: &str = include_str!("testdata/mldsa_plain");
+    const PLAIN_PUB: &str = include_str!("testdata/mldsa_plain.pub");
+    const ENCRYPTED: &str = include_str!("testdata/mldsa_encrypted");
+
+    /// Keys made by `ssh-keygen -t mldsa44-ed25519` (OpenSSH 10.6p2).
+    #[test]
+    fn reads_openssh_post_quantum_keys() {
+        let read = inspect(PLAIN, None).unwrap();
+        assert_eq!(read.kind, "ML-DSA-44 + ED25519");
+        assert_eq!(read.fingerprint, "SHA256:cUkwZP5ciiH8KTh8cmuYlD2dpyWPlj7EO0p/9+rZdeI");
+        assert_eq!(read.public_key, PLAIN_PUB.trim());
+        assert_eq!(read.comment, "plain@test");
+        assert!(!read.encrypted);
+        assert!(matches!(unlock(PLAIN, None), Ok(Unlocked::Hybrid(_))));
+
+        let shown = inspect(ENCRYPTED, None).unwrap();
+        assert!(shown.encrypted);
+        assert_eq!(shown.fingerprint, "SHA256:nxCro/d9jIS6aG8/Ddil4TLSCEgsMm2WHUxYOik2m6U");
+        assert_eq!(inspect(ENCRYPTED, Some("yanlış")), Err(KeyError::WrongPassphrase));
+        assert_eq!(unlock(ENCRYPTED, None).unwrap_err(), KeyError::NeedsPassphrase);
+        assert_eq!(inspect(ENCRYPTED, Some("parola cümlesi")).unwrap().comment, "enc@test");
+        assert!(unlock(ENCRYPTED, Some("parola cümlesi")).is_ok());
+        assert_eq!(public_blob(&read.public_key).map(|blob| blob.len()), Some(1371));
+    }
+
+    #[test]
+    fn makes_post_quantum_keys() {
+        for passphrase in [None, Some("gizli")] {
+            let (private, made) = generate(NewKey::PostQuantum, "pq@laptop", passphrase).unwrap();
+            assert!(made.public_key.starts_with("ssh-mldsa44-ed25519 AAAAE3NzaC1tbGRzYTQ0LWVkMjU1MTkAAAVA"));
+            assert!(made.public_key.ends_with(" pq@laptop"));
+            assert_eq!(inspect(&private, passphrase).unwrap(), made);
+            assert_eq!(made.encrypted, passphrase.is_some());
+            assert!(private.lines().all(|line| line.len() <= 70));
+        }
+    }
+
+    #[test]
+    fn the_experimental_name_is_explained() {
+        let (private, _) = generate(NewKey::PostQuantum, "", None).unwrap();
+        // Rename the key type in the public half, as OpenSSH 10.4 wrote it.
+        let file = container::read(&private).unwrap();
+        let mut blob = Vec::new();
+        container::put_string(&mut blob, hybrid::OLD_NAME.as_bytes());
+        blob.extend_from_slice(&file.public()[4 + hybrid::NAME.len()..]);
+        let old = container::write(&blob, hybrid::OLD_NAME, &[], "", None).unwrap();
+        assert_eq!(inspect(&old, None), Err(KeyError::OldHybrid));
     }
 }

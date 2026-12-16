@@ -1167,12 +1167,12 @@ impl Editor {
             .into_any_element()
     }
 
-    /// Makes an Ed25519 key, encrypted with the passphrase typed below it, named after the title.
-    fn generate_ssh_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Makes a key, encrypted with the passphrase typed below it, named after the title.
+    fn generate_ssh_key(&mut self, kind: keycove_ssh::NewKey, window: &mut Window, cx: &mut Context<Self>) {
         let title = self.value(Field::Title, cx);
         let comment = if title.is_empty() { "keycove".to_owned() } else { title };
         let passphrase = zeroize::Zeroizing::new(self.value(Field::Password, cx));
-        match keycove_ssh::generate(&comment, Some(&passphrase)) {
+        match keycove_ssh::generate(kind, &comment, Some(&passphrase)) {
             Ok((private_key, info)) => {
                 self.set(Field::Value("private_key"), &private_key, window, cx);
                 self.set(Field::Value("public_key"), &info.public_key, window, cx);
@@ -1494,20 +1494,37 @@ impl Render for Editor {
                             column.child(
                                 div()
                                     .flex()
-                                    .items_center()
-                                    .gap(px(10.))
+                                    .flex_col()
+                                    .gap(px(7.))
                                     .child(
-                                        theme::secondary_button("generate-ssh-key")
-                                            .h(px(30.))
-                                            .child(icon("Sparkle", DIM, 13.))
-                                            .child("Yeni Ed25519 anahtarı üret")
-                                            .on_click(cx.listener(|this, _, window, cx| this.generate_ssh_key(window, cx))),
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(8.))
+                                            .child(
+                                                theme::secondary_button("generate-ssh-key")
+                                                    .h(px(30.))
+                                                    .child(icon("Sparkle", DIM, 13.))
+                                                    .child("Ed25519 anahtarı üret")
+                                                    .on_click(cx.listener(|this, _, window, cx| {
+                                                        this.generate_ssh_key(keycove_ssh::NewKey::Ed25519, window, cx)
+                                                    })),
+                                            )
+                                            .child(
+                                                theme::secondary_button("generate-ssh-key-pq")
+                                                    .h(px(30.))
+                                                    .child(icon("Atom", DIM, 13.))
+                                                    .child("Kuantum sonrası anahtar üret")
+                                                    .on_click(cx.listener(|this, _, window, cx| {
+                                                        this.generate_ssh_key(keycove_ssh::NewKey::PostQuantum, window, cx)
+                                                    })),
+                                            ),
                                     )
                                     .child(
                                         div()
                                             .text_size(px(11.))
                                             .text_color(rgb(MUTE))
-                                            .child("Aşağıya parola cümlesi yazarsan anahtar onunla şifrelenir."),
+                                            .child("Kuantum sonrası anahtar ML-DSA-44 ile Ed25519'u birlikte kullanır; sunucuda ve istemcide OpenSSH 10.6 ya da üstü gerekir. Aşağıya parola cümlesi yazarsan anahtar onunla şifrelenir."),
                                     ),
                             )
                         })
