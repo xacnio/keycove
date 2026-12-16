@@ -12,8 +12,10 @@ use crate::theme::px;
 use gpui_component::input::{Input, InputEvent, InputState};
 use keycove_core::generator::{PasswordRules, generate};
 use keycove_core::model::{BackupCode, Card, Details, Identity, ItemKind, Overview, PastPassword, UrlMatch};
+use keycove_core::kinds;
 use keycove_core::totp::Totp;
 use keycove_core::{ItemId, SecretString};
+use std::collections::BTreeMap;
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
@@ -45,9 +47,100 @@ enum Field {
     City,
     PostalCode,
     Country,
+    /// One of the named values of a server, SSH key, wallet… (see `keycove_core::kinds`).
+    Value(&'static str),
+}
+
+/// The spec of a kind's value, also for the username, password and address it keeps in the
+/// common fields.
+fn spec_of(kind: ItemKind, key: &str) -> Option<&'static kinds::Spec> {
+    kinds::specs(kind).iter().find(|spec| spec.key == key)
+}
+
+/// The keys of every named value any kind has, each once.
+fn value_keys() -> Vec<&'static str> {
+    let mut keys: Vec<&'static str> = Vec::new();
+    for kind in crate::item_kinds::TECHNICAL {
+        for spec in kinds::specs(kind) {
+            if ![kinds::USERNAME, kinds::PASSWORD, kinds::URL].contains(&spec.key)
+                && !matches!(spec.style, kinds::Style::Choice(_))
+                && !keys.contains(&spec.key)
+            {
+                keys.push(spec.key);
+            }
+        }
+    }
+    keys
+}
+
+/// The style a value's field has, the same in every kind that has it.
+fn value_style(key: &str) -> kinds::Style {
+    crate::item_kinds::TECHNICAL
+        .iter()
+        .find_map(|&kind| spec_of(kind, key))
+        .map_or(kinds::Style::Text, |spec| spec.style)
 }
 
 impl Field {
+    /// What the field is called in a form for `kind`: a server's password is just "Parola",
+    /// an SSH key's is its passphrase.
+    fn label_in(self, kind: ItemKind) -> &'static str {
+        let common = match self {
+            Field::Username => Some(kinds::USERNAME),
+            Field::Password => Some(kinds::PASSWORD),
+            Field::Url => Some(kinds::URL),
+            Field::Value(key) => Some(key),
+            _ => None,
+        };
+        common.and_then(|key| spec_of(kind, key)).map_or_else(|| self.label(), |spec| spec.label)
+    }
+
+    /// The text in the empty field, in a form for `kind`.
+    fn hint_in(self, kind: ItemKind) -> &'static str {
+        let common = match self {
+            Field::Username => Some(kinds::USERNAME),
+            Field::Password => Some(kinds::PASSWORD),
+            Field::Url => Some(kinds::URL),
+            _ => None,
+        };
+        match common.and_then(|key| spec_of(kind, key)) {
+            Some(spec) if !spec.hint.is_empty() => spec.hint,
+            Some(spec) => spec.label,
+            None => self.hint(),
+        }
+    }
+
+    fn hint(self) -> &'static str {
+        match self {
+            Field::Number => "0000 0000 0000 0000",
+            Field::Expiry => "AA/YY",
+            Field::Cvv => "3 ya da 4 rakam",
+            Field::Holder => "Kartın üstündeki gibi",
+            Field::BackupCodes => "Sitenin verdiği kodlar, her satıra bir tane",
+            Field::Value(key) => crate::item_kinds::TECHNICAL
+                .iter()
+                .find_map(|&kind| spec_of(kind, key))
+                .map_or("", |spec| if spec.hint.is_empty() { spec.label } else { spec.hint }),
+            other => other.label(),
+        }
+    }
+
+    fn multiline(self) -> bool {
+        match self {
+            Field::Notes | Field::BackupCodes => true,
+            Field::Value(key) => value_style(key).multiline(),
+            _ => false,
+        }
+    }
+
+    fn mono(self) -> bool {
+        match self {
+            Field::Totp | Field::BackupCodes | Field::Number | Field::Cvv | Field::Pin => true,
+            Field::Value(key) => value_style(key).mono(),
+            _ => false,
+        }
+    }
+
     fn label(self) -> &'static str {
         match self {
             Field::Title => "Başlık",
@@ -70,16 +163,34 @@ impl Field {
             Field::City => "Şehir",
             Field::PostalCode => "Posta kodu",
             Field::Country => "Ülke",
+            Field::Value(key) => crate::item_kinds::TECHNICAL
+                .iter()
+                .find_map(|&kind| spec_of(kind, key))
+                .map_or(key, |spec| spec.label),
         }
     }
 
     fn masked(self) -> bool {
-        matches!(self, Field::Password | Field::Cvv | Field::Pin | Field::Totp)
+        match self {
+            Field::Value(key) => value_style(key) == kinds::Style::Secret,
+            _ => matches!(self, Field::Password | Field::Cvv | Field::Pin | Field::Totp),
+        }
     }
 }
 
-fn fields_for(kind: ItemKind) -> &'static [Field] {
-    match kind {
+fn fields_for(kind: ItemKind) -> Vec<Field> {
+    if kind.has_values() {
+        let mut fields = vec![Field::Title];
+        fields.extend(kinds::specs(kind).iter().map(|spec| match spec.key {
+            kinds::USERNAME => Field::Username,
+            kinds::PASSWORD => Field::Password,
+            kinds::URL => Field::Url,
+            key => Field::Value(key),
+        }));
+        fields.push(Field::Notes);
+        return fields;
+    }
+    let fields: &[Field] = match kind {
         ItemKind::Login => &[Field::Title, Field::Username, Field::Password, Field::Url, Field::Totp, Field::BackupCodes, Field::Notes],
         ItemKind::Authenticator => &[Field::Title, Field::Account, Field::Totp, Field::BackupCodes, Field::Notes],
         // The title comes after the number, which can name the card by itself.
@@ -96,16 +207,9 @@ fn fields_for(kind: ItemKind) -> &'static [Field] {
             Field::Notes,
         ],
         _ => &[Field::Title, Field::Notes],
-    }
+    };
+    fields.to_vec()
 }
-
-const KINDS: [(ItemKind, &str, &str); 5] = [
-    (ItemKind::Login, "User", "Giriş"),
-    (ItemKind::Authenticator, "Clock", "Doğrulayıcı"),
-    (ItemKind::Card, "Card", "Kart"),
-    (ItemKind::Identity, "Identity", "Kimlik"),
-    (ItemKind::Note, "Note", "Not"),
-];
 
 pub struct Editor {
     id: Option<ItemId>,
@@ -115,7 +219,11 @@ pub struct Editor {
     old_history: Vec<PastPassword>,
     /// The codes as loaded, so the ones marked used stay marked after an edit.
     old_codes: Vec<BackupCode>,
+    /// The custom fields, values and unknown data of the item being edited, kept as they were.
+    kept: Details,
     inputs: Vec<(Field, Entity<InputState>)>,
+    /// The options picked for a kind's choices: a server's protocol, a network's security.
+    choices: BTreeMap<&'static str, &'static str>,
     error: Option<SharedString>,
     /// The title last filled in from the card number; a title typed by hand is never replaced.
     auto_title: Option<String>,
@@ -151,7 +259,8 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let all = [
+        let kind = existing.as_ref().map_or(kind, |(_, overview, _)| overview.kind);
+        let mut all = vec![
             Field::Title,
             Field::Username,
             Field::Password,
@@ -173,6 +282,7 @@ impl Editor {
             Field::PostalCode,
             Field::Country,
         ];
+        all.extend(value_keys().into_iter().map(Field::Value));
         let inputs = all
             .into_iter()
             .map(|field| {
@@ -182,6 +292,8 @@ impl Editor {
                         state.auto_grow(3, 10)
                     } else if field == Field::BackupCodes {
                         state.auto_grow(2, 10)
+                    } else if field.multiline() {
+                        state.auto_grow(2, 14)
                     } else {
                         state.masked(field.masked())
                     };
@@ -194,14 +306,7 @@ impl Editor {
                         Field::Holder => state.validate(|text, _| crate::cards::holder_input_ok(text)),
                         _ => state,
                     };
-                    state.placeholder(match field {
-                        Field::Number => "0000 0000 0000 0000",
-                        Field::Expiry => "AA/YY",
-                        Field::Cvv => "3 ya da 4 rakam",
-                        Field::Holder => "Kartın üstündeki gibi",
-                        Field::BackupCodes => "Sitenin verdiği kodlar, her satıra bir tane",
-                        _ => field.label(),
-                    })
+                    state.placeholder(field.hint_in(kind))
                 });
                 (field, input)
             })
@@ -227,12 +332,14 @@ impl Editor {
             .collect();
         let mut editor = Self {
             id: None,
-            kind: existing.as_ref().map_or(kind, |(_, overview, _)| overview.kind),
+            kind,
             original: None,
             old_password: None,
             old_history: Vec::new(),
             old_codes: Vec::new(),
+            kept: Details::default(),
             inputs,
+            choices: BTreeMap::new(),
             error: None,
             auto_title: None,
             card_kind: None,
@@ -251,8 +358,40 @@ impl Editor {
         if let Some((id, overview, details)) = existing {
             editor.fill(id, overview, details, window, cx);
         }
+        editor.refresh_hints(window, cx);
         editor.focus_first(window, cx);
         editor
+    }
+
+    /// The option picked for one of the kind's choices, or its first.
+    fn choice(&self, key: &str) -> &'static str {
+        if let Some(picked) = self.choices.get(key) {
+            return picked;
+        }
+        spec_of(self.kind, key).map_or("", kinds::default_choice)
+    }
+
+    fn set_kind(&mut self, kind: ItemKind, window: &mut Window, cx: &mut Context<Self>) {
+        self.kind = kind;
+        self.refresh_hints(window, cx);
+        self.focus_first(window, cx);
+        self.name_card(window, cx);
+        cx.notify();
+    }
+
+    /// The fields the kinds share say what they hold in this kind, and a server's port shows the
+    /// protocol's own.
+    fn refresh_hints(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let kind = self.kind;
+        for field in [Field::Username, Field::Password, Field::Url] {
+            if let Some(input) = self.input(field) {
+                input.update(cx, |input, cx| input.set_placeholder(field.hint_in(kind), window, cx));
+            }
+        }
+        if let Some(input) = self.input(Field::Value("port")) {
+            let hint = kinds::default_port(self.choice("protocol")).map_or_else(|| "Port".to_owned(), |port| port.to_string());
+            input.update(cx, |input, cx| input.set_placeholder(hint, window, cx));
+        }
     }
 
     /// Puts the cursor in the form's first field.
@@ -360,15 +499,37 @@ impl Editor {
             self.set(Field::PostalCode, &text(&identity.postal_code), window, cx);
             self.set(Field::Country, &text(&identity.country), window, cx);
         }
+        for spec in kinds::specs(overview.kind) {
+            let value = details.value(spec.key);
+            match spec.style {
+                kinds::Style::Choice(options) => {
+                    if let Some((key, _)) = options.iter().find(|(key, _)| *key == value) {
+                        self.choices.insert(spec.key, key);
+                    }
+                }
+                _ if matches!(spec.key, kinds::USERNAME | kinds::PASSWORD | kinds::URL) => {}
+                _ => self.set(Field::Value(spec.key), value, window, cx),
+            }
+        }
         let Details {
             password,
             password_history,
             backup_codes,
+            fields,
+            values,
+            extra,
             ..
         } = details;
         self.old_password = password;
         self.old_history = password_history;
         self.old_codes = backup_codes;
+        // What the form has no field for is written back as it was.
+        self.kept = Details {
+            fields,
+            values,
+            extra,
+            ..Details::default()
+        };
         self.original = Some(overview);
     }
 
@@ -625,18 +786,104 @@ impl Editor {
         }
     }
 
+    /// The named values of a server, SSH key, wallet… as typed, with what the list shows under
+    /// the title and a title to fall back on.
+    fn collect_values(&self, cx: &Context<Self>) -> Result<Collected, String> {
+        let kind = self.kind;
+        let protocol = self.choice("protocol");
+        let mut values = Vec::new();
+        for spec in kinds::specs(kind) {
+            if matches!(spec.key, kinds::USERNAME | kinds::PASSWORD | kinds::URL) || !kinds::applies(spec.key, protocol) {
+                continue;
+            }
+            let value = match spec.style {
+                kinds::Style::Choice(_) => self.choice(spec.key).to_owned(),
+                style if style.multiline() => {
+                    let text = zeroize::Zeroizing::new(self.value(Field::Value(spec.key), cx));
+                    text.lines().map(str::trim_end).collect::<Vec<_>>().join("\n").trim().to_owned()
+                }
+                _ => self.value(Field::Value(spec.key), cx),
+            };
+            if spec.key == "port" && !value.is_empty() && !value.parse::<u16>().is_ok_and(|port| port > 0) {
+                return Err("Port 1 ile 65535 arasında bir sayı olmalı.".into());
+            }
+            if !value.is_empty() {
+                values.push((spec.key, SecretString::from_string(value)));
+            }
+        }
+        let value = |key: &str| values.iter().find(|(k, _)| *k == key).map_or("", |(_, value)| value.expose());
+        let username = self.value(Field::Username, cx);
+        let (subtitle, title) = match kind {
+            ItemKind::Server => {
+                let connection = kinds::Connection {
+                    protocol,
+                    host: value("host"),
+                    port: value("port").parse().ok(),
+                    username: &username,
+                    database: value("database"),
+                };
+                (connection.summary(), value("host").to_owned())
+            }
+            ItemKind::SshKey => (String::new(), "SSH anahtarı".to_owned()),
+            ItemKind::Wallet => {
+                let network = value("network");
+                let title = if network.is_empty() { "Kripto cüzdan".to_owned() } else { format!("{network} cüzdanı") };
+                (network.to_owned(), title)
+            }
+            ItemKind::ApiKey => (username.clone(), String::new()),
+            ItemKind::License => (value("licensed_to").to_owned(), String::new()),
+            ItemKind::Wifi => {
+                let security = spec_of(kind, "security").map_or("", |spec| kinds::choice_label(spec, value("security")));
+                (security.to_owned(), value("ssid").to_owned())
+            }
+            _ => (String::new(), String::new()),
+        };
+        Ok(Collected { values, subtitle, title })
+    }
+
+    /// The password as typed, with the one it replaces added to the history.
+    fn take_password(&mut self, details: &mut Details, cx: &Context<Self>) {
+        details.password = self.secret(Field::Password, cx);
+        details.password_history = std::mem::take(&mut self.old_history);
+        if let Some(old) = self.old_password.take()
+            && details.password.as_ref() != Some(&old)
+        {
+            details.password_history.push(PastPassword {
+                password: old,
+                replaced_at: keycove_core::now_ms(),
+            });
+        }
+    }
+
     fn save(&mut self, cx: &mut Context<Self>) {
         let kind = self.kind;
         let mut title = self.value(Field::Title, cx);
-        let urls: Vec<String> = self
+        let mut urls: Vec<String> = self
             .value(Field::Url, cx)
             .split([',', ' '])
             .map(str::trim)
             .filter(|url| !url.is_empty())
             .map(str::to_owned)
             .collect();
+        // A kind with no address field keeps none, whatever an earlier kind left in it.
+        if kind.has_values() && spec_of(kind, kinds::URL).is_none() {
+            urls.clear();
+        }
+        let collected = if kind.has_values() {
+            match self.collect_values(cx) {
+                Ok(collected) => Some(collected),
+                Err(error) => return self.fail(error, cx),
+            }
+        } else {
+            None
+        };
         if title.is_empty() {
             title = urls.first().map(|url| site_name(url)).unwrap_or_default();
+        }
+        if title.is_empty()
+            && let Some(collected) = &collected
+        {
+            title = collected.title.clone();
         }
         if title.is_empty() && kind == ItemKind::Card {
             title = crate::cards::suggested_title(&self.value(Field::Number, cx)).unwrap_or_default();
@@ -686,15 +933,26 @@ impl Editor {
                 let username = self.value(Field::Username, cx);
                 overview.subtitle = username.clone();
                 details.username = (!username.is_empty()).then(|| SecretString::from_string(username));
-                details.password = self.secret(Field::Password, cx);
-                details.password_history = std::mem::take(&mut self.old_history);
-                if let Some(old) = self.old_password.take()
-                    && details.password.as_ref() != Some(&old) {
-                        details.password_history.push(PastPassword {
-                            password: old,
-                            replaced_at: keycove_core::now_ms(),
-                        });
+                self.take_password(&mut details, cx);
+            }
+            kind if kind.has_values() => {
+                if spec_of(kind, kinds::USERNAME).is_some() {
+                    details.username = self.secret(Field::Username, cx);
+                }
+                if spec_of(kind, kinds::PASSWORD).is_some() {
+                    self.take_password(&mut details, cx);
+                }
+                // Values of the kind that were emptied go; anything else stays as it was.
+                details.values = std::mem::take(&mut self.kept.values);
+                for spec in kinds::specs(kind) {
+                    details.values.remove(spec.key);
+                }
+                if let Some(collected) = collected {
+                    overview.subtitle = collected.subtitle;
+                    for (key, value) in collected.values {
+                        details.values.insert(key.to_owned(), value);
                     }
+                }
             }
             ItemKind::Authenticator => {
                 overview.subtitle = self.value(Field::Account, cx);
@@ -747,6 +1005,11 @@ impl Editor {
             _ => {}
         }
         details.totp = totp;
+        details.fields = std::mem::take(&mut self.kept.fields);
+        details.extra = std::mem::take(&mut self.kept.extra);
+        if !kind.has_values() {
+            details.values = std::mem::take(&mut self.kept.values);
+        }
         cx.emit(EditorEvent::Save(self.id, Box::new(overview), Box::new(RefCell::new(Some(details)))));
     }
 
@@ -815,10 +1078,39 @@ impl Editor {
             .into_any_element()
     }
 
+    /// A kind's choice as a row of buttons: a server's protocol, a network's security.
+    fn render_choice(&self, spec: &kinds::Spec, options: &'static [(&'static str, &'static str)], cx: &mut Context<Self>) -> AnyElement {
+        let key = spec.key;
+        let picked = self.choice(key);
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(5.))
+            .child(div().text_size(px(11.5)).font_weight(FontWeight::MEDIUM).text_color(rgb(DIM)).child(spec.label))
+            .child(div().flex().flex_wrap().gap(px(6.)).children(options.iter().map(|&(option, label)| {
+                theme::choice(SharedString::from(format!("choice-{key}-{option}")), picked == option)
+                    .h(px(28.))
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.choices.insert(key, option);
+                        this.refresh_hints(window, cx);
+                        cx.notify();
+                    }))
+            })))
+            .into_any_element()
+    }
+
     fn fail(&mut self, error: String, cx: &mut Context<Self>) {
         self.error = Some(error.into());
         cx.notify();
     }
+}
+
+/// What the form makes of a kind's named values.
+struct Collected {
+    values: Vec<(&'static str, SecretString)>,
+    subtitle: String,
+    title: String,
 }
 
 impl Render for Editor {
@@ -828,18 +1120,14 @@ impl Render for Editor {
                 .flex()
                 .flex_wrap()
                 .gap(px(6.))
-                .children(KINDS.iter().map(|&(kind, glyph, label)| {
+                .children(crate::item_kinds::ADDABLE.iter().map(|&kind| {
                     let on = self.kind == kind;
-                    theme::choice(SharedString::from(format!("kind-{label}")), on)
+                    let label = crate::item_kinds::short(kind);
+                    theme::choice(SharedString::from(format!("kind-{kind:?}")), on)
                         .h(px(28.))
-                        .child(icon(glyph, if on { ACCENT_TEXT } else { MUTE }, 13.))
+                        .child(icon(crate::item_kinds::glyph(kind), if on { ACCENT_TEXT } else { MUTE }, 13.))
                         .child(label)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.kind = kind;
-                            this.focus_first(window, cx);
-                            this.name_card(window, cx);
-                            cx.notify();
-                        }))
+                        .on_click(cx.listener(move |this, _, window, cx| this.set_kind(kind, window, cx)))
                 }))
         });
         let preview = (self.kind == ItemKind::Card).then(|| {
@@ -879,19 +1167,28 @@ impl Render for Editor {
             && self.auto_title.is_some()
             && self.auto_title.as_deref() == Some(self.value(Field::Title, cx).as_str()))
         .then_some("Kart numarasından dolduruldu; istersen değiştir.");
+        let kind = self.kind;
+        let protocol = self.choice("protocol");
         let fields: Vec<AnyElement> = fields_for(self.kind)
             .iter()
+            .filter(|field| !matches!(field, Field::Value(key) if !kinds::applies(key, protocol)))
             .filter_map(|&field| {
+                if let Field::Value(key) = field
+                    && let Some(spec) = spec_of(kind, key)
+                    && let kinds::Style::Choice(options) = spec.style
+                {
+                    return Some(self.render_choice(spec, options, cx));
+                }
                 let input = self.input(field)?.clone();
                 let mut entry = Input::new(&input).text_size(px(13.));
                 // Notes grow with their text; a fixed height lets the lines spill out.
-                if !matches!(field, Field::Notes | Field::BackupCodes) {
+                if !field.multiline() {
                     entry = entry.h(px(36.));
                 }
                 if field.masked() {
                     entry = entry.mask_toggle();
                 }
-                if matches!(field, Field::Totp | Field::BackupCodes | Field::Number | Field::Cvv | Field::Pin) {
+                if field.mono() {
                     entry = entry.font_family(theme::MONO);
                 }
                 Some(
@@ -904,7 +1201,7 @@ impl Render for Editor {
                                 .text_size(px(11.5))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(rgb(DIM))
-                                .child(field.label()),
+                                .child(field.label_in(kind)),
                         )
                         .child(
                             div()

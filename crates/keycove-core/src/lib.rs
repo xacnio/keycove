@@ -8,6 +8,7 @@ pub mod audit;
 pub mod generator;
 mod id;
 pub mod import;
+pub mod kinds;
 pub mod model;
 pub mod strength;
 mod secret_string;

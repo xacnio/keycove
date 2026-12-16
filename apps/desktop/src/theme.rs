@@ -374,6 +374,25 @@ pub fn monogram(title: &str, size: f32) -> AnyElement {
         .into_any_element()
 }
 
+/// A tile like [`monogram`] with the kind's glyph instead of a letter: servers, keys, wallets.
+pub fn glyph_tile(glyph: &str, hue: f32, size: f32) -> AnyElement {
+    div()
+        .size(px(size))
+        .flex_shrink_0()
+        .rounded(px(size * 0.25))
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(hsla(hue, 0.42, 0.2, 1.))
+        .child(
+            gpui::svg()
+                .path(format!("icons/{glyph}.svg"))
+                .size(px((size * 0.46).round()))
+                .text_color(hsla(hue, 0.9, 0.8, 1.)),
+        )
+        .into_any_element()
+}
+
 static ICONS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/assets/icons");
 
 pub struct Assets;

@@ -10,6 +10,7 @@ mod demo;
 mod editor;
 mod generator_view;
 mod hello;
+mod item_kinds;
 mod motion;
 mod platform;
 mod secure_input;

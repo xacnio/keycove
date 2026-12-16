@@ -1,0 +1,338 @@
+//! The detail view of the kinds kept as named values: servers, SSH keys, wallets, API keys,
+//! licences and Wi-Fi networks. One row per value, in the order of the kind's spec, plus what
+//! Keycove makes of them (the command that opens a server, a wallet's words in a grid).
+
+use super::{VaultView, code_chars, dots, row};
+use crate::theme::{self, DIM, MONO, MUTE, icon, icon_button, px};
+use gpui::prelude::*;
+use gpui::{AnyElement, Context, FontWeight, SharedString, div, rgb};
+use keycove_core::SecretString;
+use keycove_core::kinds::{self, Spec, Style};
+use keycove_core::model::{Details, ItemKind};
+use std::time::Instant;
+
+impl VaultView {
+    /// The rows of a kind with named values; the address and notes go in the second group as for
+    /// every item.
+    pub(super) fn value_rows(&self, kind: ItemKind, details: &Details, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut rows = Vec::new();
+        if kind == ItemKind::Server
+            && let Some(command) = connection(details).command()
+        {
+            rows.push(self.connection_row(details, command, cx));
+        }
+        let protocol = details.value("protocol");
+        for spec in kinds::specs(kind) {
+            if !kinds::applies(spec.key, protocol) {
+                continue;
+            }
+            match spec.key {
+                kinds::USERNAME => {
+                    if let Some(username) = &details.username {
+                        rows.push(self.field_row("username".into(), spec.label, username, false, cx));
+                    }
+                }
+                kinds::PASSWORD => {
+                    if let Some(password) = &details.password {
+                        rows.push(self.field_row("password".into(), spec.label, password, true, cx));
+                    }
+                }
+                kinds::URL => {}
+                key => {
+                    if let Some(value) = details.values.get(key).filter(|value| !value.is_empty()) {
+                        rows.push(self.value_row(spec, value, cx));
+                    }
+                }
+            }
+        }
+        rows
+    }
+
+    fn value_row(&self, spec: &Spec, value: &SecretString, cx: &mut Context<Self>) -> AnyElement {
+        let key = SharedString::from(format!("value-{}", spec.key));
+        match spec.style {
+            Style::Choice(_) => row(spec.label, div().child(kinds::choice_label(spec, value.expose()).to_owned()), Vec::new()),
+            Style::Text => self.field_row(key, spec.label, value, false, cx),
+            Style::Secret => self.field_row(key, spec.label, value, true, cx),
+            Style::Mono => {
+                let shown = div().font_family(MONO).text_size(px(13.)).child(value.expose().to_owned());
+                row(spec.label, shown, vec![self.copy_button(key, spec.label, cx)])
+            }
+            Style::Block if spec.key == "addresses" => self.lines_row(spec, value, cx),
+            Style::Block => {
+                let shown = div()
+                    .font_family(MONO)
+                    .text_size(px(12.))
+                    .line_height(px(18.))
+                    .text_color(rgb(DIM))
+                    .child(value.expose().to_owned());
+                row(spec.label, shown, vec![self.copy_button(key, spec.label, cx)])
+            }
+            Style::SecretBlock => self.secret_block_row(spec, value, cx),
+        }
+    }
+
+    fn copy_button(&self, key: SharedString, label: &'static str, cx: &mut Context<Self>) -> AnyElement {
+        icon_button(SharedString::from(format!("copy-{key}")), "Copy", DIM)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(text) = this.secret_text(&key) {
+                    this.copy(text.expose(), label, cx);
+                }
+            }))
+            .into_any_element()
+    }
+
+    /// Wallet addresses: one a line, each copied by itself.
+    fn lines_row(&self, spec: &Spec, value: &SecretString, cx: &mut Context<Self>) -> AnyElement {
+        let label = spec.label;
+        let key = spec.key;
+        let lines = div().flex().flex_col().mt(px(2.)).children(value.expose().lines().enumerate().filter(|(_, line)| !line.trim().is_empty()).map(
+            |(index, line)| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .min_h(px(30.))
+                    .child(div().flex_1().min_w_0().font_family(MONO).text_size(px(12.5)).child(line.trim().to_owned()))
+                    .child(
+                        icon_button(SharedString::from(format!("copy-value-{key}-{index}")), "Copy", DIM).on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                if let Some(text) = this.secret_text(&format!("value-{key}-{index}")) {
+                                    this.copy(text.expose(), "Adres", cx);
+                                }
+                            },
+                        )),
+                    )
+            },
+        ));
+        div()
+            .px(px(14.))
+            .py(px(8.))
+            .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(label))
+            .child(lines)
+            .into_any_element()
+    }
+
+    /// A private key, licence key or recovery phrase: hidden, then shown in full when asked for.
+    fn secret_block_row(&self, spec: &Spec, value: &SecretString, cx: &mut Context<Self>) -> AnyElement {
+        let key = SharedString::from(format!("value-{}", spec.key));
+        let revealed = self.revealed.as_ref().is_some_and(|(shown, _)| *shown == key);
+        let words: Vec<&str> = value.expose().split_whitespace().collect();
+        let seed = spec.key == "seed";
+        let summary = if seed {
+            format!("{} kelime", words.len())
+        } else {
+            let lines = value.expose().lines().count();
+            if lines > 1 { format!("{lines} satır") } else { String::new() }
+        };
+        let shown = if !revealed {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(dots(8))
+                .when(!summary.is_empty(), |line| line.child(div().text_size(px(11.5)).text_color(rgb(MUTE)).child(summary.clone())))
+                .into_any_element()
+        } else if seed {
+            seed_grid(&words).into_any_element()
+        } else {
+            div()
+                .flex()
+                .flex_col()
+                .mt(px(2.))
+                .children(value.expose().lines().map(|line| code_chars(line).flex_wrap().text_size(px(12.)).text_color(rgb(DIM))))
+                .into_any_element()
+        };
+        let label = spec.label;
+        let reveal = icon_button(SharedString::from(format!("reveal-{key}")), if revealed { "EyeOff" } else { "Eye" }, DIM)
+            .on_click(cx.listener({
+                let key = key.clone();
+                move |this, _, _, cx| {
+                    this.revealed = if revealed { None } else { Some((key.clone(), Instant::now())) };
+                    cx.notify();
+                }
+            }))
+            .into_any_element();
+        let copy = self.copy_button(key, label, cx);
+        if !revealed {
+            return row(label, shown, vec![reveal, copy]);
+        }
+        // Open, the buttons head the block instead of sitting beside its middle.
+        div()
+            .px(px(14.))
+            .py(px(8.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .child(div().flex_1().text_size(px(11.)).text_color(rgb(MUTE)).child(label))
+                    .child(reveal)
+                    .child(copy),
+            )
+            .child(shown)
+            .when(seed, |block| block.children(seed_check(&words)))
+            .into_any_element()
+    }
+
+    /// The command that opens the server, to copy, and a button that runs it where Windows can.
+    fn connection_row(&self, details: &Details, command: String, cx: &mut Context<Self>) -> AnyElement {
+        let mut actions = Vec::new();
+        if can_open(details.value("protocol")) {
+            actions.push(
+                theme::secondary_button("connect")
+                    .h(px(28.))
+                    .child(icon("ExternalLink", DIM, 13.))
+                    .child("Bağlan")
+                    .on_click(cx.listener(|this, _, _, cx| this.open_connection(cx)))
+                    .into_any_element(),
+            );
+        }
+        actions.push(self.copy_button("connection".into(), "Bağlantı komutu", cx));
+        row(
+            "Bağlantı",
+            div().font_family(MONO).text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child(command),
+            actions,
+        )
+    }
+
+    /// Opens the selected server in a console (SSH, SFTP, Telnet) or Remote Desktop. The password
+    /// is not passed on: the program asks for it, and it can be copied from here.
+    fn open_connection(&mut self, cx: &mut Context<Self>) {
+        let Some((_, details)) = self.details.as_ref() else {
+            return;
+        };
+        let result = launch(&connection(details));
+        match result {
+            Ok(()) => {
+                if let Some(id) = self.selected
+                    && let Some(vault) = self.vault.as_mut()
+                {
+                    let _ = vault.edit_overview(id, |overview| overview.used_at = Some(keycove_core::now_ms()));
+                }
+            }
+            Err(error) => self.notify_toast(error, cx),
+        }
+        cx.notify();
+    }
+
+    /// The values the rows above copy: `value-<key>`, one line of one (`value-addresses-2`), and
+    /// the server's command.
+    pub(super) fn value_text(&self, details: &Details, key: &str) -> Option<SecretString> {
+        if key == "connection" {
+            return connection(details).command().map(SecretString::from_string);
+        }
+        let key = key.strip_prefix("value-")?;
+        if let Some(value) = details.values.get(key) {
+            return Some(value.try_clone());
+        }
+        let (name, index) = key.rsplit_once('-')?;
+        let index: usize = index.parse().ok()?;
+        let line = details.values.get(name)?.expose().lines().filter(|line| !line.trim().is_empty()).nth(index)?;
+        Some(SecretString::new(line.trim()))
+    }
+}
+
+pub(super) fn connection(details: &Details) -> kinds::Connection<'_> {
+    kinds::Connection {
+        protocol: details.value("protocol"),
+        host: details.value("host"),
+        port: details.value("port").parse().ok(),
+        username: details.username.as_ref().map(SecretString::expose).unwrap_or_default(),
+        database: details.value("database"),
+    }
+}
+
+fn can_open(protocol: &str) -> bool {
+    cfg!(windows) && matches!(protocol, "ssh" | "sftp" | "telnet" | "rdp")
+}
+
+/// Only what a host name, address or user name can hold reaches the command line.
+fn plain(text: &str) -> bool {
+    !text.is_empty()
+        && !text.starts_with('-')
+        && text.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '[' | ']' | '%'))
+}
+
+fn launch(connection: &kinds::Connection) -> Result<(), String> {
+    if !plain(connection.host) {
+        return Err("Sunucu adresi beklenmedik karakterler içeriyor".into());
+    }
+    if !connection.username.is_empty() && !plain(connection.username) {
+        return Err("Kullanıcı adı beklenmedik karakterler içeriyor; komutu kopyalayıp kullan".into());
+    }
+    let target = if connection.username.is_empty() {
+        connection.host.to_owned()
+    } else {
+        format!("{}@{}", connection.username, connection.host)
+    };
+    let port = connection.port.map(|port| port.to_string());
+    let (program, args): (&str, Vec<String>) = match connection.protocol {
+        "ssh" => ("ssh", port.map(|port| vec!["-p".into(), port]).unwrap_or_default().into_iter().chain([target]).collect()),
+        "sftp" => ("sftp", port.map(|port| vec!["-P".into(), port]).unwrap_or_default().into_iter().chain([target]).collect()),
+        "telnet" => ("telnet", [connection.host.to_owned()].into_iter().chain(port).collect()),
+        "rdp" => {
+            let host = match connection.port {
+                Some(port) => format!("{}:{port}", connection.host),
+                None => connection.host.to_owned(),
+            };
+            ("mstsc", vec![format!("/v:{host}")])
+        }
+        _ => return Err("Bu protokol için komutu kopyalayıp kullan".into()),
+    };
+    spawn_console(program, &args).map_err(|_| format!("{program} bulunamadı; Windows'un isteğe bağlı özelliklerinden kurulabilir"))
+}
+
+#[cfg(windows)]
+fn spawn_console(program: &str, args: &[String]) -> std::io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+    std::process::Command::new(program).args(args).creation_flags(CREATE_NEW_CONSOLE).spawn().map(|_| ())
+}
+
+#[cfg(not(windows))]
+fn spawn_console(_: &str, _: &[String]) -> std::io::Result<()> {
+    Err(std::io::Error::other("unsupported"))
+}
+
+/// A recovery phrase as the wallet showed it: numbered, in columns.
+fn seed_grid(words: &[&str]) -> impl IntoElement {
+    div().flex().flex_wrap().gap(px(6.)).mt(px(6.)).children(words.iter().enumerate().map(|(index, word)| {
+        div()
+            .w(px(132.))
+            .h(px(30.))
+            .px(px(8.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .rounded(px(6.))
+            .bg(rgb(theme::FIELD))
+            .border_1()
+            .border_color(rgb(theme::LINE))
+            .child(div().w(px(18.)).text_size(px(11.)).text_color(rgb(MUTE)).child(format!("{}", index + 1)))
+            .child(code_chars(word).text_size(px(13.)))
+    }))
+}
+
+/// Under the grid: whether the words make a valid BIP39 phrase.
+fn seed_check(words: &[&str]) -> Option<AnyElement> {
+    let (text, color) = match keycove_core::kinds::check_seed(words) {
+        kinds::SeedCheck::Valid => ("Geçerli BIP39 kurtarma ifadesi".to_owned(), theme::SUCCESS),
+        kinds::SeedCheck::NotEnglish => return None,
+        kinds::SeedCheck::WordCount(count) => (format!("{count} kelime: BIP39 ifadeleri 12, 15, 18, 21 ya da 24 kelime olur"), theme::WARN),
+        kinds::SeedCheck::UnknownWord(index) => (format!("{}. kelime BIP39 listesinde yok; yanlış yazılmış olabilir", index + 1), theme::WARN),
+        kinds::SeedCheck::Checksum => ("Kelimeler listede ama sağlama tutmuyor; biri yanlış ya da sırası karışık olabilir".to_owned(), theme::WARN),
+    };
+    Some(
+        div()
+            .mt(px(8.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .text_size(px(11.5))
+            .text_color(rgb(color))
+            .child(icon(if color == theme::SUCCESS { "Check" } else { "Shield" }, color, 13.))
+            .child(text)
+            .into_any_element(),
+    )
+}

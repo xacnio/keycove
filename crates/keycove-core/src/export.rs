@@ -26,9 +26,15 @@ pub fn to_csv(vault: &UnlockedVault) -> Result<(Zeroizing<String>, usize)> {
             ItemKind::Authenticator => "authenticator",
             ItemKind::Passkey => "passkey",
             ItemKind::Document => "document",
+            ItemKind::Server => "server",
+            ItemKind::SshKey => "ssh_key",
+            ItemKind::Wallet => "wallet",
+            ItemKind::ApiKey => "api_key",
+            ItemKind::License => "license",
+            ItemKind::Wifi => "wifi",
         };
         let totp = details.totp.as_ref().map(|totp| totp.to_uri());
-        let notes = notes(&details);
+        let notes = notes(overview.kind, &details);
         let cells: [&str; 8] = [
             kind,
             &overview.title,
@@ -56,7 +62,7 @@ fn expose(value: &Option<SecretString>) -> &str {
 }
 
 /// Notes plus whatever has no column of its own: card and identity fields, custom fields.
-fn notes(details: &Details) -> Zeroizing<String> {
+fn notes(kind: ItemKind, details: &Details) -> Zeroizing<String> {
     let mut out = Zeroizing::new(String::new());
     let mut line = |label: &str, value: &Option<SecretString>| {
         if let Some(value) = value.as_ref().filter(|value| !value.is_empty()) {
@@ -105,6 +111,14 @@ fn notes(details: &Details) -> Zeroizing<String> {
         line("Ülke", country);
         line("Doğum tarihi", birth_date);
         line("Kimlik no", national_id);
+    }
+    for spec in crate::kinds::specs(kind) {
+        let value = details.values.get(spec.key).map(|value| match spec.style {
+            crate::kinds::Style::Choice(_) => SecretString::new(crate::kinds::choice_label(spec, value.expose())),
+            _ if spec.style.multiline() && value.expose().contains('\n') => SecretString::new(&format!("\n{}", value.expose())),
+            _ => value.try_clone(),
+        });
+        line(spec.label, &value);
     }
     for field in &details.fields {
         let value = Some(field.value.try_clone());

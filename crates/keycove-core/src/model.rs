@@ -26,6 +26,21 @@ pub enum ItemKind {
     Authenticator,
     Passkey,
     Document,
+    /// A machine to connect to: SSH, FTP, remote desktop, a database.
+    Server,
+    SshKey,
+    /// A crypto wallet: its recovery phrase, addresses and PIN.
+    Wallet,
+    ApiKey,
+    License,
+    Wifi,
+}
+
+impl ItemKind {
+    /// The kinds kept as named values, described in [`crate::kinds`].
+    pub fn has_values(self) -> bool {
+        !crate::kinds::specs(self).is_empty()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -337,8 +352,18 @@ pub struct Details {
     pub fields: Vec<CustomField>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub password_history: Vec<PastPassword>,
+    /// The named values of servers, SSH keys, wallets and the other kinds in [`crate::kinds`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub values: BTreeMap<String, SecretString>,
     #[serde(flatten)]
     pub extra: Extra,
+}
+
+impl Details {
+    /// One of the named values, empty when not set.
+    pub fn value(&self, key: &str) -> &str {
+        self.values.get(key).map(SecretString::expose).unwrap_or_default()
+    }
 }
 
 /// Reads backup codes as a list, or as the plain text early builds kept them in.

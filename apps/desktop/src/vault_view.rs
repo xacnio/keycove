@@ -25,6 +25,7 @@ mod linking;
 mod quick_add;
 mod save_offer;
 mod totp_offer;
+mod value_rows;
 mod settings_page;
 mod site_icons;
 
@@ -186,6 +187,35 @@ impl VaultView {
             "generator" => self.set_category(Category::Generator, cx),
             "card" => self.set_category(Category::Kind(ItemKind::Card), cx),
             "note" => self.set_category(Category::Kind(ItemKind::Note), cx),
+            "server" | "database" | "wallet" | "wallet-seed" | "wifi" | "license" => {
+                let title = match page {
+                    "server" => "Prod web sunucusu",
+                    "database" => "Müşteri veritabanı",
+                    "wifi" => "Ev",
+                    "license" => "Sublime Text",
+                    _ => "Ledger · Bitcoin",
+                };
+                let found = self.vault().entries().iter().find(|entry| entry.overview.title == title).map(|entry| entry.id);
+                if let Some(id) = found {
+                    let kind = self.vault().entry(id).map(|entry| entry.overview.kind);
+                    if let Some(kind) = kind {
+                        self.set_category(Category::Kind(kind), cx);
+                    }
+                    self.select(Some(id), cx);
+                }
+                if page == "wallet-seed" {
+                    self.revealed = Some(("value-seed".into(), Instant::now()));
+                }
+            }
+            "new-server" | "new-ssh" | "new-wallet" => {
+                let kind = match page {
+                    "new-server" => ItemKind::Server,
+                    "new-ssh" => ItemKind::SshKey,
+                    _ => ItemKind::Wallet,
+                };
+                self.set_category(Category::Kind(kind), cx);
+                self.open_editor(None, window, cx);
+            }
             "loginnote" => {
                 let found = self.vault().entries().iter().find(|entry| entry.overview.title == "AWS Console").map(|entry| entry.id);
                 self.select(found, cx);
@@ -717,6 +747,11 @@ impl VaultView {
                     .child(nav("card", "Card", "Kartlar", Category::Kind(ItemKind::Card), Some(self.count(Category::Kind(ItemKind::Card)))))
                     .child(nav("identity", "Identity", "Kimlikler", Category::Kind(ItemKind::Identity), Some(self.count(Category::Kind(ItemKind::Identity)))))
                     .child(nav("note", "Note", "Notlar", Category::Kind(ItemKind::Note), Some(self.count(Category::Kind(ItemKind::Note)))))
+                    .child(group("Teknik"))
+                    .children(crate::item_kinds::TECHNICAL.map(|kind| {
+                        let category = Category::Kind(kind);
+                        nav(crate::item_kinds::glyph(kind), crate::item_kinds::glyph(kind), crate::item_kinds::plural(kind), category, Some(self.count(category)))
+                    }))
                     .child(group("Araçlar"))
                     .child(nav("generator", "Sparkle", "Üretici", Category::Generator, None))
                     .child(nav("audit", "ShieldCheck", "Güvenlik denetimi", Category::Audit, None))
@@ -781,12 +816,7 @@ impl VaultView {
         let title = match self.category {
             Category::All => "Tüm öğeler",
             Category::Favorites => "Favoriler",
-            Category::Kind(ItemKind::Login) => "Girişler",
-            Category::Kind(ItemKind::Card) => "Kartlar",
-            Category::Kind(ItemKind::Identity) => "Kimlikler",
-            Category::Kind(ItemKind::Note) => "Notlar",
-            Category::Kind(ItemKind::Passkey) => "Passkey",
-            Category::Kind(_) => "Öğeler",
+            Category::Kind(kind) => crate::item_kinds::plural(kind),
             Category::Authenticator => "Doğrulayıcı",
             Category::Trash => "Çöp kutusu",
             Category::Generator => "Üretici",
@@ -1017,23 +1047,19 @@ impl VaultView {
             return div().into_any_element();
         };
         let overview = &entry.overview;
-        let kind_label = match overview.kind {
-            ItemKind::Login => "Giriş",
-            ItemKind::Card => "Kart",
-            ItemKind::Identity => "Kimlik",
-            ItemKind::Note => "Güvenli not",
-            ItemKind::Authenticator => "Doğrulayıcı",
-            ItemKind::Passkey => "Passkey",
-            ItemKind::Document => "Belge",
-        };
+        let kind_label = crate::item_kinds::name(overview.kind);
 
         let mut groups: Vec<AnyElement> = Vec::new();
         let mut first: Vec<AnyElement> = Vec::new();
-        if let Some(username) = &details.username {
-            first.push(self.field_row("username".into(), "Kullanıcı adı", username, false, cx));
-        }
-        if let Some(password) = &details.password {
-            first.push(self.password_row(password, cx));
+        if overview.kind.has_values() {
+            first.extend(self.value_rows(overview.kind, details, cx));
+        } else {
+            if let Some(username) = &details.username {
+                first.push(self.field_row("username".into(), "Kullanıcı adı", username, false, cx));
+            }
+            if let Some(password) = &details.password {
+                first.push(self.password_row(password, cx));
+            }
         }
         if let Some(totp) = &details.totp {
             first.push(self.totp_row(totp, cx));
@@ -1050,11 +1076,15 @@ impl VaultView {
             groups.push(group(first));
         }
         let mut second: Vec<AnyElement> = Vec::new();
+        let url_label = keycove_core::kinds::specs(overview.kind)
+            .iter()
+            .find(|spec| spec.key == keycove_core::kinds::URL)
+            .map_or("Web sitesi", |spec| spec.label);
         for (index, url) in overview.urls.iter().enumerate() {
             let url = url.clone();
             second.push(
                 row(
-                    "Web sitesi",
+                    url_label,
                     div().text_color(rgb(LINK)).child(url.clone()),
                     vec![
                         icon_button(SharedString::from(format!("open-{index}")), "ExternalLink", DIM)
@@ -1353,6 +1383,9 @@ impl VaultView {
         }
         if let Some(index) = key.strip_prefix("backup_code-") {
             return codes.get(index.parse::<usize>().ok()?).map(|code| code.code.try_clone());
+        }
+        if key == "connection" || key.starts_with("value-") {
+            return self.value_text(details, key);
         }
         let card = details.card.as_ref();
         let value = match key {
@@ -1752,6 +1785,9 @@ fn list_heading(name: &str, count: usize) -> AnyElement {
 /// The little picture before an item's title: a card for cards, the site's icon for logins
 /// that have one, a letter for the rest.
 fn item_badge(overview: &keycove_core::model::Overview, size: f32) -> AnyElement {
+    if overview.kind.has_values() && overview.icon().is_none() {
+        return theme::glyph_tile(crate::item_kinds::glyph(overview.kind), crate::item_kinds::hue(overview.kind), size);
+    }
     if overview.kind != ItemKind::Card {
         return overview
             .icon()

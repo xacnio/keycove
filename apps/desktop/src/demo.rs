@@ -175,4 +175,97 @@ fn seed(vault: &mut UnlockedVault) {
             ..Default::default()
         },
     );
+    seed_technical(vault);
+}
+
+/// An item of the kinds kept as named values, made up: documentation addresses, the BIP39 test
+/// phrase.
+fn valued(
+    vault: &mut UnlockedVault,
+    kind: ItemKind,
+    title: &str,
+    subtitle: &str,
+    username: Option<&str>,
+    password: Option<&str>,
+    values: &[(&str, &str)],
+) {
+    let mut overview = Overview::new(kind, title);
+    overview.subtitle = subtitle.into();
+    let details = Details {
+        username: username.map(SecretString::new),
+        password: password.map(SecretString::new),
+        values: values.iter().map(|(key, value)| ((*key).to_owned(), SecretString::new(value))).collect(),
+        ..Default::default()
+    };
+    let _ = vault.add(overview, &details);
+}
+
+fn seed_technical(vault: &mut UnlockedVault) {
+    valued(
+        vault,
+        ItemKind::Server,
+        "Prod web sunucusu",
+        "deploy@203.0.113.7:2222",
+        Some("deploy"),
+        Some("Srv!Deploy#2026"),
+        &[("protocol", "ssh"), ("host", "203.0.113.7"), ("port", "2222")],
+    );
+    valued(
+        vault,
+        ItemKind::Server,
+        "Müşteri veritabanı",
+        "app@db.example.net",
+        Some("app"),
+        Some("Pg-App-Secret-42"),
+        &[("protocol", "postgresql"), ("host", "db.example.net"), ("port", "5432"), ("database", "shop")],
+    );
+    valued(
+        vault,
+        ItemKind::Server,
+        "Ofis bilgisayarı",
+        "198.51.100.20",
+        Some("alperen"),
+        Some("Rdp#Office1"),
+        &[("protocol", "rdp"), ("host", "198.51.100.20")],
+    );
+    valued(
+        vault,
+        ItemKind::Wallet,
+        "Ledger · Bitcoin",
+        "Bitcoin",
+        None,
+        Some("482913"),
+        &[
+            ("network", "Bitcoin"),
+            ("seed", "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"),
+            ("addresses", "bc1qexampleaddress0000000000000000000000\nbc1qexampleaddress1111111111111111111111"),
+        ],
+    );
+    valued(
+        vault,
+        ItemKind::ApiKey,
+        "OpenWeather API",
+        "",
+        None,
+        Some("demo_4f9a8c7e6d5b4a3f2e1d0c9b8a7f6e5d"),
+        &[("expires", "Süresiz")],
+    );
+    valued(
+        vault,
+        ItemKind::License,
+        "Sublime Text",
+        "Alperen Çetin",
+        None,
+        None,
+        &[("license_key", "DEMO1-ABCDE-FGHIJ-KLMNO-PQRST"), ("licensed_to", "Alperen Çetin"), ("version", "4")],
+    );
+    valued(
+        vault,
+        ItemKind::Wifi,
+        "Ev",
+        "WPA / WPA2 / WPA3",
+        None,
+        Some("ev-wifi-2026!"),
+        &[("ssid", "Ev_5G"), ("security", "wpa"), ("hidden", "no")],
+    );
 }

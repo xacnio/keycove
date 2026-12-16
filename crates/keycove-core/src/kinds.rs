@@ -1,0 +1,464 @@
+//! The kinds kept as a set of named values (servers, SSH keys, wallets, API keys, licences,
+//! Wi-Fi networks): which values each has, how they are shown, and what Keycove makes of them.
+//!
+//! The username and the password stay in [`Details::username`](crate::model::Details) and
+//! [`Details::password`](crate::model::Details) like a login's, and the address in the overview's
+//! URLs; everything else lives in [`Details::values`](crate::model::Details) under the keys below.
+
+use crate::model::ItemKind;
+
+/// Stand-in keys for the values a kind keeps in the common fields.
+pub const USERNAME: &str = "username";
+pub const PASSWORD: &str = "password";
+pub const URL: &str = "url";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Style {
+    /// Plain text, shown.
+    Text,
+    /// Shown, in a fixed-width font: addresses, hosts, ports.
+    Mono,
+    /// Hidden until revealed: passwords, tokens, licence keys.
+    Secret,
+    /// Several lines, shown: public keys, wallet addresses.
+    Block,
+    /// Several lines, hidden until revealed: private keys, recovery phrases.
+    SecretBlock,
+    /// One of a few options, picked with buttons; the value is the option's key.
+    Choice(&'static [(&'static str, &'static str)]),
+}
+
+impl Style {
+    pub fn hidden(self) -> bool {
+        matches!(self, Style::Secret | Style::SecretBlock)
+    }
+
+    pub fn multiline(self) -> bool {
+        matches!(self, Style::Block | Style::SecretBlock)
+    }
+
+    pub fn mono(self) -> bool {
+        !matches!(self, Style::Text | Style::Choice(_))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Spec {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub style: Style,
+    /// Shown in the empty field.
+    pub hint: &'static str,
+}
+
+const fn spec(key: &'static str, label: &'static str, style: Style, hint: &'static str) -> Spec {
+    Spec { key, label, style, hint }
+}
+
+/// Connection protocols, the ones people use most.
+pub const PROTOCOLS: &[(&str, &str)] = &[
+    ("ssh", "SSH"),
+    ("sftp", "SFTP"),
+    ("ftp", "FTP"),
+    ("ftps", "FTPS"),
+    ("rdp", "RDP"),
+    ("vnc", "VNC"),
+    ("mysql", "MySQL"),
+    ("postgresql", "PostgreSQL"),
+    ("mongodb", "MongoDB"),
+    ("redis", "Redis"),
+    ("mssql", "SQL Server"),
+    ("smb", "SMB"),
+    ("telnet", "Telnet"),
+    ("other", "Diğer"),
+];
+
+pub const WIFI_SECURITY: &[(&str, &str)] = &[("wpa", "WPA / WPA2 / WPA3"), ("wep", "WEP"), ("open", "Açık")];
+
+pub const WIFI_HIDDEN: &[(&str, &str)] = &[("no", "Görünür"), ("yes", "Gizli ağ")];
+
+const SERVER: &[Spec] = &[
+    spec("protocol", "Protokol", Style::Choice(PROTOCOLS), ""),
+    spec("host", "Sunucu", Style::Mono, "IP adresi ya da alan adı"),
+    spec("port", "Port", Style::Mono, ""),
+    spec(USERNAME, "Kullanıcı adı", Style::Text, "root, admin…"),
+    spec(PASSWORD, "Parola", Style::Secret, "Parola"),
+    spec("database", "Veritabanı", Style::Mono, "Veritabanı adı"),
+];
+
+const SSH_KEY: &[Spec] = &[
+    spec("private_key", "Özel anahtar", Style::SecretBlock, "-----BEGIN OPENSSH PRIVATE KEY-----"),
+    spec(PASSWORD, "Parola cümlesi (passphrase)", Style::Secret, "Anahtar şifreliyse"),
+    spec("public_key", "Açık anahtar", Style::Block, "ssh-ed25519 AAAA… (özel anahtardan bulunur)"),
+];
+
+const WALLET: &[Spec] = &[
+    spec("network", "Ağ", Style::Text, "Bitcoin, Ethereum, Solana…"),
+    spec("seed", "Kurtarma kelimeleri", Style::SecretBlock, "12 ya da 24 kelime, aralarında boşlukla"),
+    spec("seed_passphrase", "Ek parola (25. kelime)", Style::Secret, "Kullanıyorsan"),
+    spec(PASSWORD, "Cüzdan parolası / PIN", Style::Secret, "Uygulamanın ya da cihazın kilidi"),
+    spec("addresses", "Adresler", Style::Block, "Her satıra bir adres"),
+    // A block like an SSH key's: the editor keeps one field per key.
+    spec("private_key", "Özel anahtar", Style::SecretBlock, "Varsa"),
+];
+
+const API_KEY: &[Spec] = &[
+    spec(USERNAME, "Anahtar kimliği / Client ID", Style::Mono, "Varsa"),
+    spec(PASSWORD, "Gizli anahtar / Token", Style::Secret, "sk-…, ghp_…"),
+    spec(URL, "Servis adresi", Style::Text, "https://…"),
+    spec("expires", "Geçerlilik sonu", Style::Text, "Süresi varsa"),
+];
+
+const LICENSE: &[Spec] = &[
+    spec("license_key", "Lisans anahtarı", Style::SecretBlock, "XXXXX-XXXXX-XXXXX-XXXXX"),
+    spec("licensed_to", "Lisans sahibi", Style::Text, "Ad ya da şirket"),
+    spec("email", "E-posta", Style::Text, "Lisansın kayıtlı olduğu adres"),
+    spec("version", "Sürüm", Style::Text, ""),
+    spec("order", "Sipariş no", Style::Mono, ""),
+    spec("expires", "Geçerlilik sonu", Style::Text, "Süresiz ise boş bırak"),
+    spec(URL, "Ürün sitesi", Style::Text, "https://…"),
+];
+
+const WIFI: &[Spec] = &[
+    spec("ssid", "Ağ adı (SSID)", Style::Text, "Ev, Ofis…"),
+    spec(PASSWORD, "Şifre", Style::Secret, "Ağ şifresi"),
+    spec("security", "Güvenlik", Style::Choice(WIFI_SECURITY), ""),
+    spec("hidden", "Görünürlük", Style::Choice(WIFI_HIDDEN), ""),
+];
+
+/// The values a kind keeps, in the order they are asked for. Empty for the kinds with forms of
+/// their own (logins, cards, identities…).
+pub fn specs(kind: ItemKind) -> &'static [Spec] {
+    match kind {
+        ItemKind::Server => SERVER,
+        ItemKind::SshKey => SSH_KEY,
+        ItemKind::Wallet => WALLET,
+        ItemKind::ApiKey => API_KEY,
+        ItemKind::License => LICENSE,
+        ItemKind::Wifi => WIFI,
+        _ => &[],
+    }
+}
+
+/// The first option of a choice, taken when nothing was picked.
+pub fn default_choice(spec: &Spec) -> &'static str {
+    match spec.style {
+        Style::Choice(options) => options.first().map_or("", |(key, _)| key),
+        _ => "",
+    }
+}
+
+/// The label of a choice's option, or the key itself when it is not one of them.
+pub fn choice_label<'a>(spec: &Spec, key: &'a str) -> &'a str {
+    match spec.style {
+        Style::Choice(options) => options.iter().find(|(option, _)| *option == key).map_or(key, |(_, label)| label),
+        _ => key,
+    }
+}
+
+pub fn protocol_label(key: &str) -> &str {
+    PROTOCOLS.iter().find(|(option, _)| *option == key).map_or(key, |(_, label)| label)
+}
+
+/// Whether a value belongs to the protocol: a database name only to databases.
+pub fn applies(key: &str, protocol: &str) -> bool {
+    match key {
+        "database" => is_database(protocol),
+        _ => true,
+    }
+}
+
+pub fn is_database(protocol: &str) -> bool {
+    matches!(protocol, "mysql" | "postgresql" | "mongodb" | "redis" | "mssql")
+}
+
+/// The port a protocol listens on unless told otherwise.
+pub fn default_port(protocol: &str) -> Option<u16> {
+    Some(match protocol {
+        "ssh" | "sftp" => 22,
+        "ftp" | "ftps" => 21,
+        "rdp" => 3389,
+        "vnc" => 5900,
+        "mysql" => 3306,
+        "postgresql" => 5432,
+        "mongodb" => 27017,
+        "redis" => 6379,
+        "mssql" => 1433,
+        "smb" => 445,
+        "telnet" => 23,
+        _ => return None,
+    })
+}
+
+/// What is needed to reach a server; the password is never part of it.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Connection<'a> {
+    pub protocol: &'a str,
+    pub host: &'a str,
+    pub port: Option<u16>,
+    pub username: &'a str,
+    pub database: &'a str,
+}
+
+impl Connection<'_> {
+    /// The port, when it is not the protocol's own.
+    fn custom_port(&self) -> Option<u16> {
+        self.port.filter(|port| Some(*port) != default_port(self.protocol))
+    }
+
+    fn user_at(&self) -> String {
+        if self.username.is_empty() {
+            self.host.to_owned()
+        } else {
+            format!("{}@{}", self.username, self.host)
+        }
+    }
+
+    /// `host:port`, with the port only when it is not the usual one.
+    fn host_port(&self) -> String {
+        match self.custom_port() {
+            Some(port) => format!("{}:{port}", bracketed(self.host)),
+            None => self.host.to_owned(),
+        }
+    }
+
+    fn url(&self, scheme: &str) -> String {
+        let user = if self.username.is_empty() { String::new() } else { format!("{}@", url_encode(self.username)) };
+        let port = self.port.map(|port| format!(":{port}")).unwrap_or_default();
+        let path = if self.database.is_empty() { String::new() } else { format!("/{}", url_encode(self.database)) };
+        format!("{scheme}://{user}{}{port}{path}", bracketed(self.host))
+    }
+
+    /// The command (or address) that opens the connection, for the person to paste.
+    pub fn command(&self) -> Option<String> {
+        if self.host.is_empty() {
+            return None;
+        }
+        let port = self.custom_port();
+        let database = (!self.database.is_empty()).then_some(self.database);
+        Some(match self.protocol {
+            "ssh" => match port {
+                Some(port) => format!("ssh -p {port} {}", self.user_at()),
+                None => format!("ssh {}", self.user_at()),
+            },
+            "sftp" => match port {
+                Some(port) => format!("sftp -P {port} {}", self.user_at()),
+                None => format!("sftp {}", self.user_at()),
+            },
+            "ftp" | "ftps" | "vnc" | "postgresql" | "mongodb" | "redis" => self.url(self.protocol),
+            "rdp" => format!("mstsc /v:{}", self.host_port()),
+            "mysql" => {
+                let mut command = format!("mysql -h {}", self.host);
+                if let Some(port) = self.port {
+                    command.push_str(&format!(" -P {port}"));
+                }
+                if !self.username.is_empty() {
+                    command.push_str(&format!(" -u {}", self.username));
+                }
+                command.push_str(" -p");
+                if let Some(database) = database {
+                    command.push_str(&format!(" {database}"));
+                }
+                command
+            }
+            "mssql" => {
+                let mut command = match self.port {
+                    Some(port) => format!("sqlcmd -S {},{port}", self.host),
+                    None => format!("sqlcmd -S {}", self.host),
+                };
+                if !self.username.is_empty() {
+                    command.push_str(&format!(" -U {}", self.username));
+                }
+                if let Some(database) = database {
+                    command.push_str(&format!(" -d {database}"));
+                }
+                command
+            }
+            "smb" => format!(r"\\{}", self.host),
+            "telnet" => match self.port {
+                Some(port) => format!("telnet {} {port}", self.host),
+                None => format!("telnet {}", self.host),
+            },
+            _ => self.host_port(),
+        })
+    }
+
+    /// What the list shows under the title: `root@203.0.113.7`.
+    pub fn summary(&self) -> String {
+        match (self.username.is_empty(), self.custom_port()) {
+            (_, Some(port)) if !self.host.is_empty() => format!("{}:{port}", self.user_at()),
+            _ if self.host.is_empty() => String::new(),
+            _ => self.user_at(),
+        }
+    }
+}
+
+/// IPv6 addresses go in brackets before a port or in a URL.
+fn bracketed(host: &str) -> String {
+    if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]")
+    } else {
+        host.to_owned()
+    }
+}
+
+fn url_encode(text: &str) -> String {
+    let mut out = String::new();
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(byte as char),
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+/// What a wallet's recovery phrase looks like against the BIP39 English word list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SeedCheck {
+    Valid,
+    /// None of the words is English: a phrase in another language, not checked.
+    NotEnglish,
+    WordCount(usize),
+    /// The first word not on the list, counted from 0.
+    UnknownWord(usize),
+    /// Every word is on the list but the last bits don't add up: a word or the order is wrong.
+    Checksum,
+}
+
+pub fn check_seed(words: &[&str]) -> SeedCheck {
+    use bip39::Language;
+    let english = Language::English;
+    let lower: Vec<String> = words.iter().map(|word| word.to_lowercase()).collect();
+    let unknown: Vec<usize> =
+        lower.iter().enumerate().filter(|(_, word)| english.find_word(word).is_none()).map(|(index, _)| index).collect();
+    if !words.is_empty() && unknown.len() == words.len() {
+        return SeedCheck::NotEnglish;
+    }
+    if !matches!(words.len(), 12 | 15 | 18 | 21 | 24) {
+        return SeedCheck::WordCount(words.len());
+    }
+    if let Some(&index) = unknown.first() {
+        return SeedCheck::UnknownWord(index);
+    }
+    match bip39::Mnemonic::parse_in_normalized(english, &lower.join(" ")) {
+        Ok(_) => SeedCheck::Valid,
+        Err(_) => SeedCheck::Checksum,
+    }
+}
+
+/// The text a phone camera reads to join a Wi-Fi network.
+pub fn wifi_qr_text(ssid: &str, password: &str, security: &str, hidden: bool) -> String {
+    let escape = |text: &str| {
+        let mut out = String::new();
+        for c in text.chars() {
+            if matches!(c, '\\' | ';' | ',' | ':' | '"') {
+                out.push('\\');
+            }
+            out.push(c);
+        }
+        out
+    };
+    let kind = match security {
+        "wep" => "WEP",
+        "open" => "nopass",
+        _ => "WPA",
+    };
+    let mut text = format!("WIFI:T:{kind};S:{};", escape(ssid));
+    if kind != "nopass" {
+        text.push_str(&format!("P:{};", escape(password)));
+    }
+    if hidden {
+        text.push_str("H:true;");
+    }
+    text.push(';');
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn server<'a>(protocol: &'a str, port: Option<u16>, username: &'a str, database: &'a str) -> Connection<'a> {
+        Connection {
+            protocol,
+            host: "203.0.113.7",
+            port,
+            username,
+            database,
+        }
+    }
+
+    #[test]
+    fn makes_the_command_for_each_protocol() {
+        assert_eq!(server("ssh", None, "root", "").command().unwrap(), "ssh root@203.0.113.7");
+        assert_eq!(server("ssh", Some(22), "root", "").command().unwrap(), "ssh root@203.0.113.7");
+        assert_eq!(server("ssh", Some(2222), "root", "").command().unwrap(), "ssh -p 2222 root@203.0.113.7");
+        assert_eq!(server("sftp", Some(2222), "", "").command().unwrap(), "sftp -P 2222 203.0.113.7");
+        assert_eq!(server("rdp", Some(3390), "x", "").command().unwrap(), "mstsc /v:203.0.113.7:3390");
+        assert_eq!(
+            server("postgresql", Some(5432), "app user", "shop").command().unwrap(),
+            "postgresql://app%20user@203.0.113.7:5432/shop"
+        );
+        assert_eq!(server("mysql", None, "root", "shop").command().unwrap(), "mysql -h 203.0.113.7 -u root -p shop");
+        assert_eq!(server("smb", None, "", "").command().unwrap(), r"\\203.0.113.7");
+        let ipv6 = Connection { protocol: "ssh", host: "2001:db8::1", port: Some(2200), ..Default::default() };
+        assert_eq!(ipv6.command().unwrap(), "ssh -p 2200 2001:db8::1");
+        assert!(Connection { protocol: "ssh", ..Default::default() }.command().is_none());
+    }
+
+    #[test]
+    fn sums_up_the_server_for_the_list() {
+        assert_eq!(server("ssh", None, "root", "").summary(), "root@203.0.113.7");
+        assert_eq!(server("ssh", Some(2222), "", "").summary(), "203.0.113.7:2222");
+        assert_eq!(Connection::default().summary(), "");
+    }
+
+    #[test]
+    fn writes_the_wifi_join_code() {
+        assert_eq!(wifi_qr_text("Ev;1", "p:w", "wpa", false), r"WIFI:T:WPA;S:Ev\;1;P:p\:w;;");
+        assert_eq!(wifi_qr_text("Kafe", "", "open", true), "WIFI:T:nopass;S:Kafe;H:true;;");
+    }
+
+    #[test]
+    fn checks_recovery_phrases() {
+        let words = |text: &'static str| text.split_whitespace().collect::<Vec<_>>();
+        // The BIP39 test vector of all-zero entropy.
+        let valid = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+        assert_eq!(check_seed(&words(valid)), SeedCheck::Valid);
+        let upper = valid.to_uppercase();
+        assert_eq!(check_seed(&upper.split_whitespace().collect::<Vec<_>>()), SeedCheck::Valid);
+        let swapped = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about abandon";
+        assert_eq!(check_seed(&words(swapped)), SeedCheck::Checksum);
+        let typo = "abandon abandon abandon abandn abandon abandon abandon abandon abandon abandon abandon about";
+        assert_eq!(check_seed(&words(typo)), SeedCheck::UnknownWord(3));
+        assert_eq!(check_seed(&words("abandon about")), SeedCheck::WordCount(2));
+        assert_eq!(check_seed(&words("ありがとう ございます")), SeedCheck::NotEnglish);
+    }
+
+    #[test]
+    fn a_key_has_one_style_in_every_kind() {
+        let all = [ItemKind::Server, ItemKind::SshKey, ItemKind::Wallet, ItemKind::ApiKey, ItemKind::License, ItemKind::Wifi];
+        for kind in all {
+            for spec in specs(kind).iter().filter(|spec| ![USERNAME, PASSWORD, URL].contains(&spec.key)) {
+                for other in all {
+                    if let Some(same) = specs(other).iter().find(|other| other.key == spec.key) {
+                        assert_eq!(same.style, spec.style, "{} in {kind:?} and {other:?}", spec.key);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_kind_of_its_own_has_values() {
+        for kind in [ItemKind::Server, ItemKind::SshKey, ItemKind::Wallet, ItemKind::ApiKey, ItemKind::License, ItemKind::Wifi] {
+            let specs = specs(kind);
+            assert!(!specs.is_empty());
+            let mut keys: Vec<_> = specs.iter().map(|spec| spec.key).collect();
+            keys.dedup();
+            assert_eq!(keys.len(), specs.len(), "{kind:?}");
+        }
+        assert!(specs(ItemKind::Login).is_empty());
+    }
+}
