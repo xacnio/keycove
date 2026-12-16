@@ -1,4 +1,4 @@
-body { width: 340px; min-height: 120px; font-size: 12.5px; }
+body { width: 360px; min-height: 120px; font-size: 13px; }
 
 svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
@@ -6,19 +6,18 @@ header { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0
 .brand { display: flex; align-items: center; gap: 7px; font-weight: 600; font-size: 13px; }
 .mark { width: 18px; height: 18px; border-radius: 5px; background: var(--accent); display: grid; place-items: center; }
 .mark svg { width: 12px; height: 12px; stroke: none; }
-.site { margin-left: auto; min-width: 0; color: var(--mute); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.site { margin-left: auto; min-width: 0; color: var(--dim); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 button.icon { width: 28px; height: 28px; padding: 0; display: grid; place-items: center; flex: none;
   background: transparent; color: var(--dim); border-radius: 6px; }
 button.icon:hover { background: var(--hover); color: var(--text); }
 
 .tabs { display: flex; gap: 18px; padding: 0 12px; border-bottom: 1px solid var(--line); }
-.tab { background: none; border: 0; border-radius: 0; padding: 8px 0 9px; color: var(--mute); font-weight: 500;
+.tab { background: none; border: 0; border-radius: 0; padding: 9px 0 10px; color: var(--mute); font-weight: 600;
   box-shadow: inset 0 -2px 0 transparent; }
 .tab:hover { background: none; color: var(--dim); }
 .tab.on { color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
 .tab:active, .nearby-toggle:active { transform: none; }
-.row { transition: background-color .12s; }
 body:not(:has(#tabs:not([hidden]))) header { border-bottom: 1px solid var(--line); }
 
 main { padding: 4px 0; }
@@ -31,31 +30,42 @@ main { padding: 4px 0; }
 .state p { margin: 0 0 8px; color: var(--dim); line-height: 1.5; }
 
 /* Logins */
-.count { padding: 8px 12px 4px; color: var(--mute); font-size: 11px; }
-.row { display: flex; align-items: center; gap: 10px; padding: 7px 8px 7px 12px; }
-.row + .row { border-top: 1px solid var(--line); }
+.section { display: flex; align-items: center; gap: 6px; padding: 10px 14px 4px; color: var(--mute);
+  font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.section .n { margin-left: auto; font-weight: 500; letter-spacing: 0; }
+.list { display: grid; gap: 2px; padding: 2px 6px 6px; }
+.row { display: flex; align-items: center; gap: 11px; padding: 8px 8px 8px 8px; border-radius: 8px;
+  transition: background-color .12s; }
 .row:hover { background: var(--panel); }
-.avatar { width: 28px; height: 28px; flex: none; border-radius: 6px; display: grid; place-items: center;
-  background: var(--raised); color: var(--dim); font-weight: 600; font-size: 12px; border: 1px solid var(--line); }
-.text { flex: 1; min-width: 0; }
-.title { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sub { font-size: 11.5px; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.code { font: 11.5px "Cascadia Code", Consolas, monospace; padding: 4px 6px; border-radius: 5px; color: var(--dim);
-  background: transparent; border: 1px solid var(--line); }
-.code:hover { color: var(--text); border-color: var(--line-strong); background: transparent; }
-button.fill { padding: 5px 10px; font-size: 12px; font-weight: 500; background: var(--raised); color: var(--text); border: 1px solid var(--line); }
-button.fill:hover { background: var(--hover); border-color: var(--line-strong); }
+.avatar { width: 34px; height: 34px; flex: none; border-radius: 9px; display: grid; place-items: center;
+  font-weight: 650; font-size: 14px; }
+.text { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.title { display: flex; align-items: center; gap: 5px; font-size: 13.5px; font-weight: 600; color: var(--text);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.title .star { width: 12px; height: 12px; flex: none; fill: var(--warn); stroke: none; }
+.sub { font-size: 12px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sub.empty { color: var(--mute); font-style: italic; }
+.actions { display: flex; align-items: center; gap: 5px; flex: none; }
+.code { display: flex; align-items: center; gap: 4px; height: 28px; padding: 0 8px; border-radius: 7px;
+  font: 600 11.5px "Cascadia Code", Consolas, monospace; color: var(--accent-text);
+  background: color-mix(in srgb, var(--accent) 12%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent); }
+.code:hover { background: color-mix(in srgb, var(--accent) 20%, transparent); }
+.code svg { width: 12px; height: 12px; }
+button.fill { height: 28px; padding: 0 12px; font-size: 12.5px; font-weight: 600; background: var(--accent); color: #fff; border: 0; }
+button.fill:hover { background: var(--accent-hover); }
+.note button.fill { height: auto; padding: 7px 14px; }
 
 /* Other logins on the same site (another subdomain or path) */
-.nearby-toggle { display: flex; align-items: center; gap: 6px; width: 100%; padding: 9px 12px 7px; margin-top: 2px;
+.nearby-toggle { display: flex; align-items: center; gap: 6px; width: 100%; padding: 10px 14px 4px; margin-top: 4px;
   background: none; border: 0; border-top: 1px solid var(--line); border-radius: 0; color: var(--mute);
-  font-size: 11px; font-weight: 500; text-align: left; }
+  font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; text-align: left; }
 .nearby-toggle:hover { background: none; color: var(--dim); }
 .nearby-toggle svg { width: 12px; height: 12px; transition: transform .15s; }
 .nearby-toggle.open svg { transform: rotate(90deg); }
-.nearby-toggle .hint { margin-left: auto; }
-.row.near .avatar { opacity: .7; }
-.row .host { color: var(--dim); }
+.nearby-toggle .hint { margin-left: auto; font-weight: 500; letter-spacing: 0; }
+.row.near button.fill { background: var(--raised); border: 1px solid var(--line-strong); color: var(--text); }
+.row.near button.fill:hover { background: var(--hover); }
+.row .host { color: var(--accent-text); }
 
 /* Generator */
 .generator { padding: 12px; display: grid; gap: 10px; }

@@ -143,32 +143,64 @@ let here = [];
 let nearby = [];
 let nearbyOpen = false;
 
-/** One login; index staggers its entrance, and -1 shows it without one. */
+/** Twelve hues spread around the wheel, as in Keycove, so a login looks the same in both. */
+const HUES = [0.62, 0.07, 0.36, 0.95, 0.13, 0.53, 0.78, 0.0, 0.45, 0.7, 0.27, 0.87];
+function hueOf(title) {
+  let hash = 0xcbf29ce484222325n;
+  for (const byte of new TextEncoder().encode(String(title).toLowerCase())) {
+    hash ^= BigInt(byte);
+    hash = (hash * 0x100000001b3n) & 0xffffffffffffffffn;
+  }
+  hash ^= hash >> 29n;
+  return HUES[Number(hash % BigInt(HUES.length))] * 360;
+}
+
+const STAR = `<svg class="star" viewBox="0 0 24 24"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></svg>`;
+const CLOCK = `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>`;
+
+/** One login; `index` staggers its entrance, and -1 shows it without one. */
 const loginRow = (item, index = -1) => {
+  const title = item.title || "Adsız";
+  const letter = ([...title].find((c) => /[\p{L}\p{N}]/u.test(c)) || "•").toLocaleUpperCase("tr");
+  const hue = hueOf(title);
   // For another subdomain the address says more than the username, so it comes first.
-  const user = escape(item.username || "kullanıcı adı yok");
-  const sub = item.nearby && item.host ? `<span class="host">${escape(item.host)}</span> · ${user}` : user;
+  const user = item.username ? escape(item.username) : "";
+  const sub = item.nearby && item.host
+    ? `<span class="host">${escape(item.host)}</span>${user ? ` · ${user}` : ""}`
+    : user || "kullanıcı adı yok";
   const wide = item.nearby ? " data-wide" : "";
-  const rise = index >= 0 ? `class="row rise${item.nearby ? " near" : ""}" style="--i:${Math.min(index, 10)}"` : `class="row${item.nearby ? " near" : ""}"`;
-  return `<div ${rise}>
-    <div class="avatar">${escape((item.title || "?").charAt(0).toUpperCase())}</div>
-    <div class="text"><div class="title">${escape(item.title)}</div><div class="sub">${sub}</div></div>
-    ${item.has_totp ? `<button class="code" data-totp="${escape(item.id)}"${wide} title="Doğrulama kodunu kopyala">2FA</button>` : ""}
-    <button class="fill" data-fill="${escape(item.id)}"${wide}>Doldur</button>
+  const classes = `row${index >= 0 ? " rise" : ""}${item.nearby ? " near" : ""}`;
+  const stagger = index >= 0 ? ` style="--i:${Math.min(index, 10)}"` : "";
+  return `<div class="${classes}"${stagger}>
+    <div class="avatar" style="background:hsl(${hue} 42% 20%);color:hsl(${hue} 90% 80%)">${escape(letter)}</div>
+    <div class="text">
+      <div class="title"><span>${escape(title)}</span>${item.favorite ? STAR : ""}</div>
+      <div class="sub${user || item.nearby ? "" : " empty"}">${sub}</div>
+    </div>
+    <div class="actions">
+      ${item.has_totp ? `<button class="code" data-totp="${escape(item.id)}"${wide} title="Doğrulama kodunu kopyala">${CLOCK}2FA</button>` : ""}
+      <button class="fill" data-fill="${escape(item.id)}"${wide}>Doldur</button>
+    </div>
   </div>`;
 };
 
-/** nimate: the whole list rises in (first show), or only the other logins (opened later). */
+/** `animate`: the whole list rises in (first show), only the other logins (opened later), or none. */
 function showLogins(animate = "all") {
-  let html = here.length
-    ? here.map((item, index) => loginRow(item, animate === "all" ? index : -1)).join("")
-    : `<p class="note">${escape(host)} için kayıtlı giriş yok.<br>
+  let html = "";
+  if (here.length) {
+    html += `<div class="section">Bu site<span class="n">${here.length}</span></div>`;
+    html += `<div class="list">${here.map((item, index) => loginRow(item, animate === "all" ? index : -1)).join("")}</div>`;
+  } else {
+    html += `<p class="note">${escape(host)} için kayıtlı giriş yok.<br>
       Giriş yaptığında Keycove kaydetmeyi önerir.<br><button class="fill" data-add>Keycove'da ekle</button></p>`;
+  }
   if (nearby.length) {
     html += `<button class="nearby-toggle${nearbyOpen ? " open" : ""}" data-nearby>
-      <svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>Bu sitenin diğer girişleri
+      <svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>Sitenin diğer girişleri
       <span class="hint">${nearby.length}</span></button>`;
-    if (nearbyOpen) html += nearby.map((item, index) => loginRow(item, animate === "none" ? -1 : index)).join("");
+    if (nearbyOpen) {
+      html += `<div class="list">${nearby.map((item, index) => loginRow(item, animate === "none" ? -1 : index)).join("")}</div>`;
+    }
   }
   main.innerHTML = html;
 }
