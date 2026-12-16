@@ -1355,6 +1355,8 @@ pub(super) fn section(glyph: &str, title: &'static str, subtitle: &'static str, 
     panel()
         .rounded(px(10.))
         .p(px(16.))
+        // Never squeezed by the page around it: its padding would be lost under the content.
+        .flex_shrink_0()
         .flex()
         .flex_col()
         .gap(px(14.))
