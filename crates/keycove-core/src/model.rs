@@ -34,6 +34,8 @@ pub enum ItemKind {
     ApiKey,
     License,
     Wifi,
+    /// A TLS certificate, its private key and chain.
+    Certificate,
 }
 
 impl ItemKind {

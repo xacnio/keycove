@@ -54,7 +54,7 @@ fn today() -> String {
     date_of(keycove_core::now_ms())
 }
 
-fn date_of(ms: i64) -> String {
+pub(super) fn date_of(ms: i64) -> String {
     // Howard Hinnant's civil-from-days.
     let z = ms.div_euclid(86_400_000) + 719_468;
     let era = z.div_euclid(146_097);

@@ -32,6 +32,7 @@ pub fn to_csv(vault: &UnlockedVault) -> Result<(Zeroizing<String>, usize)> {
             ItemKind::ApiKey => "api_key",
             ItemKind::License => "license",
             ItemKind::Wifi => "wifi",
+            ItemKind::Certificate => "certificate",
         };
         let totp = details.totp.as_ref().map(|totp| totp.to_uri());
         let notes = notes(overview.kind, &details);

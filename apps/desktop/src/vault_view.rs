@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 
 mod audit_page;
 mod backup_page;
+mod cert_rows;
 mod bridge_api;
 mod cloud_sync;
 mod linking;
@@ -192,8 +193,10 @@ impl VaultView {
             "generator" => self.set_category(Category::Generator, cx),
             "card" => self.set_category(Category::Kind(ItemKind::Card), cx),
             "note" => self.set_category(Category::Kind(ItemKind::Note), cx),
-            "server" | "database" | "wallet" | "wallet-seed" | "wifi" | "license" => {
+            "server" | "database" | "wallet" | "wallet-seed" | "wifi" | "license" | "cert" | "cert-soon" => {
                 let title = match page {
+                    "cert" => "keycove.test",
+                    "cert-soon" => "rsa.keycove.test",
                     "server" => "Prod web sunucusu",
                     "database" => "Müşteri veritabanı",
                     "wifi" => "Ev",
@@ -212,10 +215,11 @@ impl VaultView {
                     self.revealed = Some(("value-seed".into(), Instant::now()));
                 }
             }
-            "new-server" | "new-ssh" | "new-wallet" => {
+            "new-server" | "new-ssh" | "new-wallet" | "new-cert" => {
                 let kind = match page {
                     "new-server" => ItemKind::Server,
                     "new-ssh" => ItemKind::SshKey,
+                    "new-cert" => ItemKind::Certificate,
                     _ => ItemKind::Wallet,
                 };
                 self.set_category(Category::Kind(kind), cx);
@@ -939,7 +943,7 @@ impl VaultView {
                     )
                     .when(overview.has_totp, |row| row.child(glyph_tag("Clock", ACCENT_TEXT)))
                     .when(overview.kind == ItemKind::Passkey, |row| row.child(glyph_tag("Passkey", DIM)))
-                    .children(match crate::cards::stamped_expiry(&overview.extra) {
+                    .children(match crate::cards::stamped_expiry(&overview.extra).or_else(|| crate::item_kinds::cert_expiry(&overview.extra)) {
                         Some(crate::cards::Expiry::Expired) => Some(alert_tag("SÜRESİ DOLDU", theme::DANGER)),
                         Some(crate::cards::Expiry::Soon) => Some(alert_tag("DOLUYOR", WARN)),
                         _ => None,

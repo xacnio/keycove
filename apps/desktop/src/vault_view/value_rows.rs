@@ -42,6 +42,9 @@ impl VaultView {
                 ));
             }
         }
+        if kind == ItemKind::Certificate {
+            rows.extend(self.cert_rows(details, cx));
+        }
         let protocol = details.value("protocol");
         for spec in kinds::specs(kind) {
             if !kinds::applies(spec.key, protocol) {
@@ -59,6 +62,11 @@ impl VaultView {
                     }
                 }
                 kinds::URL => {}
+                key @ ("certificate" | "chain") if kind == ItemKind::Certificate => {
+                    if let Some(value) = details.values.get(key).filter(|value| !value.is_empty()) {
+                        rows.push(self.cert_pem_row(spec.key, spec.label, value.expose(), cx));
+                    }
+                }
                 key => {
                     if let Some(value) = details.values.get(key).filter(|value| !value.is_empty()) {
                         rows.push(self.value_row(spec, value, cx));
@@ -93,7 +101,7 @@ impl VaultView {
         }
     }
 
-    fn copy_button(&self, key: SharedString, label: &'static str, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn copy_button(&self, key: SharedString, label: &'static str, cx: &mut Context<Self>) -> AnyElement {
         icon_button(SharedString::from(format!("copy-{key}")), "Copy", DIM)
             .on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(text) = this.secret_text(&key) {
@@ -242,6 +250,9 @@ impl VaultView {
     pub(super) fn value_text(&self, details: &Details, key: &str) -> Option<SecretString> {
         if key == "connection" {
             return connection(details).command().map(SecretString::from_string);
+        }
+        if key == "value-fullchain" {
+            return Some(SecretString::from_string(super::cert_rows::fullchain(details)));
         }
         let key = key.strip_prefix("value-")?;
         if let Some(value) = details.values.get(key) {

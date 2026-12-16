@@ -101,6 +101,7 @@ impl Field {
             Field::Username => Some(kinds::USERNAME),
             Field::Password => Some(kinds::PASSWORD),
             Field::Url => Some(kinds::URL),
+            Field::Value(key) => Some(key),
             _ => None,
         };
         match common.and_then(|key| spec_of(kind, key)) {
@@ -383,7 +384,9 @@ impl Editor {
     /// protocol's own.
     fn refresh_hints(&self, window: &mut Window, cx: &mut Context<Self>) {
         let kind = self.kind;
-        for field in [Field::Username, Field::Password, Field::Url] {
+        // Kinds share a field per key (a private key, a password): its hint follows the kind.
+        let values = kinds::specs(kind).iter().map(|spec| Field::Value(spec.key));
+        for field in [Field::Username, Field::Password, Field::Url].into_iter().chain(values) {
             if let Some(input) = self.input(field) {
                 input.update(cx, |input, cx| input.set_placeholder(field.hint_in(kind), window, cx));
             }
@@ -814,6 +817,7 @@ impl Editor {
         let mut derived: Vec<(&'static str, SecretString)> = Vec::new();
         let value = |key: &str| values.iter().find(|(k, _)| *k == key).map_or("", |(_, value)| value.expose());
         let username = self.value(Field::Username, cx);
+        let mut expires = None;
         let (subtitle, title) = match kind {
             ItemKind::Server => {
                 let connection = kinds::Connection {
@@ -854,6 +858,14 @@ impl Editor {
             }
             ItemKind::ApiKey => (username.clone(), String::new()),
             ItemKind::License => (value("licensed_to").to_owned(), String::new()),
+            ItemKind::Certificate => {
+                let password = zeroize::Zeroizing::new(self.value(Field::Password, cx));
+                let read = certificate(value("certificate"), value("chain"), value("private_key"), &password)?;
+                expires = Some(read.not_after);
+                derived.push(("certificate", SecretString::from_string(read.leaf)));
+                derived.push(("chain", SecretString::from_string(read.chain)));
+                (read.subtitle, read.title)
+            }
             ItemKind::Wifi => {
                 let security = spec_of(kind, "security").map_or("", |spec| kinds::choice_label(spec, value("security")));
                 (security.to_owned(), value("ssid").to_owned())
@@ -863,7 +875,9 @@ impl Editor {
         // What was worked out from the values replaces what was typed for it.
         values.retain(|(key, _)| !derived.iter().any(|(derived, _)| derived == key));
         values.extend(derived);
-        Ok(Collected { values, subtitle, title })
+        // An emptied chain goes rather than staying as an empty value.
+        values.retain(|(_, value)| !value.expose().is_empty());
+        Ok(Collected { values, subtitle, title, expires })
     }
 
     /// The password as typed, with the one it replaces added to the history.
@@ -974,6 +988,9 @@ impl Editor {
                 }
                 if let Some(collected) = collected {
                     overview.subtitle = collected.subtitle;
+                    if kind == ItemKind::Certificate {
+                        crate::item_kinds::stamp_cert_expiry(&mut overview.extra, collected.expires);
+                    }
                     for (key, value) in collected.values {
                         details.values.insert(key.to_owned(), value);
                     }
@@ -1148,10 +1165,67 @@ impl Editor {
 }
 
 /// What the form makes of a kind's named values.
+/// A certificate as it is saved: the server's own in its field, any others in the chain.
+#[derive(Debug)]
+struct ReadCertificate {
+    leaf: String,
+    chain: String,
+    not_after: i64,
+    subtitle: String,
+    title: String,
+}
+
+/// Reads the pasted certificate and checks the key against it. A `fullchain.pem` pasted whole
+/// is split: the first certificate stays, the rest go to the chain.
+fn certificate(text: &str, chain: &str, key: &str, password: &str) -> Result<ReadCertificate, String> {
+    if text.is_empty() {
+        return Err("Sertifikayı yapıştır.".into());
+    }
+    let certs = keycove_cert::read(text).map_err(|error| error.to_string())?;
+    if !chain.is_empty() {
+        keycove_cert::read(chain).map_err(|_| "Ara sertifikalar okunamadı; yalnızca PEM sertifikalar yapıştır.".to_owned())?;
+    }
+    let leaf = &certs[0];
+    if !key.is_empty() {
+        use keycove_cert::KeyCheck;
+        match keycove_cert::check_key(leaf, key, password) {
+            KeyCheck::Matches | KeyCheck::Unreadable => {}
+            KeyCheck::Mismatch => return Err("Bu özel anahtar sertifikayla eşleşmiyor: başka bir sertifikanın anahtarı.".into()),
+            KeyCheck::NeedsPassword => return Err("Özel anahtar şifreli: parolasını da gir.".into()),
+            KeyCheck::WrongPassword => return Err("Özel anahtarın parolası yanlış.".into()),
+        }
+    }
+    let text = text.replace('\r', "");
+    let blocks = keycove_cert::blocks(&text);
+    let mut chain_blocks: Vec<String> = blocks[1..].iter().map(|block| (*block).to_owned()).collect();
+    let chain = chain.replace('\r', "");
+    for block in keycove_cert::blocks(&chain) {
+        if !chain_blocks.iter().any(|known| known == block) {
+            chain_blocks.push(block.to_owned());
+        }
+    }
+    let names = leaf.names();
+    let subtitle = match names.len() {
+        0 => leaf.issuer.clone(),
+        1 | 2 => names.join(", "),
+        count => format!("{}, {} +{}", names[0], names[1], count - 2),
+    };
+    let title = names.first().cloned().unwrap_or_else(|| leaf.subject.clone());
+    Ok(ReadCertificate {
+        leaf: blocks[0].to_owned(),
+        chain: chain_blocks.join("\n"),
+        not_after: leaf.not_after,
+        subtitle,
+        title,
+    })
+}
+
 struct Collected {
     values: Vec<(&'static str, SecretString)>,
     subtitle: String,
     title: String,
+    /// A certificate's end, Unix seconds.
+    expires: Option<i64>,
 }
 
 impl Render for Editor {
@@ -1251,7 +1325,8 @@ impl Render for Editor {
                                 .items_center()
                                 .gap(px(6.))
                                 .child(div().flex_1().child(entry))
-                                .when(field == Field::Password, |row| {
+                                // A certificate's key already has its password: nothing to make up.
+                                .when(field == Field::Password && kind != ItemKind::Certificate, |row| {
                                     row.child(
                                         theme::secondary_button("generate")
                                             .h(px(36.))
@@ -1425,4 +1500,31 @@ fn encode(text: &str) -> String {
             _ => format!("%{byte:02X}"),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::certificate;
+
+    const EC_CERT: &str = include_str!("../../../crates/keycove-cert/testdata/ec.crt");
+    const EC_KEY: &str = include_str!("../../../crates/keycove-cert/testdata/ec.key");
+    const RSA_CERT: &str = include_str!("../../../crates/keycove-cert/testdata/rsa.crt");
+    const RSA_KEY: &str = include_str!("../../../crates/keycove-cert/testdata/rsa-pkcs1.key");
+
+    #[test]
+    fn a_pasted_fullchain_is_split_and_the_key_checked() {
+        let fullchain = format!("{EC_CERT}{RSA_CERT}");
+        let read = certificate(&fullchain, "", EC_KEY, "").unwrap();
+        assert_eq!(keycove_cert::blocks(&read.leaf).len(), 1);
+        assert_eq!(keycove_cert::read(&read.chain).unwrap()[0].subject, "rsa.keycove.test");
+        assert_eq!(read.title, "keycove.test");
+        assert_eq!(read.subtitle, "keycove.test, www.keycove.test +1");
+        // Pasting the same chain again into its own field does not double it.
+        let again = certificate(&fullchain, &read.chain, EC_KEY, "").unwrap();
+        assert_eq!(keycove_cert::blocks(&again.chain).len(), 1);
+
+        assert!(certificate(EC_CERT, "", RSA_KEY, "").unwrap_err().contains("eşleşmiyor"));
+        assert!(certificate("", "", "", "").is_err());
+        assert!(certificate(EC_CERT, "garbage", "", "").is_err());
+    }
 }

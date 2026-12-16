@@ -130,6 +130,13 @@ const WIFI: &[Spec] = &[
     spec("hidden", "Görünürlük", Style::Choice(WIFI_HIDDEN), ""),
 ];
 
+const CERTIFICATE: &[Spec] = &[
+    spec("certificate", "Sertifika", Style::Block, "-----BEGIN CERTIFICATE----- (fullchain.pem da olur)"),
+    spec("private_key", "Özel anahtar", Style::SecretBlock, "-----BEGIN PRIVATE KEY-----"),
+    spec(PASSWORD, "Anahtar parolası", Style::Secret, "Anahtar şifreliyse"),
+    spec("chain", "Ara sertifikalar (zincir)", Style::Block, "Sağlayıcının verdiği ara sertifikalar"),
+];
+
 /// The values a kind keeps, in the order they are asked for. Empty for the kinds with forms of
 /// their own (logins, cards, identities…).
 pub fn specs(kind: ItemKind) -> &'static [Spec] {
@@ -140,6 +147,7 @@ pub fn specs(kind: ItemKind) -> &'static [Spec] {
         ItemKind::ApiKey => API_KEY,
         ItemKind::License => LICENSE,
         ItemKind::Wifi => WIFI,
+        ItemKind::Certificate => CERTIFICATE,
         _ => &[],
     }
 }

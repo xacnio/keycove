@@ -201,6 +201,7 @@ fn valued(
 }
 
 fn seed_technical(vault: &mut UnlockedVault) {
+    seed_certificates(vault);
     // A real key, made for the demo vault only.
     if let Ok((private_key, info)) = keycove_ssh::generate("alperen@laptop", None) {
         let short: String = info.fingerprint.trim_start_matches("SHA256:").chars().take(12).collect();
@@ -286,4 +287,32 @@ fn seed_technical(vault: &mut UnlockedVault) {
         Some("ev-wifi-2026!"),
         &[("ssid", "Ev_5G"), ("security", "wpa"), ("hidden", "no")],
     );
+}
+
+/// Two certificates made for the tests of `keycove-cert`: one with its key and years left, one
+/// running out within the month. Only in debug builds, so no test key ships.
+fn seed_certificates(vault: &mut UnlockedVault) {
+    #[cfg(debug_assertions)]
+    for (pem, key, title) in [
+        (include_str!("../../../crates/keycove-cert/testdata/ec.crt"), include_str!("../../../crates/keycove-cert/testdata/ec.key"), "keycove.test"),
+        (include_str!("../../../crates/keycove-cert/testdata/rsa.crt"), "", "rsa.keycove.test"),
+    ] {
+        let Ok(certs) = keycove_cert::read(pem) else {
+            continue;
+        };
+        let mut overview = Overview::new(ItemKind::Certificate, title);
+        overview.subtitle = certs[0].names().join(", ");
+        crate::item_kinds::stamp_cert_expiry(&mut overview.extra, Some(certs[0].not_after));
+        let mut values = vec![("certificate".to_owned(), SecretString::new(pem.replace('\r', "").trim()))];
+        if !key.is_empty() {
+            values.push(("private_key".to_owned(), SecretString::new(key.replace('\r', "").trim())));
+        }
+        let details = Details {
+            values: values.into_iter().collect(),
+            ..Default::default()
+        };
+        let _ = vault.add(overview, &details);
+    }
+    #[cfg(not(debug_assertions))]
+    let _ = vault;
 }

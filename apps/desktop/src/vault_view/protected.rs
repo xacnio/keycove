@@ -619,7 +619,7 @@ impl VaultView {
         };
         let subtitle = match state {
             SectionState::Off => {
-                "Sunucular, SSH anahtarları, cüzdanlar, API anahtarları, lisanslar ve Wi-Fi ayrı bir parolayla ikinci kez şifrelenir. Kasa açılınca bu bölüm kapalı kalır."
+                "Sunucular, SSH anahtarları, SSL sertifikaları, cüzdanlar, API anahtarları, lisanslar ve Wi-Fi ayrı bir parolayla ikinci kez şifrelenir. Kasa açılınca bu bölüm kapalı kalır."
             }
             _ => "Teknik öğeler ayrı bir parolayla ikinci kez şifreli. Ana parola onları tek başına açmaz.",
         };

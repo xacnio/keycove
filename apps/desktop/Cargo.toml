@@ -11,6 +11,7 @@ keycove-crypto.workspace = true
 keycove-core.workspace = true
 keycove-bridge.workspace = true
 keycove-ssh.workspace = true
+keycove-cert.workspace = true
 keycove-drive.workspace = true
 futures = "0.3"
 sha2 = "0.11"

@@ -4,7 +4,7 @@
 use keycove_core::model::ItemKind;
 
 /// Every kind a person can add, in the order the "new item" picker shows them.
-pub const ADDABLE: [ItemKind; 11] = [
+pub const ADDABLE: [ItemKind; 12] = [
     ItemKind::Login,
     ItemKind::Authenticator,
     ItemKind::Card,
@@ -16,11 +16,19 @@ pub const ADDABLE: [ItemKind; 11] = [
     ItemKind::ApiKey,
     ItemKind::License,
     ItemKind::Wifi,
+    ItemKind::Certificate,
 ];
 
 /// The kinds the sidebar lists under "Teknik".
-pub const TECHNICAL: [ItemKind; 6] =
-    [ItemKind::Server, ItemKind::SshKey, ItemKind::Wallet, ItemKind::ApiKey, ItemKind::License, ItemKind::Wifi];
+pub const TECHNICAL: [ItemKind; 7] = [
+    ItemKind::Server,
+    ItemKind::SshKey,
+    ItemKind::Certificate,
+    ItemKind::Wallet,
+    ItemKind::ApiKey,
+    ItemKind::License,
+    ItemKind::Wifi,
+];
 
 /// One item of the kind: "Sunucu".
 pub fn name(kind: ItemKind) -> &'static str {
@@ -38,6 +46,7 @@ pub fn name(kind: ItemKind) -> &'static str {
         ItemKind::ApiKey => "API anahtarı",
         ItemKind::License => "Lisans",
         ItemKind::Wifi => "Wi-Fi",
+        ItemKind::Certificate => "SSL sertifikası",
     }
 }
 
@@ -57,6 +66,7 @@ pub fn plural(kind: ItemKind) -> &'static str {
         ItemKind::ApiKey => "API anahtarları",
         ItemKind::License => "Lisanslar",
         ItemKind::Wifi => "Wi-Fi ağları",
+        ItemKind::Certificate => "SSL sertifikaları",
     }
 }
 
@@ -66,6 +76,7 @@ pub fn short(kind: ItemKind) -> &'static str {
         ItemKind::Note => "Not",
         ItemKind::Wallet => "Cüzdan",
         ItemKind::SshKey => "SSH anahtarı",
+        ItemKind::Certificate => "Sertifika",
         other => name(other),
     }
 }
@@ -85,6 +96,7 @@ pub fn glyph(kind: ItemKind) -> &'static str {
         ItemKind::ApiKey => "Code",
         ItemKind::License => "License",
         ItemKind::Wifi => "Wifi",
+        ItemKind::Certificate => "Certificate",
     }
 }
 
@@ -97,6 +109,32 @@ pub fn hue(kind: ItemKind) -> f32 {
         ItemKind::ApiKey => 0.78,
         ItemKind::License => 0.92,
         ItemKind::Wifi => 0.5,
+        ItemKind::Certificate => 0.27,
         _ => 0.7,
     }
+}
+
+/// Where a certificate's end date is kept in its overview, for the list to flag it.
+const CERT_EXPIRES_KEY: &str = "cert_expires";
+
+pub fn stamp_cert_expiry(extra: &mut keycove_core::model::Extra, not_after: Option<i64>) {
+    match not_after {
+        Some(seconds) => {
+            extra.insert(CERT_EXPIRES_KEY.to_owned(), serde_json::Value::from(seconds));
+        }
+        None => {
+            extra.remove(CERT_EXPIRES_KEY);
+        }
+    }
+}
+
+/// How a certificate stamped by `stamp_cert_expiry` stands today.
+pub fn cert_expiry(extra: &keycove_core::model::Extra) -> Option<crate::cards::Expiry> {
+    let not_after = extra.get(CERT_EXPIRES_KEY)?.as_i64()?;
+    let now = keycove_core::now_ms() / 1000;
+    Some(match keycove_cert::validity(i64::MIN, not_after, now) {
+        keycove_cert::Validity::Expired { .. } => crate::cards::Expiry::Expired,
+        keycove_cert::Validity::Soon { .. } => crate::cards::Expiry::Soon,
+        _ => crate::cards::Expiry::Valid,
+    })
 }
