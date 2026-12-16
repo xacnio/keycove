@@ -29,6 +29,7 @@ mod quick_add;
 mod save_offer;
 mod totp_offer;
 mod value_rows;
+mod wifi_qr;
 mod settings_page;
 mod site_icons;
 
@@ -194,7 +195,7 @@ impl VaultView {
             "generator" => self.set_category(Category::Generator, cx),
             "card" => self.set_category(Category::Kind(ItemKind::Card), cx),
             "note" => self.set_category(Category::Kind(ItemKind::Note), cx),
-            "server" | "database" | "wallet" | "wallet-seed" | "wifi" | "license" | "cert" | "cert-soon" | "apikey-json" | "other" | "edit-other" => {
+            "server" | "database" | "wallet" | "wallet-seed" | "wifi" | "wifi-qr" | "license" | "cert" | "cert-soon" | "apikey-json" | "other" | "edit-other" => {
                 let title = match page {
                     "cert" => "keycove.test",
                     "apikey-json" => "keycove-demo · Google Cloud",
@@ -202,7 +203,7 @@ impl VaultView {
                     "cert-soon" => "rsa.keycove.test",
                     "server" => "Prod web sunucusu",
                     "database" => "Müşteri veritabanı",
-                    "wifi" => "Ev",
+                    "wifi" | "wifi-qr" => "Ev",
                     "license" => "Sublime Text",
                     _ => "Ledger · Bitcoin",
                 };
@@ -216,6 +217,9 @@ impl VaultView {
                 }
                 if page == "wallet-seed" {
                     self.revealed = Some(("value-seed".into(), Instant::now()));
+                }
+                if page == "wifi-qr" {
+                    self.revealed = Some(("wifi-qr".into(), Instant::now()));
                 }
                 if page == "edit-other" {
                     self.open_editor(found, window, cx);

@@ -87,6 +87,9 @@ impl VaultView {
                 }
             }
         }
+        if kind == ItemKind::Wifi {
+            rows.extend(self.wifi_qr_row(details, cx));
+        }
         rows
     }
 
