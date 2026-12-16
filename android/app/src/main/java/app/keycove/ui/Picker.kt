@@ -50,7 +50,7 @@ fun UnlockedOr(activity: FragmentActivity, subtitle: String?, compact: Boolean =
         }
         VaultState.Locked -> UnlockScreen(
             biometricAvailable = remember { Biometric.canUnlock(activity) },
-            onBiometric = { onError -> Biometric.unlock(activity, onUnlocked = {}, onError = onError) },
+            onBiometric = { onFallback -> Biometric.unlock(activity, onUnlocked = {}, onFallback = onFallback) },
             subtitle = subtitle,
             compact = compact,
         )

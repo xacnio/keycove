@@ -32,9 +32,8 @@
     <string name="use_biometric">Parmak iziyle aç</string>
     <string name="unlock_keycove">Keycove kilidini aç</string>
     <string name="use_password">Ana parolayı kullan</string>
-    <string name="enable_biometric">Parmak iziyle açmayı etkinleştir</string>
-    <string name="biometric_changed">Bu telefondaki parmak izleri değişmiş. Ana parolanla aç ve parmak iziyle açmayı yeniden etkinleştir.</string>
-    <string name="biometric_unavailable">Bu telefonda parmak iziyle açma kullanılamıyor.</string>
+    <string name="biometric_lockout">Çok fazla deneme. Ana parolanla aç.</string>
+    <string name="biometric_changed">Bu telefondaki parmak izleri değişmiş. Bir kez ana parolanla aç; parmak iziyle açma kendiliğinden geri gelir.</string>
     <string name="secret_key_missing">Bu kasanın Gizli Anahtar’ı bu telefonda yok. Kasayı Ayarlar’dan kaldırıp yeniden getir.</string>
     <string name="unlock_to_fill">%1$s için doldurmak üzere kilidi aç</string>
     <string name="unlock_to_save">%1$s girişini kaydetmek için kilidi aç</string>
@@ -128,8 +127,6 @@
     <string name="only_sign_in_forms">Yalnızca giriş formlarında</string>
     <string name="only_sign_in_forms_text">Ekranda bir parola alanı varken.</string>
     <string name="chrome_hint">Chrome, Edge ve Brave: tarayıcının Ayarlar → Otomatik doldurma hizmetleri bölümünde “Başka bir hizmet kullanarak otomatik doldur”u seç.</string>
-    <string name="biometric_unlock">Parmak iziyle açma</string>
-    <string name="biometric_unlock_text">Parmak izin ya da yüzünle aç. Telefondaki parmak izleri değişirse yeniden ana parola gerekir.</string>
     <string name="lock_with_screen">Ekran kapanınca kilitle</string>
     <string name="auto_lock">Kilitleme</string>
     <string name="lock_minutes">%1$d dakika kullanılmayınca</string>

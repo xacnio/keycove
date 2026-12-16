@@ -27,6 +27,7 @@ enum class VaultState { None, Locked, Unlocked }
  */
 object Session {
     private lateinit var prefs: SharedPreferences
+    private lateinit var app: Context
     private val handler = Handler(Looper.getMainLooper())
     private val lockLater = Runnable { lock() }
 
@@ -49,6 +50,7 @@ object Session {
         set(value) = prefs.edit().putBoolean("lock_with_screen", value).apply()
 
     fun init(context: Context) {
+        app = context.applicationContext
         prefs = context.getSharedPreferences("keycove", Context.MODE_PRIVATE)
         val screenOff = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
@@ -71,6 +73,7 @@ object Session {
         if (_state.value == VaultState.Unlocked) {
             reload()
             touch()
+            Biometric.enroll(app)
         } else {
             _items.value = emptyList()
         }

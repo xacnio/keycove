@@ -43,9 +43,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import app.keycove.Biometric
 import app.keycove.BuildConfig
 import app.keycove.Features
 import app.keycove.Keys
@@ -56,7 +54,6 @@ import uniffi.keycove_mobile.KeycoveException
 import uniffi.keycove_mobile.deleteVault
 import uniffi.keycove_mobile.exportBackup
 import uniffi.keycove_mobile.mergeBackup
-import uniffi.keycove_mobile.vaultId
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -65,7 +62,6 @@ import java.util.Locale
 fun SettingsScreen(onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
-    val activity = context as FragmentActivity
     val toast = rememberToast(context)
     val scope = rememberCoroutineScope()
     var refresh by remember { mutableIntStateOf(0) }
@@ -77,8 +73,6 @@ fun SettingsScreen(onBack: () -> Unit) {
     val accessibility = remember(refresh) { Features.accessibilityOn(context) }
     var bubble by remember { mutableStateOf(Features.bubble) }
     var bubbleOnlyLogins by remember { mutableStateOf(Features.bubbleOnlyLogins) }
-    var biometric by remember(refresh) { mutableStateOf(Keys.hasBiometric(vaultId())) }
-    val biometricAvailable = remember(refresh) { Biometric.available(context) }
     var lockMinutes by remember { mutableIntStateOf(Session.lockMinutes) }
     var lockWithScreen by remember { mutableStateOf(Session.lockWithScreen) }
     var choosingLock by remember { mutableStateOf(false) }
@@ -149,16 +143,6 @@ fun SettingsScreen(onBack: () -> Unit) {
         SectionLabel(stringResource(R.string.section_security))
         Panel {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                if (biometricAvailable) {
-                    SwitchRow(stringResource(R.string.biometric_unlock), biometric, stringResource(R.string.biometric_unlock_text)) { on ->
-                        if (on) {
-                            Biometric.enable(activity, onEnabled = { biometric = true }, onError = toast)
-                        } else {
-                            Keys.clearBiometric()
-                            biometric = false
-                        }
-                    }
-                }
                 SwitchRow(stringResource(R.string.lock_with_screen), lockWithScreen) {
                     lockWithScreen = it
                     Session.lockWithScreen = it

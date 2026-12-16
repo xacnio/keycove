@@ -35,9 +35,8 @@
     <string name="use_biometric">Unlock with fingerprint</string>
     <string name="unlock_keycove">Unlock Keycove</string>
     <string name="use_password">Use master password</string>
-    <string name="enable_biometric">Turn on fingerprint unlock</string>
-    <string name="biometric_changed">Fingerprints changed on this phone. Unlock with your master password and turn fingerprint unlock on again.</string>
-    <string name="biometric_unavailable">Fingerprint unlock isn’t available on this phone.</string>
+    <string name="biometric_lockout">Too many tries. Unlock with your master password.</string>
+    <string name="biometric_changed">Fingerprints changed on this phone. Unlock with your master password once; fingerprint unlock comes back by itself.</string>
     <string name="secret_key_missing">The Secret Key for this vault is missing on this phone. Remove the vault in Settings and bring it again.</string>
     <string name="unlock_to_fill">Unlock to fill %1$s</string>
     <string name="unlock_to_save">Unlock to save the login for %1$s</string>
@@ -134,8 +133,6 @@
     <string name="only_sign_in_forms">Only on sign-in forms</string>
     <string name="only_sign_in_forms_text">When the screen has a password field.</string>
     <string name="chrome_hint">Chrome, Edge and Brave: in the browser’s Settings → Autofill services, choose “Autofill using another service”.</string>
-    <string name="biometric_unlock">Fingerprint unlock</string>
-    <string name="biometric_unlock_text">Unlock with your fingerprint or face. The master password is needed again if the fingerprints on the phone change.</string>
     <string name="lock_with_screen">Lock when the screen turns off</string>
     <string name="auto_lock">Lock after</string>
     <string name="lock_minutes">%1$d minutes without use</string>

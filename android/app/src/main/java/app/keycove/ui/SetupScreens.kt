@@ -45,6 +45,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -315,13 +318,13 @@ private fun RestoreScreen(onBack: () -> Unit) {
 /**
  * The lock screen. Offers the fingerprint right away when it is set up.
  *
- * [onBiometric] starts the system prompt; it returns false when fingerprint unlock is not
- * available.
+ * [onBiometric] starts the system prompt and calls back when the person turns to the master
+ * password instead (with a message after an error); the password field then takes the focus.
  */
 @Composable
 fun UnlockScreen(
     biometricAvailable: Boolean,
-    onBiometric: (onError: (String) -> Unit) -> Unit,
+    onBiometric: (onFallback: (String?) -> Unit) -> Unit,
     subtitle: String? = null,
     onUnlocked: () -> Unit = { Session.refresh() },
     /** Inside a [BottomSheet]: no backdrop or status bar room of its own. */
@@ -351,8 +354,15 @@ fun UnlockScreen(
             busy = false
         }
     }
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val fallback: (String?) -> Unit = { message ->
+        if (message != null) error = message
+        focus.requestFocus()
+        keyboard?.show()
+    }
     LaunchedEffect(biometricAvailable) {
-        if (biometricAvailable) onBiometric { error = it }
+        if (biometricAvailable) onBiometric(fallback) else focus.requestFocus()
     }
     val body: @Composable () -> Unit = {
         Column(
@@ -373,8 +383,8 @@ fun UnlockScreen(
             Text(subtitle ?: stringResource(R.string.unlock_hint), color = Palette.Dim, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
             Spacer(Modifier.height(32.dp))
             KcField(
-                password, { password = it; error = null }, stringResource(R.string.master_password), secret = true,
-                imeAction = ImeAction.Go, onDone = unlock, error = error,
+                password, { password = it; error = null }, stringResource(R.string.master_password),
+                Modifier.focusRequester(focus), secret = true, imeAction = ImeAction.Go, onDone = unlock, error = error,
             )
             Spacer(Modifier.height(16.dp))
             PrimaryButton(stringResource(R.string.unlock), unlock, Modifier.fillMaxWidth(), enabled = password.isNotEmpty(), busy = busy)
@@ -383,7 +393,7 @@ fun UnlockScreen(
                 Row(
                     Modifier
                         .clip(FieldShape)
-                        .clickable { onBiometric { error = it } }
+                        .clickable { error = null; onBiometric(fallback) }
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),

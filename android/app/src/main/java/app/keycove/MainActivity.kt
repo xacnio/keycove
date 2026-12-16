@@ -61,7 +61,7 @@ private fun Root(activity: FragmentActivity) {
         VaultState.None -> SetupFlow()
         VaultState.Locked -> UnlockScreen(
             biometricAvailable = remember(state) { Biometric.canUnlock(activity) },
-            onBiometric = { onError -> Biometric.unlock(activity, onUnlocked = {}, onError = onError) },
+            onBiometric = { onFallback -> Biometric.unlock(activity, onUnlocked = {}, onFallback = onFallback) },
         )
         VaultState.Unlocked -> Vault()
     }

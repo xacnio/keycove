@@ -7,12 +7,16 @@ import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import uniffi.keycove_mobile.KeycoveException
+import uniffi.keycove_mobile.isUnlocked
 import uniffi.keycove_mobile.unlockWithKey
 import uniffi.keycove_mobile.vaultId
 import uniffi.keycove_mobile.vaultKey
 import javax.crypto.Cipher
 
-/** Fingerprint and face unlock, with the vault key sealed by a biometric-bound Keystore key. */
+/**
+ * Fingerprint and face unlock. Always on where the phone has a strong biometric: the vault key
+ * is sealed silently after each master password unlock, and the lock screens prompt at once.
+ */
 object Biometric {
     fun available(context: Context): Boolean =
         BiometricManager.from(context).canAuthenticate(BIOMETRIC_STRONG) == BiometricManager.BIOMETRIC_SUCCESS
@@ -20,44 +24,42 @@ object Biometric {
     /** Whether the lock screen can offer it for this vault. */
     fun canUnlock(context: Context): Boolean = available(context) && Keys.hasBiometric(vaultId())
 
-    fun unlock(activity: FragmentActivity, onUnlocked: () -> Unit, onError: (String) -> Unit) {
+    /** Sets fingerprint unlock up for the open vault, if the phone can and it is not yet. */
+    fun enroll(context: Context) {
+        if (!isUnlocked() || !available(context)) return
+        val id = vaultId() ?: return
+        if (Keys.hasBiometric(id)) return
+        Thread {
+            try {
+                if (isUnlocked() && !Keys.hasBiometric(id)) Keys.sealBiometric(vaultKey(), id)
+            } catch (_: Exception) {
+                // Stays on the master password; the next unlock tries again.
+            }
+        }.start()
+    }
+
+    /**
+     * Prompts and unlocks. [onFallback] runs when the person turns to the master password: with
+     * null after "use password" or cancel, with a message after an error (too many tries, the
+     * fingerprints changed).
+     */
+    fun unlock(activity: FragmentActivity, onUnlocked: () -> Unit, onFallback: (String?) -> Unit) {
         val cipher = Keys.biometricOpener()
         if (cipher == null) {
-            onError(activity.getString(R.string.biometric_changed))
+            onFallback(activity.getString(R.string.biometric_changed))
             return
         }
-        prompt(activity, activity.getString(R.string.unlock_keycove), cipher, onError) { ready ->
+        prompt(activity, activity.getString(R.string.unlock_keycove), cipher, onFallback) { ready ->
             try {
                 unlockWithKey(Keys.openBiometric(ready))
                 Session.refresh()
                 onUnlocked()
             } catch (failed: KeycoveException) {
                 Keys.clearBiometric()
-                onError(failed.message ?: "")
+                onFallback(failed.message ?: "")
             } catch (failed: Exception) {
-                onError(activity.getString(R.string.biometric_changed))
-            }
-        }
-    }
-
-    /** Seals the open vault's key for fingerprint unlock, after one check. */
-    fun enable(activity: FragmentActivity, onEnabled: () -> Unit, onError: (String) -> Unit) {
-        val cipher = try {
-            Keys.biometricSealer()
-        } catch (failed: Exception) {
-            null
-        }
-        val id = vaultId()
-        if (cipher == null || id == null) {
-            onError(activity.getString(R.string.biometric_unavailable))
-            return
-        }
-        prompt(activity, activity.getString(R.string.enable_biometric), cipher, onError) { ready ->
-            try {
-                Keys.storeBiometric(ready, vaultKey(), id)
-                onEnabled()
-            } catch (failed: Exception) {
-                onError(activity.getString(R.string.biometric_unavailable))
+                Keys.clearBiometric()
+                onFallback(activity.getString(R.string.biometric_changed))
             }
         }
     }
@@ -66,7 +68,7 @@ object Biometric {
         activity: FragmentActivity,
         title: String,
         cipher: Cipher,
-        onError: (String) -> Unit,
+        onFallback: (String?) -> Unit,
         onSuccess: (Cipher) -> Unit,
     ) {
         val callback = object : BiometricPrompt.AuthenticationCallback() {
@@ -78,7 +80,14 @@ object Biometric {
                 val dismissed = code == BiometricPrompt.ERROR_USER_CANCELED ||
                     code == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
                     code == BiometricPrompt.ERROR_CANCELED
-                if (!dismissed) onError(message.toString())
+                val lockedOut = code == BiometricPrompt.ERROR_LOCKOUT || code == BiometricPrompt.ERROR_LOCKOUT_PERMANENT
+                onFallback(
+                    when {
+                        dismissed -> null
+                        lockedOut -> activity.getString(R.string.biometric_lockout)
+                        else -> message.toString()
+                    },
+                )
             }
         }
         val info = BiometricPrompt.PromptInfo.Builder()
