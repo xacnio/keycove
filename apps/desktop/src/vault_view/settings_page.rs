@@ -397,7 +397,7 @@ impl VaultView {
             Section::Sync => vec![self.render_sync(cx), self.render_backup(cx)],
             Section::Import => vec![self.render_import(cx)],
             Section::Browser => vec![self.render_browsers(cx), self.render_never_save(cx), self.render_site_icons(cx)],
-            Section::App => vec![self.render_background(cx), self.render_motion(cx)],
+            Section::App => vec![self.render_menu(cx), self.render_background(cx), self.render_motion(cx)],
             Section::About => vec![render_about(), render_notices()],
         };
         let entry = |section: Section| {
@@ -582,6 +582,77 @@ impl VaultView {
                 .children(page.autostart_error.as_ref().map(|error| {
                     div().pt(px(4.)).text_size(px(12.)).text_color(rgb(DANGER)).child(error.clone())
                 }))
+                .into_any_element(),
+        )
+    }
+
+    fn toggle_nav(&mut self, ids: Vec<&'static str>, show: bool, cx: &mut Context<Self>) {
+        self.set_setting(cx, |settings| {
+            settings.hidden_nav.retain(|hidden| !ids.contains(&hidden.as_str()));
+            if !show {
+                settings.hidden_nav.extend(ids.iter().map(|id| (*id).to_owned()));
+            }
+        });
+    }
+
+    /// Which sidebar entries show. Hidden ones keep their items, in "Tüm öğeler" and search.
+    fn render_menu(&self, cx: &mut Context<Self>) -> AnyElement {
+        use super::NavGroup;
+        let entries = super::nav_entries();
+        let hidden = |id: &str| self.settings.hidden_nav.iter().any(|hidden| hidden == id);
+        let technical: Vec<&'static str> =
+            entries.iter().filter(|entry| entry.group == NavGroup::Technical).map(|entry| entry.id).collect();
+        let technical_shown = technical.iter().any(|id| !hidden(id));
+        let chips = |group: NavGroup, cx: &mut Context<Self>| {
+            div().flex().flex_wrap().gap(px(6.)).children(entries.iter().filter(|entry| entry.group == group).map(|entry| {
+                let shown = !hidden(entry.id);
+                let id = entry.id;
+                theme::choice(SharedString::from(format!("menu-{id}")), shown)
+                    .h(px(28.))
+                    .child(icon(entry.glyph, if shown { ACCENT_TEXT } else { MUTE }, 13.))
+                    .child(entry.label)
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_nav(vec![id], !shown, cx)))
+            }))
+        };
+        let heading = |text: &'static str| div().text_size(px(11.5)).font_weight(FontWeight::MEDIUM).text_color(rgb(DIM)).child(text);
+        let categories = div().flex().flex_wrap().gap(px(6.)).child(chips(NavGroup::Top, cx)).child(chips(NavGroup::Categories, cx));
+        let tools = chips(NavGroup::Tools, cx);
+        let technical_chips = technical_shown.then(|| chips(NavGroup::Technical, cx));
+        section(
+            "Grid",
+            "Menü",
+            "Kullanmadığın bölümleri kenar çubuğundan ve yeni öğe seçicisinden gizle. İçlerindeki öğeler silinmez; Tüm öğeler'de ve aramada görünmeye devam eder.",
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .child(heading("Kategoriler"))
+                .child(categories)
+                .child(
+                    theme::tabbable(div().id("menu-technical"))
+                        .mt(px(4.))
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .cursor_pointer()
+                        .child(toggle(technical_shown))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child("Teknik bölüm"))
+                                .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(
+                                    "Sunucular, SSH anahtarları, SSL sertifikaları, kripto cüzdanlar, API anahtarları, lisanslar ve Wi-Fi. Çoğu kişinin ihtiyacı olmaz.",
+                                )),
+                        )
+                        .on_click(cx.listener({
+                            let technical = technical.clone();
+                            move |this, _, _, cx| this.toggle_nav(technical.clone(), !technical_shown, cx)
+                        })),
+                )
+                .children(technical_chips)
+                .child(heading("Araçlar"))
+                .child(tools)
                 .into_any_element(),
         )
     }

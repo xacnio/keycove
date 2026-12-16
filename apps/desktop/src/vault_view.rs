@@ -589,7 +589,15 @@ impl VaultView {
             let vault = self.vault();
             Some((id, vault.entry(id)?.overview.clone(), vault.details(id).ok()?))
         });
-        let editor = cx.new(|cx| Editor::new(existing, kind, window, cx));
+        let hidden: Vec<ItemKind> = crate::item_kinds::ADDABLE
+            .into_iter()
+            .filter(|&kind| self.settings.hidden_nav.iter().any(|id| id == crate::item_kinds::id(kind)))
+            .collect();
+        let editor = cx.new(|cx| {
+            let mut editor = Editor::new(existing, kind, window, cx);
+            editor.hide_kinds(hidden);
+            editor
+        });
         self._subscriptions.push(cx.subscribe_in(&editor, window, |this, _, event, _, cx| {
             match event {
                 EditorEvent::Cancel => this.editor = None,
@@ -725,6 +733,50 @@ impl Render for VaultView {
 /// How long a toast stays.
 const TOAST_LIFE: Duration = Duration::from_millis(2600);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NavGroup {
+    Top,
+    Categories,
+    Technical,
+    Tools,
+}
+
+/// A sidebar entry that can be hidden in the settings. "Tüm öğeler", the trash and the settings
+/// always stay.
+struct NavEntry {
+    id: &'static str,
+    glyph: &'static str,
+    label: &'static str,
+    category: Category,
+    group: NavGroup,
+    counted: bool,
+}
+
+fn nav_entries() -> Vec<NavEntry> {
+    let entry = |id, glyph, label, category, group| NavEntry { id, glyph, label, category, group, counted: true };
+    let mut entries = vec![
+        entry("fav", "Star", "Favoriler", Category::Favorites, NavGroup::Top),
+        entry("login", "User", "Girişler", Category::Kind(ItemKind::Login), NavGroup::Categories),
+        entry("otp", "Clock", "Doğrulayıcı", Category::Authenticator, NavGroup::Categories),
+        entry("passkey", "Passkey", "Passkey", Category::Kind(ItemKind::Passkey), NavGroup::Categories),
+        entry("card", "Card", "Kartlar", Category::Kind(ItemKind::Card), NavGroup::Categories),
+        entry("identity", "Identity", "Kimlikler", Category::Kind(ItemKind::Identity), NavGroup::Categories),
+        entry("note", "Note", "Notlar", Category::Kind(ItemKind::Note), NavGroup::Categories),
+    ];
+    for kind in crate::item_kinds::TECHNICAL {
+        entries.push(entry(
+            crate::item_kinds::id(kind),
+            crate::item_kinds::glyph(kind),
+            crate::item_kinds::plural(kind),
+            Category::Kind(kind),
+            NavGroup::Technical,
+        ));
+    }
+    entries.push(NavEntry { counted: false, ..entry("generator", "Sparkle", "Üretici", Category::Generator, NavGroup::Tools) });
+    entries.push(NavEntry { counted: false, ..entry("audit", "ShieldCheck", "Güvenlik denetimi", Category::Audit, NavGroup::Tools) });
+    entries
+}
+
 /// The sidebar's width, panel and margin together.
 const SIDEBAR: f32 = 248.;
 
@@ -771,6 +823,28 @@ impl VaultView {
                 }))
                 .on_click(cx.listener(move |this, _, _, cx| this.set_category(category, cx)))
         };
+        // The entries left after what the person hid, each group with its heading while it has any.
+        let mut technical_heading = Some(technical_heading);
+        let mut rows: Vec<AnyElement> = Vec::new();
+        let entries = nav_entries();
+        for group_of in [NavGroup::Top, NavGroup::Categories, NavGroup::Technical, NavGroup::Tools] {
+            let shown: Vec<_> = entries
+                .iter()
+                .filter(|entry| entry.group == group_of && !self.settings.hidden_nav.iter().any(|id| id == entry.id))
+                .collect();
+            match group_of {
+                NavGroup::Top => {}
+                NavGroup::Categories if !shown.is_empty() => rows.push(group("Kategoriler").into_any_element()),
+                NavGroup::Technical if !shown.is_empty() => rows.extend(technical_heading.take()),
+                // The trash is always there, so the tools always have their heading.
+                NavGroup::Tools => rows.push(group("Araçlar").into_any_element()),
+                _ => {}
+            }
+            for entry in shown {
+                let count = entry.counted.then(|| self.count(entry.category));
+                rows.push(nav(entry.id, entry.glyph, entry.label, entry.category, count).into_any_element());
+            }
+        }
         let (sync_text, synced) = self.sync_status();
         // A floating panel, as in Shotcove: inset from the window's edges, with its own corners.
         div()
@@ -799,22 +873,7 @@ impl VaultView {
                     .flex_col()
                     .gap(px(3.))
                     .child(nav("all", "Grid", "Tüm öğeler", Category::All, Some(self.count(Category::All))))
-                    .child(nav("fav", "Star", "Favoriler", Category::Favorites, Some(self.count(Category::Favorites))))
-                    .child(group("Kategoriler"))
-                    .child(nav("login", "User", "Girişler", Category::Kind(ItemKind::Login), Some(self.count(Category::Kind(ItemKind::Login)))))
-                    .child(nav("otp", "Clock", "Doğrulayıcı", Category::Authenticator, Some(self.count(Category::Authenticator))))
-                    .child(nav("passkey", "Passkey", "Passkey", Category::Kind(ItemKind::Passkey), Some(self.count(Category::Kind(ItemKind::Passkey)))))
-                    .child(nav("card", "Card", "Kartlar", Category::Kind(ItemKind::Card), Some(self.count(Category::Kind(ItemKind::Card)))))
-                    .child(nav("identity", "Identity", "Kimlikler", Category::Kind(ItemKind::Identity), Some(self.count(Category::Kind(ItemKind::Identity)))))
-                    .child(nav("note", "Note", "Notlar", Category::Kind(ItemKind::Note), Some(self.count(Category::Kind(ItemKind::Note)))))
-                    .child(technical_heading)
-                    .children(crate::item_kinds::TECHNICAL.map(|kind| {
-                        let category = Category::Kind(kind);
-                        nav(crate::item_kinds::glyph(kind), crate::item_kinds::glyph(kind), crate::item_kinds::plural(kind), category, Some(self.count(category)))
-                    }))
-                    .child(group("Araçlar"))
-                    .child(nav("generator", "Sparkle", "Üretici", Category::Generator, None))
-                    .child(nav("audit", "ShieldCheck", "Güvenlik denetimi", Category::Audit, None))
+                    .children(rows)
                     .child(nav("trash", "Trash", "Çöp kutusu", Category::Trash, Some(self.count(Category::Trash)))),
             )
             .child(

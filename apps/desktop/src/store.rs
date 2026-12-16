@@ -77,6 +77,9 @@ pub struct Settings {
     pub fetch_icons: bool,
     /// Lock the protected section after this many minutes away from it. 0 = with the vault.
     pub section_lock_minutes: u32,
+    /// Sidebar entries the person hid. The technical kinds start hidden: most people never
+    /// keep a server or an SSH key.
+    pub hidden_nav: Vec<String>,
 }
 
 impl Default for Settings {
@@ -91,6 +94,7 @@ impl Default for Settings {
             motion: crate::motion::Motion::default(),
             fetch_icons: false,
             section_lock_minutes: 5,
+            hidden_nav: crate::item_kinds::TECHNICAL.iter().map(|&kind| crate::item_kinds::id(kind).to_owned()).collect(),
         }
     }
 }

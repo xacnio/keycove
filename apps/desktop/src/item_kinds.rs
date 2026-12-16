@@ -30,6 +30,26 @@ pub const TECHNICAL: [ItemKind; 7] = [
     ItemKind::Wifi,
 ];
 
+/// A name for the kind that stays the same, for settings: "ssh_key".
+pub fn id(kind: ItemKind) -> &'static str {
+    match kind {
+        ItemKind::Login => "login",
+        ItemKind::Card => "card",
+        ItemKind::Identity => "identity",
+        ItemKind::Note => "note",
+        ItemKind::Authenticator => "otp",
+        ItemKind::Passkey => "passkey",
+        ItemKind::Document => "document",
+        ItemKind::Server => "server",
+        ItemKind::SshKey => "ssh_key",
+        ItemKind::Wallet => "wallet",
+        ItemKind::ApiKey => "api_key",
+        ItemKind::License => "license",
+        ItemKind::Wifi => "wifi",
+        ItemKind::Certificate => "certificate",
+    }
+}
+
 /// One item of the kind: "Sunucu".
 pub fn name(kind: ItemKind) -> &'static str {
     match kind {

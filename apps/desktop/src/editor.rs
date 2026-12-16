@@ -247,6 +247,8 @@ pub struct Editor {
     /// A generated password decoding into the field, and when it started.
     scramble: Option<(SecretString, Instant)>,
     _scramble_task: Option<Task<()>>,
+    /// Kinds the person hid from the menu; the picker leaves them out too.
+    hidden_kinds: Vec<ItemKind>,
     /// Redraws the card picture as its fields are typed.
     _subscriptions: Vec<Subscription>,
 }
@@ -354,6 +356,7 @@ impl Editor {
             page_url: None,
             scramble: None,
             _scramble_task: None,
+            hidden_kinds: Vec::new(),
             _subscriptions: subscriptions,
         };
         if let Some((id, overview, details)) = existing {
@@ -362,6 +365,10 @@ impl Editor {
         editor.refresh_hints(window, cx);
         editor.focus_first(window, cx);
         editor
+    }
+
+    pub fn hide_kinds(&mut self, kinds: Vec<ItemKind>) {
+        self.hidden_kinds = kinds;
     }
 
     /// The option picked for one of the kind's choices, or its first.
@@ -1320,7 +1327,7 @@ impl Render for Editor {
                 .flex()
                 .flex_wrap()
                 .gap(px(6.))
-                .children(crate::item_kinds::ADDABLE.iter().map(|&kind| {
+                .children(crate::item_kinds::ADDABLE.iter().filter(|kind| **kind == self.kind || !self.hidden_kinds.contains(kind)).map(|&kind| {
                     let on = self.kind == kind;
                     let label = crate::item_kinds::short(kind);
                     theme::choice(SharedString::from(format!("kind-{kind:?}")), on)
