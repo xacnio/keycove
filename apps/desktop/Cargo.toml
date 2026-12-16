@@ -13,6 +13,7 @@ keycove-bridge.workspace = true
 keycove-ssh.workspace = true
 keycove-cert.workspace = true
 keycove-drive.workspace = true
+keycove-i18n.workspace = true
 futures = "0.3"
 sha2 = "0.11"
 gpui = "=0.2.2"

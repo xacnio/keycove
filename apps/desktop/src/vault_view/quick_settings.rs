@@ -203,3 +203,36 @@ fn hint(keys: &'static str, label: &'static str) -> AnyElement {
 fn note(color: u32, text: impl Into<SharedString>) -> AnyElement {
     div().text_size(px(12.)).text_color(rgb(color)).child(text.into()).into_any_element()
 }
+
+impl VaultView {
+    /// System, Turkish or English. Texts drawn from now on change at once; a few made earlier
+    /// (an open form's hints) follow after Keycove starts again.
+    fn set_language(&mut self, code: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_setting(cx, |settings| settings.language = code.to_owned());
+        keycove_i18n::set(self.settings.lang());
+        window.refresh();
+        cx.refresh_windows();
+    }
+
+    pub(super) fn render_language(&self, cx: &mut Context<Self>) -> AnyElement {
+        let chosen = self.settings.language.as_str();
+        let system = keycove_i18n::Lang::system();
+        let option = |code: &'static str, label: String| {
+            theme::choice(SharedString::from(format!("language-{}", if code.is_empty() { "system" } else { code })), chosen == code)
+                .child(label)
+                .on_click(cx.listener(move |this, _, window, cx| this.set_language(code, window, cx)))
+        };
+        section(
+            "Globe",
+            keycove_i18n::t("Dil"),
+            keycove_i18n::t("Keycove'un metinleri. Sistem dili Türkçe değilse İngilizce gösterilir."),
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(6.))
+                .child(option("", keycove_i18n::tr!("Sistem ({name})", name = system.name())))
+                .children(keycove_i18n::Lang::ALL.map(|lang| option(lang.code(), lang.name().to_owned())))
+                .into_any_element(),
+        )
+    }
+}

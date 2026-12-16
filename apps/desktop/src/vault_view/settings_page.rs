@@ -414,6 +414,7 @@ impl VaultView {
             Section::Import => vec![self.render_import(cx)],
             Section::Browser => vec![self.render_browsers(cx), self.render_never_save(cx), self.render_site_icons(cx)],
             Section::App => vec![
+                self.render_language(cx),
                 self.render_quick_settings(cx),
                 self.render_menu(cx),
                 self.render_background(cx),

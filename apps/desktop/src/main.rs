@@ -37,6 +37,7 @@ fn main() {
         return;
     };
     platform::refresh_autostart();
+    keycove_i18n::set(store::load_settings().lang());
     let hidden = launch.hidden;
     Application::new()
         .with_assets(theme::Assets)

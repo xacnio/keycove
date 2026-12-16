@@ -15,6 +15,7 @@ keycove-bridge = { path = "crates/keycove-bridge" }
 keycove-ssh = { path = "crates/keycove-ssh" }
 keycove-cert = { path = "crates/keycove-cert" }
 keycove-drive = { path = "crates/keycove-drive" }
+keycove-i18n = { path = "crates/keycove-i18n" }
 
 [patch.crates-io]
 # Shotcove's GPUI 0.2.2 with its startup, memory and window-control fixes.

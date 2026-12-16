@@ -85,6 +85,16 @@ pub struct Settings {
     /// Open quick search from any program with `quick_shortcut`.
     pub quick_search: bool,
     pub quick_shortcut: crate::global_key::Shortcut,
+    /// "tr" or "en"; empty follows the system's language.
+    #[serde(default)]
+    pub language: String,
+}
+
+impl Settings {
+    /// The language to show: the one picked, else the system's.
+    pub fn lang(&self) -> keycove_i18n::Lang {
+        keycove_i18n::Lang::from_code(&self.language).unwrap_or_else(keycove_i18n::Lang::system)
+    }
 }
 
 impl Default for Settings {
@@ -103,6 +113,7 @@ impl Default for Settings {
             ssh_agent: false,
             quick_search: true,
             quick_shortcut: crate::global_key::Shortcut::default(),
+            language: String::new(),
         }
     }
 }

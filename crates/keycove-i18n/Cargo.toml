@@ -1,0 +1,10 @@
+[package]
+name = "keycove-i18n"
+description = "Keycove translations: Turkish source text, English catalog, the language in use"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+sys-locale = "0.3"
