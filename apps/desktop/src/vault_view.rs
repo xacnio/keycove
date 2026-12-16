@@ -752,7 +752,15 @@ impl Render for VaultView {
                 .min_w_0()
                 .child(self.render_list(cx))
                 .child(crate::motion::enter(
-                    div().flex_1().min_w_0().h_full().flex().child(self.render_detail(window, cx)),
+                    // Spare room goes to the list first, up to its widest, then to the detail.
+                    div()
+                        .flex_basis(px(DETAIL_WIDTH + 48.))
+                        .flex_shrink()
+                        .flex_grow()
+                        .min_w_0()
+                        .h_full()
+                        .flex()
+                        .child(self.render_detail(window, cx)),
                     detail_key,
                     8.,
                 ))
@@ -820,8 +828,11 @@ fn nav_entries() -> Vec<NavEntry> {
 
 /// The sidebar's width, panel and margin together.
 const SIDEBAR: f32 = 248.;
-/// The detail pane's content stops growing here, so values stay near their buttons on wide windows.
+/// The detail pane's width before the list takes any spare room; past the list's widest it grows.
 const DETAIL_WIDTH: f32 = 760.;
+/// The item list's narrowest and widest; it takes a wide window's spare room up to `LIST_MAX`.
+const LIST_MIN: f32 = 290.;
+const LIST_MAX: f32 = 480.;
 
 /// A page title with an optional count and actions on the right.
 fn page_title(title: impl Into<SharedString>, count: Option<usize>) -> gpui::Div {
@@ -1044,7 +1055,7 @@ impl VaultView {
                                 text.child(one_line(subtitle).text_size(px(11.5)).text_color(rgb(MUTE)))
                             }),
                     )
-                    .when(overview.has_totp, |row| row.child(glyph_tag("Clock", ACCENT_TEXT)))
+                    .when(overview.has_totp, |row| row.child(glyph_tag("Otp", ACCENT_TEXT)))
                     .when(overview.kind == ItemKind::Passkey, |row| row.child(glyph_tag("Passkey", DIM)))
                     .children(match crate::cards::stamped_expiry(&overview.extra).or_else(|| crate::item_kinds::cert_expiry(&overview.extra)) {
                         Some(crate::cards::Expiry::Expired) => Some(alert_tag(t("EXPIRED"), theme::DANGER)),
@@ -1087,8 +1098,14 @@ impl VaultView {
             rows.extend(ids.iter().enumerate().filter_map(|(index, &id)| row(index, id)));
         }
         div()
-            .w(px(290.))
-            .flex_shrink_0()
+            .flex_1()
+            // Grows far faster than the detail, so it takes the spare room until LIST_MAX.
+            .map(|mut list| {
+                list.style().flex_grow = Some(1000.);
+                list
+            })
+            .min_w(px(LIST_MIN))
+            .max_w(px(LIST_MAX))
             .h_full()
             .border_r_1()
             .border_color(rgb(theme::LINE))
@@ -1303,8 +1320,6 @@ impl VaultView {
             .flex_col()
             .child(
                 div()
-                    .w_full()
-                    .max_w(px(DETAIL_WIDTH + 48.))
                     .flex()
                     .items_center()
                     .gap(px(12.))
@@ -1367,8 +1382,6 @@ impl VaultView {
                     .pb(px(16.))
                     .child(
                         div()
-                            .w_full()
-                            .max_w(px(DETAIL_WIDTH))
                             .flex()
                             .flex_col()
                             .gap(px(12.))
@@ -2141,17 +2154,7 @@ fn alert_tag(text: &'static str, color: u32) -> AnyElement {
 
 /// A small mark at the end of a list row: what the item has (a code, a passkey).
 fn glyph_tag(glyph: &'static str, color: u32) -> impl IntoElement {
-    div()
-        .size(px(22.))
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(6.))
-        .bg(rgb(theme::FIELD))
-        .border_1()
-        .border_color(rgb(theme::LINE))
-        .child(icon(glyph, color, 12.))
+    div().size(px(22.)).flex_shrink_0().flex().items_center().justify_center().child(icon(glyph, color, 15.))
 }
 
 /// A backup code, one element a character like [`spelled`] so the code stays out of the text cache.
