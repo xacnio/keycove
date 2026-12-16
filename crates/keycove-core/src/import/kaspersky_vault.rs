@@ -7,12 +7,12 @@
 //! Kaspersky Password Manager 26.0:
 //!
 //! * key = PBKDF2-HMAC-SHA256(UTF-8 main password, `CryptoInfo.salt`, `CryptoInfo.rounds`, 32 bytes)
-//!   (a few close variants are tried too, and the one whose HMAC
-//!   opens a real value of the backup wins, see [`unlock`])
 //! * key check: `CryptoInfo.magic` = AES-256-CBC(key, IV = first 16 bytes of `CryptoInfo.iv`,
 //!   PKCS#7) of the text `{ DE1706E5 - 97E3 - 47D1 - 848D - B097056D57C2 }` followed by the key
 //! * a value: base64 of IV (16) ‖ HMAC-SHA256(key, ciphertext) (32) ‖ AES-256-CBC(key, IV,
-//!   PKCS#7) ciphertext; the plaintext is UTF-8. An empty column is an unset value.
+//!   PKCS#7) ciphertext. An empty column is an unset value.
+//! * plaintext: text is UTF-16BE (at times with a trailing NUL); numbers are 8-byte little-endian
+//!   integers (TOTP digits a single byte); dates are Windows FILETIMEs; keys and ids are raw bytes.
 //! * `EntityMetadataBase` says, per record, whether it is deleted and which columns are
 //!   encrypted (`propertiesMetadata[].fields[isEncrypted]`), and when each one last changed.
 //!
@@ -34,8 +34,7 @@ use keycove_crypto::SecretBytes;
 use keycove_i18n::{t, tr};
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags};
-use sha1::Sha1;
-use sha2::{Sha256, Sha512};
+use sha2::Sha256;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use zeroize::{Zeroize, Zeroizing};
@@ -64,7 +63,7 @@ pub enum FieldError {
     Hmac,
     /// The HMAC matched but the padding did not.
     Padding,
-    /// The plaintext is not UTF-8 text.
+    /// The plaintext is not text.
     Text,
 }
 
@@ -76,10 +75,9 @@ pub enum Error {
     Unreadable(String),
     /// A Kaspersky vault laid out in a way this importer does not know.
     Unsupported(String),
-    /// Step 1, the password check: no key made from the main password opens the backup.
-    /// `tried` keys were made (encodings and hashes), and the key check's padding opened
-    /// with `opened` of them: a hint for the developer, never about the password itself.
-    WrongPassword { tried: usize, opened: usize },
+    /// Step 1, the password check: the key made from the main password opens neither the key
+    /// check nor the values.
+    WrongPassword,
     /// Step 2, decrypting values: some values did not decrypt with the checked key. The first
     /// failure's table and column, and how many failed in all.
     Field {
@@ -98,10 +96,7 @@ impl std::fmt::Display for Error {
             Self::Unsupported(what) => {
                 f.write_str(&tr!("This Kaspersky backup uses a layout Keycove doesn’t know yet ({what}).", what))
             }
-            Self::WrongPassword { tried, opened } => {
-                let text = tr!("Wrong Kaspersky main password (step 1: password check, {opened}/{tried}).", opened, tried);
-                f.write_str(&text)
-            }
+            Self::WrongPassword => f.write_str(t("Wrong Kaspersky main password (step 1: password check).")),
             Self::Field {
                 table,
                 column,
@@ -113,7 +108,7 @@ impl std::fmt::Display for Error {
                     FieldError::Layout => t("unknown cipher layout"),
                     FieldError::Hmac => t("integrity check failed"),
                     FieldError::Padding => t("bad padding"),
-                    FieldError::Text => t("not UTF-8 text"),
+                    FieldError::Text => t("not readable text"),
                 };
                 let text = tr!("The password was right, but {failed} {failed|value|values} couldn’t be decrypted (step 2: values). First: {table}.{column}, {reason}.", failed, table, column, reason);
                 f.write_str(&text)
@@ -178,8 +173,6 @@ pub fn read(path: &Path, password: &[u8]) -> Result<Imported, Error> {
 
 struct CryptoInfo {
     salt: Vec<u8>,
-    /// The salt as stored, base64 text: one of the variants [`unlock`] tries.
-    salt_text: String,
     rounds: u32,
     iv: Vec<u8>,
     magic: Vec<u8>,
@@ -200,7 +193,6 @@ fn crypto_info(conn: &Connection) -> Result<CryptoInfo, Error> {
             .map_err(|_| Error::Unsupported(format!("CryptoInfo.{name} is not base64")))
     };
     let salt = text(0, "salt")?;
-    let salt_text: String = row.get::<_, String>(0).map(|text| text.trim().to_owned()).unwrap_or_default();
     let rounds: i64 = row
         .get(1)
         .map_err(|_| Error::Unsupported("CryptoInfo.rounds is not a number".to_owned()))?;
@@ -223,7 +215,6 @@ fn crypto_info(conn: &Connection) -> Result<CryptoInfo, Error> {
     }
     Ok(CryptoInfo {
         salt,
-        salt_text,
         rounds: rounds as u32,
         iv,
         magic,
@@ -232,33 +223,20 @@ fn crypto_info(conn: &Connection) -> Result<CryptoInfo, Error> {
 
 /// PBKDF2-HMAC-SHA256 with a 32-byte output (one block), as Windows' `BCryptDeriveKeyPBKDF2`.
 fn derive_key(password: &[u8], salt: &[u8], rounds: u32) -> Zeroizing<[u8; KEY_LEN]> {
-    pbkdf2::<Hmac<Sha256>>(password, salt, rounds)
-}
-
-/// PBKDF2 with any HMAC, 32 bytes out (more than one block for SHA-1).
-fn pbkdf2<M: Mac + KeyInit + Clone>(password: &[u8], salt: &[u8], rounds: u32) -> Zeroizing<[u8; KEY_LEN]> {
-    let prf = <M as KeyInit>::new_from_slice(password).expect("HMAC takes any key length");
-    let mut out = Zeroizing::new([0u8; KEY_LEN]);
-    let mut filled = 0;
-    let mut index = 1u32;
-    while filled < KEY_LEN {
-        let mut first = prf.clone();
-        first.update(salt);
-        first.update(&index.to_be_bytes());
-        let mut block = Zeroizing::new(first.finalize().into_bytes().to_vec());
-        let mut sum = block.clone();
-        for _ in 1..rounds {
-            let mut next = prf.clone();
-            next.update(&block);
-            block.copy_from_slice(&next.finalize().into_bytes());
-            for (byte, mixed) in sum.iter_mut().zip(block.iter()) {
-                *byte ^= mixed;
-            }
+    let prf = <Hmac<Sha256> as KeyInit>::new_from_slice(password).expect("HMAC takes any key length");
+    let mut first = prf.clone();
+    first.update(salt);
+    first.update(&1u32.to_be_bytes());
+    let mut block = Zeroizing::new([0u8; KEY_LEN]);
+    block.copy_from_slice(&first.finalize().into_bytes());
+    let mut out = block.clone();
+    for _ in 1..rounds {
+        let mut next = prf.clone();
+        next.update(&block[..]);
+        block.copy_from_slice(&next.finalize().into_bytes());
+        for (byte, mixed) in out.iter_mut().zip(block.iter()) {
+            *byte ^= mixed;
         }
-        let take = (KEY_LEN - filled).min(sum.len());
-        out[filled..filled + take].copy_from_slice(&sum[..take]);
-        filled += take;
-        index += 1;
     }
     out
 }
@@ -275,61 +253,19 @@ fn cbc_decrypt(key: &[u8; KEY_LEN], iv: &[u8], data: &[u8]) -> Option<SecretByte
     Some(SecretBytes::from_slice(&buffer.expose()[..len]))
 }
 
-/// Finds the key that opens the backup.
-///
-/// PBKDF2-HMAC-SHA256 over the UTF-8 password and the decoded salt, giving the
-/// key that encrypts every value. Close
-/// variants are tried as well: the password as UTF-16LE (what .NET holds), the salt as its
-/// base64 text, SHA-1 and SHA-512, and a value key carried inside the key check (`magic` ends
-/// with 32 key bytes). A key is right when it opens the HMAC of a real value of this backup,
-/// which random keys never do; a backup without any value falls back to the key check alone.
+/// Makes the key from the main password and checks it: it must open the HMAC of a real value
+/// of this backup (random keys never do), or, in a backup without values, the key check
+/// (`magic`: the fixed text followed by the key itself).
 fn unlock(conn: &Connection, password: &[u8], info: &CryptoInfo) -> Result<Zeroizing<[u8; KEY_LEN]>, Error> {
-    let sample = sample_value(conn);
-    let utf16: Option<Zeroizing<Vec<u8>>> = std::str::from_utf8(password)
-        .ok()
-        .map(|text| Zeroizing::new(text.encode_utf16().flat_map(u16::to_le_bytes).collect()));
-    let mut passwords: Vec<&[u8]> = vec![password];
-    if let Some(utf16) = &utf16 {
-        passwords.push(utf16);
-    }
-    let salts: [&[u8]; 2] = [&info.salt, info.salt_text.as_bytes()];
-    type Derive = fn(&[u8], &[u8], u32) -> Zeroizing<[u8; KEY_LEN]>;
-    let hashes: [Derive; 3] = [pbkdf2::<Hmac<Sha256>>, pbkdf2::<Hmac<Sha1>>, pbkdf2::<Hmac<Sha512>>];
-
-    let (mut tried, mut opened) = (0, 0);
-    for derive in hashes {
-        for salt in salts {
-            for password in &passwords {
-                tried += 1;
-                let key = derive(password, salt, info.rounds);
-                let check = cbc_decrypt(&key, &info.iv, &info.magic);
-                let mut candidates = vec![key.clone()];
-                if let Some(plain) = &check {
-                    opened += 1;
-                    let plain = plain.expose();
-                    if plain.len() >= KEY_LEN {
-                        let mut carried = Zeroizing::new([0u8; KEY_LEN]);
-                        carried.copy_from_slice(&plain[plain.len() - KEY_LEN..]);
-                        candidates.push(carried);
-                    }
-                }
-                match &sample {
-                    Some(sample) => {
-                        if let Some(found) = candidates.into_iter().find(|candidate| hmac_matches(candidate, sample)) {
-                            return Ok(found);
-                        }
-                    }
-                    // Nothing to test a key on: trust a key check that ends with the key.
-                    None => {
-                        if check.is_some_and(|plain| plain.expose().ends_with(&key[..])) {
-                            return Ok(key);
-                        }
-                    }
-                }
-            }
-        }
-    }
-    Err(Error::WrongPassword { tried, opened })
+    let key = derive_key(password, &info.salt, info.rounds);
+    let right = match sample_value(conn) {
+        Some(sample) => hmac_matches(&key, &sample),
+        None => cbc_decrypt(&key, &info.iv, &info.magic).is_some_and(|plain| {
+            let plain = plain.expose();
+            plain.ends_with(&key[..]) && plain.starts_with(KEY_CHECK_PREFIX)
+        }),
+    };
+    if right { Ok(key) } else { Err(Error::WrongPassword) }
 }
 
 /// One encrypted value of the backup to test keys on, from the tables every backup has.
@@ -406,13 +342,6 @@ struct Row {
 }
 
 impl Row {
-    fn int(&self, column: &str) -> Option<i64> {
-        match self.cells.get(column)? {
-            Cell::Int(value) => Some(*value),
-            Cell::Text(text) => text.trim().parse().ok(),
-        }
-    }
-
     /// A link to another record: its id, or `None` for the empty link.
     fn link(&self, column: &str) -> Option<&str> {
         match self.cells.get(column)? {
@@ -550,6 +479,81 @@ impl Tables {
     }
 }
 
+/// A value as the file holds it.
+enum Raw {
+    /// Not encrypted, as the metadata says: text as it is.
+    Plain(SecretBytes),
+    /// Decrypted: text is UTF-16BE, numbers and dates are little-endian binary.
+    Sealed(SecretBytes),
+    /// An integer column.
+    Int(i64),
+}
+
+/// Kaspersky's text: UTF-16BE, at times with a trailing NUL. `None` when it isn't.
+fn utf16_text(bytes: &[u8]) -> Option<Zeroizing<String>> {
+    if bytes.len() % 2 != 0 {
+        return None;
+    }
+    let units = bytes.chunks_exact(2).map(|pair| u16::from_be_bytes([pair[0], pair[1]]));
+    let mut out = Zeroizing::new(String::with_capacity(bytes.len() / 2 * 3));
+    for unit in char::decode_utf16(units) {
+        out.push(unit.ok()?);
+    }
+    let end = out.trim_end_matches('\0').len();
+    out.truncate(end);
+    (!out.contains('\0')).then_some(out)
+}
+
+/// A decrypted value as text: UTF-16BE, or UTF-8 as a fallback for odd lengths.
+fn sealed_text(bytes: &[u8]) -> Option<Zeroizing<String>> {
+    utf16_text(bytes).or_else(|| {
+        let text = std::str::from_utf8(bytes).ok()?;
+        (!text.contains('\0')).then(|| Zeroizing::new(text.to_owned()))
+    })
+}
+
+fn number_of(raw: &Raw) -> Option<i64> {
+    let bytes = match raw {
+        Raw::Int(value) => return Some(*value),
+        Raw::Plain(bytes) => return bytes.expose_str().ok()?.trim().parse().ok(),
+        Raw::Sealed(bytes) => bytes.expose(),
+    };
+    if let Some(value) = sealed_text(bytes).and_then(|text| text.trim().parse().ok()) {
+        return Some(value);
+    }
+    match *bytes {
+        [a, b, c, d, e, f, g, h] => Some(i64::from_le_bytes([a, b, c, d, e, f, g, h])),
+        [a, b, c, d] => Some(i64::from(i32::from_le_bytes([a, b, c, d]))),
+        [a] => Some(i64::from(a)),
+        _ => None,
+    }
+}
+
+/// Windows FILETIME (100 ns since 1601) to ms since the Unix epoch.
+fn filetime_ms(value: i64) -> i64 {
+    const FILETIME_UNIX: i64 = 116_444_736_000_000_000;
+    (value - FILETIME_UNIX) / 10_000
+}
+
+/// The year and month of a FILETIME, `None` when it isn't a plausible one.
+fn filetime_month(value: i64) -> Option<(i64, u32)> {
+    // 1990 to 2200.
+    if !(126_000_000_000_000_000..=195_000_000_000_000_000).contains(&value) {
+        return None;
+    }
+    let days = filetime_ms(value).div_euclid(86_400_000);
+    // Days since 1970-01-01 to a civil date (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    Some((year, month))
+}
+
 /// Decrypts values, remembering the first failure instead of stopping at it.
 struct Reader<'a> {
     key: &'a [u8; KEY_LEN],
@@ -570,37 +574,85 @@ impl Reader<'_> {
         }
     }
 
-    /// A value as bytes: decrypted when the record's metadata says it is encrypted (or has no
-    /// metadata), as stored otherwise. `None` when unset.
-    fn bytes(&mut self, table: &str, row: &Row, column: &str) -> Option<SecretBytes> {
+    /// A value as stored: decrypted when the record's metadata says it is encrypted (or has no
+    /// metadata), as it is otherwise. `None` when unset.
+    fn raw(&mut self, table: &str, row: &Row, column: &str) -> Option<Raw> {
         match row.cells.get(column)? {
             Cell::Text(text) if text.trim().is_empty() => None,
             Cell::Text(text) => {
                 let plain = self.meta.get(&row.id).is_some_and(|meta| meta.plain.contains(column));
                 if plain {
-                    return Some(SecretBytes::from_slice(text.as_bytes()));
+                    return Some(Raw::Plain(SecretBytes::from_slice(text.as_bytes())));
+                }
+                // A number stored as it is, which a sealed value (base64, 64+ characters) never is.
+                if let Ok(value) = text.trim().parse::<i64>() {
+                    return Some(Raw::Int(value));
                 }
                 match open_value(self.key, text) {
-                    Ok(bytes) => Some(bytes),
+                    Ok(bytes) => Some(Raw::Sealed(bytes)),
                     Err(reason) => {
                         self.fail(table, column, reason);
                         None
                     }
                 }
             }
-            Cell::Int(value) => Some(SecretBytes::from_slice(value.to_string().as_bytes())),
+            Cell::Int(value) => Some(Raw::Int(*value)),
+        }
+    }
+
+    /// A value as bytes (a number as its digits).
+    fn bytes(&mut self, table: &str, row: &Row, column: &str) -> Option<SecretBytes> {
+        match self.raw(table, row, column)? {
+            Raw::Plain(bytes) | Raw::Sealed(bytes) => Some(bytes),
+            Raw::Int(value) => Some(SecretBytes::from_slice(value.to_string().as_bytes())),
         }
     }
 
     /// A text value, trimmed; `None` when unset or empty.
     fn secret(&mut self, table: &str, row: &Row, column: &str) -> Option<SecretString> {
-        let bytes = self.bytes(table, row, column)?;
-        let Ok(text) = bytes.expose_str() else {
+        let raw = self.raw(table, row, column)?;
+        self.text_of(table, column, raw)
+    }
+
+    fn text_of(&mut self, table: &str, column: &str, raw: Raw) -> Option<SecretString> {
+        let text = match &raw {
+            Raw::Int(value) => Some(Zeroizing::new(value.to_string())),
+            Raw::Plain(bytes) => bytes.expose_str().ok().map(|text| Zeroizing::new(text.to_owned())),
+            Raw::Sealed(bytes) => sealed_text(bytes.expose()),
+        };
+        let Some(text) = text else {
             self.fail(table, column, FieldError::Text);
             return None;
         };
         let trimmed = text.trim();
         (!trimmed.is_empty()).then(|| SecretString::new(trimmed))
+    }
+
+    /// A number: stored as it is, or sealed as binary (little-endian) or as text.
+    fn number(&mut self, table: &str, row: &Row, column: &str) -> Option<i64> {
+        self.raw(table, row, column).as_ref().and_then(number_of)
+    }
+
+    /// A number as its digits, or the text when the value isn't a number.
+    fn number_text(&mut self, table: &str, row: &Row, column: &str) -> Option<String> {
+        let raw = self.raw(table, row, column)?;
+        match number_of(&raw) {
+            Some(value) => Some(value.to_string()),
+            None => self.text_of(table, column, raw).map(|text| text.expose().to_owned()),
+        }
+    }
+
+    /// A date as `MM/YY`: a Windows FILETIME, or text as Kaspersky's user typed it.
+    fn month_year(&mut self, table: &str, row: &Row, column: &str) -> Option<SecretString> {
+        let raw = self.raw(table, row, column)?;
+        if let Some((year, month)) = number_of(&raw).and_then(filetime_month) {
+            return Some(SecretString::from_string(format!("{month:02}/{:02}", year % 100)));
+        }
+        self.text_of(table, column, raw)
+    }
+
+    fn favorite(&mut self, table: &str, row: &Row) -> bool {
+        self.number(table, row, "m_isFavorite").unwrap_or(0) != 0
     }
 
     /// A text value for the overview (titles, addresses), which is kept as plain `String`.
@@ -641,6 +693,8 @@ struct Account {
     icon: Option<String>,
     favorite: bool,
     app: Option<AppLink>,
+    /// A program Kaspersky knows only by name (not a path or app id Keycove can match).
+    program: Option<String>,
 }
 
 fn build(reader: &mut Reader, tables: &Tables) -> Imported {
@@ -676,7 +730,7 @@ fn build(reader: &mut Reader, tables: &Tables) -> Imported {
     let mut lone: Vec<&Account> = accounts.values().filter(|account| !logins_of.contains_key(&account.id)).collect();
     lone.sort_by(|a, b| a.id.cmp(&b.id));
     for account in lone {
-        if account.url.is_none() && account.comment.is_none() && account.app.is_none() {
+        if account.url.is_none() && account.comment.is_none() && account.app.is_none() && account.program.is_none() {
             skipped += 1;
             continue;
         }
@@ -685,6 +739,7 @@ fn build(reader: &mut Reader, tables: &Tables) -> Imported {
         let mut details = Details::default();
         dress(reader, &mut overview, account, &[&account.id]);
         details.notes = account.comment.as_ref().map(SecretString::try_clone);
+        add_program(&mut details, account);
         items.push((overview, details));
     }
 
@@ -718,7 +773,7 @@ fn build(reader: &mut Reader, tables: &Tables) -> Imported {
         let mut overview = Overview::new(ItemKind::Authenticator, title);
         overview.subtitle = totp.as_ref().and_then(|totp| totp.account.clone()).unwrap_or_default();
         overview.has_totp = totp.is_some();
-        overview.favorite = row.int("m_isFavorite").unwrap_or(0) != 0;
+        overview.favorite = reader.favorite("TOTP", row);
         stamp(reader, &mut overview, &[&row.id]);
         let mut details = Details {
             totp,
@@ -738,7 +793,7 @@ fn build(reader: &mut Reader, tables: &Tables) -> Imported {
     for row in live(reader, &tables.memos) {
         let title = reader.text("SecureMemo", row, "m_name").unwrap_or_else(|| t("Note").to_owned());
         let mut overview = Overview::new(ItemKind::Note, title);
-        overview.favorite = row.int("m_isFavorite").unwrap_or(0) != 0;
+        overview.favorite = reader.favorite("SecureMemo", row);
         stamp(reader, &mut overview, &[&row.id]);
         let details = Details {
             notes: reader.secret("SecureMemo", row, "m_content"),
@@ -768,15 +823,19 @@ fn account(reader: &mut Reader, table: &str, kind: AccountKind, row: &Row) -> Ac
     let url = (kind == AccountKind::Web).then(|| reader.text(table, row, "m_url")).flatten();
     let comment = (kind != AccountKind::Simple).then(|| reader.secret(table, row, "m_comment")).flatten();
     let icon = (kind == AccountKind::Web).then(|| png_icon(reader, table, row)).flatten();
-    let app = (kind == AccountKind::App).then(|| app_link(reader, row, title.as_deref())).flatten();
+    let (app, program) = match kind {
+        AccountKind::App => app_link(reader, row, title.as_deref()),
+        _ => (None, None),
+    };
     Account {
         id: row.id.clone(),
         title,
         url,
         comment,
         icon,
-        favorite: row.int("m_isFavorite").unwrap_or(0) != 0,
+        favorite: reader.favorite(table, row),
         app,
+        program,
     }
 }
 
@@ -792,10 +851,21 @@ fn png_icon(reader: &mut Reader, table: &str, row: &Row) -> Option<String> {
     bytes.starts_with(b"\x89PNG\r\n\x1a\n").then(|| text.to_owned())
 }
 
-fn app_link(reader: &mut Reader, row: &Row, name: Option<&str>) -> Option<AppLink> {
-    let path = reader.text("AppAccount", row, "m_path")?;
-    let os = reader.text("AppAccount", row, "m_osType").unwrap_or_default().to_lowercase();
-    let platform = if os.contains("android") {
+/// The program a login is for. Kaspersky's `m_osType`: 1 is Windows (an .exe path); 2 holds
+/// app ids such as `com.example.app` (Android); 3 and 4 hold plain program names, kept as text.
+fn app_link(reader: &mut Reader, row: &Row, name: Option<&str>) -> (Option<AppLink>, Option<String>) {
+    let Some(path) = reader.text("AppAccount", row, "m_path") else {
+        return (None, None);
+    };
+    let path = path.trim();
+    let os = reader.number_text("AppAccount", row, "m_osType").unwrap_or_default().to_lowercase();
+    let windows_path = path.contains('\\') || path.contains(':') || path.to_lowercase().ends_with(".exe");
+    let app_id = !path.is_empty()
+        && path.contains('.')
+        && path.split('.').all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
+    let platform = if os == "1" || os.contains("windows") || windows_path {
+        Platform::Windows
+    } else if os.contains("android") || (os == "2" && app_id) {
         Platform::Android
     } else if os.contains("ios") || os.contains("iphone") {
         Platform::Ios
@@ -804,20 +874,30 @@ fn app_link(reader: &mut Reader, row: &Row, name: Option<&str>) -> Option<AppLin
     } else if os.contains("linux") {
         Platform::Linux
     } else {
-        Platform::Windows
+        return (None, (!path.is_empty()).then(|| path.to_owned()));
     };
     let id = match platform {
-        Platform::Windows | Platform::Linux | Platform::Macos => {
-            path.rsplit(['\\', '/']).next().unwrap_or(&path).trim().to_owned()
-        }
-        _ => path.trim().to_owned(),
+        Platform::Windows | Platform::Linux | Platform::Macos => path.rsplit(['\\', '/']).next().unwrap_or(path).trim(),
+        _ => path,
     };
-    (!id.is_empty()).then(|| AppLink {
+    let link = (!id.is_empty()).then(|| AppLink {
         platform,
-        id,
+        id: id.to_owned(),
         title: String::new(),
         name: name.unwrap_or_default().to_owned(),
-    })
+    });
+    (link, None)
+}
+
+/// A program known only by name, as a field.
+fn add_program(details: &mut Details, account: &Account) {
+    if let Some(program) = &account.program {
+        details.fields.push(CustomField {
+            name: t("Program").to_owned(),
+            value: SecretString::new(program),
+            kind: FieldKind::Text,
+        });
+    }
 }
 
 fn account_title(account: &Account, username: Option<&str>) -> String {
@@ -896,6 +976,7 @@ fn login(reader: &mut Reader, row: &Row, account: Option<&Account>) -> (Overview
             if let Some(comment) = &account.comment {
                 append_note(&mut details, comment.expose());
             }
+            add_program(&mut details, account);
         }
         None => stamp(reader, &mut overview, &[&row.id]),
     }
@@ -926,18 +1007,23 @@ fn login(reader: &mut Reader, row: &Row, account: Option<&Account>) -> (Overview
 fn password_history(json: &str) -> Option<Vec<PastPassword>> {
     let value: Zeroizing<String> = Zeroizing::new(json.to_owned());
     let parsed: serde_json::Value = serde_json::from_str(&value).ok()?;
+    if matches!(&parsed, serde_json::Value::Array(list) if list.is_empty()) || parsed.is_null() {
+        return Some(Vec::new());
+    }
     let mut entries = Vec::new();
-    collect_history(&parsed, &mut entries);
-    if entries.is_empty() {
+    // Kaspersky also keeps entries with an empty password, which say nothing worth keeping.
+    let mut seen = false;
+    collect_history(&parsed, &mut entries, &mut seen);
+    if !seen {
         return None;
     }
     entries.sort_by_key(|entry: &PastPassword| std::cmp::Reverse(entry.replaced_at));
     Some(entries)
 }
 
-fn collect_history(value: &serde_json::Value, out: &mut Vec<PastPassword>) {
+fn collect_history(value: &serde_json::Value, out: &mut Vec<PastPassword>, seen: &mut bool) {
     match value {
-        serde_json::Value::Array(list) => list.iter().for_each(|item| collect_history(item, out)),
+        serde_json::Value::Array(list) => list.iter().for_each(|item| collect_history(item, out, seen)),
         serde_json::Value::Object(map) => {
             let password = map
                 .iter()
@@ -946,6 +1032,7 @@ fn collect_history(value: &serde_json::Value, out: &mut Vec<PastPassword>) {
                     value.is_string() && (key.contains("password") || key.contains("value") || key == "pwd")
                 })
                 .and_then(|(_, value)| value.as_str());
+            *seen |= password.is_some();
             if let Some(password) = password.filter(|password| !password.is_empty()) {
                 let replaced_at = map
                     .iter()
@@ -960,8 +1047,8 @@ fn collect_history(value: &serde_json::Value, out: &mut Vec<PastPassword>) {
                     password: SecretString::new(password),
                     replaced_at,
                 });
-            } else {
-                map.values().for_each(|value| collect_history(value, out));
+            } else if password.is_none() {
+                map.values().for_each(|value| collect_history(value, out, seen));
             }
         }
         _ => {}
@@ -982,22 +1069,20 @@ fn to_unix_ms(value: i64) -> i64 {
 fn authenticator(reader: &mut Reader, row: &Row) -> (Option<Totp>, Vec<CustomField>) {
     let issuer = reader.text("TOTP", row, "m_issuer");
     let account = reader.text("TOTP", row, "m_accountName");
-    let algorithm = match reader.text("TOTP", row, "m_hashAlgorithm").map(|text| text.to_ascii_uppercase()) {
+    let algorithm = match reader.number_text("TOTP", row, "m_hashAlgorithm").map(|text| text.to_ascii_uppercase()) {
         // Kaspersky's own numbers: SHA1 = 0, SHA256 = 1, SHA512 = 2.
         Some(text) if text == "1" || text.contains("256") => Algorithm::Sha256,
         Some(text) if text == "2" || text.contains("512") => Algorithm::Sha512,
         _ => Algorithm::Sha1,
     };
     let digits = reader
-        .text("TOTP", row, "m_digits")
-        .and_then(|text| text.trim().parse::<u8>().ok())
+        .number("TOTP", row, "m_digits")
         .filter(|digits| (6..=10).contains(digits))
-        .unwrap_or(6);
+        .map_or(6, |digits| digits as u8);
     let period = reader
-        .text("TOTP", row, "m_periodInSeconds")
-        .and_then(|text| text.trim().parse::<u32>().ok())
+        .number("TOTP", row, "m_periodInSeconds")
         .filter(|period| (1..=3600).contains(period))
-        .unwrap_or(30);
+        .map_or(30, |period| period as u32);
     let Some(secret) = reader.bytes("TOTP", row, "m_secretKey") else {
         return (None, Vec::new());
     };
@@ -1023,9 +1108,13 @@ fn authenticator(reader: &mut Reader, row: &Row) -> (Option<Totp>, Vec<CustomFie
     }
 }
 
-/// The secret as Kaspersky stored it: base32 text, an `otpauth://` link, or the raw key bytes.
+/// The secret as Kaspersky stored it: the raw key bytes, or base32 text or an `otpauth://` link
+/// (UTF-16BE or UTF-8).
 fn totp_secret(secret: &SecretBytes) -> Option<Totp> {
-    if let Ok(text) = secret.expose_str() {
+    let text = utf16_text(secret.expose())
+        .filter(|text| !text.is_empty() && text.chars().all(|c| c.is_ascii_graphic() || c == ' '))
+        .or_else(|| secret.expose_str().ok().map(|text| Zeroizing::new(text.to_owned())));
+    if let Some(text) = text {
         let text = text.trim();
         if text.starts_with("otpauth://") {
             return Totp::from_uri(text).ok();
@@ -1061,8 +1150,8 @@ fn base32(bytes: &[u8]) -> String {
 
 /// Text as it is; bytes that are not text as base64url.
 fn readable(bytes: &SecretBytes) -> String {
-    match bytes.expose_str() {
-        Ok(text) if !text.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t')) => text.trim().to_owned(),
+    match sealed_text(bytes.expose()) {
+        Some(text) if !text.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t')) => text.trim().to_owned(),
         _ => URL_SAFE_NO_PAD.encode(bytes.expose()),
     }
 }
@@ -1081,7 +1170,7 @@ fn passkey(reader: &mut Reader, row: &Row) -> (Overview, Details) {
         overview.urls = vec![format!("https://{}", rp_id.trim_start_matches("https://"))];
     }
     overview.subtitle = user_name.clone().or_else(|| display_name.clone()).unwrap_or_default();
-    overview.favorite = row.int("m_isFavorite").unwrap_or(0) != 0;
+    overview.favorite = reader.favorite(table, row);
     stamp(reader, &mut overview, &[&row.id]);
 
     let mut details = Details {
@@ -1100,13 +1189,22 @@ fn passkey(reader: &mut Reader, row: &Row) -> (Overview, Details) {
     push(t("Relying party"), rp_id, FieldKind::Text);
     push(t("Username"), user_name, FieldKind::Text);
     push(t("Display name"), display_name, FieldKind::Text);
-    let raw = |reader: &mut Reader, column: &str| reader.bytes(table, row, column).map(|bytes| readable(&bytes));
-    push(t("Credential ID"), raw(reader, "m_credentialId"), FieldKind::Text);
-    push(t("User handle"), raw(reader, "m_userHandle"), FieldKind::Hidden);
-    push(t("Private key"), raw(reader, "m_privateKey"), FieldKind::MultilineHidden);
-    push(t("Algorithm (COSE)"), reader.text(table, row, "m_coseAlgorithmIdentifier"), FieldKind::Text);
-    push(t("Credential type"), reader.text(table, row, "m_publicKeyCredentialType"), FieldKind::Text);
-    push(t("Signature counter"), reader.text(table, row, "m_signatureCounter"), FieldKind::Text);
+    // WebAuthn's own forms: ids as base64url, the private key (DER) as base64.
+    let binary = |reader: &mut Reader, column: &str| reader.bytes(table, row, column).map(|bytes| URL_SAFE_NO_PAD.encode(bytes.expose()));
+    push(t("Credential ID"), binary(reader, "m_credentialId"), FieldKind::Text);
+    push(t("User handle"), binary(reader, "m_userHandle"), FieldKind::Hidden);
+    let key = reader.bytes(table, row, "m_privateKey").map(|bytes| match bytes.expose().first() {
+        Some(0x30) => STANDARD.encode(bytes.expose()),
+        _ => readable(&bytes),
+    });
+    push(t("Private key"), key, FieldKind::MultilineHidden);
+    push(t("Algorithm (COSE)"), reader.number_text(table, row, "m_coseAlgorithmIdentifier"), FieldKind::Text);
+    let kind = reader.number_text(table, row, "m_publicKeyCredentialType").map(|kind| match kind.as_str() {
+        "0" => "public-key".to_owned(),
+        _ => kind,
+    });
+    push(t("Credential type"), kind, FieldKind::Text);
+    push(t("Signature counter"), reader.number_text(table, row, "m_signatureCounter"), FieldKind::Text);
     if let Some(user) = details.fields.iter().find(|field| field.name == t("Username")) {
         details.username = Some(user.value.try_clone());
     }
@@ -1133,13 +1231,13 @@ fn card(reader: &mut Reader, row: &Row) -> (Overview, Details) {
         (None, false) => format!("•••• {last4}"),
         (None, true) => String::new(),
     };
-    overview.favorite = row.int("m_isFavorite").unwrap_or(0) != 0;
+    overview.favorite = reader.favorite(table, row);
     stamp(reader, &mut overview, &[&row.id]);
 
     let card = Card {
         holder,
         number,
-        expiry: reader.secret(table, row, "m_expDate"),
+        expiry: reader.month_year(table, row, "m_expDate"),
         cvv: reader.secret(table, row, "m_validationCode"),
         pin: reader.secret(table, row, "m_pin"),
         ..Card::default()
@@ -1149,10 +1247,24 @@ fn card(reader: &mut Reader, row: &Row) -> (Overview, Details) {
         notes: reader.secret(table, row, "m_comment"),
         ..Details::default()
     };
+    // Kaspersky's card type and colour are numbers only its own app knows; a typed type is kept.
+    let card_type = reader.raw(table, row, "m_cardType").filter(|raw| number_of(raw).is_none());
+    if let Some(value) = card_type.and_then(|raw| reader.text_of(table, "m_cardType", raw)) {
+        details.fields.push(CustomField {
+            name: t("Card type").to_owned(),
+            value,
+            kind: FieldKind::Text,
+        });
+    }
+    if let Some(value) = reader.month_year(table, row, "m_validFrom") {
+        details.fields.push(CustomField {
+            name: t("Valid from").to_owned(),
+            value,
+            kind: FieldKind::Text,
+        });
+    }
     for (column, name, kind) in [
-        ("m_cardType", t("Card type"), FieldKind::Text),
         ("m_issuingBank", t("Issuing bank"), FieldKind::Text),
-        ("m_validFrom", t("Valid from"), FieldKind::Text),
         ("m_customerServicePhone", t("Customer service phone"), FieldKind::Phone),
         ("m_internationalServicePhone", t("International service phone"), FieldKind::Phone),
     ] {
@@ -1184,7 +1296,7 @@ fn address(reader: &mut Reader, row: &Row) -> (Overview, Details) {
         .unwrap_or_else(|| t("Untitled").to_owned());
     let mut overview = Overview::new(ItemKind::Identity, title);
     overview.subtitle = email.as_ref().map(|email| email.expose().to_owned()).unwrap_or_default();
-    overview.favorite = row.int("m_isFavorite").unwrap_or(0) != 0;
+    overview.favorite = reader.favorite(table, row);
     stamp(reader, &mut overview, &[&row.id]);
     let identity = Identity {
         full_name: (!full_name.is_empty()).then(|| SecretString::new(&full_name)),
@@ -1200,8 +1312,11 @@ fn address(reader: &mut Reader, row: &Row) -> (Overview, Details) {
         identity: Some(identity),
         ..Details::default()
     };
-    for (column, name) in [("m_state", t("State or province")), ("m_countryCode", t("Country code"))] {
-        if let Some(value) = reader.secret(table, row, column) {
+    let state = reader.secret(table, row, "m_state");
+    // The country code is a number (0 when unset).
+    let code = reader.number_text(table, row, "m_countryCode").filter(|code| code != "0").map(SecretString::from_string);
+    for (value, name) in [(state, t("State or province")), (code, t("Country code"))] {
+        if let Some(value) = value {
             details.fields.push(CustomField {
                 name: name.to_owned(),
                 value,
@@ -1283,6 +1398,17 @@ pub(crate) mod tests {
             out.extend_from_slice(&ciphertext);
             STANDARD.encode(out)
         }
+
+        /// Text as Kaspersky seals it: UTF-16BE.
+        pub fn text(&mut self, text: &str) -> String {
+            let bytes: Vec<u8> = text.encode_utf16().flat_map(u16::to_be_bytes).collect();
+            self.seal(&bytes)
+        }
+
+        /// A number as Kaspersky seals it: 8 bytes, little-endian.
+        pub fn int(&mut self, value: i64) -> String {
+            self.seal(&value.to_le_bytes())
+        }
     }
 
     /// Writes a small backup laid out like Kaspersky's, with `password`.
@@ -1346,11 +1472,11 @@ pub(crate) mod tests {
             rusqlite::params![
                 web,
                 NO_LINK,
-                writer.seal("GitHub".as_bytes()),
-                writer.seal("site note".as_bytes()),
+                writer.text("GitHub"),
+                writer.text("site note"),
                 png,
-                writer.seal("https://github.com/login".as_bytes()),
-                writer.seal(b"0"),
+                writer.text("https://github.com/login"),
+                writer.int(0),
             ],
         )
         .unwrap();
@@ -1361,12 +1487,20 @@ pub(crate) mod tests {
             rusqlite::params![
                 app,
                 NO_LINK,
-                writer.seal("Steam".as_bytes()),
-                writer.seal(br"C:\Program Files (x86)\Steam\steam.exe"),
-                writer.seal(b"hw"),
-                writer.seal(b"PC"),
-                writer.seal(b"Windows"),
+                writer.text("Steam"),
+                writer.text(r"C:\Program Files (x86)\Steam\steam.exe"),
+                writer.text("hw"),
+                writer.text("PC"),
+                writer.int(1),
             ],
+        )
+        .unwrap();
+        // A program Kaspersky knows only by name, with no login under it.
+        let named = "aaaaaaaa-0000-0000-0000-000000000003";
+        meta(&conn, named, &[], false, 1_700_000_000_000);
+        conn.execute(
+            "INSERT INTO AppAccount VALUES (?1, ?1, ?2, ?2, ?3, '', '', ?4, '', '', '', ?5, 0, 0, 0, 0)",
+            rusqlite::params![named, NO_LINK, writer.text("Notes app"), writer.text("Notes App"), writer.int(3)],
         )
         .unwrap();
 
@@ -1377,20 +1511,20 @@ pub(crate) mod tests {
                 rusqlite::params![
                     id,
                     account,
-                    writer.seal(user.as_bytes()),
-                    writer.seal(password.as_bytes()),
-                    writer.seal("login note ğüşıöç".as_bytes()),
-                    writer.seal(b"0"),
-                    writer.seal(history.as_bytes()),
+                    writer.text(user),
+                    writer.text(password),
+                    writer.text("login note ğüşıöç"),
+                    writer.int(0),
+                    writer.text(history),
                 ],
             )
             .unwrap();
         };
-        login(&conn, &mut writer, "bbbbbbbb-0000-0000-0000-000000000001", web, "xacnio", "p@ss: wörd", r#"[{"password":"old-1","date":1600000000000},{"password":"old-2","date":1650000000000}]"#, false);
+        login(&conn, &mut writer, "bbbbbbbb-0000-0000-0000-000000000001", web, "xacnio", "p@ss: wörd", r#"[{"password":"old-1","creation_datetime":1600000000000},{"password":"old-2","creation_datetime":1650000000000}]"#, false);
         login(&conn, &mut writer, "bbbbbbbb-0000-0000-0000-000000000002", app, "gamer", "st3am", "", false);
         login(&conn, &mut writer, "bbbbbbbb-0000-0000-0000-000000000003", web, "gone", "deleted", "", true);
 
-        let totp = |conn: &Connection, writer: &mut Writer, id: &str, account: &str, secret: &[u8], algorithm: &str| {
+        let totp = |conn: &Connection, writer: &mut Writer, id: &str, account: &str, secret: &[u8], algorithm: i64| {
             meta(conn, id, &["m_account"], false, 1_720_000_000_000);
             conn.execute(
                 "INSERT INTO TOTP VALUES (?1, ?1, ?2, ?3, ?4, ?5, ?6, '', ?7, ?8, ?9, '', ?10, 0, 0)",
@@ -1398,21 +1532,21 @@ pub(crate) mod tests {
                     id,
                     NO_LINK,
                     account,
-                    writer.seal(b"Example 2FA"),
-                    writer.seal(b"me@example.com"),
-                    writer.seal(b"Example"),
-                    writer.seal(algorithm.as_bytes()),
+                    writer.text("Example 2FA"),
+                    writer.text("me@example.com"),
+                    writer.text("Example"),
+                    writer.int(algorithm),
                     writer.seal(secret),
-                    writer.seal(b"8"),
-                    writer.seal(b"30"),
+                    writer.seal(&[8]),
+                    writer.int(30),
                 ],
             )
             .unwrap();
         };
         // Standalone, the secret as base32 text.
-        totp(&conn, &mut writer, "cccccccc-0000-0000-0000-000000000001", NO_LINK, b"JBSWY3DPEHPK3PXP", "1");
+        totp(&conn, &mut writer, "cccccccc-0000-0000-0000-000000000001", NO_LINK, b"JBSWY3DPEHPK3PXP", 1);
         // Linked to the Steam login, the secret as raw bytes.
-        totp(&conn, &mut writer, "cccccccc-0000-0000-0000-000000000002", "bbbbbbbb-0000-0000-0000-000000000002", b"12345678901234567890", "0");
+        totp(&conn, &mut writer, "cccccccc-0000-0000-0000-000000000002", "bbbbbbbb-0000-0000-0000-000000000002", b"12345678901234567890", 0);
 
         let passkey = "dddddddd-0000-0000-0000-000000000001";
         meta(&conn, passkey, &["m_linkedLogin"], false, 1_730_000_000_000);
@@ -1421,15 +1555,15 @@ pub(crate) mod tests {
             rusqlite::params![
                 passkey,
                 NO_LINK,
-                writer.seal(b"example.com"),
-                writer.seal(b"me@example.com"),
-                writer.seal(b"Me"),
-                writer.seal(b"public-key"),
+                writer.text("example.com"),
+                writer.text("me@example.com"),
+                writer.text("Me"),
+                writer.int(0),
                 writer.seal(&[0xde, 0xad, 0xbe, 0xef, 0x00, 0x01]),
-                writer.seal(b"MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg"),
+                writer.seal(&STANDARD.decode("MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg").unwrap()),
                 writer.seal(&[0x01, 0x02, 0x03]),
-                writer.seal(b"0"),
-                writer.seal(b"-7"),
+                writer.int(0),
+                writer.int(-7),
             ],
         )
         .unwrap();
@@ -1441,14 +1575,15 @@ pub(crate) mod tests {
             rusqlite::params![
                 card,
                 NO_LINK,
-                writer.seal(b"Bank card"),
-                writer.seal(b"Visa"),
-                writer.seal(b"4111 1111 1111 1111"),
-                writer.seal(b"12/30"),
-                writer.seal(b"123"),
-                writer.seal(b"JANE DOE"),
-                writer.seal(b"Some Bank"),
-                writer.seal(b"blue"),
+                writer.text("Bank card"),
+                writer.int(1),
+                writer.text("4111 1111 1111 1111"),
+                // 2030-12-01 as a FILETIME.
+                writer.int(135_667_872_000_000_000),
+                writer.text("123"),
+                writer.text("JANE DOE"),
+                writer.text("Some Bank"),
+                writer.int(3),
             ],
         )
         .unwrap();
@@ -1456,7 +1591,7 @@ pub(crate) mod tests {
         meta(&conn, memo, &[], false, 1_700_000_000_000);
         conn.execute(
             "INSERT INTO SecureMemo VALUES (?1, ?1, ?2, ?3, ?4, 0, 0)",
-            rusqlite::params![memo, NO_LINK, writer.seal(b"Wi-Fi"), writer.seal("SSID: home\nkey: hunter2".as_bytes())],
+            rusqlite::params![memo, NO_LINK, writer.text("Wi-Fi"), writer.text("SSID: home\nkey: hunter2")],
         )
         .unwrap();
         let address = "99999999-0000-0000-0000-000000000001";
@@ -1466,15 +1601,15 @@ pub(crate) mod tests {
             rusqlite::params![
                 address,
                 NO_LINK,
-                writer.seal(b"Jane"),
-                writer.seal(b"Doe"),
-                writer.seal(b"Marmara"),
-                writer.seal("İstanbul".as_bytes()),
-                writer.seal("Türkiye".as_bytes()),
-                writer.seal(b"34000"),
-                writer.seal(b"Street 1"),
-                writer.seal(b"+90 555 000 00 00"),
-                writer.seal(b"jane@example.com"),
+                writer.text("Jane"),
+                writer.text("Doe"),
+                writer.text("Marmara"),
+                writer.text("İstanbul"),
+                writer.text("Türkiye"),
+                writer.text("34000"),
+                writer.text("Street 1"),
+                writer.text("+90 555 000 00 00"),
+                writer.text("jane@example.com"),
             ],
         )
         .unwrap();
@@ -1561,6 +1696,8 @@ pub(crate) mod tests {
         let inner = details.card.as_ref().unwrap();
         assert_eq!(inner.number.as_ref().unwrap().expose(), "4111 1111 1111 1111");
         assert_eq!(inner.cvv.as_ref().unwrap().expose(), "123");
+        assert_eq!(inner.expiry.as_ref().unwrap().expose(), "12/30");
+        assert_eq!(field(details, "Card type"), None);
         assert_eq!(field(details, "Issuing bank"), Some("Some Bank"));
 
         let (_, details) = find(ItemKind::Note, "Wi-Fi");
@@ -1572,15 +1709,19 @@ pub(crate) mod tests {
         assert_eq!(inner.city.as_ref().unwrap().expose(), "İstanbul");
         assert_eq!(field(details, "State or province"), Some("Marmara"));
 
-        // GitHub, Steam, the authenticator, the passkey, the card, the note and the address.
-        assert_eq!(imported.items.len(), 7);
+        let (_, details) = find(ItemKind::Login, "Notes app");
+        assert_eq!(field(details, "Program"), Some("Notes App"));
+
+        // GitHub, Steam, the named program, the authenticator, the passkey, the card, the note
+        // and the address.
+        assert_eq!(imported.items.len(), 8);
     }
 
     #[test]
     fn tells_a_wrong_password() {
         let (_dir, path) = sample();
-        assert!(matches!(read(&path, b"wrong"), Err(Error::WrongPassword { tried: 12, .. })));
-        assert!(matches!(read(&path, b""), Err(Error::WrongPassword { .. })));
+        assert!(matches!(read(&path, b"wrong"), Err(Error::WrongPassword)));
+        assert!(matches!(read(&path, b""), Err(Error::WrongPassword)));
     }
 
     #[test]
@@ -1610,54 +1751,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn opens_values_sealed_with_a_key_carried_in_the_key_check() {
-        let (_dir, path) = sample();
-        {
-            // Re-seal every value with another key and carry that key in the key check.
-            let conn = Connection::open(&path).unwrap();
-            let password_key = derive_key("correct horse ğüş".as_bytes(), &[7u8; 16], 1500);
-            let data_key = [42u8; 32];
-            let mut writer = Writer { key: data_key, counter: 100 };
-            let mut check = KEY_CHECK_PREFIX.to_vec();
-            check.extend_from_slice(&data_key);
-            let magic = Writer::cbc(&password_key, &[9u8; 32], &check);
-            conn.execute("UPDATE CryptoInfo SET magic = ?1", [STANDARD.encode(magic)]).unwrap();
-            for table in ["Login", "WebAccount"] {
-                let columns: Vec<String> = conn
-                    .prepare(&format!("SELECT name FROM pragma_table_info('{table}')"))
-                    .unwrap()
-                    .query_map([], |row| row.get(0))
-                    .unwrap()
-                    .map(Result::unwrap)
-                    .collect();
-                for column in columns {
-                    let ids: Vec<(String, Option<String>)> = conn
-                        .prepare(&format!("SELECT id, CAST({column} AS TEXT) FROM {table}"))
-                        .unwrap()
-                        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
-                        .unwrap()
-                        .map(Result::unwrap)
-                        .collect();
-                    for (id, stored) in ids {
-                        // Only the values sealed with the password's key.
-                        let Some(stored) = stored.filter(|stored| hmac_matches(&password_key, stored)) else {
-                            continue;
-                        };
-                        let raw = STANDARD.decode(stored).unwrap();
-                        let plain = cbc_decrypt(&password_key, &raw[..16], &raw[48..]).unwrap();
-                        let sealed = writer.seal(plain.expose());
-                        conn.execute(&format!("UPDATE {table} SET {column} = ?1 WHERE id = ?2"), [sealed, id]).unwrap();
-                    }
-                }
-            }
-            // Leave only the re-sealed tables to read.
-            conn.execute_batch("DELETE FROM TOTP; DELETE FROM Passkey; DELETE FROM BankCard; DELETE FROM SecureMemo; DELETE FROM Address; DELETE FROM AppAccount; DELETE FROM SimpleAccount;").unwrap();
-        }
-        let imported = read(&path, "correct horse ğüş".as_bytes()).expect("the carried key opens the values");
-        assert!(!imported.items.is_empty());
-    }
-
-    #[test]
     fn leaves_the_file_untouched() {
         let (dir, path) = sample();
         let before = std::fs::read(&path).unwrap();
@@ -1673,6 +1766,24 @@ pub(crate) mod tests {
         assert_eq!(to_unix_ms(1_600_000_000_000), 1_600_000_000_000);
         assert_eq!(to_unix_ms(132_000_000_000_000_000), 1_555_526_400_000);
         assert!(password_history(r#"{"something":"else"}"#).is_none());
+        assert_eq!(password_history("[]").map(|past| past.len()), Some(0));
+        assert_eq!(password_history(r#"[{"password":"","creation_datetime":1}]"#).map(|past| past.len()), Some(0));
+    }
+
+    #[test]
+    fn reads_kasperskys_text_and_numbers() {
+        let text: Vec<u8> = "Ağ\0".encode_utf16().flat_map(u16::to_be_bytes).collect();
+        assert_eq!(utf16_text(&text).unwrap().as_str(), "Ağ");
+        assert!(utf16_text(&[0x00]).is_none());
+        let sealed = |bytes: &[u8]| Raw::Sealed(SecretBytes::from_slice(bytes));
+        assert_eq!(number_of(&sealed(&30i64.to_le_bytes())), Some(30));
+        assert_eq!(number_of(&sealed(&(-257i64).to_le_bytes())), Some(-257));
+        assert_eq!(number_of(&sealed(&[6])), Some(6));
+        let digits: Vec<u8> = "42".encode_utf16().flat_map(u16::to_be_bytes).collect();
+        assert_eq!(number_of(&sealed(&digits)), Some(42));
+        assert_eq!(filetime_month(135_667_872_000_000_000), Some((2030, 12)));
+        assert_eq!(filetime_month(133_537_248_000_000_000), Some((2024, 3)));
+        assert_eq!(filetime_month(5), None);
     }
 
     #[test]
