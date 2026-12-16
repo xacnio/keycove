@@ -34,6 +34,14 @@ class EdgeList(private val context: Context) {
     val width: Int get() = dp(288)
 
     /**
+     * The tab's rounded side as a circle: its centre from the right edge, and its radius. The
+     * panel grows from this circle and shrinks back into it, so its first and last frames are
+     * the tab itself.
+     */
+    val tabCircleFromRight: Int get() = dp(46 - 32)
+    val tabCircleRadius: Float get() = dp(32).toFloat()
+
+    /**
      * The panel the tab opens into: flat against the right edge of the screen, its header in the
      * tab's colours at the tab's height, with the logo where the tab's logo was. [tabHeight] is
      * the tab's height in pixels; a tap on the header closes the panel.
@@ -56,14 +64,16 @@ class EdgeList(private val context: Context) {
                 setColor(0xFF161621.toInt())
                 // Rounded only on the left: the right side lies on the screen edge, like the tab.
                 cornerRadii = floatArrayOf(corner, corner, 0f, 0f, 0f, 0f, corner, corner)
+                // An outline, not a shadow: the panel grows out of the tab with a circular reveal,
+                // which a shadow would not follow.
+                setStroke(dp(1), 0x2EFFFFFF)
             }
-            elevation = dp(16).toFloat()
             clipToOutline = true
         }
         root.addView(LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xFF6A58FF.toInt(), 0xFF9B6BFF.toInt()))
+            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0xFF6A58FF.toInt(), 0xFF8B66FF.toInt()))
             setPadding(dp(18), 0, 0, 0)
             setOnClickListener { onClose() }
             contentDescription = context.getString(R.string.close)
@@ -74,7 +84,7 @@ class EdgeList(private val context: Context) {
                     addView(text(place, 13f, 0xCCFFFFFF.toInt(), regular).apply { setPadding(0, dp(4), 0, 0) })
                 }
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            // Where the tab's logo is: 11dp into a 46dp tab, 28dp wide.
+            // Where the tab's logo is: 11dp into a 46dp tab, 28dp wide .
             addView(android.widget.ImageView(context).apply {
                 setImageResource(R.drawable.ic_logo)
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO

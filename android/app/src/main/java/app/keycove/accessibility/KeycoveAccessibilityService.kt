@@ -13,7 +13,9 @@ import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewAnimationUtils
 import android.view.ViewConfiguration
+import android.view.animation.PathInterpolator
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -51,6 +53,7 @@ class KeycoveAccessibilityService : AccessibilityService() {
     private var bubble: View? = null
     private var bubbleParams: WindowManager.LayoutParams? = null
     private var list: View? = null
+    private var listShape: Shape? = null
     private var listClosedAt = 0L
     private var target: Target? = null
     private var field: AccessibilityNodeInfo? = null
@@ -434,35 +437,77 @@ class KeycoveAccessibilityService : AccessibilityService() {
                 false
             }
         }
+        // The panel grows out of the tab and shrinks back into it.
+        val centerX = builder.width - builder.tabCircleFromRight
+        val centerY = (tab.y + tabHeight / 2 - params.y).coerceIn(0, height)
+        val tabRadius = builder.tabCircleRadius
+        val fullRadius = Math.hypot(centerX.toDouble(), maxOf(centerY, height - centerY).toDouble()).toFloat()
         try {
             getSystemService(WindowManager::class.java).addView(view, params)
-            view.translationX = builder.width.toFloat()
-            view.animate().translationX(0f).setDuration(220).setInterpolator(android.view.animation.DecelerateInterpolator(2f)).start()
+            view.visibility = View.INVISIBLE
             list = view
-            bubble?.animate()?.alpha(0f)?.setDuration(120)?.start()
+            listShape = Shape(centerX, centerY, tabRadius, fullRadius)
+            // Start once the new window is on screen: started earlier, its first frames are lost
+            // and the panel jumps out half open.
+            view.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
+                override fun onPreDraw(): Boolean {
+                    view.viewTreeObserver.removeOnPreDrawListener(this)
+                    view.postOnAnimationDelayed({
+                        if (list !== view || !view.isAttachedToWindow) return@postOnAnimationDelayed
+                        ViewAnimationUtils.createCircularReveal(view, centerX, centerY, tabRadius, fullRadius).apply {
+                            duration = 300
+                            interpolator = PathInterpolator(0.2f, 0f, 0f, 1f)
+                            view.visibility = View.VISIBLE
+                            start()
+                        }
+                        // A tab still fading back in from the last close stops where it is.
+                        bubble?.animate()?.cancel()
+                        bubble?.alpha = 0f
+                    }, 32)
+                    return true
+                }
+            })
         } catch (failed: Exception) {
             Log.w("Keycove", "could not show the list", failed)
         }
     }
 
-    /** Slides the panel back into the tab. */
+    /** Where the open panel grows from, to shrink it back there. */
+    private class Shape(val x: Int, val y: Int, val small: Float, val large: Float)
+
+    /** Shrinks the panel back into the tab, which then takes its place. */
     private fun hideList() {
         val view = list ?: return
+        val shape = listShape
         list = null
+        listShape = null
         listClosedAt = SystemClock.elapsedRealtime()
-        bubble?.animate()?.alpha(1f)?.setDuration(160)?.setStartDelay(60)?.start()
         val manager = getSystemService(WindowManager::class.java)
-        view.animate()
-            .translationX(view.width.toFloat())
-            .setDuration(180)
-            .setInterpolator(android.view.animation.AccelerateInterpolator())
-            .withEndAction {
-                try {
-                    manager.removeView(view)
-                } catch (_: Exception) {
-                }
+        val done = {
+            bubble?.alpha = 1f
+            try {
+                manager.removeView(view)
+            } catch (_: Exception) {
             }
-            .start()
+        }
+        if (shape == null || !view.isAttachedToWindow || view.visibility != View.VISIBLE) {
+            done()
+            return
+        }
+        val duration = 240L
+        ViewAnimationUtils.createCircularReveal(view, shape.x, shape.y, shape.large, shape.small).apply {
+            this.duration = duration
+            interpolator = PathInterpolator(0.4f, 0f, 0.2f, 1f)
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    view.visibility = View.INVISIBLE
+                    view.post { done() }
+                }
+            })
+            start()
+        }
+        // The tab fades in under the last of the panel, which by then has the tab's shape.
+        bubble?.animate()?.alpha(1f)?.setStartDelay(duration - 90)?.setDuration(90)?.start()
     }
 
     /** Types the focused field's part of [item]: its username, password or current code. */
