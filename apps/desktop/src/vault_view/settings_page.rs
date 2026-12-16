@@ -11,7 +11,7 @@ use gpui::{
 };
 use crate::theme::px;
 use keycove_core::ItemKind;
-use keycove_core::import::{self, Format, Imported};
+use keycove_core::import::{self, Format, Imported, kaspersky_vault};
 use std::path::PathBuf;
 
 /// The settings page's subcategories, in the order its menu lists them.
@@ -75,8 +75,15 @@ pub(super) struct State {
     pub(super) section: Section,
     import: Option<Preview>,
     import_error: Option<SharedString>,
-    /// The export that was just imported, offered for shredding.
-    imported_from: Option<(PathBuf, usize)>,
+    /// The file that was just imported, how many items it gave, and whether it was plaintext (then
+    /// it is offered for shredding).
+    imported_from: Option<(PathBuf, usize, bool)>,
+    /// A Kaspersky Password Manager vault backup waiting for its main password.
+    kaspersky: Option<PathBuf>,
+    /// The Kaspersky main password. Taken out (and so wiped) as soon as it is used.
+    kaspersky_password: Entity<SecureInput>,
+    /// The backup is being opened on a background thread.
+    kaspersky_busy: bool,
     current: Entity<SecureInput>,
     new: Entity<SecureInput>,
     confirm: Entity<SecureInput>,
@@ -129,6 +136,15 @@ impl State {
         let current = field(t("Current master password"), cx);
         let new = field(t("New master password (at least 10 characters)"), cx);
         let confirm = field(t("Confirm new password"), cx);
+        let kaspersky_password = cx.new(|cx| SecureInput::new(t("Kaspersky main password"), cx));
+        subscriptions.push(cx.subscribe_in(&kaspersky_password, window, |this, _, event, _, cx| match event {
+            SecureInputEvent::Submit => this.open_kaspersky(cx),
+            SecureInputEvent::Changed => {
+                if this.settings_page.import_error.take().is_some() {
+                    cx.notify();
+                }
+            }
+        }));
         let shortcut_focus = cx.focus_handle();
         // Clicking elsewhere while recording gives the old shortcut back.
         subscriptions.push(cx.on_blur(&shortcut_focus, window, |this: &mut VaultView, _, cx| this.stop_recording(cx)));
@@ -138,6 +154,9 @@ impl State {
                 import: None,
                 import_error: None,
                 imported_from: None,
+                kaspersky: None,
+                kaspersky_password,
+                kaspersky_busy: false,
                 current,
                 new,
                 confirm,
@@ -161,7 +180,8 @@ impl State {
     pub(super) fn clear(&mut self, cx: &mut Context<VaultView>) {
         self.import = None;
         self.import_error = None;
-        for field in [&self.current, &self.new, &self.confirm] {
+        self.kaspersky = None;
+        for field in [&self.current, &self.new, &self.confirm, &self.kaspersky_password] {
             field.update(cx, |field, _| field.clear());
         }
     }
@@ -275,25 +295,101 @@ impl VaultView {
         page.import = None;
         page.import_error = None;
         page.imported_from = None;
+        page.kaspersky = None;
+        page.kaspersky_password.update(cx, |field, _| field.clear());
+        // An encrypted Kaspersky backup: ask for its main password before reading anything.
+        let edb = path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case(kaspersky_vault::EXTENSION));
+        if kaspersky_vault::is_vault(&path) {
+            page.kaspersky = Some(path);
+            cx.notify();
+            return;
+        }
+        if edb {
+            page.import_error = Some(kaspersky_vault::Error::NotAVault.to_string().into());
+            cx.notify();
+            return;
+        }
         let parsed = store::read_export(&path).and_then(|text| {
             let text = text.expose_str().map_err(|_| t("Couldn’t read file").to_owned())?;
             import::parse(text).ok_or_else(|| {
-                t("Unrecognized file. Choose a Kaspersky text export, a CSV from a browser or password manager, or an otpauth list.")
+                t("Unrecognized file. Choose a Kaspersky text export or vault backup (.edb), a CSV from a browser or password manager, or an otpauth list.")
                     .to_owned()
             })
         });
         match parsed {
-            Ok(imported) => {
-                let duplicates = self.find_duplicates(&imported);
-                self.settings_page.import = Some(Preview {
-                    path,
-                    imported,
-                    duplicates,
-                    skip_duplicates: true,
-                });
-            }
+            Ok(imported) => self.show_import(path, imported),
             Err(error) => self.settings_page.import_error = Some(error.into()),
         }
+        cx.notify();
+    }
+
+    fn show_import(&mut self, path: PathBuf, imported: Imported) {
+        let duplicates = self.find_duplicates(&imported);
+        self.settings_page.import = Some(Preview {
+            path,
+            imported,
+            duplicates,
+            skip_duplicates: true,
+        });
+    }
+
+    /// Opens the waiting Kaspersky backup with the main password typed in. The password leaves the
+    /// field here and is wiped when the background read is done with it; a failure names the step
+    /// that failed (password check or values), never a value.
+    fn open_kaspersky(&mut self, cx: &mut Context<Self>) {
+        let page = &mut self.settings_page;
+        if page.kaspersky_busy {
+            return;
+        }
+        let Some(path) = page.kaspersky.clone() else {
+            return;
+        };
+        if page.kaspersky_password.read(cx).is_empty() {
+            page.import_error = Some(t("Enter the Kaspersky main password.").into());
+            cx.notify();
+            return;
+        }
+        let password = page.kaspersky_password.update(cx, |field, _| field.take());
+        page.kaspersky_busy = true;
+        page.import_error = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let file = path.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let result = kaspersky_vault::read(&file, password.expose());
+                    drop(password);
+                    result
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let page = &mut this.settings_page;
+                page.kaspersky_busy = false;
+                cx.notify();
+                // Gone back or picked another file meanwhile: drop what was read.
+                if page.kaspersky.as_ref() != Some(&path) {
+                    return;
+                }
+                match result {
+                    Ok(imported) => {
+                        page.kaspersky = None;
+                        this.show_import(path, imported);
+                    }
+                    Err(error) => page.import_error = Some(error.to_string().into()),
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn cancel_kaspersky(&mut self, cx: &mut Context<Self>) {
+        let page = &mut self.settings_page;
+        page.kaspersky = None;
+        page.import_error = None;
+        page.kaspersky_password.update(cx, |field, _| field.clear());
         cx.notify();
     }
 
@@ -326,6 +422,7 @@ impl VaultView {
             duplicates,
             skip_duplicates,
         } = preview;
+        let plaintext = imported.format != Format::KasperskyVault;
         let items: Vec<_> = imported
             .items
             .into_iter()
@@ -339,7 +436,7 @@ impl VaultView {
         };
         match vault.add_many(items) {
             Ok(_) => {
-                self.settings_page.imported_from = Some((path, count));
+                self.settings_page.imported_from = Some((path, count, plaintext));
                 self.notify_toast(tr!("Imported {count} {count|item|items}", count), cx);
             }
             Err(error) => self.settings_page.import_error = Some(tr!("Couldn’t import: {error}", error).into()),
@@ -348,7 +445,7 @@ impl VaultView {
     }
 
     fn shred_export(&mut self, cx: &mut Context<Self>) {
-        let Some((path, _)) = self.settings_page.imported_from.take() else {
+        let Some((path, ..)) = self.settings_page.imported_from.take() else {
             return;
         };
         match store::shred(&path) {
@@ -924,6 +1021,7 @@ impl VaultView {
         let page = &self.settings_page;
         let mut body = div().flex().flex_col().gap(px(10.));
         match &page.import {
+            None if page.kaspersky.is_some() => body = body.child(self.render_kaspersky(cx)),
             None => {
                 body = body
                     .child(
@@ -932,6 +1030,7 @@ impl VaultView {
                             .flex_wrap()
                             .gap(px(6.))
                             .child(theme::chip("Kaspersky (.txt)", "File", false))
+                            .child(theme::chip("Kaspersky (.edb)", "Lock", false))
                             .child(theme::chip("Chrome · Edge · Firefox (.csv)", "Globe", false))
                             .child(theme::chip("Bitwarden · 1Password · Proton (.csv)", "Key", false))
                             .child(theme::chip(t("otpauth list"), "Clock", false)),
@@ -948,7 +1047,8 @@ impl VaultView {
         if let Some(error) = &page.import_error {
             body = body.child(div().text_size(px(12.)).text_color(rgb(DANGER)).child(error.clone()));
         }
-        if let Some((path, count)) = &page.imported_from {
+        if let Some((path, count, plaintext)) = &page.imported_from {
+            let plaintext = *plaintext;
             let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
             body = body.child(
                 well()
@@ -962,18 +1062,22 @@ impl VaultView {
                             .flex_1()
                             .text_size(px(12.))
                             .child(tr!("Added {count} {count|item|items} to your vault. ", count))
-                            .child(
-                                div()
-                                    .text_color(rgb(DIM))
-                                    .child(tr!("“{name}” is unencrypted. Delete it if you no longer need it.", name)),
-                            ),
+                            .when(plaintext, |text| {
+                                text.child(
+                                    div()
+                                        .text_color(rgb(DIM))
+                                        .child(tr!("“{name}” is unencrypted. Delete it if you no longer need it.", name)),
+                                )
+                            }),
                     )
-                    .child(
-                        theme::secondary_button("shred")
-                            .child(icon("Trash", theme::DANGER, 13.))
-                            .child(t("Securely delete file"))
-                            .on_click(cx.listener(|this, _, _, cx| this.shred_export(cx))),
-                    ),
+                    .when(plaintext, |well| {
+                        well.child(
+                            theme::secondary_button("shred")
+                                .child(icon("Trash", theme::DANGER, 13.))
+                                .child(t("Securely delete file"))
+                                .on_click(cx.listener(|this, _, _, cx| this.shred_export(cx))),
+                        )
+                    }),
             );
         }
         section(
@@ -982,6 +1086,56 @@ impl VaultView {
             t("Choose a file exported from another password manager or browser. Keycove reads it only on this computer."),
             body.into_any_element(),
         )
+    }
+
+    /// The main password prompt for a Kaspersky vault backup.
+    fn render_kaspersky(&self, cx: &mut Context<Self>) -> AnyElement {
+        let page = &self.settings_page;
+        let name = page
+            .kaspersky
+            .as_ref()
+            .and_then(|path| path.file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let busy = page.kaspersky_busy;
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .max_w(px(460.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(icon("Lock", DIM, 14.))
+                    .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child(name))
+                    .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(t("Kaspersky vault backup"))),
+            )
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(rgb(DIM))
+                    .child(t("This backup is encrypted. Enter the main password you use in Kaspersky Password Manager. Keycove uses it only to open this file and doesn’t keep it.")),
+            )
+            .child(div().w_full().flex().child(page.kaspersky_password.clone()))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        primary_button("open-kaspersky", if busy { t("Opening…") } else { t("Open backup") })
+                            .when(busy, |button| button.opacity(0.45))
+                            .on_click(cx.listener(|this, _, _, cx| this.open_kaspersky(cx))),
+                    )
+                    .child(
+                        theme::secondary_button("cancel-kaspersky")
+                            .child(t("Cancel"))
+                            .on_click(cx.listener(|this, _, _, cx| this.cancel_kaspersky(cx))),
+                    ),
+            )
+            .into_any_element()
     }
 
     fn render_preview(&self, preview: &Preview, cx: &mut Context<Self>) -> AnyElement {
@@ -995,7 +1149,20 @@ impl VaultView {
             Format::KasperskyText => t("Kaspersky text export"),
             Format::Csv => "CSV",
             Format::OtpAuthList => t("otpauth list"),
+            Format::KasperskyVault => t("Kaspersky vault backup"),
         };
+        // Kinds only some sources have, shown when the file has them.
+        let more: Vec<(usize, SharedString)> = [
+            (ItemKind::Card, tr!("{count|card|cards}", count = count(ItemKind::Card))),
+            (ItemKind::Identity, tr!("{count|identity|identities}", count = count(ItemKind::Identity))),
+            (ItemKind::Authenticator, tr!("{count|authenticator|authenticators}", count = count(ItemKind::Authenticator))),
+            (ItemKind::Passkey, tr!("{count|passkey|passkeys}", count = count(ItemKind::Passkey))),
+        ]
+        .into_iter()
+        .map(|(kind, label)| (count(kind), label.into()))
+        .filter(|(value, _)| *value > 0)
+        .collect();
+        let files = preview.imported.files;
         let name = preview
             .path
             .file_name()
@@ -1069,6 +1236,22 @@ impl VaultView {
                     .child(stat(duplicates, t("already in vault").into()))
                     .child(stat(preview.imported.skipped, t("unreadable").into())),
             )
+            .when(!more.is_empty(), |column| {
+                column.child(
+                    div()
+                        .flex()
+                        .gap(px(8.))
+                        .children(more.into_iter().map(|(value, label)| stat(value, label))),
+                )
+            })
+            .when(files > 0, |column| {
+                column.child(
+                    div()
+                        .text_size(px(11.5))
+                        .text_color(rgb(MUTE))
+                        .child(tr!("Attached files and pictures ({files}) aren’t imported. Save them from Kaspersky if you need them.", files)),
+                )
+            })
             .child(well().px(px(12.)).py(px(6.)).flex().flex_col().children(sample).when(items.len() > 8, |list| {
                 list.child(
                     div()
