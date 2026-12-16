@@ -2,7 +2,7 @@
 
 use super::VaultView;
 use gpui::Context;
-use keycove_bridge::{ErrorCode, LoginSummary, Request, Response, SaveState};
+use keycove_bridge::{ErrorCode, LoginSummary, Request, Response};
 use keycove_core::model::{
     Details, ItemKind, Overview, PastPassword, UrlMatch, host_of, registrable_domain, same_site, site_name,
 };
@@ -106,36 +106,13 @@ impl VaultView {
                     None => Response::error(ErrorCode::NotFound, "Bu öğede doğrulayıcı yok"),
                 }
             }
-            Request::Check { url, username, password } => {
-                let state = match self.find_login(&url, &username) {
-                    // "Never on this site" stops new logins; a saved one still gets its new password.
-                    None if self.never_saves(&url) => SaveState::Ignored,
-                    None => SaveState::New,
-                    Some((_, details)) => {
-                        if details.password.as_ref().map(SecretString::expose) == Some(password.expose()) {
-                            SaveState::Same
-                        } else {
-                            SaveState::Changed
-                        }
-                    }
-                };
-                Response::Checked { state }
-            }
-            Request::Save {
-                url,
-                title,
-                username,
-                password,
-            } => self.save_from_browser(&url, &title, username, password, cx),
-            Request::NeverSave { url } => {
-                if !is_web(&url) {
-                    return Response::error(ErrorCode::BadRequest, "geçersiz adres");
+            Request::OfferSave { url, username, password } => {
+                if password.is_empty() || !is_web(&url) || username.expose().len() > 256 {
+                    return Response::error(ErrorCode::BadRequest, "eksik bilgi");
                 }
-                let domain = registrable_domain(&url);
-                if !self.never_saves(&url) {
-                    self.set_never_save(&domain, true, cx);
+                if let Some(update) = self.save_state(&url, &username, &password) {
+                    self.offer_save(url, username, password, update, cx);
                 }
-                self.notify_toast(format!("{domain} için kaydetme artık sorulmayacak"), cx);
                 Response::Ok
             }
             Request::Generate { rules } => {
@@ -187,8 +164,20 @@ impl VaultView {
         Ok(id)
     }
 
+    /// What saving a typed login would do: `Some(false)` adds it, `Some(true)` updates the
+    /// password of the saved one, `None` has nothing to ask (saved as typed, or the person said
+    /// "never on this site", which stops new logins but not password updates).
+    pub(super) fn save_state(&self, url: &str, username: &SecretString, password: &SecretString) -> Option<bool> {
+        match self.find_login(url, username) {
+            None => (!self.never_saves(url)).then_some(false),
+            Some((_, details)) => {
+                (details.password.as_ref().map(SecretString::expose) != Some(password.expose())).then_some(true)
+            }
+        }
+    }
+
     /// Whether the person asked never to be offered saving on this page's site.
-    fn never_saves(&self, url: &str) -> bool {
+    pub(super) fn never_saves(&self, url: &str) -> bool {
         self.settings.never_save.contains(&registrable_domain(url))
     }
 
@@ -209,30 +198,28 @@ impl VaultView {
         })
     }
 
-    fn save_from_browser(
+    /// Stores a login the person agreed to save in the save window: a new one, or the new
+    /// password of the saved login with this site and username.
+    pub(super) fn save_from_browser(
         &mut self,
         url: &str,
-        title: &str,
         username: SecretString,
         password: SecretString,
         cx: &mut Context<Self>,
-    ) -> Response {
+    ) -> Result<(), String> {
         if password.is_empty() || !is_web(url) {
-            return Response::error(ErrorCode::BadRequest, "eksik bilgi");
+            return Err("Parola boş".into());
         }
         // Same site and same username: this is a password change.
         let existing = self.find_login(url, &username);
         let Some(vault) = self.vault.as_mut() else {
-            return Response::error(ErrorCode::Locked, "Keycove kilitli");
+            return Err("Keycove kilitli".into());
         };
         let result = match existing {
+            Some((_, details)) if details.password.as_ref().map(SecretString::expose) == Some(password.expose()) => {
+                return Ok(());
+            }
             Some((id, mut details)) => {
-                if details.password.as_ref().map(SecretString::expose) == Some(password.expose()) {
-                    return Response::Saved {
-                        item: id.to_string(),
-                        updated: false,
-                    };
-                }
                 if let Some(old) = details.password.take() {
                     details.password_history.push(PastPassword {
                         password: old,
@@ -243,12 +230,11 @@ impl VaultView {
                 let overview = vault.entry(id).map(|entry| entry.overview.clone());
                 match overview {
                     Some(overview) => vault.update(id, overview, Some(&details)).map(|()| (id, true)),
-                    None => return Response::error(ErrorCode::NotFound, "öğe bulunamadı"),
+                    None => return Err("Öğe bulunamadı".into()),
                 }
             }
             None => {
-                let name = if title.trim().is_empty() { site_name(url) } else { title.trim().to_owned() };
-                let mut overview = Overview::new(ItemKind::Login, name);
+                let mut overview = Overview::new(ItemKind::Login, site_name(url));
                 overview.urls = vec![origin(url)];
                 // Like the "+" in the popup: offered on the subdomain it was saved from.
                 UrlMatch::Host.stamp(&mut overview.extra);
@@ -272,12 +258,10 @@ impl VaultView {
                     },
                     cx,
                 );
-                Response::Saved {
-                    item: id.to_string(),
-                    updated,
-                }
+                cx.notify();
+                Ok(())
             }
-            Err(error) => Response::error(ErrorCode::Failed, error.to_string()),
+            Err(error) => Err(error.to_string()),
         }
     }
 }

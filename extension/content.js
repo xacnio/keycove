@@ -1,5 +1,6 @@
 // Keycove page script: finds login and code fields, shows the Keycove button and menu inside
-// them, fills what the user picks, and offers to save logins typed by hand.
+// them, fills what the user picks, and passes logins typed by hand to Keycove, which asks in its
+// own window whether to save them (nothing about saving is drawn on the page).
 //
 // The UI lives in a closed shadow root, so the page cannot read or restyle it, and it only
 // reacts to real (isTrusted) clicks. Secrets are put into fields and then dropped.
@@ -137,39 +138,11 @@
     .ghost { background: #212128; color: #ededf0; border: 1px solid #34343e; }
     .ghost:hover { background: #27272f; }
     .gen { font-family: "Cascadia Code", Consolas, monospace; padding: 6px 10px 2px; word-break: break-all; color: #ededf0; }
-    .bar { position: fixed; top: 14px; right: 14px; width: 330px; display: none; pointer-events: auto;
-      background: #19191d; color: #ededf0; border: 1px solid #34343e; border-radius: 12px;
-      box-shadow: 0 12px 32px rgba(0,0,0,.5); padding: 14px; font-size: 13px; }
-    .bar .top { display: flex; gap: 10px; align-items: center; margin-bottom: 12px; }
-    .bar .logo { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; background: #6d5efc; flex: none; }
-    .bar .top .text { flex: 1; }
-    .bar .close { width: 26px; height: 26px; flex: none; border: 0; border-radius: 6px; background: none; color: #6b6b76;
-      cursor: pointer; font-size: 12px; align-self: flex-start; }
-    .bar .close:hover { background: #212128; color: #ededf0; }
-    .bar .field { display: grid; gap: 4px; margin-bottom: 10px; }
-    .bar .field > span { color: #6b6b76; font-size: 11px; }
-    .bar input { all: unset; box-sizing: border-box; width: 100%; padding: 7px 9px; border-radius: 7px; font-size: 13px;
-      background: #111114; color: #ededf0; border: 1px solid #2a2a31; }
-    .bar input:focus { border-color: #6d5efc; }
-    .bar input[readonly] { color: #a1a1aa; }
-    .bar .secret { display: flex; align-items: center; gap: 6px; padding: 3px 3px 3px 9px; border-radius: 7px;
-      background: #111114; border: 1px solid #2a2a31; min-height: 33px; }
-    .bar code { flex: 1; min-width: 0; font: 13px "Cascadia Code", Consolas, monospace; color: #ededf0; word-break: break-all; letter-spacing: .02em; }
-    .bar .eye { width: 26px; height: 26px; flex: none; border: 0; border-radius: 6px; background: none; color: #a1a1aa;
-      cursor: pointer; display: grid; place-items: center; padding: 0; }
-    .bar .eye:hover { background: #212128; color: #ededf0; }
-    .bar .eye svg { width: 15px; height: 15px; }
-    .bar .buttons { display: flex; gap: 8px; margin-top: 2px; }
-    .bar .buttons button { margin: 0; flex: 1; }
-    .bar .never { all: unset; display: block; margin: 10px auto 0; color: #6b6b76; font-size: 11.5px; cursor: pointer; }
-    .bar .never:hover { color: #ededf0; text-decoration: underline; }
   </style>
   <button class="button" part="button" title="Keycove"><svg viewBox="0 0 64 64" fill="none"><path d="M13 54V31a19 19 0 0 1 38 0v23" stroke="#fff" stroke-width="7.2" stroke-linecap="round"/><circle cx="32" cy="32" r="6.5" fill="#fff"/><path d="M28.6 35 26.5 46h11l-2.1-11z" fill="#fff"/></svg></button>
-  <div class="menu" role="listbox"></div>
-  <div class="bar" role="dialog"></div>`;
+  <div class="menu" role="listbox"></div>`;
   const button = shadow.querySelector(".button");
   const menu = shadow.querySelector(".menu");
-  const bar = shadow.querySelector(".bar");
   let mounted = false;
   let field = null;
   let role = null;
@@ -362,10 +335,12 @@
     send({ op: "captured", username: username?.value || "", password: password.value });
   }
 
-  document.addEventListener("submit", (event) => capture(event.target), true);
+  // Only the person's own actions count: a page cannot make Keycove ask by faking a submit.
+  document.addEventListener("submit", (event) => event.isTrusted && capture(event.target), true);
   document.addEventListener(
     "click",
     (event) => {
+      if (!event.isTrusted) return;
       const clicked = event.target.closest?.("button, input[type=submit], [role=button]");
       if (!clicked) return;
       const form = clicked.form || clicked.closest("form");
@@ -376,64 +351,12 @@
   document.addEventListener(
     "keydown",
     (event) => {
-      if (event.key === "Enter" && event.target instanceof HTMLInputElement && event.target.type === "password") {
+      if (event.isTrusted && event.key === "Enter" && event.target instanceof HTMLInputElement && event.target.type === "password") {
         capture(event.target.form);
       }
     },
     true,
   );
-
-  const EYE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>`;
-  let offered = null;
-  let hideTimer = 0;
-
-  function showSave({ state, username, host: siteHost, password, length }) {
-    if (window !== window.top) return;
-    mount();
-    clearTimeout(hideTimer);
-    offered = { password: password || "", length: Math.min(length || 8, 24), shown: false };
-    const update = state === "changed";
-    bar.innerHTML = `<div class="top"><div class="logo"><svg width="18" height="18" viewBox="0 0 64 64" fill="none"><path d="M13 54V31a19 19 0 0 1 38 0v23" stroke="#fff" stroke-width="7.2" stroke-linecap="round"/><circle cx="32" cy="32" r="6.5" fill="#fff"/><path d="M28.6 35 26.5 46h11l-2.1-11z" fill="#fff"/></svg></div>
-      <div class="text"><div class="title">${update ? "Parola güncellensin mi?" : "Keycove'a kaydedilsin mi?"}</div>
-      <div class="sub">${escape(siteHost)}</div></div>
-      <button class="close" data-act="later" title="Kapat">✕</button></div>
-      <label class="field"><span>Kullanıcı adı</span><input data-user value="${escape(username)}" placeholder="kullanıcı adı yok" spellcheck="false" autocomplete="off" ${update ? "readonly" : ""}></label>
-      <div class="field"><span>Parola</span><div class="secret"><code data-secret>${"•".repeat(offered.length)}</code>${
-        offered.password ? `<button class="eye" data-act="reveal" title="Göster">${EYE}</button>` : ""
-      }</div></div>
-      <div class="buttons"><button class="action ghost" data-act="later">Şimdi değil</button><button class="action" data-act="save">${update ? "Güncelle" : "Kaydet"}</button></div>
-      ${update ? "" : `<button class="never" data-act="never">Bu sitede hiç sorma</button>`}`;
-    bar.style.display = "block";
-  }
-
-  function closeBar(text) {
-    offered = null;
-    if (!text) {
-      bar.style.display = "none";
-      return;
-    }
-    bar.innerHTML = `<div class="empty">${escape(text)}</div>`;
-    hideTimer = setTimeout(() => (bar.style.display = "none"), 1800);
-  }
-
-  bar.addEventListener("click", async (event) => {
-    if (!event.isTrusted) return;
-    const action = event.target.closest("[data-act]")?.dataset.act;
-    if (action === "save") {
-      const username = bar.querySelector("[data-user]");
-      const reply = await send({ op: "save", ...(username && !username.readOnly ? { username: username.value } : {}) });
-      closeBar(reply.ok ? (reply.updated ? "Parola güncellendi ✓" : "Keycove'a kaydedildi ✓") : reply.message || "Kaydedilemedi");
-    } else if (action === "never") {
-      const reply = await send({ op: "neverSave" });
-      closeBar(reply.ok ? "Bu sitede bir daha sorulmayacak" : reply.message || "Olmadı");
-    } else if (action === "reveal" && offered) {
-      offered.shown = !offered.shown;
-      bar.querySelector("[data-secret]").textContent = offered.shown ? offered.password : "•".repeat(offered.length);
-    } else if (action === "later") {
-      send({ op: "dismissSave" });
-      closeBar();
-    }
-  });
 
   // ---------------------------------------------------------------------------------------
   // From the extension
@@ -446,8 +369,6 @@
         const hasFields = passwordFields().length || usernameFor(null) || [...document.querySelectorAll("input")].some(isOtpField);
         if (hasFields) fillLogin(message, document.activeElement instanceof HTMLInputElement ? document.activeElement : null);
       }
-    } else if (message.op === "showSave") {
-      showSave(message);
     } else if (message.op === "openMenu") {
       const target = document.activeElement;
       if (roleOf(target)) {

@@ -23,6 +23,7 @@ mod bridge_api;
 mod cloud_sync;
 mod linking;
 mod quick_add;
+mod save_offer;
 mod settings_page;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -91,6 +92,8 @@ pub struct VaultView {
     link_open: bool,
     /// The small window a login from the browser is typed in, while it is open.
     quick_add: Option<gpui::WindowHandle<gpui_component::Root>>,
+    /// The open "save this login?" window, if any.
+    save_offer: Option<gpui::WindowHandle<gpui_component::Root>>,
     editor: Option<Entity<Editor>>,
     generator: Entity<GeneratorView>,
     toast: Option<(SharedString, Instant)>,
@@ -129,6 +132,7 @@ impl VaultView {
             authenticators: Vec::new(),
             link_open: false,
             quick_add: None,
+            save_offer: None,
             editor: None,
             generator,
             toast: None,
@@ -171,6 +175,11 @@ impl VaultView {
             "newcard" => {
                 self.set_category(Category::Kind(ItemKind::Card), cx);
                 self.open_editor(None, window, cx);
+            }
+            "saveoffer" => {
+                use keycove_core::SecretString;
+                let (user, password) = (SecretString::new("alperen@example.com"), SecretString::new("x7#Kp!2mQv9_Lw4z"));
+                self.offer_save("https://console.ca.ovhcloud.com/login".into(), user, password, false, cx);
             }
             "newlogin" | "newlogin-url" | "newlogin-plain" => {
                 let _ = self.new_login_from_browser("https://console.ca.ovhcloud.com/manager", cx);

@@ -372,9 +372,10 @@ pub struct Assets;
 
 impl gpui::AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+        // Ours are named `EyeOff.svg`; gpui-component's widgets ask for `eye-off.svg`.
         Ok(path
             .strip_prefix("icons/")
-            .and_then(|name| ICONS.get_file(name))
+            .and_then(|name| ICONS.get_file(name).or_else(|| ICONS.get_file(pascal_case(name))))
             .map(|file| Cow::Borrowed(file.contents())))
     }
 
@@ -388,6 +389,16 @@ impl gpui::AssetSource for Assets {
             Vec::new()
         })
     }
+}
+
+/// `eye-off.svg` → `EyeOff.svg`
+fn pascal_case(name: &str) -> String {
+    name.split('-')
+        .map(|word| {
+            let mut chars = word.chars();
+            chars.next().map(|first| first.to_uppercase().chain(chars).collect::<String>()).unwrap_or_default()
+        })
+        .collect()
 }
 
 pub fn fonts() -> Vec<Cow<'static, [u8]>> {

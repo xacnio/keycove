@@ -72,22 +72,13 @@ pub enum Request {
         #[serde(default)]
         wide: bool,
     },
-    /// Whether a login typed on a page is new, a changed password, or already saved.
-    Check {
+    /// A login typed on a page. If it is new or a changed password, Keycove asks in its own
+    /// window whether to save it; nothing is drawn on the page and nothing is saved unasked.
+    OfferSave {
         url: String,
         username: SecretString,
         password: SecretString,
     },
-    /// Store a login typed on a page (or update the password of a matching one).
-    Save {
-        url: String,
-        #[serde(default)]
-        title: String,
-        username: SecretString,
-        password: SecretString,
-    },
-    /// The person chose "never on this site": stop offering to save logins on `url`'s site.
-    NeverSave { url: String },
     /// Open Keycove's editor on a new login for `url`; the person types and saves it there.
     NewLogin { url: String },
     /// A new password, with the default rules unless the extension sends its own.
@@ -135,8 +126,6 @@ pub enum Response {
         totp: Option<SecretString>,
     },
     Code { code: SecretString, remaining: u32 },
-    Checked { state: SaveState },
-    Saved { item: String, updated: bool },
     /// `bits`: the strength of the rules used, in bits of entropy.
     Generated {
         password: SecretString,
@@ -152,19 +141,6 @@ pub enum VaultState {
     Setup,
     Locked,
     Unlocked,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SaveState {
-    /// No login for this site and username.
-    New,
-    /// Saved with a different password.
-    Changed,
-    /// Already saved as typed.
-    Same,
-    /// The person asked never to be offered saving on this site.
-    Ignored,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -316,14 +292,6 @@ mod tests {
         assert!(matches!(envelope.request, Request::Pair { ref code, .. } if code == "491 340"));
     }
 
-    #[test]
-    fn parses_never_save_and_its_state() {
-        let envelope: Envelope =
-            serde_json::from_str(r#"{"id":4,"type":"never_save","url":"https://shop.example.com/login"}"#).unwrap();
-        assert!(matches!(envelope.request, Request::NeverSave { ref url } if url.ends_with("/login")));
-        let reply = serde_json::to_string(&Response::Checked { state: SaveState::Ignored }).unwrap();
-        assert_eq!(reply, r#"{"type":"checked","state":"ignored"}"#);
-    }
 
     #[test]
     fn parses_extension_messages() {
@@ -334,11 +302,11 @@ mod tests {
         assert_eq!(envelope.id, 3);
         assert!(matches!(envelope.request, Request::Fill { ref item, .. } if item == "00ff"));
 
-        let save: Envelope = serde_json::from_str(
-            r#"{"id":4,"type":"save","url":"https://x.com","username":"me","password":"p\"w"}"#,
+        let offer: Envelope = serde_json::from_str(
+            r#"{"id":4,"type":"offer_save","url":"https://x.com","username":"me","password":"p\"w"}"#,
         )
         .unwrap();
-        let Request::Save { password, .. } = save.request else { panic!() };
+        let Request::OfferSave { password, .. } = offer.request else { panic!() };
         assert_eq!(password.expose(), "p\"w");
     }
 

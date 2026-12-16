@@ -1,19 +1,17 @@
 // Keycove extension service worker: talks to the Keycove app through the native host and
 // answers the popup, the pairing window and the page scripts.
 //
-// Secrets pass through here only on the way to a page the user chose to fill; nothing secret is
-// written to extension storage. The pairing token is the only thing stored.
+// Secrets pass through here only on the way to a page the user chose to fill, or from a page to
+// Keycove, which asks in its own window whether to save them. Nothing secret is kept here or
+// written to extension storage; the pairing token is the only thing stored.
 
 const HOST = "com.keycove.host";
 const PAIR_TIMEOUT_MS = 130_000;
 const CALL_TIMEOUT_MS = 15_000;
-const SAVE_OFFER_MS = 90_000;
 
 let port = null;
 let nextId = 1;
 const pending = new Map();
-/** Logins typed on a page, waiting for the user to save them: tabId → offer. Memory only. */
-const saveOffers = new Map();
 
 function connect() {
   port = chrome.runtime.connectNative(HOST);
@@ -112,47 +110,11 @@ async function fillTab(tabId, url, item, wide = false) {
   return { ok: true };
 }
 
-async function offerSave(tab, frameUrl, username, password) {
-  if (!tab || !isWeb(frameUrl) || !password) return;
-  const reply = await call({ type: "check", url: frameUrl, username: username || "", password });
-  // Nothing to offer when it is saved already or the person said "never on this site".
-  if (reply.type !== "checked" || !["new", "changed"].includes(reply.state)) return;
-  const offer = { url: frameUrl, username: username || "", password, state: reply.state, at: Date.now() };
-  saveOffers.set(tab.id, offer);
-  setTimeout(() => {
-    if (saveOffers.get(tab.id) === offer) saveOffers.delete(tab.id);
-  }, SAVE_OFFER_MS);
-  showSaveOffer(tab.id);
+/** Hands a login typed on a page to Keycove, which asks in its own window whether to keep it. */
+function offerSave(frameUrl, username, password) {
+  if (!isWeb(frameUrl) || !password) return;
+  call({ type: "offer_save", url: frameUrl, username: (username || "").slice(0, 256), password });
 }
-
-async function showSaveOffer(tabId) {
-  const offer = saveOffers.get(tabId);
-  if (!offer) return;
-  // The bar lives in the top page. It may show the password only when that page is where it was
-  // typed: a login typed in another site's frame stays with that frame.
-  const tab = await chrome.tabs.get(tabId).catch(() => null);
-  const samePage = tab && isWeb(tab.url) && new URL(tab.url).origin === new URL(offer.url).origin;
-  chrome.tabs
-    .sendMessage(
-      tabId,
-      {
-        op: "showSave",
-        state: offer.state,
-        username: offer.username,
-        host: new URL(offer.url).hostname,
-        length: offer.password.length,
-        ...(samePage ? { password: offer.password } : {}),
-      },
-      { frameId: 0 },
-    )
-    .catch(() => {});
-}
-
-// Pages that navigate after a login form is sent: show the offer on the page that loads.
-chrome.tabs.onUpdated.addListener((tabId, change) => {
-  if (change.status === "complete" && saveOffers.has(tabId)) showSaveOffer(tabId);
-});
-chrome.tabs.onRemoved.addListener((tabId) => saveOffers.delete(tabId));
 
 /** The generator options in the shape the app expects. */
 function generateRules(rules) {
@@ -230,28 +192,7 @@ async function handle(message, sender) {
     }
     case "captured":
       if (!fromPage) return { error: "denied" };
-      offerSave(sender.tab, frameUrl, String(message.username || ""), String(message.password || ""));
-      return { ok: true };
-    case "save": {
-      if (!fromPage || sender.frameId !== 0) return { error: "denied" };
-      const offer = saveOffers.get(sender.tab.id);
-      if (!offer) return { error: "expired" };
-      saveOffers.delete(sender.tab.id);
-      // The person may correct a username the page script guessed wrong.
-      const username = typeof message.username === "string" ? message.username.trim().slice(0, 256) : offer.username;
-      const reply = await call({ type: "save", url: offer.url, username, password: offer.password });
-      return reply.type === "saved" ? { ok: true, updated: reply.updated } : { error: reply.code, message: reply.message };
-    }
-    case "neverSave": {
-      if (!fromPage || sender.frameId !== 0) return { error: "denied" };
-      const offer = saveOffers.get(sender.tab.id);
-      if (!offer) return { error: "expired" };
-      saveOffers.delete(sender.tab.id);
-      const reply = await call({ type: "never_save", url: offer.url });
-      return reply.type === "ok" ? { ok: true } : { error: reply.code, message: reply.message };
-    }
-    case "dismissSave":
-      if (fromPage) saveOffers.delete(sender.tab.id);
+      offerSave(frameUrl, String(message.username || ""), String(message.password || ""));
       return { ok: true };
     case "unpair":
       if (fromPage) return { error: "denied" };
