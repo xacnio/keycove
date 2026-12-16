@@ -8,7 +8,16 @@
         <item name="android:colorAccent">@color/accent</item>
     </style>
 
+    <!-- Full screen, for the save screen. -->
     <style name="Theme.Keycove.Sheet" parent="Theme.Keycove">
         <item name="android:windowAnimationStyle">@android:style/Animation.Dialog</item>
+    </style>
+
+    <!-- See-through: the app stays visible above the bottom sheet, which animates itself. -->
+    <style name="Theme.Keycove.Overlay" parent="Theme.Keycove">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:backgroundDimEnabled">false</item>
     </style>
 </resources>

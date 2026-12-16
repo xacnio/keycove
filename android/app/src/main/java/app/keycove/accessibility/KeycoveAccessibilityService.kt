@@ -23,15 +23,23 @@ import app.keycove.R
 import app.keycove.Session
 import app.keycove.autofill.domainOf
 import app.keycove.ui.Clipboard
+import uniffi.keycove_mobile.Item
 import uniffi.keycove_mobile.KeycoveException
 import uniffi.keycove_mobile.credentials
+import uniffi.keycove_mobile.findLogins
+import uniffi.keycove_mobile.isUnlocked
+import uniffi.keycove_mobile.items
+import java.util.Locale
 import kotlin.math.abs
 
 /**
  * The floating Keycove button. When a text field of a sign-in form gets the focus in any app or
- * browser, a small button appears at the top right of the screen; tapping it opens Keycove with
- * the logins for that app or site (the browser's address bar tells which site), and the picked
- * one is typed into the form.
+ * browser, a tab appears on the right edge of the screen (it can be dragged up and down). A tap
+ * opens a small list beside it with the logins for that app or site (the browser's address bar
+ * tells which site): in a username field it types the username, in a password field the
+ * password, with the login just picked on top, and in a one-time code field the code.
+ * "All logins" opens a bottom sheet with every login and a search; a locked vault is unlocked
+ * in that sheet first.
  *
  * Works where the autofill service cannot (browsers without autofill support, apps that turn it
  * off). The button is an accessibility overlay, so no "display over other apps" permission is
@@ -41,15 +49,30 @@ class KeycoveAccessibilityService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private val check = Runnable { evaluate() }
     private var bubble: View? = null
+    private var bubbleParams: WindowManager.LayoutParams? = null
+    private var list: View? = null
+    private var listClosedAt = 0L
     private var target: Target? = null
+    private var field: AccessibilityNodeInfo? = null
     private var homePackages: Set<String> = emptySet()
     private var lastEditable: AccessibilityNodeInfo? = null
+    /** The login last typed from the list, offered first for the next field of the same form. */
+    private var lastPick: Pick? = null
+    private var offered: Pick? = null
 
     /** Where the button was shown: the app, and the site when it is a browser. */
     data class Target(val packageName: String, val domain: String?)
 
+    /** What the focused field takes. */
+    private enum class Want { Username, Password, Code }
+
+    private class Pick(val target: Target, val itemId: String, val at: Long)
+
     /** A login picked in [PickerActivity], to type into the form once it is back in front. */
     private class Pending(val target: Target, val itemId: String, val at: Long)
+
+    /** The vault was unlocked in [PickerActivity]: open the list again by the form. */
+    private class Reopen(val target: Target, val at: Long)
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -95,8 +118,8 @@ class KeycoveAccessibilityService : AccessibilityService() {
         }
         val app = root?.packageName?.toString()
         if (root == null || app == null || ignored(app)) {
-            // Keycove itself in front (picking a login) keeps the plan to fill.
-            if (app != packageName) hideBubble()
+            // Keycove itself in front (its sheet) hides the tab; a plan to fill waits in pending.
+            hideBubble()
             return
         }
         pending?.let { waiting ->
@@ -135,7 +158,24 @@ class KeycoveAccessibilityService : AccessibilityService() {
             return
         }
         debug { "show for $app $domain" }
-        showBubble(Target(app, domain))
+        val at = Target(app, domain)
+        if (target != at) hideList()
+        field = focused
+        showBubble(at)
+        val now = SystemClock.elapsedRealtime()
+        reopen?.let { waiting ->
+            reopen = null
+            if (waiting.target.packageName == app && now - waiting.at < 30_000) {
+                showList()
+                return
+            }
+        }
+        // Moved on to the password after picking the username: offer that login's password.
+        val pick = lastPick
+        if (list == null && focused.isPassword && pick != null && pick !== offered && pick.target == at && now - pick.at < 5 * 60_000) {
+            offered = pick
+            showList()
+        }
     }
 
     private inline fun debug(message: () -> String) {
@@ -206,7 +246,7 @@ class KeycoveAccessibilityService : AccessibilityService() {
         return node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)
     }
 
-    // ---- The button ----
+    // ---- The edge tab ----
 
     @SuppressLint("ClickableViewAccessibility", "InflateParams")
     private fun showBubble(at: Target) {
@@ -215,16 +255,18 @@ class KeycoveAccessibilityService : AccessibilityService() {
         val manager = getSystemService(WindowManager::class.java)
         val view = LayoutInflater.from(this).inflate(R.layout.bubble, null)
         val density = resources.displayMetrics.density
+        // The window gets the tab's size itself: an inflated root without a parent loses it.
+        val tabHeight = (TAB_HEIGHT * density).toInt()
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            (TAB_WIDTH * density).toInt(),
+            tabHeight,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.END
-            x = (12 * density).toInt()
-            y = Session.prefs().getInt("bubble_y", (112 * density).toInt())
+            x = 0
+            y = Session.prefs().getInt("edge_y", (200 * density).toInt()).coerceIn(0, maxY(tabHeight))
         }
         val slop = ViewConfiguration.get(this).scaledTouchSlop
         var downY = 0f
@@ -236,22 +278,25 @@ class KeycoveAccessibilityService : AccessibilityService() {
                     downY = event.rawY
                     startY = params.y
                     dragged = false
-                    touched.animate().scaleX(0.9f).scaleY(0.9f).setDuration(80).start()
+                    touched.animate().translationX(-4 * density).setDuration(80).start()
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val moved = event.rawY - downY
-                    if (abs(moved) > slop) dragged = true
+                    if (!dragged && abs(moved) > slop) {
+                        dragged = true
+                        hideList()
+                    }
                     if (dragged) {
-                        params.y = (startY + moved).toInt().coerceAtLeast(0)
+                        params.y = (startY + moved).toInt().coerceIn(0, maxY(tabHeight))
                         manager.updateViewLayout(touched, params)
                     }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    touched.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
+                    touched.animate().translationX(0f).setDuration(120).start()
                     if (dragged) {
-                        Session.prefs().edit().putInt("bubble_y", params.y).apply()
+                        Session.prefs().edit().putInt("edge_y", params.y).apply()
                     } else if (event.action == MotionEvent.ACTION_UP) {
-                        open()
+                        tapped()
                     }
                 }
             }
@@ -259,34 +304,206 @@ class KeycoveAccessibilityService : AccessibilityService() {
         }
         try {
             manager.addView(view, params)
-            view.alpha = 0f
-            view.scaleX = 0.6f
-            view.scaleY = 0.6f
-            view.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(160).start()
+            view.translationX = 40 * density
+            view.animate().translationX(0f).setDuration(180).start()
             bubble = view
+            bubbleParams = params
         } catch (failed: Exception) {
             Log.w("Keycove", "could not show the button", failed)
         }
     }
 
+    private fun maxY(height: Int) = (resources.displayMetrics.heightPixels - height).coerceAtLeast(0)
+
     private fun hideBubble() {
+        hideList()
         val view = bubble ?: return
         bubble = null
+        bubbleParams = null
         try {
             getSystemService(WindowManager::class.java).removeView(view)
         } catch (_: Exception) {
         }
     }
 
-    private fun open() {
+    private fun tapped() {
+        // The same tap already closed the list (it was outside of it).
+        if (SystemClock.elapsedRealtime() - listClosedAt < 300) return
+        if (list != null) {
+            hideList()
+            return
+        }
+        val at = target ?: return
+        if (!isUnlocked()) {
+            hideBubble()
+            startActivity(PickerActivity.intent(this, at.packageName, at.domain, unlockOnly = true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            return
+        }
+        showList()
+    }
+
+    private fun openAll() {
         val at = target ?: return
         hideBubble()
         startActivity(PickerActivity.intent(this, at.packageName, at.domain).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
+    // ---- The list by the tab ----
+
+    private fun wantOf(node: AccessibilityNodeInfo): Want {
+        if (node.isPassword) return Want.Password
+        val described = listOfNotNull(node.hintText, node.viewIdResourceName, node.contentDescription, node.text.takeIf { node.isShowingHintText })
+            .joinToString(" ")
+            .lowercase(Locale.ROOT)
+        val code = CODE_WORDS.any { it in described } ||
+            (("code" in described || "kod" in described) && NOT_CODE_WORDS.none { it in described })
+        return if (code) Want.Code else Want.Username
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun showList() {
+        val at = target ?: return
+        val tab = bubbleParams ?: return
+        val node = field ?: return
+        if (!isUnlocked()) return
+        hideList()
+        Session.touch()
+        val want = wantOf(node)
+        val all = runCatching { items() }.getOrDefault(emptyList()).filter { it.kind == "login" && (want != Want.Code || it.hasTotp) }
+        val matches = runCatching { findLogins(at.domain, at.packageName.takeIf { at.domain == null }) }.getOrDefault(emptyList())
+            .filter { want != Want.Code || it.hasTotp }
+        val recent = matches.isEmpty()
+        val shown = (if (recent) all.sortedByDescending { it.usedAt }.take(4) else matches).toMutableList()
+        val pick = lastPick?.takeIf { it.target == at && SystemClock.elapsedRealtime() - it.at < 10 * 60_000 }
+        val picked = pick?.let { p -> shown.firstOrNull { it.id == p.itemId } ?: all.firstOrNull { it.id == p.itemId } }
+        if (picked != null) {
+            shown.removeAll { it.id == picked.id }
+            shown.add(0, picked)
+        }
+        val rows = shown.take(5).map { item ->
+            val secret = when (want) {
+                Want.Username -> null
+                Want.Password -> "••••••••"
+                Want.Code -> "••• •••"
+            }
+            EdgeList.Row(
+                item,
+                listOfNotNull(secret, item.subtitle.takeIf { it.isNotBlank() }).joinToString("  ·  "),
+                getString(R.string.edge_just_picked).takeIf { item.id == picked?.id },
+            )
+        }
+        val heading = getString(
+            when {
+                want == Want.Password -> R.string.edge_password
+                want == Want.Code -> R.string.edge_code
+                recent && rows.isNotEmpty() -> R.string.edge_recent
+                else -> R.string.edge_username
+            },
+        )
+        val place = at.domain ?: app.keycove.autofill.appLabel(this, at.packageName)
+        val builder = EdgeList(this)
+        val view = builder.build(heading, place, rows, getString(R.string.edge_none), onPick = { pickItem(it, want) }, onAll = ::openAll)
+        view.measure(View.MeasureSpec.makeMeasureSpec(builder.width, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
+        val height = view.measuredHeight
+        val screen = resources.displayMetrics.heightPixels
+        val tabCenter = tab.y + builder.dp(TAB_HEIGHT / 2)
+        val params = WindowManager.LayoutParams(
+            builder.width,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.END
+            x = builder.dp(TAB_WIDTH + 6)
+            y = (tabCenter - height / 2).coerceIn(builder.dp(32), (screen - height - builder.dp(16)).coerceAtLeast(builder.dp(32)))
+        }
+        view.setOnTouchListener { _, event ->
+            if (event.action == MotionEvent.ACTION_OUTSIDE) {
+                hideList()
+                true
+            } else {
+                false
+            }
+        }
+        try {
+            getSystemService(WindowManager::class.java).addView(view, params)
+            view.alpha = 0f
+            view.translationX = builder.dp(24).toFloat()
+            view.animate().alpha(1f).translationX(0f).setDuration(160).start()
+            list = view
+        } catch (failed: Exception) {
+            Log.w("Keycove", "could not show the list", failed)
+        }
+    }
+
+    private fun hideList() {
+        val view = list ?: return
+        list = null
+        listClosedAt = SystemClock.elapsedRealtime()
+        try {
+            getSystemService(WindowManager::class.java).removeView(view)
+        } catch (_: Exception) {
+        }
+    }
+
+    /** Types the focused field's part of [item]: its username, password or current code. */
+    private fun pickItem(item: Item, want: Want) {
+        val at = target ?: return
+        hideList()
+        val login = try {
+            credentials(item.id, true)
+        } catch (failed: KeycoveException) {
+            Toast.makeText(this, failed.message, Toast.LENGTH_SHORT).show()
+            return
+        }
+        Session.touch()
+        val node = field?.takeIf { it.refresh() } ?: rootInActiveWindow?.let(::focusedField)
+        val value = when (want) {
+            Want.Username -> login.username
+            Want.Password -> login.password
+            Want.Code -> login.totp.orEmpty()
+        }
+        if (value.isEmpty()) {
+            Toast.makeText(this, if (want == Want.Username) R.string.edge_no_username else R.string.could_not_fill, Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (node == null || !setText(node, value)) {
+            Toast.makeText(this, R.string.could_not_fill, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val pick = Pick(at, item.id, SystemClock.elapsedRealtime())
+        lastPick = pick
+        // Offered already for this field: the next password field gets it on its own.
+        if (want != Want.Username) offered = pick
+        if (want == Want.Password) {
+            login.totp?.let {
+                Clipboard.copy(this, "Code", it, secret = true)
+                Toast.makeText(this, R.string.code_copied, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     companion object {
         private var instance: KeycoveAccessibilityService? = null
         private var pending: Pending? = null
+        private var reopen: Reopen? = null
+
+        private const val TAB_WIDTH = 46
+        private const val TAB_HEIGHT = 64
+
+        private val CODE_WORDS = listOf(
+            "otp", "2fa", "totp", "mfa", "one-time", "one time", "onetime", "verification", "verify",
+            "authenticator", "doğrulama", "dogrulama", "tek kullanımlık", "güvenlik kodu",
+        )
+        private val NOT_CODE_WORDS = listOf("promo", "coupon", "kupon", "zip", "postal", "posta", "country", "ülke", "referral", "invite", "davet", "discount", "indirim")
+
+        /** Called by [PickerActivity] once the vault is unlocked: open the list again by the form. */
+        fun listWhenBack(packageName: String, domain: String?) {
+            reopen = Reopen(Target(packageName, domain), SystemClock.elapsedRealtime())
+        }
 
         /** Called by [PickerActivity]: type this login into the form once it is back. */
         fun fillWhenBack(packageName: String, domain: String?, itemId: String) {

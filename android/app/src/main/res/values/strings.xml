@@ -152,4 +152,12 @@
     <string name="remove_vault_q">Remove the vault?</string>
     <string name="remove_vault_warning">Everything in Keycove on this phone is deleted. Make sure you have a backup or another device with this vault.</string>
     <string name="remove">Remove</string>
+    <string name="edge_username">Username</string>
+    <string name="edge_password">Password</string>
+    <string name="edge_code">One-time code</string>
+    <string name="edge_recent">Recently used</string>
+    <string name="edge_just_picked">Just picked</string>
+    <string name="edge_all">All logins…</string>
+    <string name="edge_none">No login saved yet.</string>
+    <string name="edge_no_username">This login has no username.</string>
 </resources>

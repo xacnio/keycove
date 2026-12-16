@@ -146,4 +146,12 @@
     <string name="remove_vault_q">Kasa kaldırılsın mı?</string>
     <string name="remove_vault_warning">Bu telefondaki Keycove’da ne varsa silinir. Bu kasanın bir yedeği ya da başka bir cihazda kopyası olduğundan emin ol.</string>
     <string name="remove">Kaldır</string>
+    <string name="edge_username">Kullanıcı adı</string>
+    <string name="edge_password">Parola</string>
+    <string name="edge_code">Tek kullanımlık kod</string>
+    <string name="edge_recent">Son kullanılanlar</string>
+    <string name="edge_just_picked">Az önce</string>
+    <string name="edge_all">Tüm girişler…</string>
+    <string name="edge_none">Henüz kayıtlı giriş yok.</string>
+    <string name="edge_no_username">Bu girişte kullanıcı adı yok.</string>
 </resources>

@@ -24,7 +24,7 @@ class KeycoveAutofillService : AutofillService() {
     override fun onFillRequest(request: FillRequest, cancellationSignal: CancellationSignal, callback: FillCallback) {
         try {
             val form = Form.parse(request.fillContexts.map { it.structure })
-            if (form.isEmpty || form.packageName == packageName) {
+            if (form.isEmpty || skipped(form.packageName)) {
                 callback.onSuccess(null)
                 return
             }
@@ -53,7 +53,7 @@ class KeycoveAutofillService : AutofillService() {
 
     override fun onSaveRequest(request: SaveRequest, callback: SaveCallback) {
         val form = Form.parse(request.fillContexts.map { it.structure })
-        if (form.password.isNullOrEmpty() || form.packageName == packageName) {
+        if (form.password.isNullOrEmpty() || skipped(form.packageName)) {
             callback.onSuccess()
             return
         }
@@ -67,6 +67,17 @@ class KeycoveAutofillService : AutofillService() {
     }
 
     private fun appLabel(packageName: String): String = appLabel(this, packageName)
+
+    /** Keycove itself, and the phone's own screens: a screen lock PIN is not a login. */
+    private fun skipped(app: String) = app == packageName || app in SYSTEM_APPS
+
+    private companion object {
+        val SYSTEM_APPS = setOf(
+            "android", "com.android.settings", "com.android.systemui", "com.android.permissioncontroller",
+            "com.google.android.permissioncontroller", "com.samsung.android.biometrics.app.setting",
+            "com.android.keyguard", "com.samsung.android.app.settings",
+        )
+    }
 }
 
 fun appLabel(context: android.content.Context, packageName: String): String = try {

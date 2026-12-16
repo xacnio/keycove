@@ -1,16 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="wrap_content"
-    android:layout_height="wrap_content"
+    android:layout_width="46dp"
+    android:layout_height="64dp"
+    android:background="@drawable/edge_tab_bg"
     android:contentDescription="@string/bubble_description"
-    android:padding="6dp">
+    android:elevation="6dp">
 
     <ImageView
-        android:layout_width="46dp"
-        android:layout_height="46dp"
-        android:background="@drawable/bubble_bg"
-        android:elevation="6dp"
+        android:layout_width="28dp"
+        android:layout_height="28dp"
+        android:layout_gravity="center_vertical"
+        android:layout_marginStart="11dp"
         android:importantForAccessibility="no"
-        android:padding="10dp"
         android:src="@drawable/ic_logo" />
 </FrameLayout>

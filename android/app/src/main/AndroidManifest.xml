@@ -39,7 +39,7 @@
             android:exported="false"
             android:excludeFromRecents="true"
             android:taskAffinity=""
-            android:theme="@style/Theme.Keycove.Sheet"
+            android:theme="@style/Theme.Keycove.Overlay"
             android:windowSoftInputMode="adjustResize" />
 
         <!-- Saves what was typed into a sign-in form. -->
@@ -58,7 +58,7 @@
             android:excludeFromRecents="true"
             android:launchMode="singleInstance"
             android:taskAffinity="app.keycove.picker"
-            android:theme="@style/Theme.Keycove.Sheet"
+            android:theme="@style/Theme.Keycove.Overlay"
             android:windowSoftInputMode="adjustResize" />
 
         <service

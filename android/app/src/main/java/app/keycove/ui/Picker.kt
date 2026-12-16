@@ -8,10 +8,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -43,7 +41,7 @@ import uniffi.keycove_mobile.Item
 
 /** The vault's lock screen first when it is locked, then [content]. */
 @Composable
-fun UnlockedOr(activity: FragmentActivity, subtitle: String?, content: @Composable () -> Unit) {
+fun UnlockedOr(activity: FragmentActivity, subtitle: String?, compact: Boolean = false, content: @Composable () -> Unit) {
     val state by Session.state.collectAsState()
     when (state) {
         VaultState.Unlocked -> content()
@@ -54,12 +52,14 @@ fun UnlockedOr(activity: FragmentActivity, subtitle: String?, content: @Composab
             biometricAvailable = remember { Biometric.canUnlock(activity) },
             onBiometric = { onError -> Biometric.unlock(activity, onUnlocked = {}, onError = onError) },
             subtitle = subtitle,
+            compact = compact,
         )
     }
 }
 
 /**
  * Choosing a login to fill: the ones for this site or app first, then a search through all.
+ * Shown inside a [BottomSheet].
  */
 @Composable
 fun PickerScreen(title: String, subtitle: String?, matches: List<Item>, onPick: (Item) -> Unit, onClose: () -> Unit) {
@@ -68,59 +68,57 @@ fun PickerScreen(title: String, subtitle: String?, matches: List<Item>, onPick: 
     var query by remember { mutableStateOf("") }
     val logins = remember(all) { all.filter { it.kind == "login" } }
     val found = remember(logins, query) { if (query.isBlank()) emptyList() else logins.filter { it.fits(query) } }
-    Backdrop {
-        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
-            Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Logo(30)
-                Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                    Text(title, style = MaterialTheme.typography.titleMedium)
-                    if (!subtitle.isNullOrBlank()) Text(subtitle, color = Palette.Mute, style = MaterialTheme.typography.bodySmall)
-                }
-                IconButton(onClick = onClose) { Icon(Icons.Outlined.Close, stringResource(R.string.close), tint = Palette.Dim) }
+    Column(Modifier.fillMaxSize().navigationBarsPadding()) {
+        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Logo(30)
+            Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                if (!subtitle.isNullOrBlank()) Text(subtitle, color = Palette.Mute, style = MaterialTheme.typography.bodySmall)
             }
-            TextField(
-                value = query,
-                onValueChange = { query = it },
-                modifier = Modifier.fillMaxWidth().padding(16.dp).border(1.dp, Palette.Line, FieldShape),
-                placeholder = { Text(stringResource(R.string.search_logins), color = Palette.Mute) },
-                leadingIcon = { Icon(Icons.Outlined.Search, null, tint = Palette.Mute) },
-                singleLine = true,
-                shape = FieldShape,
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = Palette.Field,
-                    unfocusedContainerColor = Palette.Field,
-                    focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent,
-                    cursorColor = Palette.Accent,
-                ),
-            )
-            LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
-                if (query.isBlank()) {
-                    if (matches.isNotEmpty()) {
-                        item { SectionLabel(stringResource(R.string.suggested), Modifier.padding(start = 8.dp)) }
-                        items(matches, key = { "m" + it.id }) { ItemRow(it) { onPick(it) } }
-                    } else {
-                        item {
-                            Text(
-                                stringResource(R.string.no_match_here),
-                                color = Palette.Mute,
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.padding(12.dp),
-                            )
-                        }
-                    }
-                    val rest = logins.filter { login -> matches.none { it.id == login.id } }
-                    if (rest.isNotEmpty()) {
-                        item { SectionLabel(stringResource(R.string.all_logins), Modifier.padding(start = 8.dp, top = 12.dp)) }
-                        items(rest, key = { "a" + it.id }) { ItemRow(it) { onPick(it) } }
-                    }
+            IconButton(onClick = onClose) { Icon(Icons.Outlined.Close, stringResource(R.string.close), tint = Palette.Dim) }
+        }
+        TextField(
+            value = query,
+            onValueChange = { query = it },
+            modifier = Modifier.fillMaxWidth().padding(16.dp).border(1.dp, Palette.Line, FieldShape),
+            placeholder = { Text(stringResource(R.string.search_logins), color = Palette.Mute) },
+            leadingIcon = { Icon(Icons.Outlined.Search, null, tint = Palette.Mute) },
+            singleLine = true,
+            shape = FieldShape,
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = Palette.Field,
+                unfocusedContainerColor = Palette.Field,
+                focusedIndicatorColor = Color.Transparent,
+                unfocusedIndicatorColor = Color.Transparent,
+                cursorColor = Palette.Accent,
+            ),
+        )
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
+            if (query.isBlank()) {
+                if (matches.isNotEmpty()) {
+                    item { SectionLabel(stringResource(R.string.suggested), Modifier.padding(start = 8.dp)) }
+                    items(matches, key = { "m" + it.id }) { ItemRow(it) { onPick(it) } }
                 } else {
-                    items(found, key = { it.id }) { ItemRow(it) { onPick(it) } }
-                    if (found.isEmpty()) {
-                        item {
-                            Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(stringResource(R.string.no_results), style = MaterialTheme.typography.titleSmall)
-                            }
+                    item {
+                        Text(
+                            stringResource(R.string.no_match_here),
+                            color = Palette.Mute,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(12.dp),
+                        )
+                    }
+                }
+                val rest = logins.filter { login -> matches.none { it.id == login.id } }
+                if (rest.isNotEmpty()) {
+                    item { SectionLabel(stringResource(R.string.all_logins), Modifier.padding(start = 8.dp, top = 12.dp)) }
+                    items(rest, key = { "a" + it.id }) { ItemRow(it) { onPick(it) } }
+                }
+            } else {
+                items(found, key = { it.id }) { ItemRow(it) { onPick(it) } }
+                if (found.isEmpty()) {
+                    item {
+                        Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(stringResource(R.string.no_results), style = MaterialTheme.typography.titleSmall)
                         }
                     }
                 }

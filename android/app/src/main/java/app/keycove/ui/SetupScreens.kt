@@ -324,6 +324,8 @@ fun UnlockScreen(
     onBiometric: (onError: (String) -> Unit) -> Unit,
     subtitle: String? = null,
     onUnlocked: () -> Unit = { Session.refresh() },
+    /** Inside a [BottomSheet]: no backdrop or status bar room of its own. */
+    compact: Boolean = false,
 ) {
     var password by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -352,20 +354,20 @@ fun UnlockScreen(
     LaunchedEffect(biometricAvailable) {
         if (biometricAvailable) onBiometric { error = it }
     }
-    Backdrop {
+    val body: @Composable () -> Unit = {
         Column(
             Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
+                .then(if (compact) Modifier else Modifier.statusBarsPadding())
                 .navigationBarsPadding()
-                .imePadding()
+                .then(if (compact) Modifier else Modifier.imePadding())
                 .verticalScroll(rememberScrollState())
                 .padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Spacer(Modifier.height(72.dp))
-            Logo(68)
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(if (compact) 8.dp else 72.dp))
+            Logo(if (compact) 54 else 68)
+            Spacer(Modifier.height(if (compact) 14.dp else 20.dp))
             Text(stringResource(R.string.welcome_back), style = MaterialTheme.typography.headlineSmall)
             Spacer(Modifier.height(6.dp))
             Text(subtitle ?: stringResource(R.string.unlock_hint), color = Palette.Dim, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
@@ -392,4 +394,5 @@ fun UnlockScreen(
             }
         }
     }
+    if (compact) body() else Backdrop { body() }
 }

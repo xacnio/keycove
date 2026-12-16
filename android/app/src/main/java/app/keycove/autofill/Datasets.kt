@@ -50,7 +50,10 @@ object Datasets {
         )
         val content = InlineSuggestionUi.newContentBuilder(attribution)
             .setTitle(title)
-            .setStartIcon(Icon.createWithResource(context, R.drawable.ic_inline))
+            .setStartIcon(
+                // Keyboards tint chip icons; keep the logo's own colours.
+                Icon.createWithResource(context, R.drawable.ic_inline).setTintBlendMode(android.graphics.BlendMode.DST),
+            )
         if (!subtitle.isNullOrBlank()) content.setSubtitle(subtitle)
         val slice: Slice = content.build().slice
         return InlinePresentation(slice, spec, pinned)

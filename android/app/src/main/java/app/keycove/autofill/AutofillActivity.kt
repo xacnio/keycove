@@ -17,6 +17,7 @@ import app.keycove.R
 import app.keycove.Session
 import app.keycove.VaultState
 import app.keycove.keycoveWindow
+import app.keycove.ui.BottomSheet
 import app.keycove.ui.KeycoveTheme
 import app.keycove.ui.PickerScreen
 import app.keycove.ui.UnlockedOr
@@ -38,14 +39,16 @@ class AutofillActivity : FragmentActivity() {
         val place = form.webDomain ?: appLabel(this, form.packageName)
         setContent {
             KeycoveTheme {
-                UnlockedOr(this, getString(R.string.unlock_to_fill, place)) {
-                    val state by Session.state.collectAsState()
-                    val matches = remember(state) { matches() }
-                    LaunchedEffect(matches) {
-                        if (auto && matches.size == 1) pick(matches[0])
-                    }
-                    if (!(auto && matches.size == 1)) {
-                        PickerScreen(getString(R.string.fill_with_keycove), place, matches, ::pick) { finish() }
+                BottomSheet(onClosed = ::finish) { close ->
+                    UnlockedOr(this, getString(R.string.unlock_to_fill, place), compact = true) {
+                        val state by Session.state.collectAsState()
+                        val matches = remember(state) { matches() }
+                        LaunchedEffect(matches) {
+                            if (auto && matches.size == 1) pick(matches[0])
+                        }
+                        if (!(auto && matches.size == 1)) {
+                            PickerScreen(getString(R.string.fill_with_keycove), place, matches, ::pick, close)
+                        }
                     }
                 }
             }
