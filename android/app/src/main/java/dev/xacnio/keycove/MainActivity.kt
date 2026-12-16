@@ -6,6 +6,14 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -91,10 +99,14 @@ private fun Vault() {
         onPauseOrDispose { }
     }
     val autofillOn = remember(resumed) { Features.autofillOn(context) || Features.accessibilityOn(context) }
+    // Which way the last move went: a new screen slides in from the right, back slides it away.
+    var forward by remember { mutableStateOf(true) }
     fun push(screen: String) {
+        forward = true
         stack = stack + screen
     }
     fun pop() {
+        forward = false
         val left = stack.last()
         stack = stack.dropLast(1).ifEmpty { listOf("home") }
         // A screen that is gone for good starts fresh next time.
@@ -103,7 +115,25 @@ private fun Vault() {
     // Composed before the screen, so a screen's own back handling (a sheet, a dialog) comes first.
     BackHandler(enabled = stack.size > 1) { pop() }
     val top = stack.last()
-    screens.SaveableStateProvider(top) { Screen(top, autofillOn, ::push, ::pop) }
+    AnimatedContent(
+        targetState = top,
+        transitionSpec = {
+            val move = tween<androidx.compose.ui.unit.IntOffset>(320, easing = FastOutSlowInEasing)
+            val fade = tween<Float>(220)
+            if (forward) {
+                (slideInHorizontally(move) { it } + fadeIn(fade, initialAlpha = 0.6f))
+                    .togetherWith(slideOutHorizontally(move) { -it / 4 } + fadeOut(fade, targetAlpha = 0.6f))
+            } else {
+                // Going back, the leaving screen stays on top and slides away to the right.
+                (slideInHorizontally(move) { -it / 4 } + fadeIn(fade, initialAlpha = 0.6f))
+                    .togetherWith(slideOutHorizontally(move) { it } + fadeOut(fade, targetAlpha = 0.6f))
+                    .apply { targetContentZIndex = -1f }
+            }
+        },
+        label = "screens",
+    ) { route ->
+        screens.SaveableStateProvider(route) { Screen(route, autofillOn, ::push, ::pop) }
+    }
 }
 
 @Composable

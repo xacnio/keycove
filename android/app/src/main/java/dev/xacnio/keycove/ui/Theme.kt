@@ -19,6 +19,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.sp
 import dev.xacnio.keycove.R
 import androidx.compose.foundation.Image
@@ -111,7 +112,14 @@ private fun colors() = darkColorScheme(
 
 @Composable
 fun KeycoveTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = colors(), typography = typography, content = content)
+    // A phone set to large text (Samsung ships 1.3x on some models) wraps every row of this
+    // dense UI. Follow the setting, but only a third of the way, and never past 1.15x.
+    val density = LocalDensity.current
+    val scale = density.fontScale
+    val tamed = if (scale <= 1f) scale else minOf(1f + (scale - 1f) / 3f, 1.15f)
+    CompositionLocalProvider(LocalDensity provides Density(density.density, tamed)) {
+        MaterialTheme(colorScheme = colors(), typography = typography, content = content)
+    }
 }
 
 /**
@@ -123,8 +131,16 @@ fun Backdrop(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> 
     val wallpaper = Look.wallpaper
     val version = Look.pictureVersion
     val side = with(LocalDensity.current) { LocalConfiguration.current.let { maxOf(it.screenWidthDp, it.screenHeightDp).dp.roundToPx() } }
-    val picture by produceState<ImageBitmap?>(null, wallpaper, version) {
-        value = if (wallpaper is Look.Wallpaper.Clouds) null else withContext(Dispatchers.IO) { Look.loadBitmap(wallpaper, side)?.asImageBitmap() }
+    // Every screen draws its own Backdrop: the decoded picture is kept, so a new screen shows it
+    // on its first frame instead of a dark flash while it decodes again.
+    val key = BackdropKey(wallpaper, version, side)
+    val picture by produceState(BackdropCache.get(key), key) {
+        if (wallpaper is Look.Wallpaper.Clouds) {
+            value = null
+        } else if (BackdropCache.get(key) == null) {
+            value = withContext(Dispatchers.IO) { Look.loadBitmap(wallpaper, side)?.asImageBitmap() }
+            BackdropCache.put(key, value)
+        }
     }
     Box(modifier.fillMaxSize().background(Palette.Background)) {
         val shown = picture
@@ -154,6 +170,24 @@ fun Backdrop(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> 
             )
         }
         CompositionLocalProvider(LocalContentColor provides Palette.Text) { content() }
+    }
+}
+
+private data class BackdropKey(val wallpaper: Look.Wallpaper, val version: Int, val side: Int)
+
+/** The last decoded background picture; one at a time, as only one background is in use. */
+private object BackdropCache {
+    private var key: BackdropKey? = null
+    private var bitmap: ImageBitmap? = null
+
+    @Synchronized
+    fun get(wanted: BackdropKey): ImageBitmap? = if (wanted == key) bitmap else null
+
+    @Synchronized
+    fun put(newKey: BackdropKey, newBitmap: ImageBitmap?) {
+        if (newBitmap == null) return
+        key = newKey
+        bitmap = newBitmap
     }
 }
 
