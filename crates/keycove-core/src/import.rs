@@ -6,6 +6,8 @@
 //! * CSV from browsers and password managers (Chrome, Edge, Firefox, Bitwarden, 1Password,
 //!   Proton Pass, KeePass, Kaspersky web), matched by column names.
 //! * Plain lists of `otpauth://` links (Aegis, 2FAS and most authenticator exports).
+//! * Kaspersky Password Manager encrypted vault backups (`.edb`), opened with the main password:
+//!   see [`kaspersky_vault`]. Unlike the text export they carry authenticator keys and passkeys.
 //!
 //! The export is plaintext, so the caller should hold it in protected memory and delete the
 //! file afterwards. Parsing copies values straight into [`SecretString`]s; scratch strings are
@@ -17,11 +19,14 @@ use crate::totp::Totp;
 use crate::SecretString;
 use zeroize::Zeroizing;
 
+pub mod kaspersky_vault;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
     KasperskyText,
     Csv,
     OtpAuthList,
+    KasperskyVault,
 }
 
 pub struct Imported {
@@ -29,6 +34,8 @@ pub struct Imported {
     pub items: Vec<(Overview, Details)>,
     /// Records that held nothing worth keeping, or could not be read.
     pub skipped: usize,
+    /// Attached files and pictures the source held; Keycove doesn't import them.
+    pub files: usize,
 }
 
 impl std::fmt::Debug for Imported {
@@ -37,6 +44,7 @@ impl std::fmt::Debug for Imported {
             .field("format", &self.format)
             .field("items", &self.items.len())
             .field("skipped", &self.skipped)
+            .field("files", &self.files)
             .finish()
     }
 }
@@ -213,6 +221,7 @@ fn kaspersky_text(data: &str) -> Imported {
         format: Format::KasperskyText,
         items,
         skipped,
+        files: 0,
     }
 }
 
@@ -353,6 +362,7 @@ fn csv(data: &str) -> Option<Imported> {
         format: Format::Csv,
         items,
         skipped,
+        files: 0,
     })
 }
 
@@ -489,6 +499,7 @@ fn otpauth_list(data: &str) -> Imported {
         format: Format::OtpAuthList,
         items,
         skipped,
+        files: 0,
     }
 }
 

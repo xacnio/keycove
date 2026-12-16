@@ -4140,7 +4140,10 @@ dependencies = [
 name = "keycove-core"
 version = "0.1.0"
 dependencies = [
+ "aes",
+ "base64 0.22.1",
  "bip39",
+ "cbc",
  "flate2",
  "hmac 0.13.0",
  "keycove-crypto",
