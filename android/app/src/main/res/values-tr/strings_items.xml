@@ -61,6 +61,8 @@
     <!-- Editor -->
     <string name="itm_new_item">Yeni öğe</string>
     <string name="itm_edit_item">Öğeyi düzenle</string>
+    <string name="itm_kind">Tür</string>
+    <string name="itm_change_kind">Değiştir</string>
     <string name="itm_type">Tür</string>
     <string name="itm_discard_q">Değişiklikler silinsin mi?</string>
     <string name="itm_discard_text">Bu öğedeki değişikliklerin kaydedilmedi.</string>

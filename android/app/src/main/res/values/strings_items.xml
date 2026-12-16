@@ -61,6 +61,8 @@
     <!-- Editor -->
     <string name="itm_new_item">New item</string>
     <string name="itm_edit_item">Edit item</string>
+    <string name="itm_kind">Kind</string>
+    <string name="itm_change_kind">Change</string>
     <string name="itm_type">Type</string>
     <string name="itm_discard_q">Discard changes?</string>
     <string name="itm_discard_text">Your changes to this item haven’t been saved.</string>
