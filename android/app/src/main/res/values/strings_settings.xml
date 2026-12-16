@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Settings home -->
+    <string name="settings_home_intro">Everything Keycove does on this phone, sorted by topic. Tap one to see and change it.</string>
+    <string name="settings_autofill">Autofill</string>
+    <string name="settings_sync_backup">Sync and backup</string>
+    <string name="settings_app">App</string>
+    <string name="settings_language">Language</string>
+    <string name="settings_language_system">%1$s, the phone’s language</string>
+    <string name="settings_version">Version %1$s</string>
+    <string name="settings_danger">Danger zone</string>
+
+    <!-- One-line summaries on the home -->
+    <string name="settings_state_on">on</string>
+    <string name="settings_state_off">off</string>
+    <string name="settings_sum_autofill">Autofill %1$s</string>
+    <string name="settings_sum_floating">Floating button %1$s</string>
+    <string name="settings_sum_lock_minutes">Locks after %1$d min</string>
+    <string name="settings_sum_lock_hour">Locks after an hour</string>
+    <string name="settings_sum_lock_never">Locks only by hand</string>
+    <string name="settings_sum_fingerprint">Fingerprint</string>
+    <string name="settings_sum_drive_off">Google Drive not connected</string>
+    <string name="settings_sum_drive_synced">Google Drive · synced %1$s</string>
+    <string name="settings_sum_drive_never">Google Drive · not synced yet</string>
+    <string name="settings_sum_drive_syncing">Google Drive · syncing…</string>
+    <string name="settings_sum_drive_problem">Google Drive · needs your attention</string>
+    <string name="settings_sum_tools">Generator, security check</string>
+    <string name="settings_sum_section_locked">Protected section locked</string>
+    <string name="settings_sum_section_open">Protected section open</string>
+    <string name="settings_sum_trash_empty">Trash empty</string>
+    <plurals name="settings_sum_trash">
+        <item quantity="one">%d in the trash</item>
+        <item quantity="other">%d in the trash</item>
+    </plurals>
+
+    <!-- Autofill -->
+    <string name="settings_autofill_intro">Keycove can fill your logins in other apps and browsers in two ways. Turn on one or both.</string>
+    <string name="settings_autofill_note">Android allows one autofill service at a time. Choosing Keycove replaces the current one, such as Google’s.</string>
+    <string name="settings_floating_note">For apps and browsers where autofill doesn’t show up. Android asks for accessibility access so Keycove can notice sign-in fields.</string>
+
+    <!-- Security -->
+    <string name="settings_security_intro">Keycove locks itself, so no one can open your vault on a phone left unlocked.</string>
+    <string name="settings_locking">Locking</string>
+    <string name="settings_auto_lock">Lock automatically</string>
+    <string name="settings_lock_with_screen_text">Also locks as soon as the phone goes to sleep.</string>
+    <string name="settings_unlocking">Unlocking</string>
+    <string name="settings_fingerprint">Fingerprint unlock</string>
+    <string name="settings_fingerprint_on_text">Set up by itself after you unlock with your master password. Nothing to switch on.</string>
+    <string name="settings_fingerprint_off_text">This phone has no fingerprint or face unlock yet. Add one in Android’s settings to use it here.</string>
+    <string name="settings_master_note">Your master password always works, also when fingerprint unlock can’t be used.</string>
+
+    <!-- Sync and backup -->
+    <string name="settings_sync_intro">Keep this phone and your other devices in step through Google Drive, or move the vault by hand with a backup file.</string>
+    <string name="settings_sync_note">Keycove syncs by itself shortly after each change.</string>
+    <string name="settings_drive_disconnect_text">Stops syncing. What’s on this phone and in your Drive stays.</string>
+    <string name="settings_backup_files">Backup files</string>
+    <string name="settings_backup_note">Backup files also open in Keycove on your computer. Keep them somewhere safe.</string>
+
+    <!-- Appearance -->
+    <string name="settings_appearance_intro">The colour and background Keycove uses. The desktop app has the same choices.</string>
+    <string name="settings_other_devices">Other devices</string>
+    <string name="accent_indigo">Indigo</string>
+    <string name="accent_blue">Blue</string>
+    <string name="accent_cyan">Cyan</string>
+    <string name="accent_green">Green</string>
+    <string name="accent_amber">Amber</string>
+    <string name="accent_orange">Orange</string>
+    <string name="accent_pink">Pink</string>
+    <string name="accent_red">Red</string>
+
+    <!-- Tools -->
+    <string name="settings_tools_intro">Helpers that work on your whole vault.</string>
+</resources>

@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,9 +25,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudSync
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.outlined.Devices
+import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.LinkOff
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -49,7 +51,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -57,12 +58,18 @@ import dev.xacnio.keycove.Look
 import dev.xacnio.keycove.R
 import dev.xacnio.keycove.sync.CloudSync
 import dev.xacnio.keycove.sync.GoogleAuth
+import dev.xacnio.keycove.ui.settings.Chevron
+import dev.xacnio.keycove.ui.settings.Hue
+import dev.xacnio.keycove.ui.settings.RowDivider
+import dev.xacnio.keycove.ui.settings.SettingRow
+import dev.xacnio.keycove.ui.settings.Spinner
+import dev.xacnio.keycove.ui.settings.SwitchSettingRow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** Google Drive: connect, see when it last synced, sync now, disconnect. */
 @Composable
-fun SyncSection(toast: (String) -> Unit) {
+fun DrivePanel(toast: (String) -> Unit) {
     val status by CloudSync.status.collectAsState()
     var connecting by remember { mutableStateOf(false) }
     val signIn = GoogleAuth.rememberSignIn(
@@ -77,90 +84,86 @@ fun SyncSection(toast: (String) -> Unit) {
             if (message != null) toast(message)
         },
     )
-    SectionLabel(stringResource(R.string.section_sync))
     Panel {
         if (!status.connected) {
-            Row(
-                Modifier.fillMaxWidth().clickable(enabled = !connecting) {
+            SettingRow(
+                stringResource(R.string.drive_connect),
+                stringResource(R.string.drive_connect_text),
+                Icons.Outlined.CloudSync,
+                Hue.Sync,
+                enabled = !connecting,
+                onClick = {
                     connecting = true
                     signIn()
-                }.padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                Icon(Icons.Outlined.CloudSync, null, tint = Palette.AccentText)
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.drive_connect), style = MaterialTheme.typography.titleSmall)
-                    Text(stringResource(R.string.drive_connect_text), color = Palette.Mute, style = MaterialTheme.typography.bodySmall)
-                }
-                if (connecting) CircularProgressIndicator(Modifier.size(20.dp), color = Palette.AccentText, strokeWidth = 2.dp)
-            }
+                },
+            ) { if (connecting) Spinner() else Chevron() }
             return@Panel
         }
-        Row(
-            Modifier.fillMaxWidth().padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Icon(Icons.Outlined.CloudSync, null, tint = if (status.error != null) Palette.Warn else Palette.Success)
-            Column(Modifier.weight(1f)) {
-                Text(stringResource(R.string.google_drive), style = MaterialTheme.typography.titleSmall)
-                if (status.email.isNotEmpty()) {
-                    Text(status.email, color = Palette.Dim, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                val line = when {
-                    status.busy -> stringResource(R.string.drive_syncing)
-                    status.error != null -> status.error!!
-                    status.lastSync > 0 -> stringResource(
-                        R.string.drive_last_sync,
-                        DateUtils.getRelativeTimeSpanString(status.lastSync, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString(),
-                    )
-                    else -> stringResource(R.string.drive_never)
-                }
-                Text(line, color = if (status.error != null && !status.busy) Palette.Warn else Palette.Mute, style = MaterialTheme.typography.bodySmall)
-            }
-            if (status.busy) CircularProgressIndicator(Modifier.size(20.dp), color = Palette.AccentText, strokeWidth = 2.dp)
+        val problem = status.error != null && !status.busy
+        val line = when {
+            status.busy -> stringResource(R.string.drive_syncing)
+            status.error != null -> status.error!!
+            status.lastSync > 0 -> stringResource(R.string.drive_last_sync, relativeTime(status.lastSync))
+            else -> stringResource(R.string.drive_never)
         }
-        HorizontalDivider(color = Palette.Line)
-        Row(Modifier.fillMaxWidth()) {
-            val again = status.needsSignIn
-            Text(
-                stringResource(if (again) R.string.drive_allow_again else R.string.drive_sync_now),
-                color = Palette.AccentText,
-                style = MaterialTheme.typography.labelLarge,
-                modifier = Modifier.weight(1f).clickable(enabled = !status.busy) {
-                    if (again) signIn() else CloudSync.now()
-                }.padding(16.dp),
-            )
-            Text(
-                stringResource(R.string.drive_disconnect),
-                color = Palette.Danger,
-                style = MaterialTheme.typography.labelLarge,
-                modifier = Modifier.clickable { CloudSync.disconnect() }.padding(16.dp),
-            )
-        }
+        SettingRow(
+            stringResource(R.string.google_drive),
+            status.email.ifEmpty { null },
+            Icons.Outlined.CloudDone,
+            if (problem) Palette.Warn else Palette.Success,
+            detail = line,
+            detailColor = if (problem) Palette.Warn else Palette.Mute,
+        )
+        RowDivider()
+        val again = status.needsSignIn
+        SettingRow(
+            stringResource(if (again) R.string.drive_allow_again else R.string.drive_sync_now),
+            icon = if (again) Icons.Outlined.Key else Icons.Outlined.Sync,
+            tint = Palette.AccentText,
+            enabled = !status.busy,
+            onClick = { if (again) signIn() else CloudSync.now() },
+        ) { if (status.busy) Spinner() }
+        RowDivider()
+        SettingRow(
+            stringResource(R.string.drive_disconnect),
+            stringResource(R.string.settings_drive_disconnect_text),
+            Icons.Outlined.LinkOff,
+            Palette.Danger,
+            titleColor = Palette.Danger,
+            onClick = { CloudSync.disconnect() },
+        )
     }
 }
 
-/** The accent and the background, the same choices as on the desktop, and whether they sync. */
+/** One line for the settings home: where the vault syncs and when it last did. */
+@Composable
+fun syncSummary(): String {
+    val status by CloudSync.status.collectAsState()
+    return when {
+        !status.connected -> stringResource(R.string.settings_sum_drive_off)
+        status.busy -> stringResource(R.string.settings_sum_drive_syncing)
+        status.error != null -> stringResource(R.string.settings_sum_drive_problem)
+        status.lastSync > 0 -> stringResource(R.string.settings_sum_drive_synced, relativeTime(status.lastSync))
+        else -> stringResource(R.string.settings_sum_drive_never)
+    }
+}
+
+private fun relativeTime(time: Long): String =
+    DateUtils.getRelativeTimeSpanString(time, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString()
+
+/** The accent colours, the desktop's, with the chosen one named under them. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun AppearanceSection(toast: (String) -> Unit) {
+fun AccentPanel() {
     val choice = Look.choice
-    var sync by remember { mutableStateOf(Look.sync) }
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
-        if (uri != null) Look.choosePicture(uri)?.let(toast)
-    }
-    SectionLabel(stringResource(R.string.section_appearance))
     Panel {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(stringResource(R.string.accent_colour), style = MaterialTheme.typography.titleSmall)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 for ((id, rgb) in Look.ACCENTS) {
                     val selected = id == choice.accent
                     Box(
                         Modifier
-                            .size(34.dp)
+                            .size(38.dp)
                             .clip(CircleShape)
                             .background(Color((0xFF shl 24) or rgb))
                             .border(2.dp, if (selected) Color.White else Color.Transparent, CircleShape)
@@ -171,42 +174,89 @@ fun AppearanceSection(toast: (String) -> Unit) {
                     }
                 }
             }
-            Text(stringResource(R.string.background), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 4.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                for (backdrop in Look.BACKDROPS) {
-                    WallpaperTile(backdropLabel(backdrop), backdrop == choice.wallpaper, onClick = { Look.setWallpaper(backdrop) }) {
-                        CloudsPreview(backdrop)
-                    }
-                }
-                for (photo in Look.PHOTOS) {
-                    val id = "photo:$photo"
-                    WallpaperTile(photoLabel(photo), id == choice.wallpaper, onClick = { Look.setWallpaper(id) }) {
-                        PicturePreview(Look.Wallpaper.Photo(photo))
-                    }
-                }
-                val custom = Look.wallpaper as? Look.Wallpaper.Custom
-                WallpaperTile(stringResource(R.string.your_picture), custom != null, onClick = {
-                    pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                }) {
-                    if (custom != null) {
-                        PicturePreview(custom)
-                    } else {
-                        Box(Modifier.fillMaxSize().background(Palette.Raised), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Outlined.AddPhotoAlternate, null, tint = Palette.Dim)
-                        }
-                    }
+            Text(accentLabel(choice.accent), color = Palette.Dim, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+/** The backgrounds: colour clouds, the pictures that come with Keycove, or one of the person's own. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun BackgroundPanel(toast: (String) -> Unit) {
+    val choice = Look.choice
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
+        if (uri != null) Look.choosePicture(uri)?.let(toast)
+    }
+    Panel {
+        FlowRow(
+            Modifier.padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            for (backdrop in Look.BACKDROPS) {
+                WallpaperTile(backdropLabel(backdrop), backdrop == choice.wallpaper, onClick = { Look.setWallpaper(backdrop) }) {
+                    CloudsPreview(backdrop)
                 }
             }
-        }
-        HorizontalDivider(color = Palette.Line)
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-            SwitchRow(stringResource(R.string.look_sync), sync, stringResource(R.string.look_sync_text)) {
-                sync = it
-                Look.sync = it
+            for (photo in Look.PHOTOS) {
+                val id = "photo:$photo"
+                WallpaperTile(photoLabel(photo), id == choice.wallpaper, onClick = { Look.setWallpaper(id) }) {
+                    PicturePreview(Look.Wallpaper.Photo(photo))
+                }
+            }
+            val custom = Look.wallpaper as? Look.Wallpaper.Custom
+            WallpaperTile(stringResource(R.string.your_picture), custom != null, onClick = {
+                pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            }) {
+                if (custom != null) {
+                    PicturePreview(custom)
+                } else {
+                    Box(Modifier.fillMaxSize().background(Palette.Raised), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Outlined.AddPhotoAlternate, null, tint = Palette.Dim)
+                    }
+                }
             }
         }
     }
 }
+
+/** Whether the look goes to the vault's other devices. */
+@Composable
+fun LookSyncPanel() {
+    var sync by remember { mutableStateOf(Look.sync) }
+    Panel {
+        SwitchSettingRow(stringResource(R.string.look_sync), sync, Icons.Outlined.Devices, Hue.Sync, stringResource(R.string.look_sync_text)) {
+            sync = it
+            Look.sync = it
+        }
+    }
+}
+
+/** "Indigo · Aurora": the accent and the background, for the settings home. */
+@Composable
+fun lookSummary(): String {
+    val choice = Look.choice
+    val background = when (val wallpaper = Look.wallpaperOf(choice.wallpaper)) {
+        is Look.Wallpaper.Clouds -> backdropLabel(wallpaper.backdrop)
+        is Look.Wallpaper.Photo -> photoLabel(wallpaper.id)
+        is Look.Wallpaper.Custom -> stringResource(R.string.your_picture)
+    }
+    return "${accentLabel(choice.accent)} · $background"
+}
+
+@Composable
+private fun accentLabel(id: String): String = stringResource(
+    when (id) {
+        "blue" -> R.string.accent_blue
+        "cyan" -> R.string.accent_cyan
+        "green" -> R.string.accent_green
+        "amber" -> R.string.accent_amber
+        "orange" -> R.string.accent_orange
+        "pink" -> R.string.accent_pink
+        "red" -> R.string.accent_red
+        else -> R.string.accent_indigo
+    },
+)
 
 @Composable
 private fun WallpaperTile(label: String, selected: Boolean, onClick: () -> Unit, preview: @Composable () -> Unit) {
