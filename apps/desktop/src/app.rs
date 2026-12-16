@@ -5,10 +5,12 @@ use crate::store::{self, Settings};
 use crate::theme::{self, DANGER, DIM, MUTE, TEXT, chip, icon, primary_button};
 use crate::titlebar::titlebar;
 use crate::vault_view::VaultView;
+use futures::channel::oneshot;
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, FontWeight, SharedString, Subscription, Window, div, rgb};
 use crate::theme::px;
 use gpui_component::input::{Input, InputState};
+use keycove_bridge::{ErrorCode, Response};
 use keycove_core::vault::{UnlockedVault, Vault};
 use keycove_crypto::AccountSecretKey;
 use std::time::{Duration, Instant};
@@ -51,6 +53,8 @@ pub struct Keycove {
     last_input: Instant,
     pending_pair: Option<browser::PendingPair>,
     pair_serial: u64,
+    /// Wrong master passwords typed in the browser in a row, which slow the next tries down.
+    browser_unlock: browser::Attempts,
     ssh: ssh::State,
     /// The notification-area icon; without one, closing the window quits.
     tray: Option<crate::shell::Tray>,
@@ -92,6 +96,7 @@ impl Keycove {
             last_input: Instant::now(),
             pending_pair: None,
             pair_serial: 0,
+            browser_unlock: browser::Attempts::default(),
             ssh: ssh::State::default(),
             tray: None,
             _subscriptions: Vec::new(),
@@ -113,10 +118,20 @@ impl Keycove {
                 return app;
             }
             if let Some(vault) = crate::demo::open() {
-                if screen == "lock" || screen == "ssh-wait" {
+                if screen == "lock" || screen == "ssh-wait" || screen.starts_with("browser-unlock") {
                     app.show_unlock(Some(vault.lock()), window, cx);
                     if screen == "ssh-wait" {
                         app.demo_ssh_wait();
+                    }
+                    // Wrong passwords, then the right one; or wrong ones until the waits start.
+                    let wrong = || "yanlis-parola-1".to_owned();
+                    let attempts = match screen.as_str() {
+                        "browser-unlock" => Some(vec![wrong(), crate::demo::PASSWORD.to_owned()]),
+                        "browser-unlock-slow" => Some(vec![wrong(), wrong(), wrong(), crate::demo::PASSWORD.to_owned()]),
+                        _ => None,
+                    };
+                    if let Some(attempts) = attempts {
+                        app.demo_browser_unlock(attempts, window, cx);
                     }
                 } else {
                     app.open(vault, window, cx);
@@ -324,11 +339,24 @@ impl Keycove {
     }
 
     fn unlock_with_hello(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy || !crate::hello::is_enabled(crate::hello::Slot::Vault) {
-            return;
+        self.hello_unlock(None, window, cx);
+    }
+
+    /// Unlocks with Windows Hello; `reply`, when the browser asked, hears how it went.
+    fn hello_unlock(&mut self, reply: Option<oneshot::Sender<Response>>, window: &mut Window, cx: &mut Context<Self>) {
+        let refuse = |reply: Option<oneshot::Sender<Response>>, code, message: &str| {
+            if let Some(reply) = reply {
+                let _ = reply.send(Response::error(code, message));
+            }
+        };
+        if !crate::hello::is_enabled(crate::hello::Slot::Vault) {
+            return refuse(reply, ErrorCode::Failed, "Windows Hello açık değil");
         }
-        let Phase::Unlock { vault, .. } = &mut self.phase else {
-            return;
+        if self.busy {
+            return refuse(reply, ErrorCode::Failed, "Keycove şu an kilidi açıyor");
+        }
+        let Phase::Unlock { vault: vault @ Some(_), .. } = &mut self.phase else {
+            return refuse(reply, ErrorCode::Failed, "Kasa şu an açılamıyor");
         };
         let Some(locked) = vault.take() else {
             return;
@@ -351,15 +379,22 @@ impl Keycove {
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.busy = false;
-                match result {
-                    Ok(vault) => this.open(vault, window, cx),
+                let answer = match result {
+                    Ok(vault) => {
+                        this.open(vault, window, cx);
+                        Response::Ok
+                    }
                     Err((locked, error)) => {
                         if let Phase::Unlock { vault, password, .. } = &mut this.phase {
                             *vault = Some(locked);
                             password.read(cx).focus(window);
                         }
-                        this.error = Some(error.into());
+                        this.error = Some(error.clone().into());
+                        Response::error(ErrorCode::Failed, error)
                     }
+                };
+                if let Some(reply) = reply {
+                    let _ = reply.send(answer);
                 }
                 cx.notify();
             });

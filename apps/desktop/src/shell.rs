@@ -30,7 +30,7 @@ pub fn claim() -> Option<Launch> {
     #[cfg(not(debug_assertions))]
     let isolated = false;
     #[cfg(windows)]
-    if !isolated && !instance::claim(sender.clone()) {
+    if !isolated && !instance::claim(sender.clone(), !hidden) {
         return None;
     }
     let _ = isolated;
@@ -57,8 +57,9 @@ mod instance {
         format!("Local\\Keycove-{user}{build}")
     }
 
-    /// True when this is the first copy. A later copy signals the first and gets false.
-    pub fn claim(sender: UnboundedSender<Command>) -> bool {
+    /// True when this is the first copy. A later copy gets false, and signals the first to show
+    /// its window when `show` (not when it was started in the background).
+    pub fn claim(sender: UnboundedSender<Command>, show_first: bool) -> bool {
         let name = name();
         // SAFETY: plain kernel object calls. Both handles stay open for the life of the process,
         // which is what holds the claim.
@@ -72,9 +73,11 @@ mod instance {
                 return true;
             };
             if GetLastError() == ERROR_ALREADY_EXISTS {
-                // The user just started this copy, so it may hand the foreground on.
-                let _ = AllowSetForegroundWindow(ASFW_ANY);
-                let _ = SetEvent(show);
+                if show_first {
+                    // The user just started this copy, so it may hand the foreground on.
+                    let _ = AllowSetForegroundWindow(ASFW_ANY);
+                    let _ = SetEvent(show);
+                }
                 return false;
             }
             let raw = show.0 as isize;

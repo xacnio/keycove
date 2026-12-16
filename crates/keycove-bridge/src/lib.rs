@@ -47,7 +47,13 @@ pub enum Request {
     Status,
     /// Bring Keycove to the front so the user can unlock it.
     Unlock,
-    /// Start Keycove if it is not running (answered by the host).
+    /// Unlock with the master password typed in the extension's popup, without showing
+    /// Keycove's window. Paired browsers only; repeated wrong passwords are slowed down.
+    UnlockPassword { password: SecretString },
+    /// Unlock with Windows Hello, whose prompt Windows shows by itself; Keycove's window stays
+    /// where it is.
+    UnlockHello,
+    /// Start Keycove in the background, in the tray, if it is not running (answered by the host).
     Launch,
     /// Logins for a page, without secrets.
     /// `wide`: also the logins elsewhere on the site that their own setting keeps off this page
@@ -151,6 +157,12 @@ pub enum Response {
         paired: bool,
         #[serde(default)]
         reduce_motion: bool,
+        /// While locked: the master password can be typed in the extension (this device keeps
+        /// its Secret Key), and Windows Hello is set up.
+        #[serde(default)]
+        password_unlock: bool,
+        #[serde(default)]
+        hello: bool,
     },
     Ok,
     Logins { items: Vec<LoginSummary> },
@@ -188,6 +200,9 @@ pub enum ErrorCode {
     WrongSite,
     BadRequest,
     Failed,
+    WrongPassword,
+    /// Too many wrong passwords from the browser; try again after a while.
+    TryLater,
 }
 
 impl Response {
@@ -320,6 +335,35 @@ mod tests {
         let Request::Generate { rules: Some(rules) } = ruled.request else { panic!() };
         assert_eq!(rules.length, 32);
         assert!(!rules.uppercase && !rules.avoid_ambiguous);
+    }
+
+    #[test]
+    fn parses_unlock_requests() {
+        let envelope: Envelope =
+            serde_json::from_str(r#"{"id":5,"client":"c1","token":"ab","type":"unlock_password","password":"ana parola"}"#)
+                .unwrap();
+        let Request::UnlockPassword { password } = envelope.request else {
+            panic!("not an unlock request");
+        };
+        assert_eq!(password.expose(), "ana parola");
+        let hello: Envelope = serde_json::from_str(r#"{"id":6,"type":"unlock_hello"}"#).unwrap();
+        assert!(matches!(hello.request, Request::UnlockHello));
+
+        // The popup reads these to offer the password field and the Hello button.
+        let status = Reply {
+            id: 7,
+            response: Response::Status {
+                state: VaultState::Locked,
+                paired: true,
+                reduce_motion: false,
+                password_unlock: true,
+                hello: false,
+            },
+        };
+        let text = String::from_utf8(encode(&status).to_vec()).unwrap();
+        assert!(text.contains(r#""password_unlock":true"#) && text.contains(r#""hello":false"#), "{text}");
+        let wrong = Reply { id: 8, response: Response::error(ErrorCode::WrongPassword, "Ana parola yanlış.") };
+        assert!(String::from_utf8(encode(&wrong).to_vec()).unwrap().contains(r#""code":"wrong_password""#));
     }
 
     #[test]

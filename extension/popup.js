@@ -39,6 +39,70 @@ function pollUntil(predicate) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Unlocking from the popup: the master password goes straight to Keycove (which may be running
+// in the tray, its window closed) and is not kept anywhere in the extension.
+
+function unlockView(status) {
+  showTabs(false);
+  main.innerHTML = `<form class="state unlock rise" id="unlock" autocomplete="off">
+    <h2>Kasa kilitli</h2>
+    <p>${status.passwordUnlock ? "Ana parolanla aç; Keycove'un penceresi açılmaz." : "Windows Hello ile aç."}</p>
+    ${status.passwordUnlock ? `<input id="master" class="text secret" type="password" placeholder="Ana parola" aria-label="Ana parola" spellcheck="false" autocomplete="off">` : ""}
+    <p id="unlock-error" class="error" role="alert" hidden></p>
+    ${status.passwordUnlock ? `<button id="unlock-go" class="primary wide" type="submit">Kilidi aç</button>` : ""}
+    ${status.hello ? `<button id="unlock-hello" class="${status.passwordUnlock ? "ghost" : "primary"} wide" type="button">Windows Hello ile aç</button>` : ""}
+    <button id="unlock-app" class="link" type="button">Keycove'un penceresinde aç</button>
+  </form>`;
+  const form = document.getElementById("unlock");
+  const input = document.getElementById("master");
+  const error = document.getElementById("unlock-error");
+  const buttons = [...form.querySelectorAll("button")];
+  const busy = (on, label) => {
+    for (const button of buttons) button.disabled = on;
+    if (input) input.disabled = on;
+    const go = document.getElementById("unlock-go");
+    if (go) go.textContent = on && label ? label : "Kilidi aç";
+  };
+  const failed = (reply) => {
+    busy(false);
+    error.textContent = reply.message || "Kilit açılamadı.";
+    error.hidden = false;
+    if (input) {
+      input.classList.add("invalid");
+      input.select();
+      input.focus();
+    }
+  };
+  input?.focus();
+  input?.addEventListener("input", () => {
+    input.classList.remove("invalid");
+    error.hidden = true;
+  });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!input || !input.value) return;
+    const password = input.value;
+    input.value = "";
+    busy(true, "Açılıyor…");
+    const reply = await send({ op: "unlockPassword", password });
+    if (reply.ok) return render();
+    failed(reply);
+  });
+  document.getElementById("unlock-hello")?.addEventListener("click", async () => {
+    busy(true);
+    error.hidden = true;
+    // Windows shows its own prompt; the popup may close meanwhile, and Keycove unlocks anyway.
+    const reply = await send({ op: "unlockHello" });
+    if (reply.ok) return render();
+    failed(reply);
+  });
+  document.getElementById("unlock-app").addEventListener("click", async () => {
+    await send({ op: "unlock" });
+    window.close();
+  });
+}
+
+// ---------------------------------------------------------------------------------------------
 // Tabs: the logins for this page, and the generator.
 
 function showTabs(visible) {
@@ -89,7 +153,15 @@ async function render() {
   const status = await send({ op: "state" });
   document.documentElement.classList.toggle("reduce-motion", status.reduceMotion === true);
   if (status.error === "no_host") {
-    return stateView("Keycove bulunamadı", "Masaüstü uygulamasını kurup bir kez aç; eklenti onu kendiliğinden bulur.");
+    return stateView(
+      "Keycove kurulu değil",
+      "Bu eklenti bilgisayarındaki Keycove uygulamasıyla çalışır; parolaların uygulamada, şifreli kasanda durur. Keycove'u indirip kur ve bir kez aç: eklenti onu kendiliğinden bulur.",
+      "Keycove'u indir",
+      async () => {
+        await send({ op: "download" });
+        window.close();
+      },
+    );
   }
   if (status.error === "timeout") {
     return stateView("Keycove yanıt vermiyor", "Uygulama açık ama şu an yanıt vermedi; başka bir işle meşgul olabilir.", "Yeniden dene", () => render());
@@ -98,9 +170,12 @@ async function render() {
     return stateView("Keycove'a ulaşılamadı", status.message || "Eklentiyle uygulama arasındaki bağlantı kurulamadı.", "Yeniden dene", () => render());
   }
   if (status.error) {
-    return stateView("Keycove kapalı", "Girişlerine ulaşmak için uygulamanın açık olması gerekiyor.", "Keycove'u aç", async () => {
-      await send({ op: "launch" });
-      main.innerHTML = `<p class="note">Açılıyor…</p>`;
+    return stateView("Keycove kapalı", "Arka planda başlar, penceresi açılmaz; kilidini buradan açarsın.", "Keycove'u başlat", async () => {
+      const launched = await send({ op: "launch" });
+      if (launched.error) {
+        return stateView("Keycove başlatılamadı", launched.message || "Uygulamayı kendin açmayı dene.", "Yeniden dene", () => render());
+      }
+      main.innerHTML = `<p class="note">Başlatılıyor…</p>`;
       pollUntil((next) => !next.error);
     });
   }
@@ -116,9 +191,13 @@ async function render() {
     );
   }
   if (status.state === "setup") {
-    return stateView("Kasa henüz yok", "Keycove uygulamasında kasanı oluştur.");
+    return stateView("Kasa henüz yok", "Kasanı Keycove uygulamasında oluştur.", "Keycove'u aç", async () => {
+      await send({ op: "launch", show: true });
+      window.close();
+    });
   }
   if (status.state !== "unlocked") {
+    if (status.passwordUnlock || status.hello) return unlockView(status);
     return stateView("Kasa kilitli", "Keycove'da ana parolanla ya da Windows Hello ile aç.", "Kilidi aç", async () => {
       await send({ op: "unlock" });
       main.innerHTML = `<p class="note">Keycove'da kilidi aç…</p>`;

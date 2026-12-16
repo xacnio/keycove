@@ -9,8 +9,11 @@ use futures::channel::{mpsc, oneshot};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, rgb, rgba};
 use crate::theme::px;
+use crate::store;
 use keycove_bridge::{ErrorCode, Request, Response, VaultState};
-use std::time::Duration;
+use keycove_core::SecretString;
+use keycove_crypto::SecretBytes;
+use std::time::{Duration, Instant};
 
 pub(super) struct PendingPair {
     client: String,
@@ -18,6 +21,34 @@ pub(super) struct PendingPair {
     code: SharedString,
     reply: oneshot::Sender<Response>,
     serial: u64,
+}
+
+/// Wrong master passwords typed in the browser. The first few are free; after them each try
+/// waits twice as long as the last, up to a quarter of an hour. Keycove's own unlock screen is
+/// not slowed: whoever sits at it can already see the vault's window.
+#[derive(Default)]
+pub(super) struct Attempts {
+    failures: u32,
+    wait_until: Option<Instant>,
+}
+
+const FREE_TRIES: u32 = 3;
+const FIRST_WAIT: Duration = Duration::from_secs(30);
+const LONGEST_WAIT: Duration = Duration::from_secs(15 * 60);
+
+impl Attempts {
+    fn blocked(&self) -> Option<Duration> {
+        self.wait_until.and_then(|until| until.checked_duration_since(Instant::now()))
+    }
+
+    fn failed(&mut self) {
+        self.failures += 1;
+        if self.failures >= FREE_TRIES {
+            let doublings = (self.failures - FREE_TRIES).min(8);
+            let wait = (FIRST_WAIT * 2u32.pow(doublings)).min(LONGEST_WAIT);
+            self.wait_until = Some(Instant::now() + wait);
+        }
+    }
 }
 
 /// How long a pairing request waits for the user.
@@ -58,6 +89,29 @@ impl Keycove {
         });
     }
 
+    /// Demo: master passwords typed in the popup one after another, each answer written to
+    /// `demo-browser-unlock.log` in the data folder.
+    #[cfg(debug_assertions)]
+    pub(super) fn demo_browser_unlock(&mut self, attempts: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| {
+            let mut log = String::new();
+            for attempt in attempts {
+                let (reply, answer) = oneshot::channel();
+                let status = this.update_in(cx, |this, window, cx| {
+                    let before = format!("{:?}", this.vault_state());
+                    this.unlock_from_browser(SecretString::new(&attempt), reply, window, cx);
+                    before
+                });
+                let Ok(before) = status else { return };
+                let answer = answer.await.map(|response| format!("{response:?}")).unwrap_or_default();
+                let after = this.update(cx, |this, _| format!("{:?}", this.vault_state())).unwrap_or_default();
+                log.push_str(&format!("{before} -> {answer} -> {after}\n"));
+            }
+            let _ = std::fs::write(store::data_dir().join("demo-browser-unlock.log"), log);
+        })
+        .detach();
+    }
+
     fn vault_state(&self) -> VaultState {
         match self.phase {
             Phase::Setup { .. } => VaultState::Setup,
@@ -70,11 +124,22 @@ impl Keycove {
         let Incoming { envelope, reply } = incoming;
         let paired = bridge::is_paired(&envelope);
         let response = match envelope.request {
-            Request::Status => Response::Status {
-                state: self.vault_state(),
-                paired,
-                reduce_motion: crate::motion::reduced(),
-            },
+            Request::Status => {
+                // The ways the popup itself can unlock: only for a paired browser.
+                let (password_unlock, hello) = match &self.phase {
+                    Phase::Unlock { vault: Some(_), secret_key, .. } if paired => {
+                        (secret_key.is_none(), crate::hello::is_enabled(crate::hello::Slot::Vault))
+                    }
+                    _ => (false, false),
+                };
+                Response::Status {
+                    state: self.vault_state(),
+                    paired,
+                    reduce_motion: crate::motion::reduced(),
+                    password_unlock,
+                    hello,
+                }
+            }
             Request::Pair { browser, code } => {
                 let client = envelope.client.unwrap_or_default();
                 if self.vault_state() != VaultState::Unlocked {
@@ -94,6 +159,18 @@ impl Keycove {
                 }
                 Response::Ok
             }
+            Request::UnlockPassword { password } => {
+                self.unlock_from_browser(password, reply, window, cx);
+                return;
+            }
+            Request::UnlockHello => {
+                if self.vault_state() == VaultState::Unlocked {
+                    Response::Ok
+                } else {
+                    self.hello_unlock(Some(reply), window, cx);
+                    return;
+                }
+            }
             Request::Launch => Response::Ok,
             Request::NewLogin { url, icon } => match &self.phase {
                 Phase::Open(view) => view.update(cx, |view, cx| view.new_login_from_browser(&url, icon.as_deref(), cx)),
@@ -105,6 +182,70 @@ impl Keycove {
             },
         };
         let _ = reply.send(response);
+    }
+
+    /// Unlocks with the master password typed in the browser. The window stays as it is: in the
+    /// tray when Keycove was started for the browser.
+    fn unlock_from_browser(&mut self, password: SecretString, reply: oneshot::Sender<Response>, window: &mut Window, cx: &mut Context<Self>) {
+        let refuse = |reply: oneshot::Sender<Response>, code, message: String| {
+            let _ = reply.send(Response::error(code, message));
+        };
+        if self.vault_state() == VaultState::Unlocked {
+            let _ = reply.send(Response::Ok);
+            return;
+        }
+        if let Some(wait) = self.browser_unlock.blocked() {
+            return refuse(reply, ErrorCode::TryLater, format!("Çok fazla yanlış deneme; {} saniye sonra yeniden dene.", wait.as_secs() + 1));
+        }
+        if password.is_empty() || password.len() > 1024 {
+            return refuse(reply, ErrorCode::BadRequest, "Ana parolayı yaz.".into());
+        }
+        if self.busy {
+            return refuse(reply, ErrorCode::Failed, "Keycove şu an kilidi açıyor.".into());
+        }
+        // A device without its Secret Key asks for it in Keycove's own window.
+        let Phase::Unlock { vault: vault @ Some(_), secret_key: None, .. } = &mut self.phase else {
+            return refuse(reply, ErrorCode::Failed, "Kasa buradan açılamıyor; Keycove'da aç.".into());
+        };
+        let Some(key) = store::load_secret_key() else {
+            return refuse(reply, ErrorCode::Failed, "Bu cihazda Gizli Anahtar yok; Keycove'da aç.".into());
+        };
+        let Some(locked) = vault.take() else {
+            return;
+        };
+        let secret = SecretBytes::from_slice(password.expose().as_bytes());
+        drop(password);
+        self.busy = true;
+        self.error = None;
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx.background_executor().spawn(async move { locked.unlock(&secret, &key) }).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.busy = false;
+                let answer = match result {
+                    Ok(vault) => {
+                        this.browser_unlock = Attempts::default();
+                        this.open(vault, window, cx);
+                        Response::Ok
+                    }
+                    Err(failed) => {
+                        let wrong = matches!(failed.error, keycove_core::Error::WrongCredentials);
+                        if let Phase::Unlock { vault, .. } = &mut this.phase {
+                            *vault = Some(*failed.vault);
+                        }
+                        if wrong {
+                            this.browser_unlock.failed();
+                            Response::error(ErrorCode::WrongPassword, "Ana parola yanlış.")
+                        } else {
+                            Response::error(ErrorCode::Failed, failed.error.to_string())
+                        }
+                    }
+                };
+                let _ = reply.send(answer);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn ask_to_pair(

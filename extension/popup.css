@@ -28,6 +28,15 @@ main { padding: 4px 0; }
 .state { padding: 22px 16px 18px; display: grid; gap: 6px; justify-items: start; }
 .state h2 { margin: 0; font-size: 13.5px; font-weight: 600; }
 .state p { margin: 0 0 8px; color: var(--dim); line-height: 1.5; }
+.state.unlock { justify-items: stretch; gap: 8px; }
+.state.unlock p { margin-bottom: 2px; }
+.state.unlock input.secret { padding: 8px 10px; letter-spacing: .12em; }
+.state.unlock input.secret::placeholder { letter-spacing: 0; color: var(--mute); }
+.state.unlock input.invalid { border-color: var(--danger); }
+.state.unlock .error { margin: 0; color: var(--danger); font-size: 12px; }
+.state.unlock button.link { justify-self: center; margin-top: 2px; }
+.state.unlock button.wide { width: 100%; padding: 8px; }
+.state.unlock button:disabled { opacity: .6; cursor: default; }
 
 /* Logins */
 .section { display: flex; align-items: center; gap: 6px; padding: 10px 14px 4px; color: var(--mute);

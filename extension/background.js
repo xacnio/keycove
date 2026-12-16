@@ -8,6 +8,10 @@
 const HOST = "com.keycove.host";
 const PAIR_TIMEOUT_MS = 130_000;
 const CALL_TIMEOUT_MS = 15_000;
+// The master password takes about a second to check; Windows Hello waits for the person.
+const UNLOCK_TIMEOUT_MS = 90_000;
+/** Where Keycove is downloaded, for a browser that has the extension but not the app. */
+const DOWNLOAD_URL = "https://xacnio.github.io/keycove/";
 
 let port = null;
 let nextId = 1;
@@ -81,7 +85,8 @@ async function callOnce(request) {
       resolve({ type: "error", code: "not_running", message: String(error) });
       return;
     }
-    const limit = request.type === "pair" ? PAIR_TIMEOUT_MS : CALL_TIMEOUT_MS;
+    const limit =
+      request.type === "pair" ? PAIR_TIMEOUT_MS : /^unlock_/.test(request.type) ? UNLOCK_TIMEOUT_MS : CALL_TIMEOUT_MS;
     setTimeout(() => {
       if (pending.delete(id)) resolve({ type: "error", code: "timeout", message: "Keycove yanıt vermedi" });
     }, limit);
@@ -121,7 +126,15 @@ function originOf(url) {
 
 async function state() {
   const reply = await call({ type: "status" });
-  if (reply.type === "status") return { state: reply.state, paired: reply.paired, reduceMotion: reply.reduce_motion === true };
+  if (reply.type === "status") {
+    return {
+      state: reply.state,
+      paired: reply.paired,
+      reduceMotion: reply.reduce_motion === true,
+      passwordUnlock: reply.password_unlock === true,
+      hello: reply.hello === true,
+    };
+  }
   return { error: reply.code, message: reply.message };
 }
 
@@ -245,8 +258,27 @@ async function handle(message, sender) {
     case "unlock":
       return call({ type: "unlock" });
     case "launch":
+      // In the tray, unless the popup asks to show the window (to create a vault in it).
       if (fromPage) return { error: "denied" };
-      return call({ type: "launch" });
+      return call({ type: "launch", ...(message.show === true ? { show: true } : {}) });
+    case "unlockPassword": {
+      // The popup only: a page never sees or sends the master password. It is passed on and
+      // not kept anywhere here.
+      if (fromPage) return { error: "denied" };
+      const password = typeof message.password === "string" ? message.password : "";
+      if (!password || password.length > 1024) return { error: "bad_request", message: "Ana parolayı yaz." };
+      const reply = await call({ type: "unlock_password", password });
+      return reply.type === "ok" ? { ok: true } : { error: reply.code, message: reply.message };
+    }
+    case "unlockHello": {
+      if (fromPage) return { error: "denied" };
+      const reply = await call({ type: "unlock_hello" });
+      return reply.type === "ok" ? { ok: true } : { error: reply.code, message: reply.message };
+    }
+    case "download":
+      if (fromPage) return { error: "denied" };
+      await chrome.tabs.create({ url: DOWNLOAD_URL });
+      return { ok: true };
     case "list": {
       const url = fromPage ? frameUrl : (await activeTab())?.url;
       if (!isWeb(url)) return { items: [], url: "" };
@@ -338,7 +370,12 @@ async function handle(message, sender) {
 
 // Pages open before the extension was installed, updated or reloaded keep a page script that
 // can no longer reach it (it then stands down by itself); give them a working one.
-chrome.runtime.onInstalled.addListener(async () => {
+chrome.runtime.onInstalled.addListener(async ({ reason }) => {
+  // Installed without the app: show where to get it, once.
+  if (reason === "install") {
+    const status = await state();
+    if (status.error === "no_host") chrome.tabs.create({ url: DOWNLOAD_URL });
+  }
   const tabs = await chrome.tabs.query({ url: ["http://*/*", "https://*/*"] });
   for (const tab of tabs) {
     chrome.scripting

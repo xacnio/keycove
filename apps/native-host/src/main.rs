@@ -14,6 +14,9 @@ struct Head {
     id: u64,
     #[serde(rename = "type", default)]
     kind: String,
+    /// `launch` only: show Keycove's window instead of starting it in the tray.
+    #[serde(default)]
+    show: bool,
 }
 
 fn reply(out: &mut impl Write, id: u64, response: Response) -> std::io::Result<()> {
@@ -37,8 +40,17 @@ fn relay(pipe: &mut Option<File>, frame: &[u8]) -> Option<zeroize::Zeroizing<Vec
     None
 }
 
-fn launch_app() -> bool {
-    pipe::sibling(APP_EXE).is_some_and(|exe| std::process::Command::new(exe).spawn().is_ok())
+/// Starts Keycove in the tray, its window hidden: the extension asks for the master password
+/// itself. (`--background` is what the Windows startup entry passes too.) With `show`, the
+/// window opens, or comes forward when Keycove already runs.
+fn launch_app(show: bool) -> bool {
+    pipe::sibling(APP_EXE).is_some_and(|exe| {
+        let mut command = std::process::Command::new(exe);
+        if !show {
+            command.arg("--background");
+        }
+        command.spawn().is_ok()
+    })
 }
 
 fn main() -> std::io::Result<()> {
@@ -51,7 +63,7 @@ fn main() -> std::io::Result<()> {
             continue;
         };
         if head.kind == "launch" {
-            let response = if launch_app() {
+            let response = if launch_app(head.show) {
                 Response::Ok
             } else {
                 Response::error(ErrorCode::Failed, "Keycove başlatılamadı")
