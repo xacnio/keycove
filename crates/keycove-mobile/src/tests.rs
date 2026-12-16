@@ -1,6 +1,9 @@
 use super::*;
 use keycove_core::apps::AppLink;
 
+mod kinds_and_tools;
+mod vault_items;
+
 fn login(title: &str, urls: &[&str], packages: &[&str]) -> Overview {
     let mut overview = Overview::new(ItemKind::Login, title);
     overview.urls = urls.iter().map(|url| (*url).to_owned()).collect();
@@ -44,9 +47,18 @@ fn ids_round_trip() {
     assert!(parse_id(&"g".repeat(32)).is_err());
 }
 
-/// The whole flow on one vault (the state is per process, so one test walks through it).
+/// The vault is one per process: the tests that use it take turns.
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// The whole flow on one vault.
 #[test]
 fn create_fill_backup_and_join() {
+    let _serial = serial();
+    lock();
     let dir = std::env::temp_dir().join(format!("keycove-mobile-test-{}", ItemId::generate().unwrap()));
     start(dir.to_string_lossy().into_owned(), "en".into());
     assert!(!has_vault());

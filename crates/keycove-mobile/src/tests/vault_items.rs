@@ -1,0 +1,506 @@
+//! Saving and reading every kind, the trash, backup codes, the audit and the protected section,
+//! on a vault of their own (one at a time: the vault is one per process).
+
+use super::serial;
+use crate::*;
+
+const EC_CERT: &str = include_str!("../../../keycove-cert/testdata/ec.crt");
+const EC_KEY: &str = include_str!("../../../keycove-cert/testdata/ec.key");
+const RSA_CERT: &str = include_str!("../../../keycove-cert/testdata/rsa.crt");
+const RSA_KEY: &str = include_str!("../../../keycove-cert/testdata/rsa-pkcs1.key");
+const SEED: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+
+/// A new vault in a directory of its own, unlocked. Returns its directory and Secret Key.
+fn fresh_vault() -> (std::path::PathBuf, String) {
+    lock();
+    let dir = std::env::temp_dir().join(format!("keycove-mobile-items-{}", ItemId::generate().unwrap()));
+    start(dir.to_string_lossy().into_owned(), "en".into());
+    let secret_key = create_vault(b"master password".to_vec()).unwrap();
+    (dir, secret_key)
+}
+
+fn done(dir: std::path::PathBuf) {
+    lock();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+fn input(kind: &str) -> ItemInput {
+    new_item(kind.into()).unwrap()
+}
+
+fn set(input: &mut ItemInput, key: &str, value: &str) {
+    match input.values.iter_mut().find(|named| named.key == key) {
+        Some(named) => named.value = value.into(),
+        None => input.values.push(NamedValue { key: key.into(), value: value.into() }),
+    }
+}
+
+fn value<'a>(full: &'a ItemFull, key: &str) -> Option<&'a str> {
+    full.input.values.iter().find(|named| named.key == key).map(|named| named.value.as_str())
+}
+
+fn row<'a>(full: &'a ItemFull, key: &str) -> Option<&'a Field> {
+    full.rows.iter().find(|row| row.key == key)
+}
+
+fn error_of(result: Result<String>) -> String {
+    match result {
+        Err(KeycoveError::Failed(message)) => message,
+        other => panic!("expected a message, got {other:?}"),
+    }
+}
+
+/// Saves, reads back, and checks that saving the form as read changes nothing it shows.
+fn save_and_read(input: ItemInput) -> ItemFull {
+    let id = save_item(input).unwrap();
+    let full = item_full(id.clone()).unwrap();
+    let again = save_item(full.input.clone()).unwrap();
+    assert_eq!(again, id);
+    let reread = item_full(id).unwrap();
+    assert_eq!(format!("{:?}", reread.input), format!("{:?}", full.input), "{}", full.item.kind);
+    assert_eq!(format!("{:?}", reread.rows), format!("{:?}", full.rows), "{}", full.item.kind);
+    assert_eq!(reread.password_history.len(), full.password_history.len());
+    assert_eq!(reread.revision, full.revision + 1);
+    full
+}
+
+#[test]
+fn every_kind_saves_and_reads_back() {
+    let _serial = serial();
+    let (dir, _) = fresh_vault();
+
+    // Login: everything a login has.
+    let mut login = input("login");
+    login.username = "ada@example.com".into();
+    login.password = "first-password".into();
+    login.urls = vec!["https://accounts.example.com/login, example.org".into()];
+    login.totp = "JBSWY3DPEHPK3PXP".into();
+    login.backup_codes = "1. 1111 2222\n2. 3333 4444".into();
+    login.notes = "a note".into();
+    login.tags = vec!["work".into(), " Work ".into(), "home".into()];
+    login.url_match = "host".into();
+    login.autofill = false;
+    login.apps = vec![AppLinkInput { platform: "android".into(), id: "com.example.app".into(), title: "ignored".into(), name: "Example".into() }];
+    login.custom_fields = vec![
+        CustomFieldInput { name: "PIN".into(), value: "1234".into(), kind: "hidden".into() },
+        CustomFieldInput { name: String::new(), value: String::new(), kind: "text".into() },
+    ];
+    let full = save_and_read(login);
+    assert_eq!(full.item.title, "Example");
+    assert_eq!(full.item.subtitle, "ada@example.com");
+    assert_eq!(full.item.urls, ["https://accounts.example.com/login", "example.org"]);
+    assert_eq!(full.item.tags, ["work", "home"]);
+    assert_eq!(full.item.packages, ["com.example.app"]);
+    assert!(full.item.has_totp && !full.item.autofill);
+    assert_eq!(full.input.url_match, "host");
+    assert_eq!(full.input.apps[0].title, "");
+    assert_eq!(full.input.custom_fields.len(), 1);
+    assert_eq!(full.input.custom_fields[0].kind, "hidden");
+    assert_eq!(full.backup_codes.len(), 2);
+    assert_eq!(full.totp.as_ref().map(|totp| totp.code.len()), Some(6));
+    assert!(full.input.totp.starts_with("otpauth://totp/"));
+    assert!(full.password_strength.is_some());
+    assert!(row(&full, "password").unwrap().hidden);
+    assert!(row(&full, "field.0").unwrap().hidden);
+    assert_eq!(row(&full, "notes").unwrap().group, 2);
+    // A new password keeps the old one in the history; codes keep their marks.
+    set_backup_code_used(full.item.id.clone(), 1, true).unwrap();
+    let mut changed = item_full(full.item.id.clone()).unwrap().input;
+    changed.password = "second-password".into();
+    changed.backup_codes = "3333 4444\n5555 6666".into();
+    save_item(changed).unwrap();
+    let after = item_full(full.item.id.clone()).unwrap();
+    assert_eq!(after.input.password, "second-password");
+    assert_eq!(after.password_history.len(), 1);
+    assert_eq!(after.password_history[0].password, "first-password");
+    assert!(after.backup_codes[0].used_at.is_some() && after.backup_codes[1].used_at.is_none());
+    // The bad ones are refused in words.
+    let mut bad = input("login");
+    bad.title = "x".into();
+    bad.custom_fields = vec![CustomFieldInput { name: "Mail".into(), value: "nope".into(), kind: "email".into() }];
+    assert!(error_of(save_item(bad)).starts_with("Mail:"));
+    let mut bad = input("login");
+    bad.title = "x".into();
+    bad.totp = "not base32 !!".into();
+    assert!(save_item(bad).is_err());
+    assert_eq!(error_of(save_item(input("note"))), "Enter a title.");
+
+    // Authenticator.
+    let mut authenticator = input("authenticator");
+    authenticator.title = "GitHub".into();
+    authenticator.account = "ada".into();
+    assert!(error_of(save_item(authenticator.clone())).contains("otpauth://"));
+    authenticator.totp = "otpauth://totp/GitHub:ada?secret=JBSWY3DPEHPK3PXP&issuer=GitHub&digits=8".into();
+    let full = save_and_read(authenticator);
+    assert_eq!(full.item.subtitle, "ada");
+    assert_eq!(full.input.account, "ada");
+    assert_eq!(full.totp.as_ref().map(|totp| totp.digits), Some(8));
+
+    // Card: named after its bank, corrected kind kept, checks on the expiry and code.
+    let mut card = input("card");
+    card.card.number = "4543600000000005".into();
+    card.card.holder = "Ada Lovelace".into();
+    card.card.expiry = "13/29".into();
+    card.card.cvv = "123".into();
+    assert!(error_of(save_item(card.clone())).contains("MM/YY"));
+    card.card.expiry = "08/29".into();
+    card.card.cvv = "12".into();
+    assert!(error_of(save_item(card.clone())).contains("3 or 4"));
+    card.card.cvv = "123".into();
+    card.card.kind = Some("debit".into());
+    let full = save_and_read(card);
+    assert_eq!(full.item.title, "İş Bankası Maximum");
+    assert_eq!(full.item.subtitle, "•••• 0005");
+    assert_eq!(full.input.card.number, "4543 6000 0000 0005");
+    assert_eq!(full.input.card.kind.as_deref(), Some("debit"));
+    let summary = full.item.card.as_ref().unwrap();
+    assert_eq!(summary.issuer.as_deref(), Some("İş Bankası"));
+    assert_eq!(summary.kind.as_deref(), Some("debit"));
+    assert_eq!(full.card.as_ref().unwrap().kind.as_deref(), Some("debit"));
+    assert!(full.item.expiry.is_some());
+
+    // Identity, with the values the desktop form has no field for.
+    let mut identity = input("identity");
+    identity.title = "Me".into();
+    identity.identity.email = "ada@example.com".into();
+    identity.identity.full_name = "Ada".into();
+    identity.identity.birth_date = "1815-12-10".into();
+    let full = save_and_read(identity);
+    assert_eq!(full.item.subtitle, "ada@example.com");
+    assert_eq!(full.input.identity.birth_date, "1815-12-10");
+
+    // Note and other.
+    let mut note = input("note");
+    note.title = "Note".into();
+    note.notes = "line 1\nline 2".into();
+    assert_eq!(save_and_read(note).input.notes, "line 1\nline 2");
+    let mut other = input("other");
+    other.title = "Router".into();
+    other.username = "admin".into();
+    other.password = "pw".into();
+    other.urls = vec!["192.168.1.1".into()];
+    let full = save_and_read(other);
+    assert_eq!((full.item.subtitle.as_str(), full.item.urls.len()), ("admin", 1));
+
+    // Server: the port is checked, the database only kept for databases.
+    let mut server = input("server");
+    set(&mut server, "protocol", "mysql");
+    set(&mut server, "host", "203.0.113.7");
+    set(&mut server, "port", "abc");
+    set(&mut server, "database", "shop");
+    server.username = "root".into();
+    server.password = "pw".into();
+    assert!(error_of(save_item(server.clone())).contains("65535"));
+    set(&mut server, "port", "3307");
+    let full = save_and_read(server.clone());
+    assert_eq!(full.item.title, "203.0.113.7");
+    assert_eq!(full.item.subtitle, "root@203.0.113.7:3307");
+    assert_eq!(value(&full, "database"), Some("shop"));
+    assert_eq!(full.connection.as_deref(), Some("mysql -h 203.0.113.7 -P 3307 -u root -p shop"));
+    assert!(row(&full, "connection").is_some());
+    let mut ssh = full.input.clone();
+    set(&mut ssh, "protocol", "ssh");
+    let id = save_item(ssh).unwrap();
+    let full = item_full(id).unwrap();
+    assert_eq!(value(&full, "database"), None);
+    assert_eq!(value(&full, "protocol"), Some("ssh"));
+    assert_eq!(row(&full, "value.protocol").unwrap().display, "SSH");
+
+    // SSH key: worked out from the private key; a wrong passphrase is refused.
+    let made = generate_ssh_key("ed25519".into(), "laptop".into(), "words".into()).unwrap();
+    let mut key = input("ssh_key");
+    set(&mut key, "private_key", &made.private_key);
+    key.password = "wrong".into();
+    assert!(save_item(key.clone()).is_err());
+    key.password = "words".into();
+    let full = save_and_read(key);
+    // Named after the key's comment when it can be read, as on desktop.
+    assert!(["laptop", "SSH key"].contains(&full.item.title.as_str()), "{}", full.item.title);
+    assert!(full.item.subtitle.starts_with("ED25519 · "), "{}", full.item.subtitle);
+    assert_eq!(full.ssh.as_ref().unwrap().fingerprint, made.info.fingerprint);
+    let base64 = |line: &str| line.split_whitespace().take(2).collect::<Vec<_>>().join(" ");
+    assert_eq!(value(&full, "public_key").map(base64), Some(base64(&made.info.public_key)));
+    assert!(value(&full, "fingerprint").is_none(), "derived values are not part of the form");
+    assert!(row(&full, "value.fingerprint").is_some());
+
+    // Wallet.
+    let mut wallet = input("wallet");
+    set(&mut wallet, "network", "Bitcoin");
+    set(&mut wallet, "seed", SEED);
+    set(&mut wallet, "addresses", "bc1qaaa  \n\n bc1qbbb");
+    let full = save_and_read(wallet);
+    assert_eq!(full.item.title, "Bitcoin wallet");
+    assert_eq!(full.seed.as_ref().unwrap().state, "valid");
+    assert_eq!(value(&full, "addresses"), Some("bc1qaaa\n\n bc1qbbb"));
+    assert_eq!(row(&full, "value.seed").unwrap().display, "12 words");
+    assert!(full.password_strength.is_none());
+
+    // API key from a Google JSON key.
+    let mut api = input("api_key");
+    set(&mut api, "json", "{not json");
+    assert!(error_of(save_item(api.clone())).contains("JSON"));
+    set(&mut api, "json", r#"{"type":"service_account","project_id":"demo","private_key_id":"0123abcd","client_email":"x@demo.iam.gserviceaccount.com"}"#);
+    api.urls = vec!["https://console.cloud.google.com".into()];
+    let full = save_and_read(api);
+    // The service's address names it before the key file does, as on desktop.
+    assert_eq!(full.item.title, "Google");
+    let mut unnamed = full.input.clone();
+    unnamed.id = None;
+    unnamed.title = String::new();
+    unnamed.urls.clear();
+    assert_eq!(item_full(save_item(unnamed).unwrap()).unwrap().item.title, "demo · Google Cloud");
+    assert_eq!(full.input.username, "x@demo.iam.gserviceaccount.com");
+    assert_eq!(full.json_key.as_ref().unwrap().project, "demo");
+    assert_eq!(full.item.urls.len(), 1);
+
+    // Licence.
+    let mut license = input("license");
+    license.title = "Editor".into();
+    set(&mut license, "license_key", "AAAA-BBBB");
+    set(&mut license, "licensed_to", "Ada");
+    assert_eq!(save_and_read(license).item.subtitle, "Ada");
+
+    // Wi-Fi.
+    let mut wifi = input("wifi");
+    assert_eq!(value(&ItemFull { input: wifi.clone(), ..dummy() }, "security"), Some("wpa"));
+    set(&mut wifi, "ssid", "Home");
+    set(&mut wifi, "hidden", "yes");
+    wifi.password = "p:w".into();
+    wifi.urls = vec!["https://dropped.example".into()];
+    let full = save_and_read(wifi);
+    assert_eq!(full.item.title, "Home");
+    assert_eq!(full.item.subtitle, "WPA / WPA2 / WPA3");
+    assert!(full.item.urls.is_empty(), "Wi-Fi has no address field");
+    assert_eq!(full.wifi_qr.as_deref(), Some(r"WIFI:T:WPA;S:Home;P:p\:w;H:true;;"));
+    assert_eq!(row(&full, "wifi_qr").unwrap().style, "qr");
+
+    // Certificate: a full chain pasted whole is split, the key checked.
+    let mut certificate = input("certificate");
+    set(&mut certificate, "certificate", &format!("{EC_CERT}{RSA_CERT}"));
+    set(&mut certificate, "private_key", RSA_KEY);
+    assert!(error_of(save_item(certificate.clone())).contains("different certificate"));
+    set(&mut certificate, "private_key", EC_KEY);
+    let full = save_and_read(certificate);
+    assert_eq!(full.item.title, "keycove.test");
+    assert!(full.item.cert_expires.is_some() && full.item.expiry.is_some());
+    assert_eq!(keycove_cert::blocks(value(&full, "certificate").unwrap()).len(), 1);
+    assert_eq!(full.certificate.as_ref().unwrap().chain, ["rsa.keycove.test"]);
+    assert_eq!(full.certificate.as_ref().unwrap().key_check.as_deref(), Some("matches"));
+    assert!(full.fullchain.as_ref().unwrap().contains("END CERTIFICATE-----\n-----BEGIN"));
+    assert_eq!(row(&full, "value.certificate").unwrap().style, "pem");
+
+    // Every kind's list entry is there, and the old login form still works on top.
+    assert_eq!(items().unwrap().len(), 14);
+    let id = save_login(LoginInput {
+        id: None,
+        title: String::new(),
+        username: "u".into(),
+        password: "p".into(),
+        url: Some("site.example".into()),
+        package_name: None,
+        app_name: None,
+        notes: None,
+        totp: None,
+    })
+    .unwrap();
+    assert_eq!(item_full(id).unwrap().input.urls, ["https://site.example"]);
+    done(dir);
+}
+
+/// An empty result to borrow `value` with.
+fn dummy() -> ItemFull {
+    ItemFull {
+        item: Item {
+            id: String::new(),
+            kind: String::new(),
+            title: String::new(),
+            subtitle: String::new(),
+            urls: Vec::new(),
+            packages: Vec::new(),
+            favorite: false,
+            has_totp: false,
+            updated_at: 0,
+            used_at: 0,
+            created_at: 0,
+            tags: Vec::new(),
+            trashed: false,
+            icon: None,
+            hue: 0.,
+            autofill: true,
+            card: None,
+            cert_expires: None,
+            expiry: None,
+        },
+        revision: 0,
+        input: new_item("note".into()).unwrap(),
+        rows: Vec::new(),
+        totp: None,
+        backup_codes: Vec::new(),
+        password_history: Vec::new(),
+        password_strength: None,
+        card: None,
+        expiry: None,
+        connection: None,
+        ssh: None,
+        certificate: None,
+        fullchain: None,
+        json_key: None,
+        seed: None,
+        wifi_qr: None,
+    }
+}
+
+fn note(title: &str, tags: &[&str]) -> String {
+    let mut input = new_item("note".into()).unwrap();
+    input.title = title.into();
+    input.tags = tags.iter().map(|tag| (*tag).to_owned()).collect();
+    save_item(input).unwrap()
+}
+
+#[test]
+fn trash_favorites_tags_and_backup_codes() {
+    let _serial = serial();
+    let (dir, _) = fresh_vault();
+    let a = note("A", &["Work"]);
+    let b = note("B", &["work", "home"]);
+    let c = note("C", &[]);
+    assert_eq!(tags().unwrap(), ["home", "Work"]);
+
+    set_favorite(a.clone(), true).unwrap();
+    assert!(item_full(a.clone()).unwrap().item.favorite);
+    mark_used(a.clone()).unwrap();
+    assert!(item_full(a.clone()).unwrap().item.used_at > 0);
+
+    trash_item(a.clone()).unwrap();
+    trash_item(b.clone()).unwrap();
+    assert_eq!(items().unwrap().len(), 1);
+    assert_eq!(trashed_items().unwrap().len(), 2);
+    assert!(trashed_items().unwrap().iter().all(|item| item.trashed));
+    assert!(tags().unwrap().is_empty());
+    restore_item(a.clone()).unwrap();
+    assert_eq!(items().unwrap().len(), 2);
+    delete_item(c).unwrap();
+    assert_eq!(items().unwrap().len(), 1);
+    assert_eq!(empty_trash().unwrap(), 1);
+    assert!(trashed_items().unwrap().is_empty());
+    assert!(item_full(b).is_err());
+
+    let mut login = new_item("login".into()).unwrap();
+    login.title = "Site".into();
+    login.backup_codes = "aaaa, bbbb; cccc".into();
+    let id = save_item(login).unwrap();
+    let marked = set_backup_code_used(id.clone(), 2, true).unwrap();
+    assert!(marked.is_some());
+    // Marking it again keeps the first time.
+    assert_eq!(set_backup_code_used(id.clone(), 2, true).unwrap(), marked);
+    let codes = item_full(id.clone()).unwrap().backup_codes;
+    assert_eq!(codes.iter().map(|code| code.code.as_str()).collect::<Vec<_>>(), ["aaaa", "bbbb", "cccc"]);
+    assert_eq!(codes[2].used_at, marked);
+    assert_eq!(set_backup_code_used(id.clone(), 2, false).unwrap(), None);
+    assert!(set_backup_code_used(id, 9, true).is_err());
+    done(dir);
+}
+
+fn audit_login(title: &str, url: &str, password: &str) -> String {
+    let mut input = new_item("login".into()).unwrap();
+    input.title = title.into();
+    input.urls = vec![url.into()];
+    input.password = password.into();
+    save_item(input).unwrap()
+}
+
+#[test]
+fn audits_logins_and_folds_in_breaches() {
+    let _serial = serial();
+    let (dir, _) = fresh_vault();
+    let weak = audit_login("Weak", "https://example.org", "galatasaray");
+    let shared = [
+        audit_login("A", "https://a.example", "kX9#mQ2$vL7!pR4w"),
+        audit_login("B", "https://b.example", "kX9#mQ2$vL7!pR4w"),
+    ];
+    let github = audit_login("GitHub", "https://github.com/login", "Tz8!qW3#nM6$rB1@");
+    let fine = audit_login("Fine", "https://fine.example", "Mx4#vT8!qL2$wR6@");
+
+    let report = security_audit(None).unwrap();
+    assert_eq!(report.checked, 5);
+    assert!(!report.breach_checked);
+    assert_eq!((report.weak, report.reused, report.missing_2fa, report.breached), (1, 2, 1, 0));
+    let issue = |report: &AuditReport, id: &str| report.items.iter().find(|issue| issue.item.id == id).cloned();
+    assert!(issue(&report, &weak).unwrap().weak.is_some());
+    assert_eq!(issue(&report, &shared[0]).unwrap().reused_with, 1);
+    assert!(issue(&report, &github).unwrap().missing_2fa);
+    assert!(issue(&report, &fine).is_none());
+    assert!(report.score < 100 && !report.score_label.is_empty());
+
+    // The range API's answer for "galatasaray", with padding around it.
+    let prefixes = breach_prefixes().unwrap();
+    assert!(prefixes.iter().all(|prefix| prefix.len() == 5));
+    let hex: String = sha1_hex("galatasaray");
+    assert!(prefixes.contains(&hex[..5].to_owned()));
+    let body = format!("0000000000000000000000000000000000A:0\r\n{}:4242\r\n", &hex[5..]);
+    let report = security_audit(Some(vec![BreachRange { prefix: hex[..5].to_lowercase(), body }])).unwrap();
+    assert!(report.breach_checked);
+    assert_eq!(report.breached, 1);
+    assert_eq!(issue(&report, &weak).unwrap().breached, Some(4242));
+    done(dir);
+}
+
+/// The SHA-1 of a text in upper-case hex, as the range API lists it.
+fn sha1_hex(text: &str) -> String {
+    // Through the vault's own breach query: one login with this password.
+    let mut input = new_item("login".into()).unwrap();
+    input.title = "probe".into();
+    input.password = text.into();
+    let id = save_item(input).unwrap();
+    let hex = with_vault(|vault| {
+        let query = keycove_core::audit::breach_query(vault)?;
+        let at = query.ids.iter().position(|known| known.to_string() == id).unwrap();
+        Ok(query.hex(at).to_string())
+    })
+    .unwrap();
+    delete_item(id).unwrap();
+    hex
+}
+
+#[test]
+fn the_protected_section_locks_technical_items() {
+    let _serial = serial();
+    let (dir, secret_key) = fresh_vault();
+    let mut server = new_item("server".into()).unwrap();
+    set(&mut server, "host", "203.0.113.7");
+    let server_id = save_item(server.clone()).unwrap();
+    note("Plain", &[]);
+    assert_eq!(section_state().unwrap(), "off");
+
+    let short = create_section(b"short".to_vec(), b"short".to_vec(), secret_key.clone());
+    assert!(matches!(short, Err(KeycoveError::Failed(message)) if message.contains("8 characters")));
+    let mismatch = create_section(b"section password".to_vec(), b"other password".to_vec(), secret_key.clone());
+    assert!(matches!(mismatch, Err(KeycoveError::Failed(message)) if message.contains("match")));
+    let master = create_section(b"master password".to_vec(), b"master password".to_vec(), secret_key.clone());
+    assert!(matches!(master, Err(KeycoveError::Failed(message)) if message.contains("master password")));
+    assert_eq!(create_section(b"section password".to_vec(), b"section password".to_vec(), secret_key.clone()).unwrap(), 1);
+    assert_eq!(section_state().unwrap(), "open");
+    let key = section_key().unwrap().unwrap();
+
+    lock_section().unwrap();
+    assert_eq!(section_state().unwrap(), "locked");
+    assert_eq!(locked_count().unwrap(), 1);
+    assert_eq!(items().unwrap().len(), 1);
+    assert!(item_full(server_id.clone()).is_err());
+    assert!(save_item(server.clone()).is_err(), "nothing goes in while it is locked");
+    assert!(unlock_section(b"wrong password".to_vec(), secret_key.clone()).is_err());
+    unlock_section(b"section password".to_vec(), secret_key.clone()).unwrap();
+    assert_eq!(item_full(server_id.clone()).unwrap().item.title, "203.0.113.7");
+    lock_section().unwrap();
+    unlock_section_with_key(key).unwrap();
+    assert_eq!(locked_count().unwrap(), 0);
+
+    change_section_password(b"another section pw".to_vec(), b"another section pw".to_vec(), secret_key.clone()).unwrap();
+    lock_section().unwrap();
+    assert!(unlock_section(b"section password".to_vec(), secret_key.clone()).is_err());
+    unlock_section(b"another section pw".to_vec(), secret_key).unwrap();
+    assert_eq!(remove_section().unwrap(), 1);
+    assert_eq!(section_state().unwrap(), "off");
+    assert_eq!(items().unwrap().len(), 2);
+    done(dir);
+}

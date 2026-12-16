@@ -4141,6 +4141,7 @@ name = "keycove-core"
 version = "0.1.0"
 dependencies = [
  "bip39",
+ "flate2",
  "hmac 0.13.0",
  "keycove-crypto",
  "keycove-i18n",
@@ -4211,9 +4212,12 @@ dependencies = [
 name = "keycove-mobile"
 version = "0.1.0"
 dependencies = [
+ "keycove-cert",
  "keycove-core",
  "keycove-crypto",
  "keycove-i18n",
+ "keycove-ssh",
+ "serde_json",
  "uniffi",
  "zeroize",
 ]

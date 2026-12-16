@@ -136,6 +136,52 @@ pub struct BreachQuery {
     pub digests: Zeroizing<Vec<[u8; 20]>>,
 }
 
+impl BreachQuery {
+    /// A digest in upper-case hex, as the range API lists them.
+    pub fn hex(&self, index: usize) -> Zeroizing<String> {
+        let mut out = Zeroizing::new(String::with_capacity(40));
+        for byte in &self.digests[index] {
+            out.push_str(&format!("{byte:02X}"));
+        }
+        out
+    }
+
+    /// The first five hex digits of every digest, each once: all the range API is asked about.
+    pub fn prefixes(&self) -> Vec<String> {
+        let mut prefixes: Vec<String> = (0..self.ids.len()).map(|index| self.hex(index)[..5].to_owned()).collect();
+        prefixes.sort_unstable();
+        prefixes.dedup();
+        prefixes
+    }
+
+    /// The items found in the range answers (`range(prefix)` gives the answer for a prefix, when
+    /// it was asked), with how often.
+    pub fn found<'a>(&self, range: impl Fn(&str) -> Option<&'a str>) -> Vec<(ItemId, u64)> {
+        let mut found = Vec::new();
+        for (index, id) in self.ids.iter().enumerate() {
+            let hex = self.hex(index);
+            if let Some(answer) = range(&hex[..5]) {
+                let count = range_count(answer, &hex[5..]);
+                if count > 0 {
+                    found.push((*id, count));
+                }
+            }
+        }
+        found
+    }
+}
+
+/// How often the digest ending in `suffix` (its last 35 hex digits) appears in an answer of the
+/// range API: lines of `SUFFIX:COUNT`. 0 when it is not there (or only as padding).
+pub fn range_count(range: &str, suffix: &str) -> u64 {
+    range
+        .lines()
+        .filter_map(|line| line.trim().split_once(':'))
+        .find(|(candidate, _)| candidate.eq_ignore_ascii_case(suffix))
+        .and_then(|(_, count)| count.trim().parse().ok())
+        .unwrap_or(0)
+}
+
 pub fn breach_query(vault: &UnlockedVault) -> Result<BreachQuery> {
     let mut query = BreachQuery {
         ids: Vec::new(),

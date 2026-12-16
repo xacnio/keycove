@@ -677,20 +677,9 @@ pub fn one_line(text: impl Into<SharedString>) -> Div {
         .child(text.into())
 }
 
-/// Twelve hues spread around the wheel, so neighbours in a list rarely look alike.
-const HUES: [f32; 12] = [
-    0.62, 0.07, 0.36, 0.95, 0.13, 0.53, 0.78, 0.0, 0.45, 0.70, 0.27, 0.87,
-];
-
-/// A stable hue for an item, from a well-mixed hash of its title.
+/// A stable hue for an item, from a well-mixed hash of its title (shared with the phone app).
 pub fn hue_of(title: &str) -> f32 {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in title.to_lowercase().bytes() {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x0100_0000_01b3);
-    }
-    hash ^= hash >> 29;
-    HUES[(hash % HUES.len() as u64) as usize]
+    keycove_core::tint::hue_of(title)
 }
 
 /// A tile with the first letter of the item title: a dark tint of a hue derived from the title,

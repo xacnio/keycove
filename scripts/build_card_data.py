@@ -1,4 +1,4 @@
-"""Builds apps/desktop/data/cards.bin: the offline card issuer table.
+"""Builds crates/keycove-core/data/cards.bin: the offline card issuer table.
 
 usage: python scripts/build_card_data.py <binlist bins.csv> <turkey list.json> <out cards.bin>
 

@@ -10,14 +10,25 @@ use keycove_core::generator::{self, PasswordRules};
 use keycove_core::model::{UrlMatch, registrable_domain, site_name as core_site_name};
 use keycove_core::totp::{Totp, unix_seconds};
 use keycove_core::vault::sync;
-use keycove_core::{Details, ItemId, ItemKind, Overview, SecretString, UnlockedVault, Vault, kinds, strength};
+use keycove_core::{Details, ItemId, ItemKind, Overview, SecretString, UnlockedVault, Vault, cards, kinds, strength, tint};
 use keycove_crypto::{AccountSecretKey, Key, SecretBytes};
 use keycove_i18n::{Lang, t};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use zeroize::Zeroize;
 
+mod audit;
+mod catalog;
+mod items;
 mod matching;
+mod section;
+mod tools;
+
+pub use audit::*;
+pub use catalog::*;
+pub use items::*;
+pub use section::*;
+pub use tools::*;
 
 uniffi::setup_scaffolding!();
 
@@ -98,7 +109,7 @@ fn parse_id(id: &str) -> Result<ItemId> {
     bytes
         .as_deref()
         .and_then(ItemId::from_slice)
-        .ok_or_else(|| KeycoveError::Failed(t("Item not found").into()))
+        .ok_or_else(not_found)
 }
 
 // ---- Starting, creating, unlocking ----
@@ -248,10 +259,11 @@ pub fn delete_vault() -> Result<()> {
 
 // ---- Items ----
 
+/// One item as lists show it. Holds no secret.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct Item {
     pub id: String,
-    /// `login`, `card`, `identity`, `note`, `authenticator`, `wifi`, …
+    /// `login`, `card`, `identity`, `note`, `authenticator`, `wifi`, … (see `kinds()`).
     pub kind: String,
     pub title: String,
     pub subtitle: String,
@@ -262,6 +274,32 @@ pub struct Item {
     pub has_totp: bool,
     pub updated_at: i64,
     pub used_at: i64,
+    pub created_at: i64,
+    pub tags: Vec<String>,
+    pub trashed: bool,
+    /// The site's icon: a small PNG, base64, when the item has one.
+    pub icon: Option<String>,
+    /// The title's hue (0.0 – 1.0) for its letter tile, as on desktop.
+    pub hue: f32,
+    /// A login the browser fills by itself (off only when the person turned it off).
+    pub autofill: bool,
+    /// What the list shows of a card: bank, network, kind, colours.
+    pub card: Option<CardSummary>,
+    /// When a certificate runs out, Unix seconds.
+    pub cert_expires: Option<i64>,
+    /// A card's or certificate's expiry: `valid`, `soon`, `expired`.
+    pub expiry: Option<String>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct CardSummary {
+    pub issuer: Option<String>,
+    pub network: Option<String>,
+    /// `credit`, `debit`, `prepaid`, `charge` (the person's correction included).
+    pub kind: Option<String>,
+    /// `None` for cards saved before Keycove kept it.
+    pub virtual_card: Option<bool>,
+    pub colors: tools::CardColors,
 }
 
 fn kind_key(kind: ItemKind) -> String {
@@ -285,7 +323,40 @@ fn kind_key(kind: ItemKind) -> String {
     .to_owned()
 }
 
+fn parse_kind(key: &str) -> Result<ItemKind> {
+    catalog::ALL_KINDS
+        .into_iter()
+        .find(|kind| kind_key(*kind) == key.trim())
+        .ok_or_else(|| KeycoveError::Failed(format!("{}: {key}", t("Unknown item type"))))
+}
+
+fn not_found() -> KeycoveError {
+    KeycoveError::Failed(t("Item not found").into())
+}
+
 fn item_of(id: ItemId, overview: &Overview) -> Item {
+    let card = (overview.kind == ItemKind::Card).then(|| {
+        let issuer = overview.extra.get(cards::ISSUER_KEY).and_then(serde_json::Value::as_str);
+        CardSummary {
+            issuer: issuer.map(str::to_owned),
+            network: overview.extra.get(cards::NETWORK_KEY).and_then(serde_json::Value::as_str).map(str::to_owned),
+            kind: cards::stamped_kind(&overview.extra).map(|kind| kind.key().to_owned()),
+            virtual_card: cards::stamped_virtual(&overview.extra),
+            colors: tools::colors(issuer, &overview.title),
+        }
+    });
+    let cert_expires = kinds::stamped_cert_expiry(&overview.extra);
+    let expiry = match overview.kind {
+        ItemKind::Card => cards::stamped_expiry(&overview.extra).map(tools::expiry_key),
+        ItemKind::Certificate => cert_expires.map(|not_after| {
+            match keycove_cert::validity(i64::MIN, not_after, keycove_core::now_ms() / 1000) {
+                keycove_cert::Validity::Expired { .. } => "expired",
+                keycove_cert::Validity::Soon { .. } => "soon",
+                _ => "valid",
+            }
+        }),
+        _ => None,
+    };
     Item {
         id: id.to_string(),
         kind: kind_key(overview.kind),
@@ -302,17 +373,24 @@ fn item_of(id: ItemId, overview: &Overview) -> Item {
         has_totp: overview.has_totp,
         updated_at: overview.updated_at,
         used_at: overview.used_at.unwrap_or(0),
+        created_at: overview.created_at,
+        tags: overview.tags.clone(),
+        trashed: overview.trashed,
+        icon: overview.icon().map(str::to_owned),
+        hue: tint::hue_of(&overview.title),
+        autofill: overview.autofill(),
+        card,
+        cert_expires,
+        expiry: expiry.map(str::to_owned),
     }
 }
 
-/// Every item that is not in the trash and not in a locked protected section, by title.
-#[uniffi::export]
-pub fn items() -> Result<Vec<Item>> {
+fn listed(trashed: bool) -> Result<Vec<Item>> {
     with_vault(|vault| {
         let mut items: Vec<Item> = vault
             .entries()
             .iter()
-            .filter(|entry| !entry.locked && !entry.overview.trashed)
+            .filter(|entry| !entry.locked && entry.overview.trashed == trashed)
             .map(|entry| item_of(entry.id, &entry.overview))
             .collect();
         items.sort_by_key(|item| item.title.to_lowercase());
@@ -320,17 +398,57 @@ pub fn items() -> Result<Vec<Item>> {
     })
 }
 
+/// Every item that is not in the trash and not in a locked protected section, by title.
+#[uniffi::export]
+pub fn items() -> Result<Vec<Item>> {
+    listed(false)
+}
+
+/// The items in the trash (not in a locked protected section), by title.
+#[uniffi::export]
+pub fn trashed_items() -> Result<Vec<Item>> {
+    listed(true)
+}
+
+/// Every tag the items outside the trash use, each once, by name.
+#[uniffi::export]
+pub fn tags() -> Result<Vec<String>> {
+    with_vault(|vault| {
+        let mut tags: Vec<String> = Vec::new();
+        for entry in vault.entries().iter().filter(|entry| !entry.locked && !entry.overview.trashed) {
+            for tag in &entry.overview.tags {
+                if !tags.iter().any(|known| known.eq_ignore_ascii_case(tag)) {
+                    tags.push(tag.clone());
+                }
+            }
+        }
+        tags.sort_by_key(|tag| tag.to_lowercase());
+        Ok(tags)
+    })
+}
+
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct Field {
     /// Stable within an item: `username`, `password`, `notes`, `card.number`, `value.host`,
-    /// `field.0`, …
+    /// `field.0`, `url.0`, `connection`, `cert.names`, …
     pub key: String,
     pub label: String,
+    /// What a copy button copies.
     pub value: String,
+    /// What to show when revealed, when it differs from the value: a choice's label, a PEM's
+    /// summary, a long key's two ends. Otherwise the value.
+    pub display: String,
     /// Hidden until revealed.
     pub hidden: bool,
-    /// `text`, `password`, `url`, `multiline`, `email`, `phone`.
+    /// `text`, `password`, `url`, `multiline`, `email`, `phone`, `mono`, `secret_block`,
+    /// `lines` (one copyable entry a line), `choice`, `pem`, `qr` (show as a QR code).
     pub style: String,
+    /// In the fixed-width font.
+    pub mono: bool,
+    /// Has a copy button.
+    pub copyable: bool,
+    /// 1: the item's own values; 2: addresses and notes, in a group below.
+    pub group: u8,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -343,72 +461,11 @@ pub struct ItemDetail {
     pub fields: Vec<Field>,
 }
 
-fn push(fields: &mut Vec<Field>, key: &str, label: &str, value: Option<&SecretString>, hidden: bool, style: &str) {
-    if let Some(value) = value.map(SecretString::expose).filter(|value| !value.trim().is_empty()) {
-        fields.push(Field {
-            key: key.to_owned(),
-            label: label.to_owned(),
-            value: value.to_owned(),
-            hidden,
-            style: style.to_owned(),
-        });
-    }
-}
-
-fn fields_of(overview: &Overview, details: &Details) -> Vec<Field> {
-    let mut fields = Vec::new();
-    push(&mut fields, "username", t("Username"), details.username.as_ref(), false, "text");
-    push(&mut fields, "password", t("Password"), details.password.as_ref(), true, "password");
-    for (index, url) in overview.urls.iter().enumerate() {
-        push(&mut fields, &format!("url.{index}"), t("Website"), Some(&SecretString::new(url)), false, "url");
-    }
-    if let Some(card) = &details.card {
-        push(&mut fields, "card.holder", t("Cardholder"), card.holder.as_ref(), false, "text");
-        push(&mut fields, "card.number", t("Card number"), card.number.as_ref(), true, "text");
-        push(&mut fields, "card.expiry", t("Expiration date"), card.expiry.as_ref(), false, "text");
-        push(&mut fields, "card.cvv", t("Security code"), card.cvv.as_ref(), true, "password");
-        push(&mut fields, "card.pin", "PIN", card.pin.as_ref(), true, "password");
-    }
-    if let Some(identity) = &details.identity {
-        push(&mut fields, "identity.full_name", t("Full name"), identity.full_name.as_ref(), false, "text");
-        push(&mut fields, "identity.email", t("Email"), identity.email.as_ref(), false, "email");
-        push(&mut fields, "identity.phone", t("Phone"), identity.phone.as_ref(), false, "phone");
-        push(&mut fields, "identity.address", t("Address"), identity.address.as_ref(), false, "multiline");
-        push(&mut fields, "identity.city", t("City"), identity.city.as_ref(), false, "text");
-        push(&mut fields, "identity.postal_code", t("Postal code"), identity.postal_code.as_ref(), false, "text");
-        push(&mut fields, "identity.country", t("Country"), identity.country.as_ref(), false, "text");
-        push(&mut fields, "identity.birth_date", t("Date of birth"), identity.birth_date.as_ref(), false, "text");
-        push(&mut fields, "identity.national_id", t("ID number"), identity.national_id.as_ref(), true, "text");
-    }
-    for spec in kinds::specs(overview.kind) {
-        let style = if spec.style.multiline() {
-            "multiline"
-        } else if spec.style.hidden() {
-            "password"
-        } else {
-            "text"
-        };
-        push(&mut fields, &format!("value.{}", spec.key), t(spec.label), details.values.get(spec.key), spec.style.hidden(), style);
-    }
-    for (index, field) in details.fields.iter().enumerate() {
-        let style = match field.kind {
-            keycove_core::model::FieldKind::Url => "url",
-            keycove_core::model::FieldKind::Email => "email",
-            keycove_core::model::FieldKind::Phone => "phone",
-            kind if kind.multiline() => "multiline",
-            _ => "text",
-        };
-        push(&mut fields, &format!("field.{index}"), &field.name, Some(&field.value), field.kind.hidden(), style);
-    }
-    push(&mut fields, "notes", t("Notes"), details.notes.as_ref(), false, "multiline");
-    fields
-}
-
 #[uniffi::export]
 pub fn item_detail(id: String) -> Result<ItemDetail> {
     let id = parse_id(&id)?;
     with_vault(|vault| {
-        let entry = vault.entry(id).filter(|entry| !entry.locked).ok_or_else(|| KeycoveError::Failed(t("Item not found").into()))?;
+        let entry = vault.entry(id).filter(|entry| !entry.locked).ok_or_else(not_found)?;
         let overview = entry.overview.clone();
         let details = vault.details(id)?;
         let expose = |value: &Option<SecretString>| value.as_ref().map(|value| value.expose().to_owned()).unwrap_or_default();
@@ -417,7 +474,7 @@ pub fn item_detail(id: String) -> Result<ItemDetail> {
             username: expose(&details.username),
             password: expose(&details.password),
             notes: expose(&details.notes),
-            fields: fields_of(&overview, &details),
+            fields: items::rows_of(&overview, &details),
         })
     })
 }
@@ -531,7 +588,7 @@ pub fn save_login(input: LoginInput) -> Result<String> {
         let existing = input.id.as_deref().map(parse_id).transpose()?;
         let (mut overview, mut details) = match existing {
             Some(id) => {
-                let entry = vault.entry(id).ok_or_else(|| KeycoveError::Failed(t("Item not found").into()))?;
+                let entry = vault.entry(id).ok_or_else(not_found)?;
                 (entry.overview.clone(), vault.details(id)?)
             }
             None => (Overview::new(ItemKind::Login, ""), Details::default()),
@@ -607,6 +664,59 @@ pub fn trash_item(id: String) -> Result<()> {
 pub fn set_favorite(id: String, favorite: bool) -> Result<()> {
     let id = parse_id(&id)?;
     with_vault(|vault| Ok(vault.edit_overview(id, |overview| overview.favorite = favorite)?))
+}
+
+/// Takes an item out of the trash.
+#[uniffi::export]
+pub fn restore_item(id: String) -> Result<()> {
+    let id = parse_id(&id)?;
+    with_vault(|vault| Ok(vault.edit_overview(id, |overview| overview.trashed = false)?))
+}
+
+/// Removes an item for good, on every device that syncs (ask first).
+#[uniffi::export]
+pub fn delete_item(id: String) -> Result<()> {
+    let id = parse_id(&id)?;
+    with_vault(|vault| Ok(vault.delete(id)?))
+}
+
+/// Removes every item in the trash for good (not those of a locked protected section). Returns
+/// how many went.
+#[uniffi::export]
+pub fn empty_trash() -> Result<u32> {
+    with_vault(|vault| {
+        let ids: Vec<ItemId> = vault.entries().iter().filter(|entry| entry.overview.trashed && !entry.locked).map(|entry| entry.id).collect();
+        for id in &ids {
+            vault.delete(*id)?;
+        }
+        Ok(ids.len() as u32)
+    })
+}
+
+/// Records that the item was just used (a value copied), so it comes first in "recent".
+#[uniffi::export]
+pub fn mark_used(id: String) -> Result<()> {
+    let id = parse_id(&id)?;
+    with_vault(|vault| Ok(vault.edit_overview_quietly(id, |overview| overview.used_at = Some(keycove_core::now_ms()))?))
+}
+
+/// Marks a two-factor backup code used (or not used again). Returns when it was marked, ms.
+#[uniffi::export]
+pub fn set_backup_code_used(id: String, index: u32, used: bool) -> Result<Option<i64>> {
+    let id = parse_id(&id)?;
+    with_vault(|vault| {
+        let mut details = vault.details(id)?;
+        let code = details.backup_codes.get_mut(index as usize).ok_or_else(not_found)?;
+        code.used_at = match (used, code.used_at) {
+            (true, Some(at)) => Some(at),
+            (true, None) => Some(keycove_core::now_ms()),
+            (false, _) => None,
+        };
+        let used_at = code.used_at;
+        let overview = vault.entry(id).ok_or_else(not_found)?.overview.clone();
+        vault.update(id, overview, Some(&details))?;
+        Ok(used_at)
+    })
 }
 
 // ---- Backups and sync ----

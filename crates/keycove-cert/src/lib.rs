@@ -220,6 +220,97 @@ fn key_type(spki: &SubjectPublicKeyInfoOwned) -> String {
     }
 }
 
+/// A certificate as Keycove saves it: the server's own in its field, any others in the chain.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Prepared {
+    /// The first certificate block only.
+    pub leaf: String,
+    /// Every other certificate pasted, once each, joined by new lines.
+    pub chain: String,
+    /// When the server's certificate runs out, Unix seconds.
+    pub not_after: i64,
+    /// What a list shows under the title: the names it covers, or its issuer.
+    pub subtitle: String,
+    /// A title to fall back on: its first name, or its subject.
+    pub title: String,
+}
+
+/// Reads the pasted certificate and checks the key against it, as an item is saved. A
+/// `fullchain.pem` pasted whole is split: the first certificate stays, the rest go to the chain.
+/// The error is in words for the person.
+pub fn prepare(text: &str, chain: &str, key: &str, password: &str) -> Result<Prepared, String> {
+    if text.is_empty() {
+        return Err(t("Paste the certificate.").into());
+    }
+    let certs = read(text).map_err(|error| error.to_string())?;
+    if !chain.is_empty() {
+        read(chain).map_err(|_| t("Couldn’t read the intermediate certificates. Paste only PEM certificates.").to_owned())?;
+    }
+    let leaf = &certs[0];
+    if !key.is_empty() {
+        match check_key(leaf, key, password) {
+            KeyCheck::Matches | KeyCheck::Unreadable => {}
+            KeyCheck::Mismatch => return Err(t("This private key belongs to a different certificate.").into()),
+            KeyCheck::NeedsPassword => return Err(t("This private key is encrypted. Enter its password too.").into()),
+            KeyCheck::WrongPassword => return Err(t("Incorrect private key password.").into()),
+        }
+    }
+    let text = text.replace('\r', "");
+    let found = blocks(&text);
+    let mut chain_blocks: Vec<String> = found[1..].iter().map(|block| (*block).to_owned()).collect();
+    let chain = chain.replace('\r', "");
+    for block in blocks(&chain) {
+        if !chain_blocks.iter().any(|known| known == block) {
+            chain_blocks.push(block.to_owned());
+        }
+    }
+    let names = leaf.names();
+    let subtitle = match names.len() {
+        0 => leaf.issuer.clone(),
+        1 | 2 => names.join(", "),
+        count => format!("{}, {} +{}", names[0], names[1], count - 2),
+    };
+    let title = names.first().cloned().unwrap_or_else(|| leaf.subject.clone());
+    Ok(Prepared {
+        leaf: found[0].to_owned(),
+        chain: chain_blocks.join("\n"),
+        not_after: leaf.not_after,
+        subtitle,
+        title,
+    })
+}
+
+/// The certificate and its chain together, as servers take them (`fullchain.pem`).
+pub fn fullchain(certificate: &str, chain: &str) -> String {
+    let (cert, chain) = (certificate.trim(), chain.trim());
+    if chain.is_empty() { format!("{cert}\n") } else { format!("{cert}\n{chain}\n") }
+}
+
+/// The largest key or certificate file Keycove takes.
+pub const MAX_FILE: u64 = 1024 * 1024;
+
+/// The text of a key, certificate or JSON key file loaded into a field. A binary (DER)
+/// certificate is turned into PEM when `certificate` is set. `extension` is the file's, any case.
+pub fn file_text(bytes: &[u8], extension: &str, certificate: bool) -> Result<String, String> {
+    if bytes.len() as u64 > MAX_FILE {
+        return Err(t("This file is too large for a key or certificate.").into());
+    }
+    if matches!(extension.to_lowercase().as_str(), "pfx" | "p12") {
+        return Err(t("PFX/P12 files aren’t supported yet. Convert the file to PEM with openssl pkcs12 and load it again.").into());
+    }
+    match std::str::from_utf8(bytes) {
+        Ok(text) => Ok(text.trim_start_matches('\u{feff}').trim().to_owned()),
+        Err(_) if certificate => {
+            let not_certificate = || t("This file doesn’t look like a certificate.").to_owned();
+            let pem = der::pem::encode_string("CERTIFICATE", der::pem::LineEnding::LF, bytes).map_err(|_| not_certificate())?;
+            let pem = pem.trim().to_owned();
+            read(&pem).map_err(|_| not_certificate())?;
+            Ok(pem)
+        }
+        Err(_) => Err(t("This isn’t a text file. Choose a PEM or JSON file.").into()),
+    }
+}
+
 /// How a private key stands against a certificate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyCheck {

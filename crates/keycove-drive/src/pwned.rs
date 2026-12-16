@@ -36,12 +36,7 @@ pub fn counts(digests: &[[u8; 20]]) -> Result<Vec<u64>> {
 }
 
 fn lookup(range: &str, suffix: &str) -> u64 {
-    range
-        .lines()
-        .filter_map(|line| line.trim().split_once(':'))
-        .find(|(candidate, _)| candidate.eq_ignore_ascii_case(suffix))
-        .and_then(|(_, count)| count.trim().parse().ok())
-        .unwrap_or(0)
+    keycove_core::audit::range_count(range, suffix)
 }
 
 fn hex(digest: &[u8; 20]) -> Zeroizing<String> {

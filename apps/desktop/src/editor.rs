@@ -897,7 +897,7 @@ impl Editor {
             ItemKind::License => (value("licensed_to").to_owned(), String::new()),
             ItemKind::Certificate => {
                 let password = zeroize::Zeroizing::new(self.value(Field::Password, cx));
-                let read = certificate(value("certificate"), value("chain"), value("private_key"), &password)?;
+                let read = keycove_cert::prepare(value("certificate"), value("chain"), value("private_key"), &password)?;
                 expires = Some(read.not_after);
                 derived.push(("certificate", SecretString::from_string(read.leaf)));
                 derived.push(("chain", SecretString::from_string(read.chain)));
@@ -1258,83 +1258,13 @@ fn loads_file(kind: ItemKind, field: Field) -> bool {
 
 /// A key or certificate file's text. A binary (DER) certificate is turned into PEM.
 fn read_key_file(path: &std::path::Path, certificate: bool) -> Result<String, String> {
-    const MAX: u64 = 1024 * 1024;
     let size = std::fs::metadata(path).map_err(|error| error.to_string())?.len();
-    if size > MAX {
+    if size > keycove_cert::MAX_FILE {
         return Err(t("This file is too large for a key or certificate.").into());
     }
-    let extension = path.extension().and_then(|extension| extension.to_str()).unwrap_or_default().to_lowercase();
-    if matches!(extension.as_str(), "pfx" | "p12") {
-        return Err(t("PFX/P12 files aren’t supported yet. Convert the file to PEM with openssl pkcs12 and load it again.").into());
-    }
+    let extension = path.extension().and_then(|extension| extension.to_str()).unwrap_or_default();
     let bytes = zeroize::Zeroizing::new(std::fs::read(path).map_err(|error| error.to_string())?);
-    match std::str::from_utf8(&bytes) {
-        Ok(text) => Ok(text.trim_start_matches('\u{feff}').trim().to_owned()),
-        Err(_) if certificate => {
-            use base64::Engine;
-            let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes[..]);
-            let lines: Vec<&str> = encoded.as_bytes().chunks(64).map(|line| std::str::from_utf8(line).unwrap_or_default()).collect();
-            let pem = format!("-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----", lines.join("\n"));
-            keycove_cert::read(&pem).map_err(|_| t("This file doesn’t look like a certificate.").to_owned())?;
-            Ok(pem)
-        }
-        Err(_) => Err(t("This isn’t a text file. Choose a PEM or JSON file.").into()),
-    }
-}
-
-/// A certificate as it is saved: the server's own in its field, any others in the chain.
-#[derive(Debug)]
-struct ReadCertificate {
-    leaf: String,
-    chain: String,
-    not_after: i64,
-    subtitle: String,
-    title: String,
-}
-
-/// Reads the pasted certificate and checks the key against it. A `fullchain.pem` pasted whole
-/// is split: the first certificate stays, the rest go to the chain.
-fn certificate(text: &str, chain: &str, key: &str, password: &str) -> Result<ReadCertificate, String> {
-    if text.is_empty() {
-        return Err(t("Paste the certificate.").into());
-    }
-    let certs = keycove_cert::read(text).map_err(|error| error.to_string())?;
-    if !chain.is_empty() {
-        keycove_cert::read(chain).map_err(|_| t("Couldn’t read the intermediate certificates. Paste only PEM certificates.").to_owned())?;
-    }
-    let leaf = &certs[0];
-    if !key.is_empty() {
-        use keycove_cert::KeyCheck;
-        match keycove_cert::check_key(leaf, key, password) {
-            KeyCheck::Matches | KeyCheck::Unreadable => {}
-            KeyCheck::Mismatch => return Err(t("This private key belongs to a different certificate.").into()),
-            KeyCheck::NeedsPassword => return Err(t("This private key is encrypted. Enter its password too.").into()),
-            KeyCheck::WrongPassword => return Err(t("Incorrect private key password.").into()),
-        }
-    }
-    let text = text.replace('\r', "");
-    let blocks = keycove_cert::blocks(&text);
-    let mut chain_blocks: Vec<String> = blocks[1..].iter().map(|block| (*block).to_owned()).collect();
-    let chain = chain.replace('\r', "");
-    for block in keycove_cert::blocks(&chain) {
-        if !chain_blocks.iter().any(|known| known == block) {
-            chain_blocks.push(block.to_owned());
-        }
-    }
-    let names = leaf.names();
-    let subtitle = match names.len() {
-        0 => leaf.issuer.clone(),
-        1 | 2 => names.join(", "),
-        count => format!("{}, {} +{}", names[0], names[1], count - 2),
-    };
-    let title = names.first().cloned().unwrap_or_else(|| leaf.subject.clone());
-    Ok(ReadCertificate {
-        leaf: blocks[0].to_owned(),
-        chain: chain_blocks.join("\n"),
-        not_after: leaf.not_after,
-        subtitle,
-        title,
-    })
+    keycove_cert::file_text(&bytes, extension, certificate)
 }
 
 struct Collected {
@@ -1665,31 +1595,4 @@ fn encode(text: &str) -> String {
             _ => format!("%{byte:02X}"),
         })
         .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::certificate;
-
-    const EC_CERT: &str = include_str!("../../../crates/keycove-cert/testdata/ec.crt");
-    const EC_KEY: &str = include_str!("../../../crates/keycove-cert/testdata/ec.key");
-    const RSA_CERT: &str = include_str!("../../../crates/keycove-cert/testdata/rsa.crt");
-    const RSA_KEY: &str = include_str!("../../../crates/keycove-cert/testdata/rsa-pkcs1.key");
-
-    #[test]
-    fn a_pasted_fullchain_is_split_and_the_key_checked() {
-        let fullchain = format!("{EC_CERT}{RSA_CERT}");
-        let read = certificate(&fullchain, "", EC_KEY, "").unwrap();
-        assert_eq!(keycove_cert::blocks(&read.leaf).len(), 1);
-        assert_eq!(keycove_cert::read(&read.chain).unwrap()[0].subject, "rsa.keycove.test");
-        assert_eq!(read.title, "keycove.test");
-        assert_eq!(read.subtitle, "keycove.test, www.keycove.test +1");
-        // Pasting the same chain again into its own field does not double it.
-        let again = certificate(&fullchain, &read.chain, EC_KEY, "").unwrap();
-        assert_eq!(keycove_cert::blocks(&again.chain).len(), 1);
-
-        assert!(certificate(EC_CERT, "", RSA_KEY, "").unwrap_err().contains("different certificate"));
-        assert!(certificate("", "", "", "").is_err());
-        assert!(certificate(EC_CERT, "garbage", "", "").is_err());
-    }
 }

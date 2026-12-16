@@ -170,4 +170,9 @@ pub(crate) const ENTRIES: &[(&str, &str)] = &[
     ("Incorrect passphrase for this key.", "Parola cümlesi bu anahtarı açmıyor."),
     ("This key type isn’t supported.", "Bu anahtar türü desteklenmiyor."),
     ("This experimental ML-DSA key from OpenSSH 10.4 is no longer accepted by OpenSSH 10.6. Generate a new key.", "Bu, OpenSSH 10.4'ün deneysel ML-DSA anahtarı; OpenSSH 10.6 bunları artık kabul etmiyor. Yeni bir anahtar üret."),
+    // The phone app (keycove-mobile).
+    ("Unknown item type", "Bilinmeyen öğe türü"),
+    ("A protected section already exists.", "Korumalı bölüm zaten var."),
+    ("The section was recreated on another device. Unlock it with your password and turn on fingerprint unlock again.", "Bölüm başka bir cihazda yeniden oluşturuldu. Parolanla aç ve parmak iziyle açmayı yeniden etkinleştir."),
+    ("There is no protected section.", "Korumalı bölüm yok."),
 ];

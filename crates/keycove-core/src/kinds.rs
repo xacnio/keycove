@@ -139,6 +139,141 @@ const CERTIFICATE: &[Spec] = &[
     spec("chain", "Intermediate certificates (chain)", Style::Block, "Intermediate certificates from your provider"),
 ];
 
+/// Every kind a person can add, in the order the "new item" picker shows them.
+pub const ADDABLE: [ItemKind; 13] = [
+    ItemKind::Login,
+    ItemKind::Authenticator,
+    ItemKind::Card,
+    ItemKind::Identity,
+    ItemKind::Note,
+    ItemKind::Other,
+    ItemKind::Server,
+    ItemKind::SshKey,
+    ItemKind::Wallet,
+    ItemKind::ApiKey,
+    ItemKind::License,
+    ItemKind::Wifi,
+    ItemKind::Certificate,
+];
+
+/// The technical kinds, as the sidebar lists them. Kept in the protected section once there is one.
+pub const TECHNICAL: [ItemKind; 7] = [
+    ItemKind::Server,
+    ItemKind::SshKey,
+    ItemKind::Certificate,
+    ItemKind::Wallet,
+    ItemKind::ApiKey,
+    ItemKind::License,
+    ItemKind::Wifi,
+];
+
+/// One item of the kind: "Server".
+pub fn name(kind: ItemKind) -> &'static str {
+    match kind {
+        ItemKind::Login => t("Login"),
+        ItemKind::Card => t("Card"),
+        ItemKind::Identity => t("Identity"),
+        ItemKind::Note => t("Secure note"),
+        ItemKind::Authenticator => t("Authenticator"),
+        ItemKind::Passkey => "Passkey",
+        ItemKind::Document => t("Document"),
+        ItemKind::Server => t("Server"),
+        ItemKind::SshKey => t("SSH key"),
+        ItemKind::Wallet => t("Crypto wallet"),
+        ItemKind::ApiKey => t("API key"),
+        ItemKind::License => t("License"),
+        ItemKind::Wifi => "Wi-Fi",
+        ItemKind::Certificate => t("SSL certificate"),
+        ItemKind::Other => t("Other"),
+    }
+}
+
+/// The kind's list: "Servers".
+pub fn plural(kind: ItemKind) -> &'static str {
+    match kind {
+        ItemKind::Login => t("Logins"),
+        ItemKind::Card => t("Cards"),
+        ItemKind::Identity => t("Identities"),
+        ItemKind::Note => t("Notes"),
+        ItemKind::Authenticator => t("Authenticator"),
+        ItemKind::Passkey => "Passkey",
+        ItemKind::Document => t("Documents"),
+        ItemKind::Server => t("Servers"),
+        ItemKind::SshKey => t("SSH keys"),
+        ItemKind::Wallet => t("Crypto wallets"),
+        ItemKind::ApiKey => t("API keys"),
+        ItemKind::License => t("Licenses"),
+        ItemKind::Wifi => t("Wi-Fi networks"),
+        ItemKind::Certificate => t("SSL certificates"),
+        ItemKind::Other => t("Other"),
+    }
+}
+
+/// The word the "new item" picker uses, short enough for a button.
+pub fn short(kind: ItemKind) -> &'static str {
+    match kind {
+        ItemKind::Note => t("Note"),
+        ItemKind::Wallet => t("Wallet"),
+        ItemKind::SshKey => t("SSH key"),
+        ItemKind::Certificate => t("Certificate"),
+        other => name(other),
+    }
+}
+
+/// The icon a kind is drawn with, by name: "Server" (the apps' icon sets use these names).
+pub fn glyph(kind: ItemKind) -> &'static str {
+    match kind {
+        ItemKind::Login => "User",
+        ItemKind::Card => "Card",
+        ItemKind::Identity => "Identity",
+        ItemKind::Note => "Note",
+        ItemKind::Authenticator => "Clock",
+        ItemKind::Passkey => "Passkey",
+        ItemKind::Document => "File",
+        ItemKind::Server => "Server",
+        ItemKind::SshKey => "Terminal",
+        ItemKind::Wallet => "Wallet",
+        ItemKind::ApiKey => "Code",
+        ItemKind::License => "License",
+        ItemKind::Wifi => "Wifi",
+        ItemKind::Certificate => "Certificate",
+        ItemKind::Other => "Tag",
+    }
+}
+
+/// The tile's tint (a hue, 0.0 – 1.0), so the kinds tell apart at a glance in a mixed list.
+pub fn hue(kind: ItemKind) -> f32 {
+    match kind {
+        ItemKind::Server => 0.58,
+        ItemKind::SshKey => 0.38,
+        ItemKind::Wallet => 0.11,
+        ItemKind::ApiKey => 0.78,
+        ItemKind::License => 0.92,
+        ItemKind::Wifi => 0.5,
+        ItemKind::Certificate => 0.27,
+        _ => 0.7,
+    }
+}
+
+/// Where a certificate's end date (Unix seconds) is kept in its overview, for the list to flag it.
+const CERT_EXPIRES_KEY: &str = "cert_expires";
+
+pub fn stamp_cert_expiry(extra: &mut crate::model::Extra, not_after: Option<i64>) {
+    match not_after {
+        Some(seconds) => {
+            extra.insert(CERT_EXPIRES_KEY.to_owned(), serde_json::Value::from(seconds));
+        }
+        None => {
+            extra.remove(CERT_EXPIRES_KEY);
+        }
+    }
+}
+
+/// The end date `stamp_cert_expiry` recorded, Unix seconds.
+pub fn stamped_cert_expiry(extra: &crate::model::Extra) -> Option<i64> {
+    extra.get(CERT_EXPIRES_KEY)?.as_i64()
+}
+
 /// The values a kind keeps, in the order they are asked for. Empty for the kinds with forms of
 /// their own (logins, cards, identities…).
 pub fn specs(kind: ItemKind) -> &'static [Spec] {

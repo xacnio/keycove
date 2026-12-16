@@ -1,6 +1,6 @@
 # Third-party notices
 
-## Card data (`apps/desktop/data/cards.bin`)
+## Card data (`crates/keycove-core/data/cards.bin`)
 
 `cards.bin` is built by `scripts/build_card_data.py` from the sources below. Keycove reads it on the
 device to show a card's bank and network; card numbers are never sent anywhere.

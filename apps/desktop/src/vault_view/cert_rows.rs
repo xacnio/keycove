@@ -120,8 +120,7 @@ impl VaultView {
 
 /// The certificate and its chain together, as servers take them (`fullchain.pem`).
 pub(super) fn fullchain(details: &Details) -> String {
-    let (cert, chain) = (details.value("certificate").trim(), details.value("chain").trim());
-    if chain.is_empty() { format!("{cert}\n") } else { format!("{cert}\n{chain}\n") }
+    keycove_cert::fullchain(details.value("certificate"), details.value("chain"))
 }
 
 fn validity_chip(validity: Validity) -> AnyElement {

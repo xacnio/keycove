@@ -70,3 +70,32 @@ fn validity_counts_days() {
     assert_eq!(validity(0, 90 * day, 70 * day), Validity::Soon { days_left: 20 });
     assert_eq!(validity(0, 90 * day, 93 * day), Validity::Expired { days_ago: 3 });
 }
+
+#[test]
+fn a_pasted_fullchain_is_split_and_the_key_checked() {
+    let fullchain = format!("{EC_CERT}{RSA_CERT}");
+    let read = prepare(&fullchain, "", EC_KEY, "").unwrap();
+    assert_eq!(blocks(&read.leaf).len(), 1);
+    assert_eq!(super::read(&read.chain).unwrap()[0].subject, "rsa.keycove.test");
+    assert_eq!(read.title, "keycove.test");
+    assert_eq!(read.subtitle, "keycove.test, www.keycove.test +1");
+    // Pasting the same chain again into its own field does not double it.
+    let again = prepare(&fullchain, &read.chain, EC_KEY, "").unwrap();
+    assert_eq!(blocks(&again.chain).len(), 1);
+
+    assert!(prepare(EC_CERT, "", RSA_KEY, "").unwrap_err().contains("different certificate"));
+    assert!(prepare("", "", "", "").is_err());
+    assert!(prepare(EC_CERT, "garbage", "", "").is_err());
+}
+
+#[test]
+fn loads_pem_and_der_files() {
+    assert_eq!(file_text(EC_CERT.as_bytes(), "pem", true).unwrap(), EC_CERT.trim());
+    let (_, der) = der::pem::decode_vec(EC_CERT.replace('\r', "").trim().as_bytes()).unwrap();
+    let pem = file_text(&der, "cer", true).unwrap();
+    assert_eq!(super::read(&pem).unwrap()[0].subject, "keycove.test");
+    assert!(file_text(&der, "der", false).is_err());
+    assert!(file_text(b"x", "P12", true).is_err());
+    assert_eq!(fullchain("A", ""), "A\n");
+    assert_eq!(fullchain("A\n", "B"), "A\nB\n");
+}
