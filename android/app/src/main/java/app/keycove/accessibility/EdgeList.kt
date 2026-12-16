@@ -70,7 +70,7 @@ class EdgeList(private val context: Context) {
         root.addView(LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0xFF6A58FF.toInt(), 0xFF8B66FF.toInt()))
+            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(app.keycove.Look.accent.toArgb(), app.keycove.Look.accentEnd.toArgb()))
             setPadding(dp(18), 0, 0, 0)
             setOnClickListener { onClose() }
             contentDescription = context.getString(R.string.close)
@@ -142,7 +142,7 @@ class EdgeList(private val context: Context) {
                     addView(text(badge, 10f, 0xFFB0A6FF.toInt(), semibold).apply {
                         setPadding(dp(6), dp(2), dp(6), dp(2))
                         background = GradientDrawable().apply {
-                            setColor(0x337262FF)
+                            setColor(app.keycove.Look.accent.copy(alpha = 0.2f).toArgb())
                             cornerRadius = dp(8).toFloat()
                         }
                     }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(6) })

@@ -140,6 +140,10 @@ fun SettingsScreen(onBack: () -> Unit) {
             Text(stringResource(R.string.chrome_hint), color = Palette.Mute, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 4.dp))
         }
 
+        SyncSection(toast)
+
+        AppearanceSection(toast)
+
         SectionLabel(stringResource(R.string.section_security))
         Panel {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {

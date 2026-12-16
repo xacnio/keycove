@@ -21,6 +21,18 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import app.keycove.R
+import androidx.compose.foundation.Image
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
+import app.keycove.Look
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 object Palette {
     val Background = Color(0xFF0D0D14)
@@ -31,9 +43,10 @@ object Palette {
     val Text = Color(0xFFF0F0F5)
     val Dim = Color(0xFFACACC0)
     val Mute = Color(0xFF77778E)
-    val Accent = Color(0xFF7262FF)
-    val AccentEnd = Color(0xFF9B6BFF)
-    val AccentText = Color(0xFFB0A6FF)
+    /** The chosen accent ([Look]); reading it in a composable redraws on change. */
+    val Accent: Color get() = Look.accent
+    val AccentEnd: Color get() = Look.accentEnd
+    val AccentText: Color get() = Look.accentText
     val Success = Color(0xFF3DD68C)
     val Warn = Color(0xFFF5B83D)
     val Danger = Color(0xFFF2555A)
@@ -70,14 +83,14 @@ private val typography = Typography(
     labelSmall = base.labelSmall.geist(),
 )
 
-private val colors = darkColorScheme(
+private fun colors() = darkColorScheme(
     primary = Palette.Accent,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFF2A2745),
+    primaryContainer = Look.container,
     onPrimaryContainer = Palette.Text,
     secondary = Palette.AccentText,
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFF2A2745),
+    secondaryContainer = Look.container,
     onSecondaryContainer = Palette.Text,
     background = Palette.Background,
     onBackground = Palette.Text,
@@ -98,35 +111,50 @@ private val colors = darkColorScheme(
 
 @Composable
 fun KeycoveTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = colors, typography = typography, content = content)
+    MaterialTheme(colorScheme = colors(), typography = typography, content = content)
 }
 
-/** The window background: dark, with the accent glowing softly from the top. */
+/**
+ * The window background, as chosen in [Look]: colour clouds over a dark glow from the top left,
+ * or a picture under a dark veil so text stays readable.
+ */
 @Composable
 fun Backdrop(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
-    Box(
-        modifier
-            .fillMaxSize()
-            .background(Palette.Background)
-            .drawBehind {
-                drawRect(
-                    Brush.radialGradient(
-                        listOf(Palette.Accent.copy(alpha = 0.22f), Color.Transparent),
-                        center = Offset(size.width * 0.85f, 0f),
-                        radius = size.width * 0.9f,
-                    ),
-                )
-                drawRect(
-                    Brush.radialGradient(
-                        listOf(Color(0xFF2E9BFF).copy(alpha = 0.10f), Color.Transparent),
-                        center = Offset(0f, size.height * 0.35f),
-                        radius = size.width * 0.8f,
-                    ),
-                )
-            },
-    ) {
+    val wallpaper = Look.wallpaper
+    val version = Look.pictureVersion
+    val side = with(LocalDensity.current) { LocalConfiguration.current.let { maxOf(it.screenWidthDp, it.screenHeightDp).dp.roundToPx() } }
+    val picture by produceState<ImageBitmap?>(null, wallpaper, version) {
+        value = if (wallpaper is Look.Wallpaper.Clouds) null else withContext(Dispatchers.IO) { Look.loadBitmap(wallpaper, side)?.asImageBitmap() }
+    }
+    Box(modifier.fillMaxSize().background(Palette.Background)) {
+        val shown = picture
+        if (shown != null) {
+            Image(shown, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+            Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.42f), Color.Black.copy(alpha = 0.58f)))))
+        } else if (wallpaper is Look.Wallpaper.Clouds) {
+            val glow = Look.glow
+            val clouds = Look.clouds(wallpaper.backdrop)
+            Box(
+                Modifier.matchParentSize().drawBehind {
+                    drawRect(Brush.linearGradient(listOf(glow, Palette.Background), start = Offset.Zero, end = Offset(size.width * 0.55f, size.height * 0.55f)))
+                    val longer = maxOf(size.width, size.height)
+                    for (cloud in clouds) {
+                        val radius = cloud.radius * longer
+                        drawRect(
+                            Brush.radialGradient(
+                                0f to cloud.color.copy(alpha = cloud.strength),
+                                0.45f to cloud.color.copy(alpha = cloud.strength * 0.45f),
+                                1f to Color.Transparent,
+                                center = Offset(size.width * cloud.x, size.height * cloud.y),
+                                radius = radius,
+                            ),
+                        )
+                    }
+                },
+            )
+        }
         CompositionLocalProvider(LocalContentColor provides Palette.Text) { content() }
     }
 }
 
-val AccentBrush = Brush.linearGradient(listOf(Palette.Accent, Palette.AccentEnd))
+val AccentBrush: Brush get() = Brush.linearGradient(listOf(Palette.Accent, Palette.AccentEnd))

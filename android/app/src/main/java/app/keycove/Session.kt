@@ -8,6 +8,7 @@ import android.content.SharedPreferences
 import android.os.Handler
 import android.os.Looper
 import androidx.core.content.ContextCompat
+import app.keycove.sync.CloudSync
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -57,6 +58,8 @@ object Session {
                 if (lockWithScreen) lock()
             }
         }
+        Look.init(context)
+        CloudSync.init(context)
         ContextCompat.registerReceiver(context, screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED)
         refresh()
     }
@@ -74,13 +77,15 @@ object Session {
             reload()
             touch()
             Biometric.enroll(app)
+            CloudSync.soon()
         } else {
             _items.value = emptyList()
         }
     }
 
-    /** The list again, after an item changed. */
-    fun reload() {
+    /** The list again, after an item changed (here: sync it soon; [quiet] after a sync merged). */
+    fun reload(quiet: Boolean = false) {
+        if (!quiet) CloudSync.soon()
         _items.value = try {
             items()
         } catch (_: KeycoveException) {
@@ -97,6 +102,7 @@ object Session {
 
     fun lock() {
         handler.removeCallbacks(lockLater)
+        CloudSync.beforeLock()
         uniffi.keycove_mobile.lock()
         refresh()
     }

@@ -45,6 +45,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.outlined.CloudSync
+import app.keycove.sync.GoogleAuth
+import app.keycove.sync.CloudSync
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.FocusRequester
@@ -262,6 +268,31 @@ private fun RestoreScreen(onBack: () -> Unit) {
             error = notBackup
         }
     }
+    var driveToken by remember { mutableStateOf<String?>(null) }
+    var finding by remember { mutableStateOf(false) }
+    val noVault = stringResource(R.string.drive_no_vault)
+    val signIn = GoogleAuth.rememberSignIn(
+        onToken = { token ->
+            finding = true
+            scope.launch {
+                try {
+                    val found = withContext(Dispatchers.IO) { CloudSync.findVault(token) }
+                    if (found == null) {
+                        error = noVault
+                    } else {
+                        file = found.snapshot
+                        fileName = context.resources.getQuantityString(R.plurals.drive_found, found.devices, found.devices)
+                        driveToken = token
+                        error = null
+                    }
+                } catch (failed: Exception) {
+                    error = failed.message
+                }
+                finding = false
+            }
+        },
+        onError = { message -> if (message != null) error = message },
+    )
     val restore = restore@{
         val bytes = file ?: return@restore
         val key = normalizeSecretKey(secretKey)
@@ -274,6 +305,7 @@ private fun RestoreScreen(onBack: () -> Unit) {
             try {
                 Session.work { joinFromBackup(bytes, password.toByteArray(), key) }
                 Keys.saveSecretKey(key)
+                driveToken?.let { CloudSync.joined(it) }
                 Session.refresh()
             } catch (failed: KeycoveException) {
                 error = failed.message
@@ -288,19 +320,41 @@ private fun RestoreScreen(onBack: () -> Unit) {
                 .fillMaxWidth()
                 .clip(FieldShape)
                 .background(Palette.Field)
-                .border(1.dp, if (file != null) Palette.Accent else Palette.Line, FieldShape)
-                .clickable { pick.launch(arrayOf("*/*")) }
+                .border(1.dp, if (driveToken != null) Palette.Accent else Palette.Line, FieldShape)
+                .clickable(enabled = !finding) { signIn() }
                 .padding(16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Icon(Icons.Outlined.Description, null, tint = if (file != null) Palette.AccentText else Palette.Dim)
+            Icon(Icons.Outlined.CloudSync, null, tint = if (driveToken != null) Palette.AccentText else Palette.Dim)
             Column(Modifier.weight(1f)) {
                 Text(
-                    if (file != null) fileName else stringResource(R.string.choose_backup),
+                    if (driveToken != null) fileName else stringResource(R.string.join_drive),
                     style = MaterialTheme.typography.titleSmall,
                 )
-                if (file == null) Text(stringResource(R.string.choose_backup_hint), color = Palette.Mute, style = MaterialTheme.typography.bodySmall)
+                if (driveToken == null) Text(stringResource(R.string.join_drive_hint), color = Palette.Mute, style = MaterialTheme.typography.bodySmall)
+            }
+            if (finding) CircularProgressIndicator(Modifier.size(20.dp), color = Palette.AccentText, strokeWidth = 2.dp)
+        }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(FieldShape)
+                .background(Palette.Field)
+                .border(1.dp, if (file != null && driveToken == null) Palette.Accent else Palette.Line, FieldShape)
+                .clickable { driveToken = null; pick.launch(arrayOf("*/*")) }
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            val fromFile = file != null && driveToken == null
+            Icon(Icons.Outlined.Description, null, tint = if (fromFile) Palette.AccentText else Palette.Dim)
+            Column(Modifier.weight(1f)) {
+                Text(
+                    if (fromFile) fileName else stringResource(R.string.choose_backup),
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                if (!fromFile) Text(stringResource(R.string.choose_backup_hint), color = Palette.Mute, style = MaterialTheme.typography.bodySmall)
             }
         }
         KcField(password, { password = it; error = null }, stringResource(R.string.master_password), secret = true)

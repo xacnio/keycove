@@ -639,6 +639,36 @@ pub fn merge_backup(backup: Vec<u8>) -> Result<MergeSummary> {
     })
 }
 
+/// This phone's id in sync, as hex: its snapshot on Drive is `kc-<vault id>-<device id>.kcsnap`.
+#[uniffi::export]
+pub fn device_id() -> Result<String> {
+    with_vault(|vault| Ok(vault.device_id()?.to_hex()))
+}
+
+/// Changes whenever something a snapshot carries changes, to skip uploads with nothing new.
+#[uniffi::export]
+pub fn sync_fingerprint() -> Result<Vec<u8>> {
+    with_vault(|vault| Ok(vault.sync_fingerprint().to_vec()))
+}
+
+/// The vault a snapshot belongs to, before asking for its password.
+#[uniffi::export]
+pub fn snapshot_vault_id(snapshot: Vec<u8>) -> Option<String> {
+    sync::peek(&snapshot).ok().map(|info| info.vault_id.to_string())
+}
+
+/// Seals what the vault's devices share besides the items (the look, its picture) under a label.
+#[uniffi::export]
+pub fn seal_shared(label: String, plain: Vec<u8>) -> Result<Vec<u8>> {
+    with_vault(|vault| Ok(vault.seal_shared(&label, &plain)?))
+}
+
+/// Opens what [`seal_shared`] sealed under the same label, on any device of the vault.
+#[uniffi::export]
+pub fn open_shared(label: String, sealed: Vec<u8>) -> Result<Vec<u8>> {
+    with_vault(|vault| Ok(vault.open_shared(&label, &sealed)?.expose().to_vec()))
+}
+
 // ---- Tools ----
 
 /// A new random password.

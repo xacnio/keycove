@@ -1,5 +1,8 @@
 package app.keycove.accessibility
 
+import app.keycove.Look
+import androidx.compose.ui.graphics.toArgb
+import android.graphics.drawable.GradientDrawable
 import android.accessibilityservice.AccessibilityService
 import android.annotation.SuppressLint
 import android.content.Intent
@@ -251,11 +254,22 @@ class KeycoveAccessibilityService : AccessibilityService() {
     // ---- The edge tab ----
 
     @SuppressLint("ClickableViewAccessibility", "InflateParams")
+    /** The tab in the accent's colours: the right end of the panel header's gradient (EdgeList). */
+    private fun tabBackground(): GradientDrawable {
+        val start = androidx.compose.ui.graphics.lerp(Look.accent, Look.accentEnd, 0.85f).toArgb()
+        val radius = 32 * resources.displayMetrics.density
+        return GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(start, Look.accentEnd.toArgb())).apply {
+            cornerRadii = floatArrayOf(radius, radius, 0f, 0f, 0f, 0f, radius, radius)
+            setStroke(resources.displayMetrics.density.toInt().coerceAtLeast(1), 0x40FFFFFF)
+        }
+    }
+
     private fun showBubble(at: Target) {
         target = at
         if (bubble != null) return
         val manager = getSystemService(WindowManager::class.java)
         val view = LayoutInflater.from(this).inflate(R.layout.bubble, null)
+        view.background = tabBackground()
         val density = resources.displayMetrics.density
         // The window gets the tab's size itself: an inflated root without a parent loses it.
         val tabHeight = (TAB_HEIGHT * density).toInt()
