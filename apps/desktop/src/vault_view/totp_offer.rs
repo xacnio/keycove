@@ -343,7 +343,8 @@ impl VaultView {
         }
         self.note_totp_offered(&totp);
         let targets = self.totp_targets(&url, totp.account.as_deref());
-        let chosen = targets.first().map(|target| target.id);
+        // A login that already has a key is never the default: replacing one is chosen on purpose.
+        let chosen = targets.first().filter(|target| !target.replaces).map(|target| target.id);
         let label = match (totp.issuer.as_deref(), totp.account.as_deref()) {
             (Some(issuer), Some(account)) => Some(format!("{issuer} · {account}")),
             (Some(issuer), None) => Some(issuer.to_owned()),
