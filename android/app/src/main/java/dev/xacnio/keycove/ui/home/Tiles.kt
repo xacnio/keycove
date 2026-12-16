@@ -118,34 +118,32 @@ fun kindColor(kind: String): Color = when (kind) {
 val FavoriteColor = Color(0xFFF5C04A)
 val GeneratorColor = Color(0xFF5ED8F0)
 
-private fun tileBrush(hue: Float) = Brush.linearGradient(
-    listOf(Color.hsl(hue * 360f, 0.55f, 0.30f), Color.hsl(hue * 360f, 0.50f, 0.19f)),
-    start = Offset.Zero,
-    end = Offset.Infinite,
-)
-
-private fun tileInk(hue: Float) = Color.hsl(hue * 360f, 0.90f, 0.80f)
+/** One quiet square for every item without a picture, as on the desktop: no colour per kind. */
+private fun Modifier.plainTile(size: Dp): Modifier {
+    val shape = RoundedCornerShape(size * 0.25f)
+    return size(size).clip(shape).background(Color.White.copy(alpha = 0.05f)).border(1.dp, Palette.Line, shape)
+}
 
 /** The letter tile: the title's hue, its first letter or digit. */
 @Composable
-fun Monogram(title: String, hue: Float, size: Dp) {
+fun Monogram(title: String, size: Dp) {
     val letter = title.firstOrNull { it.isLetterOrDigit() }?.uppercase() ?: "•"
     Box(
-        Modifier.size(size).clip(RoundedCornerShape(size * 0.25f)).background(tileBrush(hue)),
+        Modifier.plainTile(size),
         contentAlignment = Alignment.Center,
     ) {
-        Text(letter, color = tileInk(hue), fontWeight = FontWeight.SemiBold, fontSize = (size.value * 0.42f).sp)
+        Text(letter, color = Palette.Dim, fontWeight = FontWeight.SemiBold, fontSize = (size.value * 0.42f).sp)
     }
 }
 
 /** A kind's tile: its glyph on its hue. */
 @Composable
-fun GlyphTile(icon: ImageVector, hue: Float, size: Dp) {
+fun GlyphTile(icon: ImageVector, size: Dp) {
     Box(
-        Modifier.size(size).clip(RoundedCornerShape(size * 0.25f)).background(tileBrush(hue)),
+        Modifier.plainTile(size),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, null, tint = tileInk(hue), modifier = Modifier.size(size * 0.5f))
+        Icon(icon, null, tint = Palette.Dim, modifier = Modifier.size(size * 0.5f))
     }
 }
 
@@ -239,9 +237,9 @@ fun ItemBadge(item: Item, size: Dp = 40.dp) {
     if (icon != null && SiteTile(icon, size)) return
     val info = Kinds.of(item.kind)
     if (info != null && info.hasValues) {
-        GlyphTile(glyphIcon(info.glyph), info.hue, size)
+        GlyphTile(glyphIcon(info.glyph), size)
     } else {
-        Monogram(item.title, item.hue, size)
+        Monogram(item.title, size)
     }
 }
 

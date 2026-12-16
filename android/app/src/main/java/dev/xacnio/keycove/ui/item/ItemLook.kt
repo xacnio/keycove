@@ -118,23 +118,22 @@ internal fun fieldKindIcon(key: String): ImageVector = when (key) {
     else -> Icons.Outlined.TextFields
 }
 
-/** `hue` is 0–1, as the vault gives it. */
-private fun hsl(hue: Float, saturation: Float, lightness: Float) =
-    Color.hsl((hue.coerceIn(0f, 1f) * 360f) % 360f, saturation, lightness)
+/** One quiet square for every item without a picture, as on the desktop: no colour per kind. */
+private fun Modifier.plainTile(size: Dp): Modifier {
+    val shape = RoundedCornerShape(size * 0.28f)
+    return size(size).clip(shape).background(Color.White.copy(alpha = 0.05f)).border(1.dp, Palette.Line, shape)
+}
 
-/** The desktop's monogram: a dark gradient in the item's hue with a light letter. */
+/** The desktop's monogram: the title's first letter on a plain tile. */
 @Composable
-internal fun Monogram(title: String, hue: Float, size: Dp) {
+internal fun Monogram(title: String, size: Dp) {
     Box(
-        Modifier
-            .size(size)
-            .clip(RoundedCornerShape(size * 0.28f))
-            .background(Brush.linearGradient(listOf(hsl(hue, .55f, .30f), hsl(hue, .50f, .19f)))),
+        Modifier.plainTile(size),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             title.trim().firstOrNull()?.uppercase() ?: "?",
-            color = hsl(hue, .90f, .80f),
+            color = Palette.Dim,
             fontWeight = FontWeight.SemiBold,
             fontSize = (size.value * 0.42f).sp,
         )
@@ -143,15 +142,12 @@ internal fun Monogram(title: String, hue: Float, size: Dp) {
 
 /** A kind's icon on the same kind of tile (for the kinds kept as named values). */
 @Composable
-internal fun GlyphTile(glyph: String, hue: Float, size: Dp) {
+internal fun GlyphTile(glyph: String, size: Dp) {
     Box(
-        Modifier
-            .size(size)
-            .clip(RoundedCornerShape(size * 0.28f))
-            .background(Brush.linearGradient(listOf(hsl(hue, .55f, .30f), hsl(hue, .50f, .19f)))),
+        Modifier.plainTile(size),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(glyphIcon(glyph), null, tint = hsl(hue, .90f, .80f), modifier = Modifier.size(size * 0.5f))
+        Icon(glyphIcon(glyph), null, tint = Palette.Dim, modifier = Modifier.size(size * 0.5f))
     }
 }
 
@@ -162,8 +158,8 @@ internal fun ItemBadge(item: Item, size: Dp) {
     val info = androidx.compose.runtime.remember(item.kind) { kindInfo(item.kind) }
     when {
         item.kind == "card" && card != null -> CardThumbnail(card.colors, card.network, size * 1.55f)
-        info != null && info.hasValues -> GlyphTile(info.glyph, info.hue, size)
-        else -> Monogram(item.title, item.hue, size)
+        info != null && info.hasValues -> GlyphTile(info.glyph, size)
+        else -> Monogram(item.title, size)
     }
 }
 
