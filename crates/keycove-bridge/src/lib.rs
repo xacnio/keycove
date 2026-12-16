@@ -59,11 +59,14 @@ pub enum Request {
     },
     /// Username, password and current code of one login, for filling `url`. `wide` lets a login
     /// from elsewhere on the same site through: the person picked it in the popup.
+    /// `icon`: the page's icon as the browser shows it (base64), kept if the login has none.
     Fill {
         url: String,
         item: String,
         #[serde(default)]
         wide: bool,
+        #[serde(default)]
+        icon: Option<String>,
     },
     /// The current authenticator code of one item.
     Totp {
@@ -74,13 +77,20 @@ pub enum Request {
     },
     /// A login typed on a page. If it is new or a changed password, Keycove asks in its own
     /// window whether to save it; nothing is drawn on the page and nothing is saved unasked.
+    /// `icon`: the page's icon as the browser shows it (base64), saved with the login.
     OfferSave {
         url: String,
         username: SecretString,
         password: SecretString,
+        #[serde(default)]
+        icon: Option<String>,
     },
     /// Open Keycove's editor on a new login for `url`; the person types and saves it there.
-    NewLogin { url: String },
+    NewLogin {
+        url: String,
+        #[serde(default)]
+        icon: Option<String>,
+    },
     /// A new password, with the default rules unless the extension sends its own.
     Generate {
         #[serde(default)]
@@ -184,6 +194,13 @@ pub struct LoginSummary {
     /// Where the login is saved, for telling nearby ones apart (`mail.example.com`).
     #[serde(default)]
     pub host: String,
+    /// The site's icon, a small PNG in base64, when the login has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// How to draw the icon: `light` (a dark logo, on a light tile), `full` (it has its own
+    /// background and fills the tile) or empty (inset on the dark tile).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub icon_style: String,
 }
 
 /// Reads one length-prefixed frame (u32, little-endian, as native messaging uses on x86).
@@ -312,8 +329,13 @@ mod tests {
             r#"{"id":4,"type":"offer_save","url":"https://x.com","username":"me","password":"p\"w"}"#,
         )
         .unwrap();
-        let Request::OfferSave { password, .. } = offer.request else { panic!() };
+        let Request::OfferSave { password, icon, .. } = offer.request else { panic!() };
         assert_eq!(password.expose(), "p\"w");
+        assert!(icon.is_none());
+
+        let added: Envelope =
+            serde_json::from_str(r#"{"id":5,"type":"new_login","url":"https://x.com","icon":"iVBORw0KGgo="}"#).unwrap();
+        assert!(matches!(added.request, Request::NewLogin { icon: Some(ref icon), .. } if icon == "iVBORw0KGgo="));
     }
 
     #[test]

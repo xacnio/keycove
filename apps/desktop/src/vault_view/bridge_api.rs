@@ -53,11 +53,18 @@ impl VaultView {
                             favorite: entry.overview.favorite,
                             nearby,
                             host: entry.overview.urls.first().map(|saved| host_of(saved)).unwrap_or_default(),
+                            icon: entry.overview.icon().map(str::to_owned),
+                            icon_style: entry
+                                .overview
+                                .icon()
+                                .and_then(crate::site_icon::look)
+                                .map(|look| look.key().to_owned())
+                                .unwrap_or_default(),
                         })
                         .collect(),
                 }
             }
-            Request::Fill { url, item, wide } => {
+            Request::Fill { url, item, wide, icon } => {
                 let id = match self.checked_item(&url, &item, wide) {
                     Ok(id) => id,
                     Err(response) => return response,
@@ -76,6 +83,11 @@ impl VaultView {
                     .map(|code| SecretString::new(&code));
                 let _ = vault.edit_overview(id, |overview| overview.used_at = Some(keycove_core::now_ms()));
                 let title = vault.entry(id).map(|entry| entry.overview.title.clone()).unwrap_or_default();
+                // A login saved before icons, or typed in Keycove: it takes the page's icon now.
+                let lacks_icon = vault.entry(id).is_some_and(|entry| entry.overview.icon().is_none());
+                if lacks_icon && let Some(icon) = icon.as_deref().and_then(crate::site_icon::from_browser) {
+                    self.give_icon(id, &icon, false, cx);
+                }
                 self.notify_toast(format!("{title} tarayıcıda dolduruldu"), cx);
                 Response::Credentials {
                     username: details.username.as_ref().map(SecretString::try_clone),
@@ -106,12 +118,13 @@ impl VaultView {
                     None => Response::error(ErrorCode::NotFound, "Bu öğede doğrulayıcı yok"),
                 }
             }
-            Request::OfferSave { url, username, password } => {
+            Request::OfferSave { url, username, password, icon } => {
                 if password.is_empty() || !is_web(&url) || username.expose().len() > 256 {
                     return Response::error(ErrorCode::BadRequest, "eksik bilgi");
                 }
                 if let Some(update) = self.save_state(&url, &username, &password) {
-                    self.offer_save(url, username, password, update, cx);
+                    let icon = icon.as_deref().and_then(crate::site_icon::from_browser);
+                    self.offer_save(url, username, password, icon, update, cx);
                 }
                 Response::Ok
             }
@@ -205,6 +218,7 @@ impl VaultView {
         url: &str,
         username: SecretString,
         password: SecretString,
+        icon: Option<&str>,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         if password.is_empty() || !is_web(url) {
@@ -250,6 +264,9 @@ impl VaultView {
         match result {
             Ok((id, updated)) => {
                 let title = vault.entry(id).map(|entry| entry.overview.title.clone()).unwrap_or_default();
+                if let Some(icon) = icon {
+                    self.give_icon(id, icon, true, cx);
+                }
                 self.notify_toast(
                     if updated {
                         format!("{title}: parola tarayıcıdan güncellendi")

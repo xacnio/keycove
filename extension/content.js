@@ -131,6 +131,8 @@
     .title { font-weight: 600; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .sub { color: #a1a1aa; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .chip { font-size: 10px; padding: 2px 6px; border-radius: 5px; background: #141417; color: #a99fff; border: 1px solid #24242b; }
+    .chip.clock { padding: 0; width: 22px; height: 22px; display: grid; place-items: center; flex: none; }
+    .chip.clock svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
     .empty { padding: 14px 10px; color: #a1a1aa; font-size: 12px; line-height: 1.45; }
     .action { margin: 4px; padding: 8px 12px; border-radius: 8px; border: 0; cursor: pointer; font-weight: 600; font-size: 12.5px;
       background: #6d5efc; color: #fff; width: calc(100% - 8px); }
@@ -220,7 +222,7 @@
     const items = role === "otp" ? list.items.filter((item) => item.has_totp) : list.items;
     let html = `<div class="head"><b>Keycove</b> · ${escape(location.hostname.replace(/^www\./, ""))}</div>`;
     if (items.length) {
-      html += items.map((item) => row(item, role === "otp" ? `<span class="chip">kod</span>` : item.has_totp ? `<span class="chip">2FA</span>` : "")).join("");
+      html += items.map((item) => row(item, role === "otp" ? `<span class="chip">kod</span>` : item.has_totp ? `<span class="chip clock" title="Doğrulama kodu var"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>` : "")).join("");
     } else {
       html += `<div class="empty">${role === "otp" ? "Bu site için doğrulayıcı yok." : "Bu site için kayıtlı giriş yok."}</div>`;
     }

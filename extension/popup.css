@@ -39,6 +39,10 @@ main { padding: 4px 0; }
 .row:hover { background: var(--panel); }
 .avatar { width: 34px; height: 34px; flex: none; border-radius: 9px; display: grid; place-items: center;
   font-weight: 650; font-size: 14px; }
+.avatar.icon { background: #26262e; overflow: hidden; }
+.avatar.icon.light { background: #e4e4e7; }
+.avatar.icon img { width: 22px; height: 22px; object-fit: contain; }
+.avatar.icon.full img { width: 100%; height: 100%; object-fit: cover; }
 .text { flex: 1; min-width: 0; display: grid; gap: 1px; }
 .title { display: flex; align-items: center; gap: 5px; font-size: 13.5px; font-weight: 600; color: var(--text);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -46,11 +50,11 @@ main { padding: 4px 0; }
 .sub { font-size: 12px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sub.empty { color: var(--mute); font-style: italic; }
 .actions { display: flex; align-items: center; gap: 5px; flex: none; }
-.code { display: flex; align-items: center; gap: 4px; height: 28px; padding: 0 8px; border-radius: 7px;
+.code { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border-radius: 7px;
   font: 600 11.5px "Cascadia Code", Consolas, monospace; color: var(--accent-text);
   background: color-mix(in srgb, var(--accent) 12%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent); }
 .code:hover { background: color-mix(in srgb, var(--accent) 20%, transparent); }
-.code svg { width: 12px; height: 12px; }
+.code svg { width: 14px; height: 14px; }
 button.fill { height: 28px; padding: 0 12px; font-size: 12.5px; font-weight: 600; background: var(--accent); color: #fff; border: 0; }
 button.fill:hover { background: var(--accent-hover); }
 .note button.fill { height: auto; padding: 7px 14px; }

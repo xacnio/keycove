@@ -54,6 +54,25 @@ pub struct Overview {
 }
 
 impl Overview {
+    /// Where a login keeps its site's icon: a small PNG, base64, sealed with the rest of the
+    /// overview. It comes from the browser the login was used in, or from the site itself when
+    /// the person allows that; never from a third-party icon service.
+    pub const ICON_KEY: &'static str = "icon";
+
+    pub fn icon(&self) -> Option<&str> {
+        self.extra
+            .get(Self::ICON_KEY)
+            .and_then(serde_json::Value::as_str)
+            .filter(|icon| !icon.is_empty())
+    }
+
+    pub fn set_icon(&mut self, icon: Option<&str>) {
+        match icon {
+            Some(icon) => self.extra.insert(Self::ICON_KEY.to_owned(), serde_json::Value::String(icon.to_owned())),
+            None => self.extra.remove(Self::ICON_KEY),
+        };
+    }
+
     pub fn new(kind: ItemKind, title: impl Into<String>) -> Self {
         let now = crate::now_ms();
         Self {

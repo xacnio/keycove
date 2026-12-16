@@ -72,6 +72,9 @@ pub struct Settings {
     pub never_save: Vec<String>,
     /// Animations: as Windows has them, always, or reduced.
     pub motion: crate::motion::Motion,
+    /// Ask sites for their icons when a login has none. Off by default: it is a request to every
+    /// site in the vault. Icons the browser hands over need no request and arrive either way.
+    pub fetch_icons: bool,
 }
 
 impl Default for Settings {
@@ -84,6 +87,7 @@ impl Default for Settings {
             close_to_tray: true,
             never_save: Vec::new(),
             motion: crate::motion::Motion::default(),
+            fetch_icons: false,
         }
     }
 }

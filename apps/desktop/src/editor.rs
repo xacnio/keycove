@@ -625,6 +625,11 @@ impl Editor {
         let mut details = Details::default();
         let mut overview = self.original.clone().unwrap_or_else(|| Overview::new(kind, ""));
         overview.title = title;
+        // Moved to another site: the old site's icon no longer fits.
+        let first_host = |urls: &[String]| urls.first().map(|url| keycove_core::model::host_of(url));
+        if first_host(&overview.urls) != first_host(&urls) {
+            overview.set_icon(None);
+        }
         overview.urls = urls;
         overview.has_totp = totp.is_some();
         details.notes = self.secret(Field::Notes, cx);

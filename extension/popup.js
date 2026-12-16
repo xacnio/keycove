@@ -158,6 +158,15 @@ function hueOf(title) {
 const STAR = `<svg class="star" viewBox="0 0 24 24"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></svg>`;
 const CLOCK = `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>`;
 
+/** The site's icon when Keycove has one (a PNG it made itself), else the coloured letter. */
+function avatar(item, hue, letter) {
+  if (typeof item.icon === "string" && /^[A-Za-z0-9+/]+={0,2}$/.test(item.icon)) {
+    const look = item.icon_style === "light" || item.icon_style === "full" ? ` ${item.icon_style}` : "";
+    return `<div class="avatar icon${look}"><img alt="" src="data:image/png;base64,${item.icon}"></div>`;
+  }
+  return `<div class="avatar" style="background:hsl(${hue} 42% 20%);color:hsl(${hue} 90% 80%)">${escape(letter)}</div>`;
+}
+
 /** One login; `index` staggers its entrance, and -1 shows it without one. */
 const loginRow = (item, index = -1) => {
   const title = item.title || "Adsız";
@@ -172,13 +181,13 @@ const loginRow = (item, index = -1) => {
   const classes = `row${index >= 0 ? " rise" : ""}${item.nearby ? " near" : ""}`;
   const stagger = index >= 0 ? ` style="--i:${Math.min(index, 10)}"` : "";
   return `<div class="${classes}"${stagger}>
-    <div class="avatar" style="background:hsl(${hue} 42% 20%);color:hsl(${hue} 90% 80%)">${escape(letter)}</div>
+    ${avatar(item, hue, letter)}
     <div class="text">
       <div class="title"><span>${escape(title)}</span>${item.favorite ? STAR : ""}</div>
       <div class="sub${user || item.nearby ? "" : " empty"}">${sub}</div>
     </div>
     <div class="actions">
-      ${item.has_totp ? `<button class="code" data-totp="${escape(item.id)}"${wide} title="Doğrulama kodunu kopyala">${CLOCK}2FA</button>` : ""}
+      ${item.has_totp ? `<button class="code" data-totp="${escape(item.id)}"${wide} title="Doğrulama kodunu kopyala" aria-label="Doğrulama kodunu kopyala">${CLOCK}</button>` : ""}
       <button class="fill" data-fill="${escape(item.id)}"${wide}>Doldur</button>
     </div>
   </div>`;

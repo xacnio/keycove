@@ -285,7 +285,11 @@ impl UnlockedVault {
     }
 
     /// Replaces an item's overview, and its details when given (otherwise they are kept).
-    pub fn update(&mut self, id: ItemId, mut overview: Overview, details: Option<&Details>) -> Result<()> {
+    pub fn update(&mut self, id: ItemId, overview: Overview, details: Option<&Details>) -> Result<()> {
+        self.write(id, overview, details, true)
+    }
+
+    fn write(&mut self, id: ItemId, mut overview: Overview, details: Option<&Details>, touch: bool) -> Result<()> {
         let kept;
         let details = match details {
             Some(details) => details,
@@ -296,7 +300,9 @@ impl UnlockedVault {
         };
         let (item_key, revision, _) = self.load_item(id)?;
         let revision = revision + 1;
-        overview.updated_at = crate::now_ms();
+        if touch {
+            overview.updated_at = crate::now_ms();
+        }
         let (sealed_overview, sealed_details) =
             self.seal_content(id, revision, &item_key, &overview, details)?;
         self.conn.execute(
@@ -318,6 +324,15 @@ impl UnlockedVault {
         let mut overview = self.entry(id).ok_or(Error::NotFound)?.overview.clone();
         edit(&mut overview);
         self.update(id, overview, None)
+    }
+
+    /// Like [`edit_overview`](Self::edit_overview) for bookkeeping the person did not do (a
+    /// site icon arriving): a new revision, but the item keeps its "last changed" time. Merging
+    /// still works: an edit made elsewhere is newer and wins, and the icon comes back later.
+    pub fn edit_overview_quietly(&mut self, id: ItemId, edit: impl FnOnce(&mut Overview)) -> Result<()> {
+        let mut overview = self.entry(id).ok_or(Error::NotFound)?.overview.clone();
+        edit(&mut overview);
+        self.write(id, overview, None, false)
     }
 
     /// Removes an item for good. (Moving to the trash is `edit_overview` with `trashed`.)
@@ -682,6 +697,24 @@ mod tests {
         assert_eq!(details.password.unwrap().expose(), "two");
         assert_eq!(details.notes.unwrap().expose(), "backup codes in notes");
         assert_eq!(vault.entries().len(), 1);
+    }
+
+    #[test]
+    fn quiet_edits_keep_the_change_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vault.kcvault");
+        let (mut vault, secret_key) = Vault::create_with(&path, &password("pw"), FAST).unwrap();
+        let (overview, details) = login("Discord", "x");
+        let id = vault.add(overview, &details).unwrap();
+        let before = vault.entry(id).unwrap().overview.updated_at;
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        vault.edit_overview_quietly(id, |overview| overview.set_icon(Some("iVBOR"))).unwrap();
+        let entry = vault.entry(id).unwrap();
+        assert_eq!((entry.overview.updated_at, entry.revision), (before, 2));
+
+        let vault = vault.lock().unlock(&password("pw"), &secret_key).unwrap();
+        assert_eq!(vault.entry(id).unwrap().overview.icon(), Some("iVBOR"));
+        assert_eq!(vault.details(id).unwrap().password.unwrap().expose(), "x");
     }
 
     #[test]

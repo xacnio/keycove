@@ -25,6 +25,7 @@ mod linking;
 mod quick_add;
 mod save_offer;
 mod settings_page;
+mod site_icons;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Category {
@@ -102,6 +103,7 @@ pub struct VaultView {
     /// Bumped when the page changes, so the new page's rows play their entrance.
     view_epoch: usize,
     settings_page: settings_page::State,
+    site_icons: site_icons::State,
     audit_page: audit_page::State,
     cloud: cloud_sync::State,
     backup: backup_page::State,
@@ -143,6 +145,7 @@ impl VaultView {
             toast_serial: 0,
             view_epoch: 0,
             settings_page,
+            site_icons: site_icons::State::default(),
             audit_page: audit_page::State::default(),
             cloud: cloud_sync::State::load(),
             backup,
@@ -150,6 +153,7 @@ impl VaultView {
         };
         view.select_first_visible(cx);
         view.check_hello(cx);
+        view.fetch_missing_icons(cx);
         view
     }
 
@@ -185,10 +189,20 @@ impl VaultView {
             "saveoffer" => {
                 use keycove_core::SecretString;
                 let (user, password) = (SecretString::new("alperen@example.com"), SecretString::new("x7#Kp!2mQv9_Lw4z"));
-                self.offer_save("https://console.ca.ovhcloud.com/login".into(), user, password, false, cx);
+                self.offer_save("https://console.ca.ovhcloud.com/login".into(), user, password, crate::demo::icon(), false, cx);
+            }
+            "icons" => {
+                // Drawn stand-ins for what the browser would send.
+                for (title, name) in [("GitHub", "dark"), ("Discord", "blurple"), ("Google", "quad"), ("Apple ID", "dark")] {
+                    let found = self.vault().entries().iter().find(|entry| entry.overview.title == title).map(|entry| entry.id);
+                    if let (Some(id), Some(icon)) = (found, crate::demo::icon_named(name)) {
+                        self.give_icon(id, &icon, true, cx);
+                    }
+                }
+                self.set_category(Category::Kind(ItemKind::Login), cx);
             }
             "newlogin" | "newlogin-url" | "newlogin-plain" => {
-                let _ = self.new_login_from_browser("https://console.ca.ovhcloud.com/manager", cx);
+                let _ = self.new_login_from_browser("https://console.ca.ovhcloud.com/manager", None, cx);
             }
             "link" | "linkall" => {
                 let found = self.vault().entries().iter().find(|entry| entry.overview.kind == ItemKind::Authenticator);
@@ -451,6 +465,8 @@ impl VaultView {
         };
         match result {
             Ok(id) => {
+                self.borrow_icon(id, cx);
+                self.fetch_missing_icons(cx);
                 self.search.update(cx, |_, _| {});
                 if self.category == Category::Authenticator {
                     self.load_authenticators(cx);
@@ -760,8 +776,8 @@ impl VaultView {
                                 text.child(one_line(subtitle).text_size(px(11.)).text_color(rgb(MUTE)))
                             }),
                     )
-                    .when(overview.has_totp, |row| row.child(tag("2FA")))
-                    .when(overview.kind == ItemKind::Passkey, |row| row.child(tag("KEY")))
+                    .when(overview.has_totp, |row| row.child(glyph_tag("Clock", ACCENT_TEXT)))
+                    .when(overview.kind == ItemKind::Passkey, |row| row.child(glyph_tag("Passkey", DIM)))
                     .children(match crate::cards::stamped_expiry(&overview.extra) {
                         Some(crate::cards::Expiry::Expired) => Some(alert_tag("SÜRESİ DOLDU", theme::DANGER)),
                         Some(crate::cards::Expiry::Soon) => Some(alert_tag("DOLUYOR", WARN)),
@@ -1491,10 +1507,14 @@ fn list_heading(name: &str, count: usize) -> AnyElement {
         .into_any_element()
 }
 
-/// The little picture before an item's title: a card for cards, a letter for the rest.
+/// The little picture before an item's title: a card for cards, the site's icon for logins
+/// that have one, a letter for the rest.
 fn item_badge(overview: &keycove_core::model::Overview, size: f32) -> AnyElement {
     if overview.kind != ItemKind::Card {
-        return monogram(&overview.title, size);
+        return overview
+            .icon()
+            .and_then(|icon| crate::site_icon::tile(icon, size))
+            .unwrap_or_else(|| monogram(&overview.title, size));
     }
     let text = |key: &str| overview.extra.get(key).and_then(|value| value.as_str());
     let network = text(crate::cards::NETWORK_KEY).and_then(crate::cards::Network::from_name);
@@ -1549,20 +1569,19 @@ fn alert_tag(text: &'static str, color: u32) -> AnyElement {
         .into_any_element()
 }
 
-fn tag(text: &'static str) -> impl IntoElement {
+/// A small mark at the end of a list row: what the item has (a code, a passkey).
+fn glyph_tag(glyph: &'static str, color: u32) -> impl IntoElement {
     div()
-        .px(px(5.))
-        .h(px(16.))
+        .size(px(22.))
+        .flex_shrink_0()
         .flex()
         .items_center()
-        .rounded(px(4.))
+        .justify_center()
+        .rounded(px(6.))
+        .bg(rgb(theme::FIELD))
         .border_1()
-        .border_color(rgb(theme::LINE_STRONG))
-        .font_family(MONO)
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_size(px(9.))
-        .text_color(rgb(DIM))
-        .child(text)
+        .border_color(rgb(theme::LINE))
+        .child(icon(glyph, color, 12.))
 }
 
 fn dots(count: usize) -> impl IntoElement {

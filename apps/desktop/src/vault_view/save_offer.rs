@@ -11,7 +11,7 @@ use gpui::{
 };
 use gpui_component::input::{Input, InputState};
 use keycove_core::SecretString;
-use keycove_core::model::{host_of, registrable_domain};
+use keycove_core::model::{host_of, registrable_domain, site_name};
 use std::time::Duration;
 
 /// Unanswered offers close by themselves after this long.
@@ -20,6 +20,8 @@ const OFFER_LIFETIME: Duration = Duration::from_secs(180);
 struct SaveOffer {
     url: String,
     host: SharedString,
+    /// The page's icon, checked and shrunk; saved with the login.
+    icon: Option<String>,
     /// Updating the password of a saved login rather than adding one.
     update: bool,
     username: Entity<InputState>,
@@ -34,9 +36,10 @@ impl SaveOffer {
         let username = SecretString::new(self.username.read(cx).value().trim());
         let password = SecretString::new(self.password.read(cx).value().as_ref());
         let url = self.url.clone();
+        let icon = self.icon.clone();
         let saved = self
             .vault
-            .update(cx, |vault, cx| vault.save_from_browser(&url, username, password, cx))
+            .update(cx, |vault, cx| vault.save_from_browser(&url, username, password, icon.as_deref(), cx))
             .unwrap_or_else(|_| Err("Keycove kilitli".into()));
         match saved {
             Ok(()) => window.remove_window(),
@@ -109,21 +112,33 @@ impl Render for SaveOffer {
             .gap(px(12.))
             .child(
                 div()
-                    .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(if self.update {
-                        "Parola güncellensin mi?"
-                    } else {
-                        "Bu giriş kaydedilsin mi?"
-                    }))
+                    .flex()
+                    .items_center()
+                    .gap(px(11.))
+                    .child(
+                        self.icon
+                            .as_deref()
+                            .and_then(|icon| crate::site_icon::tile(icon, 36.))
+                            .unwrap_or_else(|| theme::monogram(&site_name(&self.url), 36.)),
+                    )
                     .child(
                         div()
-                            .flex()
-                            .items_center()
-                            .gap(px(5.))
-                            .pt(px(2.))
-                            .text_size(px(12.))
-                            .text_color(rgb(MUTE))
-                            .child(icon("Globe", MUTE, 12.))
-                            .child(self.host.clone()),
+                            .min_w_0()
+                            .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(if self.update {
+                                "Parola güncellensin mi?"
+                            } else {
+                                "Bu giriş kaydedilsin mi?"
+                            }))
+                            .child(
+                                div()
+                                    .pt(px(1.))
+                                    .text_size(px(12.))
+                                    .text_color(rgb(MUTE))
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .whitespace_nowrap()
+                                    .child(self.host.clone()),
+                            ),
                     ),
             )
             .child(div().flex().flex_col().gap(px(5.)).child(label("Kullanıcı adı")).child(username))
@@ -189,6 +204,7 @@ impl VaultView {
         url: String,
         username: SecretString,
         password: SecretString,
+        icon: Option<String>,
         update: bool,
         cx: &mut Context<Self>,
     ) {
@@ -196,7 +212,7 @@ impl VaultView {
             let _ = open.update(cx, |_, window, _| window.remove_window());
         }
         let width = px(380.);
-        let height = px(if update { 300. } else { 334. });
+        let height = px(if update { 304. } else { 338. });
         // Top right, where a browser asks about passwords, clear of the address bar.
         let bounds = match cx.primary_display() {
             Some(display) => {
@@ -252,6 +268,7 @@ impl VaultView {
                 SaveOffer {
                     url,
                     host,
+                    icon,
                     update,
                     username: username_input,
                     password: password_input,

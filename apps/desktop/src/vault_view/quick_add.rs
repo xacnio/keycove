@@ -23,6 +23,7 @@ impl QuickAdd {
     fn new(
         editor: Entity<Editor>,
         host: SharedString,
+        icon: Option<String>,
         vault: WeakEntity<VaultView>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -33,7 +34,13 @@ impl QuickAdd {
                 EditorEvent::Cancel => window.remove_window(),
                 EditorEvent::Save(id, overview, details) => {
                     let saved = saver
-                        .update(cx, |vault, cx| vault.store(*id, (**overview).clone(), details, cx).is_some())
+                        .update(cx, |vault, cx| {
+                            let saved = vault.store(*id, (**overview).clone(), details, cx);
+                            if let (Some(id), Some(icon)) = (saved, icon.as_deref()) {
+                                vault.give_icon(id, icon, true, cx);
+                            }
+                            saved.is_some()
+                        })
                         .unwrap_or(false);
                     if saved {
                         window.remove_window();
@@ -118,7 +125,7 @@ impl Render for QuickAdd {
 
 impl VaultView {
     /// The extension's "+": opens (or brings back) the small window for a new login on `url`.
-    pub fn new_login_from_browser(&mut self, url: &str, cx: &mut Context<Self>) -> Response {
+    pub fn new_login_from_browser(&mut self, url: &str, icon: Option<&str>, cx: &mut Context<Self>) -> Response {
         if !(url.starts_with("https://") || url.starts_with("http://")) || url.len() > 2048 {
             return Response::error(ErrorCode::BadRequest, "geçersiz adres");
         }
@@ -132,6 +139,7 @@ impl VaultView {
         // The page without query or fragment, for a login limited to this address.
         let page = url.split(['?', '#']).next().unwrap_or(url).to_owned();
         let host: SharedString = keycove_core::model::host_of(url).into();
+        let icon = icon.and_then(crate::site_icon::from_browser);
         let vault = cx.entity().downgrade();
         let bounds = Bounds::centered(None, size(px(480.), px(640.)), cx);
         // Demo runs open it without taking the focus.
@@ -167,7 +175,7 @@ impl VaultView {
                     _ => {}
                 }
             }
-            let quick = cx.new(|cx| QuickAdd::new(editor, host, vault, window, cx));
+            let quick = cx.new(|cx| QuickAdd::new(editor, host, icon, vault, window, cx));
             cx.new(|cx| gpui_component::Root::new(quick, window, cx))
         });
         match opened {

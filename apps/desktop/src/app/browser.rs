@@ -95,8 +95,8 @@ impl Keycove {
                 Response::Ok
             }
             Request::Launch => Response::Ok,
-            Request::NewLogin { url } => match &self.phase {
-                Phase::Open(view) => view.update(cx, |view, cx| view.new_login_from_browser(&url, cx)),
+            Request::NewLogin { url, icon } => match &self.phase {
+                Phase::Open(view) => view.update(cx, |view, cx| view.new_login_from_browser(&url, icon.as_deref(), cx)),
                 _ => Response::error(ErrorCode::Locked, "Keycove kilitli"),
             },
             request => match &self.phase {

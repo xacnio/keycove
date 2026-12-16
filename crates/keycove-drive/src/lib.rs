@@ -6,6 +6,7 @@
 //!
 //! Every call blocks. Run them off the UI thread.
 
+pub mod favicon;
 mod oauth;
 pub mod pwned;
 

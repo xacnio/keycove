@@ -3635,12 +3635,14 @@ dependencies = [
 name = "keycove"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "dirs 6.0.0",
  "embed-resource",
  "flate2",
  "futures",
  "gpui",
  "gpui-component",
+ "image",
  "include_dir",
  "keycove-bridge",
  "keycove-core",
@@ -3704,6 +3706,7 @@ dependencies = [
 name = "keycove-drive"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "keycove-core",
  "keycove-crypto",
  "rustls",

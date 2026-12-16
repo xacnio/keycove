@@ -14,6 +14,7 @@ mod motion;
 mod platform;
 mod secure_input;
 mod shell;
+mod site_icon;
 mod store;
 mod symbols;
 mod theme;

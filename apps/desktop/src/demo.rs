@@ -42,6 +42,43 @@ pub fn open() -> Option<UnlockedVault> {
     Some(vault)
 }
 
+/// A made-up site icon for demo screens, drawn here (nothing is fetched): `dark` is a black mark
+/// on a see-through background, `blue`, `blurple` and `quad` are coloured ones.
+pub fn icon_named(name: &str) -> Option<String> {
+    let image = image::RgbaImage::from_fn(64, 64, |x, y| {
+        let (dx, dy) = (x as f32 - 31.5, y as f32 - 31.5);
+        let inside = dx * dx + dy * dy < 28. * 28.;
+        let pixel = match name {
+            "dark" if inside && !(dx.abs() < 9. && dy > -14.) => [24, 23, 23, 255],
+            "dark" => [0, 0, 0, 0],
+            "blurple" if dx.abs() < 26. && dy.abs() < 20. && !(dy.abs() < 5. && (dx.abs() - 10.).abs() < 5.) => {
+                [88, 101, 242, 255]
+            }
+            "blurple" => [0, 0, 0, 0],
+            "quad" if inside && dx * dx + dy * dy > 14. * 14. => match (dx < 0., dy < 0.) {
+                (true, true) => [234, 67, 53, 255],
+                (false, true) => [251, 188, 5, 255],
+                (true, false) => [52, 168, 83, 255],
+                (false, false) => [66, 133, 244, 255],
+            },
+            "quad" => [0, 0, 0, 0],
+            _ if y > 10 && y < 54 && (x as i32 - 32).abs() < (y as i32 - 8) / 2 + 4 => [0, 80, 215, 255],
+            _ => [255, 255, 255, 255],
+        };
+        image::Rgba(pixel)
+    });
+    let mut png = Vec::new();
+    image::DynamicImage::ImageRgba8(image)
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .ok()?;
+    crate::site_icon::normalize(&png)
+}
+
+/// The icon the browser would send with the demo's save offer.
+pub fn icon() -> Option<String> {
+    icon_named("blue")
+}
+
 fn login(vault: &mut UnlockedVault, title: &str, user: &str, url: &str, password: &str, totp: Option<&str>, favorite: bool) {
     let mut overview = Overview::new(ItemKind::Login, title);
     overview.subtitle = user.into();

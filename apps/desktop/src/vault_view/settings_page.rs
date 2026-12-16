@@ -391,7 +391,7 @@ impl VaultView {
             Section::Security => vec![self.render_security(cx), self.render_hello(cx), self.render_password(cx)],
             Section::Sync => vec![self.render_sync(cx), self.render_backup(cx)],
             Section::Import => vec![self.render_import(cx)],
-            Section::Browser => vec![self.render_browsers(cx), self.render_never_save(cx)],
+            Section::Browser => vec![self.render_browsers(cx), self.render_never_save(cx), self.render_site_icons(cx)],
             Section::App => vec![self.render_background(cx), self.render_motion(cx)],
             Section::About => vec![render_about(), render_notices()],
         };
@@ -732,8 +732,50 @@ impl VaultView {
         section(
             "Globe",
             "Tarayıcı eklentisi",
-            "Chrome, Edge ve Brave'de girişleri doldurur, yeni girişleri kaydetmeyi önerir. Yalnız senin onayladığın tarayıcılar bağlanabilir.",
+            "Chrome, Edge ve Brave'de girişleri doldurur ve kaydetmeyi önerir. Yalnız onayladığın tarayıcılar bağlanabilir.",
             body.into_any_element(),
+        )
+    }
+
+    fn render_site_icons(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.settings.fetch_icons;
+        let status = self.icon_status();
+        section(
+            "Globe",
+            "Site ikonları",
+            "Girişler sitenin ikonunu tarayıcıdan alır; bunun için istek gitmez. İkonlar kasada şifreli durur.",
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(
+                    theme::tabbable(div().id("fetch-icons"))
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .py(px(6.))
+                        .rounded(px(6.))
+                        .cursor_pointer()
+                        .child(toggle(on))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child("Eksik ikonları sitelerden indir"))
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .text_color(rgb(MUTE))
+                                        .child("Yalnız sitenin kendisine sorulur, arada ikon servisi yok. Siteler isteği görür."),
+                                ),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.set_setting(cx, |settings| settings.fetch_icons = !settings.fetch_icons);
+                            this.fetch_missing_icons(cx);
+                        })),
+                )
+                .children(status.map(|text| div().text_size(px(11.5)).text_color(rgb(DIM)).child(text)))
+                .into_any_element(),
         )
     }
 

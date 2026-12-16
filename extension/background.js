@@ -98,7 +98,8 @@ async function pair(code) {
 
 /** Fills a tab with a login, handing the secrets to the page script of the frames on that site. */
 async function fillTab(tabId, url, item, wide = false) {
-  const reply = await call({ type: "fill", url, item, ...(wide ? { wide: true } : {}) });
+  const icon = await siteIcon(url);
+  const reply = await call({ type: "fill", url, item, ...(wide ? { wide: true } : {}), ...(icon ? { icon } : {}) });
   if (reply.type !== "credentials") return { error: reply.code, message: reply.message };
   await chrome.tabs.sendMessage(tabId, {
     op: "doFill",
@@ -110,11 +111,59 @@ async function fillTab(tabId, url, item, wide = false) {
   return { ok: true };
 }
 
-/** Hands a login typed on a page to Keycove, which asks in its own window whether to keep it. */
-function offerSave(frameUrl, username, password) {
-  if (!isWeb(frameUrl) || !password) return;
-  call({ type: "offer_save", url: frameUrl, username: (username || "").slice(0, 256), password });
+// ---------------------------------------------------------------------------------------
+// Site icons, as the browser already shows them: read from the browser's own icon cache
+// (`_favicon`), so no request leaves the computer. Keycove checks, shrinks and keeps them.
+
+const ICON_LIMIT = 48 * 1024;
+const iconCache = new Map();
+let blankIcon = null;
+
+async function faviconBytes(pageUrl) {
+  const url = new URL(chrome.runtime.getURL("/_favicon/"));
+  url.searchParams.set("pageUrl", pageUrl);
+  url.searchParams.set("size", "64");
+  const response = await fetch(url.toString());
+  return response.ok ? new Uint8Array(await response.arrayBuffer()) : null;
 }
+
+const sameBytes = (a, b) => a && b && a.length === b.length && a.every((byte, index) => byte === b[index]);
+
+function base64(bytes) {
+  let text = "";
+  for (let index = 0; index < bytes.length; index += 0x8000) {
+    text += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
+  }
+  return btoa(text);
+}
+
+/** The page's icon (base64), or undefined when the browser has none but its blank globe. */
+async function siteIcon(pageUrl) {
+  try {
+    if (!isWeb(pageUrl)) return undefined;
+    const key = new URL(pageUrl).origin;
+    if (iconCache.has(key)) return iconCache.get(key);
+    // What the browser answers for a page it has no icon for.
+    blankIcon ??= await faviconBytes("https://keycove-no-icon.invalid/");
+    const bytes = await faviconBytes(pageUrl);
+    if (!bytes || bytes.length > ICON_LIMIT || sameBytes(bytes, blankIcon)) return undefined;
+    const icon = base64(bytes);
+    if (iconCache.size > 64) iconCache.clear();
+    iconCache.set(key, icon);
+    return icon;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Hands a login typed on a page to Keycove, which asks in its own window whether to keep it. */
+async function offerSave(frameUrl, username, password) {
+  if (!isWeb(frameUrl) || !password) return;
+  // The form's own page only: a sign-in frame from another site is not the tab's site.
+  const icon = await siteIcon(frameUrl);
+  call({ type: "offer_save", url: frameUrl, username: (username || "").slice(0, 256), password, ...(icon ? { icon } : {}) });
+}
+
 
 /** The generator options in the shape the app expects. */
 function generateRules(rules) {
@@ -151,11 +200,15 @@ async function handle(message, sender) {
       // Only the popup may ask for the site's other logins; a page sees what matches it.
       const wide = !fromPage && message.wide === true;
       const reply = await call({ type: "list", url, ...(wide ? { wide: true } : {}) });
-      return reply.type === "logins" ? { items: reply.items, url } : { error: reply.code, message: reply.message };
+      if (reply.type !== "logins") return { error: reply.code, message: reply.message };
+      // Icons are for the popup; the page's menu draws letters.
+      const items = fromPage ? reply.items.map(({ icon, ...item }) => item) : reply.items;
+      return { items, url };
     }
     case "fill": {
       if (fromPage) {
-        const reply = await call({ type: "fill", url: frameUrl, item: String(message.item) });
+        const icon = await siteIcon(frameUrl);
+        const reply = await call({ type: "fill", url: frameUrl, item: String(message.item), ...(icon ? { icon } : {}) });
         if (reply.type !== "credentials") return { error: reply.code, message: reply.message };
         return { username: reply.username, password: reply.password, totp: reply.totp };
       }
@@ -187,7 +240,8 @@ async function handle(message, sender) {
       if (fromPage) return { error: "denied" };
       const tab = await activeTab();
       if (!tab || !isWeb(tab.url)) return { error: "no_page" };
-      const reply = await call({ type: "new_login", url: tab.url });
+      const icon = await siteIcon(tab.url);
+      const reply = await call({ type: "new_login", url: tab.url, ...(icon ? { icon } : {}) });
       return reply.type === "ok" ? { ok: true } : { error: reply.code, message: reply.message };
     }
     case "captured":
