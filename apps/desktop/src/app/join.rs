@@ -10,7 +10,7 @@ use super::{Keycove, Phase, card};
 use crate::cloud;
 use crate::secure_input::SecureInput;
 use crate::store;
-use crate::theme::{self, ACCENT_TEXT, DIM, MUTE, icon, primary_button};
+use crate::theme::{self, accent_text, DIM, MUTE, icon, primary_button};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, FontWeight, Window, div, rgb};
 use crate::theme::px;
@@ -344,7 +344,7 @@ impl Keycove {
                                 .flex()
                                 .items_center()
                                 .gap(px(10.))
-                                .child(icon(glyph, ACCENT_TEXT, 16.))
+                                .child(icon(glyph, accent_text(), 16.))
                                 .child(
                                     div()
                                         .flex_1()

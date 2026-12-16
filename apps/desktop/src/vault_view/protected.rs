@@ -7,7 +7,7 @@ use super::{Category, VaultView, settings_page::section};
 use crate::hello::Slot;
 use crate::secure_input::{SecureInput, SecureInputEvent};
 use crate::store;
-use crate::theme::{self, ACCENT_TEXT, DANGER, DIM, MUTE, SUCCESS, TEXT, WARN, icon, primary_button, toggle};
+use crate::theme::{self, accent_text, DANGER, DIM, MUTE, SUCCESS, TEXT, WARN, icon, primary_button, toggle};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, FontWeight, SharedString, Subscription, Window, div, rgb};
 use crate::theme::px;
@@ -394,7 +394,7 @@ impl VaultView {
                     .cursor_pointer()
                     .text_size(px(11.))
                     .text_color(rgb(if open { SUCCESS } else { MUTE }))
-                    .hover(|style| style.bg(rgb(theme::HOVER)))
+                    .hover(|style| style.bg(theme::hover()))
                     .child(icon(if open { "Unlock" } else { "Lock" }, if open { SUCCESS } else { MUTE }, 11.))
                     .child(if open { t("Unlocked") } else { t("Locked") })
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -427,10 +427,10 @@ impl VaultView {
                 .cursor_pointer()
                 .text_size(px(12.))
                 .text_color(rgb(DIM))
-                .hover(|style| style.bg(rgb(theme::HOVER)))
+                .hover(|style| style.bg(theme::hover()))
                 .child(icon("Lock", MUTE, 13.))
                 .child(div().flex_1().child(tr!("{count} technical {count|item|items} in the protected section", count)))
-                .child(div().text_color(rgb(ACCENT_TEXT)).child(t("Unlock")))
+                .child(div().text_color(rgb(accent_text())).child(t("Unlock")))
                 .on_click(cx.listener(|this, _, _, cx| {
                     let kind = this.locked_kind();
                     this.set_category(Category::Kind(kind), cx);
@@ -465,7 +465,7 @@ impl VaultView {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(icon("Lock", ACCENT_TEXT, 22.)),
+                            .child(icon("Lock", accent_text(), 22.)),
                     )
                     .child(div().pt(px(4.)).text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).child(t("Protected section locked")))
                     .child(

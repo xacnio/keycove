@@ -89,6 +89,10 @@ pub struct Settings {
     /// "tr" or "en"; empty follows the system's language.
     #[serde(default)]
     pub language: String,
+    /// The accent colour's id, from `theme::ACCENTS`.
+    pub accent: String,
+    /// The window background's id, from `theme::Backdrop`.
+    pub backdrop: String,
 }
 
 impl Settings {
@@ -115,6 +119,8 @@ impl Default for Settings {
             quick_search: true,
             quick_shortcut: crate::global_key::Shortcut::default(),
             language: String::new(),
+            accent: crate::theme::ACCENTS[0].0.to_owned(),
+            backdrop: crate::theme::Backdrop::Aurora.id().to_owned(),
         }
     }
 }

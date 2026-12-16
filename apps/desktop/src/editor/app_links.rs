@@ -4,7 +4,7 @@
 
 use keycove_i18n::{t, tr};
 use super::Editor;
-use crate::theme::{self, ACCENT_TEXT, DIM, MUTE, icon, icon_button, px};
+use crate::theme::{self, accent_text, DIM, MUTE, icon, icon_button, px};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, FontWeight, SharedString, Window, div, rgb};
 use gpui_component::input::{Input, InputState};
@@ -205,7 +205,7 @@ impl Editor {
             .rounded(px(8.))
             .border_1()
             .border_color(rgb(theme::LINE_STRONG))
-            .bg(rgb(theme::FIELD));
+            .bg(theme::field());
         if windows.is_empty() {
             list = list.child(div().p(px(8.)).text_size(px(12.)).text_color(rgb(MUTE)).child(t("No open windows found.")));
         }
@@ -221,7 +221,7 @@ impl Editor {
                     .py(px(5.))
                     .rounded(px(6.))
                     .cursor_pointer()
-                    .hover(|style| style.bg(rgb(theme::HOVER)))
+                    .hover(|style| style.bg(theme::hover()))
                     .child(icon("Monitor", MUTE, 13.))
                     .child(
                         div()
@@ -261,7 +261,7 @@ impl Editor {
         let label = |text: &'static str| div().text_size(px(11.)).text_color(rgb(DIM)).child(text);
         let platforms = div().flex().flex_wrap().gap(px(5.)).children(Platform::ALL.map(|choice| {
             theme::choice(SharedString::from(format!("app-platform-{}", choice.label())), choice == platform)
-                .child(icon(platform_glyph(choice), if choice == platform { ACCENT_TEXT } else { MUTE }, 12.))
+                .child(icon(platform_glyph(choice), if choice == platform { accent_text() } else { MUTE }, 12.))
                 .child(choice.label())
                 .on_click(cx.listener(move |this, _, window, cx| this.set_form_platform(choice, window, cx)))
         }));
@@ -274,7 +274,7 @@ impl Editor {
                 .rounded(px(8.))
                 .border_1()
                 .border_color(rgb(theme::LINE_STRONG))
-                .bg(rgb(theme::FIELD))
+                .bg(theme::field())
                 .child(platforms)
                 .child(div().flex().flex_col().gap(px(4.)).child(label(id_label)).child(Input::new(&form.id).h(px(32.))))
                 .when(platform.has_windows(), |column| {

@@ -10,7 +10,7 @@ use keycove_i18n::{t, tr};
 use crate::app::Keycove;
 use crate::global_key::{self, Pressed};
 use crate::secure_input::{SecureInput, SecureInputEvent};
-use crate::theme::{self, ACCENT_TEXT, DIM, LINE, MUTE, PANEL, TEXT, icon, px};
+use crate::theme::{self, accent_text, DIM, LINE, MUTE, PANEL, TEXT, icon, px};
 use crate::vault_view::VaultView;
 use crate::vault_view::quick_api::{QuickField, QuickRow};
 use futures::channel::mpsc::UnboundedSender;
@@ -464,7 +464,7 @@ impl QuickView {
                 .rounded(px(5.))
                 .text_size(px(10.5))
                 .text_color(rgb(if done { theme::SUCCESS } else { DIM }))
-                .when(!done, |button| button.cursor_pointer().hover(|style| style.bg(rgb(theme::HOVER)).text_color(rgb(TEXT))))
+                .when(!done, |button| button.cursor_pointer().hover(|style| style.bg(theme::hover()).text_color(rgb(TEXT))))
                 .child(icon(if done { "Check" } else { "Link" }, if done { theme::SUCCESS } else { MUTE }, 12.))
                 .child(if done { tr!("Paired with {app}", app) } else { tr!("Pair with {app}", app) })
                 .when(!done, |button| button.on_click(cx.listener(move |this, _, _, cx| this.link(id, cx))))
@@ -571,14 +571,14 @@ impl QuickView {
                     .font_weight(FontWeight::MEDIUM)
                     .when(field == QuickField::Code && on, |button| button.font_family(theme::MONO))
                     .cursor_pointer()
-                    .when(highlighted, |button| button.bg(rgb(theme::ACCENT)).text_color(rgb(theme::ON_ACCENT)))
+                    .when(highlighted, |button| button.bg(rgb(theme::accent())).text_color(rgb(theme::ON_ACCENT)))
                     .when(!highlighted, |button| {
                         button
                             .bg(rgb(theme::RAISED))
                             .border_1()
                             .border_color(rgb(LINE))
                             .text_color(rgb(if on { TEXT } else { DIM }))
-                            .hover(|style| style.bg(rgb(theme::HOVER)).text_color(rgb(TEXT)))
+                            .hover(|style| style.bg(theme::hover()).text_color(rgb(TEXT)))
                     })
                     .child(icon(glyph, if highlighted { theme::ON_ACCENT } else { MUTE }, 12.))
                     .when(highlighted || field == QuickField::Code, |button| button.child(label))
@@ -589,10 +589,10 @@ impl QuickView {
             );
         }
         let tag = if is_pinned {
-            Some((t("Just now"), ACCENT_TEXT))
+            Some((t("Just now"), accent_text()))
         } else {
             match row.reason {
-                Some(Reason::App) => Some((t("This app"), ACCENT_TEXT)),
+                Some(Reason::App) => Some((t("This app"), accent_text())),
                 Some(Reason::Site | Reason::Title) => Some((t("This window"), DIM)),
                 None => None,
             }
@@ -605,8 +605,8 @@ impl QuickView {
             .flex()
             .items_center()
             .gap(px(9.))
-            .when(on, |row| row.bg(rgb(theme::SELECTED)))
-            .when(!on, |row| row.hover(|style| style.bg(rgb(theme::HOVER))))
+            .when(on, |row| row.bg(theme::selected()))
+            .when(!on, |row| row.hover(|style| style.bg(theme::hover())))
             .cursor_pointer()
             .child(crate::vault_view::item_badge(&row.overview, 26.))
             .child(

@@ -4,7 +4,7 @@
 //! until the form closes. Only the master password has the stricter treatment.
 
 use keycove_i18n::{t, tr};
-use crate::theme::{self, ACCENT_TEXT, DANGER, DIM, MUTE, icon, primary_button};
+use crate::theme::{self, accent_text, DANGER, DIM, MUTE, icon, primary_button};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, Context, Entity, EventEmitter, FontWeight, SharedString, Subscription, Task, Window, div, rgb,
@@ -709,7 +709,7 @@ impl Editor {
             .mt(px(2.))
             .p(px(10.))
             .rounded(px(8.))
-            .bg(rgb(theme::BG))
+            .bg(theme::sunken_fill())
             .border_1()
             .border_color(rgb(theme::LINE))
             .flex()
@@ -1359,7 +1359,7 @@ impl Render for Editor {
                     let label = crate::item_kinds::short(kind);
                     theme::choice(SharedString::from(format!("kind-{kind:?}")), on)
                         .h(px(28.))
-                        .child(icon(crate::item_kinds::glyph(kind), if on { ACCENT_TEXT } else { MUTE }, 13.))
+                        .child(icon(crate::item_kinds::glyph(kind), if on { accent_text() } else { MUTE }, 13.))
                         .child(label)
                         .on_click(cx.listener(move |this, _, window, cx| this.set_kind(kind, window, cx)))
                 }))
@@ -1454,9 +1454,9 @@ impl Render for Editor {
                                             .rounded(px(5.))
                                             .cursor_pointer()
                                             .text_size(px(11.))
-                                            .text_color(rgb(ACCENT_TEXT))
-                                            .hover(|style| style.bg(rgb(theme::HOVER)))
-                                            .child(icon("Folder", ACCENT_TEXT, 11.))
+                                            .text_color(rgb(accent_text()))
+                                            .hover(|style| style.bg(theme::hover()))
+                                            .child(icon("Folder", accent_text(), 11.))
                                             .child(t("Load from file"))
                                             .on_click(cx.listener(move |this, _, window, cx| this.load_file(field, window, cx))),
                                     )
@@ -1483,7 +1483,7 @@ impl Render for Editor {
                                             .w(px(36.))
                                             .justify_center()
                                             .when(self.rules_open, |button| button.bg(rgb(theme::RAISED)))
-                                            .child(icon("Gear", if self.rules_open { theme::ACCENT_TEXT } else { DIM }, 14.))
+                                            .child(icon("Gear", if self.rules_open { theme::accent_text() } else { DIM }, 14.))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.rules_open = !this.rules_open;
                                                 cx.notify();

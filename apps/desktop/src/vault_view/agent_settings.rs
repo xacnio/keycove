@@ -81,7 +81,7 @@ impl VaultView {
                     .px(px(10.))
                     .py(px(6.))
                     .rounded(px(6.))
-                    .bg(rgb(theme::FIELD))
+                    .bg(theme::field())
                     .border_1()
                     .border_color(rgb(theme::LINE))
                     .child(div().flex_1().min_w_0().font_family(MONO).text_size(px(11.5)).child(GIT_COMMAND))

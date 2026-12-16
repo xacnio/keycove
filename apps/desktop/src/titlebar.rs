@@ -10,7 +10,7 @@ pub fn titlebar(
     on_lock: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     window: &Window,
 ) -> Div {
-    let control = |id: &'static str, hover: gpui::Rgba| {
+    let control = |id: &'static str, hover: gpui::Hsla| {
         div()
             .id(id)
             .h_full()
@@ -30,7 +30,7 @@ pub fn titlebar(
         .flex_shrink_0()
         .flex()
         .items_center()
-        .bg(rgb(theme::SIDEBAR))
+        .bg(theme::chrome_fill())
         .border_b_1()
         .border_color(rgb(theme::LINE))
         .child(
@@ -65,17 +65,17 @@ pub fn titlebar(
             )
         })
         .child(
-            control("minimize", rgb(theme::HOVER))
+            control("minimize", theme::hover())
                 .child(icon("WindowMinimize", DIM, 15.))
                 .on_click(|_, window, _| window.minimize_window()),
         )
         .child(
-            control("maximize", rgb(theme::HOVER))
+            control("maximize", theme::hover())
                 .child(icon(maximize, DIM, 15.))
                 .on_click(|_, window, _| window.zoom_window()),
         )
         .child(
-            control("close", rgba(0xc42b1cff))
+            control("close", rgba(0xc42b1cff).into())
                 .child(icon("WindowClose", DIM, 15.))
                 .on_click(|_, window, _| crate::platform::request_close(window)),
         )

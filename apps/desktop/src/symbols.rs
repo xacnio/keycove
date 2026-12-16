@@ -37,12 +37,12 @@ pub fn picker<V: 'static>(
                 .cursor_pointer()
                 .border_1()
                 .when(on, |key| {
-                    key.bg(rgb(theme::SELECTED)).border_color(rgb(theme::LINE_STRONG)).text_color(rgb(theme::TEXT))
+                    key.bg(theme::selected()).border_color(rgb(theme::LINE_STRONG)).text_color(rgb(theme::TEXT))
                 })
                 .when(!on, |key| {
                     key.border_color(gpui::transparent_black())
                         .text_color(rgb(theme::LINE_STRONG))
-                        .hover(|style| style.bg(rgb(theme::HOVER)).text_color(rgb(MUTE)))
+                        .hover(|style| style.bg(theme::hover()).text_color(rgb(MUTE)))
                 }),
         )
         .child(char::from(*symbol).to_string())

@@ -3,7 +3,7 @@
 
 use keycove_i18n::{t, tr};
 use super::{Category, VaultView};
-use crate::theme::{self, ACCENT_TEXT, DIM, MUTE, TEXT, icon, monogram, one_line, well};
+use crate::theme::{self, accent_text, DIM, MUTE, TEXT, icon, monogram, one_line, well};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, SharedString, div, rgb};
 use crate::theme::px;
@@ -156,7 +156,7 @@ impl VaultView {
                     .py(px(7.))
                     .rounded(px(6.))
                     .cursor_pointer()
-                    .hover(|style| style.bg(rgb(theme::HOVER)))
+                    .hover(|style| style.bg(theme::hover()))
                     .child(monogram(&overview.title, 24.))
                     .child(
                         div()
@@ -166,7 +166,7 @@ impl VaultView {
                             .child(one_line(overview.subtitle.clone()).text_size(px(11.)).text_color(rgb(MUTE))),
                     )
                     .when(score >= 2, |row| row.child(theme::chip(t("match"), "Sparkle", true)))
-                    .child(div().text_size(px(12.)).text_color(rgb(ACCENT_TEXT)).font_weight(FontWeight::MEDIUM).child(t("Link")))
+                    .child(div().text_size(px(12.)).text_color(rgb(accent_text())).font_weight(FontWeight::MEDIUM).child(t("Link")))
                     .on_click(cx.listener(move |this, _, _, cx| this.link(login, authenticator, cx))),
             )
         });

@@ -5,7 +5,7 @@ use crate::editor::{Editor, EditorEvent};
 use crate::generator_view::GeneratorView;
 use crate::store::Settings;
 use crate::theme::{
-    self, ACCENT, ACCENT_TEXT, DIM, LINK, MONO, MUTE, TEXT, WARN, icon, icon_button, monogram, one_line, panel,
+    self, accent, accent_text, DIM, LINK, MONO, MUTE, TEXT, WARN, icon, icon_button, monogram, one_line, panel,
     primary_button, well,
 };
 use gpui::prelude::*;
@@ -19,6 +19,7 @@ use keycove_core::{ItemId, SecretString};
 use std::time::{Duration, Instant};
 
 mod agent_settings;
+mod appearance;
 mod audit_page;
 mod backup_page;
 mod cert_rows;
@@ -202,6 +203,7 @@ impl VaultView {
     pub fn show_page(&mut self, page: &str, window: &mut Window, cx: &mut Context<Self>) {
         match page {
             "otp" => self.set_category(Category::Authenticator, cx),
+            "empty" => self.set_category(Category::Kind(ItemKind::Passkey), cx),
             "generator" => self.set_category(Category::Generator, cx),
             "card" => self.set_category(Category::Kind(ItemKind::Card), cx),
             "note" => self.set_category(Category::Kind(ItemKind::Note), cx),
@@ -826,6 +828,26 @@ fn nav_entries() -> Vec<NavEntry> {
     entries
 }
 
+/// Each category's own icon colour in the sidebar; the fixed entries (all, trash, settings) have none.
+fn nav_color(id: &str, category: Category) -> Option<u32> {
+    Some(match id {
+        "fav" => 0xf5c04a,
+        "login" => 0x6aa8ff,
+        "otp" => 0xa98bff,
+        "passkey" => 0x35d0bd,
+        "card" => 0xff9a4d,
+        "identity" => 0x56d68a,
+        "note" => 0xf47bb8,
+        "other" => 0x9aa3b8,
+        "generator" => 0x5ed8f0,
+        "audit" => theme::SUCCESS,
+        _ => match category {
+            Category::Kind(kind) => theme::hue_color(crate::item_kinds::hue(kind)),
+            _ => return None,
+        },
+    })
+}
+
 /// The sidebar's width, panel and margin together.
 const SIDEBAR: f32 = 248.;
 /// The detail pane's width before the list takes any spare room; past the list's widest it grows.
@@ -867,7 +889,7 @@ impl VaultView {
             let on = self.category == category;
             // Prefixed: element ids are only unique along their ancestors' ids, and a bare
             // "trash" here shared its focus handle with the detail pane's trash button.
-            theme::nav_row(SharedString::from(format!("nav-{id}")), glyph, label, on)
+            theme::nav_row_colored(SharedString::from(format!("nav-{id}")), glyph, label, on, nav_color(id, category))
                 .children(count.map(|count| {
                     div()
                         .text_size(px(12.))
@@ -909,9 +931,9 @@ impl VaultView {
             .flex_shrink_0()
             .rounded(px(20.))
             .overflow_hidden()
-            .bg(rgb(theme::SIDEBAR))
+            .bg(theme::chrome_fill())
             .border_1()
-            .border_color(rgb(theme::LINE))
+            .border_color(theme::edge())
             .flex()
             .flex_col()
             .child(
@@ -944,9 +966,9 @@ impl VaultView {
                             .px(px(12.))
                             .py(px(10.))
                             .rounded(px(14.))
-                            .bg(rgb(theme::BG))
+                            .bg(theme::sunken_fill())
                             .border_1()
-                            .border_color(rgb(theme::LINE))
+                            .border_color(theme::edge())
                             .flex()
                             .flex_col()
                             .gap(px(7.))
@@ -1011,7 +1033,7 @@ impl VaultView {
                     .font_weight(FontWeight::MEDIUM)
                     .cursor_pointer()
                     .text_color(rgb(if on { TEXT } else { MUTE }))
-                    .when(on, |chip| chip.bg(rgb(theme::SELECTED)))
+                    .when(on, |chip| chip.bg(theme::selected()))
                     .when(!on, |chip| chip.hover(|style| style.text_color(rgb(TEXT)))),
             )
             .child(label)
@@ -1043,8 +1065,8 @@ impl VaultView {
                     .h(px(54.))
                     .rounded(px(8.))
                     .cursor_pointer()
-                    .when(on, |row| row.bg(rgb(theme::SELECTED)))
-                    .when(!on, |row| row.hover(|style| style.bg(rgb(theme::HOVER))))
+                    .when(on, |row| row.bg(theme::selected_fill()))
+                    .when(!on, |row| row.hover(|style| style.bg(theme::hover())))
                     .child(div().w(px(slot)).flex_shrink_0().flex().justify_center().child(item_badge(overview, LIST_BADGE)))
                     .child(
                         div()
@@ -1055,7 +1077,7 @@ impl VaultView {
                                 text.child(one_line(subtitle).text_size(px(11.5)).text_color(rgb(MUTE)))
                             }),
                     )
-                    .when(overview.has_totp, |row| row.child(glyph_tag("Otp", ACCENT_TEXT)))
+                    .when(overview.has_totp, |row| row.child(glyph_tag("Otp", accent_text())))
                     .when(overview.kind == ItemKind::Passkey, |row| row.child(glyph_tag("Passkey", DIM)))
                     .children(match crate::cards::stamped_expiry(&overview.extra).or_else(|| crate::item_kinds::cert_expiry(&overview.extra)) {
                         Some(crate::cards::Expiry::Expired) => Some(alert_tag(t("EXPIRED"), theme::DANGER)),
@@ -1144,7 +1166,7 @@ impl VaultView {
                         div()
                             .p(px(2.))
                             .rounded(px(7.))
-                            .bg(rgb(theme::FIELD))
+                            .bg(theme::field())
                             .border_1()
                             .border_color(rgb(theme::LINE))
                             .flex()
@@ -1181,13 +1203,40 @@ impl VaultView {
                     .children(rows)
                     .children(self.locked_note(cx))
                     .when(ids.is_empty() && self.locked_count() == 0, |list| {
+                        let searching = !self.query(cx).is_empty();
+                        // In the middle of the empty list, a little above centre where the eye rests.
                         list.child(
                             div()
-                                .pt(px(40.))
-                                .text_center()
-                                .text_color(rgb(MUTE))
-                                .text_size(px(12.))
-                                .child(if self.query(cx).is_empty() { t("No items yet") } else { t("No results") }),
+                                .flex_1()
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .justify_center()
+                                .gap(px(6.))
+                                .pb(px(48.))
+                                .child(
+                                    div()
+                                        .size(px(44.))
+                                        .mb(px(6.))
+                                        .rounded(px(14.))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .bg(theme::alpha(accent(), 0.12))
+                                        .child(icon(if searching { "Search" } else { "Key" }, accent_text(), 20.)),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(13.))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(rgb(DIM))
+                                        .child(if searching { t("No results") } else { t("No items yet") }),
+                                )
+                                .child(div().text_size(px(11.5)).text_color(rgb(MUTE)).child(if searching {
+                                    t("Try another word.")
+                                } else {
+                                    t("Add one with New.")
+                                })),
                         )
                     }),
             )
@@ -1683,7 +1732,7 @@ impl VaultView {
                                 .items_center()
                                 .justify_center()
                                 .cursor_pointer()
-                                .hover(|style| style.bg(rgb(theme::HOVER)))
+                                .hover(|style| style.bg(theme::hover()))
                                 .child(icon(if is_used { "Check" } else { "Square" }, if is_used { theme::SUCCESS } else { DIM }, 14.)),
                         )
                         .on_click(cx.listener(move |this, _, _, cx| this.toggle_backup_code(index, cx))),
@@ -1792,11 +1841,11 @@ impl VaultView {
                         .ml(px(-6.))
                         .rounded(px(6.))
                         .cursor_pointer()
-                        .hover(|style| style.bg(rgb(theme::HOVER)))
+                        .hover(|style| style.bg(theme::hover()))
                         .font_family(MONO)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_size(px(22.))
-                        .text_color(rgb(if low { WARN } else { ACCENT_TEXT }))
+                        .text_color(rgb(if low { WARN } else { accent_text() }))
                         .child(code)
                         .on_click(cx.listener(|this, _, _, cx| this.copy_totp(cx))),
                 )
@@ -1834,7 +1883,7 @@ impl VaultView {
                     .pt(px(12.))
                     .px(px(14.))
                     .cursor_pointer()
-                    .hover(|style| style.border_color(rgb(theme::LINE_STRONG)).bg(rgb(theme::FIELD))),
+                    .hover(|style| style.border_color(rgb(theme::LINE_STRONG)).bg(theme::field())),
             )
             .child(
                 div()
@@ -1911,7 +1960,7 @@ impl VaultView {
                     .h(px(3.))
                     .rounded_full()
                     .bg(rgb(theme::LINE))
-                    .child(div().h_full().w(relative(fraction)).rounded_full().bg(rgb(if low { WARN } else { ACCENT }))),
+                    .child(div().h_full().w(relative(fraction)).rounded_full().bg(rgb(if low { WARN } else { accent() }))),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
                 let code = this.authenticators.get(index).and_then(|(_, _, _, totp)| totp.code_now().ok());
@@ -2026,7 +2075,7 @@ fn group(rows: Vec<AnyElement>) -> AnyElement {
         .children(rows.into_iter().enumerate().map(move |(index, row)| {
             div()
                 .when(index + 1 < count, |row| row.border_b_1().border_color(rgb(theme::LINE)))
-                .hover(|style| style.bg(rgb(theme::FIELD)))
+                .hover(|style| style.bg(theme::field()))
                 .child(row)
         }))
         .into_any_element()
@@ -2080,7 +2129,7 @@ fn strength_meter(password: &str) -> AnyElement {
 /// A ring that empties clockwise as the code's time runs out, with the seconds left inside.
 fn countdown_ring(fraction: f32, left: u32, low: bool, size: f32) -> impl IntoElement {
     use std::f32::consts::{FRAC_PI_2, TAU};
-    let color = if low { WARN } else { ACCENT };
+    let color = if low { WARN } else { accent() };
     let fraction = fraction.clamp(0., 1.);
     div()
         .relative()
@@ -2184,7 +2233,7 @@ fn spelled(text: &str) -> impl IntoElement {
         .text_size(px(14.))
         .children(text.chars().map(|c| {
             let color = if c.is_ascii_digit() {
-                ACCENT_TEXT
+                accent_text()
             } else if c.is_alphabetic() {
                 TEXT
             } else {

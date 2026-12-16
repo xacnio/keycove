@@ -4,7 +4,7 @@ use keycove_i18n::{t, tr};
 use super::VaultView;
 use crate::secure_input::{SecureInput, SecureInputEvent};
 use crate::store;
-use crate::theme::{self, ACCENT_TEXT, DANGER, DIM, MONO, MUTE, SUCCESS, TEXT, icon, panel, primary_button, toggle, well};
+use crate::theme::{self, accent_text, DANGER, DIM, MONO, MUTE, SUCCESS, TEXT, icon, panel, primary_button, toggle, well};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, Context, Entity, FontWeight, PathPromptOptions, SharedString, Subscription, Window, div, rgb,
@@ -21,12 +21,13 @@ pub(super) enum Section {
     Sync,
     Import,
     Browser,
+    Appearance,
     App,
     About,
 }
 
 impl Section {
-    const ALL: [Section; 6] = [Self::Security, Self::Sync, Self::Import, Self::Browser, Self::App, Self::About];
+    const ALL: [Section; 7] = [Self::Security, Self::Sync, Self::Import, Self::Browser, Self::Appearance, Self::App, Self::About];
 
     fn glyph(self) -> &'static str {
         match self {
@@ -34,6 +35,7 @@ impl Section {
             Self::Sync => "Cloud",
             Self::Import => "Download",
             Self::Browser => "Globe",
+            Self::Appearance => "Palette",
             Self::App => "Monitor",
             Self::About => "Atom",
         }
@@ -45,6 +47,7 @@ impl Section {
             Self::Sync => t("Sync and backup"),
             Self::Import => t("Import"),
             Self::Browser => t("Browser"),
+            Self::Appearance => t("Appearance"),
             Self::App => t("App"),
             Self::About => t("About"),
         }
@@ -56,6 +59,7 @@ impl Section {
             Self::Sync => "sync",
             Self::Import => "import",
             Self::Browser => "browser",
+            Self::Appearance => "appearance",
             Self::App => "app",
             Self::About => "about",
         }
@@ -419,8 +423,8 @@ impl VaultView {
                 self.render_quick_settings(cx),
                 self.render_menu(cx),
                 self.render_background(cx),
-                self.render_motion(cx),
             ],
+            Section::Appearance => vec![self.render_accent(cx), self.render_wallpaper(cx), self.render_motion(cx)],
             Section::About => vec![render_about(), render_notices()],
         };
         let entry = |section: Section| {
@@ -633,7 +637,7 @@ impl VaultView {
                 let id = entry.id;
                 theme::choice(SharedString::from(format!("menu-{id}")), shown)
                     .h(px(28.))
-                    .child(icon(entry.glyph, if shown { ACCENT_TEXT } else { MUTE }, 13.))
+                    .child(icon(entry.glyph, if shown { accent_text() } else { MUTE }, 13.))
                     .child(entry.label)
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_nav(vec![id], !shown, cx)))
             }))
@@ -997,7 +1001,7 @@ impl VaultView {
                 .flex_1()
                 .p(px(10.))
                 .rounded(px(8.))
-                .bg(rgb(theme::FIELD))
+                .bg(theme::field())
                 .border_1()
                 .border_color(rgb(theme::LINE))
                 .child(
@@ -1077,7 +1081,7 @@ impl VaultView {
                         .gap(px(8.))
                         .cursor_pointer()
                         .text_size(px(12.))
-                        .child(icon(if skip { "Check" } else { "Square" }, if skip { ACCENT_TEXT } else { DIM }, 14.))
+                        .child(icon(if skip { "Check" } else { "Square" }, if skip { accent_text() } else { DIM }, 14.))
                         .child(t("Skip items already in your vault"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             if let Some(preview) = this.settings_page.import.as_mut() {

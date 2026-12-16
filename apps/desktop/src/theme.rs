@@ -1,15 +1,23 @@
 //! Colours and the shared building blocks.
 //!
-//! Flat surfaces separated by thin lines, one accent colour, no gradients or glows. Surfaces go
-//! from the window background up through panels, fields and raised controls; the accent marks
-//! the primary action, the selection and focus.
+//! Dark surfaces with a cool indigo tint, separated by thin lines. Surfaces go from the window
+//! background up through panels, fields and raised controls. The accent marks the primary action,
+//! the selection and focus, with a soft gradient where it fills; each category has its own colour.
+//!
+//! Glass: soft colour clouds ([`aurora`]) lie behind the main window's content, and the side
+//! panel and the panels over them are see-through with light edges. Where Windows frosts what is
+//! behind the window (Acrylic, with "Transparency effects" on) the window's own fill is
+//! see-through too. GPUI cannot blur behind a single element; the only blur is the system's.
 
 use gpui::prelude::*;
-use gpui::{AnyElement, BoxShadow, Div, Hsla, Pixels, Rgba, SharedString, Stateful, Svg, div, hsla, point, rgb, svg};
+use gpui::{
+    AnyElement, Background, BoxShadow, Div, Hsla, Pixels, SharedString, Stateful, Svg, div, hsla, linear_color_stop,
+    linear_gradient, point, rgb, svg,
+};
 use include_dir::{Dir, include_dir};
 use std::borrow::Cow;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 /// How much larger than designed the interface is drawn. GPUI follows the display's DPI by
 /// itself but not the Windows "Text size" setting, which every other app honours.
@@ -55,30 +63,77 @@ fn system_text_scale() -> f32 {
 }
 
 // Surfaces, from the window background up.
-pub const BG: u32 = 0x0b0b0d;
-pub const SIDEBAR: u32 = 0x0e0e11;
-pub const PANEL: u32 = 0x111114;
-pub const FIELD: u32 = 0x141417;
-pub const RAISED: u32 = 0x19191d;
-pub const HOVER: u32 = 0x1c1c21;
-pub const SELECTED: u32 = 0x212128;
+pub const BG: u32 = 0x0d0d14;
+pub const SIDEBAR: u32 = 0x13131d;
+pub const PANEL: u32 = 0x161621;
+pub const RAISED: u32 = 0x20202d;
 /// Under the pointer while the button is held down.
-pub const PRESSED: u32 = 0x26262e;
+pub const PRESSED: u32 = 0x302d4d;
 
 // Lines.
-pub const LINE: u32 = 0x24242b;
-pub const LINE_STRONG: u32 = 0x34343e;
+pub const LINE: u32 = 0x282838;
+pub const LINE_STRONG: u32 = 0x3a3a52;
 
 // Text.
-pub const TEXT: u32 = 0xededf0;
-pub const DIM: u32 = 0xa1a1aa;
-pub const MUTE: u32 = 0x6b6b76;
+pub const TEXT: u32 = 0xf0f0f5;
+pub const DIM: u32 = 0xacacc0;
+pub const MUTE: u32 = 0x77778e;
 
-// The accent: fills use ACCENT, text and small icons the lighter ACCENT_TEXT.
-pub const ACCENT: u32 = 0x6d5efc;
-pub const ACCENT_HOVER: u32 = 0x7d70fd;
-pub const ACCENT_PRESSED: u32 = 0x5d4fe6;
-pub const ACCENT_TEXT: u32 = 0xa99fff;
+// The accent, chosen in the settings: fills use `accent()`, text and small icons the lighter
+// `accent_text()`. The others are worked out from it.
+static ACCENT: AtomicU32 = AtomicU32::new(ACCENTS[0].1);
+
+/// The accents to choose from: (settings id, colour).
+pub const ACCENTS: [(&str, u32); 8] = [
+    ("indigo", 0x7262ff),
+    ("blue", 0x3b82f6),
+    ("cyan", 0x06b6d4),
+    ("green", 0x22c55e),
+    ("amber", 0xf59e0b),
+    ("orange", 0xf97316),
+    ("pink", 0xec4899),
+    ("red", 0xef4444),
+];
+
+/// Uses the accent with this settings id; an unknown id keeps the first.
+pub fn set_accent(id: &str) {
+    let color = ACCENTS.iter().find(|(known, _)| *known == id).map_or(ACCENTS[0].1, |(_, color)| *color);
+    ACCENT.store(color, Ordering::Relaxed);
+}
+
+pub fn accent() -> u32 {
+    ACCENT.load(Ordering::Relaxed)
+}
+
+/// The accent moved in hue, saturation and lightness, as a colour of its own.
+fn shifted(hue: f32, saturation: f32, lightness: impl Fn(f32) -> f32) -> u32 {
+    let base: Hsla = rgb(accent()).into();
+    to_u32(hsla((base.h + hue).rem_euclid(1.), (base.s + saturation).clamp(0., 1.), lightness(base.l).clamp(0., 1.), 1.))
+}
+
+pub fn accent_hover() -> u32 {
+    shifted(0., 0., |l| l + 0.05)
+}
+
+pub fn accent_pressed() -> u32 {
+    shifted(0., 0., |l| l - 0.06)
+}
+
+/// Light enough to read on the dark surfaces.
+pub fn accent_text() -> u32 {
+    shifted(0., 0., |l| l.max(0.8))
+}
+
+/// Where the accent's gradient ends: a little further round the colour wheel.
+pub fn accent_end() -> u32 {
+    shifted(0.07, 0., |l| l)
+}
+
+fn to_u32(color: Hsla) -> u32 {
+    let color: gpui::Rgba = color.into();
+    let channel = |value: f32| (value.clamp(0., 1.) * 255.).round() as u32;
+    channel(color.r) << 16 | channel(color.g) << 8 | channel(color.b)
+}
 pub const ON_ACCENT: u32 = 0xffffff;
 
 // States.
@@ -89,8 +144,287 @@ pub const LINK: u32 = 0x7aa7ff;
 
 pub const MONO: &str = "Geist Mono";
 
-pub fn backdrop() -> Rgba {
-    rgb(BG)
+/// The window: a faint indigo glow from the top left over the background.
+pub fn backdrop() -> Background {
+    if frosted() {
+        linear_gradient(150., linear_color_stop(alpha(shifted(0., -0.4, |_| 0.15), 0.62), 0.), linear_color_stop(alpha(BG, 0.74), 0.6))
+    } else {
+        linear_gradient(150., linear_color_stop(rgb(shifted(0., -0.4, |_| 0.12)), 0.), linear_color_stop(rgb(BG), 0.55))
+    }
+}
+
+static FROSTED: AtomicBool = AtomicBool::new(false);
+
+/// Whether the system frosts what is behind the main window, so its own fill can be see-through.
+pub fn set_frosted(on: bool) {
+    FROSTED.store(on, Ordering::Relaxed);
+}
+
+fn frosted() -> bool {
+    FROSTED.load(Ordering::Relaxed)
+}
+
+/// The title bar and the side panel: a pane of glass.
+pub fn chrome_fill() -> Background {
+    alpha(0xffffff, 0.035).into()
+}
+
+/// A sunken area inside a panel, darker than its surroundings.
+pub fn sunken_fill() -> Background {
+    hsla(0., 0., 0., 0.28).into()
+}
+
+/// The edge of a glass surface: a faint light line.
+pub fn edge() -> Hsla {
+    alpha(0xffffff, 0.08)
+}
+
+/// The window's backgrounds to choose from. All but `Plain` have clouds of colour for the glass.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Backdrop {
+    Aurora,
+    Ocean,
+    Sunset,
+    Forest,
+    Plain,
+}
+
+impl Backdrop {
+    pub const ALL: [Backdrop; 5] = [Self::Aurora, Self::Ocean, Self::Sunset, Self::Forest, Self::Plain];
+
+    /// The id kept in the settings.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Aurora => "aurora",
+            Self::Ocean => "ocean",
+            Self::Sunset => "sunset",
+            Self::Forest => "forest",
+            Self::Plain => "plain",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Backdrop {
+        Self::ALL.into_iter().find(|backdrop| backdrop.id() == id).unwrap_or(Self::Aurora)
+    }
+
+    /// (centre as a fraction of the window, radius in pixels, colour, strength at the centre)
+    fn clouds(self) -> Vec<((f32, f32), f32, u32, f32)> {
+        match self {
+            // The accent's own colours.
+            Self::Aurora => vec![
+                ((0.22, 0.0), 520., accent(), 0.42),
+                ((0.72, 0.28), 420., accent_end(), 0.22),
+                ((0.98, 1.0), 560., 0x22c6e8, 0.18),
+                ((0.0, 0.9), 420., shifted(-0.08, 0., |l| l), 0.22),
+            ],
+            Self::Ocean => vec![
+                ((0.2, 0.0), 520., 0x2563eb, 0.40),
+                ((0.75, 0.3), 440., 0x06b6d4, 0.24),
+                ((0.98, 1.0), 560., 0x14b8a6, 0.22),
+                ((0.0, 0.9), 420., 0x3b82f6, 0.22),
+            ],
+            Self::Sunset => vec![
+                ((0.2, 0.0), 520., 0xf97316, 0.30),
+                ((0.75, 0.25), 440., 0xec4899, 0.28),
+                ((0.98, 1.0), 560., 0xa855f7, 0.26),
+                ((0.0, 0.9), 420., 0xf43f5e, 0.18),
+            ],
+            Self::Forest => vec![
+                ((0.2, 0.0), 520., 0x10b981, 0.32),
+                ((0.75, 0.3), 440., 0x84cc16, 0.16),
+                ((0.98, 1.0), 560., 0x0ea5e9, 0.20),
+                ((0.0, 0.9), 420., 0x22c55e, 0.18),
+            ],
+            Self::Plain => Vec::new(),
+        }
+    }
+
+    /// Two of its colours, for the swatch in the settings.
+    pub fn swatch(self) -> Background {
+        match self.clouds().as_slice() {
+            [first, second, ..] => linear_gradient(
+                135.,
+                linear_color_stop(alpha(first.2, 0.75), 0.),
+                linear_color_stop(alpha(second.2, 0.55), 1.),
+            ),
+            _ => rgb(RAISED).into(),
+        }
+    }
+}
+
+/// The pictures that come with Keycove: (settings id and file name, label).
+pub const PHOTOS: [(&str, &str); 4] = [
+    ("nebula", "Nebula"),
+    ("ocean", "Deep sea"),
+    ("dusk", "Dusk"),
+    ("aurora", "Northern lights"),
+];
+
+/// What lies behind the main window's content.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Wallpaper {
+    Clouds(Backdrop),
+    /// One of [`PHOTOS`], by id.
+    Photo(&'static str),
+    /// A picture the person chose, copied into the data folder under this file name.
+    Custom(String),
+}
+
+impl Wallpaper {
+    /// "aurora", "photo:nebula", "custom:background-…jpg": as the settings keep it.
+    pub fn from_id(id: &str) -> Wallpaper {
+        if let Some(name) = id.strip_prefix("photo:")
+            && let Some((known, _)) = PHOTOS.iter().find(|(known, _)| *known == name)
+        {
+            return Self::Photo(known);
+        }
+        if let Some(name) = id.strip_prefix("custom:").filter(|name| is_plain_file_name(name)) {
+            return Self::Custom(name.to_owned());
+        }
+        Self::Clouds(Backdrop::from_id(id))
+    }
+
+    pub fn id(&self) -> String {
+        match self {
+            Self::Clouds(backdrop) => backdrop.id().to_owned(),
+            Self::Photo(name) => format!("photo:{name}"),
+            Self::Custom(name) => format!("custom:{name}"),
+        }
+    }
+
+    /// The picture, if it is one.
+    pub fn image(&self) -> Option<gpui::ImageSource> {
+        match self {
+            Self::Clouds(_) => None,
+            Self::Photo(name) => Some(SharedString::from(format!("backgrounds/{name}.jpg")).into()),
+            Self::Custom(name) => Some(crate::store::data_dir().join("backgrounds").join(name).into()),
+        }
+    }
+}
+
+/// A file name with no folder in it, so a setting can never point outside the backgrounds folder.
+fn is_plain_file_name(name: &str) -> bool {
+    !name.is_empty() && !name.contains(['/', '\\', ':']) && name != "." && name != ".."
+}
+
+static WALLPAPER: std::sync::RwLock<Option<Wallpaper>> = std::sync::RwLock::new(None);
+
+pub fn set_backdrop(id: &str) {
+    *WALLPAPER.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Wallpaper::from_id(id));
+}
+
+pub fn wallpaper() -> Wallpaper {
+    WALLPAPER
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+        .unwrap_or(Wallpaper::Clouds(Backdrop::Aurora))
+}
+
+/// Behind the main window's content: the chosen picture under a dark veil, or the clouds.
+pub fn wallpaper_layer() -> AnyElement {
+    let chosen = wallpaper();
+    match (chosen.image(), &chosen) {
+        (Some(source), _) => div()
+            .absolute()
+            .inset_0()
+            .child(gpui::img(source).absolute().inset_0().size_full().object_fit(gpui::ObjectFit::Cover))
+            // The veil keeps text readable on a bright picture.
+            .child(div().absolute().inset_0().bg(linear_gradient(
+                180.,
+                linear_color_stop(hsla(0., 0., 0., 0.42), 0.),
+                linear_color_stop(hsla(0., 0., 0., 0.58), 1.),
+            )))
+            .into_any_element(),
+        (None, Wallpaper::Clouds(backdrop)) => aurora(*backdrop).into_any_element(),
+        (None, _) => div().into_any_element(),
+    }
+}
+
+/// Soft clouds of colour behind the main window's content, for the glass to show. Each is a
+/// stack of circles, faint at the rim and building up to the centre: a radial gradient.
+fn aurora(backdrop: Backdrop) -> impl IntoElement {
+    const RINGS: usize = 36;
+    let clouds = backdrop.clouds();
+    gpui::canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            for &((x, y), radius, color, strength) in &clouds {
+                let center = bounds.origin + point(bounds.size.width * x, bounds.size.height * y);
+                // Each ring adds this much, so all of them together reach `strength`.
+                let step = 1. - (1. - strength).powf(1. / RINGS as f32);
+                for ring in 0..RINGS {
+                    // Rings bunch up towards the rim, where the fade is slow.
+                    let r = radius * (1. - ring as f32 / RINGS as f32).sqrt();
+                    let square = gpui::Bounds::new(center - point(px(r), px(r)), gpui::size(px(2. * r), px(2. * r)));
+                    window.paint_quad(gpui::fill(square, alpha(color, step)).corner_radii(px(r)));
+                }
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+    .size_full()
+}
+
+/// The colours GPUI's components (text fields, menus) take from the theme, after the accent.
+pub fn apply_component_theme(cx: &mut gpui::App) {
+    let theme = gpui_component::Theme::global_mut(cx);
+    theme.colors.ring = rgb(accent()).into();
+    theme.colors.primary = rgb(accent()).into();
+    theme.colors.primary_hover = rgb(accent_hover()).into();
+    theme.colors.caret = rgb(accent_text()).into();
+    theme.colors.selection = alpha(accent(), 0.35);
+}
+
+/// The accent as a fill: the primary button, badges.
+pub fn accent_fill() -> Background {
+    linear_gradient(120., linear_color_stop(rgb(accent()), 0.), linear_color_stop(rgb(accent_end()), 1.))
+}
+
+/// A selected row: the accent, strong at the left and fading out.
+pub fn selected_fill() -> Background {
+    linear_gradient(90., linear_color_stop(alpha(accent(), 0.30), 0.), linear_color_stop(alpha(accent(), 0.10), 1.))
+}
+
+/// A selected chip or row: the accent, faint.
+pub fn selected() -> Hsla {
+    alpha(accent(), 0.22)
+}
+
+/// Text fields and sunken spots: a darker tint of whatever is behind.
+pub fn field() -> Hsla {
+    hsla(0., 0., 0., 0.26)
+}
+
+/// Under the pointer: a lighter tint of whatever is behind.
+pub fn hover() -> Hsla {
+    alpha(0xffffff, 0.07)
+}
+
+/// Under the pointer while the button is held down.
+pub fn pressed() -> Hsla {
+    alpha(0xffffff, 0.11)
+}
+
+/// Raised controls (secondary buttons, chips) on glass.
+pub fn raised() -> Hsla {
+    alpha(0xffffff, 0.06)
+}
+
+/// A soft accent glow under the primary button.
+pub fn accent_glow() -> Vec<BoxShadow> {
+    vec![BoxShadow {
+        color: alpha(accent(), 0.35),
+        offset: point(px(0.), px(4.)),
+        blur_radius: px(14.),
+        spread_radius: px(-2.),
+    }]
+}
+
+/// A bright colour of `hue` (0–1) for icons, as the `u32` the other colours are.
+pub fn hue_color(hue: f32) -> u32 {
+    to_u32(hsla(hue, 0.75, 0.68, 1.))
 }
 
 pub fn alpha(color: u32, alpha: f32) -> Hsla {
@@ -109,9 +443,12 @@ pub fn popover_shadow() -> Vec<BoxShadow> {
     }]
 }
 
-/// A card: panel colour, thin line. Callers set the corner radius.
+/// A card: a pane of glass with a light edge. Callers set the corner radius.
 pub fn panel() -> Div {
-    div().bg(rgb(PANEL)).border_1().border_color(rgb(LINE))
+    div()
+        .bg(linear_gradient(180., linear_color_stop(alpha(0xffffff, 0.065), 0.), linear_color_stop(alpha(0xffffff, 0.03), 1.)))
+        .border_1()
+        .border_color(edge())
 }
 
 /// A group of fields inside a pane.
@@ -136,7 +473,7 @@ pub fn logo_tile(size: f32) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .bg(rgb(ACCENT))
+        .bg(accent_fill())
         .child(icon("Logo", ON_ACCENT, size * 0.62))
 }
 
@@ -158,11 +495,16 @@ fn focus_ring() -> Vec<BoxShadow> {
         blur_radius: px(0.6),
         spread_radius: px(spread),
     };
-    vec![ring(alpha(ACCENT_TEXT, 1.), 3.5), ring(alpha(BG, 1.), 1.5)]
+    vec![ring(alpha(accent_text(), 1.), 3.5), ring(alpha(BG, 1.), 1.5)]
 }
 
 /// A row of a side menu: icon, label and room for a count, roomy like Shotcove's.
 pub fn nav_row(id: impl Into<SharedString>, glyph: &str, label: &'static str, on: bool) -> Stateful<Div> {
+    nav_row_colored(id, glyph, label, on, None)
+}
+
+/// [`nav_row`] whose icon keeps `color` (a category's own) instead of going grey.
+pub fn nav_row_colored(id: impl Into<SharedString>, glyph: &str, label: &'static str, on: bool, color: Option<u32>) -> Stateful<Div> {
     tabbable(div().id(id.into()))
         .h(px(34.))
         .flex_shrink_0()
@@ -175,10 +517,10 @@ pub fn nav_row(id: impl Into<SharedString>, glyph: &str, label: &'static str, on
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(rgb(if on { TEXT } else { DIM }))
         .cursor_pointer()
-        .when(on, |row| row.bg(rgb(SELECTED)))
-        .when(!on, |row| row.hover(|style| style.bg(rgb(HOVER)).text_color(rgb(TEXT))))
-        .active(|style| style.bg(rgb(PRESSED)))
-        .child(icon(glyph, if on { ACCENT_TEXT } else { MUTE }, 15.))
+        .when(on, |row| row.bg(selected_fill()))
+        .when(!on, |row| row.hover(|style| style.bg(hover()).text_color(rgb(TEXT))))
+        .active(|style| style.bg(pressed()))
+        .child(icon(glyph, color.unwrap_or(if on { accent_text() } else { MUTE }), 15.))
         .child(div().flex_1().min_w_0().child(label))
 }
 
@@ -201,13 +543,14 @@ pub fn primary_button(id: impl Into<SharedString>, label: impl Into<SharedString
             .items_center()
             .justify_center()
             .gap(px(7.))
-            .bg(rgb(ACCENT))
+            .bg(accent_fill())
+            .shadow(accent_glow())
             .text_color(rgb(ON_ACCENT))
             .text_size(px(13.))
             .font_weight(gpui::FontWeight::MEDIUM)
             .cursor_pointer()
-            .hover(|style| style.bg(rgb(ACCENT_HOVER)))
-            .active(|style| style.bg(rgb(ACCENT_PRESSED)))
+            .hover(|style| style.bg(linear_gradient(120., linear_color_stop(rgb(accent_hover()), 0.), linear_color_stop(rgb(0xb06ef5), 1.))))
+            .active(|style| style.bg(rgb(accent_pressed())))
             .child(label.into()),
     )
 }
@@ -224,15 +567,15 @@ pub fn secondary_button(id: impl Into<SharedString>) -> Stateful<Div> {
             .items_center()
             .justify_center()
             .gap(px(6.))
-            .bg(rgb(RAISED))
+            .bg(raised())
             .border_1()
-            .border_color(rgb(LINE))
+            .border_color(edge())
             .text_size(px(12.))
             .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(rgb(TEXT))
             .cursor_pointer()
-            .hover(|style| style.bg(rgb(HOVER)).border_color(rgb(LINE_STRONG)))
-            .active(|style| style.bg(rgb(PRESSED))),
+            .hover(|style| style.bg(hover()).border_color(rgb(LINE_STRONG)))
+            .active(|style| style.bg(pressed())),
     )
 }
 
@@ -248,8 +591,8 @@ pub fn icon_button(id: impl Into<SharedString>, glyph: &str, color: u32) -> Stat
             .items_center()
             .justify_center()
             .cursor_pointer()
-            .hover(|style| style.bg(rgb(HOVER)))
-            .active(|style| style.bg(rgb(PRESSED)))
+            .hover(|style| style.bg(hover()))
+            .active(|style| style.bg(pressed()))
             .child(icon(glyph, color, 15.)),
     )
 }
@@ -270,12 +613,12 @@ pub fn choice(id: impl Into<SharedString>, on: bool) -> Stateful<Div> {
             .font_weight(gpui::FontWeight::MEDIUM)
             .cursor_pointer()
             .border_1()
-            .active(|style| style.bg(rgb(PRESSED)))
-            .when(on, |chip| chip.bg(rgb(SELECTED)).border_color(rgb(LINE_STRONG)).text_color(rgb(TEXT)))
+            .active(|style| style.bg(pressed()))
+            .when(on, |chip| chip.bg(selected()).border_color(rgb(LINE_STRONG)).text_color(rgb(TEXT)))
             .when(!on, |chip| {
                 chip.border_color(rgb(LINE))
                     .text_color(rgb(DIM))
-                    .hover(|style| style.bg(rgb(HOVER)).text_color(rgb(TEXT)))
+                    .hover(|style| style.bg(hover()).text_color(rgb(TEXT)))
             }),
     )
 }
@@ -289,7 +632,7 @@ pub fn toggle(on: bool) -> AnyElement {
         .rounded_full()
         .p(px(2.))
         .flex()
-        .when(on, |track| track.justify_end().bg(rgb(ACCENT)))
+        .when(on, |track| track.justify_end().bg(accent_fill()))
         .when(!on, |track| track.bg(rgb(LINE_STRONG)))
         .child(crate::motion::slide_knob(div().size(px(14.)).rounded_full().bg(rgb(0xffffff)), on, 14.))
         .into_any_element()
@@ -315,12 +658,12 @@ pub fn chip(text: impl Into<SharedString>, glyph: &str, good: bool) -> Div {
         .h(px(22.))
         .px(px(8.))
         .rounded(px(6.))
-        .bg(rgb(RAISED))
+        .bg(raised())
         .border_1()
         .border_color(rgb(LINE))
         .text_size(px(11.))
         .text_color(rgb(DIM))
-        .child(icon(glyph, if good { ACCENT_TEXT } else { MUTE }, 11.))
+        .child(icon(glyph, if good { accent_text() } else { MUTE }, 11.))
         .child(text.into())
 }
 
@@ -366,12 +709,17 @@ pub fn monogram(title: &str, size: f32) -> AnyElement {
         .flex()
         .items_center()
         .justify_center()
-        .bg(hsla(hue, 0.42, 0.2, 1.))
+        .bg(tile_fill(hue))
         .text_size(px(size * 0.42))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(hsla(hue, 0.9, 0.8, 1.))
         .child(letter)
         .into_any_element()
+}
+
+/// A tile's background: the hue, a little brighter at the top left.
+fn tile_fill(hue: f32) -> Background {
+    linear_gradient(135., linear_color_stop(hsla(hue, 0.55, 0.3, 1.), 0.), linear_color_stop(hsla(hue, 0.5, 0.19, 1.), 1.))
 }
 
 /// A tile like [`monogram`] with the kind's glyph instead of a letter: servers, keys, wallets.
@@ -383,7 +731,7 @@ pub fn glyph_tile(glyph: &str, hue: f32, size: f32) -> AnyElement {
         .flex()
         .items_center()
         .justify_center()
-        .bg(hsla(hue, 0.42, 0.2, 1.))
+        .bg(tile_fill(hue))
         .child(
             gpui::svg()
                 .path(format!("icons/{glyph}.svg"))
@@ -394,12 +742,16 @@ pub fn glyph_tile(glyph: &str, hue: f32, size: f32) -> AnyElement {
 }
 
 static ICONS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/assets/icons");
+static BACKGROUNDS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/assets/backgrounds");
 
 pub struct Assets;
 
 impl gpui::AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
         // Ours are named `EyeOff.svg`; gpui-component's widgets ask for `eye-off.svg`.
+        if let Some(name) = path.strip_prefix("backgrounds/") {
+            return Ok(BACKGROUNDS.get_file(name).map(|file| Cow::Borrowed(file.contents())));
+        }
         Ok(path
             .strip_prefix("icons/")
             .and_then(|name| ICONS.get_file(name).or_else(|| ICONS.get_file(pascal_case(name))))

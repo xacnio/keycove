@@ -411,7 +411,7 @@ fn seed_grid(words: &[&str]) -> impl IntoElement {
             .items_center()
             .gap(px(8.))
             .rounded(px(6.))
-            .bg(rgb(theme::FIELD))
+            .bg(theme::field())
             .border_1()
             .border_color(rgb(theme::LINE))
             .child(div().w(px(18.)).text_size(px(11.)).text_color(rgb(MUTE)).child(format!("{}", index + 1)))

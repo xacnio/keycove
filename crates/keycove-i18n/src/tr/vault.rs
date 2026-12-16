@@ -23,6 +23,8 @@ pub(crate) const ENTRIES: &[(&str, &str)] = &[
     ("New", "Yeni"),
     ("Recently used", "Son kullanılan"),
     ("No items yet", "Henüz öğe yok"),
+    ("Add one with New.", "Yeni ile ekleyebilirsin."),
+    ("Try another word.", "Başka bir kelime dene."),
     ("Select an item", "Bir öğe seç"),
     ("Edit", "Düzenle"),
     ("Delete permanently", "Kalıcı sil"),

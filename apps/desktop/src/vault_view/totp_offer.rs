@@ -10,7 +10,7 @@
 use keycove_i18n::{t, tr};
 use super::VaultView;
 use super::bridge_api::TotpTarget;
-use crate::theme::{self, ACCENT, ACCENT_TEXT, DANGER, DIM, LINE, LINE_STRONG, MUTE, TEXT, WARN, icon, primary_button, px};
+use crate::theme::{self, accent, accent_text, DANGER, DIM, LINE, LINE_STRONG, MUTE, TEXT, WARN, icon, primary_button, px};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, Bounds, Context, Entity, FontWeight, MouseButton, SharedString, Subscription, TitlebarOptions,
@@ -136,7 +136,7 @@ impl TotpOffer {
                                     .font_family(theme::MONO)
                                     .text_size(px(24.))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(ACCENT_TEXT))
+                                    .text_color(rgb(accent_text()))
                                     .child(code),
                             )
                             .child(
@@ -175,19 +175,19 @@ impl TotpOffer {
             .items_center()
             .gap(px(10.))
             .cursor_pointer()
-            .when(on, |row| row.bg(rgb(theme::SELECTED)))
-            .when(!on, |row| row.hover(|style| style.bg(rgb(theme::HOVER))))
+            .when(on, |row| row.bg(theme::selected()))
+            .when(!on, |row| row.hover(|style| style.bg(theme::hover())))
             .child(
                 div()
                     .size(px(15.))
                     .flex_shrink_0()
                     .rounded_full()
                     .border_1()
-                    .border_color(rgb(if on { ACCENT } else { LINE_STRONG }))
+                    .border_color(rgb(if on { accent() } else { LINE_STRONG }))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .when(on, |dot| dot.child(div().size(px(7.)).rounded_full().bg(rgb(ACCENT)))),
+                    .when(on, |dot| dot.child(div().size(px(7.)).rounded_full().bg(rgb(accent())))),
             )
             .child(
                 div()

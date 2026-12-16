@@ -4,7 +4,7 @@
 use keycove_i18n::{t, tr};
 use super::{Keycove, Phase, centered};
 use crate::ssh_agent::{self, Ask, Client, Incoming};
-use crate::theme::{self, ACCENT_TEXT, DIM, MONO, MUTE, icon, panel, primary_button};
+use crate::theme::{self, accent_text, DIM, MONO, MUTE, icon, panel, primary_button};
 use crate::vault_view::ssh_keys::Offer;
 use futures::StreamExt;
 use futures::channel::{mpsc, oneshot};
@@ -310,7 +310,7 @@ impl Keycove {
                     .px(px(14.))
                     .py(px(10.))
                     .rounded(px(8.))
-                    .bg(rgb(theme::FIELD))
+                    .bg(theme::field())
                     .border_1()
                     .border_color(rgb(theme::LINE))
                     .flex()
@@ -321,7 +321,7 @@ impl Keycove {
                             .flex()
                             .items_center()
                             .gap(px(8.))
-                            .child(icon("Key", ACCENT_TEXT, 14.))
+                            .child(icon("Key", accent_text(), 14.))
                             .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(pending.title.clone())),
                     )
                     .when(!detail.is_empty(), |card| card.child(div().text_size(px(11.5)).text_color(rgb(DIM)).child(detail)))
@@ -406,7 +406,7 @@ impl Keycove {
                         .items_center()
                         .gap(px(8.))
                         .shadow(theme::popover_shadow())
-                        .child(icon("Terminal", ACCENT_TEXT, 13.))
+                        .child(icon("Terminal", accent_text(), 13.))
                         .child(
                             div()
                                 .text_size(px(12.))

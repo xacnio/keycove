@@ -2,7 +2,7 @@
 
 use keycove_i18n::{t, tr};
 use super::{Category, VaultView};
-use crate::theme::{self, ACCENT_TEXT, DANGER, DIM, MONO, MUTE, SUCCESS, WARN, alpha, icon, monogram, one_line, panel};
+use crate::theme::{self, accent_text, DANGER, DIM, MONO, MUTE, SUCCESS, WARN, alpha, icon, monogram, one_line, panel};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, rgb};
 use crate::theme::px;
@@ -193,7 +193,7 @@ impl VaultView {
                     .rounded(px(10.))
                     .p(px(12.))
                     .cursor_pointer()
-                    .when(on, |tile| tile.border_color(alpha(color, 0.7)).bg(rgb(theme::FIELD)))
+                    .when(on, |tile| tile.border_color(alpha(color, 0.7)).bg(theme::field()))
                     .when(!on, |tile| tile.hover(|style| style.border_color(rgb(theme::LINE_STRONG)))),
             )
                 .child(
@@ -274,7 +274,7 @@ impl VaultView {
                             .py(px(8.))
                             .rounded(px(7.))
                             .cursor_pointer()
-                            .hover(|style| style.bg(rgb(theme::HOVER))),
+                            .hover(|style| style.bg(theme::hover())),
                     )
                         .child(monogram(&entry.overview.title, 30.))
                         .child(
@@ -292,9 +292,9 @@ impl VaultView {
                                 .gap(px(4.))
                                 .pl(px(8.))
                                 .text_size(px(12.))
-                                .text_color(rgb(ACCENT_TEXT))
+                                .text_color(rgb(accent_text()))
                                 .child(t("Fix"))
-                                .child(icon("ChevronRight", ACCENT_TEXT, 13.)),
+                                .child(icon("ChevronRight", accent_text(), 13.)),
                         )
                         .on_click(cx.listener(move |this, _, window, cx| this.fix_item(id, window, cx)))
                         .into_any_element(),

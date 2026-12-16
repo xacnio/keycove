@@ -37,7 +37,10 @@ fn main() {
         return;
     };
     platform::refresh_autostart();
-    keycove_i18n::set(store::load_settings().lang());
+    let settings = store::load_settings();
+    keycove_i18n::set(settings.lang());
+    theme::set_accent(&settings.accent);
+    theme::set_backdrop(&settings.backdrop);
     let hidden = launch.hidden;
     Application::new()
         .with_assets(theme::Assets)
@@ -51,24 +54,20 @@ fn main() {
                 theme.radius = px(8.);
                 theme.shadow = false;
                 // Text fields use `background`; the window paints its own.
-                theme.colors.background = rgb(theme::FIELD).into();
+                theme.colors.background = theme::field();
                 theme.colors.popover = rgb(theme::RAISED).into();
                 theme.colors.foreground = rgb(theme::TEXT).into();
                 theme.colors.border = rgb(theme::LINE).into();
                 theme.colors.input = rgb(theme::LINE).into();
-                theme.colors.ring = rgb(theme::ACCENT).into();
-                theme.colors.muted = rgb(theme::RAISED).into();
+                theme.colors.muted = theme::raised();
                 theme.colors.muted_foreground = rgb(theme::MUTE).into();
-                theme.colors.accent = rgb(theme::HOVER).into();
-                theme.colors.primary = rgb(theme::ACCENT).into();
-                theme.colors.primary_hover = rgb(theme::ACCENT_HOVER).into();
+                theme.colors.accent = theme::hover();
                 theme.colors.primary_foreground = rgb(theme::ON_ACCENT).into();
                 theme.colors.scrollbar = rgba(0x00000000).into();
                 theme.colors.scrollbar_thumb = rgb(theme::LINE_STRONG).into();
                 theme.colors.scrollbar_thumb_hover = rgb(theme::MUTE).into();
-                theme.colors.caret = rgb(theme::ACCENT_TEXT).into();
-                theme.colors.selection = theme::alpha(theme::ACCENT, 0.35);
             }
+            theme::apply_component_theme(cx);
             if let Err(error) = cx.text_system().add_fonts(theme::fonts()) {
                 eprintln!("Cannot load Geist: {error}");
             }
@@ -103,6 +102,7 @@ fn main() {
                 },
                 |window, cx| {
                     platform::dark_frame(window);
+                    theme::set_frosted(platform::frost(window));
                     platform::exclude_from_capture(window);
                     let root = cx.new(|cx| app::Keycove::new(launch, window, cx));
                     cx.new(|cx| gpui_component::Root::new(root, window, cx))

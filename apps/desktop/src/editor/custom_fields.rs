@@ -3,7 +3,7 @@
 
 use keycove_i18n::{t, tr};
 use super::Editor;
-use crate::theme::{self, ACCENT_TEXT, DIM, MUTE, icon, icon_button, px};
+use crate::theme::{self, accent_text, DIM, MUTE, icon, icon_button, px};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, FontWeight, SharedString, Window, div, rgb};
 use gpui_component::input::{Input, InputState};
@@ -123,7 +123,7 @@ impl Editor {
                 div().flex().child(
                     theme::secondary_button("custom-add")
                         .h(px(30.))
-                        .child(icon(if self.field_menu { "X" } else { "Plus" }, if self.field_menu { DIM } else { ACCENT_TEXT }, 13.))
+                        .child(icon(if self.field_menu { "X" } else { "Plus" }, if self.field_menu { DIM } else { accent_text() }, 13.))
                         .child(if self.field_menu { t("Cancel") } else { t("Add field") })
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.field_menu = !this.field_menu;

@@ -1,7 +1,7 @@
 //! The password generator page.
 
 use keycove_i18n::{t, tr};
-use crate::theme::{self, ACCENT_TEXT, DIM, MONO, MUTE, SUCCESS, TEXT, WARN, icon, panel, primary_button};
+use crate::theme::{self, accent_text, DIM, MONO, MUTE, SUCCESS, TEXT, WARN, icon, panel, primary_button};
 use gpui::prelude::*;
 use gpui::{Context, FontWeight, SharedString, Task, Window, div, rgb};
 use crate::theme::px;
@@ -162,7 +162,7 @@ impl Render for GeneratorView {
                     .border_1()
                     .border_color(rgb(theme::LINE))
                     .cursor_pointer()
-                    .hover(|style| style.bg(rgb(theme::HOVER))),
+                    .hover(|style| style.bg(theme::hover())),
             )
             .child(theme::toggle(on))
             .child(div().text_size(px(12.5)).child(label))
@@ -202,7 +202,7 @@ impl Render for GeneratorView {
                             .child(SharedString::from(shown.encode_utf8(&mut buffer).to_owned()));
                     }
                     let color = if c.is_ascii_digit() {
-                        ACCENT_TEXT
+                        accent_text()
                     } else if c.is_alphabetic() {
                         TEXT
                     } else {
@@ -233,7 +233,7 @@ impl Render for GeneratorView {
                             .px(px(14.))
                             .py(px(12.))
                             .rounded(px(8.))
-                            .bg(rgb(theme::BG))
+                            .bg(theme::sunken_fill())
                             .border_1()
                             .border_color(rgb(theme::LINE))
                             .flex()

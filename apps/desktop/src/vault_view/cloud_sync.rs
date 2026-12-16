@@ -8,7 +8,7 @@
 use keycove_i18n::{t, tr};
 use super::VaultView;
 use crate::cloud;
-use crate::theme::{self, ACCENT_TEXT, DANGER, DIM, MUTE, icon, primary_button, well};
+use crate::theme::{self, accent_text, DANGER, DIM, MUTE, icon, primary_button, well};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, SharedString, div, rgb};
 use crate::theme::px;
@@ -404,7 +404,7 @@ impl VaultView {
                         .flex()
                         .items_center()
                         .gap(px(10.))
-                        .child(icon("Cloud", ACCENT_TEXT, 16.))
+                        .child(icon("Cloud", accent_text(), 16.))
                         .child(
                             div()
                                 .flex_1()

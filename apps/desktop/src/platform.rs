@@ -46,6 +46,55 @@ pub fn dark_frame(window: &Window) {
     let _ = window;
 }
 
+/// Lets Windows 11 frost what is behind the window (Acrylic), when "Transparency effects" are on.
+/// Returns whether it did.
+pub fn frost(window: &Window) -> bool {
+    #[cfg(windows)]
+    if let Some(hwnd) = hwnd(window).filter(|_| transparency_enabled()) {
+        use windows::Win32::Graphics::Dwm::{
+            DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE, DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
+        };
+        use windows::Win32::UI::Controls::MARGINS;
+        let backdrop = DWMSBT_TRANSIENTWINDOW;
+        let everywhere = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
+        // SAFETY: the values outlive the calls; the window belongs to this thread. Windows 10 has
+        // no system backdrop and says so.
+        return unsafe {
+            DwmExtendFrameIntoClientArea(hwnd, &everywhere).is_ok()
+                && DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWA_SYSTEMBACKDROP_TYPE,
+                    std::ptr::from_ref(&backdrop).cast(),
+                    size_of_val(&backdrop) as u32,
+                )
+                .is_ok()
+        };
+    }
+    let _ = window;
+    false
+}
+
+#[cfg(windows)]
+fn transparency_enabled() -> bool {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+    use windows::core::w;
+    let mut value = 0u32;
+    let mut size = size_of::<u32>() as u32;
+    // SAFETY: buffer and size describe the same DWORD.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Themes\Personalize"),
+            w!("EnableTransparency"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some(std::ptr::from_mut(&mut value).cast()),
+            Some(&mut size),
+        )
+    };
+    status.is_ok() && value != 0
+}
+
 /// Screenshots, screen recordings and screen sharing see a black window.
 pub fn exclude_from_capture(window: &Window) {
     // Demo runs are for looking at (and screenshotting) the interface.

@@ -4,7 +4,7 @@
 use keycove_i18n::{t, tr};
 use super::{Keycove, Phase, centered};
 use crate::bridge::{self, Incoming};
-use crate::theme::{self, ACCENT_TEXT, DIM, MONO, MUTE, icon, panel, primary_button};
+use crate::theme::{self, accent_text, DIM, MONO, MUTE, icon, panel, primary_button};
 use futures::StreamExt;
 use futures::channel::{mpsc, oneshot};
 use gpui::prelude::*;
@@ -359,13 +359,13 @@ impl Keycove {
                     .px(px(18.))
                     .py(px(10.))
                     .rounded(px(8.))
-                    .bg(rgb(theme::FIELD))
+                    .bg(theme::field())
                     .border_1()
                     .border_color(rgb(theme::LINE))
                     .font_family(MONO)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_size(px(24.))
-                    .text_color(rgb(ACCENT_TEXT))
+                    .text_color(rgb(accent_text()))
                     .child(pending.code.clone()),
             )
             .child(

@@ -130,14 +130,14 @@ impl Render for SecureInput {
         let border = if self.invalid {
             rgb(theme::DANGER)
         } else if focused {
-            rgb(theme::ACCENT)
+            rgb(theme::accent())
         } else {
             rgb(theme::LINE)
         };
         let ring = if self.invalid {
             theme::DANGER
         } else {
-            theme::ACCENT
+            theme::accent()
         };
         let dots = "•".repeat(self.chars.min(48));
         div()
@@ -154,7 +154,7 @@ impl Render for SecureInput {
             .flex()
             .items_center()
             .gap(px(9.))
-            .bg(rgb(theme::FIELD))
+            .bg(theme::field())
             .border_1()
             .border_color(border)
             .when(focused || self.invalid, |field| {
@@ -187,7 +187,7 @@ impl Render for SecureInput {
                                 .w(px(1.5))
                                 .h(px(16.))
                                 .flex_shrink_0()
-                                .bg(rgb(theme::ACCENT_TEXT))
+                                .bg(rgb(theme::accent_text()))
                                 .with_animation(
                                     "caret",
                                     Animation::new(Duration::from_millis(1000)).repeat(),

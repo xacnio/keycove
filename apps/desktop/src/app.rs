@@ -552,8 +552,10 @@ impl Render for Keycove {
                 }
             }))
             .on_mouse_move(cx.listener(|this, _, _, _| this.touch()))
+            // Behind everything, for the glass surfaces to show.
+            .child(theme::wallpaper_layer())
             .child(titlebar(open, cx.listener(|this, _, window, cx| this.lock(window, cx)), window))
-            .child(div().flex_1().min_h_0().child(body))
+            .child(div().relative().flex_1().min_h_0().child(body))
             .children(self.render_ssh_waiting())
             .children(self.render_pairing(cx))
             .children(self.render_ssh_request(cx))
@@ -667,14 +669,14 @@ impl Keycove {
                     div()
                         .p(px(14.))
                         .rounded(px(8.))
-                        .bg(rgb(theme::FIELD))
+                        .bg(theme::field())
                         .border_1()
                         .border_color(rgb(theme::LINE))
                         .text_center()
                         .font_family(theme::MONO)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_size(px(15.))
-                        .text_color(rgb(theme::ACCENT_TEXT))
+                        .text_color(rgb(theme::accent_text()))
                         .child(shown),
                 )
                 .child(
@@ -694,7 +696,7 @@ impl Keycove {
                         )
                         .child(
                             theme::secondary_button("saved-kit")
-                                .child(icon(if saved { "Check" } else { "Square" }, if saved { theme::ACCENT_TEXT } else { DIM }, 13.))
+                                .child(icon(if saved { "Check" } else { "Square" }, if saved { theme::accent_text() } else { DIM }, 13.))
                                 .child(t("I’ve saved it somewhere safe"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     if let Phase::Kit { saved, .. } = &mut this.phase {

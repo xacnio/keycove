@@ -4,7 +4,7 @@ use keycove_i18n::{t, tr};
 use super::VaultView;
 use super::settings_page::section;
 use crate::global_key::{self, Shortcut};
-use crate::theme::{self, ACCENT_TEXT, DANGER, DIM, LINE_STRONG, MUTE, RAISED, TEXT, WARN, px, toggle};
+use crate::theme::{self, accent_text, DANGER, DIM, LINE_STRONG, MUTE, RAISED, TEXT, WARN, px, toggle};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, KeyDownEvent, SharedString, Window, div, rgb};
 
@@ -109,9 +109,9 @@ impl VaultView {
             .gap(px(10.))
             .border_1()
             .bg(rgb(RAISED))
-            .border_color(rgb(if page.recording { theme::ACCENT } else { theme::LINE }))
+            .border_color(rgb(if page.recording { theme::accent() } else { theme::LINE }))
             .when(page.recording, |field| {
-                field.child(div().flex_1().text_size(px(12.5)).text_color(rgb(ACCENT_TEXT)).child(t("Press a new shortcut… (Esc to cancel)")))
+                field.child(div().flex_1().text_size(px(12.5)).text_color(rgb(accent_text())).child(t("Press a new shortcut… (Esc to cancel)")))
             })
             .when(!page.recording, |field| {
                 field
