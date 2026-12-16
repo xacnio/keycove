@@ -110,6 +110,7 @@ fn notes(details: &Details) -> Zeroizing<String> {
         let value = Some(field.value.try_clone());
         line(&field.name, &value);
     }
+    line("2FA yedek kodları", &details.backup_codes);
     if let Some(notes) = details.notes.as_ref().filter(|notes| !notes.is_empty()) {
         if !out.is_empty() {
             out.push_str("\n\n");

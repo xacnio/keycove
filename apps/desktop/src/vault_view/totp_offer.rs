@@ -2,17 +2,22 @@
 //! sets up two-factor sign-in shows the key to type by hand (or an `otpauth://` link). The
 //! window shows the code the site asks for next, so setting it up needs no phone, and keeps the
 //! key with the site's login, or on its own, only if the person agrees.
+//!
+//! The backup codes the site gives go in a field of their own, apart from the notes. When the
+//! person copies them on the same site they are filled in, or, if the key was already kept a
+//! moment ago, offered for that item in the same window.
 
 use super::VaultView;
 use super::bridge_api::TotpTarget;
 use crate::theme::{self, ACCENT, ACCENT_TEXT, DANGER, DIM, LINE, LINE_STRONG, MUTE, TEXT, WARN, icon, primary_button, px};
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Bounds, Context, FontWeight, MouseButton, SharedString, Subscription, TitlebarOptions, WeakEntity,
-    Window, WindowBounds, WindowControlArea, WindowOptions, div, point, rgb, rgba, size,
+    AnyElement, Bounds, Context, Entity, FontWeight, MouseButton, SharedString, Subscription, TitlebarOptions,
+    WeakEntity, Window, WindowBounds, WindowControlArea, WindowOptions, div, point, rgb, rgba, size,
 };
-use keycove_core::ItemId;
-use keycove_core::model::{host_of, site_name};
+use gpui_component::input::{Input, InputState};
+use keycove_core::model::{host_of, registrable_domain, site_name};
+use keycove_core::{ItemId, SecretString};
 use keycove_core::totp::{Totp, unix_seconds};
 use std::time::{Duration, Instant};
 
@@ -21,13 +26,21 @@ const OFFER_LIFETIME: Duration = Duration::from_secs(600);
 /// Logins listed before the list scrolls.
 const VISIBLE_CHOICES: usize = 4;
 const CHOICE_HEIGHT: f32 = 40.;
+/// Backup codes copied on a site wait this long for its key, and a key just kept waits this
+/// long for its codes.
+const CODES_WAIT: Duration = Duration::from_secs(15 * 60);
+/// The backup codes field, as tall as three lines.
+const CODES_HEIGHT: f32 = 92.;
 
-struct TotpOffer {
+pub(super) struct TotpOffer {
     url: String,
     host: SharedString,
     icon: Option<String>,
-    /// Taken when saved.
+    /// The key to keep; none when only backup codes are offered for `codes_for`.
     totp: Option<Totp>,
+    /// Only backup codes, for this item (title) that was given the site's key a moment ago.
+    codes_for: Option<(ItemId, String)>,
+    codes: Entity<InputState>,
     /// Issuer and account the key names, if any.
     label: Option<SharedString>,
     targets: Vec<TotpTarget>,
@@ -39,19 +52,41 @@ struct TotpOffer {
     _subscriptions: Vec<Subscription>,
 }
 
+/// What an offer window starts from; the window adds its own parts.
+struct Draft {
+    url: String,
+    icon: Option<String>,
+    totp: Option<Totp>,
+    codes_for: Option<(ItemId, String)>,
+    label: Option<SharedString>,
+    targets: Vec<TotpTarget>,
+    chosen: Option<ItemId>,
+}
+
 impl TotpOffer {
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // A copy goes in (through its setup link, which carries every setting), so the key is
-        // still here to try another choice if saving fails.
-        let Some(totp) = self.totp.as_ref().and_then(|totp| Totp::from_uri(&totp.to_uri()).ok()) else {
-            return;
-        };
+        let codes = self.codes.read(cx).value();
+        let codes = Some(codes.trim()).filter(|codes| !codes.is_empty()).map(SecretString::new);
         let url = self.url.clone();
-        let chosen = self.chosen;
-        let saved = self
-            .vault
-            .update(cx, |vault, cx| vault.save_totp_from_browser(&url, chosen, totp, cx))
-            .unwrap_or_else(|_| Err("Keycove kilitli".into()));
+        let saved = if let Some((id, _)) = self.codes_for {
+            match codes {
+                Some(codes) => self
+                    .vault
+                    .update(cx, |vault, cx| vault.save_backup_codes(id, codes, cx))
+                    .unwrap_or_else(|_| Err("Keycove kilitli".into())),
+                None => Err("Yedek kodları yapıştır".into()),
+            }
+        } else {
+            // A copy goes in (through its setup link, which carries every setting), so the key
+            // is still here to try another choice if saving fails.
+            let Some(totp) = self.totp.as_ref().and_then(|totp| Totp::from_uri(&totp.to_uri()).ok()) else {
+                return;
+            };
+            let chosen = self.chosen;
+            self.vault
+                .update(cx, |vault, cx| vault.save_totp_from_browser(&url, chosen, totp, codes, cx))
+                .unwrap_or_else(|_| Err("Keycove kilitli".into()))
+        };
         match saved {
             Ok(()) => window.remove_window(),
             Err(error) => {
@@ -234,9 +269,22 @@ impl Render for TotpOffer {
                     .on_click(|_, window, _| window.remove_window()),
             );
 
+        let codes_only = self.codes_for.is_some();
+        let codes = div()
+            .flex()
+            .flex_col()
+            .gap(px(5.))
+            .child(div().text_size(px(11.5)).font_weight(FontWeight::MEDIUM).text_color(rgb(DIM)).child("Yedek kodlar"))
+            .child(Input::new(&self.codes).h(px(CODES_HEIGHT)).font_family(theme::MONO).text_size(px(12.5)));
         let targets: Vec<(ItemId, String, String, bool)> =
             self.targets.iter().map(|target| (target.id, target.title.clone(), target.username.clone(), target.replaces)).collect();
-        let destination = if targets.is_empty() {
+        let destination = if let Some((_, title)) = &self.codes_for {
+            div()
+                .text_size(px(12.))
+                .text_color(rgb(MUTE))
+                .child(format!("Az önce iki adımlı doğrulaması eklenen “{title}” öğesine kaydedilir; notlarından ayrı tutulur."))
+                .into_any_element()
+        } else if targets.is_empty() {
             div()
                 .text_size(px(12.))
                 .text_color(rgb(MUTE))
@@ -287,7 +335,11 @@ impl Render for TotpOffer {
                     .child(
                         div()
                             .min_w_0()
-                            .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child("İki adımlı doğrulama eklensin mi?"))
+                            .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(if codes_only {
+                                "Yedek kodlar eklensin mi?"
+                            } else {
+                                "İki adımlı doğrulama eklensin mi?"
+                            }))
                             .child(
                                 div()
                                     .pt(px(1.))
@@ -300,8 +352,9 @@ impl Render for TotpOffer {
                             ),
                     ),
             )
-            .child(self.render_code(cx))
+            .when(!codes_only, |body| body.child(self.render_code(cx)))
             .child(destination)
+            .child(codes)
             .children(self.error.clone().map(|error| div().text_size(px(12.)).text_color(rgb(DANGER)).child(error)))
             .child(
                 div()
@@ -338,9 +391,6 @@ impl VaultView {
     /// Asks in Keycove's own window whether to keep a two-factor key a page on `url` showed.
     /// A newer offer replaces one still open.
     pub(super) fn offer_totp(&mut self, url: String, totp: Totp, icon: Option<String>, cx: &mut Context<Self>) {
-        if let Some(open) = self.totp_offer.take() {
-            let _ = open.update(cx, |_, window, _| window.remove_window());
-        }
         self.note_totp_offered(&totp);
         let targets = self.totp_targets(&url, totp.account.as_deref());
         // A login that already has a key is never the default: replacing one is chosen on purpose.
@@ -352,11 +402,91 @@ impl VaultView {
             (None, None) => None,
         }
         .map(SharedString::from);
+        // Codes copied on the site before its key showed (some sites hand them out first).
+        let site = registrable_domain(&url);
+        let codes = self
+            .pending_backup_codes
+            .take_if(|(pending, _, at)| *pending == site && at.elapsed() < CODES_WAIT)
+            .map(|(_, codes, _)| codes);
 
-        let width = px(380.);
         let choices = if targets.is_empty() { 0 } else { (targets.len() + 1).min(VISIBLE_CHOICES) };
         let list = if choices == 0 { 18. } else { 24. + choices as f32 * (CHOICE_HEIGHT + 2.) };
-        let height = px(262. + list + if label.is_some() { 16. } else { 0. });
+        let height = 262. + list + if label.is_some() { 16. } else { 0. } + CODES_HEIGHT + 34.;
+        let draft = Draft {
+            url,
+            icon,
+            totp: Some(totp),
+            codes_for: None,
+            label,
+            targets,
+            chosen,
+        };
+        self.open_totp_window(draft, codes, height, cx);
+    }
+
+    /// Backup codes the person copied on a page. They go into the open offer for the site; or,
+    /// right after the site's key was kept, they are offered for that item; otherwise they wait
+    /// a while for the site's key to show.
+    pub(super) fn receive_backup_codes(&mut self, url: &str, codes: SecretString, cx: &mut Context<Self>) {
+        let site = registrable_domain(url);
+        if let (Some(handle), Some(offer)) = (self.totp_offer, self.totp_offer_view.as_ref().and_then(WeakEntity::upgrade))
+            && registrable_domain(&offer.read(cx).url) == site
+        {
+            let input = offer.read(cx).codes.clone();
+            let _ = handle.update(cx, |_, window, cx| {
+                input.update(cx, |input, cx| input.set_value(codes.expose().to_owned(), window, cx));
+            });
+            return;
+        }
+        let recent = self
+            .recent_totp
+            .as_ref()
+            .filter(|(kept, _, at)| *kept == site && at.elapsed() < CODES_WAIT)
+            .map(|(_, id, _)| *id);
+        let item = recent.and_then(|id| Some((id, self.vault.as_ref()?.entry(id)?.overview.title.clone())));
+        let Some((id, title)) = item else {
+            self.pending_backup_codes = Some((site, codes, Instant::now()));
+            return;
+        };
+        let draft = Draft {
+            url: url.to_owned(),
+            icon: self.vault.as_ref().and_then(|vault| vault.entry(id)?.overview.icon().map(str::to_owned)),
+            totp: None,
+            codes_for: Some((id, title)),
+            label: None,
+            targets: Vec::new(),
+            chosen: Some(id),
+        };
+        self.open_totp_window(draft, Some(codes), 300. + CODES_HEIGHT, cx);
+    }
+
+    /// Keeps backup codes with an item, apart from its notes.
+    pub(super) fn save_backup_codes(&mut self, id: ItemId, codes: SecretString, cx: &mut Context<Self>) -> Result<(), String> {
+        let Some(vault) = self.vault.as_mut() else {
+            return Err("Keycove kilitli".into());
+        };
+        let mut details = vault.details(id).map_err(|error| error.to_string())?;
+        details.backup_codes = Some(codes);
+        let overview = vault.entry(id).ok_or("Öğe bulunamadı")?.overview.clone();
+        let title = overview.title.clone();
+        vault.update(id, overview, Some(&details)).map_err(|error| error.to_string())?;
+        self.recent_totp = None;
+        if self.selected == Some(id) {
+            self.select(Some(id), cx);
+        }
+        self.notify_toast(format!("{title}: yedek kodlar kaydedildi"), cx);
+        cx.notify();
+        Ok(())
+    }
+
+    /// Opens an offer in its own window, replacing one still open.
+    fn open_totp_window(&mut self, draft: Draft, codes: Option<SecretString>, height: f32, cx: &mut Context<Self>) {
+        if let Some(open) = self.totp_offer.take() {
+            let _ = open.update(cx, |_, window, _| window.remove_window());
+        }
+        self.totp_offer_view = None;
+        let width = px(380.);
+        let height = px(height);
         // Top right, where a browser asks about passwords, clear of the address bar.
         let bounds = match cx.primary_display() {
             Some(display) => {
@@ -368,8 +498,6 @@ impl VaultView {
             }
             None => Bounds::centered(None, size(width, height), cx),
         };
-        let vault = cx.entity().downgrade();
-        let host: SharedString = host_of(&url).into();
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
@@ -385,11 +513,22 @@ impl VaultView {
             show: true,
             ..Default::default()
         };
+        let vault = cx.entity().downgrade();
+        let mut made = None;
         let opened = cx.open_window(options, |window, cx| {
             crate::platform::dark_frame(window);
             crate::platform::exclude_from_capture(window);
             crate::platform::keep_on_top(window);
-            let offer = cx.new(|cx| {
+            let codes_input = cx.new(|cx| {
+                let mut input = InputState::new(window, cx)
+                    .multi_line(true)
+                    .placeholder("İsteğe bağlı: sitenin verdiği yedek kodlar");
+                if let Some(codes) = &codes {
+                    input.set_value(codes.expose().to_owned(), window, cx);
+                }
+                input
+            });
+            let view = cx.new(|cx| {
                 let mut subscriptions = Vec::new();
                 // Locking drops the open vault: the question goes with it.
                 if let Some(vault) = vault.upgrade() {
@@ -411,23 +550,29 @@ impl VaultView {
                 })
                 .detach();
                 TotpOffer {
-                    url,
-                    host,
-                    icon,
-                    totp: Some(totp),
-                    label,
-                    targets,
-                    chosen,
+                    host: host_of(&draft.url).into(),
+                    url: draft.url,
+                    icon: draft.icon,
+                    totp: draft.totp,
+                    codes_for: draft.codes_for,
+                    codes: codes_input,
+                    label: draft.label,
+                    targets: draft.targets,
+                    chosen: draft.chosen,
                     copied: None,
                     vault,
                     error: None,
                     _subscriptions: subscriptions,
                 }
             });
-            cx.new(|cx| gpui_component::Root::new(offer, window, cx))
+            made = Some(view.downgrade());
+            cx.new(|cx| gpui_component::Root::new(view, window, cx))
         });
         match opened {
-            Ok(handle) => self.totp_offer = Some(handle),
+            Ok(handle) => {
+                self.totp_offer = Some(handle);
+                self.totp_offer_view = made;
+            }
             Err(error) => self.notify_toast(format!("2FA penceresi açılamadı: {error}"), cx),
         }
     }

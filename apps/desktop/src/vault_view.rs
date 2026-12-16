@@ -91,6 +91,8 @@ pub struct VaultView {
     /// The selected item's notes, in a read-only box so they can be selected and copied.
     /// Made when first shown and dropped with the details.
     notes_view: Option<Entity<InputState>>,
+    /// The selected item's 2FA backup codes while they are revealed, likewise.
+    codes_view: Option<Entity<InputState>>,
     revealed: Option<(SharedString, Instant)>,
     authenticators: Vec<(ItemId, SharedString, SharedString, Totp)>,
     /// The linking panel lists every candidate, not just the matching ones.
@@ -101,6 +103,11 @@ pub struct VaultView {
     save_offer: Option<gpui::WindowHandle<gpui_component::Root>>,
     /// The open "add this two-factor key?" window, if any.
     totp_offer: Option<gpui::WindowHandle<gpui_component::Root>>,
+    totp_offer_view: Option<gpui::WeakEntity<totp_offer::TotpOffer>>,
+    /// Backup codes copied on a site whose key has not shown yet: (site, codes, when).
+    pending_backup_codes: Option<(String, SecretString, Instant)>,
+    /// The item a site's key was just kept with, for the backup codes that may follow.
+    recent_totp: Option<(String, ItemId, Instant)>,
     /// Hashes of the two-factor keys offered since the vault was opened, so a page that shows
     /// one (or redraws it) asks only once.
     offered_totps: std::collections::HashSet<String>,
@@ -144,12 +151,16 @@ impl VaultView {
             selected: None,
             details: None,
             notes_view: None,
+            codes_view: None,
             revealed: None,
             authenticators: Vec::new(),
             link_open: false,
             quick_add: None,
             save_offer: None,
             totp_offer: None,
+            totp_offer_view: None,
+            pending_backup_codes: None,
+            recent_totp: None,
             offered_totps: Default::default(),
             editor: None,
             generator,
@@ -214,8 +225,32 @@ impl VaultView {
                 } else {
                     ("https://panel.example.net/account/security", "otpauth://totp/Example%20Panel:alperen%40example.com?secret=JBSWY3DPEHPK3PXPJBSWY3DP&issuer=Example%20Panel")
                 };
+                if page == "totpoffer-new" {
+                    // Codes copied before the key showed.
+                    let codes = SecretString::new("1234 5678\n2345 6789\n3456 7890\n4567 8901\n5678 9012");
+                    self.pending_backup_codes = Some(("example.net".into(), codes, Instant::now()));
+                }
                 if let Ok(totp) = Totp::from_uri(uri) {
                     self.offer_totp(url.into(), totp, crate::demo::icon_named("dark"), cx);
+                }
+            }
+            "backupoffer" => {
+                let github = self.vault().entries().iter().find(|entry| entry.overview.title == "GitHub").map(|entry| entry.id);
+                if let Some(id) = github {
+                    self.recent_totp = Some(("github.com".into(), id, Instant::now()));
+                    let codes = SecretString::new("a1b2c-3d4e5\nf6a7b-8c9d0\n1a2b3-c4d5e\n6f7a8-b9c0d");
+                    self.receive_backup_codes("https://github.com/settings/two_factor_authentication/setup/intro", codes, cx);
+                }
+            }
+            "codes" | "codesreveal" => {
+                let github = self.vault().entries().iter().find(|entry| entry.overview.title == "GitHub").map(|entry| entry.id);
+                if let Some(id) = github {
+                    let codes = SecretString::new("a1b2c-3d4e5\nf6a7b-8c9d0\n1a2b3-c4d5e\n6f7a8-b9c0d\ne1f2a-3b4c5");
+                    let _ = self.save_backup_codes(id, codes, cx);
+                    self.select(Some(id), cx);
+                    if page == "codesreveal" {
+                        self.revealed = Some(("backup_codes".into(), Instant::now()));
+                    }
                 }
             }
             "icons" => {
@@ -266,6 +301,7 @@ impl VaultView {
         self.flush_cloud(cx);
         self.details = None;
         self.notes_view = None;
+        self.codes_view = None;
         self.authenticators.clear();
         self.editor = None;
         self.settings_page.clear(cx);
@@ -367,6 +403,7 @@ impl VaultView {
         self.revealed = None;
         self.details = None;
         self.notes_view = None;
+        self.codes_view = None;
         self.link_open = false;
         self.selected = id;
         if let Some(id) = id {
@@ -970,6 +1007,22 @@ impl VaultView {
                 })
                 .clone()
         });
+        // Backup codes are drawn as text only while revealed; hidden again, the copy goes.
+        let codes_revealed = self.revealed.as_ref().is_some_and(|(key, _)| key.as_ref() == "backup_codes");
+        if !codes_revealed {
+            self.codes_view = None;
+        }
+        let codes_view = details.backup_codes.as_ref().filter(|_| codes_revealed).map(|codes| {
+            self.codes_view
+                .get_or_insert_with(|| {
+                    cx.new(|cx| {
+                        let mut state = InputState::new(window, cx).auto_grow(1, 400);
+                        state.set_value(codes.expose().to_owned(), window, cx);
+                        state
+                    })
+                })
+                .clone()
+        });
         let Some(entry) = self.vault().entry(id) else {
             return div().into_any_element();
         };
@@ -994,6 +1047,9 @@ impl VaultView {
         }
         if let Some(totp) = &details.totp {
             first.push(self.totp_row(totp, cx));
+        }
+        if let Some(codes) = details.backup_codes.as_ref().filter(|codes| !codes.is_empty()) {
+            first.push(self.backup_codes_row(codes, codes_view, cx));
         }
         // A card's values are shown, copied and revealed on the card picture itself.
         for (index, field) in details.fields.iter().enumerate() {
@@ -1311,6 +1367,7 @@ impl VaultView {
             "cvv" => card.and_then(|card| card.cvv.as_ref()),
             "pin" => card.and_then(|card| card.pin.as_ref()),
             "notes" => details.notes.as_ref(),
+            "backup_codes" => details.backup_codes.as_ref(),
             other => other
                 .strip_prefix("field-")
                 .and_then(|index| index.parse::<usize>().ok())
@@ -1318,6 +1375,50 @@ impl VaultView {
                 .map(|field| &field.value),
         }?;
         Some(value.try_clone())
+    }
+
+    /// 2FA backup codes: hidden like a password, and shown as selectable text when revealed.
+    fn backup_codes_row(&self, codes: &SecretString, view: Option<Entity<InputState>>, cx: &mut Context<Self>) -> AnyElement {
+        let revealed = view.is_some();
+        let shown = match view {
+            Some(view) => Input::new(&view)
+                .disabled(true)
+                .appearance(false)
+                .p_0()
+                .font_family(MONO)
+                .text_size(px(12.5))
+                .line_height(px(19.))
+                .into_any_element(),
+            None => div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(dots(8))
+                .child(div().text_size(px(11.5)).text_color(rgb(MUTE)).child(match backup_code_count(codes.expose()) {
+                    1 => "1 kod".to_owned(),
+                    count => format!("{count} kod"),
+                }))
+                .into_any_element(),
+        };
+        row(
+            "Yedek kodlar",
+            shown,
+            vec![
+                icon_button("reveal-backup_codes", if revealed { "EyeOff" } else { "Eye" }, DIM)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.revealed = if revealed { None } else { Some(("backup_codes".into(), Instant::now())) };
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+                icon_button("copy-backup_codes", "Copy", DIM)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(text) = this.secret_text("backup_codes") {
+                            this.copy(text.expose(), "Yedek kodlar", cx);
+                        }
+                    }))
+                    .into_any_element(),
+            ],
+        )
     }
 
     fn password_row(&self, password: &SecretString, cx: &mut Context<Self>) -> AnyElement {
@@ -1646,6 +1747,15 @@ fn glyph_tag(glyph: &'static str, color: u32) -> impl IntoElement {
         .border_1()
         .border_color(rgb(theme::LINE))
         .child(icon(glyph, color, 12.))
+}
+
+/// How many codes a list of backup codes holds: one a line, or comma-separated on one line.
+fn backup_code_count(codes: &str) -> usize {
+    let lines: Vec<&str> = codes.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
+    match lines.as_slice() {
+        [single] => single.split([',', ';']).filter(|code| !code.trim().is_empty()).count(),
+        lines => lines.len(),
+    }
 }
 
 fn dots(count: usize) -> impl IntoElement {

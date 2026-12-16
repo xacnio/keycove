@@ -323,6 +323,10 @@ pub struct Details {
     pub password: Option<SecretString>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub totp: Option<Totp>,
+    /// The one-time codes a site gives when two-factor sign-in is set up, for when the
+    /// authenticator is not at hand. Kept apart from the notes, and shown only when asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backup_codes: Option<SecretString>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<SecretString>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -471,6 +475,24 @@ mod site_name_tests {
         assert_eq!(login.extra.get(Overview::AUTOFILL_KEY), Some(&serde_json::Value::Bool(false)));
         login.set_autofill(true);
         assert!(login.autofill() && login.extra.is_empty());
+    }
+
+    #[test]
+    fn backup_codes_are_their_own_field() {
+        use super::Details;
+        use crate::SecretString;
+        let details = Details {
+            backup_codes: Some(SecretString::new("1234 5678\n8765 4321")),
+            notes: Some(SecretString::new("note")),
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&details).unwrap();
+        let back: Details = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.backup_codes.unwrap().expose(), "1234 5678\n8765 4321");
+        assert_eq!(back.notes.unwrap().expose(), "note");
+        // Items saved before the field existed read as having none.
+        let old: Details = serde_json::from_str(r#"{"notes":"x"}"#).unwrap();
+        assert!(old.backup_codes.is_none() && old.extra.is_empty());
     }
 
     #[test]

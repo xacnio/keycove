@@ -320,6 +320,13 @@ async function handle(message, sender) {
       // The tab's own page only: a frame from another site is not the site being set up.
       if (!fromPage || sender.frameId !== 0 || !isWeb(frameUrl)) return { error: "denied" };
       return offerSetup(message, frameUrl);
+    case "backupCodes": {
+      if (!fromPage || sender.frameId !== 0 || !isWeb(frameUrl)) return { error: "denied" };
+      const codes = String(message.codes || "");
+      if (!codes || codes.length > 4096) return { error: "bad_request" };
+      const reply = await call({ type: "backup_codes", url: frameUrl, codes });
+      return reply.type === "ok" ? { ok: true } : { error: reply.code, message: reply.message };
+    }
     case "unpair":
       if (fromPage) return { error: "denied" };
       await chrome.storage.local.remove("token");

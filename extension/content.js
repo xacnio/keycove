@@ -569,6 +569,9 @@
   // Codes that look alike but are not a setup key.
   const OTHER_CODE = /recovery|backup|yedek|kurtarma|api.?key|access.?key|licen[cs]e|lisans|\btoken\b|serial|seri no/i;
   const COPY_CONTROL = /\bcopy\b|kopyala|clipboard|pano/i;
+  // Backup codes: words that name them, and one code ("a1b2c3d4", "1234 5678", "abcde-12345").
+  const CODES_HINT = /recovery|backup|yedek|kurtarma/i;
+  const ONE_CODE = /^[a-z0-9]{3,12}(?:[ -][a-z0-9]{3,12}){0,3}$/i;
   const OTPAUTH = /otpauth:\/\/totp\/[^\s"'<>]+/i;
   // Keys to type are base32, often in groups: "JBSW Y3DP EHPK 3PXP" or "jbsw-y3dp-…".
   const KEY_TEXT = /^[a-z2-7]{2,8}(?:[\s -]+[a-z2-7]{2,8}){2,15}=*$|^[a-z2-7]{16,64}=*$/i;
@@ -607,6 +610,52 @@
   }
 
   /** `places`: where on the page the key was, for the words around it. */
+  /** A list of backup codes in `text`, one a line (numbering and bullets dropped), or "". */
+  function codesIn(text) {
+    let items = (text || "")
+      .split(/\r?\n/)
+      .map((line) => line.replace(/^\s*(?:\d{1,2}[.)]|[-•*·])\s+/, "").trim())
+      .filter(Boolean);
+    if (items.length === 1) items = items[0].split(/[,;\t]+|\s{2,}/).map((item) => item.trim()).filter(Boolean);
+    if (items.length < 4 || items.length > 40) return "";
+    if (!items.every((item) => item.length <= 32 && ONE_CODE.test(item)) || !items.some((item) => /\d/.test(item))) return "";
+    return items.join("\n");
+  }
+
+  /** Whether the part of the page around `el` names backup codes. */
+  function aboutCodes(el) {
+    for (let node = el; node && node !== document.documentElement; node = node.parentElement) {
+      const text = node.textContent || "";
+      if (text.length > 3000) break;
+      if (CODES_HINT.test(text) || CODES_HINT.test(node.getAttribute("aria-label") || "")) return true;
+    }
+    return CODES_HINT.test(document.title);
+  }
+
+  /** The backup codes listed near `el` (a copy button's surroundings), or "". */
+  function codesNear(el) {
+    for (let node = el.parentElement, depth = 0; node && depth < 4; node = node.parentElement, depth++) {
+      if ((node.textContent || "").length > 3000) break;
+      const items = [];
+      const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+      for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+        for (const line of text.nodeValue.split(/\r?\n/)) {
+          const item = line.replace(/^\s*(?:\d{1,2}[.)]|[-•*·])\s+/, "").trim();
+          if (item && ONE_CODE.test(item) && /\d/.test(item)) items.push(item);
+        }
+      }
+      if (items.length >= 4) return codesIn(items.join("\n"));
+    }
+    return "";
+  }
+
+  function offerCodes(codes, ...places) {
+    if (retired || window !== window.top || handed.has(codes)) return;
+    if (!places.some((place) => place?.isConnected && aboutCodes(place))) return;
+    handed.add(codes);
+    send({ op: "backupCodes", codes });
+  }
+
   function offerSetup(found, ...places) {
     const value = found.uri || found.secret;
     if (retired || window !== window.top || handed.has(value)) return;
@@ -662,7 +711,12 @@
         // A copy button that copies through a hidden field of its own: the button's place counts.
         const button = Date.now() - lastClick.at < 1000 ? lastClick.el : null;
         const key = keyIn(text);
-        if (key) offerSetup({ secret: key }, anchor, button);
+        if (key) {
+          offerSetup({ secret: key }, anchor, button);
+        } else {
+          const codes = codesIn(text);
+          if (codes) offerCodes(codes, anchor, button);
+        }
       },
       true,
     );
@@ -686,7 +740,12 @@
           .join(" ");
         if (label.length > 200 || !COPY_CONTROL.test(label)) return;
         const key = keyNear(control);
-        if (key) offerSetup({ secret: key }, control);
+        if (key) {
+          offerSetup({ secret: key }, control);
+        } else {
+          const codes = codesNear(control);
+          if (codes) offerCodes(codes, control);
+        }
       },
       true,
     );

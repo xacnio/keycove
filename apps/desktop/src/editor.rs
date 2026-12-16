@@ -30,6 +30,7 @@ enum Field {
     Password,
     Url,
     Totp,
+    BackupCodes,
     Notes,
     Account,
     Holder,
@@ -54,6 +55,7 @@ impl Field {
             Field::Password => "Parola",
             Field::Url => "Web sitesi",
             Field::Totp => "Doğrulayıcı (otpauth:// bağlantısı veya gizli anahtar)",
+            Field::BackupCodes => "Yedek kodlar (2FA)",
             Field::Notes => "Notlar",
             Field::Account => "Hesap",
             Field::Holder => "Kart sahibi",
@@ -78,8 +80,8 @@ impl Field {
 
 fn fields_for(kind: ItemKind) -> &'static [Field] {
     match kind {
-        ItemKind::Login => &[Field::Title, Field::Username, Field::Password, Field::Url, Field::Totp, Field::Notes],
-        ItemKind::Authenticator => &[Field::Title, Field::Account, Field::Totp, Field::Notes],
+        ItemKind::Login => &[Field::Title, Field::Username, Field::Password, Field::Url, Field::Totp, Field::BackupCodes, Field::Notes],
+        ItemKind::Authenticator => &[Field::Title, Field::Account, Field::Totp, Field::BackupCodes, Field::Notes],
         // The title comes after the number, which can name the card by itself.
         ItemKind::Card => &[Field::Number, Field::Holder, Field::Expiry, Field::Cvv, Field::Pin, Field::Title, Field::Notes],
         ItemKind::Identity => &[
@@ -153,6 +155,7 @@ impl Editor {
             Field::Password,
             Field::Url,
             Field::Totp,
+            Field::BackupCodes,
             Field::Notes,
             Field::Account,
             Field::Holder,
@@ -175,6 +178,8 @@ impl Editor {
                     let state = InputState::new(window, cx);
                     let state = if field == Field::Notes {
                         state.auto_grow(3, 10)
+                    } else if field == Field::BackupCodes {
+                        state.auto_grow(2, 10)
                     } else {
                         state.masked(field.masked())
                     };
@@ -192,6 +197,7 @@ impl Editor {
                         Field::Expiry => "AA/YY",
                         Field::Cvv => "3 ya da 4 rakam",
                         Field::Holder => "Kartın üstündeki gibi",
+                        Field::BackupCodes => "Sitenin verdiği kodlar, her satıra bir tane",
                         _ => field.label(),
                     })
                 });
@@ -322,6 +328,7 @@ impl Editor {
         self.set(Field::Username, &text(&details.username), window, cx);
         self.set(Field::Password, &text(&details.password), window, cx);
         self.set(Field::Notes, &text(&details.notes), window, cx);
+        self.set(Field::BackupCodes, &text(&details.backup_codes), window, cx);
         if let Some(totp) = &details.totp {
             self.set(Field::Totp, &totp_to_uri(totp, &overview.title), window, cx);
         }
@@ -664,6 +671,9 @@ impl Editor {
         overview.urls = urls;
         overview.has_totp = totp.is_some();
         details.notes = self.secret(Field::Notes, cx);
+        if matches!(kind, ItemKind::Login | ItemKind::Authenticator) {
+            details.backup_codes = self.secret(Field::BackupCodes, cx);
+        }
         match kind {
             ItemKind::Login => {
                 self.url_match.stamp(&mut overview.extra);
@@ -870,13 +880,13 @@ impl Render for Editor {
                 let input = self.input(field)?.clone();
                 let mut entry = Input::new(&input).text_size(px(13.));
                 // Notes grow with their text; a fixed height lets the lines spill out.
-                if field != Field::Notes {
+                if !matches!(field, Field::Notes | Field::BackupCodes) {
                     entry = entry.h(px(36.));
                 }
                 if field.masked() {
                     entry = entry.mask_toggle();
                 }
-                if matches!(field, Field::Totp | Field::Number | Field::Cvv | Field::Pin) {
+                if matches!(field, Field::Totp | Field::BackupCodes | Field::Number | Field::Cvv | Field::Pin) {
                     entry = entry.font_family(theme::MONO);
                 }
                 Some(

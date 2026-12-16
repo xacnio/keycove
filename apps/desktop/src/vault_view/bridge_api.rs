@@ -187,6 +187,13 @@ impl VaultView {
                 }
                 Response::Ok
             }
+            Request::BackupCodes { url, codes } => {
+                if !is_web(&url) || codes.is_empty() || codes.len() > 4096 {
+                    return Response::error(ErrorCode::BadRequest, "eksik bilgi");
+                }
+                self.receive_backup_codes(&url, codes, cx);
+                Response::Ok
+            }
             Request::Generate { rules } => {
                 use keycove_core::generator::{DEFAULT_SYMBOLS, PasswordRules, symbol_mask};
                 let rules = rules.map_or_else(PasswordRules::default, |rules| PasswordRules {
@@ -420,6 +427,7 @@ impl VaultView {
         url: &str,
         login: Option<ItemId>,
         totp: Totp,
+        backup_codes: Option<SecretString>,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         // The login must still belong on the page: the window may have stayed open a while.
@@ -440,6 +448,10 @@ impl VaultView {
             Some(id) => {
                 let mut details = vault.details(id).map_err(|error| error.to_string())?;
                 details.totp = Some(totp);
+                // New codes come with a new key; without new ones the saved ones stay.
+                if backup_codes.is_some() {
+                    details.backup_codes = backup_codes;
+                }
                 let mut overview = vault.entry(id).ok_or("Giriş bulunamadı")?.overview.clone();
                 overview.has_totp = true;
                 let title = overview.title.clone();
@@ -458,12 +470,15 @@ impl VaultView {
                 overview.has_totp = true;
                 let details = Details {
                     totp: Some(totp),
+                    backup_codes,
                     ..Details::default()
                 };
                 let id = vault.add(overview, &details).map_err(|error| error.to_string())?;
                 (id, format!("{title} doğrulayıcı olarak eklendi"))
             }
         };
+        // Codes the site hands out after the key is set up are offered for this item.
+        self.recent_totp = Some((registrable_domain(url), id, std::time::Instant::now()));
         if self.category == super::Category::Authenticator {
             self.load_authenticators(cx);
         } else if self.selected == Some(id) {

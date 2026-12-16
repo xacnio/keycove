@@ -100,6 +100,9 @@ pub enum Request {
         #[serde(default)]
         icon: Option<String>,
     },
+    /// Backup codes the person copied on a two-factor setup page, for the key from the same
+    /// site: filled into its open offer, or offered for the item that just got it.
+    BackupCodes { url: String, codes: SecretString },
     /// Open Keycove's editor on a new login for `url`; the person types and saves it there.
     NewLogin {
         url: String,
