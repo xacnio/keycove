@@ -860,7 +860,7 @@ impl Editor {
             ItemKind::ApiKey => match value("json") {
                 "" => (username.clone(), String::new()),
                 json => match kinds::read_json_key(json) {
-                    Err(()) => return Err("JSON anahtar dosyası okunamadı; dosyanın tamamını yapıştır ya da dosyadan yükle.".into()),
+                    Err(kinds::NotJson) => return Err("JSON anahtar dosyası okunamadı; dosyanın tamamını yapıştır ya da dosyadan yükle.".into()),
                     Ok(None) => (username.clone(), String::new()),
                     Ok(Some(key)) => {
                         if username.is_empty() {

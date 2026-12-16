@@ -337,10 +337,14 @@ pub struct JsonKey {
     pub key_id: String,
 }
 
+/// The text of a JSON key field is not JSON.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NotJson;
+
 /// Reads a JSON key file. `Err` when the text is not JSON at all, `Ok(None)` for JSON Keycove
 /// does not know the shape of.
-pub fn read_json_key(text: &str) -> Result<Option<JsonKey>, ()> {
-    let value: serde_json::Value = serde_json::from_str(text.trim()).map_err(|_| ())?;
+pub fn read_json_key(text: &str) -> Result<Option<JsonKey>, NotJson> {
+    let value: serde_json::Value = serde_json::from_str(text.trim()).map_err(|_| NotJson)?;
     let field = |name: &str| value.get(name).and_then(serde_json::Value::as_str).unwrap_or_default().to_owned();
     if field("type") == "service_account" && !field("client_email").is_empty() {
         return Ok(Some(JsonKey {
@@ -504,7 +508,7 @@ mod tests {
         assert_eq!(key.project, "keycove-demo");
         assert_eq!(key.key_id, "0123abcd");
         assert_eq!(read_json_key(r#"{"token": "x"}"#), Ok(None));
-        assert_eq!(read_json_key("not json"), Err(()));
+        assert_eq!(read_json_key("not json"), Err(NotJson));
     }
 
     #[test]
