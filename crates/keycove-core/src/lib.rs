@@ -6,6 +6,7 @@ mod encoding;
 mod error;
 pub mod export;
 pub mod audit;
+pub mod emails;
 pub mod cards;
 pub mod tint;
 pub mod generator;

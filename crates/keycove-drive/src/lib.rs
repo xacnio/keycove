@@ -10,6 +10,7 @@ use keycove_i18n::{t, tr};
 pub mod favicon;
 mod oauth;
 pub mod pwned;
+pub mod xposed;
 
 pub use oauth::{AuthError, authorize};
 

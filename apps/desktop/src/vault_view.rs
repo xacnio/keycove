@@ -23,6 +23,7 @@ mod appearance;
 mod audit_page;
 mod backup_page;
 mod cert_rows;
+mod emails_page;
 mod custom_rows;
 pub(crate) mod file_rows;
 mod file_preview;
@@ -52,6 +53,7 @@ enum Category {
     Trash,
     Generator,
     Audit,
+    Emails,
     Settings,
 }
 
@@ -151,6 +153,7 @@ pub struct VaultView {
     settings_page: settings_page::State,
     site_icons: site_icons::State,
     audit_page: audit_page::State,
+    emails_page: emails_page::State,
     cloud: cloud_sync::State,
     backup: backup_page::State,
     protected: protected::State,
@@ -207,6 +210,7 @@ impl VaultView {
             settings_page,
             site_icons: site_icons::State::default(),
             audit_page: audit_page::State::default(),
+            emails_page: emails_page::State::default(),
             cloud: cloud_sync::State::load(),
             backup,
             protected,
@@ -424,6 +428,12 @@ impl VaultView {
                 }
             }
             "audit" => self.set_category(Category::Audit, cx),
+            "emails" | "emails-breached" => {
+                self.set_category(Category::Emails, cx);
+                if page == "emails-breached" {
+                    self.demo_email_results();
+                }
+            }
             page if page.starts_with("import=") => {
                 self.set_category(Category::Settings, cx);
                 self.load_import(page["import=".len()..].into(), cx);
@@ -459,6 +469,7 @@ impl VaultView {
         self.backup.clear(cx);
         self.protected.clear(cx);
         self.forget_audit();
+        self.forget_emails();
         self.vault.take()
     }
 
@@ -500,7 +511,7 @@ impl VaultView {
                 let in_category = match self.category {
                     Category::Trash => overview.trashed,
                     _ if overview.trashed => false,
-                    Category::All | Category::Generator | Category::Audit | Category::Settings => true,
+                    Category::All | Category::Generator | Category::Audit | Category::Emails | Category::Settings => true,
                     Category::Favorites => overview.favorite,
                     Category::Kind(kind) => overview.kind == kind,
                     Category::Authenticator => overview.has_totp,
@@ -542,7 +553,7 @@ impl VaultView {
                 match category {
                     Category::Trash => overview.trashed,
                     _ if overview.trashed => false,
-                    Category::All | Category::Generator | Category::Audit | Category::Settings => true,
+                    Category::All | Category::Generator | Category::Audit | Category::Emails | Category::Settings => true,
                     Category::Favorites => overview.favorite,
                     Category::Kind(kind) => overview.kind == kind,
                     Category::Authenticator => overview.has_totp,
@@ -589,6 +600,9 @@ impl VaultView {
             self.run_audit(cx);
         } else {
             self.forget_audit();
+        }
+        if category == Category::Emails {
+            self.load_emails(cx);
         }
         self.selected = None;
         self.select_first_visible(cx);
@@ -781,6 +795,7 @@ impl Render for VaultView {
             Category::Generator => page(self.generator.clone().into_any_element()),
             Category::Settings => page(self.render_settings(cx)),
             Category::Audit => page(self.render_audit(cx)),
+            Category::Emails => page(self.render_emails(window, cx)),
             Category::Authenticator if self.editor.is_none() => page(self.render_authenticators(cx)),
             _ if self.editor.is_none() && self.section_locked_here() => page(self.render_section_lock(cx)),
             _ => div()
@@ -861,6 +876,7 @@ fn nav_entries() -> Vec<NavEntry> {
     }
     entries.push(NavEntry { counted: false, ..entry("generator", "Sparkle", t("Generator"), Category::Generator, NavGroup::Tools) });
     entries.push(NavEntry { counted: false, ..entry("audit", "ShieldCheck", t("Security audit"), Category::Audit, NavGroup::Tools) });
+    entries.push(NavEntry { counted: false, ..entry("emails", "Mail", t("Email addresses"), Category::Emails, NavGroup::Tools) });
     entries
 }
 
@@ -1086,6 +1102,7 @@ impl VaultView {
             Category::Generator => t("Generator"),
             Category::Settings => t("Settings"),
             Category::Audit => t("Security audit"),
+            Category::Emails => t("Email addresses"),
         };
         let sort_chip = |id: &'static str, label: &'static str, sort: Sort| {
             let on = self.sort == sort;
