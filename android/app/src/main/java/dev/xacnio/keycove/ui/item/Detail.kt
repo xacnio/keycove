@@ -6,11 +6,12 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -98,7 +99,10 @@ import dev.xacnio.keycove.ui.Panel
 import dev.xacnio.keycove.ui.QuietButton
 import dev.xacnio.keycove.ui.StrengthBar
 import dev.xacnio.keycove.ui.rememberToast
+import androidx.compose.ui.input.pointer.pointerInput
 import kotlinx.coroutines.delay
+import kotlin.math.sign
+import kotlin.math.abs
 import kotlinx.coroutines.launch
 import uniffi.keycove_mobile.BackupCodeInfo
 import uniffi.keycove_mobile.CertificateInfo
@@ -840,15 +844,22 @@ private fun AppsRow(full: ItemFull) {
     }
 }
 
-/** Both sides of the card: tap to turn it over; its printed values copy themselves. */
+/** Both sides of the card: tap it or drag it sideways to turn it over; its printed values copy themselves. */
 @Composable
 private fun CardSection(full: ItemFull, actions: RowActions) {
     val info = full.card ?: return
     val card = full.input.card
     val digits = card.number.filter { it.isDigit() }
     val look = CardLook(info.colors, info.issuer, info.productLine, info.network)
-    var back by remember { mutableStateOf(false) }
-    val turn by animateFloatAsState(if (back) 180f else 0f, tween(450), label = "card")
+    // The card's turn in degrees: a multiple of 180 at rest, anything between while dragged.
+    val spin = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val turn = spin.value
+    val angle = ((turn % 360f) + 360f) % 360f
+    val back = angle > 90f && angle < 270f
+    fun flip(direction: Int = 1) {
+        scope.launch { spin.animateTo((Math.round(spin.value / 180f) + direction) * 180f, tween(450)) }
+    }
     val density = LocalDensity.current.density
     val numberLabel = stringResource(R.string.itm_card_number)
     val holderLabel = stringResource(R.string.itm_cardholder)
@@ -868,9 +879,29 @@ private fun CardSection(full: ItemFull, actions: RowActions) {
                     rotationY = turn
                     cameraDistance = 14f * density
                 }
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { back = !back },
+                .pointerInput(Unit) {
+                    // Dragging across the whole card turns it half way round; a quarter of that is enough.
+                    var start = 0f
+                    var moved = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = {
+                            start = Math.round(spin.value / 180f) * 180f
+                            moved = 0f
+                        },
+                        onDragEnd = {
+                            val direction = if (abs(moved) > size.width / 4f) sign(moved).toInt() else 0
+                            scope.launch { spin.animateTo(start + direction * 180f, tween(300)) }
+                        },
+                        onDragCancel = { scope.launch { spin.animateTo(start, tween(300)) } },
+                    ) { change, amount ->
+                        change.consume()
+                        moved += amount
+                        scope.launch { spin.snapTo(start + (moved / size.width * 180f).coerceIn(-180f, 180f)) }
+                    }
+                }
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { flip() },
         ) {
-            if (turn <= 90f) {
+            if (!back) {
                 CardFront(
                     look, digits, info.formatted, card.holder, card.expiry,
                     reveal = actions.revealed("card.number"),
@@ -921,7 +952,7 @@ private fun CardSection(full: ItemFull, actions: RowActions) {
                 style = MaterialTheme.typography.labelMedium,
                 modifier = Modifier.weight(1f),
             )
-            IconButton(onClick = { back = !back }) { Icon(Icons.Outlined.Flip, stringResource(R.string.itm_flip), tint = Palette.Dim) }
+            IconButton(onClick = { flip() }) { Icon(Icons.Outlined.Flip, stringResource(R.string.itm_flip), tint = Palette.Dim) }
         }
     }
 }

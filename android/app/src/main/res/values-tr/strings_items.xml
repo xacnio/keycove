@@ -23,7 +23,7 @@
     <string name="itm_copy_all">Tümünü kopyala</string>
     <string name="itm_password_history">Parola geçmişi</string>
     <string name="itm_replaced">%1$s değiştirildi</string>
-    <string name="itm_card_hint">Kopyalamak için karttaki numaraya, isme veya tarihe dokun. Kartı çevirmek için karta dokun.</string>
+    <string name="itm_card_hint">Kopyalamak için karttaki numaraya, isme veya tarihe dokun. Kartı çevirmek için karta dokun ya da yana sürükle.</string>
     <string name="itm_card_expired">Bu kartın süresi %1$s sonunda doldu. Yeni kartını aldıysan bilgileri güncelle.</string>
     <string name="itm_card_soon">Bu kartın süresi %1$s sonunda doluyor.</string>
     <string name="itm_flip">Kartı çevir</string>

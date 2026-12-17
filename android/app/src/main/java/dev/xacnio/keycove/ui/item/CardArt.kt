@@ -1,5 +1,12 @@
 package dev.xacnio.keycove.ui.item
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -145,10 +152,10 @@ internal fun CardFront(
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(s.dp(3f))) {
                     Caption(stringResource(R.string.itm_card_holder_caption), s)
                     Printed("holder", onCopy.takeIf { holder.isNotEmpty() }, s) {
-                        Text(
+                        FitText(
                             holder.ifEmpty { stringResource(R.string.itm_card_full_name) }.uppercase(),
                             fontFamily = Geist, fontWeight = FontWeight.Medium, fontSize = s.sp(12f),
-                            color = white(if (holder.isEmpty()) 0.45f else 0.92f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            color = white(if (holder.isEmpty()) 0.45f else 0.92f),
                         )
                     }
                 }
@@ -265,6 +272,22 @@ internal fun CardButton(icon: androidx.compose.ui.graphics.vector.ImageVector, o
 @Composable
 private fun Caption(text: String, s: Scale) {
     Text(text, fontFamily = Geist, fontWeight = FontWeight.Medium, fontSize = s.sp(8.5f), color = white(0.5f), maxLines = 1)
+}
+
+/** One line that shrinks down to [smallest] of its size to fit a long name, and only then ends in "…". */
+@Composable
+private fun FitText(text: String, fontFamily: FontFamily, fontWeight: FontWeight, fontSize: TextUnit, color: Color, smallest: Float = 0.62f) {
+    var scale by remember(text) { mutableFloatStateOf(1f) }
+    var settled by remember(text) { mutableStateOf(false) }
+    Text(
+        text, fontFamily = fontFamily, fontWeight = fontWeight, fontSize = fontSize * scale, color = color,
+        maxLines = 1, softWrap = false, overflow = if (scale <= smallest) TextOverflow.Ellipsis else TextOverflow.Clip,
+        onTextLayout = { layout ->
+            if (layout.hasVisualOverflow && scale > smallest) scale = maxOf(smallest, scale * 0.92f) else settled = true
+        },
+        // Hidden while it is still being sized, so a long name does not flash cut off first.
+        modifier = Modifier.drawWithContent { if (settled) drawContent() },
+    )
 }
 
 /** A printed value that copies itself when tapped. */
