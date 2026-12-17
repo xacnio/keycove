@@ -246,6 +246,8 @@ private fun SecretKeyScreen(secretKey: String, onDone: () -> Unit) {
 private fun RestoreScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     var file by remember { mutableStateOf<ByteArray?>(null) }
+    // From Drive: every vault in the account, newest first (file is the first one's).
+    var vaults by remember { mutableStateOf<List<CloudSync.Found>>(emptyList()) }
     var fileName by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var secretKey by remember { mutableStateOf("") }
@@ -276,12 +278,24 @@ private fun RestoreScreen(onBack: () -> Unit) {
             finding = true
             scope.launch {
                 try {
-                    val found = withContext(Dispatchers.IO) { CloudSync.findVault(token) }
-                    if (found == null) {
+                    val found = withContext(Dispatchers.IO) { CloudSync.findVaults(token) }
+                    val newest = found.firstOrNull()
+                    if (newest == null) {
                         error = noVault
                     } else {
-                        file = found.snapshot
-                        fileName = context.resources.getQuantityString(R.plurals.drive_found, found.devices, found.devices)
+                        vaults = found
+                        file = newest.snapshot
+                        val synced = runCatching {
+                            android.text.format.DateUtils.getRelativeTimeSpanString(
+                                java.time.Instant.parse(newest.modified).toEpochMilli(), System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS,
+                            ).toString()
+                        }.getOrDefault("")
+                        fileName = if (found.size > 1) {
+                            context.resources.getQuantityString(R.plurals.drive_found_many, found.size, found.size)
+                        } else {
+                            context.resources.getQuantityString(R.plurals.drive_found, newest.devices, newest.devices) +
+                                if (synced.isEmpty()) "" else " · $synced"
+                        }
                         driveToken = token
                         error = null
                     }
@@ -303,7 +317,21 @@ private fun RestoreScreen(onBack: () -> Unit) {
         busy = true
         scope.launch {
             try {
-                Session.work { joinFromBackup(bytes, password.toByteArray(), key) }
+                val candidates = if (driveToken != null && vaults.isNotEmpty()) vaults.map { it.snapshot } else listOf(bytes)
+                Session.work {
+                    // The first vault these credentials open; wrong for all of them: the last error.
+                    var failure: KeycoveException? = null
+                    for (candidate in candidates) {
+                        try {
+                            joinFromBackup(candidate, password.toByteArray(), key)
+                            failure = null
+                            break
+                        } catch (wrong: KeycoveException.WrongCredentials) {
+                            failure = wrong
+                        }
+                    }
+                    failure?.let { throw it }
+                }
                 Keys.saveSecretKey(key)
                 driveToken?.let { CloudSync.joined(it) }
                 Session.refresh()
@@ -342,7 +370,7 @@ private fun RestoreScreen(onBack: () -> Unit) {
                 .clip(FieldShape)
                 .background(Palette.Field)
                 .border(1.dp, if (file != null && driveToken == null) Palette.Accent else Palette.Line, FieldShape)
-                .clickable { driveToken = null; pick.launch(arrayOf("*/*")) }
+                .clickable { driveToken = null; vaults = emptyList(); pick.launch(arrayOf("*/*")) }
                 .padding(16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),

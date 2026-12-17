@@ -190,6 +190,10 @@
     <string name="picture_too_large">That picture is too large. Choose one under 25 MB.</string>
     <string name="picture_unreadable">Couldn’t read the picture.</string>
     <string name="picture_unknown">That file isn’t a picture Keycove can show. Choose a PNG, JPEG, WebP, BMP, or GIF.</string>
+    <plurals name="drive_found_many">
+        <item quantity="one">%d vault in this account</item>
+        <item quantity="other">%d vaults in this account; the one your password opens is used</item>
+    </plurals>
     <plurals name="drive_found">
         <item quantity="one">Vault from %d device</item>
         <item quantity="other">Vault from %d devices</item>

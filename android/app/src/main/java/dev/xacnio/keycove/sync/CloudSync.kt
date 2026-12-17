@@ -196,16 +196,23 @@ object CloudSync {
         }
     }
 
-    /** A vault found in the account, for setting up this phone from it. */
-    class Found(val snapshot: ByteArray, val devices: Int)
+    /** A vault found in the account, for setting up this phone from it: its newest snapshot. */
+    class Found(val snapshot: ByteArray, val devices: Int, val modified: String)
 
-    /** Blocking: the newest snapshot of the most recently synced vault in the account. */
-    fun findVault(token: String): Found? {
+    /**
+     * Blocking: every vault in the account, the most recently synced first. An account can hold
+     * more than one (a vault made again after a reset): setting up tries each with the
+     * credentials given, so the one they open is taken.
+     */
+    fun findVaults(token: String): List<Found> {
         val drive = Drive(token)
-        val snapshots = drive.list("kc-").filter { it.name.endsWith(SNAPSHOT) }
-        val newest = snapshots.maxByOrNull { it.modified } ?: return null
-        val vault = newest.name.removePrefix("kc-").substringBefore('-')
-        return Found(drive.download(newest.id), snapshots.count { it.name.startsWith("kc-$vault-") })
+        return drive.list("kc-").filter { it.name.endsWith(SNAPSHOT) }
+            .mapNotNull { file -> vaultOf(file.name)?.let { it to file } }
+            .groupBy({ it.first }, { it.second })
+            .values
+            .map { copies -> copies.maxBy { it.modified } to copies.size }
+            .sortedByDescending { it.first.modified }
+            .map { (newest, devices) -> Found(drive.download(newest.id), devices, newest.modified) }
     }
 
     /** After joining a vault found on Drive: keep syncing with it. */

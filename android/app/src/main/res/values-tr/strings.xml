@@ -184,6 +184,10 @@
     <string name="picture_too_large">Bu resim çok büyük. 25 MB’den küçük bir resim seç.</string>
     <string name="picture_unreadable">Resim okunamadı.</string>
     <string name="picture_unknown">Bu dosya Keycove’un gösterebileceği bir resim değil. PNG, JPEG, WebP, BMP ya da GIF seç.</string>
+    <plurals name="drive_found_many">
+        <item quantity="one">Bu hesapta %d kasa</item>
+        <item quantity="other">Bu hesapta %d kasa var; parolanın açtığı kullanılır</item>
+    </plurals>
     <plurals name="drive_found">
         <item quantity="one">%d cihazdan kasa</item>
         <item quantity="other">%d cihazdan kasa</item>
