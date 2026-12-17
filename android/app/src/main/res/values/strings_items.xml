@@ -58,6 +58,26 @@
         <item quantity="one">Added %1$d file</item>
         <item quantity="other">Added %1$d files</item>
     </plurals>
+    <string name="itm_view_file">Show</string>
+    <string name="itm_hide_file">Hide</string>
+    <string name="itm_preview_opening">Opening…</string>
+    <string name="itm_preview_unsupported">This kind of file can’t be shown here. Save it to open it.</string>
+    <string name="itm_preview_media">Videos and audio can’t be played here yet. Save the file to open it.</string>
+    <string name="itm_pdf_unreadable">This PDF can’t be read. It may be damaged or password-protected.</string>
+    <string name="itm_text_cut">The file is longer; only its beginning is shown.</string>
+    <plurals name="itm_pdf_hint">
+        <item quantity="one">%1$d page · Long-press the text to select it</item>
+        <item quantity="other">%1$d pages · Long-press the text to select it</item>
+    </plurals>
+    <plurals name="itm_pdf_no_text">
+        <item quantity="one">%1$d page · No selectable text</item>
+        <item quantity="other">%1$d pages · No selectable text</item>
+    </plurals>
+    <string name="itm_pdf_more">Showing the first %1$d of %2$d pages. Save the file to see the rest.</string>
+    <string name="itm_pdf_dark">Dark page</string>
+    <string name="itm_pdf_light">Light page</string>
+    <string name="itm_copy_all_text">Copy all text</string>
+    <string name="itm_text_copied">Text copied</string>
     <string name="itm_connect">Connect</string>
     <string name="itm_no_app">No app on this phone can open it.</string>
     <string name="itm_apps">Apps</string>

@@ -328,7 +328,7 @@ private fun DetailBody(id: String, full: ItemFull, actions: RowActions, files: F
             notes.forEach { field -> parts += { DetailRow(field, full, actions) } }
             RowsPanel(parts)
         }
-        if (full.files.isNotEmpty()) FilesPanel(full.files, item.trashed, files, previewOf = id.takeIf { item.kind == "document" })
+        if (full.files.isNotEmpty()) FilesPanel(full.files, item.trashed, files, itemId = id, previewOf = id.takeIf { item.kind == "document" })
         Row(
             Modifier.padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,

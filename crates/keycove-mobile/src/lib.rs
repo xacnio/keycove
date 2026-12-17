@@ -22,6 +22,7 @@ mod catalog;
 mod files;
 mod items;
 mod matching;
+mod pdf;
 mod section;
 mod tools;
 

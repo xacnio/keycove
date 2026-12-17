@@ -4422,6 +4422,7 @@ dependencies = [
  "keycove-core",
  "keycove-crypto",
  "keycove-i18n",
+ "keycove-pdf",
  "keycove-ssh",
  "serde_json",
  "uniffi",

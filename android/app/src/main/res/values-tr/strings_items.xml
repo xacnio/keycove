@@ -58,6 +58,26 @@
         <item quantity="one">%1$d dosya eklendi</item>
         <item quantity="other">%1$d dosya eklendi</item>
     </plurals>
+    <string name="itm_view_file">Göster</string>
+    <string name="itm_hide_file">Gizle</string>
+    <string name="itm_preview_opening">Açılıyor…</string>
+    <string name="itm_preview_unsupported">Bu tür dosyalar burada gösterilemiyor. Açmak için kaydet.</string>
+    <string name="itm_preview_media">Video ve ses henüz burada oynatılamıyor. Açmak için dosyayı kaydet.</string>
+    <string name="itm_pdf_unreadable">Bu PDF okunamıyor. Bozuk ya da parola korumalı olabilir.</string>
+    <string name="itm_text_cut">Dosya daha uzun; yalnızca başı gösteriliyor.</string>
+    <plurals name="itm_pdf_hint">
+        <item quantity="one">%1$d sayfa · Seçmek için yazıya uzun bas</item>
+        <item quantity="other">%1$d sayfa · Seçmek için yazıya uzun bas</item>
+    </plurals>
+    <plurals name="itm_pdf_no_text">
+        <item quantity="one">%1$d sayfa · Seçilebilir yazı yok</item>
+        <item quantity="other">%1$d sayfa · Seçilebilir yazı yok</item>
+    </plurals>
+    <string name="itm_pdf_more">%2$d sayfanın ilk %1$d tanesi gösteriliyor. Gerisi için dosyayı kaydet.</string>
+    <string name="itm_pdf_dark">Koyu sayfa</string>
+    <string name="itm_pdf_light">Açık sayfa</string>
+    <string name="itm_copy_all_text">Tüm yazıyı kopyala</string>
+    <string name="itm_text_copied">Yazı kopyalandı</string>
     <string name="itm_connect">Bağlan</string>
     <string name="itm_no_app">Bu telefonda bunu açabilecek bir uygulama yok.</string>
     <string name="itm_apps">Uygulamalar</string>

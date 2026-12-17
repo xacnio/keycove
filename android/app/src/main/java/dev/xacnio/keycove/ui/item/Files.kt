@@ -25,6 +25,8 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.InsertDriveFile
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -212,37 +214,26 @@ internal fun rememberFileActions(id: String, onChanged: () -> Unit): FileActions
 
 /** The item's files, each to save or remove, and a row that adds more. */
 @Composable
-internal fun FilesPanel(files: List<FileInfo>, trashed: Boolean, actions: FileActions, previewOf: String? = null) {
+internal fun FilesPanel(files: List<FileInfo>, trashed: Boolean, actions: FileActions, itemId: String? = null, previewOf: String? = null) {
     var removing by remember { mutableStateOf<FileInfo?>(null) }
-    // A file item's first picture, shown above its files.
-    val picture = files.firstOrNull { isImage(it.name) }.takeIf { previewOf != null }
-    var preview by remember(picture?.id) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(picture?.id) {
-        if (picture == null || previewOf == null) return@LaunchedEffect
-        preview = runCatching {
-            Session.work {
-                val bytes = readFile(previewOf, picture.id)
-                try {
-                    decodePreview(bytes)
-                } finally {
-                    bytes.fill(0)
-                }
-            }
-        }.getOrNull()
-    }
+    // A file item shows its file at once; a file on another item when its eye is tapped.
+    var showing by remember(previewOf, files.firstOrNull()?.id) { mutableStateOf(files.firstOrNull()?.id.takeIf { previewOf != null }) }
     Panel {
-        preview?.let { bitmap ->
-            Image(
-                bitmap,
-                contentDescription = picture?.name,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp).padding(12.dp).clip(RoundedCornerShape(8.dp)),
-            )
+        val shownFile = files.firstOrNull { it.id == showing }
+        if (shownFile != null && itemId != null) {
+            FilePreview(itemId, shownFile)
             HorizontalDivider(color = Palette.Line, thickness = 1.dp)
         }
         files.forEachIndexed { index, file ->
             if (index > 0) HorizontalDivider(color = Palette.Line, thickness = 1.dp)
-            FileRow(file, trashed, onSave = { actions.save(file) }, onRemove = { removing = file })
+            FileRow(
+                file,
+                trashed,
+                shown = showing == file.id,
+                onView = if (itemId != null && canShow(file.name)) ({ showing = if (showing == file.id) null else file.id }) else null,
+                onSave = { actions.save(file) },
+                onRemove = { removing = file },
+            )
         }
         if (!trashed) {
             HorizontalDivider(color = Palette.Line, thickness = 1.dp)
@@ -279,11 +270,11 @@ internal fun FilesPanel(files: List<FileInfo>, trashed: Boolean, actions: FileAc
 }
 
 @Composable
-private fun FileRow(file: FileInfo, trashed: Boolean, onSave: () -> Unit, onRemove: () -> Unit) {
+private fun FileRow(file: FileInfo, trashed: Boolean, shown: Boolean, onView: (() -> Unit)?, onSave: () -> Unit, onRemove: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clickable(onClick = onSave)
+            .clickable(onClick = onView ?: onSave)
             .heightIn(min = 60.dp)
             .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -305,6 +296,15 @@ private fun FileRow(file: FileInfo, trashed: Boolean, onSave: () -> Unit, onRemo
             val about = if (file.addedAt > 0) "${sizeText(file.size.toLong())} · ${relativeTime(file.addedAt)}" else sizeText(file.size.toLong())
             Text(about, color = Palette.Mute, style = MaterialTheme.typography.labelMedium)
         }
+        if (onView != null) {
+            IconButton(onClick = onView) {
+                Icon(
+                    if (shown) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                    stringResource(if (shown) R.string.itm_hide_file else R.string.itm_view_file),
+                    tint = Palette.Dim,
+                )
+            }
+        }
         IconButton(onClick = onSave) { Icon(Icons.Outlined.Download, stringResource(R.string.itm_save_file), tint = Palette.AccentText) }
         if (!trashed) {
             IconButton(onClick = onRemove) { Icon(Icons.Outlined.Delete, stringResource(R.string.itm_remove_file), tint = Palette.Dim) }
@@ -312,15 +312,9 @@ private fun FileRow(file: FileInfo, trashed: Boolean, onSave: () -> Unit, onRemo
     }
 }
 
-/** A picture scaled down to about 1600 px on its long side, so a large photo stays light. */
-private fun decodePreview(bytes: ByteArray): ImageBitmap? {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-    var sample = 1
-    while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 1600) sample *= 2
-    val options = BitmapFactory.Options().apply { inSampleSize = sample }
-    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
-}
+/** Whether a file of this name may be shown here; videos and audio aren't. */
+private fun canShow(name: String): Boolean =
+    name.lowercase().substringAfterLast('.', "") !in setOf("mp4", "mov", "mkv", "avi", "webm", "m4v", "mp3", "wav", "m4a", "ogg", "flac")
 
 private fun isImage(name: String): Boolean {
     val lower = name.lowercase()
