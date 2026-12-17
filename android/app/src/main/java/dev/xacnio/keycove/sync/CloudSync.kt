@@ -212,7 +212,12 @@ object CloudSync {
             .values
             .map { copies -> copies.maxBy { it.modified } to copies.size }
             .sortedByDescending { it.first.modified }
-            .map { (newest, devices) -> Found(drive.download(newest.id), devices, newest.modified) }
+            .map { (newest, devices) ->
+                if (dev.xacnio.keycove.BuildConfig.DEBUG) {
+                    android.util.Log.d("Keycove", "drive vault ${vaultOf(newest.name)} devices=$devices modified=${newest.modified}")
+                }
+                Found(drive.download(newest.id), devices, newest.modified)
+            }
     }
 
     /** After joining a vault found on Drive: keep syncing with it. */
