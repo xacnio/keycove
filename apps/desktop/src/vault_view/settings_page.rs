@@ -103,6 +103,9 @@ pub(super) struct State {
     pub(super) shortcut_error: Option<SharedString>,
     /// Where the background picture's blur and veil sliders were last drawn, for a click to
     /// find its level.
+    /// The master password asked before the Secret Key is shown, and what went wrong.
+    pub(super) kit_password: Entity<SecureInput>,
+    pub(super) kit_message: Option<SharedString>,
     pub(super) blur_track: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     pub(super) dim_track: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
 }
@@ -154,6 +157,15 @@ impl State {
                 }
             }
         }));
+        let kit_password = cx.new(|cx| SecureInput::new(t("Master password"), cx));
+        subscriptions.push(cx.subscribe_in(&kit_password, window, |this, _, event, _, cx| match event {
+            SecureInputEvent::Submit => this.show_secret_key(cx),
+            SecureInputEvent::Changed => {
+                if this.settings_page.kit_message.take().is_some() {
+                    cx.notify();
+                }
+            }
+        }));
         let shortcut_focus = cx.focus_handle();
         // Clicking elsewhere while recording gives the old shortcut back.
         subscriptions.push(cx.on_blur(&shortcut_focus, window, |this: &mut VaultView, _, cx| this.stop_recording(cx)));
@@ -180,6 +192,8 @@ impl State {
                 shortcut_focus,
                 recording: false,
                 shortcut_error: None,
+                kit_password,
+                kit_message: None,
                 blur_track: Default::default(),
                 dim_track: Default::default(),
             },
@@ -192,7 +206,8 @@ impl State {
         self.import = None;
         self.import_error = None;
         self.kaspersky = None;
-        for field in [&self.current, &self.new, &self.confirm, &self.kaspersky_password] {
+        self.kit_message = None;
+        for field in [&self.current, &self.new, &self.confirm, &self.kaspersky_password, &self.kit_password] {
             field.update(cx, |field, _| field.clear());
         }
     }
@@ -534,6 +549,7 @@ impl VaultView {
                 Some(self.render_section_settings(cx)),
                 self.render_ssh_agent(cx),
                 Some(self.render_password(cx)),
+                Some(self.render_secret_key(cx)),
             ]
             .into_iter()
             .flatten()

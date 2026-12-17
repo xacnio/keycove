@@ -38,6 +38,11 @@ pub fn save_secret_key(key: &AccountSecretKey) -> Result<(), String> {
     write_private(&secret_key_path(), &protected)
 }
 
+/// Removes the Secret Key from this device, when Keycove is reset.
+pub fn forget_secret_key() {
+    let _ = std::fs::remove_file(secret_key_path());
+}
+
 pub fn load_secret_key() -> Option<AccountSecretKey> {
     let protected = std::fs::read(secret_key_path()).ok()?;
     let plain = crate::platform::unprotect(&protected).ok()?;

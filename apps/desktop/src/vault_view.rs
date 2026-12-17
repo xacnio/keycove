@@ -39,10 +39,24 @@ mod quick_settings;
 mod save_offer;
 mod totp_offer;
 mod value_rows;
+mod vault_conflict;
 mod wifi_qr;
+mod kit_page;
 mod settings_page;
 mod site_icons;
 pub mod ssh_keys;
+
+/// What the open vault asks of the app around it.
+pub enum VaultEvent {
+    /// Put the vault staged next to this one (see `Vault::stage_replacement`) in its place: the
+    /// person chose another vault from Google Drive and its credentials opened it.
+    Replace {
+        vault_key: keycove_crypto::Key,
+        secret_key: keycove_crypto::AccountSecretKey,
+    },
+}
+
+impl gpui::EventEmitter<VaultEvent> for VaultView {}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Category {
@@ -408,6 +422,21 @@ impl VaultView {
                 self.toast = None;
             }
             "settings" => self.set_category(Category::Settings, cx),
+            "conflict" | "conflict-keep" | "conflict-take" => self.demo_conflict(page, window, cx),
+            "settings-key" | "settings-key-shown" => {
+                self.set_category(Category::Settings, cx);
+                self.settings_page.section = settings_page::Section::Security;
+                if page == "settings-key-shown" {
+                    self.revealed = Some(("secret-key".into(), Instant::now()));
+                }
+                let scroll = self.settings_page.scroll.clone();
+                cx.spawn(async move |_, cx| {
+                    cx.background_executor().timer(std::time::Duration::from_millis(600)).await;
+                    scroll.scroll_to_bottom();
+                    let _ = cx.update(|cx| cx.refresh_windows());
+                })
+                .detach();
+            }
             "settings-look" => {
                 self.set_category(Category::Settings, cx);
                 self.settings_page.section = settings_page::Section::Appearance;
@@ -837,6 +866,7 @@ impl Render for VaultView {
             .flex()
             .child(self.render_sidebar(cx))
             .child(div().flex_1().min_w_0().flex().child(main))
+            .children(self.render_conflict(cx))
             .children(self.toast.as_ref().map(|(text, _)| {
                 toast(text.clone(), SharedString::from(format!("toast-{}", self.toast_serial)))
             }))

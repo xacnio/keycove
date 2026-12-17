@@ -20,6 +20,7 @@ mod background;
 mod browser;
 mod join;
 mod quick_host;
+mod reset;
 mod ssh;
 
 pub const MIN_PASSWORD_CHARS: usize = 10;
@@ -42,6 +43,11 @@ enum Phase {
     },
     /// Setting this device up from a vault synced through Google Drive.
     Join(join::Stage),
+    /// Asking before Keycove is reset on this computer; the locked vault waits for a way back.
+    Reset {
+        vault: Option<Vault>,
+        word: Entity<InputState>,
+    },
     Open(Entity<VaultView>),
     /// The vault file could not be read.
     Broken(SharedString),
@@ -130,6 +136,11 @@ impl Keycove {
                 return app;
             }
             if let Some(vault) = crate::demo::open() {
+                if screen == "reset" {
+                    app.show_unlock(Some(vault.lock()), window, cx);
+                    app.show_reset(window, cx);
+                    return app;
+                }
                 if screen == "lock" || screen == "ssh-wait" || screen == "quick-locked" || screen.starts_with("browser-unlock") {
                     app.show_unlock(Some(vault.lock()), window, cx);
                     if screen == "ssh-wait" {
@@ -430,6 +441,7 @@ impl Keycove {
         crate::hello::arm(crate::hello::Slot::Vault, &vault.export_vault_key(), vault.header().vault_id);
         let settings = self.settings.clone();
         let view = cx.new(|cx| VaultView::new(vault, settings, window, cx));
+        self.watch_vault(&view, window, cx);
         self.last_input = Instant::now();
         self.phase = Phase::Open(view);
         self.sync_tray();
@@ -509,6 +521,7 @@ impl Render for Keycove {
             } => self.render_unlock(password, secret_key.as_ref(), cx),
             Phase::Kit { secret_key, saved, .. } => self.render_kit(secret_key, *saved, cx),
             Phase::Join(stage) => self.render_join(stage, cx),
+            Phase::Reset { word, .. } => self.render_reset(word, cx),
             Phase::Open(view) => view.clone().into_any_element(),
             Phase::Broken(error) => centered(
                 div()
@@ -523,6 +536,7 @@ impl Render for Keycove {
             Phase::Unlock { .. } => "screen-unlock",
             Phase::Kit { .. } => "screen-kit",
             Phase::Join(_) => "screen-join",
+            Phase::Reset { .. } => "screen-reset",
             Phase::Open(_) => "screen-open",
             Phase::Broken(_) => "screen-broken",
         };
@@ -650,7 +664,19 @@ impl Keycove {
                             .child(div().flex_1().child(t("Your computer restarted. Unlock once with your master password to use Windows Hello again."))),
                     )
                 })
-                .child(security_chips()),
+                .child(security_chips())
+                .child(
+                    div()
+                        .id("forgot")
+                        .mt(px(6.))
+                        .text_center()
+                        .text_size(px(11.5))
+                        .text_color(rgb(MUTE))
+                        .cursor_pointer()
+                        .hover(|style| style.text_color(rgb(DIM)))
+                        .child(t("Forgot your master password or Secret Key? Reset Keycove"))
+                        .on_click(cx.listener(|this, _, window, cx| this.show_reset(window, cx))),
+                ),
         )
     }
 

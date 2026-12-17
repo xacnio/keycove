@@ -27,8 +27,8 @@ const RETRY_AFTER: Duration = Duration::from_secs(60);
 
 pub(super) struct State {
     /// Held here between round trips; moved into the background during one.
-    drive: Option<Drive>,
-    email: Option<SharedString>,
+    pub(super) drive: Option<Drive>,
+    pub(super) email: Option<SharedString>,
     busy: bool,
     signing_in: Option<Arc<AtomicBool>>,
     /// Remote file id → modified time already merged.
@@ -43,6 +43,11 @@ pub(super) struct State {
     last_sync: Option<i64>,
     devices: usize,
     error: Option<SharedString>,
+    /// Another vault in the account: rounds stop until the person chooses.
+    pub(super) conflict: Option<super::vault_conflict::Conflict>,
+    /// A round has looked at the account since sign-in and found no other vault, so a copy
+    /// may go up without one.
+    checked: bool,
 }
 
 impl State {
@@ -62,6 +67,8 @@ impl State {
             last_sync: None,
             devices: 0,
             error: None,
+            conflict: None,
+            checked: false,
         }
     }
 }
@@ -88,7 +95,7 @@ impl VaultView {
         let (Some(vault), Some(_)) = (self.vault.as_ref(), self.cloud.drive.as_ref()) else {
             return;
         };
-        if self.cloud.busy {
+        if self.cloud.busy || self.cloud.conflict.is_some() {
             return;
         }
         let look_dirty = self.settings.sync_look
@@ -191,6 +198,18 @@ impl VaultView {
                 return None;
             }
         };
+        if !pulled.others.is_empty() {
+            // Another vault in the account: nothing merges or goes up until the person chooses.
+            if self.cloud.conflict.is_none() {
+                self.cloud.conflict = super::vault_conflict::Conflict::new(pulled.others);
+            }
+            self.cloud.drive = Some(drive);
+            self.cloud.busy = false;
+            self.cloud.changed_since = None;
+            cx.notify();
+            return None;
+        }
+        self.cloud.checked = true;
         let Some(vault) = self.vault.as_mut() else {
             // Locked meanwhile; the view is going away.
             self.cloud.drive = Some(drive);
@@ -290,7 +309,7 @@ impl VaultView {
 
     /// Uploads a last change on the way to locking, without holding the lock up.
     pub(super) fn flush_cloud(&mut self, cx: &mut Context<Self>) {
-        if self.cloud.busy {
+        if self.cloud.busy || self.cloud.conflict.is_some() || !self.cloud.checked {
             return;
         }
         let (Some(vault), Some(_)) = (self.vault.as_mut(), self.cloud.drive.as_ref()) else {
@@ -330,6 +349,8 @@ impl VaultView {
         }
         let text = if state.busy {
             t("Syncing…").into()
+        } else if state.conflict.is_some() {
+            t("Sync paused").into()
         } else if state.error.is_some() {
             t("Sync pending").into()
         } else if let Some(at) = state.last_sync {
@@ -375,6 +396,8 @@ impl VaultView {
                         this.cloud.look_remote = None;
                         this.cloud.look_synced_at = None;
                         this.cloud.uploaded = None;
+                        this.cloud.conflict = None;
+                        this.cloud.checked = false;
                         this.sync_now(cx);
                     }
                     Err(AuthError::Cancelled) => {}
@@ -393,7 +416,7 @@ impl VaultView {
         cx.notify();
     }
 
-    fn disconnect_drive(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn disconnect_drive(&mut self, cx: &mut Context<Self>) {
         if self.cloud.busy {
             return;
         }
@@ -405,6 +428,7 @@ impl VaultView {
         self.cloud.error = None;
         self.cloud.last_sync = None;
         self.cloud.devices = 0;
+        self.cloud.checked = false;
         self.notify_toast(t("Disconnected from Google Drive"), cx);
     }
 

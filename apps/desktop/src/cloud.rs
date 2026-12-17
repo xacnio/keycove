@@ -79,6 +79,58 @@ pub struct Pulled {
     pub picture: Option<RemoteFile>,
     /// The look file's sealed bytes, when it changed since the last look and `fetch_look` asked.
     pub look_bytes: Option<Vec<u8>>,
+    /// Other vaults synced into the same account, newest first. A round stops when there is
+    /// one: the person picks which vault the account keeps.
+    pub others: Vec<OtherVault>,
+}
+
+/// A different vault found in the account next to this one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OtherVault {
+    pub vault: VaultId,
+    /// How many devices uploaded a copy of it.
+    pub devices: usize,
+    /// When its newest copy was uploaded, as Google writes it (RFC 3339).
+    pub modified: String,
+}
+
+/// The vaults with copies in `files` other than `vault`, newest first.
+fn other_vaults(files: &[RemoteFile], vault: VaultId) -> Vec<OtherVault> {
+    let mut found: Vec<OtherVault> = Vec::new();
+    for file in files {
+        let Some(id) = vault_of(&file.name).filter(|id| *id != vault) else {
+            continue;
+        };
+        match found.iter_mut().find(|other| other.vault == id) {
+            Some(other) => {
+                other.devices += 1;
+                if file.modified > other.modified {
+                    other.modified = file.modified.clone();
+                }
+            }
+            None => found.push(OtherVault { vault: id, devices: 1, modified: file.modified.clone() }),
+        }
+    }
+    found.sort_by(|a, b| b.modified.cmp(&a.modified));
+    found
+}
+
+/// Deletes every file of `vault` from the account: its copies, look and picture.
+pub fn remove_vault(drive: &mut Drive, vault: VaultId) -> keycove_drive::Result<()> {
+    for file in drive.list(&prefix(vault))? {
+        drive.delete(&file.id)?;
+    }
+    Ok(())
+}
+
+/// The newest copy of `vault` in the account.
+pub fn newest_snapshot(drive: &mut Drive, vault: VaultId) -> keycove_drive::Result<Option<Vec<u8>>> {
+    let mut files: Vec<RemoteFile> = drive.list(&prefix(vault))?.into_iter().filter(|file| file.name.ends_with(EXTENSION)).collect();
+    files.sort_by(|a, b| b.modified.cmp(&a.modified));
+    match files.first() {
+        Some(file) => drive.download(&file.id).map(Some),
+        None => Ok(None),
+    }
 }
 
 pub fn pull(
@@ -88,11 +140,19 @@ pub fn pull(
     seen: &HashMap<String, String>,
     fetch_look: bool,
 ) -> keycove_drive::Result<Pulled> {
-    let all = drive.list(&prefix(vault))?;
+    // The whole account, so another vault synced into it shows up.
+    let everything = drive.list("kc-")?;
+    let others = other_vaults(&everything, vault);
+    let own_prefix = prefix(vault);
+    let all: Vec<RemoteFile> = everything.into_iter().filter(|file| file.name.starts_with(&own_prefix)).collect();
     let (look_name, picture_name) = (look_name(vault), picture_name(vault));
     let look = all.iter().find(|file| file.name == look_name).cloned();
     let picture = all.iter().find(|file| file.name == picture_name).cloned();
     let files: Vec<RemoteFile> = all.into_iter().filter(|file| file.name.ends_with(EXTENSION)).collect();
+    if !others.is_empty() {
+        // Nothing is merged or downloaded until the person has chosen.
+        return Ok(Pulled { files, fresh: Vec::new(), look, picture, look_bytes: None, others });
+    }
     let mut fresh = Vec::new();
     for file in &files {
         if file.name == own || seen.get(&file.id) == Some(&file.modified) {
@@ -105,7 +165,7 @@ pub fn pull(
         Some(file) if fetch_look && seen.get(&file.id) != Some(&file.modified) => Some(drive.download(&file.id)?),
         _ => None,
     };
-    Ok(Pulled { files, fresh, look, picture, look_bytes })
+    Ok(Pulled { files, fresh, look, picture, look_bytes, others })
 }
 
 /// A vault found in the account, for setting up this device from it.
@@ -150,6 +210,29 @@ mod tests {
         assert_eq!(vault_of("kc-zz-00.kcsnap"), None);
         assert_eq!(vault_of("other.txt"), None);
         assert!(name.starts_with(&prefix(vault)));
+    }
+
+    #[test]
+    fn finds_other_vaults_newest_first() {
+        let file = |name: String, modified: &str| RemoteFile { id: name.clone(), name, modified: modified.into(), size: 0 };
+        let (ours, older, newer) = (VaultId::from_bytes([1; 16]), VaultId::from_bytes([2; 16]), VaultId::from_bytes([3; 16]));
+        let device = |n: u8| format!("{}{EXTENSION}", format!("{n:02x}").repeat(16));
+        let files = vec![
+            file(format!("kc-{ours}-{}", device(1)), "2026-12-17T10:00:00Z"),
+            file(format!("kc-{older}-{}", device(2)), "2026-12-01T10:00:00Z"),
+            file(format!("kc-{older}-{}", device(3)), "2026-12-02T10:00:00Z"),
+            file(look_name(newer), "2026-12-17T11:00:00Z"),
+            file(format!("kc-{newer}-{}", device(4)), "2026-12-10T10:00:00Z"),
+        ];
+        let others = other_vaults(&files, ours);
+        assert_eq!(
+            others,
+            vec![
+                OtherVault { vault: newer, devices: 1, modified: "2026-12-10T10:00:00Z".into() },
+                OtherVault { vault: older, devices: 2, modified: "2026-12-02T10:00:00Z".into() },
+            ]
+        );
+        assert!(other_vaults(&files[..1], ours).is_empty());
     }
 
     #[test]
