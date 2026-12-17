@@ -142,4 +142,47 @@
     <string name="tools_gen_check_title">Parola dene</string>
     <string name="tools_gen_check_text">Ne kadar güçlü olduğunu görmek için bir parola yaz. Bu telefonda kalır, kaydedilmez.</string>
     <string name="tools_gen_check_field">Denenecek parola</string>
+    <string name="tools_emails_title">E-posta adresleri</string>
+    <string name="tools_emails_intro">Kullanıcı adlarından, kimliklerden ve e-posta alanlarından toplanan adresler. Sızıntı kontrolü isteğe bağlıdır: sorgulamak için her adres XposedOrNot\'a gönderilir, başka hiçbir şey bu telefondan çıkmaz. XposedOrNot saatte 25, günde 100 sorguya izin verir.</string>
+    <string name="tools_emails_credit">Sızıntı verisi:</string>
+    <string name="tools_emails_load_failed">Adresler listelenemedi: %1$s</string>
+    <string name="tools_emails_check_failed">Kontrol edilemedi: %1$s</string>
+    <string name="tools_emails_limited">XposedOrNot sorgu sınırına ulaşıldı. Daha sonra yeniden dene.</string>
+    <plurals name="tools_emails_limited_in">
+        <item quantity="one">XposedOrNot sorgu sınırına ulaşıldı. %1$d dk sonra yeniden dene.</item>
+        <item quantity="other">XposedOrNot sorgu sınırına ulaşıldı. %1$d dk sonra yeniden dene.</item>
+    </plurals>
+    <string name="tools_emails_none_found">Adreslerinin hiçbiri bilinen sızıntılarda görünmüyor</string>
+    <string name="tools_emails_breach_title">Adresler sızıntılarda aransın mı?</string>
+    <string name="tools_emails_breach_explain">Sorgulamak için her adres tek tek XposedOrNot\'a gönderilir. Başka hiçbir şey gönderilmez.</string>
+    <string name="tools_emails_check_rest">Kalan %1$d adresi kontrol et</string>
+    <string name="tools_emails_check_again">Yeniden kontrol et</string>
+    <plurals name="tools_emails_checked_clean">
+        <item quantity="one">%1$d adres kontrol edildi · hiçbiri bilinen sızıntılarda yok</item>
+        <item quantity="other">%1$d adres kontrol edildi · hiçbiri bilinen sızıntılarda yok</item>
+    </plurals>
+    <plurals name="tools_emails_checked_found">
+        <item quantity="one">%1$d adres kontrol edildi · %2$d tanesi bilinen sızıntılarda var</item>
+        <item quantity="other">%1$d adres kontrol edildi · %2$d tanesi bilinen sızıntılarda var</item>
+    </plurals>
+    <string name="tools_emails_empty_title">Henüz e-posta adresi yok</string>
+    <string name="tools_emails_empty_text">Kullanıcı adı olarak kullandığın ya da kimliklerde sakladığın adresler burada görünür.</string>
+    <plurals name="tools_emails_used_in">
+        <item quantity="one">%1$d kayıtta kullanılıyor</item>
+        <item quantity="other">%1$d kayıtta kullanılıyor</item>
+    </plurals>
+    <string name="tools_emails_failed">Kontrol edilemedi</string>
+    <string name="tools_emails_clean">Sızıntı yok</string>
+    <plurals name="tools_emails_breaches">
+        <item quantity="one">%1$d sızıntı</item>
+        <item quantity="other">%1$d sızıntı</item>
+    </plurals>
+    <string name="tools_emails_used_in_title">Kullanıldığı yerler</string>
+    <string name="tools_emails_known_breaches">Bilinen sızıntılar</string>
+    <plurals name="tools_emails_accounts">
+        <item quantity="one">%1$s hesap</item>
+        <item quantity="other">%1$s hesap</item>
+    </plurals>
+    <string name="tools_emails_passwords_readable">Şifreler okunabilir</string>
+    <string name="tools_emails_leaked">Sızanlar: %1$s</string>
 </resources>

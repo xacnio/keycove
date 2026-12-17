@@ -87,4 +87,6 @@
         <item quantity="other">%1$d öğe</item>
     </plurals>
     <string name="home_trash_empty_short">Boş</string>
+    <string name="home_emails">E-posta adresleri</string>
+    <string name="home_emails_text">Kullandığın bütün adresler ve sızıp sızmadıkları</string>
 </resources>

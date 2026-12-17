@@ -16,6 +16,7 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Fingerprint
+import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.GppGood
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.Lock
@@ -360,6 +361,14 @@ internal fun ToolsPage(tools: ToolsState, onOpen: (String) -> Unit) {
             Icons.Outlined.GppGood,
             Hue.Security,
             onClick = { onOpen("audit") },
+        ) { Chevron() }
+        RowDivider()
+        SettingRow(
+            stringResource(R.string.home_emails),
+            stringResource(R.string.home_emails_text),
+            Icons.Outlined.Email,
+            Hue.Autofill,
+            onClick = { onOpen("emails") },
         ) { Chevron() }
         RowDivider()
         SettingRow(

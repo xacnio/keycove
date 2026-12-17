@@ -142,4 +142,47 @@
     <string name="tools_gen_check_title">Check a password</string>
     <string name="tools_gen_check_text">Type a password to see how strong it is. It stays on this phone and isn’t saved.</string>
     <string name="tools_gen_check_field">Password to check</string>
+    <string name="tools_emails_title">Email addresses</string>
+    <string name="tools_emails_intro">Addresses from usernames, identities and email fields. Breach checks are optional: each address is sent to XposedOrNot to look it up. Nothing else leaves this phone. XposedOrNot allows 25 checks an hour and 100 a day.</string>
+    <string name="tools_emails_credit">Breach data:</string>
+    <string name="tools_emails_load_failed">Couldn’t list the addresses: %1$s</string>
+    <string name="tools_emails_check_failed">Couldn’t check: %1$s</string>
+    <string name="tools_emails_limited">XposedOrNot’s limit was reached. Try again later.</string>
+    <plurals name="tools_emails_limited_in">
+        <item quantity="one">XposedOrNot’s limit was reached. Try again in %1$d minute.</item>
+        <item quantity="other">XposedOrNot’s limit was reached. Try again in %1$d minutes.</item>
+    </plurals>
+    <string name="tools_emails_none_found">None of your addresses appeared in known breaches</string>
+    <string name="tools_emails_breach_title">Check addresses for breaches?</string>
+    <string name="tools_emails_breach_explain">Each address is sent to XposedOrNot, one at a time, to look it up. Nothing else is sent.</string>
+    <string name="tools_emails_check_rest">Check the other %1$d</string>
+    <string name="tools_emails_check_again">Check again</string>
+    <plurals name="tools_emails_checked_clean">
+        <item quantity="one">%1$d address checked · none found in known breaches</item>
+        <item quantity="other">%1$d addresses checked · none found in known breaches</item>
+    </plurals>
+    <plurals name="tools_emails_checked_found">
+        <item quantity="one">%1$d address checked · %2$d found in known breaches</item>
+        <item quantity="other">%1$d addresses checked · %2$d found in known breaches</item>
+    </plurals>
+    <string name="tools_emails_empty_title">No email addresses yet</string>
+    <string name="tools_emails_empty_text">Addresses you use as usernames or keep in identities show up here.</string>
+    <plurals name="tools_emails_used_in">
+        <item quantity="one">Used in %1$d item</item>
+        <item quantity="other">Used in %1$d items</item>
+    </plurals>
+    <string name="tools_emails_failed">Couldn’t check</string>
+    <string name="tools_emails_clean">No breaches</string>
+    <plurals name="tools_emails_breaches">
+        <item quantity="one">%1$d breach</item>
+        <item quantity="other">%1$d breaches</item>
+    </plurals>
+    <string name="tools_emails_used_in_title">Used in</string>
+    <string name="tools_emails_known_breaches">Known breaches</string>
+    <plurals name="tools_emails_accounts">
+        <item quantity="one">%1$s account</item>
+        <item quantity="other">%1$s accounts</item>
+    </plurals>
+    <string name="tools_emails_passwords_readable">Passwords readable</string>
+    <string name="tools_emails_leaked">Leaked: %1$s</string>
 </resources>

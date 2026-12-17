@@ -31,6 +31,7 @@ import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
@@ -421,6 +422,7 @@ internal fun OverflowMenu(expanded: Boolean, onDismiss: () -> Unit, section: Sec
         }
         entry(glyphIcon("Sparkle"), GeneratorColor, stringResource(R.string.home_generator), "generator")
         entry(glyphIcon("ShieldCheck"), Palette.Success, stringResource(R.string.home_audit), "audit")
+        entry(Icons.Outlined.Email, Palette.AccentText, stringResource(R.string.home_emails), "emails")
         entry(
             if (section.state == "open") Icons.Outlined.LockOpen else glyphIcon("Lock"),
             if (section.state == "locked") Palette.Warn else if (section.state == "open") Palette.Success else Palette.Dim,

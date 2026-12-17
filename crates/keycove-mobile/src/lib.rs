@@ -19,6 +19,7 @@ use zeroize::Zeroize;
 
 mod audit;
 mod catalog;
+mod emails;
 mod files;
 mod items;
 mod matching;

@@ -37,6 +37,7 @@ import dev.xacnio.keycove.ui.UnlockScreen
 import dev.xacnio.keycove.ui.VaultHome
 import dev.xacnio.keycove.ui.home.TrashScreen
 import dev.xacnio.keycove.ui.tools.AuditScreen
+import dev.xacnio.keycove.ui.tools.EmailsScreen
 import dev.xacnio.keycove.ui.tools.GeneratorScreen
 import dev.xacnio.keycove.ui.tools.SectionScreen
 
@@ -165,6 +166,7 @@ private fun Screen(top: String, autofillOn: Boolean, push: (String) -> Unit, pop
         top == "trash" -> TrashScreen(onBack = pop, onOpen = open)
         top == "settings" -> SettingsScreen(onBack = pop, onOpen = push)
         top == "audit" -> AuditScreen(onBack = pop, onOpen = open)
+        top == "emails" -> EmailsScreen(onBack = pop, onOpen = open)
         top == "section" -> SectionScreen(onBack = pop, onOpen = open)
         top == "generator" -> GeneratorScreen(onBack = pop)
         else -> VaultHome(
