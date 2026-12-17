@@ -186,7 +186,11 @@ object CloudSync {
         _status.value = Status()
         worker.execute {
             try {
-                GoogleAuth.token(app)?.let { Drive(it).revoke() }
+                GoogleAuth.token(app)?.let {
+                    Drive(it).revoke()
+                    // Otherwise Play services hands this dead token out again on the next connect.
+                    GoogleAuth.forget(app, it)
+                }
             } catch (_: Exception) {
             }
         }
@@ -228,7 +232,7 @@ object CloudSync {
             roundWith(Drive(token))
         } catch (failed: Drive.ApiError) {
             // An access token can die early; Play services hands out a new one.
-            if (failed.status == 401 && retryToken == null) round(GoogleAuth.token(app) ?: throw NeedsSignIn()) else throw failed
+            if (failed.status == 401 && retryToken == null) round(GoogleAuth.renewed(app, token) ?: throw NeedsSignIn()) else throw failed
         }
     }
 
