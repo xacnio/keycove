@@ -41,6 +41,7 @@ fn main() {
     keycove_i18n::set(settings.lang());
     theme::set_accent(&settings.accent);
     theme::set_backdrop(&settings.backdrop);
+    theme::set_picture_look(settings.picture_blur, settings.picture_dim);
     let hidden = launch.hidden;
     Application::new()
         .with_assets(theme::Assets)

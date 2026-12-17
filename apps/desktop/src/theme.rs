@@ -321,21 +321,117 @@ pub fn wallpaper() -> Wallpaper {
         .unwrap_or(Wallpaper::Clouds(Backdrop::Aurora))
 }
 
+/// How much a background picture is blurred and darkened, in percent; set from the settings.
+static PICTURE_BLUR: AtomicU32 = AtomicU32::new(0);
+static PICTURE_DIM: AtomicU32 = AtomicU32::new(DEFAULT_DIM as u32);
+/// The veil's strength a fresh install starts with: what pictures always had.
+pub const DEFAULT_DIM: u8 = 50;
+
+pub fn set_picture_look(blur: u8, dim: u8) {
+    PICTURE_BLUR.store(u32::from(blur.min(100)), Ordering::Relaxed);
+    PICTURE_DIM.store(u32::from(dim.min(100)), Ordering::Relaxed);
+}
+
+/// The blurred copy of the picture on show, keyed by wallpaper id and blur level, and the key
+/// being made now. GPUI cannot blur an image as it draws it, so the copy is made once, off the
+/// main thread, and drawn in its place.
+static BLURRED: std::sync::Mutex<(Option<(String, std::sync::Arc<gpui::RenderImage>)>, Option<String>)> =
+    std::sync::Mutex::new((None, None));
+
+/// The picture's longer side is brought down to this before blurring: it is blurred anyway, and
+/// a smaller one blurs quickly.
+const BLUR_SIZE: u32 = 960;
+
+/// The blurred picture for `key`, if it is ready; otherwise starts making it and gives `None`.
+fn blurred_picture(chosen: &Wallpaper, blur: u32, cx: &mut gpui::App) -> Option<std::sync::Arc<gpui::RenderImage>> {
+    let key = format!("{}#{blur}", chosen.id());
+    let mut cache = BLURRED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some((made, image)) = &cache.0
+        && *made == key
+    {
+        return Some(image.clone());
+    }
+    if cache.1.as_deref() == Some(key.as_str()) {
+        return None;
+    }
+    cache.1 = Some(key.clone());
+    drop(cache);
+    let chosen = chosen.clone();
+    cx.spawn(async move |cx| {
+        let made = cx
+            .background_executor()
+            .spawn(async move { picture_bytes(&chosen).and_then(|bytes| blur_picture(&bytes, blur)) })
+            .await;
+        let mut cache = BLURRED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if cache.1.as_deref() != Some(key.as_str()) {
+            // A newer level was asked for meanwhile; it makes its own.
+            return;
+        }
+        cache.1 = None;
+        let old = match made {
+            Some(image) => cache.0.replace((key, std::sync::Arc::new(image))),
+            None => None,
+        };
+        drop(cache);
+        let _ = cx.update(|cx| {
+            if let Some((_, old)) = old {
+                // Its texture would otherwise stay on the graphics card.
+                cx.drop_image(old, None);
+            }
+            cx.refresh_windows();
+        });
+    })
+    .detach();
+    None
+}
+
+/// The picture's file, from the app itself or the data folder.
+fn picture_bytes(wallpaper: &Wallpaper) -> Option<Vec<u8>> {
+    match wallpaper {
+        Wallpaper::Clouds(_) => None,
+        Wallpaper::Photo(name) => BACKGROUNDS.get_file(format!("{name}.jpg")).map(|file| file.contents().to_vec()),
+        Wallpaper::Custom(name) => std::fs::read(crate::store::data_dir().join("backgrounds").join(name)).ok(),
+    }
+}
+
+/// `bytes` shrunk and blurred by `blur` percent, ready for GPUI (which wants BGRA).
+fn blur_picture(bytes: &[u8], blur: u32) -> Option<gpui::RenderImage> {
+    let picture = image::load_from_memory(bytes).ok()?;
+    let small = picture.resize(BLUR_SIZE, BLUR_SIZE, image::imageops::FilterType::Triangle).into_rgba8();
+    // At full strength the blur is about a twentieth of the picture's width.
+    let mut blurred = image::imageops::fast_blur(&small, blur as f32 * 0.45);
+    for pixel in blurred.chunks_exact_mut(4) {
+        pixel.swap(0, 2);
+    }
+    Some(gpui::RenderImage::new(vec![image::Frame::new(blurred)]))
+}
+
 /// Behind the main window's content: the chosen picture under a dark veil, or the clouds.
-pub fn wallpaper_layer() -> AnyElement {
+pub fn wallpaper_layer(cx: &mut gpui::App) -> AnyElement {
     let chosen = wallpaper();
     match (chosen.image(), &chosen) {
-        (Some(source), _) => div()
-            .absolute()
-            .inset_0()
-            .child(gpui::img(source).absolute().inset_0().size_full().object_fit(gpui::ObjectFit::Cover))
-            // The veil keeps text readable on a bright picture.
-            .child(div().absolute().inset_0().bg(linear_gradient(
-                180.,
-                linear_color_stop(hsla(0., 0., 0., 0.42), 0.),
-                linear_color_stop(hsla(0., 0., 0., 0.58), 1.),
-            )))
-            .into_any_element(),
+        (Some(source), _) => {
+            let blur = PICTURE_BLUR.load(Ordering::Relaxed);
+            // The sharp picture shows until the blurred one is ready.
+            let source = match blur {
+                0 => source,
+                _ => blurred_picture(&chosen, blur, cx).map_or(source, gpui::ImageSource::Render),
+            };
+            let dim = PICTURE_DIM.load(Ordering::Relaxed) as f32 / 100.;
+            div()
+                .absolute()
+                .inset_0()
+                .child(gpui::img(source).absolute().inset_0().size_full().object_fit(gpui::ObjectFit::Cover))
+                // The veil keeps text readable on a bright picture; a little darker at the bottom.
+                .when(dim > 0., |layer| {
+                    layer.child(div().absolute().inset_0().bg(linear_gradient(
+                        180.,
+                        linear_color_stop(hsla(0., 0., 0., dim * 0.84), 0.),
+                        linear_color_stop(hsla(0., 0., 0., (dim * 1.16).min(1.)), 1.),
+                    )))
+                })
+                .into_any_element()
+        }
         (None, Wallpaper::Clouds(backdrop)) => aurora(*backdrop).into_any_element(),
         (None, _) => div().into_any_element(),
     }

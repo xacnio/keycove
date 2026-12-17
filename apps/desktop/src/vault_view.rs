@@ -408,6 +408,15 @@ impl VaultView {
                 self.toast = None;
             }
             "settings" => self.set_category(Category::Settings, cx),
+            "settings-look" => {
+                self.set_category(Category::Settings, cx);
+                self.settings_page.section = settings_page::Section::Appearance;
+                theme::set_backdrop("photo:nebula");
+                self.settings.backdrop = "photo:nebula".into();
+                self.settings.picture_blur = 40;
+                self.settings.picture_dim = 30;
+                theme::set_picture_look(40, 30);
+            }
             "settings-ssh" => {
                 self.settings.hidden_nav.retain(|id| id != "ssh_key");
                 self.set_category(Category::Settings, cx);

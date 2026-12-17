@@ -101,6 +101,10 @@ pub(super) struct State {
     pub(super) shortcut_focus: gpui::FocusHandle,
     pub(super) recording: bool,
     pub(super) shortcut_error: Option<SharedString>,
+    /// Where the background picture's blur and veil sliders were last drawn, for a click to
+    /// find its level.
+    pub(super) blur_track: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
+    pub(super) dim_track: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
 }
 
 struct Preview {
@@ -176,6 +180,8 @@ impl State {
                 shortcut_focus,
                 recording: false,
                 shortcut_error: None,
+                blur_track: Default::default(),
+                dim_track: Default::default(),
             },
             subscriptions,
         )

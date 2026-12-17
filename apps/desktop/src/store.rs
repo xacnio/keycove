@@ -99,6 +99,10 @@ pub struct Settings {
     /// When the accent or background last changed, here or on another device (Unix ms). The
     /// newer look wins.
     pub look_changed_at: i64,
+    /// How much a background picture is blurred, in percent. Kept on this device only.
+    pub picture_blur: u8,
+    /// How much a background picture is darkened, in percent. Kept on this device only.
+    pub picture_dim: u8,
 }
 
 impl Settings {
@@ -129,6 +133,8 @@ impl Default for Settings {
             backdrop: crate::theme::Backdrop::Aurora.id().to_owned(),
             sync_look: true,
             look_changed_at: 0,
+            picture_blur: 0,
+            picture_dim: crate::theme::DEFAULT_DIM,
         }
     }
 }

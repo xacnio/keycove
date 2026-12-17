@@ -553,7 +553,7 @@ impl Render for Keycove {
             }))
             .on_mouse_move(cx.listener(|this, _, _, _| this.touch()))
             // Behind everything, for the glass surfaces to show.
-            .child(theme::wallpaper_layer())
+            .child(theme::wallpaper_layer(cx))
             .child(titlebar(open, cx.listener(|this, _, window, cx| this.lock(window, cx)), window))
             .child(div().relative().flex_1().min_h_0().child(body))
             .children(self.render_ssh_waiting())

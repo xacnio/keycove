@@ -5,7 +5,10 @@ use super::VaultView;
 use super::settings_page::section;
 use crate::theme::{self, Backdrop, MUTE, TEXT, Wallpaper, accent, icon, px};
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, FontWeight, PathPromptOptions, SharedString, Window, div, rgb};
+use gpui::{
+    AnyElement, Bounds, Context, DragMoveEvent, FontWeight, MouseButton, MouseDownEvent, PathPromptOptions, Pixels,
+    SharedString, Window, canvas, div, relative, rgb,
+};
 use std::path::{Path, PathBuf};
 
 /// Pictures larger than this are refused: a background has no use for more.
@@ -17,7 +20,49 @@ const CUSTOM_PREFIX: &str = "background-";
 const TILE_WIDTH: f32 = 132.;
 const TILE_HEIGHT: f32 = 76.;
 
+/// The background picture's two levels, each on a slider.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Level {
+    Blur,
+    Dim,
+}
+
+/// A slider's thumb being dragged.
+struct LevelDrag(Level);
+
+impl Render for LevelDrag {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        gpui::Empty
+    }
+}
+
+/// The level under `x` on a slider drawn at `bounds`, in steps of 5.
+fn level_at(bounds: Bounds<Pixels>, x: Pixels) -> Option<u8> {
+    let width = bounds.size.width;
+    if width <= gpui::px(0.) {
+        return None;
+    }
+    let fraction = ((x - bounds.left()) / width).clamp(0., 1.);
+    Some(((fraction * 20.).round() * 5.) as u8)
+}
+
 impl VaultView {
+    fn set_level(&mut self, level: Level, value: u8, cx: &mut Context<Self>) {
+        let now = match level {
+            Level::Blur => self.settings.picture_blur,
+            Level::Dim => self.settings.picture_dim,
+        };
+        if now == value {
+            return;
+        }
+        self.set_setting(cx, |settings| match level {
+            Level::Blur => settings.picture_blur = value,
+            Level::Dim => settings.picture_dim = value,
+        });
+        theme::set_picture_look(self.settings.picture_blur, self.settings.picture_dim);
+        cx.refresh_windows();
+    }
+
     fn set_accent(&mut self, id: &'static str, window: &mut Window, cx: &mut Context<Self>) {
         self.set_setting(cx, |settings| {
             settings.accent = id.to_owned();
@@ -134,6 +179,73 @@ impl VaultView {
             .into_any_element()
     }
 
+    /// A slider from 0 to 100: click anywhere on it, or drag.
+    fn level_slider(&self, level: Level, value: u8, cx: &mut Context<Self>) -> impl IntoElement {
+        let track = match level {
+            Level::Blur => self.settings_page.blur_track.clone(),
+            Level::Dim => self.settings_page.dim_track.clone(),
+        };
+        let fraction = f32::from(value.min(100)) / 100.;
+        const THUMB: f32 = 18.;
+        div()
+            .id(match level {
+                Level::Blur => "level-blur",
+                Level::Dim => "level-dim",
+            })
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h(px(24.))
+            .flex()
+            .items_center()
+            .cursor_pointer()
+            .child({
+                let track = track.clone();
+                canvas(move |bounds, _, _| track.set(bounds), |_, _, _, _| {}).absolute().inset_0()
+            })
+            .child(
+                div()
+                    .w_full()
+                    .h(px(4.))
+                    .rounded_full()
+                    .bg(theme::alpha(TEXT, 0.12))
+                    .child(div().h_full().w(relative(fraction)).rounded_full().bg(theme::accent_fill())),
+            )
+            .child(
+                // The thumb's centre sits on the level; it stays inside at both ends.
+                div()
+                    .absolute()
+                    .top(px((24. - THUMB) / 2.))
+                    .left(relative(fraction))
+                    .ml(px(-THUMB * fraction))
+                    .size(px(THUMB))
+                    .rounded_full()
+                    // Filled circles, no border: GPUI smooths a fill's edge better than a ring's.
+                    .bg(rgb(0xffffff))
+                    .shadow(theme::accent_glow())
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(div().size(px(8.)).rounded_full().bg(rgb(accent()))),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    if let Some(value) = level_at(track.get(), event.position.x) {
+                        this.set_level(level, value, cx);
+                    }
+                }),
+            )
+            .on_drag(LevelDrag(level), |drag, _, _, cx| cx.new(|_| LevelDrag(drag.0)))
+            .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<LevelDrag>, _, cx| {
+                if event.drag(cx).0 == level
+                    && let Some(value) = level_at(event.bounds, event.event.position.x)
+                {
+                    this.set_level(level, value, cx);
+                }
+            }))
+    }
+
     pub(super) fn render_wallpaper(&self, cx: &mut Context<Self>) -> AnyElement {
         let current = theme::wallpaper();
         let tile = |id: String, label: &'static str, preview: AnyElement, wallpaper: Wallpaper| {
@@ -207,11 +319,47 @@ impl VaultView {
                 .child(div().text_size(px(11.5)).text_color(rgb(MUTE)).child(t("Choose a picture…")))
                 .into_any_element(),
         );
+        let picture = current.image().is_some();
+        let level = |label: &'static str, level: Level, value: u8, cx: &mut Context<Self>| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(14.))
+                .child(div().w(px(110.)).flex_shrink_0().text_size(px(12.5)).child(label))
+                .child(self.level_slider(level, value, cx))
+                .child(
+                    div()
+                        .w(px(40.))
+                        .flex_shrink_0()
+                        .text_right()
+                        .text_size(px(12.))
+                        .text_color(rgb(MUTE))
+                        .child(tr!("{value}%", value)),
+                )
+        };
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .child(div().flex().flex_wrap().gap(px(12.)).children(tiles))
+            .when(picture, |body| {
+                body.child(
+                    div()
+                        .pt(px(14.))
+                        .border_t_1()
+                        .border_color(theme::edge())
+                        .flex()
+                        .flex_col()
+                        .gap(px(12.))
+                        .child(level(t("Blur"), Level::Blur, self.settings.picture_blur, cx))
+                        .child(level(t("Darken"), Level::Dim, self.settings.picture_dim, cx)),
+                )
+            });
         section(
             "Image",
             t("Background"),
-            t("Colour clouds, a picture that comes with Keycove, or one of your own. Pictures are darkened so text stays readable."),
-            div().flex().flex_wrap().gap(px(12.)).children(tiles).into_any_element(),
+            t("Colour clouds, a picture that comes with Keycove, or one of your own. Pictures can be blurred and darkened so text stays readable."),
+            body.into_any_element(),
         )
     }
 }
