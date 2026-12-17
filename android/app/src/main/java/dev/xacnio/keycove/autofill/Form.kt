@@ -135,7 +135,12 @@ private class Walker {
 fun domainOf(text: String): String? {
     val trimmed = text.trim()
     if (trimmed.isEmpty() || ' ' in trimmed) return null
-    val host = trimmed.substringAfter("://").substringBefore('/').substringBefore('?').substringBefore('#').substringBefore(':')
+    // The scheme only when it starts the address: one later on is part of it (a sign-in page's
+    // `continue=https://…` would otherwise pass for the site).
+    val scheme = trimmed.indexOf("://")
+    val separator = trimmed.indexOfFirst { it == '/' || it == '?' || it == '#' }
+    val rest = if (scheme >= 0 && (separator < 0 || scheme < separator)) trimmed.substring(scheme + 3) else trimmed
+    val host = rest.substringBefore('/').substringBefore('?').substringBefore('#').substringAfterLast('@').substringBefore(':')
     return host.lowercase(Locale.ROOT).takeIf { '.' in it && it.length >= 4 }
 }
 

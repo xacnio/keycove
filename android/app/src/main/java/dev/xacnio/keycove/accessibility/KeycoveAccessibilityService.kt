@@ -31,6 +31,7 @@ import uniffi.keycove_mobile.Item
 import uniffi.keycove_mobile.KeycoveException
 import uniffi.keycove_mobile.credentials
 import uniffi.keycove_mobile.findLogins
+import android.text.InputType
 import uniffi.keycove_mobile.isUnlocked
 import uniffi.keycove_mobile.items
 import java.util.Locale
@@ -153,12 +154,16 @@ class KeycoveAccessibilityService : AccessibilityService() {
             hideBubble()
             return
         }
-        if (Features.bubbleOnlyLogins && !focused.isPassword && !hasPassword(root)) {
+        val domain = urlBar?.text?.toString()?.let(::domainOf)
+        if (Browsers.isBrowser(app) && domain == null) {
             hideBubble()
             return
         }
-        val domain = urlBar?.text?.toString()?.let(::domainOf)
-        if (Browsers.isBrowser(app) && domain == null) {
+        // A login also starts with its username alone (Google, Microsoft: the password comes on
+        // the next page), so a field that says it is one counts, as does a site with a login saved.
+        if (Features.bubbleOnlyLogins && !focused.isPassword && !hasPassword(root) &&
+            !looksLikeUsername(focused) && !hasSavedLogin(Target(app, domain))
+        ) {
             hideBubble()
             return
         }
@@ -196,6 +201,32 @@ class KeycoveAccessibilityService : AccessibilityService() {
     }
 
     private fun hasPassword(root: AccessibilityNodeInfo): Boolean = editables(root).any { it.isPassword }
+
+    /** An email or username field, by its type or by what it says it is (its hint, id, label). */
+    private fun looksLikeUsername(node: AccessibilityNodeInfo): Boolean {
+        val variation = node.inputType and InputType.TYPE_MASK_VARIATION
+        if (node.inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT &&
+            (variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS || variation == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS)
+        ) {
+            return true
+        }
+        val described = listOfNotNull(node.hintText, node.viewIdResourceName, node.contentDescription, node.text.takeIf { node.isShowingHintText })
+            .joinToString(" ")
+            .lowercase(Locale.ROOT)
+        return USERNAME_WORDS.any { it in described } && NOT_USERNAME_WORDS.none { it in described }
+    }
+
+    /** Whether the vault (when open) has a login for [at]; asked once a minute per form. */
+    private fun hasSavedLogin(at: Target): Boolean {
+        if (!isUnlocked()) return false
+        val now = SystemClock.elapsedRealtime()
+        savedLogins?.let { (target, found, time) -> if (target == at && now - time < 60_000) return found }
+        val found = runCatching { findLogins(at.domain, at.packageName.takeIf { at.domain == null }).isNotEmpty() }.getOrDefault(false)
+        savedLogins = Triple(at, found, now)
+        return found
+    }
+
+    private var savedLogins: Triple<Target, Boolean, Long>? = null
 
     /** The editable fields of the window in screen order, at most a few hundred nodes deep. */
     private fun editables(root: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
@@ -620,6 +651,11 @@ class KeycoveAccessibilityService : AccessibilityService() {
             "otp", "2fa", "totp", "mfa", "one-time", "one time", "onetime", "verification", "verify",
             "authenticator", "doğrulama", "dogrulama", "tek kullanımlık", "güvenlik kodu",
         )
+        private val USERNAME_WORDS = listOf(
+            "email", "e-mail", "e_mail", "mail", "user", "login", "log in", "log_in", "signin", "sign in", "sign_in",
+            "identifier", "account", "kullanıcı", "kullanici", "e-posta", "eposta", "oturum", "giriş", "giris",
+        )
+        private val NOT_USERNAME_WORDS = listOf("search", "arama", "query", "newsletter", "bülten", "subscribe", "abone")
         private val NOT_CODE_WORDS = listOf("promo", "coupon", "kupon", "zip", "postal", "posta", "country", "ülke", "referral", "invite", "davet", "discount", "indirim")
 
         /** Called by [PickerActivity] once the vault is unlocked: open the list again by the form. */
