@@ -143,12 +143,7 @@ impl State {
         let current = field(t("Current master password"), cx);
         let new = field(t("New master password (at least 10 characters)"), cx);
         let confirm = field(t("Confirm new password"), cx);
-        // Kaspersky's own field reads AltGr characters (@, €, { on a Turkish keyboard) as typed.
-        let kaspersky_password = cx.new(|cx| {
-            let mut input = SecureInput::new(t("Kaspersky main password"), cx);
-            input.system_text = true;
-            input
-        });
+        let kaspersky_password = cx.new(|cx| SecureInput::new(t("Kaspersky main password"), cx));
         subscriptions.push(cx.subscribe_in(&kaspersky_password, window, |this, _, event, _, cx| match event {
             SecureInputEvent::Submit => this.open_kaspersky(cx),
             SecureInputEvent::Changed => {
@@ -518,11 +513,11 @@ impl VaultView {
             cx.notify();
             return;
         };
-        let current = self.settings_page.current.update(cx, |field, _| field.take());
+        let current = self.settings_page.current.update(cx, |field, _| field.take_typed());
         let Some(vault) = self.vault.as_mut() else {
             return;
         };
-        let result = match vault.verify_password(&current, &secret_key) {
+        let result = match current.verify(vault, &secret_key) {
             Ok(true) => {
                 let new = self.settings_page.new.update(cx, |field, _| field.take());
                 vault.change_password(&new, &secret_key).map(|()| true)

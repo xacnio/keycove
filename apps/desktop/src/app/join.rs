@@ -199,7 +199,7 @@ impl Keycove {
         };
         let drive = drive.take();
         let snapshot = found.snapshot.clone();
-        let secret = password.update(cx, |field, _| field.take());
+        let typed = password.update(cx, |field, _| field.take_typed());
         self.busy = true;
         self.error = None;
         cx.notify();
@@ -207,7 +207,15 @@ impl Keycove {
             let (result, key) = cx
                 .background_executor()
                 .spawn(async move {
-                    let result = Vault::join(&store::vault_path(), &snapshot, &secret, &key);
+                    let result = typed
+                        .attempt(|password| Vault::join(&store::vault_path(), &snapshot, password, &key))
+                        .map(|(mut vault, old_reading)| {
+                            // Made with the old reading of the keys: the typed password from now on.
+                            if old_reading {
+                                let _ = vault.change_password(&typed.text, &key);
+                            }
+                            vault
+                        });
                     (result, key)
                 })
                 .await;

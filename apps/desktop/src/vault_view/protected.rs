@@ -180,20 +180,43 @@ impl VaultView {
         let Some(secret_key) = store::load_secret_key() else {
             return;
         };
-        let password = self.protected.password.update(cx, |field, _| field.take());
+        let typed = self.protected.password.update(cx, |field, _| field.take_typed());
         self.protected.busy = true;
         cx.notify();
         cx.spawn(async move |this, cx| {
+            // With the old reading of the keys too (see `Typed`): one more derivation, only then.
             let derived = cx
                 .background_executor()
-                .spawn(async move { SectionPassword::derive(params, &password, &secret_key) })
+                .spawn(async move {
+                    let typed_password = SectionPassword::derive(params, &typed.text, &secret_key)?;
+                    let old = match &typed.legacy {
+                        Some(legacy) => Some(SectionPassword::derive(params, legacy, &secret_key)?),
+                        None => None,
+                    };
+                    // Ready for moving it over to the typed password if the old reading opens it.
+                    let renewed = match old {
+                        Some(_) => Some(SectionPassword::new(&typed.text, &secret_key)?),
+                        None => None,
+                    };
+                    Ok::<_, Error>((typed_password, old, renewed))
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.protected.busy = false;
                 let Some(vault) = this.vault.as_mut() else {
                     return;
                 };
-                match derived.and_then(|password| vault.unlock_section(&password)) {
+                let opened = derived.and_then(|(typed_password, old, renewed)| match vault.unlock_section(&typed_password) {
+                    Err(Error::WrongCredentials) if old.is_some() => {
+                        vault.unlock_section(old.as_ref().expect("checked"))?;
+                        if let Some(renewed) = renewed {
+                            let _ = vault.change_section_password(&renewed);
+                        }
+                        Ok(())
+                    }
+                    other => other,
+                });
+                match opened {
                     Ok(()) => this.section_opened(cx),
                     Err(Error::WrongCredentials) => this.protected.unlock_message = Some(t("Incorrect password.").into()),
                     Err(error) => this.protected.unlock_message = Some(tr!("Couldn’t open: {error}", error).into()),

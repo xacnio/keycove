@@ -144,7 +144,7 @@ impl VaultView {
             cx.notify();
             return;
         };
-        let secret = password.update(cx, |field, _| field.take());
+        let typed = password.update(cx, |field, _| field.take_typed());
         let Some(mut drive) = self.cloud.drive.take() else {
             return;
         };
@@ -164,7 +164,10 @@ impl VaultView {
                         let snapshot = cloud::newest_snapshot(&mut drive, other)
                             .map_err(|error| error.to_string())?
                             .ok_or_else(|| t("That vault is no longer on Google Drive.").to_owned())?;
-                        let vault_key = Vault::stage_replacement(&store::vault_path(), &snapshot, &secret, &key)
+                        // An old reading of the keys moves to the typed password at the next unlock.
+                        let vault_key = typed
+                            .attempt(|password| Vault::stage_replacement(&store::vault_path(), &snapshot, password, &key))
+                            .map(|(vault_key, _)| vault_key)
                             .map_err(|error| match error {
                                 keycove_core::Error::WrongCredentials => t("Incorrect master password or Secret Key.").to_owned(),
                                 other => other.to_string(),

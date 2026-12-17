@@ -24,11 +24,11 @@ impl VaultView {
             cx.notify();
             return;
         };
-        let password = self.settings_page.kit_password.update(cx, |field, _| field.take());
-        let Some(vault) = self.vault.as_ref() else {
+        let typed = self.settings_page.kit_password.update(cx, |field, _| field.take_typed());
+        let Some(vault) = self.vault.as_mut() else {
             return;
         };
-        match vault.verify_password(&password, &secret_key) {
+        match typed.verify(vault, &secret_key) {
             Ok(true) => {
                 self.settings_page.kit_message = None;
                 self.revealed = Some((SHOWN.into(), Instant::now()));

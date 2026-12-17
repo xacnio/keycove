@@ -329,7 +329,7 @@ impl Keycove {
         let Some(locked) = vault.take() else {
             return;
         };
-        let secret = password.update(cx, |field, _| field.take());
+        let typed = password.update(cx, |field, _| field.take_typed());
         self.busy = true;
         self.error = None;
         cx.notify();
@@ -337,7 +337,7 @@ impl Keycove {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let result = locked.unlock(&secret, &key);
+                    let result = typed.unlock(locked, &key);
                     (result, key)
                 })
                 .await;

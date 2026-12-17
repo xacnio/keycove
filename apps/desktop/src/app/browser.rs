@@ -100,7 +100,7 @@ impl Keycove {
                 let (reply, answer) = oneshot::channel();
                 let status = this.update_in(cx, |this, window, cx| {
                     let before = format!("{:?}", this.vault_state());
-                    this.unlock_from_browser(SecretString::new(&attempt), reply, window, cx);
+                    this.unlock_from_browser(SecretString::new(&attempt), None, reply, window, cx);
                     before
                 });
                 let Ok(before) = status else { return };
@@ -161,7 +161,7 @@ impl Keycove {
                 Response::Ok
             }
             Request::UnlockPassword { password } => {
-                self.unlock_from_browser(password, reply, window, cx);
+                self.unlock_from_browser(password, None, reply, window, cx);
                 return;
             }
             Request::UnlockHello => {
@@ -187,7 +187,16 @@ impl Keycove {
 
     /// Unlocks with the master password typed in the browser. The window stays as it is: in the
     /// tray when Keycove was started for the browser.
-    pub(super) fn unlock_from_browser(&mut self, password: SecretString, reply: oneshot::Sender<Response>, window: &mut Window, cx: &mut Context<Self>) {
+    /// [`legacy`](crate::secure_input::Typed::legacy): the old reading of the keys, when typed in
+    /// Keycove's own quick window.
+    pub(super) fn unlock_from_browser(
+        &mut self,
+        password: SecretString,
+        legacy: Option<SecretBytes>,
+        reply: oneshot::Sender<Response>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let refuse = |reply: oneshot::Sender<Response>, code, message: String| {
             let _ = reply.send(Response::error(code, message));
         };
@@ -214,13 +223,13 @@ impl Keycove {
         let Some(locked) = vault.take() else {
             return;
         };
-        let secret = SecretBytes::from_slice(password.expose().as_bytes());
+        let typed = crate::secure_input::Typed { text: SecretBytes::from_slice(password.expose().as_bytes()), legacy };
         drop(password);
         self.busy = true;
         self.error = None;
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
-            let result = cx.background_executor().spawn(async move { locked.unlock(&secret, &key) }).await;
+            let result = cx.background_executor().spawn(async move { typed.unlock(locked, &key) }).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.busy = false;
                 let answer = match result {

@@ -30,7 +30,8 @@ use std::time::{Duration, Instant};
 
 /// What the window asks of the main one, which owns the vault and its window.
 pub enum QuickAsk {
-    Unlock(SecretString, oneshot::Sender<Response>),
+    /// The password, and the old reading of its keys when that differs (see `Typed`).
+    Unlock(SecretString, Option<keycove_crypto::SecretBytes>, oneshot::Sender<Response>),
     Hello(oneshot::Sender<Response>),
     ShowMain,
 }
@@ -267,12 +268,12 @@ impl QuickView {
         if self.busy || self.password.read(cx).is_empty() {
             return;
         }
-        let secret = self.password.update(cx, |field, _| field.take());
-        let Ok(text) = std::str::from_utf8(secret.expose()).map(SecretString::new) else {
+        let typed = self.password.update(cx, |field, _| field.take_typed());
+        let Ok(text) = std::str::from_utf8(typed.text.expose()).map(SecretString::new) else {
             return;
         };
         let (reply, answer) = oneshot::channel();
-        if self.asks.unbounded_send(QuickAsk::Unlock(text, reply)).is_err() {
+        if self.asks.unbounded_send(QuickAsk::Unlock(text, typed.legacy, reply)).is_err() {
             return;
         }
         self.wait_for(answer, cx);

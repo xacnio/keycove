@@ -118,11 +118,11 @@ impl VaultView {
             cx.notify();
             return;
         };
-        let password = self.backup.password.update(cx, |field, _| field.take());
-        let Some(vault) = self.vault.as_ref() else {
+        let typed = self.backup.password.update(cx, |field, _| field.take_typed());
+        let Some(vault) = self.vault.as_mut() else {
             return;
         };
-        match vault.verify_password(&password, &secret_key) {
+        match typed.verify(vault, &secret_key) {
             Ok(true) => {}
             Ok(false) => {
                 self.backup.message = Some((t("Incorrect master password.").into(), false));

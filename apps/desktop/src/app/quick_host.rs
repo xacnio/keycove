@@ -15,7 +15,7 @@ impl Keycove {
         cx.spawn_in(window, async move |this, cx| {
             while let Some(ask) = asked.next().await {
                 let handled = this.update_in(cx, |this, window, cx| match ask {
-                    QuickAsk::Unlock(password, reply) => this.unlock_from_browser(password, reply, window, cx),
+                    QuickAsk::Unlock(password, legacy, reply) => this.unlock_from_browser(password, legacy, reply, window, cx),
                     QuickAsk::Hello(reply) => this.hello_unlock(Some(reply), window, cx),
                     QuickAsk::ShowMain => this.raise(window, cx),
                 });

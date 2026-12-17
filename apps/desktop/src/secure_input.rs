@@ -23,7 +23,7 @@ use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 pub enum SecureInputEvent {
     Submit,
@@ -40,10 +40,12 @@ pub struct SecureInput {
     pub invalid: bool,
     /// Shown as text instead of bullets (the eye button).
     revealed: bool,
-    /// Takes typed text from the system (Windows' own character for the key) instead of
-    /// working it out from the key, so Caps Lock, AltGr and dead keys type what they show.
-    /// Off for the fields whose passwords may already have been saved through the old reading.
-    pub system_text: bool,
+    /// What the old reading of the keys made of each character (see [`Typed::legacy`]): before,
+    /// the field worked the character out from the key itself, which missed Caps Lock and
+    /// spaces. One entry per character of `secret`.
+    legacy: Vec<Zeroizing<String>>,
+    /// The old reading of the keys pressed since the last character the system typed.
+    pending: Zeroizing<String>,
     /// The caret, in characters; the selection runs from `anchor` to it.
     cursor: usize,
     anchor: usize,
@@ -70,7 +72,8 @@ impl SecureInput {
             placeholder: placeholder.into(),
             invalid: false,
             revealed: false,
-            system_text: false,
+            legacy: Vec::new(),
+            pending: Zeroizing::new(String::new()),
             cursor: 0,
             anchor: 0,
             scroll: 0.,
@@ -99,12 +102,22 @@ impl SecureInput {
 
     /// Hands the entered secret over and empties the field.
     pub fn take(&mut self) -> SecretBytes {
+        self.legacy.clear();
+        self.pending.clear();
         self.chars = 0;
         self.cursor = 0;
         self.anchor = 0;
         self.scroll = 0.;
         self.revealed = false;
         std::mem::replace(&mut self.secret, SecretBytes::zeroed(0))
+    }
+
+    /// Hands the entered secret over with the old reading of the same keys, for passwords that
+    /// may have been saved through it; empties the field.
+    pub fn take_typed(&mut self) -> Typed {
+        let old: Zeroizing<String> = Zeroizing::new(self.legacy.iter().map(|piece| piece.as_str()).collect());
+        let legacy = (old.as_bytes() != self.secret.expose() && !old.is_empty()).then(|| SecretBytes::from_slice(old.as_bytes()));
+        Typed { text: self.take(), legacy }
     }
 
     pub fn clear(&mut self) {
@@ -128,6 +141,16 @@ impl SecureInput {
     /// Replaces the characters in `range` with `text`, in a new locked buffer; the old one is
     /// wiped as it drops. The caret lands after the new text.
     fn splice(&mut self, range: Range<usize>, text: &str) {
+        // Pasted text went in as it is in the old reading too.
+        let pieces = text.chars().map(|c| Zeroizing::new(c.to_string())).collect();
+        self.splice_with(range, text, pieces);
+    }
+
+    /// [`splice`](Self::splice), with the old reading of each new character.
+    fn splice_with(&mut self, range: Range<usize>, text: &str, pieces: Vec<Zeroizing<String>>) {
+        let end_char = range.end.min(self.legacy.len());
+        let start_char = range.start.min(end_char);
+        self.legacy.splice(start_char..end_char, pieces);
         let (start, end) = (self.byte_at(range.start), self.byte_at(range.end));
         let old = self.secret.expose();
         let mut next = SecretBytes::zeroed(old.len() - (end - start) + text.len());
@@ -296,15 +319,16 @@ impl SecureInput {
             "c" | "x" if shortcut => {}
             "escape" | "tab" => return,
             _ if shortcut || (mac && modifiers.control) => return,
-            // The system types it and hands it to `replace_text_in_range`.
-            _ if self.system_text => return,
-            _ => match keystroke.key_char.as_ref() {
-                Some(typed) if !typed.chars().any(char::is_control) => {
-                    self.insert(typed);
-                    changed = true;
+            // The system types it (with Caps Lock, dead keys and all) and hands it to
+            // `replace_text_in_range`; the old reading of the key is kept beside it.
+            _ => {
+                if let Some(typed) = keystroke.key_char.as_ref()
+                    && !typed.chars().any(char::is_control)
+                {
+                    self.pending.push_str(typed);
                 }
-                _ => return,
-            },
+                return;
+            }
         }
         cx.stop_propagation();
         if changed {
@@ -474,14 +498,12 @@ impl Render for SecureInput {
                 cx.notify();
             }));
         let probe = {
-            let (focus, entity, bounds_cell, system) = (self.focus.clone(), cx.entity(), self.text_bounds.clone(), self.system_text);
+            let (focus, entity, bounds_cell) = (self.focus.clone(), cx.entity(), self.text_bounds.clone());
             canvas(
                 |_, _, _| {},
                 move |bounds, _, window, cx| {
                     bounds_cell.set(Some(bounds));
-                    if system {
-                        window.handle_input(&focus, ElementInputHandler::new(bounds, entity), cx);
-                    }
+                    window.handle_input(&focus, ElementInputHandler::new(bounds, entity), cx);
                 },
             )
             .absolute()
@@ -574,7 +596,7 @@ impl Render for SecureInput {
     }
 }
 
-/// Typed text from the system, for fields with `system_text`. The field never hands its text
+/// Typed text from the system. The field never hands its text
 /// back and nothing is marked, so a dead key waits for the character it makes.
 impl EntityInputHandler for SecureInput {
     fn text_for_range(&mut self, _: Range<usize>, _: &mut Option<Range<usize>>, _: &mut Window, _: &mut Context<Self>) -> Option<String> {
@@ -596,10 +618,15 @@ impl EntityInputHandler for SecureInput {
     fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {}
 
     fn replace_text_in_range(&mut self, _: Option<Range<usize>>, text: &str, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.system_text || text.is_empty() || text.chars().any(char::is_control) {
+        if text.is_empty() || text.chars().any(char::is_control) {
             return;
         }
-        self.insert(text);
+        // The keys pressed for it, as the old reading took them: a dead key and its letter, a
+        // letter without Caps Lock, nothing for a space.
+        let pending = std::mem::replace(&mut self.pending, Zeroizing::new(String::new()));
+        let mut pieces: Vec<Zeroizing<String>> = text.chars().map(|_| Zeroizing::new(String::new())).collect();
+        pieces[0] = pending;
+        self.splice_with(self.selection(), text, pieces);
         self.invalid = false;
         cx.emit(SecureInputEvent::Changed);
         cx.notify();
@@ -624,3 +651,99 @@ impl EntityInputHandler for SecureInput {
     }
 }
 
+
+/// A password as typed, with what the field's old reading made of the same keys when that
+/// differs: it missed Caps Lock (letters came out lower case) and spaces, so a vault made
+/// before may hold that reading. Checks try the typed text first, then the old reading; a
+/// vault opened with the old reading takes the typed text from then on, so the same password
+/// works on the phone and in the browser too.
+pub struct Typed {
+    pub text: SecretBytes,
+    pub legacy: Option<SecretBytes>,
+}
+
+impl Typed {
+    /// Opens the vault (see above). Costs a key derivation per try, two more to move it over.
+    pub fn unlock(
+        &self,
+        locked: keycove_core::Vault,
+        secret_key: &keycove_crypto::AccountSecretKey,
+    ) -> Result<keycove_core::UnlockedVault, keycove_core::vault::UnlockError> {
+        match locked.unlock(&self.text, secret_key) {
+            Err(failed) if matches!(failed.error, keycove_core::Error::WrongCredentials) && self.legacy.is_some() => {
+                let legacy = self.legacy.as_ref().expect("checked");
+                let mut vault = failed.vault.unlock(legacy, secret_key)?;
+                // Best effort: the old reading keeps working if this fails.
+                let _ = vault.change_password(&self.text, secret_key);
+                Ok(vault)
+            }
+            other => other,
+        }
+    }
+
+    /// Whether this is the vault's master password (see above).
+    pub fn verify(
+        &self,
+        vault: &mut keycove_core::UnlockedVault,
+        secret_key: &keycove_crypto::AccountSecretKey,
+    ) -> keycove_core::Result<bool> {
+        if vault.verify_password(&self.text, secret_key)? {
+            return Ok(true);
+        }
+        let Some(legacy) = &self.legacy else {
+            return Ok(false);
+        };
+        if !vault.verify_password(legacy, secret_key)? {
+            return Ok(false);
+        }
+        let _ = vault.change_password(&self.text, secret_key);
+        Ok(true)
+    }
+
+    /// Runs `attempt` with the typed text, then with the old reading if the first was refused
+    /// as wrong credentials. Says which one worked (`true`: the old reading).
+    pub fn attempt<T>(
+        &self,
+        mut attempt: impl FnMut(&SecretBytes) -> keycove_core::Result<T>,
+    ) -> keycove_core::Result<(T, bool)> {
+        match attempt(&self.text) {
+            Err(keycove_core::Error::WrongCredentials) if self.legacy.is_some() => {
+                attempt(self.legacy.as_ref().expect("checked")).map(|value| (value, true))
+            }
+            other => other.map(|value| (value, false)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Typed;
+    use keycove_core::Vault;
+    use keycove_crypto::SecretBytes;
+
+    #[test]
+    fn a_vault_saved_with_the_old_reading_opens_and_moves_to_the_typed_password() {
+        let dir = std::env::temp_dir().join(format!("keycove-typed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("vault.kcvault");
+        // Caps Lock on, a space: the old reading made "correct horse" into "correcthorse".
+        let (vault, key) = Vault::create(&path, &SecretBytes::from_slice(b"correcthorse")).unwrap();
+        drop(vault);
+        let typed = Typed {
+            text: SecretBytes::from_slice(b"CORRECT HORSE"),
+            legacy: Some(SecretBytes::from_slice(b"correcthorse")),
+        };
+        let vault = typed.unlock(Vault::open(&path).unwrap(), &key).unwrap();
+        drop(vault);
+        // The typed password alone opens it now; the old reading no longer does.
+        let plain = Typed { text: SecretBytes::from_slice(b"CORRECT HORSE"), legacy: None };
+        let mut vault = plain.unlock(Vault::open(&path).unwrap(), &key).unwrap();
+        assert!(!vault.verify_password(&SecretBytes::from_slice(b"correcthorse"), &key).unwrap());
+        assert!(plain.verify(&mut vault, &key).unwrap());
+        drop(vault);
+        let wrong = Typed { text: SecretBytes::from_slice(b"nope"), legacy: Some(SecretBytes::from_slice(b"nope2")) };
+        assert!(wrong.unlock(Vault::open(&path).unwrap(), &key).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
