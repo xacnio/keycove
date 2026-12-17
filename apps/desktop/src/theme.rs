@@ -332,57 +332,99 @@ pub fn set_picture_look(blur: u8, dim: u8) {
     PICTURE_DIM.store(u32::from(dim.min(100)), Ordering::Relaxed);
 }
 
-/// The blurred copy of the picture on show, keyed by wallpaper id and blur level, and the key
-/// being made now. GPUI cannot blur an image as it draws it, so the copy is made once, off the
-/// main thread, and drawn in its place.
-static BLURRED: std::sync::Mutex<(Option<(String, std::sync::Arc<gpui::RenderImage>)>, Option<String>)> =
-    std::sync::Mutex::new((None, None));
+/// The blurred pictures. GPUI cannot blur an image as it draws it, so a copy is made off the
+/// main thread and drawn in its place. While a slider moves, one copy is made at a time, always
+/// for the newest level, and the last one made stays on show meanwhile: the blur follows the
+/// thumb instead of flashing back to the sharp picture.
+struct BlurCache {
+    /// The last copy made: for which picture (its id) and level.
+    made: Option<(String, u32, std::sync::Arc<gpui::RenderImage>)>,
+    /// The copy asked for next, when it differs from `made`.
+    wanted: Option<(Wallpaper, u32)>,
+    /// A copy is being made.
+    busy: bool,
+    /// The picture brought down to `BLUR_SIZE`, so each level only blurs.
+    source: Option<(String, std::sync::Arc<image::RgbaImage>)>,
+}
+
+static BLURRED: std::sync::Mutex<BlurCache> =
+    std::sync::Mutex::new(BlurCache { made: None, wanted: None, busy: false, source: None });
 
 /// The picture's longer side is brought down to this before blurring: it is blurred anyway, and
 /// a smaller one blurs quickly.
 const BLUR_SIZE: u32 = 960;
 
-/// The blurred picture for `key`, if it is ready; otherwise starts making it and gives `None`.
+/// The blurred picture to show for `blur`: the copy for that level when made, else the last copy
+/// of this picture (while the new one is made), else `None`.
 fn blurred_picture(chosen: &Wallpaper, blur: u32, cx: &mut gpui::App) -> Option<std::sync::Arc<gpui::RenderImage>> {
-    let key = format!("{}#{blur}", chosen.id());
+    let id = chosen.id();
     let mut cache = BLURRED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some((made, image)) = &cache.0
-        && *made == key
-    {
-        return Some(image.clone());
-    }
-    if cache.1.as_deref() == Some(key.as_str()) {
-        return None;
-    }
-    cache.1 = Some(key.clone());
-    drop(cache);
-    let chosen = chosen.clone();
-    cx.spawn(async move |cx| {
-        let made = cx
-            .background_executor()
-            .spawn(async move { picture_bytes(&chosen).and_then(|bytes| blur_picture(&bytes, blur)) })
-            .await;
-        let mut cache = BLURRED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        if cache.1.as_deref() != Some(key.as_str()) {
-            // A newer level was asked for meanwhile; it makes its own.
-            return;
+    let shown = cache.made.as_ref().filter(|(made, _, _)| *made == id).map(|(_, _, image)| image.clone());
+    let ready = cache.made.as_ref().is_some_and(|(made, level, _)| *made == id && *level == blur);
+    if ready {
+        cache.wanted = None;
+    } else {
+        cache.wanted = Some((chosen.clone(), blur));
+        if !cache.busy {
+            cache.busy = true;
+            drop(cache);
+            make_blurred(cx);
         }
-        cache.1 = None;
-        let old = match made {
-            Some(image) => cache.0.replace((key, std::sync::Arc::new(image))),
-            None => None,
-        };
-        drop(cache);
-        let _ = cx.update(|cx| {
-            if let Some((_, old)) = old {
-                // Its texture would otherwise stay on the graphics card.
-                cx.drop_image(old, None);
-            }
-            cx.refresh_windows();
-        });
+    }
+    shown
+}
+
+/// Makes the copies asked for, one after another, until the newest one asked for is made.
+fn make_blurred(cx: &mut gpui::App) {
+    cx.spawn(async move |cx| {
+        loop {
+            let (chosen, blur, source) = {
+                let mut cache = BLURRED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                let Some((chosen, blur)) = cache.wanted.clone() else {
+                    cache.busy = false;
+                    return;
+                };
+                let id = chosen.id();
+                let source = cache.source.as_ref().filter(|(made, _)| *made == id).map(|(_, small)| small.clone());
+                (chosen, blur, source)
+            };
+            let job = chosen.clone();
+            let made = cx
+                .background_executor()
+                .spawn(async move {
+                    let small = match source {
+                        Some(small) => small,
+                        None => std::sync::Arc::new(small_picture(&picture_bytes(&job)?)?),
+                    };
+                    let image = blur_picture(&small, blur);
+                    Some((small, image))
+                })
+                .await;
+            let id = chosen.id();
+            let old = {
+                let mut cache = BLURRED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                // Asked for again meanwhile only if it moved on: otherwise done (made or not).
+                if cache.wanted.as_ref().is_some_and(|(wanted, level)| wanted.id() == id && *level == blur) {
+                    cache.wanted = None;
+                }
+                match made {
+                    Some((small, image)) => {
+                        cache.source = Some((id.clone(), small));
+                        cache.made.replace((id, blur, std::sync::Arc::new(image)))
+                    }
+                    None => None,
+                }
+            };
+            let _ = cx.update(|cx| {
+                if let Some((_, _, old)) = old {
+                    // Its texture would otherwise stay on the graphics card.
+                    cx.drop_image(old, None);
+                }
+                cx.refresh_windows();
+            });
+        }
     })
     .detach();
-    None
 }
 
 /// The picture's file, from the app itself or the data folder.
@@ -394,16 +436,20 @@ fn picture_bytes(wallpaper: &Wallpaper) -> Option<Vec<u8>> {
     }
 }
 
-/// `bytes` shrunk and blurred by `blur` percent, ready for GPUI (which wants BGRA).
-fn blur_picture(bytes: &[u8], blur: u32) -> Option<gpui::RenderImage> {
+/// The picture brought down to `BLUR_SIZE`.
+fn small_picture(bytes: &[u8]) -> Option<image::RgbaImage> {
     let picture = image::load_from_memory(bytes).ok()?;
-    let small = picture.resize(BLUR_SIZE, BLUR_SIZE, image::imageops::FilterType::Triangle).into_rgba8();
+    Some(picture.resize(BLUR_SIZE, BLUR_SIZE, image::imageops::FilterType::Triangle).into_rgba8())
+}
+
+/// `small` blurred by `blur` percent, ready for GPUI (which wants BGRA).
+fn blur_picture(small: &image::RgbaImage, blur: u32) -> gpui::RenderImage {
     // At full strength the blur is about a twentieth of the picture's width.
-    let mut blurred = image::imageops::fast_blur(&small, blur as f32 * 0.45);
+    let mut blurred = image::imageops::fast_blur(small, blur as f32 * 0.45);
     for pixel in blurred.chunks_exact_mut(4) {
         pixel.swap(0, 2);
     }
-    Some(gpui::RenderImage::new(vec![image::Frame::new(blurred)]))
+    gpui::RenderImage::new(vec![image::Frame::new(blurred)])
 }
 
 /// Behind the main window's content: the chosen picture under a dark veil, or the clouds.

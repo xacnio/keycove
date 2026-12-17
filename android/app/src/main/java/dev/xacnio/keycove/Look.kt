@@ -37,7 +37,11 @@ object Look {
     private const val CUSTOM_PREFIX = "background-"
     private const val MAX_PICTURE = 25L * 1024 * 1024
 
-    data class Choice(val accent: String, val wallpaper: String, val changedAt: Long)
+    /** [blur] and [dim]: how much a picture is blurred and darkened, in percent (the desktop's). */
+    data class Choice(val accent: String, val wallpaper: String, val changedAt: Long, val blur: Int = 0, val dim: Int = DEFAULT_DIM)
+
+    /** The veil a picture always had before it could be set. */
+    const val DEFAULT_DIM = 50
 
     private lateinit var app: Context
 
@@ -63,6 +67,8 @@ object Look {
             prefs.getString("look_accent", null) ?: "indigo",
             prefs.getString("look_wallpaper", null) ?: "aurora",
             prefs.getLong("look_changed_at", 0),
+            prefs.getInt("look_blur", 0),
+            prefs.getInt("look_dim", DEFAULT_DIM),
         )
     }
 
@@ -72,6 +78,8 @@ object Look {
             .putString("look_accent", next.accent)
             .putString("look_wallpaper", next.wallpaper)
             .putLong("look_changed_at", next.changedAt)
+            .putInt("look_blur", next.blur)
+            .putInt("look_dim", next.dim)
             .apply()
     }
 
@@ -85,6 +93,13 @@ object Look {
         if (id == choice.wallpaper) return
         store(choice.copy(wallpaper = id, changedAt = System.currentTimeMillis()))
         CloudSync.soon()
+    }
+
+    /** Blur and darkening of a picture, as a slider moves; [done] when it is let go (then it syncs). */
+    fun setPictureLook(blur: Int, dim: Int, done: Boolean) {
+        val next = choice.copy(blur = blur.coerceIn(0, 100), dim = dim.coerceIn(0, 100))
+        if (next != choice) store(next.copy(changedAt = System.currentTimeMillis()))
+        if (done) CloudSync.soon()
     }
 
     /** Copies a picture the person picked and shows it. Returns an error to show, or null. */
@@ -260,9 +275,19 @@ object Look {
         .put("wallpaper", choice.wallpaper)
         .put("changed_at", choice.changedAt)
         .put("picture_sha256", pictureSha() ?: JSONObject.NULL)
+        .put("picture_blur", choice.blur)
+        .put("picture_dim", choice.dim)
         .toString().toByteArray()
 
-    data class Remote(val accent: String, val wallpaper: String, val changedAt: Long, val pictureSha: String?)
+    /** [blur] and [dim] are null in files from before they synced: this device keeps its own. */
+    data class Remote(
+        val accent: String,
+        val wallpaper: String,
+        val changedAt: Long,
+        val pictureSha: String?,
+        val blur: Int? = null,
+        val dim: Int? = null,
+    )
 
     fun parse(bytes: ByteArray): Remote? = try {
         val json = JSONObject(String(bytes))
@@ -271,6 +296,8 @@ object Look {
             json.getString("wallpaper"),
             json.getLong("changed_at"),
             json.optString("picture_sha256").takeIf { !json.isNull("picture_sha256") && it.isNotEmpty() },
+            json.optInt("picture_blur", -1).takeIf { it >= 0 }?.coerceAtMost(100),
+            json.optInt("picture_dim", -1).takeIf { it >= 0 }?.coerceAtMost(100),
         )
     } catch (_: Exception) {
         null
@@ -281,11 +308,15 @@ object Look {
         .put("wallpaper", remote.wallpaper)
         .put("changed_at", remote.changedAt)
         .put("picture_sha256", remote.pictureSha ?: JSONObject.NULL)
+        .apply {
+            remote.blur?.let { put("picture_blur", it) }
+            remote.dim?.let { put("picture_dim", it) }
+        }
         .toString().toByteArray()
 
     /** Takes another device's newer look (its picture already saved, if it has one). */
     fun adopt(remote: Remote) {
-        store(Choice(remote.accent, remote.wallpaper, remote.changedAt))
+        store(Choice(remote.accent, remote.wallpaper, remote.changedAt, remote.blur ?: choice.blur, remote.dim ?: choice.dim))
     }
 
     /** Whether the picture [remote] names is already here with the same bytes. */

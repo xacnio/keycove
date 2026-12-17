@@ -28,6 +28,12 @@ pub(super) struct Look {
     /// Lowercase hex SHA-256 of the custom picture's bytes; only for a custom wallpaper.
     #[serde(default)]
     pub picture_sha256: Option<String>,
+    /// How much a picture is blurred and darkened, in percent. Missing from files written
+    /// before they synced: the device keeps its own then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture_blur: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture_dim: Option<u8>,
 }
 
 impl Look {
@@ -137,6 +143,8 @@ impl VaultView {
             wallpaper: self.settings.backdrop.clone(),
             changed_at: self.settings.look_changed_at,
             picture_sha256: None,
+            picture_blur: Some(self.settings.picture_blur),
+            picture_dim: Some(self.settings.picture_dim),
         };
         match decide(&local, remote.as_ref()) {
             Decision::Nothing => {
@@ -185,13 +193,21 @@ impl VaultView {
             theme::set_backdrop(id);
         }
         let changed_at = look.changed_at;
+        let (blur, dim) = (look.picture_blur, look.picture_dim);
         self.set_setting(cx, |settings| {
             settings.accent = accent.to_owned();
             if let Some(id) = backdrop {
                 settings.backdrop = id;
             }
+            if let Some(blur) = blur {
+                settings.picture_blur = blur.min(100);
+            }
+            if let Some(dim) = dim {
+                settings.picture_dim = dim.min(100);
+            }
             settings.look_changed_at = changed_at;
         });
+        theme::set_picture_look(self.settings.picture_blur, self.settings.picture_dim);
         self.cloud.look_synced_at = Some(changed_at);
         theme::apply_component_theme(cx);
         cx.refresh_windows();
@@ -333,7 +349,7 @@ mod tests {
     use super::*;
 
     fn look(accent: &str, wallpaper: &str, changed_at: i64) -> Look {
-        Look { accent: accent.into(), wallpaper: wallpaper.into(), changed_at, picture_sha256: None }
+        Look { accent: accent.into(), wallpaper: wallpaper.into(), changed_at, picture_sha256: None, picture_blur: None, picture_dim: None }
     }
 
     #[test]

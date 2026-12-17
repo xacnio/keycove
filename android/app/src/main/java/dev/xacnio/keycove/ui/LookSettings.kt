@@ -12,6 +12,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.draw.shadow
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.aspectRatio
@@ -65,6 +68,7 @@ import dev.xacnio.keycove.ui.settings.SettingRow
 import dev.xacnio.keycove.ui.settings.Spinner
 import dev.xacnio.keycove.ui.settings.SwitchSettingRow
 import kotlinx.coroutines.Dispatchers
+import kotlin.math.roundToInt
 import kotlinx.coroutines.withContext
 
 /** Google Drive: connect, see when it last synced, sync now, disconnect. */
@@ -217,6 +221,49 @@ fun BackgroundPanel(toast: (String) -> Unit) {
                 }
             }
         }
+        // A picture can be blurred and darkened, as on the desktop; the clouds have neither.
+        if (Look.wallpaper !is Look.Wallpaper.Clouds) {
+            RowDivider()
+            LevelRow(stringResource(R.string.picture_blur), choice.blur) { value, done -> Look.setPictureLook(value, Look.choice.dim, done) }
+            LevelRow(stringResource(R.string.picture_dim), choice.dim) { value, done -> Look.setPictureLook(Look.choice.blur, value, done) }
+        }
+    }
+}
+
+/** A 0–100 % slider; the background follows it as it moves, and it syncs once let go. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun LevelRow(label: String, value: Int, onChange: (Int, Boolean) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+            Text("$value%", color = Palette.Dim, style = MaterialTheme.typography.bodyMedium)
+        }
+        androidx.compose.material3.Slider(
+            value = value.toFloat(),
+            onValueChange = { onChange(it.roundToInt(), false) },
+            onValueChangeFinished = { onChange(value, true) },
+            valueRange = 0f..100f,
+            // The desktop's slider: a white knob with an accent dot on a thin track.
+            thumb = {
+                Box(
+                    Modifier.size(22.dp).shadow(4.dp, CircleShape).background(Color.White, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) { Box(Modifier.size(9.dp).background(Palette.Accent, CircleShape)) }
+            },
+            track = { state ->
+                androidx.compose.material3.SliderDefaults.Track(
+                    sliderState = state,
+                    modifier = Modifier.height(6.dp),
+                    colors = androidx.compose.material3.SliderDefaults.colors(
+                        activeTrackColor = Palette.Accent,
+                        inactiveTrackColor = Palette.Raised,
+                    ),
+                    drawStopIndicator = null,
+                    thumbTrackGapSize = 0.dp,
+                )
+            },
+        )
     }
 }
 

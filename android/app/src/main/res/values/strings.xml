@@ -234,4 +234,6 @@
     <string name="show_secret_key_ask">Enter your master password to see this vault’s Secret Key.</string>
     <string name="show_secret_key_shown">A new device needs this key and your master password. Keep it out of sight.</string>
     <string name="wrong_master_password">Wrong master password.</string>
+    <string name="picture_blur">Blur</string>
+    <string name="picture_dim">Darken</string>
 </resources>

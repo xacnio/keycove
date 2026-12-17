@@ -55,9 +55,13 @@ impl VaultView {
         if now == value {
             return;
         }
-        self.set_setting(cx, |settings| match level {
-            Level::Blur => settings.picture_blur = value,
-            Level::Dim => settings.picture_dim = value,
+        // Part of the look, so it goes to the other devices too.
+        self.set_setting(cx, |settings| {
+            match level {
+                Level::Blur => settings.picture_blur = value,
+                Level::Dim => settings.picture_dim = value,
+            }
+            settings.look_changed_at = keycove_core::now_ms();
         });
         theme::set_picture_look(self.settings.picture_blur, self.settings.picture_dim);
         cx.refresh_windows();

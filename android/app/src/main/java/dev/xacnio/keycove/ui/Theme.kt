@@ -11,6 +11,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -137,8 +138,20 @@ fun Backdrop(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> 
     Box(modifier.fillMaxSize().background(Palette.Background)) {
         val shown = picture
         if (shown != null) {
-            Image(shown, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
-            Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.42f), Color.Black.copy(alpha = 0.58f)))))
+            val blur = Look.choice.blur
+            val dim = Look.choice.dim / 100f
+            // The desktop blurs by blur × 0.45 px on a picture 960 px long; the same share of the
+            // longer side here, as the radius Android's blur takes (σ ≈ 0.577 r + 0.5).
+            val radius = with(LocalDensity.current) { (blur * 0.45f / 960f * side / 0.577f).toDp() }
+            Image(
+                shown, null,
+                Modifier.matchParentSize().then(if (blur > 0) Modifier.blur(radius) else Modifier),
+                contentScale = ContentScale.Crop,
+            )
+            // The veil keeps text readable on a bright picture; a little darker at the bottom.
+            if (dim > 0f) {
+                Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = dim * 0.84f), Color.Black.copy(alpha = (dim * 1.16f).coerceAtMost(1f))))))
+            }
         } else if (wallpaper is Look.Wallpaper.Clouds) {
             val glow = Look.glow
             val clouds = Look.clouds(wallpaper.backdrop)

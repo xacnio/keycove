@@ -228,4 +228,6 @@
     <string name="show_secret_key_ask">Bu kasanın Gizli Anahtar’ını görmek için ana parolanı gir.</string>
     <string name="show_secret_key_shown">Yeni bir cihaz bu anahtara ve ana parolana ihtiyaç duyar. Başkalarının görmesine izin verme.</string>
     <string name="wrong_master_password">Ana parola yanlış.</string>
+    <string name="picture_blur">Bulanıklık</string>
+    <string name="picture_dim">Karartma</string>
 </resources>
