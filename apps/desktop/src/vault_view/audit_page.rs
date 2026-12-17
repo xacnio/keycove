@@ -679,13 +679,7 @@ impl VaultView {
                                     .font_family(crate::theme::MONO)
                                     .child(super::spelled(password.expose()))
                                     .into_any_element(),
-                                None => div()
-                                    .flex_1()
-                                    .text_size(px(14.))
-                                    .line_height(px(16.))
-                                    .text_color(rgb(MUTE))
-                                    .child("••••••••")
-                                    .into_any_element(),
+                                None => div().flex_1().text_color(rgb(DIM)).child(super::dots(10)).into_any_element(),
                             })
                             .child(small_button(format!("reveal-pw-{index}"), if revealed.is_some() { "EyeOff" } else { "Eye" }).on_click(cx.listener(
                                 move |this, _, _, cx| {
