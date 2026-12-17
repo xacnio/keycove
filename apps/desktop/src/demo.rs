@@ -1,7 +1,7 @@
 //! Development only: a sample vault for looking at the interface without typing.
 //! Compiled out of release builds; needs `KEYCOVE_DATA_DIR` so it never touches a real vault.
 
-use keycove_core::model::{Card, CustomField, Details, FieldKind, ItemKind, Overview};
+use keycove_core::model::{Card, CustomField, Details, FieldKind, Identity, ItemKind, Overview};
 use keycove_core::totp::Totp;
 use keycove_core::vault::{UnlockedVault, Vault};
 use keycove_core::SecretString;
@@ -168,6 +168,30 @@ fn seed(vault: &mut UnlockedVault) {
             },
         );
     }
+    // An identity as Kaspersky's import leaves it: a second email and the phone's country code
+    // as fields of their own.
+    let mut identity = Overview::new(ItemKind::Identity, "Ev adresi");
+    identity.subtitle = "alperen@example.com".into();
+    let _ = vault.add(
+        identity,
+        &Details {
+            identity: Some(Identity {
+                full_name: Some(SecretString::new("Alperen Çetin")),
+                email: Some(SecretString::new("alperen@example.com")),
+                phone: Some(SecretString::new("+90 555 000 00 00")),
+                address: Some(SecretString::new("Örnek Mah. Demo Sok. No: 1")),
+                city: Some(SecretString::new("İstanbul")),
+                postal_code: Some(SecretString::new("34000")),
+                country: Some(SecretString::new("Türkiye")),
+                ..Default::default()
+            }),
+            fields: vec![
+                CustomField { name: "Email".into(), value: SecretString::new("alperen@work.example"), kind: FieldKind::Email },
+                CustomField { name: "Country code".into(), value: SecretString::new("90"), kind: FieldKind::Text },
+            ],
+            ..Default::default()
+        },
+    );
     // Codes kept apart from their logins, for linking.
     for (title, account, secret) in [("Apple", "alperen@icloud.com", "JBSWY3DPEHPK3PXQ"), ("Steam", "xacnio", "KRSXG5DSNFXGOIDB")] {
         let mut overview = Overview::new(ItemKind::Authenticator, title);

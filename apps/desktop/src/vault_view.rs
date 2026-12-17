@@ -228,7 +228,7 @@ impl VaultView {
             "card" => self.set_category(Category::Kind(ItemKind::Card), cx),
             "note" => self.set_category(Category::Kind(ItemKind::Note), cx),
             "files" => self.set_category(Category::Kind(ItemKind::Document), cx),
-            "server" | "database" | "wallet" | "wallet-seed" | "wifi" | "wifi-qr" | "license" | "cert" | "cert-soon" | "apikey-json" | "other" | "edit-other" | "files-photo" | "view-photo" | "view-pdf" | "view-text" | "ssh-pq" | "apps" | "edit-apps" | "edit-apps-form" => {
+            "server" | "database" | "wallet" | "wallet-seed" | "wifi" | "wifi-qr" | "license" | "cert" | "cert-soon" | "apikey-json" | "other" | "edit-other" | "files-photo" | "view-photo" | "view-pdf" | "view-text" | "view-identity" | "ssh-pq" | "apps" | "edit-apps" | "edit-apps-form" => {
                 let title = match page {
                     "apps" | "edit-apps" | "edit-apps-form" => "Discord",
                     "ssh-pq" => "Yedek sunucu (kuantum sonrası)",
@@ -238,6 +238,7 @@ impl VaultView {
                     "files-photo" | "view-photo" => "Tapu fotoğrafı",
                     "view-pdf" => "Kira sözleşmesi",
                     "view-text" => "Modem notları",
+                    "view-identity" => "Ev adresi",
                     "cert-soon" => "rsa.keycove.test",
                     "server" => "Prod web sunucusu",
                     "database" => "Müşteri veritabanı",
@@ -1332,6 +1333,13 @@ impl VaultView {
                 first.push(self.password_row(t("Password"), password, cx));
             }
         }
+        if let Some(identity) = &details.identity {
+            for (key, label, value) in identity_values(identity) {
+                if let Some(value) = value {
+                    first.push(self.field_row(key.into(), label, value, false, cx));
+                }
+            }
+        }
         if let Some(totp) = &details.totp {
             first.push(self.totp_row(totp, cx));
         }
@@ -1697,6 +1705,11 @@ impl VaultView {
         }
         if key == "connection" || key.starts_with("value-") {
             return self.value_text(details, key);
+        }
+        if let Some(identity) = &details.identity
+            && let Some((_, _, value)) = identity_values(identity).into_iter().find(|(name, _, _)| *name == key)
+        {
+            return value.map(SecretString::try_clone);
         }
         let card = details.card.as_ref();
         let value = match key {
@@ -2116,6 +2129,19 @@ const LIST_BADGE: f32 = 36.;
 /// doesn't look like a sliver beside the square tiles.
 fn badge_width(size: f32) -> f32 {
     (size * 1.55).round()
+}
+
+/// An identity's values in the order the editor lists them: key, label, value.
+fn identity_values(identity: &keycove_core::model::Identity) -> [(&'static str, &'static str, Option<&SecretString>); 7] {
+    [
+        ("identity.full_name", t("Full name"), identity.full_name.as_ref()),
+        ("identity.email", t("Email"), identity.email.as_ref()),
+        ("identity.phone", t("Phone"), identity.phone.as_ref()),
+        ("identity.address", t("Address"), identity.address.as_ref()),
+        ("identity.city", t("City"), identity.city.as_ref()),
+        ("identity.postal_code", t("Postal code"), identity.postal_code.as_ref()),
+        ("identity.country", t("Country"), identity.country.as_ref()),
+    ]
 }
 
 fn group(rows: Vec<AnyElement>) -> AnyElement {
