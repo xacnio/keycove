@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import KeycoveCore
 
 // The editor for every kind, driven by the kind's `EditorField`s as the desktop's form is (Android's `Editor.kt`).
@@ -128,6 +129,9 @@ private struct FormRow: View {
             let portHint = field.key == "value.port" ? KeycoveCore.defaultPort(protocol: protocolKey).map { String($0) } : nil
             VStack(alignment: .leading, spacing: 6) {
                 valueField(hint: portHint)
+                if field.key == "totp" {
+                    TotpScanAction { model.set(form.write("totp", $0)) }
+                }
                 FieldExtras(model: model, field: field, form: form)
             }
         }
@@ -385,29 +389,29 @@ private struct UrlsEditor: View {
                     actions: (urls.count > 1 || !url.isEmpty) ? AnyView(
                         ItemIconButton(symbol: "xmark", label: L("itm_remove")) {
                             var next = urls
-                            next.remove(at: index)
-                            var form = form
-                            form.urls = next
-                            onForm(form)
+                            if next.indices.contains(index) { next.remove(at: index) }
+                            onForm(withUrls(next))
                         }
                     ) : nil,
                     onChange: { typed in
                         var next = urls
                         if next.indices.contains(index) { next[index] = typed }
-                        var form = form
-                        form.urls = next
-                        onForm(form)
+                        onForm(withUrls(next))
                     }
                 )
             }
             if let last = urls.last, !last.trimmingCharacters(in: .whitespaces).isEmpty {
                 ItemSmallAction(text: L("itm_add_website"), symbol: "plus") {
-                    var form = form
-                    form.urls = urls + [""]
-                    onForm(form)
+                    onForm(withUrls(urls + [""]))
                 }
             }
         }
+    }
+
+    private func withUrls(_ urls: [String]) -> ItemInput {
+        var next = form
+        next.urls = urls
+        return next
     }
 }
 
@@ -454,12 +458,10 @@ private struct CardPreview: View {
     var body: some View {
         let kind = form.card.kind ?? found.kind
         let virtual = form.card.virtualCard ?? found.virtualCard
-        let parts: [String] = [
-            found.product,
-            kindOptions.first { $0.key == kind }?.label ?? found.kindLabel,
-            found.business ? L("itm_business") : nil,
-            virtual ? L("itm_virtual") : nil,
-        ].compactMap { $0 }
+        let kindLabel: String = kindOptions.first { $0.key == kind }?.label ?? found.kindLabel
+        var parts: [String] = [found.product, kindLabel]
+        if found.business { parts.append(L("itm_business")) }
+        if virtual { parts.append(L("itm_virtual")) }
         let look = CardLook(colors: found.colors, issuer: found.issuer, productLine: parts.joined(separator: " · "), network: found.network)
         CardFront(look: look, digits: form.card.number, formatted: found.formatted, holder: form.card.holder, expiry: form.card.expiry, reveal: true)
             .frame(maxWidth: 420)

@@ -1,0 +1,11 @@
+// Build settings that belong to you, not to the project. Local.xcconfig (not in git) overrides these:
+// copy Local.xcconfig.example to Local.xcconfig and fill it in.
+
+// Your Apple developer team id (needed for the App Group, Keychain sharing and AutoFill on a device).
+DEVELOPMENT_TEAM =
+
+// Google Drive sync: the iOS OAuth client's id without ".apps.googleusercontent.com". Left empty, the app says
+// Google sign-in isn't set up instead of signing in.
+GOOGLE_IOS_CLIENT_ID_PREFIX =
+
+#include? "Local.xcconfig"

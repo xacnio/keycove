@@ -1,3 +1,4 @@
+import UIKit
 import SwiftUI
 import KeycoveCore
 
@@ -122,7 +123,7 @@ private struct AutofillLocked: View {
             Group {
                 if secure { SecureField("", text: text) } else { TextField("", text: text) }
             }
-            .font(mono ? .system(.body, design: .monospaced) : .body)
+            .font(mono ? Font.system(.body, design: .monospaced) : Font.body)
             .foregroundStyle(Style.text)
             .textInputAutocapitalization(mono ? TextInputAutocapitalization.characters : TextInputAutocapitalization.never)
             .autocorrectionDisabled()

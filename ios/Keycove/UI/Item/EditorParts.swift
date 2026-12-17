@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import KeycoveCore
 
 // The editor's building blocks (Android's `EditorParts.kt`): the text field, custom fields, tags, app links.
@@ -163,13 +164,13 @@ struct CustomFieldsEditor: View {
                 VStack(spacing: 8) {
                     EditField(
                         label: L("itm_field_name"), value: field.name, capitalization: .sentences,
-                        onChange: { fields[index].name = $0 }
+                        onChange: { if fields.indices.contains(index) { fields[index].name = $0 } }
                     )
                     EditField(
                         label: valueHint(field.kind), value: field.value,
                         secret: info?.hidden ?? false, mono: info?.hidden ?? false, multiline: info?.multiline ?? false,
                         keyboard: customKeyboard(field.kind), error: problem,
-                        onChange: { fields[index].value = $0 }
+                        onChange: { if fields.indices.contains(index) { fields[index].value = $0 } }
                     )
                 }
             }

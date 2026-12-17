@@ -11,6 +11,12 @@ import KeycoveCore
 final class CredentialProviderViewController: ASCredentialProviderViewController {
     private var hosting: UIHostingController<AnyView>?
 
+    /// The sheet went away (also when the system's own Cancel dismissed it): lock whatever was open.
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        KeycoveCore.lock()
+    }
+
     // MARK: The person picks a login
 
     override func prepareCredentialList(for serviceIdentifiers: [ASCredentialServiceIdentifier]) {
@@ -73,12 +79,15 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
             let credentials = try KeycoveCore.credentials(id: id, markUsed: true)
             let credential = ASPasswordCredential(user: credentials.username, password: credentials.password)
             extensionContext.completeRequest(withSelectedCredential: credential, completionHandler: nil)
+            // The vault never stays open in this process: the next fill asks again.
+            KeycoveCore.lock()
         } catch {
             fail(.failed)
         }
     }
 
     private func fail(_ code: ASExtensionError.Code) {
+        KeycoveCore.lock()
         extensionContext.cancelRequest(withError: NSError(domain: ASExtensionErrorDomain, code: code.rawValue))
     }
 

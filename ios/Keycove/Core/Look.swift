@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import ImageIO
 import CryptoKit
 
 /// The look, the same choices as on the desktop and Android: an accent colour and what lies behind the
@@ -12,22 +13,22 @@ final class Look: ObservableObject {
     static let shared = Look()
 
     /// (id kept in the settings, colour): the desktop's `theme::ACCENTS`, in the same order.
-    static let accents: [(id: String, rgb: UInt32)] = [
+    nonisolated static let accents: [(id: String, rgb: UInt32)] = [
         ("indigo", 0x7262ff), ("blue", 0x3b82f6), ("cyan", 0x06b6d4), ("green", 0x22c55e),
         ("amber", 0xf59e0b), ("orange", 0xf97316), ("pink", 0xec4899), ("red", 0xef4444),
     ]
 
     /// The colour clouds: the desktop's `theme::Backdrop`.
-    static let backdrops = ["violet", "aurora", "ocean", "sunset", "forest", "plain"]
+    nonisolated static let backdrops = ["violet", "aurora", "ocean", "sunset", "forest", "plain"]
 
     /// The pictures that come with Keycove (`backgrounds/<id>.jpg`): `theme::PHOTOS`.
-    static let photos = ["nebula", "ocean", "dusk", "aurora"]
+    nonisolated static let photos = ["nebula", "ocean", "dusk", "aurora"]
 
     /// The veil a picture always had before it could be set.
-    static let defaultDim = 50
+    nonisolated static let defaultDim = 50
 
-    private static let customPrefix = "background-"
-    private static let maxPicture = 25 * 1024 * 1024
+    private nonisolated static let customPrefix = "background-"
+    private nonisolated static let maxPicture = 25 * 1024 * 1024
 
     /// `blur` and `dim`: how much a picture is blurred and darkened, in percent (the desktop's).
     struct Choice: Equatable {
@@ -74,7 +75,7 @@ final class Look: ObservableObject {
         defaults.set(next.dim, forKey: "look_dim")
     }
 
-    private static func now() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
+    private nonisolated static func now() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
 
     func setAccent(_ id: String) {
         guard id != choice.accent else { return }
@@ -127,7 +128,7 @@ final class Look: ObservableObject {
 
     /// The clouds of a backdrop: the desktop's `Backdrop::clouds`, with its radii in pixels over a window
     /// about 1100 pixels wide.
-    static func clouds(_ backdrop: String, colors c: LookColors) -> [Cloud] {
+    nonisolated static func clouds(_ backdrop: String, colors c: LookColors) -> [Cloud] {
         func cloud(_ x: CGFloat, _ y: CGFloat, _ radius: CGFloat, _ color: Color, _ strength: Double) -> Cloud {
             Cloud(x: x, y: y, radius: radius / 1100, color: color, strength: strength)
         }
@@ -174,7 +175,7 @@ final class Look: ObservableObject {
     }
 
     /// "aurora", "photo:nebula", "custom:background-…jpg", as the desktop keeps it.
-    static func wallpaper(of id: String) -> Wallpaper {
+    nonisolated static func wallpaper(of id: String) -> Wallpaper {
         if id.hasPrefix("photo:") {
             let name = String(id.dropFirst("photo:".count))
             if photos.contains(name) { return .photo(name) }
@@ -189,7 +190,7 @@ final class Look: ObservableObject {
     var wallpaper: Wallpaper { Look.wallpaper(of: choice.wallpaper) }
 
     /// A file name with no folder in it, so a setting from elsewhere can't point outside.
-    private static func plainName(_ name: String) -> Bool {
+    private nonisolated static func plainName(_ name: String) -> Bool {
         !name.isEmpty && name != "." && name != ".." && !name.contains(where: { $0 == "/" || $0 == "\\" || $0 == ":" })
     }
 
@@ -232,7 +233,7 @@ final class Look: ObservableObject {
         return nil
     }
 
-    private static func extensionOf(_ bytes: Data) -> String? {
+    private nonisolated static func extensionOf(_ bytes: Data) -> String? {
         func starts(_ magic: [UInt8]) -> Bool { bytes.count >= magic.count && Array(bytes.prefix(magic.count)) == magic }
         if starts([0x89, 0x50, 0x4E, 0x47]) { return "png" }
         if starts([0xFF, 0xD8, 0xFF]) { return "jpg" }
@@ -262,7 +263,7 @@ final class Look: ObservableObject {
         return image
     }
 
-    private static func downscaled(_ data: Data, maxSide: Int) -> UIImage? {
+    private nonisolated static func downscaled(_ data: Data, maxSide: Int) -> UIImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -272,7 +273,7 @@ final class Look: ObservableObject {
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary).map { UIImage(cgImage: $0) }
     }
 
-    static func sha256(_ bytes: Data) -> String {
+    nonisolated static func sha256(_ bytes: Data) -> String {
         SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
     }
 
@@ -308,7 +309,7 @@ final class Look: ObservableObject {
         return (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()
     }
 
-    static func parse(_ bytes: Data) -> Remote? {
+    nonisolated static func parse(_ bytes: Data) -> Remote? {
         guard let json = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
               let accent = json["accent"] as? String,
               let wallpaper = json["wallpaper"] as? String,
@@ -320,7 +321,7 @@ final class Look: ObservableObject {
         return Remote(accent: accent, wallpaper: wallpaper, changedAt: changed, pictureSha: sha, blur: percent("picture_blur"), dim: percent("picture_dim"))
     }
 
-    static func toRemoteJson(_ remote: Remote) -> Data {
+    nonisolated static func toRemoteJson(_ remote: Remote) -> Data {
         var object: [String: Any] = ["accent": remote.accent, "wallpaper": remote.wallpaper, "changed_at": remote.changedAt]
         object["picture_sha256"] = remote.pictureSha ?? NSNull()
         if let blur = remote.blur { object["picture_blur"] = blur }
@@ -428,15 +429,16 @@ struct HSL {
         let c = (1 - abs(2 * l - 1)) * s
         let x = c * (1 - abs((h / 60).truncatingRemainder(dividingBy: 2) - 1))
         let m = l - c / 2
-        let (r, g, b): (Double, Double, Double)
+        let parts: (Double, Double, Double)
         switch h {
-        case ..<60: (r, g, b) = (c, x, 0)
-        case ..<120: (r, g, b) = (x, c, 0)
-        case ..<180: (r, g, b) = (0, c, x)
-        case ..<240: (r, g, b) = (0, x, c)
-        case ..<300: (r, g, b) = (x, 0, c)
-        default: (r, g, b) = (c, 0, x)
+        case ..<60: parts = (c, x, 0)
+        case ..<120: parts = (x, c, 0)
+        case ..<180: parts = (0, c, x)
+        case ..<240: parts = (0, x, c)
+        case ..<300: parts = (x, 0, c)
+        default: parts = (c, 0, x)
         }
+        let (r, g, b) = parts
         return Color(.sRGB, red: r + m, green: g + m, blue: b + m, opacity: 1)
     }
 }

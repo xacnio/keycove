@@ -6,6 +6,7 @@ import KeycoveCore
 private let viewOnlyKinds: Set<String> = ["passkey", "document"]
 
 /// One item, everything about it: its rows by style, its card, code, files and history.
+@MainActor
 struct ItemDetailScreen: View {
     let id: String
 

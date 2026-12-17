@@ -24,14 +24,25 @@ struct Drive {
     private static let upload = "https://www.googleapis.com/upload/drive/v3"
     private static let maxDownload = 256 * 1024 * 1024
 
+    private static let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+
+    private static func encode(_ value: String) -> String {
+        value.addingPercentEncoding(withAllowedCharacters: unreserved) ?? value
+    }
+
     private func request(_ url: String, query: [(String, String)] = [], method: String = "GET") -> URLRequest {
         var components = URLComponents(string: url)!
-        if !query.isEmpty { components.queryItems = query.map { URLQueryItem(name: $0.0, value: $0.1) } }
-        var request = URLRequest(url: components.url!)
-        request.httpMethod = method
-        request.timeoutInterval = 60
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        return request
+        // `URLQueryItem` leaves "+" and "&" alone, which a query value must not: encode by hand.
+        if !query.isEmpty {
+            components.percentEncodedQueryItems = query.map {
+                URLQueryItem(name: Drive.encode($0.0), value: Drive.encode($0.1))
+            }
+        }
+        var built = URLRequest(url: components.url!)
+        built.httpMethod = method
+        built.timeoutInterval = 60
+        built.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        return built
     }
 
     private func send(_ request: URLRequest, body: Data? = nil) async throws -> Data {
@@ -103,9 +114,9 @@ struct Drive {
         let fields = ("fields", "id,name,modifiedTime")
         let data: Data
         if let existing {
-            var request = request("\(Drive.upload)/files/\(pathComponent(existing))", query: [("uploadType", "media"), fields], method: "PATCH")
-            request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-            data = try await send(request, body: bytes)
+            var patch = request("\(Drive.upload)/files/\(pathComponent(existing))", query: [("uploadType", "media"), fields], method: "PATCH")
+            patch.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+            data = try await send(patch, body: bytes)
         } else {
             let boundary = "keycove-" + (0..<16).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
             let metadata = try JSONSerialization.data(withJSONObject: ["name": name, "parents": ["appDataFolder"]])
@@ -115,9 +126,9 @@ struct Drive {
             body.append(Data("\r\n--\(boundary)\r\nContent-Type: application/octet-stream\r\n\r\n".utf8))
             body.append(bytes)
             body.append(Data("\r\n--\(boundary)--\r\n".utf8))
-            var request = request("\(Drive.upload)/files", query: [("uploadType", "multipart"), fields], method: "POST")
-            request.setValue("multipart/related; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-            data = try await send(request, body: body)
+            var post = request("\(Drive.upload)/files", query: [("uploadType", "multipart"), fields], method: "POST")
+            post.setValue("multipart/related; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+            data = try await send(post, body: body)
         }
         guard let uploaded = file(object(data)) else { throw DriveError(status: 0, message: "Drive sent no file") }
         return uploaded

@@ -20,6 +20,7 @@ private let maxKeyFile = 1024 * 1024
 
 /// The editor for every kind, driven by the kind's `EditorField`s as the desktop's form is:
 /// a new item of `kind` when `id` is nil, otherwise the saved item.
+@MainActor
 struct ItemEditorScreen: View {
     let id: String?
     let kind: String?

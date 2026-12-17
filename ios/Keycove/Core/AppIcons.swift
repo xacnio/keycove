@@ -24,6 +24,7 @@ enum AppIcons {
         "aurora", "night", "fold", "channel", "cove", "harbour", "mono",
     ].map(Icon.init)
 
+    @MainActor
     static var supportsChange: Bool { UIApplication.shared.supportsAlternateIcons }
 
     /// The icon in use now.

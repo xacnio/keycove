@@ -13,5 +13,6 @@ Keycove/Info.plist
 Keycove/Keycove.entitlements
 KeycoveAutofill/Info.plist
 KeycoveAutofill/KeycoveAutofill.entitlements
-# Local signing choices
+# Local signing choices and the Google client id
+Local.xcconfig
 *.local.xcconfig

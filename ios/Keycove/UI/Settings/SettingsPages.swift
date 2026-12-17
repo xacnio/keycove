@@ -105,7 +105,8 @@ struct SecuritySettingsPage: View {
                     title: L("settings_fingerprint"),
                     subtitle: L(available ? "settings_fingerprint_on_text" : "settings_fingerprint_off_text"),
                     symbol: Biometry.symbol,
-                    tint: available ? Palette.success : Palette.mute
+                    tint: available ? Palette.success : Palette.mute,
+                    action: nil
                 ) {
                     if available && Biometric.canUnlock() {
                         Image(systemName: "checkmark").font(.system(size: 13, weight: .bold)).foregroundStyle(Palette.success)

@@ -210,6 +210,14 @@
 "ios_open_settings" = "Ayarlar’ı aç";
 "ios_pick_kind" = "Bir tür seç";
 "ios_save_failed" = "Dosya kaydedilemedi.";
+"ios_scan_camera_denied" = "Keycove kamerayı kullanamıyor. Ayarlar’dan izin verin ya da QR kodunun bir resmini seçin.";
+"ios_scan_hint" = "Kamerayı sitenin iki adımlı doğrulama kurulumundaki QR koduna tutun.";
+"ios_scan_migration" = "Bu, başka bir doğrulayıcı uygulamasından dışa aktarılmış bir kod. Bunun yerine sitenin kendi kurulum sayfasındaki QR kodunu tarayın.";
+"ios_scan_no_camera" = "Burada kullanılabilir bir kamera yok. Bunun yerine QR kodunun bir resmini seçin.";
+"ios_scan_no_code" = "Bu resimde QR kodu bulunamadı.";
+"ios_scan_not_totp" = "Bu QR kodu bir tek kullanımlık kod kurulum kodu değil.";
+"ios_scan_photo" = "Fotoğraflardan seç";
+"ios_scan_qr" = "QR kodu tara";
 "ios_settings_backup" = "Yedek dosyaları";
 "ios_settings_backup_intro" = "Kasanı dosyayla taşı ya da bir dosyadaki değişiklikleri içeri al.";
 "ios_settings_language_text" = "Keycove, Ayarlar uygulamasında onun için seçtiğin dili kullanır.";

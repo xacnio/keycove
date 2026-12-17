@@ -427,12 +427,15 @@ struct CardSection: View {
             .simultaneousGesture(
                 DragGesture(minimumDistance: 8)
                     .onChanged { value in
+                        // Mostly vertical drags belong to the page's scrolling.
+                        guard abs(value.translation.width) > abs(value.translation.height) else { dragged = 0; return }
                         dragged = min(max(Double(value.translation.width / max(width, 1)) * 180, -180), 180)
                     }
                     .onEnded { value in
                         let moved = value.translation.width
+                        let sideways = abs(moved) > abs(value.translation.height)
                         withAnimation(.easeOut(duration: 0.3)) {
-                            if abs(moved) > width / 4 { rest += moved > 0 ? 180 : -180 }
+                            if sideways && abs(moved) > width / 4 { rest += moved > 0 ? 180 : -180 }
                             dragged = 0
                         }
                     }

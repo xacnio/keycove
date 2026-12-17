@@ -132,7 +132,8 @@ struct RestoreScreen: View {
                 error = nil
             } catch {
                 // Cancelling the sign-in sheet says nothing.
-                if let session = error as? ASWebAuthenticationSessionError, session.code == .canceledLogin { return }
+                if error is CancellationError { return }
+                if let web = error as? ASWebAuthenticationSessionError, web.code == .canceledLogin { return }
                 let message = describe(error)
                 if !message.isEmpty { self.error = message }
             }

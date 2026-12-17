@@ -210,6 +210,14 @@
 "ios_open_settings" = "Open Settings";
 "ios_pick_kind" = "Choose a kind";
 "ios_save_failed" = "Couldn’t save the file.";
+"ios_scan_camera_denied" = "Keycove can’t use the camera. Allow it in Settings, or choose a picture of the QR code.";
+"ios_scan_hint" = "Point the camera at the QR code from the site’s two-factor setup.";
+"ios_scan_migration" = "This is an export from another authenticator app. Scan the QR code from the site’s own setup page instead.";
+"ios_scan_no_camera" = "There is no camera to use here. Choose a picture of the QR code instead.";
+"ios_scan_no_code" = "No QR code found in that picture.";
+"ios_scan_not_totp" = "This QR code isn’t a one-time code setup code.";
+"ios_scan_photo" = "Choose from Photos";
+"ios_scan_qr" = "Scan QR code";
 "ios_settings_backup" = "Backup files";
 "ios_settings_backup_intro" = "Move your vault by file, or bring in changes from one.";
 "ios_settings_language_text" = "Keycove follows the language you set for it in the Settings app.";

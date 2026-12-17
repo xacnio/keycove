@@ -18,19 +18,45 @@ It is written to be built on a Mac with Xcode 15.4 or newer; nothing here builds
 
 ## Building
 
-1. Once: `brew install xcodegen`, `rustup` with the iOS targets (the script adds them), Xcode command line tools.
-2. `scripts/ios-rust.sh` — builds the Rust vault for device and simulator into `ios/KeycoveCore`. (`scripts/ios-rust.sh debug`
-   compiles faster but the vault is very slow unoptimised: Argon2.) Re-run it when anything under `crates/` changes.
-3. `python scripts/ios_strings.py` — turns the Android string resources (`android/app/src/main/res/values*`) and `ios/Strings`
-   into `Localizable.strings`. The texts are shared with Android; the keys are Android's names. Re-run when they change.
-4. `cd ios && xcodegen generate` — writes `Keycove.xcodeproj` from `project.yml`.
-5. Open the project, set **Signing & Capabilities → Team** for both targets (or put `DEVELOPMENT_TEAM` in `project.yml`),
-   then run. The App Group `group.dev.xacnio.keycove` and the Keychain group are shared by the app and the extension; change the
-   bundle ids (`dev.xacnio.keycove`, `dev.xacnio.keycove.autofill`) and the group in `project.yml` and `Shared/Paths.swift`
-   if you use another team's identifiers.
+The app is iPhone only (iOS 17 or newer).
 
-Google Drive sync needs an OAuth client of type **iOS** (bundle id `dev.xacnio.keycove`) with the `drive.appdata` scope; put its id
-in the `GOOGLE_IOS_CLIENT_ID` build setting (see `project.yml`).
+1. Once: `brew install xcodegen`, Xcode 15.4 or newer with its command line tools, and `rustup` (the script adds the iOS targets).
+2. `scripts/ios-rust.sh` — builds the Rust vault for device and simulator into `ios/KeycoveCore`. `scripts/ios-rust.sh debug`
+   compiles faster (app code unoptimised; Argon2 and the other dependencies stay optimised). `KEYCOVE_IOS_ARM64_SIM_ONLY=1`
+   skips the Intel simulator slice. Re-run it when anything under `crates/` changes.
+3. `python scripts/ios_strings.py` — turns the Android string resources (`android/app/src/main/res/values*`) and `ios/Strings`
+   into `Localizable.strings`. The texts are shared with Android; the keys are Android's names. Re-run when they change and
+   commit the result (CI fails when the committed tables differ).
+4. `cp Local.xcconfig.example Local.xcconfig` and fill it in (it is ignored by git):
+   `DEVELOPMENT_TEAM` (your Apple team id) and, for Drive sync, `GOOGLE_IOS_CLIENT_ID_PREFIX`. Both are read through
+   `Config.xcconfig`; do not put them in `project.yml`, a setting made there would win over the xcconfig.
+5. `cd ios && xcodegen generate` — writes `Keycove.xcodeproj` from `project.yml`.
+6. Open the project and run the `Keycove` scheme. On a device, both targets (the app and `KeycoveAutofill`) need your team; the
+   App Group `group.dev.xacnio.keycove`, Keychain Sharing and AutoFill Credential Provider capabilities are in their entitlements.
+   Change the bundle ids (`dev.xacnio.keycove`, `dev.xacnio.keycove.autofill`, `dev.xacnio.keycove.tests`) and the group in
+   `project.yml` and `Shared/Paths.swift` if you use another team's identifiers. The simulator runs without them: the code falls back
+   to the app's own folder.
+
+Google Drive sync needs an OAuth client of type **iOS** (bundle id `dev.xacnio.keycove`) with the `drive.appdata` scope; its id
+without `.apps.googleusercontent.com` is `GOOGLE_IOS_CLIENT_ID_PREFIX`.
+
+## Tests
+
+`KeycoveTests` runs inside the app on the simulator (`@testable import Keycove`) and uses the real Rust vault in a temporary folder
+(create, lock and unlock, items, trash, backup and join), plus the look, the item helpers and the string tables:
+
+```
+cd ios
+xcodebuild test -project Keycove.xcodeproj -scheme Keycove   -destination 'platform=iOS Simulator,name=iPhone 16'   CODE_SIGNING_ALLOWED=NO DEVELOPMENT_TEAM=
+```
+
+(or Product › Test in Xcode). Each vault test derives keys, about a second each.
+
+## CI
+
+`.github/workflows/ios.yml` runs on a macOS runner for pull requests and pushes that touch `ios/`, `crates/`, the iOS scripts or the
+Android strings: it builds the Rust vault, checks that the string tables are up to date, generates the project, builds without signing
+and runs the tests. It can also be started by hand (workflow_dispatch).
 
 ## App icons
 

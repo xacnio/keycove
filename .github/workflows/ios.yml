@@ -1,0 +1,90 @@
+# Builds the iPhone app and runs its tests on a macOS runner, so a Swift compile error shows up on a pull request
+# without anyone opening Xcode. Nothing is signed or uploaded.
+name: ios
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "ios/**"
+      - "crates/**"
+      - "scripts/ios-*"
+      - "scripts/ios_strings.py"
+      - "android/app/src/main/res/values*/**"
+      - ".github/workflows/ios.yml"
+  pull_request:
+    paths:
+      - "ios/**"
+      - "crates/**"
+      - "scripts/ios-*"
+      - "scripts/ios_strings.py"
+      - "android/app/src/main/res/values*/**"
+      - ".github/workflows/ios.yml"
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tools
+        run: brew install xcodegen
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+
+      # The runner is Apple silicon: no Intel simulator slice. A debug build keeps the app code unoptimised
+      # (the dependencies, Argon2 among them, stay optimised, as in the workspace's dev profile).
+      - name: Build the Rust vault (writes ios/KeycoveCore)
+        run: KEYCOVE_IOS_ARM64_SIM_ONLY=1 scripts/ios-rust.sh debug
+
+      # The texts come from the Android resources: the committed tables must be what the script writes.
+      - name: String tables are up to date
+        run: |
+          python3 scripts/ios_strings.py
+          git diff --exit-code -- ios/Keycove/Resources
+
+      - name: Generate the Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      # The first iPhone simulator this Xcode has, by id (names change between Xcode versions).
+      - name: Pick a simulator
+        id: simulator
+        run: |
+          id=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          phones = [d for runtime, ds in sorted(devices.items()) if "iOS" in runtime for d in ds if d["name"].startswith("iPhone")]
+          wanted = [d for d in phones if d["name"] == "iPhone 16"] or phones
+          print(wanted[-1]["udid"])
+          ')
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
+      # No signing: the simulator runs the app without the App Group and Keychain entitlements, and the code
+      # falls back to the app's own folder and Keychain group.
+      - name: Build
+        working-directory: ios
+        run: |
+          xcodebuild build-for-testing \
+            -project Keycove.xcodeproj -scheme Keycove \
+            -destination "platform=iOS Simulator,id=${{ steps.simulator.outputs.id }}" \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM=
+
+      - name: Test
+        working-directory: ios
+        run: |
+          xcodebuild test-without-building \
+            -project Keycove.xcodeproj -scheme Keycove \
+            -destination "platform=iOS Simulator,id=${{ steps.simulator.outputs.id }}" \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM=

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import KeycoveCore
 
 /// Deletes the vault from this iPhone (the master password or Secret Key is lost, or the person asks):
@@ -8,6 +9,8 @@ func removeVaultFromDevice() {
     CloudSync.shared.disconnect()
     try? KeycoveCore.deleteVault()
     Keys.clearAll()
+    // The protected section's Face ID key goes with the vault.
+    SectionKeys.clear()
     Session.shared.refresh()
 }
 
@@ -123,10 +126,21 @@ struct UnlockScreen: View {
 
     private func unlockWithBiometrics() {
         guard !prompting, !busy else { return }
+        // The vault locks as the app goes to the background, and this screen appears then: the system's prompt can't
+        // be shown to an app that is not in front. Ask again when it comes back.
+        guard UIApplication.shared.applicationState == .active else {
+            wasInBackground = true
+            return
+        }
         prompting = true
         Task { @MainActor in
             // A moment for the screen to be in the window before the system's prompt covers it.
             try? await Task.sleep(nanoseconds: 250_000_000)
+            guard UIApplication.shared.applicationState != .background else {
+                prompting = false
+                wasInBackground = true
+                return
+            }
             let outcome = await Biometric.unlock()
             prompting = false
             switch outcome {
@@ -172,7 +186,12 @@ struct ResetSheet: View {
     @State private var typed = ""
 
     private var word: String { L("reset_word") }
-    private var ready: Bool { typed.trimmingCharacters(in: .whitespaces).caseInsensitiveCompare(word) == .orderedSame }
+    /// Typed in capitals on a Turkish keyboard, "sil" arrives as "SİL": compare with the device's language rules too.
+    private var ready: Bool {
+        let text = typed.trimmingCharacters(in: .whitespaces)
+        return text.caseInsensitiveCompare(word) == .orderedSame
+            || text.compare(word, options: [.caseInsensitive], range: nil, locale: Locale.current) == .orderedSame
+    }
 
     var body: some View {
         NavigationStack {

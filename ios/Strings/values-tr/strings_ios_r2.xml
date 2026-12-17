@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Item düzenleyicisinde doğrulayıcı QR kodunu taramak için iPhone metinleri (scripts/ios_strings.py). -->
+<resources>
+    <string name="ios_scan_qr">QR kodu tara</string>
+    <string name="ios_scan_hint">Kamerayı sitenin iki adımlı doğrulama kurulumundaki QR koduna tutun.</string>
+    <string name="ios_scan_photo">Fotoğraflardan seç</string>
+    <string name="ios_scan_camera_denied">Keycove kamerayı kullanamıyor. Ayarlar’dan izin verin ya da QR kodunun bir resmini seçin.</string>
+    <string name="ios_scan_no_camera">Burada kullanılabilir bir kamera yok. Bunun yerine QR kodunun bir resmini seçin.</string>
+    <string name="ios_scan_not_totp">Bu QR kodu bir tek kullanımlık kod kurulum kodu değil.</string>
+    <string name="ios_scan_migration">Bu, başka bir doğrulayıcı uygulamasından dışa aktarılmış bir kod. Bunun yerine sitenin kendi kurulum sayfasındaki QR kodunu tarayın.</string>
+    <string name="ios_scan_no_code">Bu resimde QR kodu bulunamadı.</string>
+</resources>

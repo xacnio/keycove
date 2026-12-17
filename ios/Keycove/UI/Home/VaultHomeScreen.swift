@@ -14,7 +14,7 @@ struct VaultHomeScreen: View {
     @State private var adding = false
     @State private var undo: Item?
     @State private var autofillOff = false
-    @State private var bannerDismissed = Shared.defaults.bool(forKey: Self.bannerKey)
+    @State private var bannerDismissed = Shared.defaults.bool(forKey: "autofill_banner_dismissed")
 
     private static let bannerKey = "autofill_banner_dismissed"
 

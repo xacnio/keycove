@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import PDFKit
 import ImageIO
 import UniformTypeIdentifiers
@@ -52,6 +53,7 @@ func importPickedFiles(_ urls: [URL], session: Session, add: @escaping (String, 
 }
 
 /// "New file": the system's picker opens at once; each picked file becomes a file item, and the last one made opens.
+@MainActor
 struct NewFilesScreen: View {
     @EnvironmentObject private var session: Session
     @EnvironmentObject private var router: Router
@@ -354,10 +356,10 @@ private func isText(_ bytes: Data) -> Bool {
     if bytes.isEmpty { return false }
     let sample = Array(bytes.prefix(64 * 1024))
     if sample.contains(where: { $0 < 32 && ![9, 10, 12, 13].contains($0) }) { return false }
-    if String(validatingUTF8: sample.map { CChar(bitPattern: $0) } + [0]) != nil { return true }
+    if String(bytes: sample, encoding: .utf8) != nil { return true }
     // A character cut at the end of the sample.
     if bytes.count > sample.count, sample.count > 3 {
-        return String(validatingUTF8: sample.dropLast(3).map { CChar(bitPattern: $0) } + [0]) != nil
+        return String(bytes: sample.dropLast(3), encoding: .utf8) != nil
     }
     return false
 }

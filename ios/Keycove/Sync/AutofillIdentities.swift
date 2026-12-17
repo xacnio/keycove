@@ -11,7 +11,11 @@ enum AutofillIdentities {
     private static var pending: Task<Void, Never>?
 
     /// Replaces the identities by the logins with autofill on. Debounced: a burst of changes writes once.
+    ///
+    /// A locked vault reloads as an empty list: that must not wipe what is stored, so it is ignored. The identities stay
+    /// until the next unlocked change (or `clear()`).
     static func refresh(items: [Item]) {
+        guard KeycoveCore.isUnlocked() else { return }
         pending?.cancel()
         let logins = items.filter { $0.kind == "login" && $0.autofill && !$0.trashed && !$0.urls.isEmpty }
         pending = Task {
