@@ -1,5 +1,8 @@
 package dev.xacnio.keycove.ui.item
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.ui.unit.Density
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -109,9 +112,9 @@ internal fun CardFront(
     onCopy: ((String) -> Unit)? = null,
     actions: (@Composable () -> Unit)? = null,
 ) {
-    val density = LocalDensity.current
+    PrintedText {
     BoxWithConstraints(modifier.fillMaxWidth().aspectRatio(CARD_RATIO)) {
-        val s = Scale(maxWidth.value / 360f, density)
+        val s = Scale(maxWidth.value / 360f, LocalDensity.current)
         val shape = RoundedCornerShape(s.dp(14f))
         val expired = isExpired(expiry)
         Column(
@@ -190,6 +193,7 @@ internal fun CardFront(
             }
         }
     }
+    }
 }
 
 /** A secret printed on the back: its caption, the value (or dots) and its buttons. */
@@ -198,9 +202,9 @@ internal class BackValue(val label: String, val shown: String, val revealed: Boo
 /** The back: magnetic stripe, the signature panel with the security code, then the PIN. */
 @Composable
 internal fun CardBack(look: CardLook, values: List<BackValue>, modifier: Modifier = Modifier) {
-    val density = LocalDensity.current
+    PrintedText {
     BoxWithConstraints(modifier.fillMaxWidth().aspectRatio(CARD_RATIO)) {
-        val s = Scale(maxWidth.value / 360f, density)
+        val s = Scale(maxWidth.value / 360f, LocalDensity.current)
         val shape = RoundedCornerShape(s.dp(14f))
         Column(
             Modifier
@@ -221,6 +225,7 @@ internal fun CardBack(look: CardLook, values: List<BackValue>, modifier: Modifie
                 look.network?.let { NetworkMark(it, s.k * 0.8f) }
             }
         }
+    }
     }
 }
 
@@ -274,6 +279,20 @@ private fun Caption(text: String, s: Scale) {
     Text(text, fontFamily = Geist, fontWeight = FontWeight.Medium, fontSize = s.sp(8.5f), color = white(0.5f), maxLines = 1)
 }
 
+/**
+ * Card print keeps its size whatever the phone's font size is: the card itself does not grow, so a
+ * larger font (or its taller lines) would push the bottom line out of the card.
+ */
+@Composable
+private fun PrintedText(content: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    CompositionLocalProvider(
+        LocalDensity provides Density(density.density, 1f),
+        LocalTextStyle provides LocalTextStyle.current.copy(lineHeight = TextUnit.Unspecified),
+        content = content,
+    )
+}
+
 /** One line that shrinks down to [smallest] of its size to fit a long name, and only then ends in "…". */
 @Composable
 private fun FitText(text: String, fontFamily: FontFamily, fontWeight: FontWeight, fontSize: TextUnit, color: Color, smallest: Float = 0.62f) {
@@ -283,7 +302,7 @@ private fun FitText(text: String, fontFamily: FontFamily, fontWeight: FontWeight
         text, fontFamily = fontFamily, fontWeight = fontWeight, fontSize = fontSize * scale, color = color,
         maxLines = 1, softWrap = false, overflow = if (scale <= smallest) TextOverflow.Ellipsis else TextOverflow.Clip,
         onTextLayout = { layout ->
-            if (layout.hasVisualOverflow && scale > smallest) scale = maxOf(smallest, scale * 0.92f) else settled = true
+            if (layout.didOverflowWidth && scale > smallest) scale = maxOf(smallest, scale * 0.92f) else settled = true
         },
         // Hidden while it is still being sized, so a long name does not flash cut off first.
         modifier = Modifier.drawWithContent { if (settled) drawContent() },
