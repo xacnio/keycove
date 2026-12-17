@@ -83,7 +83,8 @@ fun PrimaryButton(
             .height(52.dp)
             .clip(FieldShape)
             .background(if (active) AccentBrush else Brush.linearGradient(listOf(Palette.Raised, Palette.Raised)))
-            .clickable(enabled = active, onClick = onClick),
+            .clickable(enabled = active, onClick = onClick)
+            .padding(horizontal = 20.dp),
         contentAlignment = Alignment.Center,
     ) {
         if (busy) {

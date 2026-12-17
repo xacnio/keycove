@@ -13,6 +13,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudSync
+import dev.xacnio.keycove.sync.CloudSync
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Handyman
 import androidx.compose.material.icons.outlined.Info
@@ -200,6 +201,7 @@ private fun SettingsHome(autofill: Boolean, accessibility: Boolean, tools: Tools
             text = { Text(stringResource(R.string.remove_vault_warning)) },
             confirmButton = {
                 QuietButton(stringResource(R.string.remove), {
+                    CloudSync.disconnect()
                     deleteVault()
                     Keys.clearAll()
                     confirmRemove = false

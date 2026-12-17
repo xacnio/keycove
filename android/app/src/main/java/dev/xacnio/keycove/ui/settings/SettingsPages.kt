@@ -18,6 +18,7 @@ import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.GppGood
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
@@ -169,6 +170,7 @@ internal fun SecurityPage(tools: ToolsState, onOpen: (String) -> Unit) {
     var lockMinutes by remember { mutableIntStateOf(Session.lockMinutes) }
     var lockWithScreen by remember { mutableStateOf(Session.lockWithScreen) }
     var choosing by remember { mutableStateOf(false) }
+    var showingKey by remember { mutableStateOf(false) }
     val biometric = remember { Biometric.available(context) }
 
     PageIntro(stringResource(R.string.settings_security_intro))
@@ -202,7 +204,16 @@ internal fun SecurityPage(tools: ToolsState, onOpen: (String) -> Unit) {
                 { runCatching { context.startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS)) } }
             },
         ) { if (biometric) StatusTrailing(true, chevron = false) else Chevron() }
+        RowDivider()
+        SettingRow(
+            stringResource(R.string.show_secret_key),
+            stringResource(R.string.show_secret_key_text),
+            Icons.Outlined.Key,
+            Hue.Security,
+            onClick = { showingKey = true },
+        ) { Chevron() }
     }
+    if (showingKey) dev.xacnio.keycove.ui.SecretKeyDialog { showingKey = false }
     SettingsGroup(stringResource(R.string.home_protected_section)) {
         SettingRow(
             stringResource(R.string.home_protected_section),

@@ -108,6 +108,11 @@ class Drive(private val token: String) {
         return fileOf(JSONObject(String(read(connection))))
     }
 
+    /** Deletes a file of the app folder for good. */
+    fun delete(id: String) {
+        read(open("$API/files/${enc(id)}", "DELETE"))
+    }
+
     /** Withdraws Keycove's access at Google. Best effort. */
     fun revoke() {
         try {

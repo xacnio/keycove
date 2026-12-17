@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
+import dev.xacnio.keycove.Keys
 import dev.xacnio.keycove.Look
 import dev.xacnio.keycove.R
 import dev.xacnio.keycove.Session
@@ -11,8 +12,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONObject
 import uniffi.keycove_mobile.deviceId
+import uniffi.keycove_mobile.cancelVaultReplacement
 import uniffi.keycove_mobile.exportBackup
+import uniffi.keycove_mobile.finishVaultReplacement
 import uniffi.keycove_mobile.isUnlocked
+import uniffi.keycove_mobile.stageVaultReplacement
 import uniffi.keycove_mobile.mergeBackup
 import uniffi.keycove_mobile.openShared
 import uniffi.keycove_mobile.sealShared
@@ -38,7 +42,12 @@ object CloudSync {
         val error: String? = null,
         /** Google wants the person to allow access again (from the settings). */
         val needsSignIn: Boolean = false,
+        /** Other vaults in the account: rounds stop until the person picks which one stays. */
+        val conflict: List<OtherVault> = emptyList(),
     )
+
+    /** A different vault synced into the same account; the newest comes first in a list. */
+    data class OtherVault(val id: String, val devices: Int, val modified: String)
 
     private const val SNAPSHOT = ".kcsnap"
     private const val LOOK = "look"
@@ -50,6 +59,10 @@ object CloudSync {
     private val handler = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
     private val roundLater = Runnable { start() }
+
+    /** A round looked at the account since it was connected and found no other vault, so a
+     *  copy may go up on its own (before the lock). */
+    @Volatile private var checked = false
 
     private val _status = MutableStateFlow(Status())
     val status: StateFlow<Status> = _status
@@ -81,7 +94,7 @@ object CloudSync {
     }
 
     private fun start() {
-        if (!connected || !isUnlocked() || _status.value.busy) return
+        if (!connected || !isUnlocked() || _status.value.busy || _status.value.conflict.isNotEmpty()) return
         _status.value = _status.value.copy(busy = true)
         worker.execute {
             val error = try {
@@ -111,7 +124,7 @@ object CloudSync {
     /** Uploads this phone's snapshot before the vault locks, if it changed since the last one. */
     fun beforeLock() {
         handler.removeCallbacks(roundLater)
-        if (!connected || !isUnlocked()) return
+        if (!connected || !isUnlocked() || !checked || _status.value.conflict.isNotEmpty()) return
         val snapshot = try {
             val fingerprint = Base64.encodeToString(syncFingerprint(), Base64.NO_WRAP)
             if (fingerprint == prefs().getString("drive_uploaded", null)) return
@@ -150,6 +163,7 @@ object CloudSync {
                     .remove("drive_seen").remove("drive_uploaded")
                     .remove("look_seen").remove("look_remote_changed_at").remove("look_remote_sha")
                     .apply()
+                checked = false
                 handler.post {
                     _status.value = Status(connected = true, email = email)
                     now()
@@ -164,6 +178,7 @@ object CloudSync {
 
     fun disconnect() {
         handler.removeCallbacks(roundLater)
+        checked = false
         prefs().edit()
             .remove("drive_connected").remove("drive_email").remove("drive_seen").remove("drive_uploaded")
             .remove("drive_last_sync").remove("look_seen").remove("look_remote_changed_at").remove("look_remote_sha")
@@ -220,7 +235,15 @@ object CloudSync {
     private fun roundWith(drive: Drive) {
         val vault = vaultId() ?: return
         val own = ownName()
-        val files = drive.list("kc-$vault-")
+        // The whole account, so another vault synced into it shows up.
+        val everything = drive.list("kc-")
+        val others = otherVaults(everything, vault)
+        if (others.isNotEmpty()) {
+            handler.post { _status.value = _status.value.copy(conflict = others) }
+            return
+        }
+        checked = true
+        val files = everything.filter { it.name.startsWith("kc-$vault-") }
         val seen = seen()
 
         // Theirs first, so ours carries the merge.
@@ -249,6 +272,108 @@ object CloudSync {
 
         if (Look.sync) syncLook(drive, vault, files)
         failure?.let { throw Exception(it) }
+    }
+
+    /** The vault id in a snapshot's name: `kc-<32 hex>-<device>.kcsnap`. */
+    private fun vaultOf(name: String): String? {
+        if (!name.startsWith("kc-") || !name.endsWith(SNAPSHOT)) return null
+        val id = name.removePrefix("kc-").substringBefore('-')
+        return id.takeIf { it.length == 32 && it.all { c -> c in '0'..'9' || c in 'a'..'f' } }
+    }
+
+    private fun otherVaults(files: List<Drive.RemoteFile>, vault: String): List<OtherVault> =
+        files.mapNotNull { file -> vaultOf(file.name)?.takeIf { it != vault }?.let { it to file } }
+            .groupBy({ it.first }, { it.second })
+            .map { (id, copies) -> OtherVault(id, copies.size, copies.maxOf { it.modified }) }
+            .sortedByDescending { it.modified }
+
+    // ---- Another vault in the account ----
+
+    /** Debug builds: a made-up other vault, to see the choice without Drive. */
+    fun demoConflict() {
+        val modified = java.time.Instant.now().minusSeconds(3 * 3600).toString()
+        _status.value = _status.value.copy(conflict = listOf(OtherVault("0123456789abcdef0123456789abcdef", 2, modified)))
+    }
+
+    /** Keeps this vault: the other vaults' files leave Drive, then sync goes on. */
+    fun keepThisVault(onDone: (String?) -> Unit) {
+        val others = _status.value.conflict.map { it.id }
+        worker.execute {
+            val error = try {
+                val drive = Drive(GoogleAuth.token(app) ?: throw NeedsSignIn())
+                for (other in others) removeVault(drive, other)
+                null
+            } catch (failed: NeedsSignIn) {
+                app.getString(R.string.drive_needs_sign_in)
+            } catch (failed: Exception) {
+                failed.message ?: failed.javaClass.simpleName
+            }
+            handler.post {
+                if (error == null) {
+                    _status.value = _status.value.copy(conflict = emptyList())
+                    now()
+                }
+                onDone(error)
+            }
+        }
+    }
+
+    /**
+     * Takes the newest other vault in this one's place: opens it with its master password and
+     * Secret Key first, then removes this vault's files from Drive and swaps the vaults.
+     * [onDone] gets an error, or null once the other vault is open here.
+     */
+    fun useOtherVault(password: ByteArray, secretKey: String, onDone: (String?) -> Unit) {
+        val other = _status.value.conflict.firstOrNull()?.id ?: return
+        val own = vaultId() ?: return
+        worker.execute {
+            val error = try {
+                val drive = Drive(GoogleAuth.token(app) ?: throw NeedsSignIn())
+                val newest = drive.list("kc-$other-").filter { it.name.endsWith(SNAPSHOT) }.maxByOrNull { it.modified }
+                    ?: throw Exception(app.getString(R.string.conflict_gone))
+                stageVaultReplacement(drive.download(newest.id), password, secretKey)
+                try {
+                    removeVault(drive, own)
+                } catch (failed: Exception) {
+                    cancelVaultReplacement()
+                    throw failed
+                }
+                null
+            } catch (failed: NeedsSignIn) {
+                app.getString(R.string.drive_needs_sign_in)
+            } catch (failed: Exception) {
+                failed.message ?: failed.javaClass.simpleName
+            } finally {
+                password.fill(0)
+            }
+            handler.post {
+                if (error != null) {
+                    onDone(error)
+                    return@post
+                }
+                try {
+                    finishVaultReplacement()
+                } catch (failed: Exception) {
+                    onDone(failed.message)
+                    return@post
+                }
+                // The other vault's Secret Key opens it from now on; the fingerprint was for this one.
+                Keys.saveSecretKey(secretKey)
+                Keys.clearBiometric()
+                prefs().edit()
+                    .remove("drive_seen").remove("drive_uploaded")
+                    .remove("look_seen").remove("look_remote_changed_at").remove("look_remote_sha")
+                    .apply()
+                checked = false
+                _status.value = _status.value.copy(conflict = emptyList())
+                onDone(null)
+                Session.refresh()
+            }
+        }
+    }
+
+    private fun removeVault(drive: Drive, vault: String) {
+        for (file in drive.list("kc-$vault-")) drive.delete(file.id)
     }
 
     private fun syncLook(drive: Drive, vault: String, files: List<Drive.RemoteFile>) {

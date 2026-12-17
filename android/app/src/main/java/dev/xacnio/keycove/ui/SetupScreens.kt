@@ -387,6 +387,7 @@ fun UnlockScreen(
     var password by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var resetting by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val noKey = stringResource(R.string.secret_key_missing)
     val unlock = unlock@{
@@ -456,7 +457,21 @@ fun UnlockScreen(
                     Text(stringResource(R.string.use_biometric), color = Palette.AccentText, fontWeight = FontWeight.SemiBold)
                 }
             }
+            if (!compact) {
+                Spacer(Modifier.height(28.dp))
+                Text(
+                    stringResource(R.string.reset_link),
+                    color = Palette.Mute,
+                    style = MaterialTheme.typography.bodySmall,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .clip(FieldShape)
+                        .clickable { resetting = true }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                )
+            }
         }
     }
     if (compact) body() else Backdrop { body() }
+    if (resetting) ResetDialog { resetting = false }
 }

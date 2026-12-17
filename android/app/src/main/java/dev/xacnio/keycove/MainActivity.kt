@@ -34,6 +34,7 @@ import dev.xacnio.keycove.ui.KeycoveTheme
 import dev.xacnio.keycove.ui.SettingsScreen
 import dev.xacnio.keycove.ui.SetupFlow
 import dev.xacnio.keycove.ui.UnlockScreen
+import dev.xacnio.keycove.ui.VaultConflictDialog
 import dev.xacnio.keycove.ui.VaultHome
 import dev.xacnio.keycove.ui.home.TrashScreen
 import dev.xacnio.keycove.ui.tools.AuditScreen
@@ -57,6 +58,8 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         keycoveWindow()
         super.onCreate(savedInstanceState)
+        // Debug builds: `--es demo conflict` shows the vault conflict without Drive (for testing).
+        if (BuildConfig.DEBUG && intent?.getStringExtra("demo") == "conflict") dev.xacnio.keycove.sync.CloudSync.demoConflict()
         setContent { KeycoveTheme { Root(this) } }
     }
 
@@ -136,6 +139,7 @@ private fun Vault() {
     ) { route ->
         screens.SaveableStateProvider(route) { Screen(route, autofillOn, ::push, ::pop) }
     }
+    VaultConflictDialog()
 }
 
 @Composable
