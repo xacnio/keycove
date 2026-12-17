@@ -29,7 +29,7 @@ flate2 = "1"
 base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["png", "ico", "jpeg", "gif", "bmp", "webp"] }
 # Shows PDF files kept in the vault, page by page, without writing them out.
-hayro = "0.10"
+keycove-pdf.workspace = true
 
 [build-dependencies]
 embed-resource = "3"

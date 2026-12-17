@@ -4289,7 +4289,6 @@ dependencies = [
  "futures",
  "gpui",
  "gpui-component",
- "hayro",
  "image",
  "include_dir",
  "keycove-bridge",
@@ -4298,6 +4297,7 @@ dependencies = [
  "keycove-crypto",
  "keycove-drive",
  "keycove-i18n",
+ "keycove-pdf",
  "keycove-ssh",
  "qrcode",
  "raw-window-handle",
@@ -4426,6 +4426,13 @@ dependencies = [
  "serde_json",
  "uniffi",
  "zeroize",
+]
+
+[[package]]
+name = "keycove-pdf"
+version = "0.1.0"
+dependencies = [
+ "hayro",
 ]
 
 [[package]]

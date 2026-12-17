@@ -222,7 +222,7 @@ fn seed(vault: &mut UnlockedVault) {
         vault,
         "Kira sözleşmesi",
         "Kira sözleşmesi.pdf",
-        &demo_pdf(),
+        &keycove_pdf::sample(),
         Some(SecretString::new("Noter onaylı, 2026")),
     );
     let _ = add_file_item(
@@ -242,60 +242,6 @@ Kullanıcı: admin
     seed_technical(vault);
 }
 
-/// A small two-page PDF with a few lines of text on each page, built with its cross-reference
-/// table so readers don't have to repair it.
-pub(crate) fn demo_pdf() -> Vec<u8> {
-    let pages: [&[&str]; 2] = [
-        &["KIRA SOZLESMESI", "", "Kiraya veren: Ornek Emlak Ltd.", "Kiraci: Alperen", "Adres: Ornek Mah. 12. Sokak No: 4", "Aylik kira: 18.500 TL", "Baslangic: 1 Ocak 2026"],
-        &["MADDE 2 - Depozito", "", "Depozito iki aylik kira bedelidir.", "Sozlesme sonunda hasar yoksa iade edilir.", "", "Imzalar: ____________    ____________"],
-    ];
-    let mut objects: Vec<String> = vec![
-        "<< /Type /Catalog /Pages 2 0 R >>".into(),
-        "<< /Type /Pages /Kids [4 0 R 6 0 R] /Count 2 >>".into(),
-        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".into(),
-    ];
-    for (index, lines) in pages.iter().enumerate() {
-        let mut stream = String::from("BT /F1 15 Tf 72 760 Td 22 TL
-");
-        for line in lines.iter() {
-            stream.push_str(&format!("({line}) Tj T*
-"));
-        }
-        stream.push_str("ET");
-        let content = 5 + index * 2;
-        objects.push(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents {content} 0 R >>"));
-        objects.push(format!("<< /Length {} >>
-stream
-{stream}
-endstream", stream.len()));
-    }
-    let mut out = String::from("%PDF-1.4
-");
-    let mut offsets = Vec::new();
-    for (index, object) in objects.iter().enumerate() {
-        offsets.push(out.len());
-        out.push_str(&format!("{} 0 obj
-{object}
-endobj
-", index + 1));
-    }
-    let xref = out.len();
-    out.push_str(&format!("xref
-0 {}
-0000000000 65535 f 
-", objects.len() + 1));
-    for offset in offsets {
-        out.push_str(&format!("{offset:010} 00000 n 
-"));
-    }
-    out.push_str(&format!("trailer
-<< /Size {} /Root 1 0 R >>
-startxref
-{xref}
-%%EOF
-", objects.len() + 1));
-    out.into_bytes()
-}
 
 /// An item of the kinds kept as named values, made up: documentation addresses, the BIP39 test
 /// phrase.

@@ -1,0 +1,11 @@
+[package]
+name = "keycove-pdf"
+description = "PDF pages drawn for viewing, with selectable text, for the Keycove apps"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Pure-Rust PDF reader and renderer (MIT/Apache-2.0).
+hayro = "0.10"
