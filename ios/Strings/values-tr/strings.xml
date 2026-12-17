@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- iPhone'a özel metinler: aynı adlı Android metinlerinin yerine geçer (scripts/ios_strings.py). -->
+<resources>
+    <string name="biometric_changed">Face ID veya Touch ID değişti. Bir kez ana parolanla aç; kendiliğinden geri gelir.</string>
+    <string name="settings_fingerprint">Face ID ve Touch ID</string>
+    <string name="settings_fingerprint_off_text">Bu iPhone\'da henüz Face ID ya da Touch ID kurulu değil. Burada kullanmak için Ayarlar uygulamasından ekle.</string>
+    <string name="settings_fingerprint_on_text">Ana parolanla açtıktan sonra kendiliğinden kurulur. Açılacak bir şey yok.</string>
+    <string name="lock_with_screen">Uygulamadan çıkınca kilitle</string>
+</resources>

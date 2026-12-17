@@ -1,0 +1,159 @@
+# The iPhone app. `xcodegen generate` (brew install xcodegen) writes Keycove.xcodeproj from this file.
+#
+# Before the first build: scripts/ios-rust.sh builds the Rust vault into the local package ios/KeycoveCore,
+# and python scripts/ios_strings.py refreshes the texts when the Android strings change.
+name: Keycove
+
+options:
+  bundleIdPrefix: dev.xacnio
+  deploymentTarget:
+    iOS: "17.0"
+  developmentLanguage: en
+  createIntermediateGroups: true
+  groupSortPosition: top
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    # Your Apple developer team (also needed for the App Group and Keychain sharing below).
+    DEVELOPMENT_TEAM: ""
+    # Google Drive sync: the iOS OAuth client's id without ".apps.googleusercontent.com" (Google Cloud console,
+    # Credentials, OAuth client of type iOS with bundle id dev.xacnio.keycove; scope drive.appdata). Left empty, the
+    # app says "Google sign-in isn't set up" instead of signing in. Put the real value in a local xcconfig, not in git.
+    GOOGLE_IOS_CLIENT_ID_PREFIX: ""
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+
+packages:
+  KeycoveCore:
+    path: KeycoveCore
+
+schemes:
+  Keycove:
+    build:
+      targets:
+        Keycove: all
+        KeycoveAutofill: all
+    run:
+      config: Debug
+    archive:
+      config: Release
+
+targets:
+  Keycove:
+    type: application
+    platform: iOS
+    sources:
+      - path: Keycove
+        excludes:
+          - "Resources/backgrounds/**"
+      - path: Keycove/Resources/backgrounds
+        type: folder
+      - path: Shared
+    dependencies:
+      - package: KeycoveCore
+      - sdk: Security.framework
+      - sdk: LocalAuthentication.framework
+      - sdk: AuthenticationServices.framework
+      - target: KeycoveAutofill
+        embed: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.xacnio.keycove
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: >-
+          AppIcon-amber AppIcon-aurora AppIcon-blue AppIcon-channel AppIcon-cove AppIcon-cyan
+          AppIcon-fold AppIcon-green AppIcon-harbour AppIcon-mono AppIcon-night AppIcon-orange
+          AppIcon-pink AppIcon-red
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: ""
+        SWIFT_EMIT_LOC_STRINGS: YES
+    entitlements:
+      path: Keycove/Keycove.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.dev.xacnio.keycove
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)dev.xacnio.keycove
+        com.apple.developer.authentication-services.autofill-credential-provider: true
+    info:
+      path: Keycove/Info.plist
+      properties:
+        CFBundleDisplayName: Keycove
+        CFBundleLocalizations: [en, tr]
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UIUserInterfaceStyle: Dark
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UIAppFonts:
+          - geist_regular.ttf
+          - geist_medium.ttf
+          - geist_semibold.ttf
+          - geist_bold.ttf
+          - geist_mono_medium.ttf
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UIApplicationSupportsIndirectInputEvents: true
+        ITSAppUsesNonExemptEncryption: false
+        # Google's sign-in sheet comes back to the reversed client id (see Keycove/Sync/GoogleAuth.swift).
+        GoogleClientIDPrefix: $(GOOGLE_IOS_CLIENT_ID_PREFIX)
+        CFBundleURLTypes:
+          - CFBundleURLName: dev.xacnio.keycove.oauth
+            CFBundleURLSchemes:
+              - dev.xacnio.keycove
+          - CFBundleURLName: com.google.oauth
+            CFBundleURLSchemes:
+              - com.googleusercontent.apps.$(GOOGLE_IOS_CLIENT_ID_PREFIX)
+        NSFaceIDUsageDescription: Unlock your Keycove vault with Face ID.
+        NSCameraUsageDescription: Scan a QR code to add a one-time code.
+        NSPhotoLibraryUsageDescription: Choose a picture for the background.
+
+  KeycoveAutofill:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: KeycoveAutofill
+      - path: Shared
+      - path: Keycove/Resources/en.lproj
+      - path: Keycove/Resources/tr.lproj
+    dependencies:
+      - package: KeycoveCore
+      - sdk: Security.framework
+      - sdk: LocalAuthentication.framework
+      - sdk: AuthenticationServices.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.xacnio.keycove.autofill
+        SKIP_INSTALL: YES
+    entitlements:
+      path: KeycoveAutofill/KeycoveAutofill.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.dev.xacnio.keycove
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)dev.xacnio.keycove
+        com.apple.developer.authentication-services.autofill-credential-provider: true
+    info:
+      path: KeycoveAutofill/Info.plist
+      properties:
+        CFBundleDisplayName: Keycove
+        CFBundleLocalizations: [en, tr]
+        NSFaceIDUsageDescription: Unlock your Keycove vault with Face ID.
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.authentication-services-credential-provider-ui
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).CredentialProviderViewController
+          NSExtensionAttributes:
+            ASCredentialProviderExtensionCapabilities:
+              ProvidesPasswords: true
+              ShowsConfigurationUI: true

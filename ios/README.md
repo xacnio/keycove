@@ -1,0 +1,44 @@
+# Keycove for iPhone
+
+SwiftUI app over the same Rust vault as the desktop and Android apps (`crates/keycove-mobile`, through UniFFI).
+It is written to be built on a Mac with Xcode 15.4 or newer; nothing here builds on Windows or Linux.
+
+## Layout
+
+| Folder | What |
+|---|---|
+| `KeycoveCore/` | Local Swift package: the UniFFI Swift file and the Rust static library (written by `scripts/ios-rust.sh`, not in git). The app calls the vault by module name: `KeycoveCore.items()`. |
+| `Shared/` | Compiled into the app **and** the AutoFill extension: paths and App Group, Keychain keys, Face ID / Touch ID unlock, string lookup `L("key")`. |
+| `Keycove/App` | `KeycoveApp` (lock on leaving the app, privacy cover) and `RootView` (setup / lock / vault). |
+| `Keycove/Core` | `Session` (vault state, idle lock), `Look` (accent, backdrop, pictures, look sync), `Router`, `AppIcons`. |
+| `Keycove/UI` | Theme, backdrop, shared components, then `Setup`, `Home`, `Item`, `Tools`, `Settings`. |
+| `Keycove/Sync` | Google Drive sync (same files as desktop and Android) and the AutoFill identity list. |
+| `KeycoveAutofill/` | The AutoFill Credential Provider extension (Settings › Passwords › AutoFill). |
+| `Strings/` | iPhone-only texts, laid over the Android ones. |
+
+## Building
+
+1. Once: `brew install xcodegen`, `rustup` with the iOS targets (the script adds them), Xcode command line tools.
+2. `scripts/ios-rust.sh` — builds the Rust vault for device and simulator into `ios/KeycoveCore`. (`scripts/ios-rust.sh debug`
+   compiles faster but the vault is very slow unoptimised: Argon2.) Re-run it when anything under `crates/` changes.
+3. `python scripts/ios_strings.py` — turns the Android string resources (`android/app/src/main/res/values*`) and `ios/Strings`
+   into `Localizable.strings`. The texts are shared with Android; the keys are Android's names. Re-run when they change.
+4. `cd ios && xcodegen generate` — writes `Keycove.xcodeproj` from `project.yml`.
+5. Open the project, set **Signing & Capabilities → Team** for both targets (or put `DEVELOPMENT_TEAM` in `project.yml`),
+   then run. The App Group `group.dev.xacnio.keycove` and the Keychain group are shared by the app and the extension; change the
+   bundle ids (`dev.xacnio.keycove`, `dev.xacnio.keycove.autofill`) and the group in `project.yml` and `Shared/Paths.swift`
+   if you use another team's identifiers.
+
+Google Drive sync needs an OAuth client of type **iOS** (bundle id `dev.xacnio.keycove`) with the `drive.appdata` scope; put its id
+in the `GOOGLE_IOS_CLIENT_ID` build setting (see `project.yml`).
+
+## App icons
+
+`scripts/icongen` (`cargo run --release` in that folder) writes `Keycove/Resources/Assets.xcassets`: the primary icon `AppIcon`
+(Violet) and the alternates `AppIcon-<id>` listed in `project.yml`, plus the picker's `Preview-<id>` pictures.
+
+## Notes
+
+- The vault key for Face ID / Touch ID is a Keychain item with `.biometryCurrentSet`; adding it needs no prompt, so it is sealed silently
+  after each master-password unlock, and it disappears when the enrolled faces or fingers change.
+- Nothing from the vault is written to the pasteboard without an expiry (30 s, this device only).

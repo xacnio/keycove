@@ -1,0 +1,4 @@
+"CFBundleDisplayName" = "Keycove";
+"NSFaceIDUsageDescription" = "Keycove kasanı Face ID ile aç.";
+"NSCameraUsageDescription" = "Tek kullanımlık kod eklemek için bir QR kodu tara.";
+"NSPhotoLibraryUsageDescription" = "Arka plan için bir resim seç.";

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The iPhone's own texts for the tools (generator, security check, emails, protected section). -->
+<resources>
+    <string name="tools_section_fingerprint">Unlock with Face ID or Touch ID</string>
+    <string name="tools_section_fingerprint_changed">Your Face ID or Touch ID changed. Unlock with your section password; it comes back by itself.</string>
+    <string name="tools_section_fingerprint_failed">Couldn’t set up Face ID or Touch ID unlock for this section.</string>
+    <string name="tools_section_fingerprint_off">Face ID and Touch ID unlock turned off for this section</string>
+    <string name="tools_section_fingerprint_on">You can now unlock the section with Face ID or Touch ID</string>
+    <string name="tools_section_unlock_fingerprint">Unlock with Face ID or Touch ID</string>
+    <string name="ios_emails_accounts_one">%1$@ account</string>
+    <string name="ios_emails_accounts_other">%1$@ accounts</string>
+    <string name="ios_tools_secret_key">Secret Key</string>
+    <string name="ios_tools_secret_key_hint">Starts with K1-. It is on your Emergency Kit and in Settings › Security on a device that has it.</string>
+</resources>

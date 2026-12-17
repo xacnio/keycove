@@ -1,0 +1,17 @@
+# Written by scripts/ios-rust.sh and `xcodegen generate`
+KeycoveCore/Sources/KeycoveCore/keycove_mobile.swift
+KeycoveCore/*.xcframework/
+KeycoveCore/.build/
+KeycoveCore/.swiftpm/
+*.xcodeproj/
+xcuserdata/
+DerivedData/
+build/
+.build/
+# XcodeGen writes these from project.yml
+Keycove/Info.plist
+Keycove/Keycove.entitlements
+KeycoveAutofill/Info.plist
+KeycoveAutofill/KeycoveAutofill.entitlements
+# Local signing choices
+*.local.xcconfig

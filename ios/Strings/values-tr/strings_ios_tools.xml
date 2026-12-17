@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Araçlar (üreteç, güvenlik taraması, e-postalar, korumalı bölüm) için iPhone'a özel metinler. -->
+<resources>
+    <string name="tools_section_fingerprint">Face ID veya Touch ID ile aç</string>
+    <string name="tools_section_fingerprint_changed">Face ID veya Touch ID değişti. Bölüm parolanla aç; kendiliğinden geri gelir.</string>
+    <string name="tools_section_fingerprint_failed">Bu bölüm için Face ID veya Touch ID ile açma kurulamadı.</string>
+    <string name="tools_section_fingerprint_off">Bu bölüm için Face ID ve Touch ID ile açma kapatıldı</string>
+    <string name="tools_section_fingerprint_on">Bölümü artık Face ID veya Touch ID ile açabilirsin</string>
+    <string name="tools_section_unlock_fingerprint">Face ID veya Touch ID ile aç</string>
+    <string name="ios_emails_accounts_one">%1$@ hesap</string>
+    <string name="ios_emails_accounts_other">%1$@ hesap</string>
+    <string name="ios_tools_secret_key">Gizli Anahtar</string>
+    <string name="ios_tools_secret_key_hint">K1- ile başlar. Acil Durum Kitinde ve onu taşıyan bir cihazda Ayarlar › Güvenlik içinde yazar.</string>
+</resources>

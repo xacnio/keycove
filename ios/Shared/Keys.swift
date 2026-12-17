@@ -1,0 +1,163 @@
+import Foundation
+import LocalAuthentication
+import Security
+
+/// Face ID / Touch ID on this device.
+enum Biometry {
+    static var available: Bool {
+        var error: NSError?
+        return LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error)
+    }
+
+    static var kind: LABiometryType {
+        let context = LAContext()
+        var error: NSError?
+        _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error)
+        return context.biometryType
+    }
+
+    /// The SF Symbol for the unlock button.
+    static var symbol: String {
+        switch kind {
+        case .faceID: return "faceid"
+        case .opticID: return "opticid"
+        default: return "touchid"
+        }
+    }
+
+    static var name: String {
+        switch kind {
+        case .faceID: return "Face ID"
+        case .opticID: return "Optic ID"
+        default: return "Touch ID"
+        }
+    }
+}
+
+enum BiometricFailure: Error {
+    /// The person dismissed the prompt (or chose the password).
+    case cancelled
+    /// The enrolled faces or fingers changed: the sealed key is gone.
+    case changed
+    case lockedOut
+    case other(String)
+}
+
+/// What stays on the phone between unlocks, in the Keychain (this device only, never in a backup):
+///
+/// * the Secret Key, so only the master password needs typing;
+/// * for Face ID / Touch ID, the vault key, behind an access control that asks for the current
+///   biometrics when it is read. It is sealed silently after a password unlock (adding needs no
+///   prompt) and is destroyed by the system when the set of enrolled faces or fingers changes.
+///
+/// Both the app and its AutoFill extension read them (same Keychain access group).
+enum Keys {
+    private static let secretAccount = "secret_key"
+    private static let biometricAccount = "vault_key.biometric"
+    private static var defaults: UserDefaults { Shared.defaults }
+
+    private static func base(_ account: String) -> [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: Shared.keychainService,
+            kSecAttrAccount as String: account,
+        ]
+    }
+
+    // MARK: Secret Key
+
+    static func saveSecretKey(_ text: String) {
+        var query = base(secretAccount)
+        SecItemDelete(query as CFDictionary)
+        query[kSecValueData as String] = Data(text.utf8)
+        query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        SecItemAdd(query as CFDictionary, nil)
+    }
+
+    static func secretKey() -> String? {
+        var query = base(secretAccount)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    // MARK: Biometric unlock
+
+    /// Whether Face ID / Touch ID unlock is set up for the vault with this id (never prompts).
+    static func hasBiometric(_ vaultId: String?) -> Bool {
+        guard let vaultId, defaults.string(forKey: "biometric_vault") == vaultId else { return false }
+        let context = LAContext()
+        context.interactionNotAllowed = true
+        var query = base(biometricAccount)
+        query[kSecReturnAttributes as String] = true
+        query[kSecUseAuthenticationContext as String] = context
+        let status = SecItemCopyMatching(query as CFDictionary, nil)
+        return status == errSecSuccess || status == errSecInteractionNotAllowed
+    }
+
+    /// Seals `vaultKey` for biometric unlock, without asking the person.
+    static func sealBiometric(vaultKey: Data, vaultId: String) throws {
+        clearBiometricItem()
+        var failure: Unmanaged<CFError>?
+        guard let access = SecAccessControlCreateWithFlags(
+            nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, .biometryCurrentSet, &failure
+        ) else {
+            throw BiometricFailure.other(failure?.takeRetainedValue().localizedDescription ?? "")
+        }
+        var query = base(biometricAccount)
+        query[kSecAttrAccessControl as String] = access
+        query[kSecValueData as String] = vaultKey
+        let status = SecItemAdd(query as CFDictionary, nil)
+        guard status == errSecSuccess else { throw BiometricFailure.other(message(for: status)) }
+        defaults.set(vaultId, forKey: "biometric_vault")
+    }
+
+    /// Reads the vault key behind the biometric check: shows the system prompt and blocks until it is
+    /// answered, so call it off the main thread.
+    static func openBiometric(reason: String) throws -> Data {
+        let context = LAContext()
+        context.localizedReason = reason
+        context.localizedCancelTitle = L("use_password")
+        var query = base(biometricAccount)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        query[kSecUseAuthenticationContext as String] = context
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        switch status {
+        case errSecSuccess:
+            if let data = result as? Data { return data }
+            throw BiometricFailure.changed
+        case errSecUserCanceled:
+            throw BiometricFailure.cancelled
+        case errSecItemNotFound:
+            clearBiometric()
+            throw BiometricFailure.changed
+        case errSecAuthFailed:
+            throw BiometricFailure.lockedOut
+        default:
+            throw BiometricFailure.other(message(for: status))
+        }
+    }
+
+    private static func clearBiometricItem() {
+        SecItemDelete(base(biometricAccount) as CFDictionary)
+    }
+
+    static func clearBiometric() {
+        clearBiometricItem()
+        defaults.removeObject(forKey: "biometric_vault")
+    }
+
+    /// Everything, when the vault is removed from the phone.
+    static func clearAll() {
+        clearBiometric()
+        SecItemDelete(base(secretAccount) as CFDictionary)
+    }
+
+    private static func message(for status: OSStatus) -> String {
+        (SecCopyErrorMessageString(status, nil) as String?) ?? "Keychain error \(status)"
+    }
+}

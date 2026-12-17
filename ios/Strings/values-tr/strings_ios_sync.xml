@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="drive_not_configured">Google ile giriş bu Keycove sürümünde kurulu değil.</string>
+    <string name="ios_autofill_no_logins">%1$s için kayıtlı giriş yok.</string>
+    <string name="ios_autofill_any_site">bu site</string>
+    <string name="ios_autofill_vault_missing">Kasanı oluşturmak ya da geri yüklemek için Keycove\'u bir kez aç.</string>
+    <string name="ios_autofill_secret_key">Gizli Anahtar</string>
+    <string name="ios_autofill_all_logins">Tüm girişler</string>
+</resources>

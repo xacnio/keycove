@@ -4,6 +4,8 @@
 //!   (in the app), and `apps/desktop/assets/keycove.ico`, the exe's own icon (the default);
 //! - Android: an adaptive icon per drawing (`mipmap-anydpi-v26/app_icon_<id>.xml` over a
 //!   full-bleed background and the mark on its own, both in `drawable-nodpi`) and a preview tile;
+//! - iPhone: `ios/Keycove/Resources/Assets.xcassets`, a 1024 px square icon set per drawing (the default is
+//!   `AppIcon`, the others `AppIcon-<id>`) and a small `Preview-<id>` picture for the picker;
 //! - the browser extension: `extension/icons/icon<size>.png` (the default).
 //!
 //! A drawing is a 512 × 512 rounded tile: a background, maybe a rim (`fill="none"`), and the mark
@@ -34,6 +36,9 @@ fn main() {
     let res = root.join("android/app/src/main/res");
     fs::create_dir_all(&desktop).unwrap();
     fs::create_dir_all(res.join("drawable-nodpi")).unwrap();
+    let catalog = root.join("ios/Keycove/Resources/Assets.xcassets");
+    fs::create_dir_all(&catalog).unwrap();
+    write_text(&catalog.join("Contents.json"), CATALOG_INFO);
     for id in &ids {
         let tile = fs::read_to_string(root.join(format!("design/app-icons/{id}.svg"))).unwrap();
         let ico = ico(&tile);
@@ -45,6 +50,7 @@ fn main() {
                 fs::write(root.join(format!("extension/icons/icon{size}.png")), png(&tile, size)).unwrap();
             }
         }
+        write_ios(&catalog, id, &tile);
         let name = format!("app_icon_{}", id.replace('-', "_"));
         let drawables = res.join("drawable-nodpi");
         fs::write(drawables.join(format!("{name}_bg.png")), png(&background(&tile), LAYER)).unwrap();
@@ -171,4 +177,77 @@ fn remove_attribute(svg: &str, name: &str) -> String {
         out.replace_range(at..end, "");
     }
     out
+}
+
+const CATALOG_INFO: &str = "{
+  \"info\" : {
+    \"author\" : \"xcode\",
+    \"version\" : 1
+  }
+}
+";
+
+/// iPhone: the tile as a full-bleed 1024 px square (iOS rounds it itself) and a small preview.
+fn write_ios(catalog: &Path, id: &str, tile: &str) {
+    let set = if id == DEFAULT { "AppIcon".to_string() } else { format!("AppIcon-{id}") };
+    let folder = catalog.join(format!("{set}.appiconset"));
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("icon.png"), square(tile, 1024)).unwrap();
+    write_text(
+        &folder.join("Contents.json"),
+        "{
+  \"images\" : [
+    {
+      \"filename\" : \"icon.png\",
+      \"idiom\" : \"universal\",
+      \"platform\" : \"ios\",
+      \"size\" : \"1024x1024\"
+    }
+  ],
+  \"info\" : {
+    \"author\" : \"xcode\",
+    \"version\" : 1
+  }
+}
+",
+    );
+    let preview = catalog.join(format!("Preview-{id}.imageset"));
+    fs::create_dir_all(&preview).unwrap();
+    fs::write(preview.join("preview.png"), png(tile, 180)).unwrap();
+    write_text(
+        &preview.join("Contents.json"),
+        "{
+  \"images\" : [
+    {
+      \"filename\" : \"preview.png\",
+      \"idiom\" : \"universal\",
+      \"scale\" : \"3x\"
+    }
+  ],
+  \"info\" : {
+    \"author\" : \"xcode\",
+    \"version\" : 1
+  }
+}
+",
+    );
+}
+
+/// The tile without corners or rim, edge to edge: the background layer with the mark over it, cropped
+/// to the 512 units the tile covers (the layers are 768 wide). Opaque, as the App Store wants.
+fn square(tile: &str, side: u32) -> Vec<u8> {
+    let whole = side * 3 / 2;
+    let layer = |svg: &str| {
+        let tree = usvg::Tree::from_str(svg, &usvg::Options::default()).expect("a valid drawing");
+        let mut pixmap = tiny_skia::Pixmap::new(whole, whole).unwrap();
+        let scale = whole as f32 / tree.size().width();
+        resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
+        pixmap
+    };
+    let mut base = layer(&background(tile));
+    let mark = layer(&mark(tile));
+    base.draw_pixmap(0, 0, mark.as_ref(), &tiny_skia::PixmapPaint::default(), tiny_skia::Transform::identity(), None);
+    let edge = (whole - side) / 2;
+    let rect = tiny_skia::IntRect::from_xywh(edge as i32, edge as i32, side, side).unwrap();
+    base.clone_rect(rect).unwrap().encode_png().unwrap()
 }

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The iPhone's own texts: they replace the Android ones with the same name (scripts/ios_strings.py). -->
+<resources>
+    <string name="biometric_changed">Your Face ID or Touch ID changed. Unlock with your master password once; it comes back by itself.</string>
+    <string name="settings_fingerprint">Face ID and Touch ID</string>
+    <string name="settings_fingerprint_off_text">This iPhone has no Face ID or Touch ID set up yet. Add one in the Settings app to use it here.</string>
+    <string name="settings_fingerprint_on_text">Set up by itself after you unlock with your master password. Nothing to switch on.</string>
+    <string name="lock_with_screen">Lock when I leave the app</string>
+</resources>

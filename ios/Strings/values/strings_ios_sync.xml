@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="drive_not_configured">Google sign-in isn’t set up in this build of Keycove.</string>
+    <string name="ios_autofill_no_logins">No login saved for %1$s yet.</string>
+    <string name="ios_autofill_any_site">this site</string>
+    <string name="ios_autofill_vault_missing">Open Keycove once to create or restore your vault.</string>
+    <string name="ios_autofill_secret_key">Secret Key</string>
+    <string name="ios_autofill_all_logins">All logins</string>
+</resources>

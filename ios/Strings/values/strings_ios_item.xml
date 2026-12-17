@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- iPhone: item screens (detail, editor, files). -->
+<resources>
+    <plurals name="ios_versions">
+        <item quantity="one">%d version</item>
+        <item quantity="other">%d versions</item>
+    </plurals>
+    <string name="ios_pick_kind">Choose a kind</string>
+    <string name="ios_done">Done</string>
+    <string name="ios_close">Close</string>
+    <string name="ios_text_selectable">Touch and hold the text to select it.</string>
+</resources>

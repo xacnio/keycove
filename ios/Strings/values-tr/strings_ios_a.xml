@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Kurulum, ana ekran ve ayarlar için iPhone metinleri (scripts/ios_strings.py). -->
+<resources>
+    <string name="ios_share">Paylaş</string>
+    <string name="ios_unlock_with">%1$@ ile aç</string>
+    <string name="ios_close">Kapat</string>
+    <string name="ios_done">Bitti</string>
+    <string name="ios_open_settings">Ayarlar’ı aç</string>
+    <string name="ios_banner_autofill_title">Parolaları uygulamalara ve Safari’ye doldur</string>
+    <string name="ios_banner_autofill_text">Keycove’u Otomatik Doldurma ve Parolalar altında aç.</string>
+    <string name="ios_dismiss">Gizle</string>
+    <string name="home_emails_text">Kullandığın bütün adresler ve sızıp sızmadıkları</string>
+    <string name="settings_lock_with_screen_text">Başka bir uygulamaya geçince ya da iPhone’u kilitleyince de kilitlenir.</string>
+    <string name="settings_master_note">Ana parolan her zaman çalışır; Face ID ya da Touch ID kullanılamadığında da.</string>
+    <string name="settings_sum_fingerprint">Face ID / Touch ID</string>
+    <string name="ios_autofill_intro">Keycove, girişlerini diğer uygulamalarda ve Safari’de doldurabilir. Ayarlar uygulamasından bir kez aç.</string>
+    <string name="ios_autofill_status_on">Keycove otomatik doldurma sağlayıcısı olarak açık.</string>
+    <string name="ios_autofill_status_off">Keycove henüz otomatik doldurma sağlayıcısı olarak açık değil.</string>
+    <string name="ios_autofill_steps_title">Nasıl açılır</string>
+    <string name="ios_autofill_step_1">Ayarlar uygulamasını aç, Genel › Otomatik Doldurma ve Parolalar’a git (iOS 18’de: Parolalar › Parola Seçenekleri).</string>
+    <string name="ios_autofill_step_2">Parolaları ve Geçiş Anahtarlarını Otomatik Doldur’u aç.</string>
+    <string name="ios_autofill_step_3">Listeden Keycove’u aç. Oradan diğer sağlayıcıları da kapatabilirsin.</string>
+    <string name="ios_autofill_note">Bir giriş alanına dokununca Keycove Face ID ya da ana parolanı ister ve eşleşen girişleri klavyenin üstünde sunar.</string>
+    <string name="ios_settings_language_text">Keycove, Ayarlar uygulamasında onun için seçtiğin dili kullanır.</string>
+    <string name="ios_settings_backup">Yedek dosyaları</string>
+    <string name="ios_settings_sum_backup">Yedek dosyası kaydet ya da içeri al</string>
+    <string name="ios_settings_backup_intro">Kasanı dosyayla taşı ya da bir dosyadaki değişiklikleri içeri al.</string>
+    <string name="ios_settings_sum_security_prefix">%1$@</string>
+    <string name="ios_appearance_picture_remove">Resmi kaldır</string>
+    <string name="ios_unlock_secret_key_hint">Gizli Anahtar bu iPhone’da kayıtlı değil. Açmak için bir kez gir.</string>
+    <string name="ios_vault_title">Keycove</string>
+    <string name="ios_save_failed">Dosya kaydedilemedi.</string>
+    <string name="ios_file_unreadable">Bu dosya okunamadı.</string>
+    <string name="ios_icon_unsupported">Bu cihaz uygulama ikonunu değiştiremiyor.</string>
+    <string name="settings_fingerprint">Face ID / Touch ID</string>
+    <string name="settings_fingerprint_off_text">Bu iPhone’da henüz Face ID ya da Touch ID yok. Burada kullanmak için Ayarlar uygulamasından kur.</string>
+    <string name="lock_with_screen">Keycove’dan çıkınca kilitle</string>
+</resources>

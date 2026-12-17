@@ -1,0 +1,202 @@
+import SwiftUI
+import KeycoveCore
+
+/// Deletes the vault from this iPhone (the master password or Secret Key is lost, or the person asks):
+/// stops syncing, removes the vault file and its keys, and starts over from setup. Other devices and Drive keep theirs.
+@MainActor
+func removeVaultFromDevice() {
+    CloudSync.shared.disconnect()
+    try? KeycoveCore.deleteVault()
+    Keys.clearAll()
+    Session.shared.refresh()
+}
+
+/// The lock screen. Offers Face ID / Touch ID right away when it is set up, and again each time the app
+/// comes back from the background.
+struct UnlockScreen: View {
+    var subtitle: String?
+
+    @EnvironmentObject private var session: Session
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.look) private var look
+    @State private var password = ""
+    @State private var secretKeyText = ""
+    @State private var busy = false
+    @State private var error: String?
+    @State private var resetting = false
+    @State private var prompting = false
+    @State private var wasInBackground = false
+    @State private var biometricReady = false
+    @State private var storedKey: String?
+
+    private var needsSecretKey: Bool { storedKey == nil }
+    private var canUnlock: Bool {
+        !password.isEmpty && (!needsSecretKey || !secretKeyText.trimmingCharacters(in: .whitespaces).isEmpty)
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                AppLogo(size: 68).padding(.top, 72)
+                Text(L("welcome_back"))
+                    .font(.kcTitle)
+                    .foregroundStyle(Palette.text)
+                    .padding(.top, 20)
+                Text(subtitle ?? L("unlock_hint"))
+                    .font(.kcCallout)
+                    .foregroundStyle(Palette.dim)
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 6)
+                VStack(spacing: 14) {
+                    KcField(
+                        label: L("master_password"),
+                        text: $password,
+                        secret: true,
+                        error: needsSecretKey ? nil : error,
+                        submitLabel: needsSecretKey ? .next : .go,
+                        onSubmit: needsSecretKey ? nil : unlock
+                    )
+                    if needsSecretKey {
+                        Note(text: L("ios_unlock_secret_key_hint"))
+                        KcField(
+                            label: L("secret_key"),
+                            text: $secretKeyText,
+                            mono: true,
+                            capitalization: .characters,
+                            error: error,
+                            submitLabel: .go,
+                            onSubmit: unlock
+                        )
+                    }
+                    PrimaryButton(title: L("unlock"), busy: busy, enabled: canUnlock, action: unlock)
+                }
+                .padding(.top, 32)
+                if biometricReady {
+                    Button {
+                        error = nil
+                        unlockWithBiometrics()
+                    } label: {
+                        Label(L("ios_unlock_with", Biometry.name), systemImage: Biometry.symbol)
+                            .font(.kcButton)
+                            .foregroundStyle(look.accentText)
+                            .padding(.horizontal, 14).padding(.vertical, 10)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 20)
+                }
+                Button {
+                    resetting = true
+                } label: {
+                    Text(L("reset_link"))
+                        .font(.kcCaption)
+                        .foregroundStyle(Palette.mute)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 28)
+            }
+            .padding(.horizontal, 24)
+            .padding(.bottom, 24)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .keycoveScreen()
+        .sheet(isPresented: $resetting) { ResetSheet() }
+        .onAppear {
+            storedKey = Keys.secretKey()
+            biometricReady = Biometric.canUnlock()
+            if biometricReady { unlockWithBiometrics() }
+        }
+        .onChange(of: phase) { old, new in
+            if new == .background { wasInBackground = true }
+            // Back from the background (not from the system's own prompt): ask for the face again.
+            if new == .active, old != .active, wasInBackground {
+                wasInBackground = false
+                storedKey = Keys.secretKey()
+                biometricReady = Biometric.canUnlock()
+                if biometricReady { unlockWithBiometrics() }
+            }
+        }
+        .onChange(of: password) { _, _ in error = nil }
+    }
+
+    private func unlockWithBiometrics() {
+        guard !prompting, !busy else { return }
+        prompting = true
+        Task { @MainActor in
+            // A moment for the screen to be in the window before the system's prompt covers it.
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            let outcome = await Biometric.unlock()
+            prompting = false
+            switch outcome {
+            case .unlocked:
+                session.refresh()
+            case .fallback(let message):
+                if let message { error = message }
+            }
+        }
+    }
+
+    private func unlock() {
+        guard canUnlock, !busy else { return }
+        let key: String
+        if let storedKey {
+            key = storedKey
+        } else if let typed = KeycoveCore.normalizeSecretKey(text: secretKeyText) {
+            key = typed
+        } else {
+            error = L("bad_secret_key")
+            return
+        }
+        busy = true
+        let secret = Data(password.utf8)
+        Task { @MainActor in
+            do {
+                try await session.work { try KeycoveCore.unlock(password: secret, secretKey: key) }
+                if storedKey == nil { Keys.saveSecretKey(key) }
+                password = ""
+                session.refresh()
+            } catch {
+                self.error = describe(error)
+            }
+            busy = false
+        }
+    }
+}
+
+/// Forgot the master password or the Secret Key: deletes Keycove's vault on this iPhone (after typing the
+/// confirmation word) and starts over from setup. Other devices and Drive keep theirs.
+struct ResetSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var typed = ""
+
+    private var word: String { L("reset_word") }
+    private var ready: Bool { typed.trimmingCharacters(in: .whitespaces).caseInsensitiveCompare(word) == .orderedSame }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(L("reset_warning")).font(.kcCallout).foregroundStyle(Palette.dim)
+                    Text(L("reset_type", word)).font(.kcCallout).foregroundStyle(Palette.text)
+                    KcField(label: word, text: $typed, capitalization: .characters, submitLabel: .done)
+                    PrimaryButton(title: L("reset"), enabled: ready) {
+                        guard ready else { return }
+                        dismiss()
+                        removeVaultFromDevice()
+                    }
+                    QuietButton(L("cancel"), color: Palette.dim) { dismiss() }
+                        .frame(maxWidth: .infinity)
+                }
+                .padding(20)
+            }
+            .navigationTitle(L("reset_q"))
+            .navigationBarTitleDisplayMode(.inline)
+            .keycoveScreen()
+        }
+        .presentationDetents([.medium, .large])
+        .presentationBackground(Palette.background)
+        .preferredColorScheme(.dark)
+    }
+}

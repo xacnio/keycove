@@ -1,0 +1,518 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>conflict_devices</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%d cihaz</string>
+      <key>other</key>
+      <string>%d cihaz</string>
+    </dict>
+  </dict>
+  <key>drive_found</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%d cihazdan kasa</string>
+      <key>other</key>
+      <string>%d cihazdan kasa</string>
+    </dict>
+  </dict>
+  <key>drive_found_many</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>Bu hesapta %d kasa</string>
+      <key>other</key>
+      <string>Bu hesapta %d kasa var; parolanın açtığı kullanılır</string>
+    </dict>
+  </dict>
+  <key>home_empty_trash_text</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%1$d öğe tüm cihazlarındaki kasadan silinir. Bu geri alınamaz.</string>
+      <key>other</key>
+      <string>%1$d öğe tüm cihazlarındaki kasadan silinir. Bu geri alınamaz.</string>
+    </dict>
+  </dict>
+  <key>home_locked_note</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>Korumalı bölümde %1$d teknik öğe var</string>
+      <key>other</key>
+      <string>Korumalı bölümde %1$d teknik öğe var</string>
+    </dict>
+  </dict>
+  <key>home_section_locked_text</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>Kilitli · %1$d öğe</string>
+      <key>other</key>
+      <string>Kilitli · %1$d öğe</string>
+    </dict>
+  </dict>
+  <key>home_trash_emptied</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%1$d öğe silindi</string>
+      <key>other</key>
+      <string>%1$d öğe silindi</string>
+    </dict>
+  </dict>
+  <key>home_trash_text</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%1$d öğe</string>
+      <key>other</key>
+      <string>%1$d öğe</string>
+    </dict>
+  </dict>
+  <key>ios_versions</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%d sürüm</string>
+      <key>other</key>
+      <string>%d sürüm</string>
+    </dict>
+  </dict>
+  <key>itm_codes</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%d kod</string>
+      <key>other</key>
+      <string>%d kod</string>
+    </dict>
+  </dict>
+  <key>itm_files_added</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%1$d dosya eklendi</string>
+      <key>other</key>
+      <string>%1$d dosya eklendi</string>
+    </dict>
+  </dict>
+  <key>itm_pdf_hint</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%1$d sayfa · Seçmek için yazıya uzun bas</string>
+      <key>other</key>
+      <string>%1$d sayfa · Seçmek için yazıya uzun bas</string>
+    </dict>
+  </dict>
+  <key>itm_pdf_no_text</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%1$d sayfa · Seçilebilir yazı yok</string>
+      <key>other</key>
+      <string>%1$d sayfa · Seçilebilir yazı yok</string>
+    </dict>
+  </dict>
+  <key>itm_versions</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%1$@ · %2$d sürüm</string>
+      <key>other</key>
+      <string>%1$@ · %2$d sürüm</string>
+    </dict>
+  </dict>
+  <key>settings_sum_trash</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>Çöp kutusunda %d öğe</string>
+      <key>other</key>
+      <string>Çöp kutusunda %d öğe</string>
+    </dict>
+  </dict>
+  <key>tools_audit_attention</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%1$d tanesinde düzeltilecek bir şey var</string>
+      <key>other</key>
+      <string>%1$d tanesinde düzeltilecek bir şey var</string>
+    </dict>
+  </dict>
+  <key>tools_audit_chip_reused</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%1$d yerde daha</string>
+      <key>other</key>
+      <string>%1$d yerde daha</string>
+    </dict>
+  </dict>
+  <key>tools_audit_chip_years</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%1$d yıl</string>
+      <key>other</key>
+      <string>%1$d yıl</string>
+    </dict>
+  </dict>
+  <key>tools_audit_scanned</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%1$d giriş tarandı</string>
+      <key>other</key>
+      <string>%1$d giriş tarandı</string>
+    </dict>
+  </dict>
+  <key>tools_emails_accounts</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%1$@ hesap</string>
+      <key>other</key>
+      <string>%1$@ hesap</string>
+    </dict>
+  </dict>
+  <key>tools_emails_breaches</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%1$d sızıntı</string>
+      <key>other</key>
+      <string>%1$d sızıntı</string>
+    </dict>
+  </dict>
+  <key>tools_emails_checked_clean</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%1$d adres kontrol edildi · hiçbiri bilinen sızıntılarda yok</string>
+      <key>other</key>
+      <string>%1$d adres kontrol edildi · hiçbiri bilinen sızıntılarda yok</string>
+    </dict>
+  </dict>
+  <key>tools_emails_checked_found</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%1$d adres kontrol edildi · %2$d tanesi bilinen sızıntılarda var</string>
+      <key>other</key>
+      <string>%1$d adres kontrol edildi · %2$d tanesi bilinen sızıntılarda var</string>
+    </dict>
+  </dict>
+  <key>tools_emails_limited_in</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>XposedOrNot sorgu sınırına ulaşıldı. %1$d dk sonra yeniden dene.</string>
+      <key>other</key>
+      <string>XposedOrNot sorgu sınırına ulaşıldı. %1$d dk sonra yeniden dene.</string>
+    </dict>
+  </dict>
+  <key>tools_emails_used_in</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%1$d kayıtta kullanılıyor</string>
+      <key>other</key>
+      <string>%1$d kayıtta kullanılıyor</string>
+    </dict>
+  </dict>
+  <key>tools_gen_bits</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%1$d bit</string>
+      <key>other</key>
+      <string>%1$d bit</string>
+    </dict>
+  </dict>
+  <key>tools_gen_symbol_count</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%1$d karakter</string>
+      <key>other</key>
+      <string>%1$d karakter</string>
+    </dict>
+  </dict>
+  <key>tools_section_created</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>Korumalı bölüm hazır: %1$d teknik öğe bölüme taşındı.</string>
+      <key>other</key>
+      <string>Korumalı bölüm hazır: %1$d teknik öğe bölüme taşındı.</string>
+    </dict>
+  </dict>
+  <key>tools_section_items</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>Bölümde %1$d öğe</string>
+      <key>other</key>
+      <string>Bölümde %1$d öğe</string>
+    </dict>
+  </dict>
+  <key>tools_section_locked_text</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>Teknik öğeler (%1$d) ayrı bir parolayla şifreli; ana parola onları açmaz.</string>
+      <key>other</key>
+      <string>Teknik öğeler (%1$d) ayrı bir parolayla şifreli; ana parola onları açmaz.</string>
+    </dict>
+  </dict>
+  <key>tools_section_remove_text</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>İçindeki %1$d öğe ana kasaya döner ve yine ana parolayla açılır.</string>
+      <key>other</key>
+      <string>İçindeki %1$d öğe ana kasaya döner ve yine ana parolayla açılır.</string>
+    </dict>
+  </dict>
+  <key>tools_section_removed</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>Korumalı bölüm kaldırıldı; %1$d öğe artık ana parolayla açılıyor.</string>
+      <key>other</key>
+      <string>Korumalı bölüm kaldırıldı; %1$d öğe artık ana parolayla açılıyor.</string>
+    </dict>
+  </dict>
+</dict>
+</plist>

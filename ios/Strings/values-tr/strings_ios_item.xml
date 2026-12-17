@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- iPhone: öğe ekranları (ayrıntı, düzenleyici, dosyalar). -->
+<resources>
+    <plurals name="ios_versions">
+        <item quantity="one">%d sürüm</item>
+        <item quantity="other">%d sürüm</item>
+    </plurals>
+    <string name="ios_pick_kind">Bir tür seç</string>
+    <string name="ios_done">Bitti</string>
+    <string name="ios_close">Kapat</string>
+    <string name="ios_text_selectable">Metni seçmek için basılı tut.</string>
+</resources>

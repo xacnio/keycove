@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- iPhone texts for setup, home and settings (scripts/ios_strings.py). -->
+<resources>
+    <string name="ios_share">Share</string>
+    <string name="ios_unlock_with">Unlock with %1$@</string>
+    <string name="ios_close">Close</string>
+    <string name="ios_done">Done</string>
+    <string name="ios_open_settings">Open Settings</string>
+    <string name="ios_banner_autofill_title">Fill passwords in apps and Safari</string>
+    <string name="ios_banner_autofill_text">Turn on Keycove under AutoFill &amp; Passwords.</string>
+    <string name="ios_dismiss">Dismiss</string>
+    <string name="home_emails_text">Every address you use and whether it has leaked</string>
+    <string name="settings_lock_with_screen_text">Also locks when you switch to another app or lock the iPhone.</string>
+    <string name="settings_master_note">Your master password always works, also when Face ID or Touch ID can’t be used.</string>
+    <string name="settings_sum_fingerprint">Face ID / Touch ID</string>
+    <string name="ios_autofill_intro">Keycove can fill your logins in other apps and in Safari. Turn it on once in the Settings app.</string>
+    <string name="ios_autofill_status_on">Keycove is turned on as an AutoFill provider.</string>
+    <string name="ios_autofill_status_off">Keycove isn’t turned on as an AutoFill provider yet.</string>
+    <string name="ios_autofill_steps_title">How to turn it on</string>
+    <string name="ios_autofill_step_1">Open the Settings app and go to General › AutoFill &amp; Passwords (on iOS 18: Passwords › Password Options).</string>
+    <string name="ios_autofill_step_2">Turn on AutoFill Passwords and Passkeys.</string>
+    <string name="ios_autofill_step_3">Switch on Keycove in the list. You can turn off other providers there too.</string>
+    <string name="ios_autofill_note">When you tap a sign-in field, Keycove asks for Face ID or your master password and offers the matching logins above the keyboard.</string>
+    <string name="ios_settings_language_text">Keycove follows the language you set for it in the Settings app.</string>
+    <string name="ios_settings_backup">Backup files</string>
+    <string name="ios_settings_sum_backup">Save or bring in a backup file</string>
+    <string name="ios_settings_backup_intro">Move your vault by file, or bring in changes from one.</string>
+    <string name="ios_settings_sum_security_prefix">%1$@</string>
+    <string name="ios_appearance_picture_remove">Remove picture</string>
+    <string name="ios_unlock_secret_key_hint">The Secret Key isn’t saved on this iPhone. Enter it once to unlock.</string>
+    <string name="ios_vault_title">Keycove</string>
+    <string name="ios_save_failed">Couldn’t save the file.</string>
+    <string name="ios_file_unreadable">Couldn’t read that file.</string>
+    <string name="ios_icon_unsupported">This device can’t change the app icon.</string>
+    <string name="settings_fingerprint">Face ID / Touch ID</string>
+    <string name="settings_fingerprint_off_text">This iPhone has no Face ID or Touch ID yet. Set one up in the Settings app to use it here.</string>
+    <string name="lock_with_screen">Lock when I leave Keycove</string>
+</resources>

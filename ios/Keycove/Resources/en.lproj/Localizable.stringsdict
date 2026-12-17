@@ -1,0 +1,518 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>conflict_devices</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%d device</string>
+      <key>other</key>
+      <string>%d devices</string>
+    </dict>
+  </dict>
+  <key>drive_found</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>Vault from %d device</string>
+      <key>other</key>
+      <string>Vault from %d devices</string>
+    </dict>
+  </dict>
+  <key>drive_found_many</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%d vault in this account</string>
+      <key>other</key>
+      <string>%d vaults in this account; the one your password opens is used</string>
+    </dict>
+  </dict>
+  <key>home_empty_trash_text</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%1$d item is deleted from the vault on all your devices. This can’t be undone.</string>
+      <key>other</key>
+      <string>%1$d items are deleted from the vault on all your devices. This can’t be undone.</string>
+    </dict>
+  </dict>
+  <key>home_locked_note</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%1$d technical item in the protected section</string>
+      <key>other</key>
+      <string>%1$d technical items in the protected section</string>
+    </dict>
+  </dict>
+  <key>home_section_locked_text</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>Locked · %1$d item</string>
+      <key>other</key>
+      <string>Locked · %1$d items</string>
+    </dict>
+  </dict>
+  <key>home_trash_emptied</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%1$d item deleted</string>
+      <key>other</key>
+      <string>%1$d items deleted</string>
+    </dict>
+  </dict>
+  <key>home_trash_text</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%1$d item</string>
+      <key>other</key>
+      <string>%1$d items</string>
+    </dict>
+  </dict>
+  <key>ios_versions</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%d version</string>
+      <key>other</key>
+      <string>%d versions</string>
+    </dict>
+  </dict>
+  <key>itm_codes</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%d code</string>
+      <key>other</key>
+      <string>%d codes</string>
+    </dict>
+  </dict>
+  <key>itm_files_added</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>Added %1$d file</string>
+      <key>other</key>
+      <string>Added %1$d files</string>
+    </dict>
+  </dict>
+  <key>itm_pdf_hint</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%1$d page · Long-press the text to select it</string>
+      <key>other</key>
+      <string>%1$d pages · Long-press the text to select it</string>
+    </dict>
+  </dict>
+  <key>itm_pdf_no_text</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%1$d page · No selectable text</string>
+      <key>other</key>
+      <string>%1$d pages · No selectable text</string>
+    </dict>
+  </dict>
+  <key>itm_versions</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%1$@ · %2$d version</string>
+      <key>other</key>
+      <string>%1$@ · %2$d versions</string>
+    </dict>
+  </dict>
+  <key>settings_sum_trash</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%d in the trash</string>
+      <key>other</key>
+      <string>%d in the trash</string>
+    </dict>
+  </dict>
+  <key>tools_audit_attention</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%1$d needs attention</string>
+      <key>other</key>
+      <string>%1$d need attention</string>
+    </dict>
+  </dict>
+  <key>tools_audit_chip_reused</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>Used in %1$d other place</string>
+      <key>other</key>
+      <string>Used in %1$d other places</string>
+    </dict>
+  </dict>
+  <key>tools_audit_chip_years</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%1$d year</string>
+      <key>other</key>
+      <string>%1$d years</string>
+    </dict>
+  </dict>
+  <key>tools_audit_scanned</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%1$d login scanned</string>
+      <key>other</key>
+      <string>%1$d logins scanned</string>
+    </dict>
+  </dict>
+  <key>tools_emails_accounts</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%1$@ account</string>
+      <key>other</key>
+      <string>%1$@ accounts</string>
+    </dict>
+  </dict>
+  <key>tools_emails_breaches</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%1$d breach</string>
+      <key>other</key>
+      <string>%1$d breaches</string>
+    </dict>
+  </dict>
+  <key>tools_emails_checked_clean</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%1$d address checked · none found in known breaches</string>
+      <key>other</key>
+      <string>%1$d addresses checked · none found in known breaches</string>
+    </dict>
+  </dict>
+  <key>tools_emails_checked_found</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%1$d address checked · %2$d found in known breaches</string>
+      <key>other</key>
+      <string>%1$d addresses checked · %2$d found in known breaches</string>
+    </dict>
+  </dict>
+  <key>tools_emails_limited_in</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>XposedOrNot’s limit was reached. Try again in %1$d minute.</string>
+      <key>other</key>
+      <string>XposedOrNot’s limit was reached. Try again in %1$d minutes.</string>
+    </dict>
+  </dict>
+  <key>tools_emails_used_in</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>Used in %1$d item</string>
+      <key>other</key>
+      <string>Used in %1$d items</string>
+    </dict>
+  </dict>
+  <key>tools_gen_bits</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%1$d bit</string>
+      <key>other</key>
+      <string>%1$d bits</string>
+    </dict>
+  </dict>
+  <key>tools_gen_symbol_count</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%1$d character</string>
+      <key>other</key>
+      <string>%1$d characters</string>
+    </dict>
+  </dict>
+  <key>tools_section_created</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>Protected section ready. Moved %1$d technical item into it.</string>
+      <key>other</key>
+      <string>Protected section ready. Moved %1$d technical items into it.</string>
+    </dict>
+  </dict>
+  <key>tools_section_items</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%1$d item in the section</string>
+      <key>other</key>
+      <string>%1$d items in the section</string>
+    </dict>
+  </dict>
+  <key>tools_section_locked_text</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>Technical items (%1$d) are encrypted with a separate password. Your master password can’t unlock them.</string>
+      <key>other</key>
+      <string>Technical items (%1$d) are encrypted with a separate password. Your master password can’t unlock them.</string>
+    </dict>
+  </dict>
+  <key>tools_section_remove_text</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>Its %1$d item moves back to the main vault and opens with your master password again.</string>
+      <key>other</key>
+      <string>Its %1$d items move back to the main vault and open with your master password again.</string>
+    </dict>
+  </dict>
+  <key>tools_section_removed</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>Protected section removed. Your master password now unlocks %1$d item.</string>
+      <key>other</key>
+      <string>Protected section removed. Your master password now unlocks %1$d items.</string>
+    </dict>
+  </dict>
+</dict>
+</plist>
