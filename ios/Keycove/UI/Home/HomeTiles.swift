@@ -67,8 +67,14 @@ struct HomeTileView: View {
 struct HomeTileGrid: View {
     let tiles: [HomeTile]
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.inSidebar) private var inSidebar
 
-    private var columns: Int { typeSize >= .xxLarge ? 2 : 3 }
+    /// Three across (two with a large text size); four where there is room: a wide sheet on an iPad, not its narrow sidebar.
+    private var columns: Int {
+        if typeSize >= .xxLarge { return 2 }
+        return sizeClass == .regular && !inSidebar ? 4 : 3
+    }
 
     var body: some View {
         let columns = self.columns

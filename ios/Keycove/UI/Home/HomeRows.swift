@@ -19,6 +19,8 @@ struct HomeItemRow<Trailing: View>: View {
     var subtitle: String?
     let onOpen: () -> Void
     private let trailing: Trailing
+    @EnvironmentObject private var router: Router
+    @Environment(\.look) private var look
 
     init(item: Item, subtitle: String? = nil, onOpen: @escaping () -> Void, @ViewBuilder trailing: () -> Trailing) {
         self.item = item
@@ -47,8 +49,12 @@ struct HomeItemRow<Trailing: View>: View {
             .buttonStyle(HomeRowButtonStyle())
             trailing
         }
+        // On an iPad the open item stays marked in the sidebar.
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(selected ? look.accent.opacity(0.18) : Color.clear))
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
+
+    private var selected: Bool { router.regular && router.current == .detail(item.id) }
 
     private var titleLine: some View {
         HStack(spacing: 6) {
@@ -108,9 +114,11 @@ struct HomeListRow: View {
     var codes = false
     let onTrash: (Item) -> Void
     @EnvironmentObject private var router: Router
+    @Environment(\.inSidebar) private var inSidebar
 
     var body: some View {
-        HomeItemRow(item: item, onOpen: { router.push(.detail(item.id)) }) {
+        // From the iPad's sidebar an item opens in the detail column; from a list inside it, on top of that list.
+        HomeItemRow(item: item, onOpen: { if inSidebar { router.open(.detail(item.id)) } else { router.push(.detail(item.id)) } }) {
             if codes && item.hasTotp { HomeLiveCode(id: item.id) }
         }
         .listRowBackground(Color.clear)
@@ -456,6 +464,8 @@ struct HomeEmptyList: View {
 
 /// The "New item" button, over the bottom of a list.
 struct HomeAddButton: View {
+    /// ⌘N, for the one button that is the home screen's.
+    var shortcut = false
     let action: () -> Void
     @Environment(\.look) private var look
 
@@ -469,6 +479,7 @@ struct HomeAddButton: View {
                 .shadow(color: .black.opacity(0.35), radius: 8, y: 4)
         }
         .buttonStyle(.plain)
+        .keyboardShortcut(shortcut ? KeyboardShortcut("n", modifiers: .command) : nil)
         .padding(20)
         .accessibilityLabel(L("home_new_item"))
     }

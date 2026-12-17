@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Share extension ("Add to Keycove" in the share sheet). -->
+<resources>
+    <string name="ios_share_title">Save to Keycove</string>
+    <string name="ios_share_unlock_hint">Unlock Keycove to save this login.</string>
+    <string name="ios_share_exists">You already have “%1$@” saved for this site with this username.</string>
+    <string name="ios_share_update">Update the saved password</string>
+    <string name="ios_share_update_button">Update</string>
+    <string name="ios_share_saved">Saved to Keycove</string>
+    <string name="ios_share_updated">Password updated</string>
+</resources>

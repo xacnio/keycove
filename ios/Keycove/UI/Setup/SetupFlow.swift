@@ -31,6 +31,7 @@ struct SetupForm<Content: View>: View {
                 .padding(.horizontal, 20)
                 .padding(.top, 8)
                 .padding(.bottom, 32)
+                .readableWidth()
         }
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle(title)
@@ -140,6 +141,7 @@ private struct WelcomeScreen: View {
                 .padding(.top, 6)
         }
         .padding(24)
+        .readableWidth(520)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .toolbar(.hidden, for: .navigationBar)
         .keycoveScreen()

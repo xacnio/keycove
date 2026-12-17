@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Paylaş eklentisi (paylaşım sayfasında "Keycove'a ekle"). -->
+<resources>
+    <string name="ios_share_title">Keycove\'a kaydet</string>
+    <string name="ios_share_unlock_hint">Bu girişi kaydetmek için Keycove\'un kilidini aç.</string>
+    <string name="ios_share_exists">Bu site için bu kullanıcı adıyla kayıtlı “%1$@” girişin zaten var.</string>
+    <string name="ios_share_update">Kayıtlı şifreyi güncelle</string>
+    <string name="ios_share_update_button">Güncelle</string>
+    <string name="ios_share_saved">Keycove\'a kaydedildi</string>
+    <string name="ios_share_updated">Şifre güncellendi</string>
+</resources>

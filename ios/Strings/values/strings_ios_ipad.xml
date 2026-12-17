@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- iPad texts (scripts/ios_strings.py). -->
+<resources>
+    <string name="ios_select_item">Select an item</string>
+    <string name="ios_select_item_text">Pick an item from the list to see it here.</string>
+</resources>

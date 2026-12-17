@@ -53,6 +53,7 @@ struct CategoryListScreen: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
+        .readableWidth()
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 84) }
         .keycoveScreen()

@@ -18,6 +18,7 @@ struct PrefPage<Content: View>: View {
             VStack(alignment: .leading, spacing: 22) { content }
                 .padding(16)
                 .padding(.bottom, 24)
+                .readableWidth()
         }
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle(title)

@@ -1,4 +1,4 @@
-# Keycove for iPhone
+# Keycove for iPhone and iPad
 
 SwiftUI app over the same Rust vault as the desktop and Android apps (`crates/keycove-mobile`, through UniFFI).
 It is written to be built on a Mac with Xcode 15.4 or newer; nothing here builds on Windows or Linux.
@@ -14,11 +14,12 @@ It is written to be built on a Mac with Xcode 15.4 or newer; nothing here builds
 | `Keycove/UI` | Theme, backdrop, shared components, then `Setup`, `Home`, `Item`, `Tools`, `Settings`. |
 | `Keycove/Sync` | Google Drive sync (same files as desktop and Android) and the AutoFill identity list. |
 | `KeycoveAutofill/` | The AutoFill Credential Provider extension (Settings › Passwords › AutoFill). |
-| `Strings/` | iPhone-only texts, laid over the Android ones. |
+| `KeycoveShare/` | The "Add to Keycove" Share extension: save a login from Safari or any app that shares a link or text (iOS 17+). |
+| `Strings/` | iOS-only texts, laid over the Android ones. |
 
 ## Building
 
-The app is iPhone only (iOS 17 or newer).
+The app runs on iPhone and iPad (iOS 17 or newer). On a regular-width screen (iPad, full screen or split view) it shows a sidebar (the home screen) and a detail column; `Router.open` fills the detail column, `Router.push` stacks on it.
 
 1. Once: `brew install xcodegen`, Xcode 15.4 or newer with its command line tools, and `rustup` (the script adds the iOS targets).
 2. `scripts/ios-rust.sh` — builds the Rust vault for device and simulator into `ios/KeycoveCore`. `scripts/ios-rust.sh debug`
@@ -31,7 +32,7 @@ The app is iPhone only (iOS 17 or newer).
    `DEVELOPMENT_TEAM` (your Apple team id) and, for Drive sync, `GOOGLE_IOS_CLIENT_ID_PREFIX`. Both are read through
    `Config.xcconfig`; do not put them in `project.yml`, a setting made there would win over the xcconfig.
 5. `cd ios && xcodegen generate` — writes `Keycove.xcodeproj` from `project.yml`.
-6. Open the project and run the `Keycove` scheme. On a device, both targets (the app and `KeycoveAutofill`) need your team; the
+6. Open the project and run the `Keycove` scheme. On a device, all three targets (the app, `KeycoveAutofill` and `KeycoveShare`) need your team; the
    App Group `group.dev.xacnio.keycove`, Keychain Sharing and AutoFill Credential Provider capabilities are in their entitlements.
    Change the bundle ids (`dev.xacnio.keycove`, `dev.xacnio.keycove.autofill`, `dev.xacnio.keycove.tests`) and the group in
    `project.yml` and `Shared/Paths.swift` if you use another team's identifiers. The simulator runs without them: the code falls back
@@ -62,6 +63,28 @@ and runs the tests. It can also be started by hand (workflow_dispatch).
 
 `scripts/icongen` (`cargo run --release` in that folder) writes `Keycove/Resources/Assets.xcassets`: the primary icon `AppIcon`
 (Violet) and the alternates `AppIcon-<id>` listed in `project.yml`, plus the picker's `Preview-<id>` pictures.
+
+## Save password (iOS 26.2+)
+
+From iOS 26.2 the system can offer a new password (sign-up, password change) to the AutoFill provider the person chose. Keycove
+handles it in the extension: `KeycoveAutofill/SavePasswordSupport.swift` unlocks (Face ID / Touch ID or the master password), shows a
+prefilled form, and adds the login, or updates the password of the login that already has that site and username.
+
+- **Needs the Xcode 26.2 SDK.** The code is wrapped in `#if KEYCOVE_SAVE_PASSWORD_API`. `Config.xcconfig` turns that condition on
+  by itself when the build SDK is 26.2 or later (`KEYCOVE_SAVE_PASSWORD_API_MODE = auto`); with an older SDK the code is simply
+  left out. Force it with `KEYCOVE_SAVE_PASSWORD_API_MODE = on` / `off` in `Local.xcconfig`.
+- **The API names are unverified.** They (`ASSavePasswordRequest`, `prepareInterface(for:)`,
+  `performWithoutUserInteractionIfPossible(savePasswordRequest:)`, `completeSavePasswordRequest(completionHandler:)`, the
+  `.userInteractionRequired` error and the `SupportsSavePasswordCredentials` Info.plist key under
+  `ASCredentialProviderExtensionCapabilities`) were taken from another password manager's implementation, not from Apple's docs.
+  Check them on the first Xcode 26.2 build and fix the few lines that differ, or set the mode to `off` meanwhile. The Info.plist key
+  is declared whatever the SDK; an older iOS ignores it.
+- **Runtime switch.** Settings → AutoFill → "Offer to save new passwords" (App Group default `autofill_save_enabled`, on by default).
+  Off: the extension declines every save request.
+- The request without an interface only works if the vault is already open in the extension's process (it normally is not, since the
+  extension locks after every request), so the system is told to show the interface (`.userInteractionRequired`).
+- The extension does not refresh the system's list of logins (`AutofillIdentities` runs in the app); a login saved here appears in
+  the system suggestions after the app next opens.
 
 ## Notes
 

@@ -1,3 +1,6 @@
 // Copy to Local.xcconfig (ignored by git) and fill in.
 DEVELOPMENT_TEAM =
 GOOGLE_IOS_CLIENT_ID_PREFIX =
+// Save password (iOS 26.2+) is compiled in by itself when the build SDK is 26.2 or later. To force it:
+// KEYCOVE_SAVE_PASSWORD_API_MODE = on    (needs the Xcode 26.2 SDK)
+// KEYCOVE_SAVE_PASSWORD_API_MODE = off   (leave the code out, e.g. if Apple's API names turn out different)

@@ -29,6 +29,7 @@ struct ToolsForm<Content: View>: View {
             .padding(.horizontal, 20)
             .padding(.top, 8)
             .padding(.bottom, 32)
+            .readableWidth()
         }
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle(title)

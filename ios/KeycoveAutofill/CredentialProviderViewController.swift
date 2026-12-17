@@ -62,6 +62,25 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         host(AnyView(AutofillConfiguration { [weak self] in self?.extensionContext.completeExtensionConfigurationRequest() }))
     }
 
+#if KEYCOVE_SAVE_PASSWORD_API
+    // MARK: Saving a new password (iOS 26.2 and later)
+    //
+    // The system hands a password the person just made or typed to the chosen AutoFill provider. The two entry points must be
+    // declared in the class itself (they override Objective-C methods); the work is in `SavePasswordSupport.swift`. Both names are
+    // as Bitwarden's iOS extension uses them: they come from a third-party implementation and are checked against the SDK on
+    // the first build with Xcode 26.2 (see ios/README.md, "Save password").
+
+    @available(iOSApplicationExtension 26.2, *)
+    override func prepareInterface(for savePasswordRequest: ASSavePasswordRequest) {
+        beginSavePassword(Self.draft(from: savePasswordRequest))
+    }
+
+    @available(iOSApplicationExtension 26.2, *)
+    override func performWithoutUserInteractionIfPossible(savePasswordRequest: ASSavePasswordRequest) {
+        saveSilently(Self.draft(from: savePasswordRequest))
+    }
+#endif
+
     // MARK: Filling
 
     /// Only when this process's vault is already open; otherwise the system is told to show the interface.
@@ -86,7 +105,8 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         }
     }
 
-    private func fail(_ code: ASExtensionError.Code) {
+    /// (Not private: the save-password support in `SavePasswordSupport.swift` ends requests the same way.)
+    func fail(_ code: ASExtensionError.Code) {
         KeycoveCore.lock()
         extensionContext.cancelRequest(withError: NSError(domain: ASExtensionErrorDomain, code: code.rawValue))
     }
@@ -102,7 +122,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         host(AnyView(AutofillRoot(model: model)))
     }
 
-    private func host(_ root: AnyView) {
+    func host(_ root: AnyView) {
         hosting?.willMove(toParent: nil)
         hosting?.view.removeFromSuperview()
         hosting?.removeFromParent()

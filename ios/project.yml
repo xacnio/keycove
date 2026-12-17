@@ -26,8 +26,8 @@ settings:
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
     IPHONEOS_DEPLOYMENT_TARGET: "17.0"
-    # iPhone only: the screens are not designed for the iPad.
-    TARGETED_DEVICE_FAMILY: "1"
+    # iPhone and iPad (the iPad shows a sidebar and a detail column).
+    TARGETED_DEVICE_FAMILY: "1,2"
     CODE_SIGN_STYLE: Automatic
     ENABLE_USER_SCRIPT_SANDBOXING: YES
 
@@ -41,6 +41,7 @@ schemes:
       targets:
         Keycove: all
         KeycoveAutofill: all
+        KeycoveShare: all
         KeycoveTests: [test]
     run:
       config: Debug
@@ -73,6 +74,8 @@ targets:
       - sdk: AuthenticationServices.framework
       - target: KeycoveAutofill
         embed: true
+      - target: KeycoveShare
+        embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.xacnio.keycove
@@ -101,6 +104,11 @@ targets:
         UIUserInterfaceStyle: Dark
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         UIAppFonts:
@@ -150,6 +158,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.xacnio.keycove.autofill
         SKIP_INSTALL: YES
+        # Turns the save-password code on for SDKs that have it (Config.xcconfig decides; Local.xcconfig can force it).
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) $(KEYCOVE_SAVE_PASSWORD_API_FLAG)"
     entitlements:
       path: KeycoveAutofill/KeycoveAutofill.entitlements
       properties:
@@ -171,6 +181,55 @@ targets:
             ASCredentialProviderExtensionCapabilities:
               ProvidesPasswords: true
               ShowsConfigurationUI: true
+              # iOS 26.2+: lets the system offer new passwords to Keycove. The key's name and place come from a third-party
+              # implementation, not Apple's docs; an older iOS ignores it. See README "Save password".
+              SupportsSavePasswordCredentials: true
+
+  # "Add to Keycove" in the share sheet: saves a login from Safari or any app that shares a link or text (iOS 17+).
+  KeycoveShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: KeycoveShare
+        excludes:
+          - "Info.plist"
+          - "KeycoveShare.entitlements"
+      - path: Shared
+      # Only the string tables; the share sheet name comes from KeycoveShare/<lang>.lproj/InfoPlist.strings.
+      - path: Keycove/Resources
+        includes:
+          - "en.lproj/Localizable*"
+          - "tr.lproj/Localizable*"
+    dependencies:
+      - package: KeycoveCore
+      - sdk: Security.framework
+      - sdk: LocalAuthentication.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.xacnio.keycove.share
+        SKIP_INSTALL: YES
+    entitlements:
+      path: KeycoveShare/KeycoveShare.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.dev.xacnio.keycove
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)dev.xacnio.keycove
+    info:
+      path: KeycoveShare/Info.plist
+      properties:
+        CFBundleDisplayName: Add to Keycove
+        CFBundleLocalizations: [en, tr]
+        NSFaceIDUsageDescription: Unlock your Keycove vault with Face ID.
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            # A predicate (not the dictionary form, whose keys may be combined with AND): offered for a link or for text.
+            NSExtensionActivationRule: >-
+              SUBQUERY (extensionItems, $extensionItem, SUBQUERY ($extensionItem.attachments, $attachment,
+              ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.url"
+              || ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.plain-text").@count >= 1).@count >= 1
 
   # Unit tests, run inside the app (`@testable import Keycove`): they use the real Rust vault in a temporary folder.
   KeycoveTests:

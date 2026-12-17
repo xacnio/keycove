@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- iOS 26.2 ve sonrasının Keycove'a verdiği yeni parolayı kaydetme (KeycoveAutofill/SavePasswordSupport.swift). -->
+<resources>
+    <string name="ios_autofill_save_title">Yeni parolalar</string>
+    <string name="ios_autofill_save_offer">Yeni parolaları kaydetmeyi öner</string>
+    <string name="ios_autofill_save_offer_text">Kayıt olurken ya da parola değiştirirken Keycove\'u seçersen, Keycove kaydetmeden önce sana sorar.</string>
+    <string name="ios_autofill_save_note">iOS 26.2 veya sonrası gerekir. Eski iOS sürümleri yeni parolayı hiçbir uygulamaya sunmaz; onları Keycove\'a kendin ekle.</string>
+    <string name="ios_save_title">Parolayı kaydet</string>
+    <string name="ios_save_unlock">Bu parolayı kaydetmek için Keycove\'un kilidini aç</string>
+    <string name="ios_save_name">Ad</string>
+    <string name="ios_save_username">Kullanıcı adı</string>
+    <string name="ios_save_password">Parola</string>
+    <string name="ios_save_website">Web sitesi</string>
+    <string name="ios_save_button">Keycove\'a kaydet</string>
+    <string name="ios_save_update_button">Parolayı güncelle</string>
+    <string name="ios_save_exists">Keycove\'da %1$s için bu kullanıcı adıyla bir giriş zaten var. Kaydedersen parolası güncellenir.</string>
+    <string name="ios_save_same">Keycove\'da %1$s için tam olarak bu giriş zaten var.</string>
+</resources>

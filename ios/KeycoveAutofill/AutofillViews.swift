@@ -48,7 +48,7 @@ struct AutofillRoot: View {
     }
 }
 
-private struct Message: View {
+struct Message: View {
     let text: String
 
     var body: some View {
@@ -61,13 +61,15 @@ private struct Message: View {
     }
 }
 
-private struct AutofillLocked: View {
+/// The unlock screen: also the save-password sheet's, which gives its own `heading`.
+struct AutofillLocked: View {
     @ObservedObject var model: AutofillModel
+    var heading: String?
 
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
-                Text(L("unlock_to_fill", model.place))
+                Text(heading ?? L("unlock_to_fill", model.place))
                     .font(.headline)
                     .foregroundStyle(Style.text)
                     .multilineTextAlignment(.center)

@@ -8,6 +8,7 @@ struct VaultHomeScreen: View {
     @EnvironmentObject private var session: Session
     @EnvironmentObject private var router: Router
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @StateObject private var places = HomePlaces()
     @State private var query = ""
     @State private var sort = HomeCategory.sort
@@ -34,14 +35,14 @@ struct VaultHomeScreen: View {
         .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 84) }
         .keycoveScreen()
         .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: L("home_search_in", L("home_all_items")))
+        .searchable(text: $query, placement: sizeClass == .regular ? .sidebar : .navigationBarDrawer(displayMode: .automatic), prompt: L("home_search_in", L("home_all_items")))
         .toolbar { toolbar }
-        .overlay(alignment: .bottomTrailing) { HomeAddButton { adding = true } }
+        .overlay(alignment: .bottomTrailing) { HomeAddButton(shortcut: true) { adding = true } }
         .homeUndoBar(item: $undo)
         .sheet(isPresented: $adding) {
             HomeAddItemSheet(first: nil) { kind in
                 adding = false
-                router.push(.new(kind))
+                router.open(.new(kind))
             }
         }
         .onAppear { places.refresh() }
@@ -57,7 +58,7 @@ struct VaultHomeScreen: View {
     @ViewBuilder private var overview: some View {
         if autofillOff && !bannerDismissed {
             HomeAutofillBanner(
-                onOpen: { router.push(.settingsPage("autofill")) },
+                onOpen: { router.open(.settingsPage("autofill")) },
                 onDismiss: {
                     bannerDismissed = true
                     Shared.defaults.set(true, forKey: Self.bannerKey)
@@ -71,8 +72,8 @@ struct VaultHomeScreen: View {
                 items: session.all,
                 section: places.section,
                 trashCount: places.trashCount,
-                onPick: { router.push(.category($0)) },
-                onNavigate: { router.push($0) }
+                onPick: { router.open(.category($0)) },
+                onNavigate: { router.open($0) }
             )
             .padding(.horizontal, 4)
             .padding(.top, 4)
@@ -129,25 +130,27 @@ struct VaultHomeScreen: View {
             } label: {
                 Image(systemName: "lock")
             }
+            .keyboardShortcut("l", modifiers: .command)
             .accessibilityLabel(L("lock"))
             Button {
-                router.push(.settings)
+                router.open(.settings)
             } label: {
                 Image(systemName: "gearshape")
             }
+            .keyboardShortcut(",", modifiers: .command)
             .accessibilityLabel(L("settings"))
             Menu {
-                Button { router.push(.generator) } label: { Label(L("home_generator"), systemImage: "wand.and.stars") }
-                Button { router.push(.audit) } label: { Label(L("home_audit"), systemImage: "checkmark.shield") }
-                Button { router.push(.emails) } label: { Label(L("home_emails"), systemImage: "envelope") }
+                Button { router.open(.generator) } label: { Label(L("home_generator"), systemImage: "wand.and.stars") }
+                Button { router.open(.audit) } label: { Label(L("home_audit"), systemImage: "checkmark.shield") }
+                Button { router.open(.emails) } label: { Label(L("home_emails"), systemImage: "envelope") }
                 if places.section.state != "off" {
-                    Button { router.push(.section) } label: { Label(L("home_protected_section"), systemImage: homeGlyph("Lock")) }
+                    Button { router.open(.section) } label: { Label(L("home_protected_section"), systemImage: homeGlyph("Lock")) }
                 }
                 if places.section.state == "open" {
                     Button { lockSection() } label: { Label(L("home_lock_section"), systemImage: "lock") }
                 }
                 if places.trashCount > 0 {
-                    Button { router.push(.trash) } label: { Label("\(L("home_trash")) · \(places.trashCount)", systemImage: "trash") }
+                    Button { router.open(.trash) } label: { Label("\(L("home_trash")) · \(places.trashCount)", systemImage: "trash") }
                 }
             } label: {
                 Image(systemName: "ellipsis.circle")

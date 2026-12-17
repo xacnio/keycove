@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Saving a new password that iOS 26.2 and later hands to Keycove (KeycoveAutofill/SavePasswordSupport.swift). -->
+<resources>
+    <string name="ios_autofill_save_title">New passwords</string>
+    <string name="ios_autofill_save_offer">Offer to save new passwords</string>
+    <string name="ios_autofill_save_offer_text">When you sign up or change a password and pick Keycove, Keycove asks before saving it.</string>
+    <string name="ios_autofill_save_note">Needs iOS 26.2 or later. Older versions of iOS never offer new passwords to an app; add those in Keycove yourself.</string>
+    <string name="ios_save_title">Save password</string>
+    <string name="ios_save_unlock">Unlock Keycove to save this password</string>
+    <string name="ios_save_name">Name</string>
+    <string name="ios_save_username">Username</string>
+    <string name="ios_save_password">Password</string>
+    <string name="ios_save_website">Website</string>
+    <string name="ios_save_button">Save to Keycove</string>
+    <string name="ios_save_update_button">Update password</string>
+    <string name="ios_save_exists">Keycove already has a login for %1$s with this username. Saving updates its password.</string>
+    <string name="ios_save_same">Keycove already has exactly this login for %1$s.</string>
+</resources>

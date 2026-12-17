@@ -9,6 +9,7 @@ import KeycoveCore
 /// go. (Android's `AutofillPage`, which also offers the floating button; iOS has none.)
 struct AutofillSettingsPage: View {
     @State private var enabled: Bool?
+    @State private var offerSave = Shared.defaults.object(forKey: "autofill_save_enabled") as? Bool ?? true
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.look) private var look
 
@@ -35,6 +36,23 @@ struct AutofillSettingsPage: View {
                 }
             } else {
                 Note(text: L("ios_autofill_note"), color: Palette.mute)
+            }
+
+            // iOS 26.2+: the system offers Keycove new passwords; the extension reads this switch (SavePasswordSupport.defaultsKey).
+            PrefGroup(L("ios_autofill_save_title"), note: L("ios_autofill_save_note")) {
+                PrefSwitchRow(
+                    title: L("ios_autofill_save_offer"),
+                    subtitle: L("ios_autofill_save_offer_text"),
+                    symbol: "square.and.arrow.down",
+                    tint: PrefHue.security,
+                    isOn: Binding(
+                        get: { offerSave },
+                        set: {
+                            offerSave = $0
+                            Shared.defaults.set($0, forKey: "autofill_save_enabled")
+                        }
+                    )
+                )
             }
 
             PrimaryButton(title: L("ios_open_settings")) {

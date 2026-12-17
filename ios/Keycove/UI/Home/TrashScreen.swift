@@ -30,6 +30,7 @@ struct TrashScreen: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
+        .readableWidth()
         .keycoveScreen()
         .navigationTitle(L("home_trash"))
         .navigationBarTitleDisplayMode(.inline)

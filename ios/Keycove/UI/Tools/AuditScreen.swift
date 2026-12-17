@@ -283,7 +283,7 @@ private struct AuditTiles: View {
     }
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 10)], spacing: 10) {
             ForEach(tiles) { tile in
                 AuditTile(tile: tile, on: selected == tile.filter) { onPick(tile.filter) }
             }

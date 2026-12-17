@@ -101,7 +101,7 @@ struct UnlockScreen: View {
             }
             .padding(.horizontal, 24)
             .padding(.bottom, 24)
-            .frame(maxWidth: .infinity)
+            .readableWidth(480)
         }
         .scrollDismissesKeyboard(.interactively)
         .keycoveScreen()
