@@ -19,16 +19,7 @@ impl VaultView {
             return None;
         }
         let mut rows: Vec<AnyElement> = Vec::new();
-        if let Some((_, image)) = &self.file_preview {
-            rows.push(
-                div()
-                    .flex()
-                    .justify_center()
-                    .p(px(12.))
-                    .child(gpui::img(image.clone()).max_w_full().max_h(px(420.)).object_fit(gpui::ObjectFit::Contain).rounded(px(6.)))
-                    .into_any_element(),
-            );
-        }
+        rows.extend(self.render_file_preview(cx));
         rows.extend(files.iter().map(|file| self.file_row(file, trashed, cx)));
         if !trashed {
             rows.push(
@@ -76,6 +67,17 @@ impl VaultView {
                     .into_any_element(),
             );
         } else {
+            if super::file_preview::can_show(&file.name) {
+                let shown = self.file_preview.as_ref().is_some_and(|preview| preview.file_id == file.id);
+                actions.push(
+                    icon_button(SharedString::from(format!("view-file-{file_id}")), if shown { "EyeOff" } else { "Eye" }, DIM)
+                        .on_click(cx.listener({
+                            let file_id = file_id.clone();
+                            move |this, _, window, cx| this.view_file(&file_id, window, cx)
+                        }))
+                        .into_any_element(),
+                );
+            }
             actions.push(
                 icon_button(SharedString::from(format!("save-file-{file_id}")), "Download", DIM)
                     .on_click(cx.listener({
@@ -129,32 +131,6 @@ impl VaultView {
             )
             .children(actions)
             .into_any_element()
-    }
-
-    /// Opens the first picture of a selected file item, to show it.
-    pub(super) fn load_preview(&mut self) {
-        let Some((id, details)) = self.details.as_ref() else {
-            return;
-        };
-        let id = *id;
-        let is_file_item = self.vault().entry(id).is_some_and(|entry| entry.overview.kind == ItemKind::Document);
-        let Some((file_id, format)) = details
-            .files
-            .iter()
-            .find_map(|file| image_format(&file.name).map(|format| (file.id.clone(), format)))
-            .filter(|_| is_file_item)
-        else {
-            self.file_preview = None;
-            return;
-        };
-        if self.file_preview.as_ref().is_some_and(|(shown, _)| *shown == file_id) {
-            return;
-        }
-        self.file_preview = None;
-        if let Ok(bytes) = self.vault().file(id, &file_id) {
-            let image = gpui::Image::from_bytes(format, bytes.expose().to_vec());
-            self.file_preview = Some((file_id, std::sync::Arc::new(image)));
-        }
     }
 
     /// For "New" in the Files category: each picked file becomes an item of its own.
@@ -324,19 +300,6 @@ pub(crate) fn add_file_item(
     notes: Option<keycove_core::SecretString>,
 ) -> keycove_core::Result<ItemId> {
     vault.add_file_item(title, name, bytes, notes)
-}
-
-fn image_format(name: &str) -> Option<gpui::ImageFormat> {
-    let lower = name.to_lowercase();
-    let ext = lower.rsplit_once('.')?.1;
-    Some(match ext {
-        "png" => gpui::ImageFormat::Png,
-        "jpg" | "jpeg" => gpui::ImageFormat::Jpeg,
-        "webp" => gpui::ImageFormat::Webp,
-        "gif" => gpui::ImageFormat::Gif,
-        "bmp" => gpui::ImageFormat::Bmp,
-        _ => return None,
-    })
 }
 
 fn is_image(name: &str) -> bool {

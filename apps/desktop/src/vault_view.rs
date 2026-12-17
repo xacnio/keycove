@@ -25,6 +25,8 @@ mod backup_page;
 mod cert_rows;
 mod custom_rows;
 pub(crate) mod file_rows;
+mod file_preview;
+mod pdf_view;
 mod bridge_api;
 mod cloud_sync;
 mod look_sync;
@@ -117,7 +119,11 @@ pub struct VaultView {
     /// The file whose Remove button is showing, waiting for a second click.
     removing_file: Option<String>,
     /// The selected file item's picture, opened to show; dropped with the details.
-    file_preview: Option<(String, std::sync::Arc<gpui::Image>)>,
+    file_preview: Option<file_preview::FilePreview>,
+    /// The selected file item's file was hidden by the user, so it isn't shown again by itself.
+    preview_dismissed: bool,
+    /// PDFs are shown in the dark look (pages turned dark to match the app) rather than as printed.
+    pdf_dark: bool,
     /// The small window a login from the browser is typed in, while it is open.
     quick_add: Option<gpui::WindowHandle<gpui_component::Root>>,
     /// The open "save this login?" window, if any.
@@ -183,6 +189,8 @@ impl VaultView {
             link_open: false,
             removing_file: None,
             file_preview: None,
+            preview_dismissed: false,
+            pdf_dark: true,
             quick_add: None,
             save_offer: None,
             totp_offer: None,
@@ -220,14 +228,16 @@ impl VaultView {
             "card" => self.set_category(Category::Kind(ItemKind::Card), cx),
             "note" => self.set_category(Category::Kind(ItemKind::Note), cx),
             "files" => self.set_category(Category::Kind(ItemKind::Document), cx),
-            "server" | "database" | "wallet" | "wallet-seed" | "wifi" | "wifi-qr" | "license" | "cert" | "cert-soon" | "apikey-json" | "other" | "edit-other" | "files-photo" | "ssh-pq" | "apps" | "edit-apps" | "edit-apps-form" => {
+            "server" | "database" | "wallet" | "wallet-seed" | "wifi" | "wifi-qr" | "license" | "cert" | "cert-soon" | "apikey-json" | "other" | "edit-other" | "files-photo" | "view-photo" | "view-pdf" | "view-text" | "ssh-pq" | "apps" | "edit-apps" | "edit-apps-form" => {
                 let title = match page {
                     "apps" | "edit-apps" | "edit-apps-form" => "Discord",
                     "ssh-pq" => "Yedek sunucu (kuantum sonrası)",
                     "cert" => "keycove.test",
                     "apikey-json" => "keycove-demo · Google Cloud",
                     "other" | "edit-other" => "Spor salonu",
-                    "files-photo" => "Tapu fotoğrafı",
+                    "files-photo" | "view-photo" => "Tapu fotoğrafı",
+                    "view-pdf" => "Kira sözleşmesi",
+                    "view-text" => "Modem notları",
                     "cert-soon" => "rsa.keycove.test",
                     "server" => "Prod web sunucusu",
                     "database" => "Müşteri veritabanı",
@@ -440,6 +450,7 @@ impl VaultView {
     pub fn take_vault(&mut self, cx: &mut Context<Self>) -> Option<UnlockedVault> {
         self.flush_cloud(cx);
         self.details = None;
+        self.file_preview = None;
         self.notes_view = None;
         self.authenticators.clear();
         self.editor = None;
@@ -553,6 +564,7 @@ impl VaultView {
         self.link_open = false;
         self.removing_file = None;
         self.file_preview = None;
+        self.preview_dismissed = false;
         self.selected = id;
         if let Some(id) = id {
             match self.vault().details(id) {
@@ -1287,7 +1299,7 @@ impl VaultView {
                 .into_any_element();
         };
         let id = *id;
-        self.load_preview();
+        self.load_preview(window, cx);
         let Some((_, details)) = self.details.as_ref() else {
             return div().into_any_element();
         };
@@ -1367,7 +1379,7 @@ impl VaultView {
         if let Some(view) = notes_view {
             second.push(row(
                 t("Notes"),
-                Input::new(&view).disabled(true).appearance(false).p_0().text_size(px(12.5)).line_height(px(19.)),
+                file_preview::read_only(&view, Input::new(&view).disabled(true).appearance(false).p_0().text_size(px(12.5)).line_height(px(19.))),
                 vec![
                     icon_button("copy-notes", "Copy", DIM)
                         .on_click(cx.listener(|this, _, _, cx| {

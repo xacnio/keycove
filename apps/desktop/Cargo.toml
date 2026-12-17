@@ -28,6 +28,8 @@ raw-window-handle = "0.6"
 flate2 = "1"
 base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["png", "ico", "jpeg", "gif", "bmp", "webp"] }
+# Shows PDF files kept in the vault, page by page, without writing them out.
+hayro = "0.10"
 
 [build-dependencies]
 embed-resource = "3"
