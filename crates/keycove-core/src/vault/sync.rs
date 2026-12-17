@@ -194,6 +194,75 @@ impl Vault {
     }
 }
 
+/// The vault file and SQLite's two companions next to it.
+fn vault_files(path: &Path) -> [std::path::PathBuf; 3] {
+    ["", "-wal", "-shm"].map(|suffix| {
+        let mut name = path.as_os_str().to_owned();
+        name.push(suffix);
+        std::path::PathBuf::from(name)
+    })
+}
+
+/// Where a vault taken over from another device is built before it takes the place of the one
+/// at `path`.
+fn incoming_path(path: &Path) -> std::path::PathBuf {
+    path.with_extension("incoming")
+}
+
+impl Vault {
+    /// Removes the vault at `path` (closed by the caller) with its SQLite companions.
+    pub fn remove_files(path: &Path) -> Result<()> {
+        for file in vault_files(path) {
+            match std::fs::remove_file(&file) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => return Err(Error::Sync(t("the old vault file couldn’t be removed"))),
+            }
+        }
+        Ok(())
+    }
+
+    /// First half of replacing the vault at `path` with another vault from its snapshot: checks
+    /// the password and Secret Key and builds the new vault next to `path`, which stays as it
+    /// is. Returns the new vault's key for [`Vault::finish_replacement`]. Wrong credentials leave
+    /// nothing behind.
+    pub fn stage_replacement(
+        path: &Path,
+        snapshot: &[u8],
+        password: &SecretBytes,
+        secret_key: &AccountSecretKey,
+    ) -> Result<keycove_crypto::Key> {
+        let incoming = incoming_path(path);
+        Self::remove_files(&incoming)?;
+        let staged = Self::join(&incoming, snapshot, password, secret_key)?;
+        let key = staged.export_vault_key();
+        // Closing it folds SQLite's journal back into the file.
+        drop(staged);
+        Ok(key)
+    }
+
+    /// Second half: once the caller has closed the vault at `path`, the staged vault takes its
+    /// place and opens with `vault_key`.
+    pub fn finish_replacement(path: &Path, vault_key: keycove_crypto::Key) -> Result<UnlockedVault> {
+        let incoming = incoming_path(path);
+        if !incoming.exists() {
+            return Err(Error::NotFound);
+        }
+        Self::remove_files(path)?;
+        for (from, to) in vault_files(&incoming).into_iter().zip(vault_files(path)) {
+            if from.exists() {
+                std::fs::rename(&from, &to).map_err(|_| Error::Sync(t("the new vault file couldn’t take the old one’s place")))?;
+            }
+        }
+        Self::open(path)?.unlock_with_key(vault_key).map_err(|failed| failed.error)
+    }
+
+    /// Drops a replacement staged but not finished.
+    pub fn cancel_replacement(path: &Path) {
+        let _ = Self::remove_files(&incoming_path(path));
+    }
+}
+
 impl UnlockedVault {
     /// This device's sync identity.
     pub fn device_id(&self) -> Result<DeviceId> {
@@ -964,6 +1033,38 @@ mod tests {
             Err(Error::WrongCredentials)
         ));
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn replaces_a_vault_with_another_only_after_the_credentials_check() {
+        let (dir, mut a, _b, secret_key) = pair();
+        let snapshot = a.export_snapshot().unwrap();
+        let path = dir.path().join("other.kcvault");
+        let (mut other, other_key) = Vault::create_with(&path, &password("mine"), FAST).unwrap();
+        let (overview, details) = login("Local", "x");
+        other.add(overview, &details).unwrap();
+        let other_id = other.header().vault_id;
+
+        // Wrong credentials: the vault here stays and nothing is staged.
+        assert!(matches!(
+            Vault::stage_replacement(&path, &snapshot, &password("nope"), &secret_key),
+            Err(Error::WrongCredentials)
+        ));
+        assert!(!incoming_path(&path).exists());
+        assert_eq!(other.entries().len(), 1);
+
+        let key = Vault::stage_replacement(&path, &snapshot, &password("pw"), &secret_key).unwrap();
+        drop(other);
+        let replaced = Vault::finish_replacement(&path, key).unwrap();
+        assert_eq!(replaced.header().vault_id, a.header().vault_id);
+        assert_ne!(replaced.header().vault_id, other_id);
+        assert_eq!(pass_of(&replaced, replaced.entries()[0].id), "one");
+        assert!(!incoming_path(&path).exists());
+        drop(replaced);
+
+        // It opens again from the file, with that vault's credentials, not the old ones.
+        assert!(Vault::open(&path).unwrap().unlock(&password("pw"), &secret_key).is_ok());
+        assert!(Vault::open(&path).unwrap().unlock(&password("mine"), &other_key).is_err());
     }
 
     #[test]

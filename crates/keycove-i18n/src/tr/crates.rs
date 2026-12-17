@@ -131,6 +131,8 @@ pub(crate) const ENTRIES: &[(&str, &str)] = &[
     ("bad device id", "cihaz kimliği geçersiz"),
     ("not a shared file", "paylaşılan dosya değil"),
     ("the snapshot belongs to another vault", "kopya başka bir kasaya ait"),
+    ("the old vault file couldn’t be removed", "eski kasa dosyası silinemedi"),
+    ("the new vault file couldn’t take the old one’s place", "yeni kasa dosyası eskisinin yerine konamadı"),
     ("an older snapshot was replayed", "eski bir kopya yeniden gönderildi"),
     ("the snapshot's header does not match this vault", "kopyanın başlığı bu kasayla eşleşmiyor"),
     ("the snapshot holds a damaged item", "kopyada bozuk bir öğe var"),
