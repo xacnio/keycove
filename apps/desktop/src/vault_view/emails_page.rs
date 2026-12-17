@@ -25,6 +25,8 @@ pub(super) struct State {
     /// where it stopped instead of asking again.
     results: HashMap<String, Outcome>,
     expanded: HashSet<String>,
+    /// Addresses whose list of items is shown; it can be long, so it starts folded.
+    uses_open: HashSet<String>,
     /// The addresses being checked and how many are done.
     checking: Option<(usize, usize)>,
     /// Bumped when the vault locks: a running check sees it and stops.
@@ -384,10 +386,45 @@ impl VaultView {
                 .on_click(cx.listener(move |this, _, _, cx| this.open_email_use(id, cx))),
             )
         });
-        let breaches: Vec<AnyElement> = match outcome {
-            Some(Outcome::Found(breaches)) => breaches.iter().map(breach_row).collect(),
-            _ => Vec::new(),
+        // The breaches come first; the items, often many, stay folded until asked for.
+        let note = |text: &'static str, color: u32| div().text_size(px(11.5)).text_color(rgb(color)).child(text);
+        let breaches = match outcome {
+            Some(Outcome::Found(breaches)) if !breaches.is_empty() => div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(t("Known breaches")))
+                .children(breaches.iter().map(breach_row))
+                .into_any_element(),
+            Some(Outcome::Found(_)) => note(t("Not found in any known breach."), SUCCESS).into_any_element(),
+            Some(Outcome::Failed) => note(t("Couldn’t check this address. Try again later."), WARN).into_any_element(),
+            None => note(t("Not checked yet. Check it with the globe button."), MUTE).into_any_element(),
         };
+        let address = known.address.clone();
+        let uses_open = self.emails_page.uses_open.contains(&address);
+        let toggle = theme::tabbable(div().id(SharedString::from(format!("email-{index}-uses"))))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .px(px(8.))
+            .py(px(5.))
+            .rounded(px(6.))
+            .cursor_pointer()
+            .hover(|style| style.bg(theme::hover()))
+            .child(icon(if uses_open { "ChevronDown" } else { "ChevronRight" }, MUTE, 12.))
+            .child(
+                div()
+                    .text_size(px(11.5))
+                    .text_color(rgb(DIM))
+                    .child(tr!("Used in {count} {count|item|items}", count = known.uses.len())),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let open = &mut this.emails_page.uses_open;
+                if !open.remove(&address) {
+                    open.insert(address.clone());
+                }
+                cx.notify();
+            }));
         div()
             .flex()
             .flex_col()
@@ -395,13 +432,15 @@ impl VaultView {
             .pl(px(51.))
             .pr(px(10.))
             .pb(px(10.))
-            .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(t("Used in")))
-            .child(div().flex().flex_col().children(uses))
-            .when(!breaches.is_empty(), |details| {
-                details
-                    .child(div().mt(px(4.)).text_size(px(11.)).text_color(rgb(MUTE)).child(t("Known breaches")))
-                    .child(div().flex().flex_col().gap(px(6.)).children(breaches))
-            })
+            .child(breaches)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .ml(px(-8.))
+                    .child(toggle)
+                    .when(uses_open, |list| list.child(div().flex().flex_col().pl(px(8.)).children(uses))),
+            )
             .into_any_element()
     }
 }
