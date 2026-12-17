@@ -105,6 +105,8 @@ pub(crate) const ENTRIES: &[(&str, &str)] = &[
     ("Sort by", "Sırala"),
     ("Oldest change", "En eski değişiklik"),
     ("Password changed", "Parola değişikliği"),
+    ("Discovered", "Keşif tarihi"),
+    ("Discovery date", "Keşif tarihi"),
     ("Change on site", "Sitede değiştir"),
     ("The audit will leave this login alone", "Denetim bu girişi artık es geçecek"),
     ("Warnings are back on for this login", "Bu giriş için uyarılar yeniden açık"),

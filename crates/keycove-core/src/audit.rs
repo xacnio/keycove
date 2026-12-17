@@ -40,6 +40,84 @@ const TOTP_SITES: &[&str] = &[
 /// Where an item that the audit should leave alone is marked, in its overview's extra values.
 const IGNORED: &str = "audit_ignored";
 
+/// When each problem was first found, in the overview's extra values: `{"breached": ms, "weak":
+/// ms, "reused": ms}`. Kept with the item so every device shows the same dates.
+const FOUND: &str = "audit_found";
+
+/// The problems a discovery date is kept for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Finding {
+    Breached,
+    Weak,
+    Reused,
+}
+
+impl Finding {
+    pub const ALL: [Finding; 3] = [Finding::Breached, Finding::Weak, Finding::Reused];
+
+    fn key(self) -> &'static str {
+        match self {
+            Finding::Breached => "breached",
+            Finding::Weak => "weak",
+            Finding::Reused => "reused",
+        }
+    }
+
+    fn present(self, issues: &Issues) -> bool {
+        match self {
+            Finding::Breached => issues.breached.is_some(),
+            Finding::Weak => issues.weak.is_some(),
+            Finding::Reused => issues.reused_with > 0,
+        }
+    }
+}
+
+/// When `finding` was first seen on this item, if it was.
+pub fn found_at(overview: &Overview, finding: Finding) -> Option<i64> {
+    overview.extra.get(FOUND)?.get(finding.key())?.as_i64()
+}
+
+/// Notes when each problem in `report` was first found, and forgets the dates of problems gone
+/// (a password changed since). Without a breach check, breach dates are left as they were. Writes
+/// only items whose dates change, quietly: the item's "last changed" time stays.
+pub fn stamp_findings(vault: &mut UnlockedVault, report: &Report, breach_checked: bool, now_ms: i64) -> Result<()> {
+    for (id, issues) in &report.items {
+        let Some(entry) = vault.entry(*id) else {
+            continue;
+        };
+        let mut dates = serde_json::Map::new();
+        for finding in Finding::ALL {
+            let known = found_at(&entry.overview, finding);
+            let keep = if finding == Finding::Breached && !breach_checked {
+                known
+            } else if finding.present(issues) {
+                Some(known.unwrap_or(now_ms))
+            } else {
+                None
+            };
+            if let Some(at) = keep {
+                dates.insert(finding.key().to_owned(), at.into());
+            }
+        }
+        let current = entry.overview.extra.get(FOUND).and_then(serde_json::Value::as_object);
+        let unchanged = match current {
+            Some(current) => *current == dates,
+            None => dates.is_empty(),
+        };
+        if unchanged {
+            continue;
+        }
+        vault.edit_overview_quietly(*id, |overview| {
+            if dates.is_empty() {
+                overview.extra.remove(FOUND);
+            } else {
+                overview.extra.insert(FOUND.to_owned(), serde_json::Value::Object(dates));
+            }
+        })?;
+    }
+    Ok(())
+}
+
 /// Whether the person asked the audit to leave this item alone.
 pub fn is_ignored(overview: &Overview) -> bool {
     overview.extra.get(IGNORED).and_then(serde_json::Value::as_bool).unwrap_or(false)
@@ -363,6 +441,23 @@ mod tests {
         assert_eq!(issues_of(&report, weak).breached, Some(120_000));
         assert!(report.score < before);
         assert_eq!(report.strong, 2);
+
+        // Discovery dates: noted once, kept while the problem stays, gone when it does.
+        stamp_findings(&mut vault, &report, true, 1_000).unwrap();
+        let overview = |vault: &UnlockedVault, id| vault.entry(id).unwrap().overview.clone();
+        assert_eq!(found_at(&overview(&vault, weak), Finding::Weak), Some(1_000));
+        assert_eq!(found_at(&overview(&vault, weak), Finding::Breached), Some(1_000));
+        assert_eq!(found_at(&overview(&vault, github), Finding::Weak), None);
+        let changed = overview(&vault, weak).updated_at;
+        stamp_findings(&mut vault, &report, true, 2_000).unwrap();
+        assert_eq!(found_at(&overview(&vault, weak), Finding::Weak), Some(1_000));
+        assert_eq!(overview(&vault, weak).updated_at, changed);
+        let fresh = audit(&vault, crate::now_ms()).unwrap();
+        stamp_findings(&mut vault, &fresh, false, 3_000).unwrap();
+        assert_eq!(found_at(&overview(&vault, weak), Finding::Breached), Some(1_000));
+        stamp_findings(&mut vault, &fresh, true, 3_000).unwrap();
+        assert_eq!(found_at(&overview(&vault, weak), Finding::Breached), None);
+        assert_eq!(found_at(&overview(&vault, weak), Finding::Weak), Some(1_000));
 
         // An ignored login is left out of the counts.
         vault.edit_overview(shared[0], |overview| set_ignored(overview, true)).unwrap();

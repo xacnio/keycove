@@ -8,7 +8,7 @@ use crate::theme::{self, DANGER, DIM, MUTE, SUCCESS, TEXT, WARN, alpha, icon, ic
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, SharedString, div, linear_color_stop, linear_gradient, rgb};
 use crate::theme::px;
-use keycove_core::audit::{self, Issues, Report};
+use keycove_core::audit::{self, Finding, Issues, Report};
 use keycove_core::ItemId;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -28,6 +28,16 @@ impl Group {
             Group::Reused => issues.reused_with > 0,
             Group::Strong => !issues.at_risk(),
             Group::Ignored => false,
+        }
+    }
+
+    /// The problem whose discovery date the list shows; `None` shows when the password changed.
+    fn finding(self) -> Option<Finding> {
+        match self {
+            Group::AtRisk => Some(Finding::Breached),
+            Group::Weak => Some(Finding::Weak),
+            Group::Reused => Some(Finding::Reused),
+            Group::Strong | Group::Ignored => None,
         }
     }
 
@@ -67,8 +77,8 @@ impl Group {
 enum Sort {
     #[default]
     Name,
-    /// Oldest password change first.
-    Changed,
+    /// Newest discovery first; for strong passwords, the oldest change first.
+    Date,
 }
 
 #[derive(Default)]
@@ -88,14 +98,18 @@ pub(super) struct State {
 
 impl VaultView {
     pub(super) fn run_audit(&mut self, cx: &mut Context<Self>) {
-        let Some(vault) = self.vault.as_ref() else {
+        let Some(vault) = self.vault.as_mut() else {
             return;
         };
-        match audit::audit(vault, keycove_core::now_ms()) {
+        let now = keycove_core::now_ms();
+        match audit::audit(vault, now) {
             Ok(mut report) => {
+                let breach_checked = self.audit_page.breached.is_some();
                 if let Some(breached) = &self.audit_page.breached {
                     report.apply_breaches(breached.iter().copied());
                 }
+                // A date that can't be written now is written by the next scan.
+                let _ = audit::stamp_findings(vault, &report, breach_checked, now);
                 self.audit_page.report = Some(report);
                 self.audit_page.error = None;
             }
@@ -188,6 +202,25 @@ impl VaultView {
         }
         self.notify_toast(if ignored { t("The audit will leave this login alone") } else { t("Warnings are back on for this login") }, cx);
         self.run_audit(cx);
+    }
+
+    /// Copies a login's username or password, opened only for this.
+    fn copy_from_audit(&mut self, id: ItemId, password: bool, cx: &mut Context<Self>) {
+        let Some(vault) = self.vault.as_mut() else {
+            return;
+        };
+        let text = if password {
+            vault.details(id).ok().and_then(|details| details.password)
+        } else {
+            vault.entry(id).map(|entry| keycove_core::SecretString::new(&entry.overview.subtitle))
+        };
+        let Some(text) = text.filter(|text| !text.is_empty()) else {
+            return;
+        };
+        let _ = vault.edit_overview_quietly(id, |overview| overview.used_at = Some(keycove_core::now_ms()));
+        let seconds = self.copy_and_clear(text.expose(), cx);
+        let what = if password { t("Password") } else { t("Username") };
+        self.notify_toast(tr!("{what} copied · Clipboard clears in {seconds} sec", what, seconds), cx);
     }
 
     fn trash_from_audit(&mut self, id: ItemId, cx: &mut Context<Self>) {
@@ -395,7 +428,12 @@ impl VaultView {
             Sort::Name => rows.sort_by_cached_key(|(id, _)| {
                 vault.entry(*id).map(|entry| entry.overview.title.to_lowercase()).unwrap_or_default()
             }),
-            Sort::Changed => rows.sort_by_key(|(_, issues)| issues.changed_at),
+            Sort::Date => match group.finding() {
+                Some(finding) => rows.sort_by_key(|(id, _)| {
+                    std::cmp::Reverse(vault.entry(*id).and_then(|entry| audit::found_at(&entry.overview, finding)).unwrap_or(0))
+                }),
+                None => rows.sort_by_key(|(_, issues)| issues.changed_at),
+            },
         }
         let back = div()
             .id("audit-back")
@@ -444,7 +482,7 @@ impl VaultView {
                     .gap(px(6.))
                     .child(div().text_size(px(12.)).text_color(rgb(MUTE)).child(t("Sort by")))
                     .child(sort_chip("sort-name", t("Name"), Sort::Name))
-                    .child(sort_chip("sort-changed", t("Oldest change"), Sort::Changed)),
+                    .child(sort_chip("sort-date", if group.finding().is_some() { t("Discovery date") } else { t("Oldest change") }, Sort::Date)),
             );
         let table_head = div()
             .flex()
@@ -458,7 +496,7 @@ impl VaultView {
             .text_color(rgb(MUTE))
             .child(div().w(px(230.)).child(t("Account")))
             .child(div().flex_1().child(t("Username")))
-            .child(div().w(px(110.)).child(t("Password changed")))
+            .child(div().w(px(110.)).child(if group.finding().is_some() { t("Discovered") } else { t("Password changed") }))
             .child(div().w(px(230.)));
         let list: Vec<AnyElement> = rows
             .iter()
@@ -496,8 +534,16 @@ impl VaultView {
     }
 
     fn audit_row(&self, index: usize, id: ItemId, issues: &Issues, group: Group, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let entry = self.vault.as_ref()?.entry(id)?;
+        let vault = self.vault.as_ref()?;
+        let entry = vault.entry(id)?;
         let overview = &entry.overview;
+        // Opened only for the one login whose password is on show.
+        let revealed = self
+            .revealed
+            .as_ref()
+            .is_some_and(|(field, _)| field.as_ref() == format!("audit-pw-{id}"))
+            .then(|| vault.details(id).ok().and_then(|details| details.password))
+            .flatten();
         let mut marks = div().flex().items_center().gap(px(5.));
         for (on, glyph, color) in [
             (issues.breached.is_some(), "UnlockX", DANGER),
@@ -607,21 +653,86 @@ impl VaultView {
                     .flex()
                     .flex_col()
                     .gap(px(2.))
-                    .child(one_line(overview.subtitle.clone()).text_size(px(12.)))
-                    .child(div().text_size(px(14.)).line_height(px(16.)).text_color(rgb(MUTE)).child("••••••••")),
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(2.))
+                            .child(div().flex_1().min_w_0().child(one_line(overview.subtitle.clone()).text_size(px(12.))))
+                            .when(!overview.subtitle.is_empty(), |line| {
+                                line.child(small_button(format!("copy-user-{index}"), "Copy").on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.copy_from_audit(id, false, cx);
+                                })))
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(2.))
+                            .child(match revealed.as_ref() {
+                                Some(password) => div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(px(12.))
+                                    .font_family(crate::theme::MONO)
+                                    .child(super::spelled(password.expose()))
+                                    .into_any_element(),
+                                None => div()
+                                    .flex_1()
+                                    .text_size(px(14.))
+                                    .line_height(px(16.))
+                                    .text_color(rgb(MUTE))
+                                    .child("••••••••")
+                                    .into_any_element(),
+                            })
+                            .child(small_button(format!("reveal-pw-{index}"), if revealed.is_some() { "EyeOff" } else { "Eye" }).on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    let key: SharedString = format!("audit-pw-{id}").into();
+                                    let shown = this.revealed.as_ref().is_some_and(|(field, _)| *field == key);
+                                    this.revealed = if shown { None } else { Some((key, std::time::Instant::now())) };
+                                    cx.notify();
+                                },
+                            )))
+                            .child(small_button(format!("copy-pw-{index}"), "Copy").on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.copy_from_audit(id, true, cx);
+                            }))),
+                    ),
             )
             .child(
                 div()
                     .w(px(110.))
                     .text_size(px(12.))
                     .text_color(rgb(DIM))
-                    .child(if issues.changed_at > 0 { short_date(issues.changed_at) } else { String::new() }),
+                    .child(match group.finding() {
+                        Some(finding) => audit::found_at(overview, finding).map(short_date).unwrap_or_default(),
+                        None if issues.changed_at > 0 => short_date(issues.changed_at),
+                        None => String::new(),
+                    }),
             )
             .child(actions)
             .on_click(cx.listener(move |this, _, _, cx| this.open_audit_item(id, cx)))
             .into_any_element(),
         )
     }
+}
+
+/// A small icon button for a table row.
+fn small_button(id: String, glyph: &'static str) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(SharedString::from(id))
+        .size(px(22.))
+        .flex_shrink_0()
+        .rounded(px(5.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .hover(|style| style.bg(theme::hover()))
+        .child(icon(glyph, DIM, 12.))
 }
 
 /// A group's card: its colour fading in from the left over the panel.
