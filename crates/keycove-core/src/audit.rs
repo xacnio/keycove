@@ -7,7 +7,7 @@
 //! Been Pwned range API needs (only their first five hex digits leave the computer), and
 //! [`Report::apply_breaches`] folds the answers in.
 
-use crate::model::ItemKind;
+use crate::model::{ItemKind, Overview};
 use crate::strength::{Strength, estimate};
 use crate::vault::UnlockedVault;
 use crate::{ItemId, Result};
@@ -37,6 +37,22 @@ const TOTP_SITES: &[&str] = &[
     "sahibinden.com", "turkiye.gov.tr",
 ];
 
+/// Where an item that the audit should leave alone is marked, in its overview's extra values.
+const IGNORED: &str = "audit_ignored";
+
+/// Whether the person asked the audit to leave this item alone.
+pub fn is_ignored(overview: &Overview) -> bool {
+    overview.extra.get(IGNORED).and_then(serde_json::Value::as_bool).unwrap_or(false)
+}
+
+pub fn set_ignored(overview: &mut Overview, ignored: bool) {
+    if ignored {
+        overview.extra.insert(IGNORED.to_owned(), serde_json::Value::Bool(true));
+    } else {
+        overview.extra.remove(IGNORED);
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Issues {
     pub weak: Option<Strength>,
@@ -47,9 +63,16 @@ pub struct Issues {
     pub missing_2fa: bool,
     /// How often the password appears in known breaches, once the breach check ran.
     pub breached: Option<u64>,
+    /// When the password was last set, ms since the Unix epoch.
+    pub changed_at: i64,
 }
 
 impl Issues {
+    /// Breached, weak or reused: what makes a password unsafe, as opposed to a suggestion.
+    pub fn at_risk(&self) -> bool {
+        self.weak.is_some() || self.reused_with > 0 || self.breached.is_some()
+    }
+
     pub fn any(&self) -> bool {
         self.weak.is_some()
             || self.reused_with > 0
@@ -61,9 +84,14 @@ impl Issues {
 
 #[derive(Debug, Clone, Default)]
 pub struct Report {
-    /// Logins with a password that were checked.
+    /// Logins with a password that were checked (the ignored ones left out).
     pub checked: usize,
+    /// Every checked login, in the vault's order, with what is wrong with it (often nothing).
     pub items: Vec<(ItemId, Issues)>,
+    /// Logins the person asked the audit to leave alone.
+    pub ignored: Vec<ItemId>,
+    /// Neither breached, weak nor reused.
+    pub strong: usize,
     pub weak: usize,
     pub reused: usize,
     pub old: usize,
@@ -77,15 +105,9 @@ impl Report {
     /// Marks the items whose passwords were found in breaches, with how often.
     pub fn apply_breaches(&mut self, found: impl IntoIterator<Item = (ItemId, u64)>) {
         for (id, count) in found {
-            match self.items.iter_mut().find(|(item, _)| *item == id) {
-                Some((_, issues)) => issues.breached = Some(count),
-                None => self.items.push((
-                    id,
-                    Issues {
-                        breached: Some(count),
-                        ..Default::default()
-                    },
-                )),
+            // An item not checked (ignored meanwhile) stays out.
+            if let Some((_, issues)) = self.items.iter_mut().find(|(item, _)| *item == id) {
+                issues.breached = Some(count);
             }
         }
         self.tally();
@@ -97,7 +119,9 @@ impl Report {
         self.old = 0;
         self.missing_2fa = 0;
         self.breached = 0;
+        self.strong = 0;
         for (_, issues) in &self.items {
+            self.strong += usize::from(!issues.at_risk());
             self.weak += usize::from(issues.weak.is_some());
             self.reused += usize::from(issues.reused_with > 0);
             self.old += usize::from(issues.old_days.is_some());
@@ -188,7 +212,7 @@ pub fn breach_query(vault: &UnlockedVault) -> Result<BreachQuery> {
         digests: Zeroizing::new(Vec::new()),
     };
     for entry in vault.entries() {
-        if entry.overview.trashed || entry.overview.kind != ItemKind::Login {
+        if entry.overview.trashed || entry.overview.kind != ItemKind::Login || is_ignored(&entry.overview) {
             continue;
         }
         let details = vault.details(entry.id)?;
@@ -213,6 +237,10 @@ pub fn audit(vault: &UnlockedVault, now_ms: i64) -> Result<Report> {
         let Some(password) = details.password.as_ref().filter(|password| !password.is_empty()) else {
             continue;
         };
+        if is_ignored(overview) {
+            report.ignored.push(entry.id);
+            continue;
+        }
         let mut issues = Issues::default();
         let estimate = estimate(password.expose());
         if estimate.is_weak() {
@@ -224,6 +252,7 @@ pub fn audit(vault: &UnlockedVault, now_ms: i64) -> Result<Report> {
             .map(|past| past.replaced_at)
             .max()
             .unwrap_or(overview.created_at);
+        issues.changed_at = changed_at;
         let age_days = (now_ms - changed_at) / DAY_MS;
         if age_days > OLD_AFTER_DAYS {
             issues.old_days = Some(age_days);
@@ -248,7 +277,6 @@ pub fn audit(vault: &UnlockedVault, now_ms: i64) -> Result<Report> {
         digest.zeroize();
     }
 
-    report.items.retain(|(_, issues)| issues.any());
     report.tally();
     Ok(report)
 }
@@ -315,7 +343,8 @@ mod tests {
         assert_eq!(issues(shared[1]).unwrap().reused_with, 1);
         assert!(issues(github).unwrap().missing_2fa);
         assert!(issues(old).unwrap().old_days.unwrap() >= 400);
-        assert!(issues(fine).is_none());
+        assert!(!issues(fine).unwrap().any());
+        assert_eq!(report.strong, 3);
         assert_eq!((report.weak, report.reused, report.old, report.missing_2fa), (1, 2, 1, 1));
         assert!(report.score < 100 && report.score > 0);
 
@@ -333,6 +362,14 @@ mod tests {
         assert_eq!(issues_of(&report, fine).breached, Some(3));
         assert_eq!(issues_of(&report, weak).breached, Some(120_000));
         assert!(report.score < before);
+        assert_eq!(report.strong, 2);
+
+        // An ignored login is left out of the counts.
+        vault.edit_overview(shared[0], |overview| set_ignored(overview, true)).unwrap();
+        let report = audit(&vault, crate::now_ms()).unwrap();
+        assert_eq!(report.checked, 5);
+        assert_eq!(report.ignored, [shared[0]]);
+        assert_eq!(report.reused, 0);
     }
 
     fn issues_of(report: &Report, id: ItemId) -> Issues {

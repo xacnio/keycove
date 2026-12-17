@@ -88,6 +88,7 @@ pub fn security_audit(breaches: Option<Vec<BreachRange>>) -> Result<AuditReport>
         let items = report
             .items
             .iter()
+            .filter(|(_, issues)| issues.any())
             .filter_map(|(id, issues)| {
                 let entry = vault.entry(*id)?;
                 Some(AuditIssue {

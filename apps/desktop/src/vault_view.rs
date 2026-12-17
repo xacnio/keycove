@@ -428,6 +428,11 @@ impl VaultView {
                 }
             }
             "audit" => self.set_category(Category::Audit, cx),
+            page if page.starts_with("audit-") => {
+                self.set_category(Category::Audit, cx);
+                let open = page.strip_prefix("audit-").filter(|open| *open != "checked");
+                self.demo_audit(open, cx);
+            }
             "emails" | "emails-breached" => {
                 self.set_category(Category::Emails, cx);
                 if page == "emails-breached" {
@@ -596,10 +601,9 @@ impl VaultView {
         if category == Category::Authenticator {
             self.load_authenticators(cx);
         }
+        // The audit's answers (breach checks included) stay until the vault locks.
         if category == Category::Audit {
             self.run_audit(cx);
-        } else {
-            self.forget_audit();
         }
         if category == Category::Emails {
             self.load_emails(cx);

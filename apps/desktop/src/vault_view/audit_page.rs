@@ -1,47 +1,89 @@
-//! Security audit page: a score, what is wrong, and a shortcut to fix each item.
+//! Security audit page. The overview sorts every saved password into at risk (seen in
+//! breaches), weak, reused and strong; each group opens as a list of its logins, with a way to
+//! change the password on the site, ignore the login or move it to the trash.
 
 use keycove_i18n::{t, tr};
-use super::{Category, VaultView};
-use crate::theme::{self, accent_text, DANGER, DIM, MONO, MUTE, SUCCESS, WARN, alpha, icon, monogram, one_line, panel};
+use super::{Category, VaultView, item_badge};
+use crate::theme::{self, DANGER, DIM, MUTE, SUCCESS, TEXT, WARN, alpha, icon, icon_button, one_line, panel};
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, rgb};
+use gpui::{AnyElement, Context, FontWeight, SharedString, div, linear_color_stop, linear_gradient, rgb};
 use crate::theme::px;
 use keycove_core::audit::{self, Issues, Report};
-use keycove_core::strength::Strength;
 use keycove_core::ItemId;
 
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
-pub(super) enum Filter {
-    #[default]
-    All,
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Group {
+    AtRisk,
     Weak,
     Reused,
-    Missing2fa,
-    Old,
-    Breached,
+    Strong,
+    Ignored,
 }
 
-impl Filter {
+impl Group {
     fn keeps(self, issues: &Issues) -> bool {
         match self {
-            Filter::All => true,
-            Filter::Weak => issues.weak.is_some(),
-            Filter::Reused => issues.reused_with > 0,
-            Filter::Missing2fa => issues.missing_2fa,
-            Filter::Old => issues.old_days.is_some(),
-            Filter::Breached => issues.breached.is_some(),
+            Group::AtRisk => issues.breached.is_some(),
+            Group::Weak => issues.weak.is_some(),
+            Group::Reused => issues.reused_with > 0,
+            Group::Strong => !issues.at_risk(),
+            Group::Ignored => false,
         }
     }
+
+    fn look(self) -> (&'static str, u32) {
+        match self {
+            Group::AtRisk => ("UnlockX", DANGER),
+            Group::Weak => ("Alert", DANGER),
+            Group::Reused => ("CopyX", WARN),
+            Group::Strong => ("ShieldCheck", SUCCESS),
+            Group::Ignored => ("BellOff", MUTE),
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Group::AtRisk => t("at risk"),
+            Group::Weak => t("weak"),
+            Group::Reused => t("reused"),
+            Group::Strong => t("strong"),
+            Group::Ignored => t("ignored"),
+        }
+    }
+
+    fn explain(self, breach_checked: bool) -> &'static str {
+        match self {
+            Group::AtRisk => t("These passwords turned up in data breaches of other sites, so attackers try them first. Change them as soon as you can."),
+            Group::Weak => t("These passwords are too simple and easy to guess."),
+            Group::Reused => t("You use these passwords for more than one account. One breached account is enough to get into the others."),
+            Group::Strong if breach_checked => t("Unique, strong, and not found in any known breach."),
+            Group::Strong => t("Unique and strong. Check for breaches to be sure none of them leaked."),
+            Group::Ignored => t("The audit leaves these logins alone. Turn the warnings back on from here."),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum Sort {
+    #[default]
+    Name,
+    /// Oldest password change first.
+    Changed,
 }
 
 #[derive(Default)]
 pub(super) struct State {
     report: Option<Report>,
-    filter: Filter,
+    /// The group whose list is open; the overview when `None`.
+    open: Option<Group>,
+    sort: Sort,
+    about: bool,
     error: Option<SharedString>,
-    /// Found by the last breach check, kept so a rescan does not lose them.
+    /// Found by the last breach check; kept until the vault locks.
     breached: Option<Vec<(ItemId, u64)>>,
     checking: bool,
+    /// Bumped when the vault locks, so a check still running drops its answer.
+    run: u64,
 }
 
 impl VaultView {
@@ -79,6 +121,7 @@ impl VaultView {
                 return;
             }
         };
+        let run = self.audit_page.run;
         self.audit_page.checking = true;
         self.audit_page.error = None;
         cx.notify();
@@ -89,25 +132,20 @@ impl VaultView {
                 .spawn(async move { keycove_drive::pwned::counts(&digests) })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                // Left the page meanwhile: its results were forgotten on purpose.
-                if this.category != Category::Audit {
+                // The vault locked meanwhile: the answer belongs to nobody now.
+                if this.audit_page.run != run {
                     return;
                 }
                 this.audit_page.checking = false;
                 match counts {
                     Ok(counts) => {
-                        let found: Vec<(ItemId, u64)> = ids
-                            .into_iter()
-                            .zip(counts)
-                            .filter(|(_, count)| *count > 0)
-                            .collect();
+                        let found: Vec<(ItemId, u64)> =
+                            ids.into_iter().zip(counts).filter(|(_, count)| *count > 0).collect();
                         let none = found.is_empty();
                         this.audit_page.breached = Some(found);
                         this.run_audit(cx);
                         if none {
                             this.notify_toast(t("None of your passwords appeared in known breaches"), cx);
-                        } else {
-                            this.audit_page.filter = Filter::Breached;
                         }
                     }
                     Err(error) => {
@@ -120,208 +158,515 @@ impl VaultView {
         .detach();
     }
 
-    pub(super) fn forget_audit(&mut self) {
-        self.audit_page = State::default();
+    /// Demo screens only: made-up breach answers for the first two logins, and `open` shown.
+    pub(super) fn demo_audit(&mut self, open: Option<&str>, cx: &mut Context<Self>) {
+        let ids: Vec<ItemId> = self.audit_page.report.iter().flat_map(|report| report.items.iter().map(|(id, _)| *id)).take(2).collect();
+        self.audit_page.breached = Some(ids.into_iter().zip([52_331, 3]).collect());
+        self.audit_page.open = match open {
+            Some("risk") => Some(Group::AtRisk),
+            Some("weak") => Some(Group::Weak),
+            _ => None,
+        };
+        self.audit_page.about = open.is_none();
+        self.run_audit(cx);
     }
 
-    fn fix_item(&mut self, id: ItemId, window: &mut Window, cx: &mut Context<Self>) {
+    /// Forgets the report and the breach answers; a check still running drops its answer.
+    pub(super) fn forget_audit(&mut self) {
+        let run = self.audit_page.run + 1;
+        self.audit_page = State { run, ..State::default() };
+    }
+
+    fn open_audit_item(&mut self, id: ItemId, cx: &mut Context<Self>) {
         self.set_category(Category::All, cx);
         self.select(Some(id), cx);
-        self.open_editor(Some(id), window, cx);
+    }
+
+    fn set_audit_ignored(&mut self, id: ItemId, ignored: bool, cx: &mut Context<Self>) {
+        if let Some(vault) = self.vault.as_mut() {
+            let _ = vault.edit_overview(id, |overview| audit::set_ignored(overview, ignored));
+        }
+        self.notify_toast(if ignored { t("The audit will leave this login alone") } else { t("Warnings are back on for this login") }, cx);
+        self.run_audit(cx);
+    }
+
+    fn trash_from_audit(&mut self, id: ItemId, cx: &mut Context<Self>) {
+        if let Some(vault) = self.vault.as_mut() {
+            let _ = vault.edit_overview(id, |overview| overview.trashed = true);
+        }
+        self.notify_toast(t("Moved to Trash"), cx);
+        self.run_audit(cx);
     }
 
     pub(super) fn render_audit(&self, cx: &mut Context<Self>) -> AnyElement {
+        let page = &self.audit_page;
+        let mut body = div().max_w(px(960.)).flex().flex_col().gap(px(12.)).pb(px(16.));
+        if let Some(report) = &page.report {
+            body = match page.open {
+                Some(group) => body.child(self.audit_list(report, group, cx)),
+                None => body.child(self.audit_overview(report, cx)),
+            };
+        }
+        if let Some(error) = &page.error {
+            body = body.child(div().text_size(px(12.)).text_color(rgb(DANGER)).child(error.clone()));
+        }
+        div().id("audit-scroll").flex_1().min_w_0().overflow_y_scroll().child(body).into_any_element()
+    }
+
+    fn breach_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let page = &self.audit_page;
+        theme::secondary_button("breaches")
+            .child(icon("Globe", DIM, 13.))
+            .child(match (page.checking, page.breached.is_some()) {
+                (true, _) => t("Checking…"),
+                (false, true) => t("Check again"),
+                (false, false) => t("Check for breaches"),
+            })
+            .when(page.checking, |button| button.opacity(0.5))
+            .on_click(cx.listener(|this, _, _, cx| this.check_breaches(cx)))
+            .into_any_element()
+    }
+
+    fn audit_overview(&self, report: &Report, cx: &mut Context<Self>) -> AnyElement {
+        let page = &self.audit_page;
+        let checked = page.breached.is_some();
         let header = div()
             .flex()
             .items_center()
             .gap(px(8.))
-            .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(t("Security audit")))
             .child(
                 div()
-                    .text_size(px(12.))
-                    .text_color(rgb(MUTE))
-                    .child(t("· Scans run on this computer")),
+                    .text_size(px(17.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(tr!("{count} saved {count|password|passwords}", count = report.checked)),
             )
             .child(div().flex_1())
-            .child(
-                theme::secondary_button("breaches")
-                    .child(icon("Globe", DIM, 13.))
-                    .child(if self.audit_page.checking { t("Checking…") } else { t("Check for breaches") })
-                    .when(self.audit_page.checking, |button| button.opacity(0.5))
-                    .on_click(cx.listener(|this, _, _, cx| this.check_breaches(cx))),
-            )
+            .child(self.breach_button(cx))
             .child(
                 theme::secondary_button("rescan")
                     .child(icon("Refresh", DIM, 13.))
                     .child(t("Scan again"))
                     .on_click(cx.listener(|this, _, _, cx| this.run_audit(cx))),
             );
-        let note = div()
-            .text_size(px(11.5))
-            .line_height(px(17.))
-            .text_color(rgb(MUTE))
-            .child(match &self.audit_page.breached {
-                None => t("Breach checks are optional. Keycove sends only the first 5 characters of each password’s SHA-1 hash to Have I Been Pwned. It never sends the password or the full hash."),
-                Some(_) => t("Breach check complete. Only the first 5 characters of each hash were sent to Have I Been Pwned."),
-            });
-        let mut page = div().max_w(px(960.)).flex().flex_col().gap(px(12.)).pb(px(12.)).child(header).child(note);
-        if let Some(error) = &self.audit_page.error {
-            page = page.child(div().text_size(px(12.)).text_color(rgb(DANGER)).child(error.clone()));
+        let mut cards = vec![];
+        if checked {
+            cards.push(self.group_card(Group::AtRisk, report.breached, checked, cx));
         }
-        if let Some(report) = &self.audit_page.report {
-            page = page
-                .child(score_card(report))
-                .child(self.filters(report, cx))
-                .child(self.issue_list(report, cx));
+        cards.push(self.group_card(Group::Weak, report.weak, checked, cx));
+        cards.push(self.group_card(Group::Reused, report.reused, checked, cx));
+        cards.push(self.group_card(Group::Strong, report.strong, checked, cx));
+        if !checked {
+            cards.push(self.unchecked_card(report.checked, cx));
+        }
+        if !report.ignored.is_empty() {
+            cards.push(self.group_card(Group::Ignored, report.ignored.len(), checked, cx));
         }
         div()
-            .id("audit-scroll")
-            .flex_1()
-            .min_w_0()
-            .overflow_y_scroll()
-            .child(page)
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(header)
+            .child(
+                div()
+                    .text_size(px(11.5))
+                    .line_height(px(17.))
+                    .text_color(rgb(MUTE))
+                    .child(if checked {
+                        t("Breach check complete. Only the first 5 characters of each hash were sent to Have I Been Pwned.")
+                    } else {
+                        t("Breach checks are optional. Keycove sends only the first 5 characters of each password’s SHA-1 hash to Have I Been Pwned. It never sends the password or the full hash.")
+                    }),
+            )
+            .children(cards)
+            .child(self.about_panel(cx))
             .into_any_element()
     }
 
-    fn filters(&self, report: &Report, cx: &mut Context<Self>) -> AnyElement {
-        let tile = |id: &'static str, filter: Filter, glyph: &'static str, color: u32, count: usize, label: &'static str, hint: &'static str| {
-            let on = self.audit_page.filter == filter;
-            theme::tabbable(
-                panel()
-                    .id(id)
-                    .flex_1()
-                    .rounded(px(10.))
-                    .p(px(12.))
-                    .cursor_pointer()
-                    .when(on, |tile| tile.border_color(alpha(color, 0.7)).bg(theme::field()))
-                    .when(!on, |tile| tile.hover(|style| style.border_color(rgb(theme::LINE_STRONG)))),
+    fn group_card(&self, group: Group, count: usize, checked: bool, cx: &mut Context<Self>) -> AnyElement {
+        let (glyph, color) = group.look();
+        let shown = if count == 0 { MUTE } else { color };
+        card_shell(SharedString::from(format!("group-{}", group as u8)), shown)
+            .when(count > 0, |card| {
+                card.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
+                    this.audit_page.open = Some(group);
+                    cx.notify();
+                }))
+            })
+            .child(card_text(glyph, shown, count.to_string(), group.label(), group.explain(checked)))
+            .when(count > 0, |card| card.child(icon("ChevronRight", DIM, 16.)))
+            .into_any_element()
+    }
+
+    fn unchecked_card(&self, count: usize, cx: &mut Context<Self>) -> AnyElement {
+        let checking = self.audit_page.checking;
+        card_shell("group-unchecked".into(), MUTE)
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _, _, cx| this.check_breaches(cx)))
+            .child(card_text(
+                "Globe",
+                MUTE,
+                count.to_string(),
+                t("not checked"),
+                t("Not looked up in breach databases yet. Keycove sends only the first 5 characters of each password’s hash."),
+            ))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(12.5))
+                    .text_color(rgb(theme::accent_text()))
+                    .child(if checking { t("Checking…") } else { t("Check now") }),
             )
+            .into_any_element()
+    }
+
+    fn about_panel(&self, cx: &mut Context<Self>) -> AnyElement {
+        let open = self.audit_page.about;
+        let point = |title: &'static str, text: &'static str| {
+            div()
+                .flex()
+                .gap(px(8.))
+                .text_size(px(12.5))
+                .line_height(px(19.))
+                .child(div().pt(px(3.)).child(icon("Check", SUCCESS, 13.)))
                 .child(
                     div()
                         .flex()
-                        .items_center()
-                        .gap(px(7.))
-                        .child(icon(glyph, if count == 0 { MUTE } else { color }, 14.))
-                        .child(div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).child(label)),
+                        .flex_wrap()
+                        .gap(px(4.))
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                        .child(div().text_color(rgb(DIM)).child(text)),
                 )
-                .child(
-                    div()
-                        .mt(px(8.))
-                        .font_family(MONO)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_size(px(22.))
-                        .text_color(if count == 0 { rgb(MUTE) } else { rgb(theme::TEXT) })
-                        .child(count.to_string()),
-                )
-                .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(hint))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.audit_page.filter = if this.audit_page.filter == filter { Filter::All } else { filter };
-                    cx.notify();
-                }))
         };
-        div()
+        panel()
+            .rounded(px(12.))
+            .p(px(16.))
             .flex()
-            .gap(px(8.))
-            .when(self.audit_page.breached.is_some(), |row| {
-                row.child(tile("f-breached", Filter::Breached, "Globe", DANGER, report.breached, t("Compromised"), t("Found in known breaches")))
+            .flex_col()
+            .gap(px(10.))
+            .child(
+                div()
+                    .id("audit-about")
+                    .flex()
+                    .items_center()
+                    .cursor_pointer()
+                    .child(div().flex_1().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(t("What makes a password safe")))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .text_size(px(12.))
+                            .text_color(rgb(SUCCESS))
+                            .child(if open { t("Collapse") } else { t("Expand") })
+                            .child(icon(if open { "ChevronDown" } else { "ChevronRight" }, SUCCESS, 13.)),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.audit_page.about = !open;
+                        cx.notify();
+                    })),
+            )
+            .when(open, |panel| {
+                panel
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .line_height(px(19.))
+                            .text_color(rgb(DIM))
+                            .child(t("A safe password keeps your accounts and data out of other hands. The audit checks every saved password on this computer for three things:")),
+                    )
+                    .child(point(t("Strong:"), t("long and varied enough that it can’t be guessed or cracked.")))
+                    .child(point(t("Unique:"), t("used for one account only, so one leak can’t open the others.")))
+                    .child(point(t("Not leaked:"), t("absent from the databases of known breaches.")))
             })
-            .child(tile("f-weak", Filter::Weak, "Shield", DANGER, report.weak, t("Weak"), t("Easy to guess")))
-            .child(tile("f-reused", Filter::Reused, "Copy", WARN, report.reused, t("Reused"), t("One breach puts all these accounts at risk")))
-            .child(tile("f-2fa", Filter::Missing2fa, "Clock", theme::LINK, report.missing_2fa, t("2FA available"), t("This site supports an Authenticator")))
-            .child(tile("f-old", Filter::Old, "History", DIM, report.old, t("Old"), t("Unchanged for over a year")))
             .into_any_element()
     }
 
-    fn issue_list(&self, report: &Report, cx: &mut Context<Self>) -> AnyElement {
+    fn audit_list(&self, report: &Report, group: Group, cx: &mut Context<Self>) -> AnyElement {
         let Some(vault) = self.vault.as_ref() else {
             return div().into_any_element();
         };
-        let filter = self.audit_page.filter;
-        let rows: Vec<AnyElement> = report
-            .items
+        let page = &self.audit_page;
+        let (glyph, color) = group.look();
+        let mut rows: Vec<(ItemId, Issues)> = match group {
+            Group::Ignored => report.ignored.iter().map(|id| (*id, Issues::default())).collect(),
+            _ => report.items.iter().filter(|(_, issues)| group.keeps(issues)).cloned().collect(),
+        };
+        match page.sort {
+            Sort::Name => rows.sort_by_cached_key(|(id, _)| {
+                vault.entry(*id).map(|entry| entry.overview.title.to_lowercase()).unwrap_or_default()
+            }),
+            Sort::Changed => rows.sort_by_key(|(_, issues)| issues.changed_at),
+        }
+        let back = div()
+            .id("audit-back")
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .cursor_pointer()
+            .text_size(px(12.5))
+            .text_color(rgb(DIM))
+            .hover(|style| style.text_color(rgb(TEXT)))
+            .child(icon("ChevronLeft", DIM, 14.))
+            .child(t("Security audit"))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.audit_page.open = None;
+                cx.notify();
+            }));
+        let sort_chip = |id: &'static str, label: &'static str, sort: Sort| {
+            let on = page.sort == sort;
+            theme::tabbable(
+                div()
+                    .id(id)
+                    .px(px(10.))
+                    .h(px(26.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .text_size(px(12.))
+                    .when(on, |chip| chip.bg(theme::field()).border_1().border_color(rgb(theme::LINE_STRONG)))
+                    .when(!on, |chip| chip.text_color(rgb(DIM)).hover(|style| style.bg(theme::hover()))),
+            )
+            .child(label)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.audit_page.sort = sort;
+                cx.notify();
+            }))
+        };
+        let head = card_shell("audit-head".into(), color)
+            .flex_col()
+            .items_start()
+            .child(card_text(glyph, color, rows.len().to_string(), group.label(), group.explain(page.breached.is_some())))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(div().text_size(px(12.)).text_color(rgb(MUTE)).child(t("Sort by")))
+                    .child(sort_chip("sort-name", t("Name"), Sort::Name))
+                    .child(sort_chip("sort-changed", t("Oldest change"), Sort::Changed)),
+            );
+        let table_head = div()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .px(px(14.))
+            .py(px(8.))
+            .border_b_1()
+            .border_color(rgb(theme::LINE))
+            .text_size(px(11.))
+            .text_color(rgb(MUTE))
+            .child(div().w(px(230.)).child(t("Account")))
+            .child(div().flex_1().child(t("Username")))
+            .child(div().w(px(110.)).child(t("Password changed")))
+            .child(div().w(px(230.)));
+        let list: Vec<AnyElement> = rows
             .iter()
-            .filter(|(_, issues)| filter.keeps(issues))
-            .filter_map(|(id, issues)| {
-                let entry = vault.entry(*id)?;
-                let id = *id;
-                let mut chips = div().flex().gap(px(5.));
-                if let Some(count) = issues.breached {
-                    chips = chips.child(issue_chip(tr!("Seen in breaches: {count}", count = thousands(count)), DANGER));
-                }
-                if let Some(strength) = issues.weak {
-                    chips = chips.child(issue_chip(
-                        if strength == Strength::VeryWeak { t("Very weak") } else { t("Weak") },
-                        DANGER,
-                    ));
-                }
-                if issues.reused_with > 0 {
-                    chips = chips.child(issue_chip(tr!("Used in {count} other {count|place|places}", count = issues.reused_with), WARN));
-                }
-                if issues.missing_2fa {
-                    chips = chips.child(issue_chip(t("No 2FA"), theme::LINK));
-                }
-                if let Some(days) = issues.old_days {
-                    chips = chips.child(issue_chip(tr!("{years} {years|year|years}", years = (days / 365).max(1)), DIM));
-                }
-                Some(
-                    theme::tabbable(
-                        div()
-                            .id(SharedString::from(format!("audit-{id:?}")))
-                            .flex()
-                            .items_center()
-                            .gap(px(11.))
-                            .px(px(10.))
-                            .py(px(8.))
-                            .rounded(px(7.))
-                            .cursor_pointer()
-                            .hover(|style| style.bg(theme::hover())),
-                    )
-                        .child(monogram(&entry.overview.title, 30.))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(one_line(entry.overview.title.clone()).text_size(px(12.5)).font_weight(FontWeight::MEDIUM))
-                                .child(one_line(entry.overview.subtitle.clone()).text_size(px(11.)).text_color(rgb(MUTE))),
-                        )
-                        .child(chips)
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(4.))
-                                .pl(px(8.))
-                                .text_size(px(12.))
-                                .text_color(rgb(accent_text()))
-                                .child(t("Fix"))
-                                .child(icon("ChevronRight", accent_text(), 13.)),
-                        )
-                        .on_click(cx.listener(move |this, _, window, cx| this.fix_item(id, window, cx)))
-                        .into_any_element(),
-                )
-            })
+            .enumerate()
+            .filter_map(|(index, (id, issues))| self.audit_row(index, *id, issues, group, cx))
             .collect();
-        let empty = rows.is_empty();
-        panel()
-            .rounded(px(10.))
-            .p(px(4.))
+        let empty = list.is_empty();
+        div()
             .flex()
             .flex_col()
-            .children(rows)
-            .when(empty, |list| {
-                list.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap(px(8.))
-                        .py(px(28.))
-                        .child(icon("ShieldCheck", SUCCESS, 26.))
-                        .child(div().text_size(px(13.)).child(t("No issues here")))
-                        .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(t("No passwords need attention in this category."))),
-                )
-            })
+            .gap(px(12.))
+            .child(back)
+            .child(head)
+            .child(
+                panel()
+                    .rounded(px(12.))
+                    .flex()
+                    .flex_col()
+                    .child(table_head)
+                    .children(list)
+                    .when(empty, |list| {
+                        list.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .gap(px(8.))
+                                .py(px(28.))
+                                .child(icon("ShieldCheck", SUCCESS, 26.))
+                                .child(div().text_size(px(13.)).child(t("No issues here"))),
+                        )
+                    }),
+            )
             .into_any_element()
+    }
+
+    fn audit_row(&self, index: usize, id: ItemId, issues: &Issues, group: Group, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let entry = self.vault.as_ref()?.entry(id)?;
+        let overview = &entry.overview;
+        let mut marks = div().flex().items_center().gap(px(5.));
+        for (on, glyph, color) in [
+            (issues.breached.is_some(), "UnlockX", DANGER),
+            (issues.weak.is_some(), "Alert", DANGER),
+            (issues.reused_with > 0, "CopyX", WARN),
+        ] {
+            if on {
+                marks = marks.child(icon(glyph, color, 12.));
+            }
+        }
+        if let Some(count) = issues.breached {
+            marks = marks.child(
+                div()
+                    .text_size(px(10.5))
+                    .text_color(rgb(DANGER))
+                    .child(tr!("Seen in breaches: {count}", count = thousands(count))),
+            );
+        } else if issues.reused_with > 0 {
+            marks = marks.child(
+                div()
+                    .text_size(px(10.5))
+                    .text_color(rgb(WARN))
+                    .child(tr!("Used in {count} other {count|place|places}", count = issues.reused_with)),
+            );
+        }
+        let ignored = group == Group::Ignored;
+        let change_host = overview
+            .urls
+            .first()
+            .map(|url| keycove_core::model::host_of(url))
+            .filter(|host| !ignored && host.contains('.'));
+        let actions = div()
+            .w(px(230.))
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap(px(4.))
+            .children(change_host.map(|host| {
+                div()
+                    .id(SharedString::from(format!("change-{index}")))
+                    .flex()
+                    .items_center()
+                    .gap(px(5.))
+                    .px(px(8.))
+                    .h(px(28.))
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .text_size(px(12.))
+                    .text_color(rgb(SUCCESS))
+                    .hover(|style| style.bg(alpha(SUCCESS, 0.1)))
+                    .child(icon("ExternalLink", SUCCESS, 13.))
+                    .child(t("Change on site"))
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        // The well-known address sites send on to their own change-password page.
+                        cx.open_url(&format!("https://{host}/.well-known/change-password"));
+                    })
+            }))
+            .child(
+                icon_button(SharedString::from(format!("ignore-{index}")), if ignored { "Refresh" } else { "BellOff" }, DIM)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.set_audit_ignored(id, !ignored, cx);
+                    })),
+            )
+            .child(icon_button(SharedString::from(format!("trash-{index}")), "Trash", DIM).on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.trash_from_audit(id, cx);
+            })))
+            .child(icon("ChevronRight", MUTE, 14.));
+        Some(
+            theme::tabbable(
+                div()
+                    .id(SharedString::from(format!("audit-row-{index}")))
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .px(px(14.))
+                    .py(px(10.))
+                    .border_b_1()
+                    .border_color(alpha(theme::LINE, 0.6))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme::hover())),
+            )
+            .child(
+                div()
+                    .w(px(230.))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(item_badge(overview, 30.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.))
+                            .child(one_line(overview.title.clone()).text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD))
+                            .child(marks),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(one_line(overview.subtitle.clone()).text_size(px(12.)))
+                    .child(div().text_size(px(14.)).line_height(px(16.)).text_color(rgb(MUTE)).child("••••••••")),
+            )
+            .child(
+                div()
+                    .w(px(110.))
+                    .text_size(px(12.))
+                    .text_color(rgb(DIM))
+                    .child(if issues.changed_at > 0 { short_date(issues.changed_at) } else { String::new() }),
+            )
+            .child(actions)
+            .on_click(cx.listener(move |this, _, _, cx| this.open_audit_item(id, cx)))
+            .into_any_element(),
+        )
+    }
+}
+
+/// A group's card: its colour fading in from the left over the panel.
+fn card_shell(id: SharedString, color: u32) -> gpui::Stateful<gpui::Div> {
+    panel()
+        .id(id)
+        .w_full()
+        .rounded(px(12.))
+        .px(px(18.))
+        .py(px(16.))
+        .flex()
+        .items_center()
+        .gap(px(14.))
+        .bg(linear_gradient(90., linear_color_stop(alpha(color, 0.28), 0.), linear_color_stop(alpha(color, 0.), 0.45)))
+}
+
+fn card_text(glyph: &'static str, color: u32, count: String, label: &'static str, explain: &'static str) -> gpui::Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(icon(glyph, color, 18.))
+                .child(div().font_weight(FontWeight::BOLD).text_size(px(24.)).child(count))
+                .child(div().font_weight(FontWeight::SEMIBOLD).text_size(px(15.)).child(label)),
+        )
+        .child(div().text_size(px(12.5)).line_height(px(18.)).text_color(rgb(DIM)).child(explain))
+}
+
+/// A date as people here write it: `28.05.2024`, or `2024-05-28` in English.
+fn short_date(ms: i64) -> String {
+    let iso = super::backup_page::date_of(ms);
+    match keycove_i18n::current() {
+        keycove_i18n::Lang::Tr => {
+            let mut parts = iso.split('-');
+            let (year, month, day) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+            format!("{day}.{month}.{year}")
+        }
+        keycove_i18n::Lang::En => iso,
     }
 }
 
@@ -339,87 +684,4 @@ pub(super) fn thousands(value: u64) -> String {
         out.push(digit);
     }
     out
-}
-
-fn issue_chip(text: impl Into<SharedString>, color: u32) -> AnyElement {
-    div()
-        .px(px(7.))
-        .h(px(20.))
-        .flex()
-        .items_center()
-        .rounded(px(5.))
-        .bg(alpha(color, 0.1))
-        .border_1()
-        .border_color(alpha(color, 0.3))
-        .text_size(px(11.))
-        .text_color(rgb(color))
-        .child(text.into())
-        .into_any_element()
-}
-
-fn score_card(report: &Report) -> AnyElement {
-    let score = report.score;
-    let (label, color) = match score {
-        90.. => (t("Excellent"), SUCCESS),
-        75..90 => (t("Good"), SUCCESS),
-        50..75 => (t("Needs improvement"), WARN),
-        _ => (t("At risk"), DANGER),
-    };
-    let troubled = report.items.len();
-    panel()
-        .rounded(px(10.))
-        .p(px(18.))
-        .flex()
-        .items_center()
-        .gap(px(22.))
-        .child(
-            div()
-                .size(px(88.))
-                .flex_shrink_0()
-                .rounded_full()
-                .border(px(5.))
-                .border_color(rgb(color))
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .child(
-                    div()
-                        .font_family(MONO)
-                        .font_weight(FontWeight::BOLD)
-                        .text_size(px(28.))
-                        .child(score.to_string()),
-                )
-                .child(div().text_size(px(10.)).text_color(rgb(MUTE)).child("/ 100")),
-        )
-        .child(
-            div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .child(div().text_size(px(18.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(color)).child(label))
-                .child(
-                    div()
-                        .text_size(px(12.5))
-                        .text_color(rgb(DIM))
-                        .child(tr!("{checked} {checked|login|logins} scanned · {troubled} {troubled|needs|need} attention", checked = report.checked, troubled)),
-                )
-                .child(
-                    div()
-                        .mt(px(4.))
-                        .h(px(4.))
-                        .w_full()
-                        .rounded_full()
-                        .bg(rgb(theme::LINE))
-                        .child(
-                            div()
-                                .h_full()
-                                .w(gpui::relative(f32::from(score) / 100.))
-                                .rounded_full()
-                                .bg(rgb(color)),
-                        ),
-                ),
-        )
-        .into_any_element()
 }
