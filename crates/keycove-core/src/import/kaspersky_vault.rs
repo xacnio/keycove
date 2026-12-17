@@ -665,12 +665,45 @@ impl Reader<'_> {
             Raw::Plain(bytes) => bytes.expose_str().ok().map(|text| Zeroizing::new(text.to_owned())),
             Raw::Sealed(bytes) => sealed_text(bytes.expose()),
         };
-        let Some(text) = text else {
+        let Some(mut text) = text else {
             self.fail(table, column, FieldError::Text);
             return None;
         };
+        if let Some(items) = self.unlist(&text) {
+            text = Zeroizing::new(items.iter().map(|item| item.as_str()).collect::<Vec<_>>().join("\n"));
+        }
         let trimmed = text.trim();
         (!trimmed.is_empty()).then(|| SecretString::new(trimmed))
+    }
+
+    /// A list of values written as text, the way Kaspersky keeps an address's emails and phone
+    /// numbers: `['<base64>', …]` (or with double quotes), each item UTF-16 text, at times sealed
+    /// like any other value. The items, trimmed and without empty ones; `None` when the text
+    /// isn't such a list, so a value that only looks like one stays as it was.
+    fn unlist(&self, text: &str) -> Option<Vec<Zeroizing<String>>> {
+        let inner = text.trim().strip_prefix('[')?.strip_suffix(']')?.trim();
+        if inner.is_empty() {
+            return Some(Vec::new());
+        }
+        let mut items = Vec::new();
+        for part in inner.split(',') {
+            let part = part.trim();
+            let quoted = ['\'', '"'].into_iter().find_map(|quote| part.strip_prefix(quote)?.strip_suffix(quote));
+            let encoded = quoted?.trim();
+            if encoded.is_empty() {
+                continue;
+            }
+            let bytes = match open_value(self.key, encoded) {
+                Ok(bytes) => bytes,
+                Err(_) => SecretBytes::from_slice(&Zeroizing::new(STANDARD.decode(encoded).ok()?)),
+            };
+            let item = sealed_text(bytes.expose())?;
+            let item = item.trim();
+            if !item.is_empty() {
+                items.push(Zeroizing::new(item.to_owned()));
+            }
+        }
+        Some(items)
     }
 
     /// A number: stored as it is, or sealed as binary (little-endian) or as text.
@@ -1390,10 +1423,23 @@ fn address(reader: &mut Reader, row: &Row) -> (Overview, Details) {
         .filter_map(|column| reader.text(table, row, column))
         .collect();
     let full_name = Zeroizing::new(names.join(" "));
-    let email = reader.secret(table, row, "m_eMail").or_else(|| reader.secret(table, row, "m_defaultEMail"));
-    let phone = reader
-        .secret(table, row, "m_contactPhone")
-        .or_else(|| reader.secret(table, row, "m_defaultContactPhone"));
+    // Kaspersky keeps a list of emails and of phone numbers, and which one is the default. The
+    // default (else the first) fills the identity; the others become fields of their own.
+    let mut contacts = |list: &str, default: &str| -> (Option<SecretString>, Vec<SecretString>) {
+        let listed = reader.secret(table, row, list);
+        let mut all: Vec<SecretString> = listed
+            .as_ref()
+            .map(|text| text.expose().lines().map(str::trim).filter(|line| !line.is_empty()).map(SecretString::new).collect())
+            .unwrap_or_default();
+        if let Some(default) = reader.secret(table, row, default) {
+            all.retain(|other| other.expose() != default.expose());
+            all.insert(0, default);
+        }
+        let mut all = all.into_iter();
+        (all.next(), all.collect())
+    };
+    let (email, more_emails) = contacts("m_eMail", "m_defaultEMail");
+    let (phone, more_phones) = contacts("m_contactPhone", "m_defaultContactPhone");
     let title = reader
         .text(table, row, "m_name")
         .or_else(|| (!full_name.is_empty()).then(|| full_name.to_string()))
@@ -1416,6 +1462,15 @@ fn address(reader: &mut Reader, row: &Row) -> (Overview, Details) {
         identity: Some(identity),
         ..Details::default()
     };
+    for (values, name, kind) in [(more_emails, t("Email"), FieldKind::Email), (more_phones, t("Phone"), FieldKind::Phone)] {
+        for value in values {
+            details.fields.push(CustomField {
+                name: name.to_owned(),
+                value,
+                kind,
+            });
+        }
+    }
     let state = reader.secret(table, row, "m_state");
     // The country code is a number (0 when unset).
     let code = reader.number_text(table, row, "m_countryCode").filter(|code| code != "0").map(SecretString::from_string);
@@ -1513,6 +1568,15 @@ pub(crate) mod tests {
         pub fn int(&mut self, value: i64) -> String {
             self.seal(&value.to_le_bytes())
         }
+    }
+
+    /// A list as Kaspersky writes an address's emails and phones: `['<base64 UTF-16BE>', …]`.
+    fn listed(items: &[&str]) -> String {
+        let items: Vec<String> = items
+            .iter()
+            .map(|item| format!("'{}'", STANDARD.encode(item.encode_utf16().flat_map(u16::to_be_bytes).collect::<Vec<u8>>())))
+            .collect();
+        format!("[{}]", items.join(", "))
     }
 
     /// Writes a small backup laid out like Kaspersky's, with `password`.
@@ -1714,8 +1778,8 @@ pub(crate) mod tests {
                 writer.text("Türkiye"),
                 writer.text("34000"),
                 writer.text("Street 1"),
-                writer.text("+90 555 000 00 00"),
-                writer.text("jane@example.com"),
+                writer.text(&listed(&["+90 555 000 00 00"])),
+                writer.text(&listed(&["jane@example.com", "jane@work.example"])),
             ],
         )
         .unwrap();
@@ -1846,6 +1910,9 @@ pub(crate) mod tests {
         assert_eq!(identity.subtitle, "jane@example.com");
         let inner = details.identity.as_ref().unwrap();
         assert_eq!(inner.city.as_ref().unwrap().expose(), "İstanbul");
+        assert_eq!(inner.email.as_ref().unwrap().expose(), "jane@example.com");
+        assert_eq!(inner.phone.as_ref().unwrap().expose(), "+90 555 000 00 00");
+        assert_eq!(field(details, "Email"), Some("jane@work.example"));
         assert_eq!(field(details, "State or province"), Some("Marmara"));
 
         let (_, details) = find(ItemKind::Login, "Notes app");
