@@ -658,7 +658,7 @@ impl VaultView {
                             .flex()
                             .items_center()
                             .gap(px(2.))
-                            .child(div().flex_1().min_w_0().child(one_line(overview.subtitle.clone()).text_size(px(12.))))
+                            .child(div().flex_1().min_w_0().child(one_line(overview.subtitle.clone()).text_size(px(14.)).text_color(rgb(TEXT))))
                             .when(!overview.subtitle.is_empty(), |line| {
                                 line.child(small_button(format!("copy-user-{index}"), "Copy").on_click(cx.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
