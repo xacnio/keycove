@@ -158,6 +158,14 @@
     .menu { position: fixed; width: 300px; max-height: 340px; overflow: auto; display: none; pointer-events: auto;
       background: #19191d; color: #ededf0; border: 1px solid #34343e; border-radius: 10px;
       box-shadow: 0 12px 32px rgba(0,0,0,.5); padding: 4px; font-size: 13px; }
+    .menu::-webkit-scrollbar { width: 12px; }
+    .menu::-webkit-scrollbar-track { background: transparent; margin: 8px 0; }
+    .menu::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+    .menu::-webkit-scrollbar-corner { background: transparent; }
+    .menu::-webkit-scrollbar-thumb { min-height: 36px; border-radius: 999px; border: 4px solid transparent;
+      background: rgba(255,255,255,.14) padding-box; }
+    .menu::-webkit-scrollbar-thumb:hover { background-color: rgba(255,255,255,.26); }
+    .menu::-webkit-scrollbar-thumb:active { background-color: rgba(169,159,255,.55); }
     .head { display: flex; align-items: center; gap: 8px; padding: 8px 10px 6px; color: #6b6b76; font-size: 11px; }
     .head b { color: #ededf0; font-weight: 600; }
     .row { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 7px; cursor: pointer; }
