@@ -84,6 +84,7 @@ impl Keycove {
         let unlocked = matches!(self.phase, Phase::Open(_));
         if let Some(tray) = self.tray.as_mut() {
             tray.set_unlocked(unlocked);
+            tray.follow_app_icon();
         }
     }
 }

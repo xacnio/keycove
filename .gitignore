@@ -7,3 +7,4 @@
 # Extension signing key (keeps the extension ID stable); never commit
 extension/key.pem
 
+/scripts/icongen/target

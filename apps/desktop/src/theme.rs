@@ -182,6 +182,8 @@ pub fn edge() -> Hsla {
 /// The window's backgrounds to choose from. All but `Plain` have clouds of colour for the glass.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Backdrop {
+    /// The default: the accent and its violet end, the colours of the app icon.
+    Violet,
     Aurora,
     Ocean,
     Sunset,
@@ -190,11 +192,12 @@ pub enum Backdrop {
 }
 
 impl Backdrop {
-    pub const ALL: [Backdrop; 5] = [Self::Aurora, Self::Ocean, Self::Sunset, Self::Forest, Self::Plain];
+    pub const ALL: [Backdrop; 6] = [Self::Violet, Self::Aurora, Self::Ocean, Self::Sunset, Self::Forest, Self::Plain];
 
     /// The id kept in the settings.
     pub fn id(self) -> &'static str {
         match self {
+            Self::Violet => "violet",
             Self::Aurora => "aurora",
             Self::Ocean => "ocean",
             Self::Sunset => "sunset",
@@ -204,12 +207,19 @@ impl Backdrop {
     }
 
     pub fn from_id(id: &str) -> Backdrop {
-        Self::ALL.into_iter().find(|backdrop| backdrop.id() == id).unwrap_or(Self::Aurora)
+        Self::ALL.into_iter().find(|backdrop| backdrop.id() == id).unwrap_or(Self::Violet)
     }
 
     /// (centre as a fraction of the window, radius in pixels, colour, strength at the centre)
     fn clouds(self) -> Vec<((f32, f32), f32, u32, f32)> {
         match self {
+            // The accent and its violet end only, as the app icon has them.
+            Self::Violet => vec![
+                ((0.2, 0.0), 540., accent(), 0.40),
+                ((0.85, 0.12), 460., accent_end(), 0.30),
+                ((0.95, 1.0), 520., shifted(0.04, 0., |l| l * 0.8), 0.16),
+                ((0.0, 0.92), 420., shifted(-0.06, 0., |l| l * 0.85), 0.20),
+            ],
             // The accent's own colours.
             Self::Aurora => vec![
                 ((0.22, 0.0), 520., accent(), 0.42),
@@ -318,7 +328,7 @@ pub fn wallpaper() -> Wallpaper {
         .read()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clone()
-        .unwrap_or(Wallpaper::Clouds(Backdrop::Aurora))
+        .unwrap_or(Wallpaper::Clouds(Backdrop::Violet))
 }
 
 /// How much a background picture is blurred and darkened, in percent; set from the settings.
@@ -601,17 +611,13 @@ pub fn icon(name: &str, color: u32, size: f32) -> Svg {
         .flex_shrink_0()
 }
 
-/// The app mark on an accent tile.
+/// The app icon chosen in the settings.
 pub fn logo_tile(size: f32) -> Div {
+    let picture = crate::app_icon::picture(crate::app_icon::current());
     div()
         .size(px(size))
         .flex_shrink_0()
-        .rounded(px(size * 0.26))
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(accent_fill())
-        .child(icon("Logo", ON_ACCENT, size * 0.62))
+        .child(gpui::img(gpui::ImageSource::Image(picture)).size(px(size)))
 }
 
 // Keyboard focus. The ring shows only after Tab, never for mouse clicks.

@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod app_icon;
 mod bridge;
 mod card_art;
 mod cards;
@@ -42,6 +43,7 @@ fn main() {
     theme::set_accent(&settings.accent);
     theme::set_backdrop(&settings.backdrop);
     theme::set_picture_look(settings.picture_blur, settings.picture_dim);
+    app_icon::set(&settings.app_icon);
     let hidden = launch.hidden;
     Application::new()
         .with_assets(theme::Assets)
@@ -103,6 +105,7 @@ fn main() {
                 },
                 |window, cx| {
                     platform::dark_frame(window);
+                    platform::set_window_icon(window);
                     theme::set_frosted(platform::frost(window));
                     platform::exclude_from_capture(window);
                     let root = cx.new(|cx| app::Keycove::new(launch, window, cx));

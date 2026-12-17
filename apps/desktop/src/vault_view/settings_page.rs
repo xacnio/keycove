@@ -560,6 +560,7 @@ impl VaultView {
             ],
             Section::Appearance => vec![
                 self.render_accent(cx),
+                self.render_app_icon(cx),
                 self.render_wallpaper(cx),
                 self.render_look_sync(cx),
                 self.render_motion(cx),

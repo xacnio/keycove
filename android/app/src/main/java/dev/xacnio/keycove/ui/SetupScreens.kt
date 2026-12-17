@@ -64,6 +64,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.xacnio.keycove.Keys
+import dev.xacnio.keycove.AppIcons
 import dev.xacnio.keycove.R
 import dev.xacnio.keycove.Session
 import kotlinx.coroutines.launch
@@ -74,17 +75,12 @@ import uniffi.keycove_mobile.joinFromBackup
 import uniffi.keycove_mobile.normalizeSecretKey
 import uniffi.keycove_mobile.passwordStrength
 
+/** The app icon chosen in the settings, as the home screen shows it. */
 @Composable
 fun Logo(size: Int = 64) {
-    Box(
-        Modifier
-            .size(size.dp)
-            .clip(RoundedCornerShape((size * 0.28f).dp))
-            .background(AccentBrush),
-        contentAlignment = Alignment.Center,
-    ) {
-        Image(painterResource(R.drawable.ic_logo), contentDescription = null, modifier = Modifier.size((size * 0.62f).dp))
-    }
+    val context = LocalContext.current
+    val icon = remember { AppIcons.current(context) }
+    Image(painterResource(icon.preview), contentDescription = null, modifier = Modifier.size(size.dp))
 }
 
 /** A screen with a title, scrolling content, above the keyboard. */

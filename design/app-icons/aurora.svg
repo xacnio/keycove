@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <clipPath id="aurora-tile"><rect width="512" height="512" rx="112"/></clipPath>
+    <radialGradient id="aurora-indigo" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(52 473) rotate(0) scale(330 325)"><stop offset="0" stop-color="#493691" stop-opacity="0.64"/><stop offset="0.42" stop-color="#493691" stop-opacity="0.378"/><stop offset="0.76" stop-color="#493691" stop-opacity="0.09"/><stop offset="1" stop-color="#493691" stop-opacity="0"/></radialGradient>
+    <radialGradient id="aurora-indigo" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(46 54) rotate(26) scale(400 354)"><stop offset="0" stop-color="#7262FF" stop-opacity="0.83"/><stop offset="0.42" stop-color="#7262FF" stop-opacity="0.49"/><stop offset="0.76" stop-color="#7262FF" stop-opacity="0.116"/><stop offset="1" stop-color="#7262FF" stop-opacity="0"/></radialGradient>
+    <radialGradient id="aurora-violet" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(484 43) rotate(-24) scale(333 387)"><stop offset="0" stop-color="#A35CFF" stop-opacity="0.76"/><stop offset="0.42" stop-color="#A35CFF" stop-opacity="0.448"/><stop offset="0.76" stop-color="#A35CFF" stop-opacity="0.106"/><stop offset="1" stop-color="#A35CFF" stop-opacity="0"/></radialGradient>
+    <radialGradient id="aurora-cyan" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(479 450) rotate(0) scale(270 269)"><stop offset="0" stop-color="#22C6E8" stop-opacity="0.42"/><stop offset="0.42" stop-color="#22C6E8" stop-opacity="0.248"/><stop offset="0.76" stop-color="#22C6E8" stop-opacity="0.059"/><stop offset="1" stop-color="#22C6E8" stop-opacity="0"/></radialGradient>
+    <linearGradient id="aurora-edge" gradientUnits="userSpaceOnUse" x1="4" y1="32" x2="430" y2="460"><stop offset="0" stop-color="#C9BBFF" stop-opacity="0.51"/><stop offset="0.52" stop-color="#7262FF" stop-opacity="0.16"/><stop offset="1" stop-color="#22C6E8" stop-opacity="0.27"/></linearGradient>
+  </defs>
+  <g clip-path="url(#aurora-tile)">
+    <rect width="512" height="512" fill="#0D0D14"/>
+    <rect width="512" height="512" fill="url(#aurora-indigo)"/>
+    <rect width="512" height="512" fill="url(#aurora-indigo)"/>
+    <rect width="512" height="512" fill="url(#aurora-violet)"/>
+    <rect width="512" height="512" fill="url(#aurora-cyan)"/>
+    <rect x="2.5" y="2.5" width="507" height="507" rx="109.5" fill="none" stroke="url(#aurora-edge)" stroke-width="5"/>
+    <g transform="translate(32 32) scale(7)">
+      <path d="M21 10H42V20H34L24 30V40H10V21Z M43 54H22V44H30L40 34V24H54V43Z" fill="#F0F0F5"/>
+    </g>
+  </g>
+</svg>

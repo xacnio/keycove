@@ -250,6 +250,53 @@ impl VaultView {
             }))
     }
 
+    fn set_app_icon(&mut self, id: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        // Kept on this device: the phone has its own.
+        self.set_setting(cx, |settings| settings.app_icon = id.to_owned());
+        crate::app_icon::set(id);
+        crate::platform::set_window_icon(window);
+        cx.refresh_windows();
+    }
+
+    pub(super) fn render_app_icon(&self, cx: &mut Context<Self>) -> AnyElement {
+        let current = crate::app_icon::current().id;
+        let tiles = crate::app_icon::all().map(|app_icon| {
+            let on = app_icon.id == current;
+            let id = app_icon.id;
+            div()
+                .w(px(64.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(6.))
+                .child(
+                    theme::tabbable(div().id(SharedString::from(format!("app-icon-{id}"))))
+                        .p(px(3.))
+                        .rounded(px(16.))
+                        .cursor_pointer()
+                        .border_2()
+                        .border_color(if on { rgb(accent()) } else { gpui::Rgba { a: 0., ..rgb(TEXT) } })
+                        .hover(|style| style.border_color(theme::alpha(TEXT, 0.35)))
+                        .child(gpui::img(gpui::ImageSource::Image(crate::app_icon::picture(app_icon))).size(px(48.)))
+                        .on_click(cx.listener(move |this, _, window, cx| this.set_app_icon(id, window, cx))),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_center()
+                        .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+                        .text_color(rgb(if on { TEXT } else { MUTE }))
+                        .child(crate::app_icon::label(id)),
+                )
+        });
+        section(
+            "Grid",
+            t("App icon"),
+            t("Shown on the window, the taskbar and the notification area. Pinned shortcuts and keycove.exe keep the default one."),
+            div().flex().flex_wrap().gap(px(10.)).children(tiles).into_any_element(),
+        )
+    }
+
     pub(super) fn render_wallpaper(&self, cx: &mut Context<Self>) -> AnyElement {
         let current = theme::wallpaper();
         let tile = |id: String, label: &'static str, preview: AnyElement, wallpaper: Wallpaper| {
@@ -377,6 +424,7 @@ fn picture_preview(wallpaper: &Wallpaper) -> AnyElement {
 
 fn backdrop_label(backdrop: Backdrop) -> &'static str {
     match backdrop {
+        Backdrop::Violet => t("Violet"),
         Backdrop::Aurora => t("Aurora"),
         Backdrop::Ocean => t("Ocean"),
         Backdrop::Sunset => t("Sunset"),

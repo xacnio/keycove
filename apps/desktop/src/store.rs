@@ -108,6 +108,8 @@ pub struct Settings {
     pub picture_blur: u8,
     /// How much a background picture is darkened, in percent. Kept on this device only.
     pub picture_dim: u8,
+    /// The app icon's id, from `app_icon`. Kept on this device only.
+    pub app_icon: String,
 }
 
 impl Settings {
@@ -135,11 +137,12 @@ impl Default for Settings {
             quick_shortcut: crate::global_key::Shortcut::default(),
             language: String::new(),
             accent: crate::theme::ACCENTS[0].0.to_owned(),
-            backdrop: crate::theme::Backdrop::Aurora.id().to_owned(),
+            backdrop: crate::theme::Backdrop::Violet.id().to_owned(),
             sync_look: true,
             look_changed_at: 0,
             picture_blur: 0,
             picture_dim: crate::theme::DEFAULT_DIM,
+            app_icon: crate::app_icon::DEFAULT.to_owned(),
         }
     }
 }

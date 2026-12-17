@@ -57,7 +57,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.xacnio.keycove.AppIcons
 import dev.xacnio.keycove.Look
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import dev.xacnio.keycove.R
 import dev.xacnio.keycove.sync.CloudSync
 import dev.xacnio.keycove.sync.GoogleAuth
@@ -179,6 +182,40 @@ fun AccentPanel() {
                 }
             }
             Text(accentLabel(choice.accent), color = Palette.Dim, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+/** The home screen icon: the desktop's drawings, the chosen one named under them. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun AppIconPanel() {
+    val context = LocalContext.current
+    var current by remember { mutableStateOf(AppIcons.current(context)) }
+    Panel {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                for (icon in AppIcons.ALL) {
+                    val selected = icon.id == current.id
+                    Image(
+                        painterResource(icon.preview),
+                        contentDescription = stringResource(icon.label),
+                        modifier = Modifier
+                            .size(52.dp)
+                            .border(2.dp, if (selected) Look.accent else Color.Transparent, RoundedCornerShape(15.dp))
+                            .padding(4.dp)
+                            .clip(RoundedCornerShape(11.dp))
+                            .clickable {
+                                if (!selected) {
+                                    AppIcons.set(context, icon.id)
+                                    current = icon
+                                }
+                            },
+                    )
+                }
+            }
+            Text(stringResource(current.label), color = Palette.Dim, style = MaterialTheme.typography.bodySmall)
+            Text(stringResource(R.string.app_icon_note), color = Palette.Mute, style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -369,6 +406,7 @@ private fun backdropLabel(id: String): String = stringResource(
         "sunset" -> R.string.bg_sunset
         "forest" -> R.string.bg_forest
         "plain" -> R.string.bg_plain
+        "violet" -> R.string.bg_violet
         else -> R.string.bg_aurora
     },
 )

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The mark alone, for themed (monochrome) launcher icons: placed as in the adaptive layers,
+     where 768 units are the 108 dp layer. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="768"
+    android:viewportHeight="768">
+    <group
+        android:scaleX="7"
+        android:scaleY="7"
+        android:translateX="160"
+        android:translateY="160">
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M21,10H42V20H34L24,30V40H10V21Z M43,54H22V44H30L40,34V24H54V43Z" />
+    </group>
+</vector>

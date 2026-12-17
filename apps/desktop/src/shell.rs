@@ -105,6 +105,8 @@ pub struct Tray {
     quit: tray_icon::menu::MenuItem,
     language: Lang,
     unlocked: Option<bool>,
+    /// The app icon shown, by its resource id.
+    resource: u16,
 }
 
 #[cfg(windows)]
@@ -139,9 +141,11 @@ impl Tray {
             };
             let _ = sender.unbounded_send(command);
         }));
-        // The icon embedded by build.rs, at the size the notification area draws.
+        // The app icon chosen in the settings, embedded by build.rs, at the size the notification
+        // area draws.
+        let resource = crate::app_icon::current().resource;
         let side = crate::platform::small_icon_size();
-        let image = Icon::from_resource(1, Some((side, side))).map_err(|error| error.to_string())?;
+        let image = Icon::from_resource(resource, Some((side, side))).map_err(|error| error.to_string())?;
         let icon = TrayIconBuilder::new()
             .with_icon(image)
             .with_tooltip("Keycove")
@@ -156,7 +160,21 @@ impl Tray {
             quit,
             language: current(),
             unlocked: None,
+            resource,
         })
+    }
+
+    /// Switches to the app icon chosen in the settings, if it changed.
+    pub fn follow_app_icon(&mut self) {
+        let resource = crate::app_icon::current().resource;
+        if self.resource == resource {
+            return;
+        }
+        let side = crate::platform::small_icon_size();
+        if let Ok(image) = tray_icon::Icon::from_resource(resource, Some((side, side))) {
+            let _ = self.icon.set_icon(Some(image));
+            self.resource = resource;
+        }
     }
 
     /// Keeps the tooltip and the lock entry in step with the vault.
@@ -188,4 +206,6 @@ impl Tray {
     }
 
     pub fn set_unlocked(&mut self, _: bool) {}
+
+    pub fn follow_app_icon(&mut self) {}
 }

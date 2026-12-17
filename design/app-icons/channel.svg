@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <clipPath id="channel-tile"><rect width="512" height="512" rx="112"/></clipPath>
+    <linearGradient id="channel-base" gradientUnits="userSpaceOnUse" x1="0" y1="60" x2="501" y2="446"><stop offset="0" stop-color="#20202D"/><stop offset="0.43" stop-color="#161621"/><stop offset="1" stop-color="#0D0D14"/></linearGradient>
+    <radialGradient id="channel-spread" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(267 249) rotate(-45) scale(400 128)"><stop offset="0" stop-color="#7262FF" stop-opacity="0.42"/><stop offset="0.42" stop-color="#7262FF" stop-opacity="0.248"/><stop offset="0.76" stop-color="#7262FF" stop-opacity="0.059"/><stop offset="1" stop-color="#7262FF" stop-opacity="0"/></radialGradient>
+    <radialGradient id="channel-channel" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(265 247) rotate(-45) scale(322 58)"><stop offset="0" stop-color="#22C6E8" stop-opacity="0.53"/><stop offset="0.42" stop-color="#22C6E8" stop-opacity="0.313"/><stop offset="0.76" stop-color="#22C6E8" stop-opacity="0.074"/><stop offset="1" stop-color="#22C6E8" stop-opacity="0"/></radialGradient>
+    <radialGradient id="channel-core" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(264 248) rotate(-45) scale(191 21)"><stop offset="0" stop-color="#B5F3FF" stop-opacity="0.23"/><stop offset="0.42" stop-color="#B5F3FF" stop-opacity="0.136"/><stop offset="0.76" stop-color="#B5F3FF" stop-opacity="0.032"/><stop offset="1" stop-color="#B5F3FF" stop-opacity="0"/></radialGradient>
+    <linearGradient id="channel-edge" gradientUnits="userSpaceOnUse" x1="25" y1="35" x2="470" y2="496"><stop offset="0" stop-color="#7262FF" stop-opacity="0.72"/><stop offset="0.49" stop-color="#7AA7FF" stop-opacity="0.28"/><stop offset="1" stop-color="#7262FF" stop-opacity="0.46"/></linearGradient>
+  </defs>
+  <g clip-path="url(#channel-tile)">
+    <rect width="512" height="512" fill="url(#channel-base)"/>
+    <rect width="512" height="512" fill="url(#channel-spread)"/>
+    <rect width="512" height="512" fill="url(#channel-channel)"/>
+    <rect width="512" height="512" fill="url(#channel-core)"/>
+    <rect x="3.5" y="3.5" width="505" height="505" rx="108.5" fill="none" stroke="url(#channel-edge)" stroke-width="7"/>
+    <g transform="translate(32 32) scale(7)">
+      <path d="M21 10H42V20H34L24 30V40H10V21Z M43 54H22V44H30L40 34V24H54V43Z" fill="#F0F0F5"/>
+    </g>
+  </g>
+</svg>

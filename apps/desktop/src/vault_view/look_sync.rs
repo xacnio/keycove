@@ -45,9 +45,9 @@ impl Look {
         serde_json::to_vec(self).unwrap_or_default()
     }
 
-    /// The look a fresh install starts with.
+    /// The look a fresh install starts with: Violet now, Aurora before it.
     fn is_default(&self) -> bool {
-        self.accent == theme::ACCENTS[0].0 && self.wallpaper == Backdrop::Aurora.id()
+        self.accent == theme::ACCENTS[0].0 && [Backdrop::Violet.id(), Backdrop::Aurora.id()].contains(&self.wallpaper.as_str())
     }
 
     /// The custom picture's file name, if the background is one (and the name is safe).
@@ -386,7 +386,7 @@ mod tests {
 
     #[test]
     fn the_newer_look_wins() {
-        let default = |at| look(theme::ACCENTS[0].0, Backdrop::Aurora.id(), at);
+        let default = |at| look(theme::ACCENTS[0].0, Backdrop::Violet.id(), at);
         let chosen = |at| look("rose", "photo:dusk", at);
         assert_eq!(decide(&chosen(5), None), Decision::Upload);
         assert_eq!(decide(&default(0), None), Decision::Upload);
@@ -398,6 +398,9 @@ mod tests {
         assert_eq!(decide(&chosen(0), Some(&default(0))), Decision::Upload);
         assert_eq!(decide(&default(0), Some(&chosen(0))), Decision::Nothing);
         assert_eq!(decide(&chosen(0), Some(&look("blue", "ocean", 0))), Decision::Nothing);
+        // A device from before Violet still has Aurora as its untouched default.
+        let old_default = look(theme::ACCENTS[0].0, Backdrop::Aurora.id(), 0);
+        assert_eq!(decide(&default(0), Some(&old_default)), Decision::Nothing);
     }
 
     #[test]

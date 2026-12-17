@@ -1,0 +1,12 @@
+# Draws every app icon from design/app-icons/*.svg: run `cargo run --release` in this folder.
+# Its own workspace, so the app's build never compiles it.
+[package]
+name = "icongen"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+resvg = "=0.45.1"

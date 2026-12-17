@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <clipPath id="orange-tile"><rect width="512" height="512" rx="112"/></clipPath>
+    <linearGradient id="orange-field" gradientUnits="userSpaceOnUse" x1="51" y1="52" x2="456" y2="490"><stop offset="0" stop-color="#20202D"/><stop offset="0.39" stop-color="#161621"/><stop offset="1" stop-color="#0D0D14"/></linearGradient>
+    <linearGradient id="orange-current" gradientUnits="userSpaceOnUse" x1="10" y1="10" x2="54" y2="54"><stop offset="0" stop-color="#FCB584"/><stop offset="0.36" stop-color="#F97316"/><stop offset="0.72" stop-color="#F9D216"/><stop offset="1" stop-color="#FCE784"/></linearGradient>
+    <linearGradient id="orange-edge" gradientUnits="userSpaceOnUse" x1="23" y1="23" x2="485" y2="481"><stop offset="0" stop-color="#45405E"/><stop offset="0.54" stop-color="#282838"/><stop offset="1" stop-color="#1D1B29"/></linearGradient>
+  </defs>
+  <g clip-path="url(#orange-tile)">
+    <rect width="512" height="512" fill="url(#orange-field)"/>
+    <rect x="3" y="3" width="506" height="506" rx="109" fill="none" stroke="url(#orange-edge)" stroke-width="6"/>
+    <g transform="translate(32 32) scale(7)">
+      <path d="M21 10H42V20H34L24 30V40H10V21Z M43 54H22V44H30L40 34V24H54V43Z" fill="url(#orange-current)"/>
+    </g>
+  </g>
+</svg>

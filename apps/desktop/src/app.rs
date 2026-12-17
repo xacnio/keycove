@@ -512,6 +512,10 @@ fn typed_key_is_new(asked: bool) -> bool {
 
 impl Render for Keycove {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The app icon may have just changed in the settings.
+        if let Some(tray) = self.tray.as_mut() {
+            tray.follow_app_icon();
+        }
         let body: AnyElement = match &self.phase {
             Phase::Setup { password, confirm } => self.render_setup(password, confirm, cx),
             Phase::Unlock {

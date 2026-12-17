@@ -52,6 +52,7 @@ import dev.xacnio.keycove.Features
 import dev.xacnio.keycove.R
 import dev.xacnio.keycove.Session
 import dev.xacnio.keycove.ui.AccentPanel
+import dev.xacnio.keycove.ui.AppIconPanel
 import dev.xacnio.keycove.ui.BackgroundPanel
 import dev.xacnio.keycove.ui.DrivePanel
 import dev.xacnio.keycove.ui.FieldShape
@@ -338,6 +339,10 @@ internal fun AppearancePage(toast: (String) -> Unit) {
     Column(Modifier.fillMaxWidth()) {
         SectionLabel(stringResource(R.string.accent_colour))
         AccentPanel()
+    }
+    Column(Modifier.fillMaxWidth()) {
+        SectionLabel(stringResource(R.string.app_icon))
+        AppIconPanel()
     }
     Column(Modifier.fillMaxWidth()) {
         SectionLabel(stringResource(R.string.background))

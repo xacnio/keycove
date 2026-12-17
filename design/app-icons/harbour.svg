@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <clipPath id="harbour-tile"><rect width="512" height="512" rx="112"/></clipPath>
+  </defs>
+  <g clip-path="url(#harbour-tile)">
+    <rect width="512" height="512" fill="#101C2B"/>
+    <g transform="translate(32 32) scale(7)"><path fill="#F4F9FF" d="M21 10H42V20H34L24 30V40H10V21Z"/><path fill="#79CCFF" d="M43 54H22V44H30L40 34V24H54V43Z"/></g>
+  </g>
+</svg>

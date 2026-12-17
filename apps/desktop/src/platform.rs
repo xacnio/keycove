@@ -315,6 +315,46 @@ pub fn request_close(window: &mut Window) {
     window.remove_window();
 }
 
+/// Gives the window the app icon chosen in the settings: the title bar's small one and the
+/// taskbar's large one, at the window's DPI.
+pub fn set_window_icon(window: &Window) {
+    #[cfg(windows)]
+    if let Some(hwnd) = hwnd(window) {
+        use windows::Win32::Foundation::{HINSTANCE, LPARAM, WPARAM};
+        use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+        use windows::Win32::UI::HiDpi::GetDpiForWindow;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, SendMessageW, WM_SETICON,
+        };
+        use windows::core::PCWSTR;
+        let resource = crate::app_icon::current().resource;
+        // SAFETY: the window belongs to this thread; the resource id names an icon build.rs
+        // embedded (MAKEINTRESOURCE). The icons stay alive with the window.
+        unsafe {
+            let Ok(module) = GetModuleHandleW(None) else {
+                return;
+            };
+            let dpi = GetDpiForWindow(hwnd).max(96) as i32;
+            for (kind, side) in [(ICON_BIG, 32), (ICON_SMALL, 16)] {
+                let side = side * dpi / 96;
+                let Ok(icon) = LoadImageW(
+                    HINSTANCE(module.0),
+                    PCWSTR(resource as usize as *const u16),
+                    IMAGE_ICON,
+                    side,
+                    side,
+                    LR_DEFAULTCOLOR,
+                ) else {
+                    continue;
+                };
+                SendMessageW(hwnd, WM_SETICON, WPARAM(kind as usize), LPARAM(icon.0 as isize));
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = window;
+}
+
 /// Side of a small icon (the notification area's) at the system DPI.
 pub fn small_icon_size() -> u32 {
     #[cfg(windows)]

@@ -29,7 +29,7 @@ object Look {
     )
 
     /** The colour clouds: the desktop's `theme::Backdrop`. */
-    val BACKDROPS = listOf("aurora", "ocean", "sunset", "forest", "plain")
+    val BACKDROPS = listOf("violet", "aurora", "ocean", "sunset", "forest", "plain")
 
     /** The pictures that come with Keycove (assets/backgrounds/<id>.jpg): `theme::PHOTOS`. */
     val PHOTOS = listOf("nebula", "ocean", "dusk", "aurora")
@@ -45,7 +45,7 @@ object Look {
 
     private lateinit var app: Context
 
-    var choice by mutableStateOf(Choice("indigo", "aurora", 0))
+    var choice by mutableStateOf(Choice("indigo", "violet", 0))
         private set
 
     /** Bumped when a picture's bytes change under the same name, so it is drawn again. */
@@ -65,7 +65,7 @@ object Look {
         val prefs = Session.prefs()
         choice = Choice(
             prefs.getString("look_accent", null) ?: "indigo",
-            prefs.getString("look_wallpaper", null) ?: "aurora",
+            prefs.getString("look_wallpaper", null) ?: "violet",
             prefs.getLong("look_changed_at", 0),
             prefs.getInt("look_blur", 0),
             prefs.getInt("look_dim", DEFAULT_DIM),
@@ -175,6 +175,11 @@ object Look {
                 c(0.98f, 1f, 560f, hex(0x0ea5e9), 0.20f), c(0f, 0.9f, 420f, hex(0x22c55e), 0.18f),
             )
             "plain" -> emptyList()
+            // The default: the accent and its violet end only, as the app icon has them.
+            "violet" -> listOf(
+                c(0.2f, 0f, 540f, accent, 0.40f), c(0.85f, 0.12f, 460f, accentEnd, 0.30f),
+                c(0.95f, 1f, 520f, shifted(0.04f, 0f) { it * 0.8f }, 0.16f), c(0f, 0.92f, 420f, shifted(-0.06f, 0f) { it * 0.85f }, 0.20f),
+            )
             else -> listOf(
                 c(0.22f, 0f, 520f, accent, 0.42f), c(0.72f, 0.28f, 420f, accentEnd, 0.22f),
                 c(0.98f, 1f, 560f, hex(0x22c6e8), 0.18f), c(0f, 0.9f, 420f, shifted(-0.08f, 0f) { it }, 0.22f),
@@ -196,7 +201,7 @@ object Look {
     fun wallpaperOf(id: String): Wallpaper {
         id.removePrefix("photo:").takeIf { id.startsWith("photo:") && it in PHOTOS }?.let { return Wallpaper.Photo(it) }
         id.removePrefix("custom:").takeIf { id.startsWith("custom:") && plainName(it) }?.let { return Wallpaper.Custom(it) }
-        return Wallpaper.Clouds(id.takeIf { it in BACKDROPS } ?: "aurora")
+        return Wallpaper.Clouds(id.takeIf { it in BACKDROPS } ?: "violet")
     }
 
     val wallpaper: Wallpaper get() = wallpaperOf(choice.wallpaper)
