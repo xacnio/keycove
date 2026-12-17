@@ -138,3 +138,44 @@ fn create_fill_backup_and_join() {
     lock();
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Another vault from Drive takes this one's place only once its credentials opened it.
+#[test]
+fn replaces_the_vault_with_another() {
+    let _serial = serial();
+    lock();
+    let dir = std::env::temp_dir().join(format!("keycove-mobile-test-{}", ItemId::generate().unwrap()));
+    start(dir.to_string_lossy().into_owned(), "en".into());
+    let theirs_key = create_vault(b"their password".to_vec()).unwrap();
+    let theirs_id = vault_id().unwrap();
+    save_login(LoginInput {
+        id: None,
+        title: "Theirs".into(),
+        username: "a".into(),
+        password: "b".into(),
+        url: None,
+        package_name: None,
+        app_name: None,
+        notes: None,
+        totp: None,
+    })
+    .unwrap();
+    let snapshot = export_backup().unwrap();
+    delete_vault().unwrap();
+
+    let ours_key = create_vault(b"our password".to_vec()).unwrap();
+    assert!(check_master_password(b"our password".to_vec(), ours_key.clone()).unwrap());
+    assert!(!check_master_password(b"nope".to_vec(), ours_key).unwrap());
+    assert!(stage_vault_replacement(snapshot.clone(), b"wrong".to_vec(), theirs_key.clone()).is_err());
+    assert!(matches!(finish_vault_replacement(), Err(KeycoveError::Failed(_))));
+    assert!(items().unwrap().is_empty());
+
+    stage_vault_replacement(snapshot, b"their password".to_vec(), theirs_key.clone()).unwrap();
+    finish_vault_replacement().unwrap();
+    assert_eq!(vault_id(), Some(theirs_id));
+    assert_eq!(items().unwrap()[0].title, "Theirs");
+    lock();
+    unlock(b"their password".to_vec(), theirs_key).unwrap();
+    lock();
+    let _ = std::fs::remove_dir_all(dir);
+}

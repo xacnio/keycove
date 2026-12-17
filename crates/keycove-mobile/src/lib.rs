@@ -41,6 +41,9 @@ const VAULT_FILE: &str = "vault.keycove";
 struct State {
     dir: PathBuf,
     vault: Option<UnlockedVault>,
+    /// The key of a vault from Google Drive built next to this one, waiting to take its place
+    /// (see [`stage_vault_replacement`]).
+    staged: Option<Key>,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -130,6 +133,7 @@ pub fn start(data_dir: String, language: String) {
             *guard = Some(State {
                 dir: PathBuf::from(data_dir),
                 vault: None,
+                staged: None,
             })
         }
     }
@@ -252,13 +256,57 @@ pub fn lock() {
 pub fn delete_vault() -> Result<()> {
     with_state(|state| {
         state.vault = None;
-        for suffix in ["", "-wal", "-shm"] {
-            let mut name = vault_path(state).into_os_string();
-            name.push(suffix);
-            let _ = std::fs::remove_file(name);
-        }
+        state.staged = None;
+        Vault::cancel_replacement(&vault_path(state));
+        Vault::remove_files(&vault_path(state))?;
         Ok(())
     })
+}
+
+/// Whether `password` is the master password, with this phone's Secret Key. Costs one key
+/// derivation; changes nothing.
+#[uniffi::export]
+pub fn check_master_password(password: Vec<u8>, secret_key: String) -> Result<bool> {
+    let password = secret(password);
+    let secret_key = AccountSecretKey::parse(&secret_key).map_err(|_| KeycoveError::WrongCredentials)?;
+    with_vault(|vault| Ok(vault.verify_password(&password, &secret_key)?))
+}
+
+/// First half of taking over another vault from Google Drive: opens its snapshot with that
+/// vault's master password and Secret Key and builds it next to this one, which stays open and
+/// untouched. Wrong credentials leave nothing behind.
+#[uniffi::export]
+pub fn stage_vault_replacement(snapshot: Vec<u8>, password: Vec<u8>, secret_key: String) -> Result<()> {
+    let password = secret(password);
+    let secret_key = AccountSecretKey::parse(&secret_key).map_err(|_| KeycoveError::WrongCredentials)?;
+    // The key derivation takes a while; the rest of the app keeps the vault meanwhile.
+    let path = with_state(|state| Ok(vault_path(state)))?;
+    let key = Vault::stage_replacement(&path, &snapshot, &password, &secret_key)?;
+    with_state(|state| {
+        state.staged = Some(key);
+        Ok(())
+    })
+}
+
+/// Second half: closes this vault and opens the staged one in its place, unlocked.
+#[uniffi::export]
+pub fn finish_vault_replacement() -> Result<()> {
+    with_state(|state| {
+        let key = state.staged.take().ok_or_else(|| KeycoveError::Failed(t("Nothing to replace the vault with.").into()))?;
+        state.vault = None;
+        state.vault = Some(Vault::finish_replacement(&vault_path(state), key)?);
+        Ok(())
+    })
+}
+
+/// Drops a staged vault that will not be used.
+#[uniffi::export]
+pub fn cancel_vault_replacement() {
+    let _ = with_state(|state| {
+        state.staged = None;
+        Vault::cancel_replacement(&vault_path(state));
+        Ok(())
+    });
 }
 
 // ---- Items ----
