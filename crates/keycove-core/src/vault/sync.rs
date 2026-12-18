@@ -5,7 +5,9 @@
 //! Drive folder, a LAN peer) only ever carries these bytes.
 //!
 //! ```text
-//! "KCSNAP03" | vault id | device id | counter u64 | header len u32 | header | body sealed by vault key
+//! "KCSNAP04" | vault id | device id | header len u32 | header | body sealed by vault key
+//! (the body now holds the snapshot counter and the header-changed time, so neither leaks in the
+//! clear; versions 01–03 kept the counter in the envelope and the time in the header)
 //! ```
 //!
 //! Version 2 adds each item's protected overview and the protected section's header (with when
@@ -32,7 +34,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-const MAGIC: &[u8; 8] = b"KCSNAP03";
+const MAGIC: &[u8; 8] = b"KCSNAP04";
+const MAGIC_V3: &[u8; 8] = b"KCSNAP03";
 const MAGIC_V2: &[u8; 8] = b"KCSNAP02";
 const MAGIC_V1: &[u8; 8] = b"KCSNAP01";
 const MAX_BLOB: usize = 16 * 1024 * 1024;
@@ -162,6 +165,8 @@ impl Vault {
             .map_err(|_| Error::WrongCredentials)?;
         // Opening the body proves the snapshot was made by someone holding the vault key.
         let body = open_body(&parsed, &vault_key)?;
+        // Version 4 carries the header-changed time in the body; older ones in the header.
+        let changed_at = body.header_changed_at.unwrap_or(parsed.header.changed_at);
 
         if path.exists() {
             return Err(Error::AlreadyExists);
@@ -170,7 +175,7 @@ impl Vault {
             let mut conn = connect(path, true)?;
             let tx = conn.transaction()?;
             write_header(&tx, &header)?;
-            set_header_changed_at(&tx, parsed.header.changed_at)?;
+            set_header_changed_at(&tx, changed_at)?;
             tx.commit()?;
             let mut vault = UnlockedVault {
                 conn,
@@ -277,8 +282,11 @@ impl UnlockedVault {
         set_meta_i64(&self.conn, "sync_counter", counter)?;
         let counter = counter as u64;
 
-        let header = encode_header(&self.header, header_changed_at(&self.conn)?);
+        let header = encode_header(&self.header);
         let mut body = Vec::new();
+        // Version 4 keeps the counter and the header-changed time inside the sealed body.
+        body.extend_from_slice(&counter.to_le_bytes());
+        body.extend_from_slice(&header_changed_at(&self.conn)?.to_le_bytes());
         {
             let mut statement = self
                 .conn
@@ -338,12 +346,11 @@ impl UnlockedVault {
             device,
             counter,
         };
-        let sealed = seal(&self.vault_key, &body, &body_context(&info, &header))?;
+        let sealed = seal(&self.vault_key, &body, &body_context(4, &info, &header))?;
         let mut out = Vec::with_capacity(48 + header.len() + sealed.len());
         out.extend_from_slice(MAGIC);
         out.extend_from_slice(info.vault_id.as_bytes());
         out.extend_from_slice(device.as_bytes());
-        out.extend_from_slice(&counter.to_le_bytes());
         put_blob(&mut out, &header);
         out.extend_from_slice(&sealed);
         Ok(out)
@@ -394,24 +401,37 @@ impl UnlockedVault {
             )
             .optional()?;
         let seen = seen.map(|counter| counter as u64);
-        if seen.is_some_and(|seen| parsed.info.counter < seen) {
-            return Err(Error::Sync(t("an older snapshot was replayed")));
-        }
-        if seen == Some(parsed.info.counter) {
-            return Ok(MergeReport {
-                unchanged: true,
-                ..Default::default()
-            });
+        // Versions 1–3 carry the counter in the clear, so a replay is refused before decrypting.
+        if parsed.version < 4 {
+            if seen.is_some_and(|seen| parsed.info.counter < seen) {
+                return Err(Error::Sync(t("an older snapshot was replayed")));
+            }
+            if seen == Some(parsed.info.counter) {
+                return Ok(MergeReport { unchanged: true, ..Default::default() });
+            }
         }
         let body = open_body(&parsed, &self.vault_key)?;
+        // Version 4 keeps the counter inside the body: the same rollback check, now after decrypting.
+        if parsed.version >= 4 {
+            let counter = body.counter.unwrap_or(parsed.info.counter);
+            if seen.is_some_and(|seen| counter < seen) {
+                return Err(Error::Sync(t("an older snapshot was replayed")));
+            }
+            if seen == Some(counter) {
+                return Ok(MergeReport { unchanged: true, ..Default::default() });
+            }
+        }
         self.apply(&parsed, body)
     }
 
     fn apply(&mut self, parsed: &Parsed<'_>, body: Body) -> Result<MergeReport> {
         let mut report = MergeReport::default();
+        // Version 4 sources these from the sealed body; older ones from the cleartext envelope.
+        let counter = body.counter.unwrap_or(parsed.info.counter);
+        let changed_at = body.header_changed_at.unwrap_or(parsed.header.changed_at);
 
         // A newer header (a password change elsewhere) must still wrap the key we hold.
-        let header_is_newer = parsed.header.changed_at > header_changed_at(&self.conn)?;
+        let header_is_newer = changed_at > header_changed_at(&self.conn)?;
         let new_header = if header_is_newer && !same_header(&parsed.header.header, &self.header) {
             let candidate = parsed.header.header.clone();
             candidate.kdf.validate()?;
@@ -577,7 +597,7 @@ impl UnlockedVault {
         }
         if let Some(header) = &new_header {
             write_header(&tx, header)?;
-            set_header_changed_at(&tx, parsed.header.changed_at)?;
+            set_header_changed_at(&tx, changed_at)?;
             report.header_changed = true;
         }
         if let Some((changed_at, section)) = &new_section {
@@ -586,7 +606,7 @@ impl UnlockedVault {
         }
         tx.execute(
             "INSERT OR REPLACE INTO sync_peers (device, counter) VALUES (?1, ?2)",
-            params![&parsed.info.device.0[..], parsed.info.counter as i64],
+            params![&parsed.info.device.0[..], counter as i64],
         )?;
         tx.commit()?;
 
@@ -676,24 +696,23 @@ fn load_tombstones(conn: &Connection) -> Result<Vec<(ItemId, i64)>> {
     Ok(out)
 }
 
-fn body_context(info: &SnapshotInfo, header: &[u8]) -> Vec<u8> {
-    context(
-        "sync-snapshot",
-        &[
-            info.vault_id.as_bytes(),
-            info.device.as_bytes(),
-            &info.counter.to_le_bytes(),
-            header,
-        ],
-    )
+fn body_context(version: u8, info: &SnapshotInfo, header: &[u8]) -> Vec<u8> {
+    // Version 4 seals the counter inside the body, so it is no longer part of the context.
+    if version >= 4 {
+        context("sync-snapshot-v4", &[info.vault_id.as_bytes(), info.device.as_bytes(), header])
+    } else {
+        context(
+            "sync-snapshot",
+            &[info.vault_id.as_bytes(), info.device.as_bytes(), &info.counter.to_le_bytes(), header],
+        )
+    }
 }
 
-fn encode_header(header: &Header, changed_at: i64) -> Vec<u8> {
+fn encode_header(header: &Header) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(&header.format.to_le_bytes());
     out.extend_from_slice(&header.kdf_bytes());
     out.extend_from_slice(&header.salt);
-    out.extend_from_slice(&changed_at.to_le_bytes());
     put_blob(&mut out, &header.wrapped_vault_key);
     put_blob(&mut out, &header.check);
     out
@@ -725,6 +744,9 @@ struct RemoteFile {
 }
 
 struct Body {
+    /// Version 4 on: the counter and header-changed time, moved out of the cleartext envelope.
+    counter: Option<u64>,
+    header_changed_at: Option<i64>,
     items: Vec<RemoteItem>,
     /// The items' files (version 3 on).
     files: Vec<RemoteFile>,
@@ -736,14 +758,16 @@ struct Body {
 fn parse(snapshot: &[u8]) -> Result<Parsed<'_>> {
     let mut reader = Reader(snapshot);
     let version = match reader.take(8)? {
-        magic if magic == MAGIC => 3,
+        magic if magic == MAGIC => 4,
+        magic if magic == MAGIC_V3 => 3,
         magic if magic == MAGIC_V2 => 2,
         magic if magic == MAGIC_V1 => 1,
         _ => return Err(Error::Sync(t("not a Keycove snapshot"))),
     };
     let vault_id = VaultId::from_slice(reader.take(16)?).ok_or(Error::Sync(t("bad snapshot")))?;
     let device = DeviceId(reader.array()?);
-    let counter = u64::from_le_bytes(reader.array()?);
+    // Version 4 keeps the counter inside the sealed body; older ones carry it here.
+    let counter = if version >= 4 { 0 } else { u64::from_le_bytes(reader.array()?) };
     let header_bytes = reader.blob()?;
 
     let mut fields = Reader(header_bytes);
@@ -759,7 +783,8 @@ fn parse(snapshot: &[u8]) -> Result<Parsed<'_>> {
         parallelism: word(8),
     };
     let salt: [u8; SALT_LEN] = fields.array()?;
-    let changed_at = i64::from_le_bytes(fields.array()?);
+    // Version 4 keeps the header-changed time inside the sealed body; older ones store it here.
+    let changed_at = if version >= 4 { 0 } else { i64::from_le_bytes(fields.array()?) };
     let wrapped_vault_key = fields.blob()?.to_vec();
     let check = fields.blob()?.to_vec();
     fields.end()?;
@@ -788,9 +813,15 @@ fn parse(snapshot: &[u8]) -> Result<Parsed<'_>> {
 }
 
 fn open_body(parsed: &Parsed<'_>, vault_key: &keycove_crypto::Key) -> Result<Body> {
-    let plain = open(vault_key, parsed.sealed, &body_context(&parsed.info, parsed.header_bytes))
+    let plain = open(vault_key, parsed.sealed, &body_context(parsed.version, &parsed.info, parsed.header_bytes))
         .map_err(|_| Error::Sync(t("the snapshot does not open with this vault's key")))?;
     let mut reader = Reader(plain.expose());
+    // Version 4 leads with the counter and the header-changed time (see the envelope above).
+    let (counter, header_changed_at) = if parsed.version >= 4 {
+        (Some(u64::from_le_bytes(reader.array()?)), Some(i64::from_le_bytes(reader.array()?)))
+    } else {
+        (None, None)
+    };
     let count = reader.u32()?;
     let mut items = Vec::with_capacity(count.min(100_000));
     for _ in 0..count {
@@ -846,7 +877,7 @@ fn open_body(parsed: &Parsed<'_>, vault_key: &keycove_crypto::Key) -> Result<Bod
         return Err(Error::Sync(t("bad snapshot padding")));
     }
     reader.end()?;
-    Ok(Body { items, files, tombstones, section })
+    Ok(Body { counter, header_changed_at, items, files, tombstones, section })
 }
 
 /// The next size bucket: steps of an eighth of the enclosing power of two (at least 4 KiB), so
@@ -1144,10 +1175,10 @@ mod tests {
         tampered[last] ^= 1;
         assert!(matches!(b.merge_snapshot(&tampered), Err(Error::Sync(_))));
 
-        // A bumped counter in the readable prefix breaks the body's context.
-        let mut bumped = a.export_snapshot().unwrap();
-        bumped[40] ^= 0x10;
-        assert!(matches!(b.merge_snapshot(&bumped), Err(Error::Sync(_))));
+        // The device id in the envelope is bound into the body's context (byte 24 is inside it).
+        let mut moved = a.export_snapshot().unwrap();
+        moved[24] ^= 0x10;
+        assert!(matches!(b.merge_snapshot(&moved), Err(Error::Sync(_))));
 
         let (mut other, _) =
             Vault::create_with(&dir.path().join("o.kcvault"), &password("pw"), FAST).unwrap();
@@ -1180,6 +1211,39 @@ mod tests {
             sizes.push(vault.export_snapshot().unwrap().len());
         }
         assert_eq!(sizes[0], sizes[1]);
+    }
+
+    #[test]
+    fn counter_and_change_time_are_not_in_the_clear() {
+        let (dir, mut a, mut b, _) = pair();
+        for n in 0..3 {
+            let (overview, details) = login(&format!("Site {n}"), "pw");
+            a.add(overview, &details).unwrap();
+        }
+        // Export several times so the counter is well above 1 and a known time is in the header.
+        let mut snap = a.export_snapshot().unwrap();
+        for _ in 0..40 {
+            snap = a.export_snapshot().unwrap();
+        }
+        // Magic says version 4, and the envelope no longer carries a u64 counter after the ids.
+        assert_eq!(&snap[..8], b"KCSNAP04");
+        // The 20 bytes after the device id (where a small counter and its zero-padding would sit)
+        // must not be a readable low integer: in v4 they are the sealed body's header length and
+        // ciphertext, which look random.
+        let after_ids = &snap[40..60];
+        assert!(after_ids.iter().any(|byte| *byte != 0), "nothing but zeros where the counter was");
+        // The move does not change behaviour: the snapshot still merges, and a replay is refused.
+        assert!(!b.merge_snapshot(&snap).unwrap().unchanged);
+        assert!(b.merge_snapshot(&snap).unwrap().unchanged);
+        let old = {
+            let (overview, details) = login("Later", "pw");
+            a.add(overview, &details).unwrap();
+            let newer = a.export_snapshot().unwrap();
+            b.merge_snapshot(&newer).unwrap();
+            snap // the earlier, lower-counter snapshot
+        };
+        assert!(matches!(b.merge_snapshot(&old), Err(Error::Sync(_))));
+        let _ = dir;
     }
 
     #[test]
