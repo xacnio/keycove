@@ -75,11 +75,27 @@ import dev.xacnio.keycove.R
 import dev.xacnio.keycove.Session
 import kotlinx.coroutines.launch
 import uniffi.keycove_mobile.KeycoveException
+import uniffi.keycove_mobile.backupNeedsSecretKey
 import uniffi.keycove_mobile.createVault
+import uniffi.keycove_mobile.createVaultPasswordOnly
 import uniffi.keycove_mobile.isBackup
 import uniffi.keycove_mobile.joinFromBackup
+import uniffi.keycove_mobile.joinFromBackupPasswordOnly
 import uniffi.keycove_mobile.normalizeSecretKey
 import uniffi.keycove_mobile.passwordStrength
+import uniffi.keycove_mobile.unlockPasswordOnly
+import uniffi.keycove_mobile.vaultNeedsSecretKey
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Typeface
+import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.CheckBox
+import androidx.compose.material.icons.outlined.CheckBoxOutlineBlank
+import androidx.compose.material.icons.outlined.RadioButtonChecked
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import java.io.ByteArrayOutputStream
 
 /** The app icon chosen in the settings, as the home screen shows it. */
 @Composable
@@ -173,8 +189,13 @@ fun SetupFlow() {
     var secretKey by rememberSaveable { mutableStateOf("") }
     when (step) {
         "create" -> CreateScreen(onBack = { step = "welcome" }, onCreated = { key ->
-            secretKey = key
-            step = "key"
+            // A password-only vault has no Secret Key to show: straight into the vault.
+            if (key == null) {
+                Session.refresh()
+            } else {
+                secretKey = key
+                step = "key"
+            }
         })
         "key" -> SecretKeyScreen(secretKey) {
             secretKey = ""
@@ -217,22 +238,32 @@ private fun WelcomeScreen(onCreate: () -> Unit, onRestore: () -> Unit) {
 }
 
 @Composable
-private fun CreateScreen(onBack: () -> Unit, onCreated: (String) -> Unit) {
+private fun CreateScreen(onBack: () -> Unit, onCreated: (String?) -> Unit) {
     var password by remember { mutableStateOf("") }
     var again by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    // Default to the strongest: a Secret Key plus the password. "Password only" is the opt-in.
+    var passwordOnly by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val tooShort = password.length < 8
+    // With no Secret Key, the password is the whole defence: demand at least a fair one (2 of 4).
+    val tooWeak = passwordOnly && passwordStrength(password).toInt() < 2
+    val blocked = tooShort || tooWeak
     val mismatch = again.isNotEmpty() && again != password
     val create = {
-        if (!tooShort && !mismatch && again == password && !busy) {
+        if (!blocked && !mismatch && again == password && !busy) {
             busy = true
             scope.launch {
                 try {
-                    val key = Session.work { createVault(password.toByteArray()) }
-                    Keys.saveSecretKey(key)
-                    onCreated(key)
+                    if (passwordOnly) {
+                        Session.work { createVaultPasswordOnly(password.toByteArray()) }
+                        onCreated(null)
+                    } else {
+                        val key = Session.work { createVault(password.toByteArray()) }
+                        Keys.saveSecretKey(key)
+                        onCreated(key)
+                    }
                 } catch (failed: KeycoveException) {
                     error = failed.message
                     busy = false
@@ -242,20 +273,39 @@ private fun CreateScreen(onBack: () -> Unit, onCreated: (String) -> Unit) {
     }
     var stage by rememberSaveable { mutableStateOf(1) }
     FormScreen(stringResource(R.string.create_vault), if (stage == 2) ({ stage = 1; again = "" }) else onBack) {
-        StepDots(stage, 3)
+        StepDots(stage, if (passwordOnly) 2 else 3)
         if (stage == 1) {
-            val next = { if (!tooShort) stage = 2 }
-            Text(stringResource(R.string.create_intro), color = Palette.Dim, style = MaterialTheme.typography.bodyMedium.copy(shadow = TextLift))
+            val next = { if (!blocked) stage = 2 }
+            ChoiceRow(
+                selected = !passwordOnly,
+                title = stringResource(R.string.vault_type_highest),
+                hint = stringResource(R.string.vault_type_highest_hint),
+            ) { passwordOnly = false; error = null }
+            ChoiceRow(
+                selected = passwordOnly,
+                title = stringResource(R.string.vault_type_simple),
+                hint = stringResource(R.string.vault_type_simple_hint),
+            ) { passwordOnly = true; error = null }
+            Text(
+                stringResource(if (passwordOnly) R.string.create_intro_simple else R.string.create_intro),
+                color = Palette.Dim, style = MaterialTheme.typography.bodyMedium.copy(shadow = TextLift),
+            )
             KcField(
                 password, { password = it; error = null }, stringResource(R.string.master_password), secret = true,
                 imeAction = ImeAction.Done, onDone = next,
             )
             if (password.isNotEmpty()) StrengthBar(passwordStrength(password).toInt())
             Text(
-                stringResource(if (tooShort) R.string.password_min else R.string.password_note),
+                stringResource(
+                    when {
+                        tooShort -> R.string.password_min
+                        tooWeak -> R.string.password_weak_only
+                        else -> R.string.password_note
+                    },
+                ),
                 color = Palette.Dim, style = MaterialTheme.typography.bodySmall.copy(shadow = TextLift),
             )
-            PrimaryButton(stringResource(R.string.setup_continue), next, Modifier.fillMaxWidth(), enabled = !tooShort)
+            PrimaryButton(stringResource(R.string.setup_continue), next, Modifier.fillMaxWidth(), enabled = !blocked)
         } else {
             Text(stringResource(R.string.create_again_intro), color = Palette.Dim, style = MaterialTheme.typography.bodyMedium.copy(shadow = TextLift))
             val focus = remember { FocusRequester() }
@@ -267,10 +317,100 @@ private fun CreateScreen(onBack: () -> Unit, onCreated: (String) -> Unit) {
             )
             PrimaryButton(
                 stringResource(R.string.create), create, Modifier.fillMaxWidth(),
-                enabled = !tooShort && again == password, busy = busy,
+                enabled = !blocked && again == password, busy = busy,
             )
         }
     }
+}
+
+/** A tappable radio option: a title, a hint, and a filled dot when it is the one chosen. */
+@Composable
+private fun ChoiceRow(selected: Boolean, title: String, hint: String, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .glass(FieldShape)
+            .border(1.dp, if (selected) Palette.Accent else Color.Transparent, FieldShape)
+            .clickable(onClick = onClick)
+            .padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(
+            if (selected) Icons.Outlined.RadioButtonChecked else Icons.Outlined.RadioButtonUnchecked,
+            null, tint = if (selected) Palette.AccentText else Palette.Dim,
+        )
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall.copy(shadow = TextLift))
+            Text(hint, color = Palette.Dim, style = MaterialTheme.typography.bodySmall.copy(shadow = TextLift))
+        }
+    }
+}
+
+/** A tappable confirmation: a checkbox and a line the person must tick to go on. */
+@Composable
+private fun ConfirmRow(checked: Boolean, text: String, onToggle: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(FieldShape)
+            .clickable(onClick = onToggle)
+            .padding(vertical = 8.dp, horizontal = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(
+            if (checked) Icons.Outlined.CheckBox else Icons.Outlined.CheckBoxOutlineBlank,
+            null, tint = if (checked) Palette.AccentText else Palette.Dim,
+        )
+        Text(text, Modifier.weight(1f), color = Palette.Text, style = MaterialTheme.typography.bodyMedium.copy(shadow = TextLift))
+    }
+}
+
+/** Draws the Secret Key onto a plain card and returns it as PNG bytes, to save as an image. */
+private fun secretKeyImage(secretKey: String): ByteArray {
+    val width = 1080
+    val margin = 72f
+    val background = Paint().apply { color = android.graphics.Color.rgb(17, 18, 24) }
+    val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.rgb(150, 155, 170)
+        textSize = 40f
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+    }
+    val mono = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+        textSize = 58f
+        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+    }
+    // The key wraps onto as many lines as it needs at this width.
+    val maxLineWidth = width - margin * 2
+    val lines = mutableListOf<String>()
+    var line = StringBuilder()
+    for (chunk in secretKey.split("-")) {
+        val candidate = if (line.isEmpty()) chunk else "${line}-$chunk"
+        if (mono.measureText(candidate) > maxLineWidth && line.isNotEmpty()) {
+            lines.add("$line-")
+            line = StringBuilder(chunk)
+        } else {
+            line = StringBuilder(candidate)
+        }
+    }
+    if (line.isNotEmpty()) lines.add(line.toString())
+    val lineHeight = 78f
+    val height = (margin * 2 + 60f + lines.size * lineHeight + 40f).toInt()
+    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), background)
+    canvas.drawText("Keycove · Secret Key", margin, margin + 40f, label)
+    var y = margin + 60f + lineHeight
+    for (text in lines) {
+        canvas.drawText(text, margin, y, mono)
+        y += lineHeight
+    }
+    val out = ByteArrayOutputStream()
+    bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+    bitmap.recycle()
+    return out.toByteArray()
 }
 
 /** Where the person is in a setup: a bar per step, the ones done lit, and "Step 2 of 3". */
@@ -299,27 +439,65 @@ private fun StepDots(step: Int, total: Int) {
 @Composable
 private fun SecretKeyScreen(secretKey: String, onDone: () -> Unit) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    // Three confirmations: this key is critical, so a deliberate acknowledgement before the vault.
+    var confirmed by rememberSaveable { mutableStateOf(listOf(false, false, false)) }
+    val savedFailed = stringResource(R.string.key_image_failed)
+    val savedOk = stringResource(R.string.key_image_saved)
+    // The person picks where the PNG goes; the key waits here meanwhile.
+    val saveImage = rememberLauncherForActivityResult(CreateDocument("image/png")) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            try {
+                val png = secretKeyImage(secretKey)
+                context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(png) }
+                android.widget.Toast.makeText(context, savedOk, android.widget.Toast.LENGTH_SHORT).show()
+            } catch (failed: Exception) {
+                android.widget.Toast.makeText(context, savedFailed.format(failed.message.orEmpty()), android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+    val imageName = stringResource(R.string.key_image_name)
     FormScreen(stringResource(R.string.secret_key), null) {
         StepDots(3, 3)
         Text(stringResource(R.string.secret_key_intro), color = Palette.Dim, style = MaterialTheme.typography.bodyMedium.copy(shadow = TextLift))
         Panel {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(secretKey, fontFamily = GeistMono, fontSize = 17.sp, lineHeight = 26.sp, color = Palette.Text)
-                Row(
-                    Modifier
-                        .clip(FieldShape)
-                        .clickable { Clipboard.copy(context, "Secret Key", secretKey, secret = true) }
-                        .padding(vertical = 6.dp, horizontal = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(Icons.Outlined.ContentCopy, null, tint = Palette.AccentText, modifier = Modifier.size(18.dp))
-                    Text(stringResource(R.string.copy), color = Palette.AccentText, style = MaterialTheme.typography.labelLarge.copy(shadow = TextLift))
+                Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                    Row(
+                        Modifier
+                            .clip(FieldShape)
+                            .clickable { Clipboard.copy(context, "Secret Key", secretKey, secret = true) }
+                            .padding(vertical = 6.dp, horizontal = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(Icons.Outlined.ContentCopy, null, tint = Palette.AccentText, modifier = Modifier.size(18.dp))
+                        Text(stringResource(R.string.copy), color = Palette.AccentText, style = MaterialTheme.typography.labelLarge.copy(shadow = TextLift))
+                    }
+                    Row(
+                        Modifier
+                            .clip(FieldShape)
+                            .clickable { saveImage.launch(imageName) }
+                            .padding(vertical = 6.dp, horizontal = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(Icons.Outlined.Image, null, tint = Palette.AccentText, modifier = Modifier.size(18.dp))
+                        Text(stringResource(R.string.save_image), color = Palette.AccentText, style = MaterialTheme.typography.labelLarge.copy(shadow = TextLift))
+                    }
                 }
             }
         }
         Text(stringResource(R.string.secret_key_note), color = Palette.Dim, style = MaterialTheme.typography.bodySmall.copy(shadow = TextLift))
-        PrimaryButton(stringResource(R.string.saved_it), onDone, Modifier.fillMaxWidth())
+        val checks = listOf(R.string.confirm_wrote_down, R.string.confirm_no_recovery, R.string.confirm_needed_elsewhere)
+        checks.forEachIndexed { index, res ->
+            ConfirmRow(confirmed[index], stringResource(res)) {
+                confirmed = confirmed.toMutableList().also { it[index] = !it[index] }
+            }
+        }
+        PrimaryButton(stringResource(R.string.go_to_vault), onDone, Modifier.fillMaxWidth(), enabled = confirmed.all { it })
     }
 }
 
@@ -424,10 +602,13 @@ private fun RestoreScreen(onBack: () -> Unit) {
             },
         )
     }
+    // Whether the found vault is protected by a Secret Key, so we know whether to ask for one.
+    val needsKey = remember(file) { file?.let { backupNeedsSecretKey(it) } ?: true }
     val restore = restore@{
         val bytes = file ?: return@restore
-        val key = normalizeSecretKey(secretKey)
-        if (key == null) {
+        // A two-secret vault needs its key; a password-only one is opened by the password alone.
+        val key = if (needsKey) normalizeSecretKey(secretKey) else null
+        if (needsKey && key == null) {
             error = badKey
             return@restore
         }
@@ -440,7 +621,8 @@ private fun RestoreScreen(onBack: () -> Unit) {
                     var failure: KeycoveException? = null
                     for (candidate in candidates) {
                         try {
-                            joinFromBackup(candidate, password.toByteArray(), key)
+                            if (key != null) joinFromBackup(candidate, password.toByteArray(), key)
+                            else joinFromBackupPasswordOnly(candidate, password.toByteArray())
                             failure = null
                             break
                         } catch (wrong: KeycoveException.WrongCredentials) {
@@ -449,7 +631,7 @@ private fun RestoreScreen(onBack: () -> Unit) {
                     }
                     failure?.let { throw it }
                 }
-                Keys.saveSecretKey(key)
+                key?.let { Keys.saveSecretKey(it) }
                 source?.let { CloudSync.joined(it) }
                 Session.refresh()
             } catch (failed: KeycoveException) {
@@ -506,7 +688,10 @@ private fun RestoreScreen(onBack: () -> Unit) {
             }
             error?.let { Text(it, color = Palette.Danger, style = MaterialTheme.typography.bodySmall) }
         } else {
-            Text(stringResource(R.string.restore_creds_intro), color = Palette.Dim, style = MaterialTheme.typography.bodyMedium.copy(shadow = TextLift))
+            Text(
+                stringResource(if (needsKey) R.string.restore_creds_intro else R.string.restore_creds_intro_simple),
+                color = Palette.Dim, style = MaterialTheme.typography.bodyMedium.copy(shadow = TextLift),
+            )
             // What was found, a tap goes back to choose again.
             CloudSourceRow(
                 when (source?.provider) {
@@ -520,14 +705,20 @@ private fun RestoreScreen(onBack: () -> Unit) {
                 busy = false,
                 enabled = !busy,
             ) { stage = 1; error = null }
-            KcField(password, { password = it; error = null }, stringResource(R.string.master_password), secret = true)
             KcField(
-                secretKey, { secretKey = it; error = null }, stringResource(R.string.secret_key), mono = true,
-                imeAction = ImeAction.Done, onDone = restore, error = error,
+                password, { password = it; error = null }, stringResource(R.string.master_password), secret = true,
+                imeAction = if (needsKey) ImeAction.Next else ImeAction.Done, onDone = if (needsKey) null else restore,
+                error = if (needsKey) null else error,
             )
+            if (needsKey) {
+                KcField(
+                    secretKey, { secretKey = it; error = null }, stringResource(R.string.secret_key), mono = true,
+                    imeAction = ImeAction.Done, onDone = restore, error = error,
+                )
+            }
             PrimaryButton(
                 stringResource(R.string.restore), restore, Modifier.fillMaxWidth(),
-                enabled = file != null && password.isNotEmpty() && secretKey.isNotBlank(), busy = busy,
+                enabled = file != null && password.isNotEmpty() && (!needsKey || secretKey.isNotBlank()), busy = busy,
             )
         }
     }
@@ -584,17 +775,22 @@ fun UnlockScreen(
     var resetting by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val noKey = stringResource(R.string.secret_key_missing)
+    // A password-only vault is opened by the password alone; a two-secret one needs its key too.
+    val needsKey = remember { vaultNeedsSecretKey() }
     val unlock = unlock@{
         if (password.isEmpty() || busy) return@unlock
-        val key = Keys.secretKey()
-        if (key == null) {
+        val key = if (needsKey) Keys.secretKey() else null
+        if (needsKey && key == null) {
             error = noKey
             return@unlock
         }
         busy = true
         scope.launch {
             try {
-                Session.work { uniffi.keycove_mobile.unlock(password.toByteArray(), key) }
+                Session.work {
+                    if (key != null) uniffi.keycove_mobile.unlock(password.toByteArray(), key)
+                    else unlockPasswordOnly(password.toByteArray())
+                }
                 password = ""
                 onUnlocked()
             } catch (failed: KeycoveException) {
