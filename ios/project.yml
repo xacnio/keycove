@@ -11,7 +11,7 @@ options:
   bundleIdPrefix: dev.xacnio
   deploymentTarget:
     iOS: "15.0"
-    watchOS: "8.0"
+    watchOS: "9.0"
   developmentLanguage: en
   createIntermediateGroups: true
   groupSortPosition: top
