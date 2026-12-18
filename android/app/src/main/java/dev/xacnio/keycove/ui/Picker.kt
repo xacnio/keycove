@@ -71,10 +71,11 @@ fun PickerScreen(
     onPick: (Item) -> Unit,
     onClose: () -> Unit,
     pickable: (Item) -> Boolean = { it.kind == "login" },
+    initialQuery: String = "",
 ) {
     BackHandler(onBack = onClose)
     val all by Session.itemList.collectAsState()
-    var query by remember { mutableStateOf("") }
+    var query by remember { mutableStateOf(initialQuery) }
     val logins = remember(all) { all.filter(pickable) }
     val found = remember(logins, query) { if (query.isBlank()) emptyList() else logins.filter { it.fits(query) } }
     Column(Modifier.fillMaxSize().navigationBarsPadding()) {

@@ -124,6 +124,10 @@
     <string name="no_match_here">Bunun için kayıtlı giriş yok. Aşağıdan birini seç ya da ara.</string>
     <string name="close">Kapat</string>
     <string name="code_copied">Tek kullanımlık kod kopyalandı</string>
+    <string name="password_copied">Parola kopyalandı</string>
+    <string name="process_text_title">Girişlerin</string>
+    <string name="process_text_subtitle">Parolasını kopyalamak için birini seç</string>
+    <string name="process_text_unlock">Parola kopyalamak için kilidi aç</string>
     <string name="could_not_fill">Keycove bu forma yazamadı. Parolayı Keycove’dan kopyala.</string>
     <string name="save_login_q">Bu giriş kaydedilsin mi?</string>
     <string name="save_login_text">Keycove onu %1$s için saklar ve bir dahaki sefere doldurur.</string>

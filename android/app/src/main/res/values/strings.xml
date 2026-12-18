@@ -129,6 +129,10 @@
     <string name="no_match_here">No login saved for this yet. Pick one below or search.</string>
     <string name="close">Close</string>
     <string name="code_copied">One-time code copied</string>
+    <string name="password_copied">Password copied</string>
+    <string name="process_text_title">Your logins</string>
+    <string name="process_text_subtitle">Pick one to copy its password</string>
+    <string name="process_text_unlock">Unlock to copy a password</string>
     <string name="could_not_fill">Keycove couldn’t type into this form. Copy the password from Keycove instead.</string>
     <string name="save_login_q">Save this login?</string>
     <string name="save_login_text">Keycove keeps it for %1$s and fills it next time.</string>
