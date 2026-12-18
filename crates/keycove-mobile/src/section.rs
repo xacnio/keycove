@@ -13,6 +13,15 @@ use zeroize::Zeroize;
 /// The shortest section password.
 const MIN_CHARS: usize = 8;
 
+/// The Secret Key a section needs, or `None` for a password-only vault (which has none).
+fn section_secret_key(vault: &keycove_core::UnlockedVault, text: &str) -> Result<Option<AccountSecretKey>> {
+    if vault.needs_secret_key() {
+        Ok(Some(secret_key(text)?))
+    } else {
+        Ok(None)
+    }
+}
+
 fn secret_key(text: &str) -> Result<AccountSecretKey> {
     AccountSecretKey::parse(text).map_err(|_| KeycoveError::Failed(t("Secret Key not found on this device.").into()))
 }
@@ -50,10 +59,10 @@ pub fn unlock_section(password: Vec<u8>, secret_key_text: String) -> Result<()> 
     if password.is_empty() {
         return Err(KeycoveError::Failed(t("Enter your section password.").into()));
     }
-    let key = secret_key(&secret_key_text)?;
     with_vault(|vault| {
+        let key = section_secret_key(vault, &secret_key_text)?;
         let params = vault.section_params().ok_or_else(|| KeycoveError::Failed(t("There is no protected section.").into()))?;
-        let derived = SectionPassword::derive(params, &password, &key).map_err(failed)?;
+        let derived = SectionPassword::derive_opt(params, &password, key.as_ref()).map_err(failed)?;
         vault.unlock_section(&derived).map_err(failed)
     })
 }
@@ -98,12 +107,12 @@ fn new_password(password: Vec<u8>, confirm: Vec<u8>, secret_key_text: &str, vaul
     if password.expose() != confirm.expose() {
         return Err(KeycoveError::Failed(t("Passwords don’t match.").into()));
     }
-    let key = secret_key(secret_key_text)?;
+    let key = section_secret_key(vault, secret_key_text)?;
     // The same password as the vault's would make the second lock open with the first.
-    if vault.verify_password(&password, &key).unwrap_or(false) {
+    if vault.verify_password_opt(&password, key.as_ref()).unwrap_or(false) {
         return Err(KeycoveError::Failed(t("Choose a password different from your master password.").into()));
     }
-    SectionPassword::new(&password, &key).map_err(failed)
+    SectionPassword::new_opt(&password, key.as_ref()).map_err(failed)
 }
 
 /// Makes the section and moves the technical items into it; returns how many moved. The

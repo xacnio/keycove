@@ -182,6 +182,39 @@ pub fn create_vault(password: Vec<u8>) -> Result<String> {
     })
 }
 
+/// Makes a vault protected by the master password alone — no Secret Key to show or keep. The
+/// master password is then the only thing protecting it, so the caller should require a strong one.
+#[uniffi::export]
+pub fn create_vault_password_only(password: Vec<u8>) -> Result<()> {
+    let password = secret(password);
+    with_state(|state| {
+        std::fs::create_dir_all(&state.dir).map_err(|error| KeycoveError::Failed(error.to_string()))?;
+        let vault = Vault::create_password_only(&vault_path(state), &password, keycove_crypto::KdfParams::RECOMMENDED)?;
+        state.vault = Some(vault);
+        Ok(())
+    })
+}
+
+/// Whether the vault on this phone is protected by a Secret Key, so the UI knows whether to ask
+/// for one at unlock. False for a password-only vault.
+#[uniffi::export]
+pub fn vault_needs_secret_key() -> bool {
+    with_state(|state| {
+        if let Some(vault) = &state.vault {
+            return Ok(vault.needs_secret_key());
+        }
+        Ok(Vault::open(&vault_path(state))?.needs_secret_key())
+    })
+    .unwrap_or(true)
+}
+
+/// Whether the vault in a backup (or sync snapshot) is protected by a Secret Key, so the restore
+/// screen knows whether to ask for one. Readable before the password.
+#[uniffi::export]
+pub fn backup_needs_secret_key(backup: Vec<u8>) -> bool {
+    sync::snapshot_needs_secret_key(&backup).unwrap_or(true)
+}
+
 /// Whether the text is a Secret Key (any case, with or without dashes), normalised.
 #[uniffi::export]
 pub fn normalize_secret_key(text: String) -> Option<String> {
@@ -197,6 +230,19 @@ pub fn join_from_backup(backup: Vec<u8>, password: Vec<u8>, secret_key: String) 
     with_state(|state| {
         std::fs::create_dir_all(&state.dir).map_err(|error| KeycoveError::Failed(error.to_string()))?;
         let vault = Vault::join(&vault_path(state), &backup, &password, &secret_key)?;
+        state.vault = Some(vault);
+        Ok(())
+    })
+}
+
+/// Sets up this phone from a password-only vault's backup or snapshot, with its master password
+/// and no Secret Key.
+#[uniffi::export]
+pub fn join_from_backup_password_only(backup: Vec<u8>, password: Vec<u8>) -> Result<()> {
+    let password = secret(password);
+    with_state(|state| {
+        std::fs::create_dir_all(&state.dir).map_err(|error| KeycoveError::Failed(error.to_string()))?;
+        let vault = Vault::join_opt(&vault_path(state), &backup, &password, None)?;
         state.vault = Some(vault);
         Ok(())
     })
@@ -218,6 +264,21 @@ pub fn unlock(password: Vec<u8>, secret_key: String) -> Result<()> {
         }
         let vault = Vault::open(&vault_path(state))?;
         let unlocked = vault.unlock(&password, &secret_key).map_err(|failed| KeycoveError::from(failed.error))?;
+        state.vault = Some(unlocked);
+        Ok(())
+    })
+}
+
+/// Unlocks a password-only vault, with the master password and no Secret Key.
+#[uniffi::export]
+pub fn unlock_password_only(password: Vec<u8>) -> Result<()> {
+    let password = secret(password);
+    with_state(|state| {
+        if state.vault.is_some() {
+            return Ok(());
+        }
+        let vault = Vault::open(&vault_path(state))?;
+        let unlocked = vault.unlock_opt(&password, None).map_err(|failed| KeycoveError::from(failed.error))?;
         state.vault = Some(unlocked);
         Ok(())
     })
