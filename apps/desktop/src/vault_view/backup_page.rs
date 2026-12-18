@@ -190,6 +190,7 @@ impl VaultView {
                     )
                     .child(
                         primary_button("save-backup", t("Back up…"))
+                            .flex_none()
                             .on_click(cx.listener(|this, _, window, cx| this.save_backup(window, cx))),
                     ),
             )
@@ -217,6 +218,7 @@ impl VaultView {
                             .child(div().flex_1().flex().child(state.password.clone()))
                             .child(
                                 theme::secondary_button("export-csv")
+                                    .flex_none()
                                     .child(icon("Upload", DIM, 13.))
                                     .child(t("Export…"))
                                     .on_click(cx.listener(|this, _, window, cx| this.export_csv(window, cx))),

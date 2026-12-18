@@ -21,6 +21,7 @@ pub(super) enum Section {
     Security,
     Sync,
     Import,
+    Backup,
     Browser,
     Appearance,
     App,
@@ -28,13 +29,15 @@ pub(super) enum Section {
 }
 
 impl Section {
-    const ALL: [Section; 7] = [Self::Security, Self::Sync, Self::Import, Self::Browser, Self::Appearance, Self::App, Self::About];
+    const ALL: [Section; 8] =
+        [Self::Security, Self::Sync, Self::Import, Self::Backup, Self::Browser, Self::Appearance, Self::App, Self::About];
 
     fn glyph(self) -> &'static str {
         match self {
             Self::Security => "Shield",
             Self::Sync => "Cloud",
             Self::Import => "Download",
+            Self::Backup => "Upload",
             Self::Browser => "Globe",
             Self::Appearance => "Palette",
             Self::App => "Monitor",
@@ -45,8 +48,9 @@ impl Section {
     fn label(self) -> &'static str {
         match self {
             Self::Security => t("Security"),
-            Self::Sync => t("Sync and backup"),
+            Self::Sync => t("Sync"),
             Self::Import => t("Import"),
+            Self::Backup => t("Backup and export"),
             Self::Browser => t("Browser"),
             Self::Appearance => t("Appearance"),
             Self::App => t("App"),
@@ -59,6 +63,7 @@ impl Section {
             Self::Security => "security",
             Self::Sync => "sync",
             Self::Import => "import",
+            Self::Backup => "backup",
             Self::Browser => "browser",
             Self::Appearance => "appearance",
             Self::App => "app",
@@ -584,8 +589,9 @@ impl VaultView {
             .into_iter()
             .flatten()
             .collect(),
-            Section::Sync => vec![self.render_sync(cx), self.render_backup(cx)],
+            Section::Sync => vec![self.render_sync(cx)],
             Section::Import => vec![self.render_import(cx)],
+            Section::Backup => vec![self.render_backup(cx)],
             Section::Browser => vec![self.render_browsers(cx), self.render_never_save(cx), self.render_site_icons(cx)],
             Section::App => [
                 Some(self.render_language(cx)),
