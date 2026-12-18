@@ -181,10 +181,10 @@ fun SiteScreen(site: String, onOpen: (Item) -> Unit, onAdd: () -> Unit, onBack: 
     LaunchedEffect(dragging) {
         if (dragging == null) return@LaunchedEffect
         while (dragging != null) {
-            if (autoScroll != 0f) {
-                grid.scrollBy(autoScroll)
-                reorder()
-            }
+            // Only scroll here: the list glides smoothly under the floating card. The card drops into a
+            // new slot when the finger moves onto one (onDrag), not on every scrolled frame — otherwise
+            // its gap keeps jumping around and the scroll feels broken.
+            if (autoScroll != 0f) grid.scrollBy(autoScroll)
             withFrameNanos { }
         }
     }
