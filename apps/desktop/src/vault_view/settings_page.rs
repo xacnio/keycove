@@ -93,6 +93,8 @@ pub(super) struct State {
     hello_enabled: bool,
     pub(super) scroll: gpui::ScrollHandle,
     hello_busy: bool,
+    /// When the system last answered an enable: a toggle right after is ignored.
+    hello_answered: Option<std::time::Instant>,
     hello_message: Option<(SharedString, bool)>,
     /// Read from the registry once; the registry is the truth.
     autostart: bool,
@@ -161,6 +163,7 @@ impl State {
                 }
             }
         }));
+        VaultView::watch_system_keys(cx);
         let shortcut_focus = cx.focus_handle();
         // Clicking elsewhere while recording gives the old shortcut back.
         subscriptions.push(cx.on_blur(&shortcut_focus, window, |this: &mut VaultView, _, cx| this.stop_recording(cx)));
@@ -181,6 +184,7 @@ impl State {
                 hello_enabled: crate::hello::is_enabled(crate::hello::Slot::Vault),
                 scroll: gpui::ScrollHandle::new(),
                 hello_busy: false,
+                hello_answered: None,
                 hello_message: None,
                 autostart: crate::platform::autostart_enabled(),
                 autostart_error: None,
@@ -252,14 +256,16 @@ impl VaultView {
     fn toggle_hello(&mut self, cx: &mut Context<Self>) {
         crate::motion::flipped();
         let page = &mut self.settings_page;
-        if page.hello_busy {
+        // The system's dialog closes on Enter, and that key can land on this toggle, still focused:
+        // a toggle right after the dialog answered is that key, not a choice.
+        if page.hello_busy || page.hello_answered.is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(1200)) {
             return;
         }
         page.hello_message = None;
         if page.hello_enabled {
             crate::hello::disable(crate::hello::Slot::Vault);
             page.hello_enabled = false;
-            page.hello_message = Some((t("Windows Hello turned off").into(), true));
+            page.hello_message = Some((crate::hello::say(t("Windows Hello turned off")).into(), true));
             cx.notify();
             return;
         }
@@ -278,10 +284,11 @@ impl VaultView {
             let _ = this.update(cx, |this, cx| {
                 let page = &mut this.settings_page;
                 page.hello_busy = false;
+                page.hello_answered = Some(std::time::Instant::now());
                 match result {
                     Ok(()) => {
                         page.hello_enabled = true;
-                        page.hello_message = Some((t("You can now use Windows Hello on the lock screen").into(), true));
+                        page.hello_message = Some((crate::hello::say(t("You can now use Windows Hello on the lock screen")).into(), true));
                     }
                     Err(error) => page.hello_message = Some((error.into(), false)),
                 }
@@ -540,7 +547,7 @@ impl VaultView {
         let sections: Vec<AnyElement> = match current {
             Section::Security => [
                 Some(self.render_security(cx)),
-                Some(self.render_hello(cx)),
+                self.render_hello(cx),
                 Some(self.render_section_settings(cx)),
                 self.render_ssh_agent(cx),
                 Some(self.render_password(cx)),
@@ -552,12 +559,15 @@ impl VaultView {
             Section::Sync => vec![self.render_sync(cx), self.render_backup(cx)],
             Section::Import => vec![self.render_import(cx)],
             Section::Browser => vec![self.render_browsers(cx), self.render_never_save(cx), self.render_site_icons(cx)],
-            Section::App => vec![
-                self.render_language(cx),
+            Section::App => [
+                Some(self.render_language(cx)),
                 self.render_quick_settings(cx),
-                self.render_menu(cx),
+                Some(self.render_menu(cx)),
                 self.render_background(cx),
-            ],
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
             Section::Appearance => vec![
                 self.render_accent(cx),
                 self.render_app_icon(cx),
@@ -672,8 +682,20 @@ impl VaultView {
                 .child(row(t("Clear clipboard"), t("Remove copied passwords from the clipboard after this long."), clipboard))
                 .child(row(t("Hide password"), t("Hide revealed passwords again after this long."), reveal))
                 .child(row(
-                    t("Lock with Windows"),
-                    t("Lock the vault when you press Win+L, lock the screen, or put your computer to sleep."),
+                    if cfg!(windows) {
+                        t("Lock with Windows")
+                    } else if cfg!(target_os = "macos") {
+                        t("Lock with your Mac")
+                    } else {
+                        t("Lock with the screen")
+                    },
+                    if cfg!(windows) {
+                        t("Lock the vault when you press Win+L, lock the screen, or put your computer to sleep.")
+                    } else if cfg!(target_os = "macos") {
+                        t("Lock the vault when you lock your Mac’s screen, another user takes it over, or it goes to sleep.")
+                    } else {
+                        t("Lock the vault when you lock the screen or the computer goes to sleep.")
+                    },
                     vec![
                         theme::tabbable(div().id("lock-with-system"))
                             .cursor_pointer()
@@ -702,7 +724,14 @@ impl VaultView {
         cx.notify();
     }
 
-    fn render_background(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// Keeping Keycove in the tray (the menu bar on macOS) and starting it at sign-in. On Linux
+    /// only when a panel shows tray icons: otherwise a closed window could not be brought back.
+    fn render_background(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let linux = cfg!(all(unix, not(target_os = "macos")));
+        if linux && !crate::shell::tray_shown() {
+            return None;
+        }
+        let mac = cfg!(target_os = "macos");
         let page = &self.settings_page;
         let row = |id: &'static str, on: bool, label: &'static str, hint: &'static str| {
             theme::tabbable(div().id(id))
@@ -716,14 +745,19 @@ impl VaultView {
                 .child(
                     div()
                         .flex_1()
+                        .min_w_0()
                         .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child(label))
                         .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(hint)),
                 )
         };
-        section(
+        Some(section(
             "Monitor",
             t("Run in the background"),
-            t("Keycove can stay in the system tray next to the clock when you close the window."),
+            if mac {
+                t("Keycove can stay in the menu bar when you close the window.")
+            } else {
+                t("Keycove can stay in the system tray next to the clock when you close the window.")
+            },
             div()
                 .flex()
                 .flex_col()
@@ -731,8 +765,14 @@ impl VaultView {
                     row(
                         "close-to-tray",
                         self.settings.close_to_tray,
-                        t("Keep running in the system tray when closed"),
-                        t("The browser extension and auto-lock keep working. To quit, right-click the tray icon and choose Quit."),
+                        if mac { t("Keep running in the menu bar when closed") } else { t("Keep running in the system tray when closed") },
+                        if mac {
+                            t("The browser extension and auto-lock keep working. To quit, click the menu bar icon and choose Quit.")
+                        } else if linux {
+                            t("Closing sends the window down to the dock; the browser extension and auto-lock keep working. To quit, open the tray icon's menu and choose Quit.")
+                        } else {
+                            t("The browser extension and auto-lock keep working. To quit, right-click the tray icon and choose Quit.")
+                        },
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.set_setting(cx, |settings| settings.close_to_tray = !settings.close_to_tray)
@@ -742,8 +782,14 @@ impl VaultView {
                     row(
                         "autostart",
                         page.autostart,
-                        t("Start with Windows"),
-                        t("When you sign in, Keycove starts locked in the system tray without opening a window."),
+                        if mac { t("Open at login") } else if linux { t("Start at sign-in") } else { t("Start with Windows") },
+                        if mac {
+                            t("When you log in, Keycove starts locked in the menu bar without opening a window.")
+                        } else if linux {
+                            t("When you sign in, Keycove starts locked, its window down in the dock.")
+                        } else {
+                            t("When you sign in, Keycove starts locked in the system tray without opening a window.")
+                        },
                     )
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_autostart(cx))),
                 )
@@ -751,7 +797,7 @@ impl VaultView {
                     div().pt(px(4.)).text_size(px(12.)).text_color(rgb(DANGER)).child(error.clone())
                 }))
                 .into_any_element(),
-        )
+        ))
     }
 
     fn toggle_nav(&mut self, ids: Vec<&'static str>, show: bool, cx: &mut Context<Self>) {
@@ -830,9 +876,17 @@ impl VaultView {
         let current = self.settings.motion;
         let hint = match current {
             Motion::System if crate::motion::system_reduced() => {
-                t("Animation effects are off in Windows, so Keycove opens without animations.")
+                if cfg!(windows) {
+                    t("Animation effects are off in Windows, so Keycove opens without animations.")
+                } else if cfg!(target_os = "macos") {
+                    t("Reduce motion is on in macOS, so Keycove opens without animations.")
+                } else {
+                    t("Animations are off on your desktop, so Keycove opens without animations.")
+                }
             }
-            Motion::System => t("Follows the Windows “Animation effects” setting, which is currently on."),
+            Motion::System if cfg!(windows) => t("Follows the Windows “Animation effects” setting, which is currently on."),
+            Motion::System if cfg!(target_os = "macos") => t("Follows Reduce motion in macOS Accessibility settings, which is currently off."),
+            Motion::System => t("Follows your desktop’s animation setting, which is currently on."),
             Motion::Full => t("Items, pages, and notifications appear with a brief transition."),
             Motion::Reduced => t("Everything appears in place without sliding or fading."),
         };
@@ -854,14 +908,22 @@ impl VaultView {
         )
     }
 
-    fn render_hello(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// Windows Hello, Touch ID, or on Linux the system's own authentication (polkit: the
+    /// password, or a fingerprint where sign-in takes one).
+    fn render_hello(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let page = &self.settings_page;
         let body = match page.hello_available {
             None => div().text_size(px(12.)).text_color(rgb(MUTE)).child(t("Checking…")),
             Some(false) => div()
                 .text_size(px(12.))
                 .text_color(rgb(MUTE))
-                .child(t("Windows Hello isn’t set up on this computer. Add a PIN, face, or fingerprint under Settings › Accounts › Sign-in options.")),
+                .child(if cfg!(target_os = "macos") {
+                    t("Touch ID isn’t set up on this Mac. Add a fingerprint in System Settings › Touch ID & Password.")
+                } else if cfg!(unix) {
+                    t("Keycove’s system permission isn’t installed. Copy dev.xacnio.keycove.policy, which comes with Keycove, to /usr/share/polkit-1/actions/ (this needs administrator rights), then open the settings again.")
+                } else {
+                    t("Windows Hello isn’t set up on this computer. Add a PIN, face, or fingerprint under Settings › Accounts › Sign-in options.")
+                }),
             Some(true) => {
                 let on = page.hello_enabled;
                 div()
@@ -878,17 +940,24 @@ impl VaultView {
                             .child(
                                 div()
                                     .flex_1()
+                                    .min_w_0()
                                     .child(
                                         div()
                                             .text_size(px(12.5))
                                             .font_weight(FontWeight::MEDIUM)
-                                            .child(if page.hello_busy { t("Waiting for Windows Hello…") } else { t("Unlock with Windows Hello") }),
+                                            .child(if page.hello_busy { crate::hello::say(t("Waiting for Windows Hello…")) } else { crate::hello::say(t("Unlock with Windows Hello")) }),
                                     )
                                     .child(
                                         div()
                                             .text_size(px(11.))
                                             .text_color(rgb(MUTE))
-                                            .child(t("The key stays in the TPM and requires your face, fingerprint, or PIN. You can always use your master password.")),
+                                            .child(if cfg!(target_os = "macos") {
+                                                t("The key stays in this Mac’s keychain and opens only after Touch ID. You can always use your master password.")
+                                            } else if cfg!(unix) {
+                                                t("The key stays in your keyring and opens only after the system confirms it’s you: your password, or your fingerprint if you sign in with it. You can always use your master password.")
+                                            } else {
+                                                t("The key stays in the TPM and requires your face, fingerprint, or PIN. You can always use your master password.")
+                                            }),
                                     ),
                             )
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_hello(cx))),
@@ -901,12 +970,18 @@ impl VaultView {
                     }))
             }
         };
-        section(
-            "Hello",
-            "Windows Hello",
-            t("Unlock with your face or fingerprint without entering your master password every time."),
+        Some(section(
+            crate::hello::GLYPH,
+            crate::hello::title(),
+            if cfg!(windows) {
+                t("Unlock with your face or fingerprint without entering your master password every time.")
+            } else if cfg!(all(unix, not(target_os = "macos"))) {
+                t("Unlock with your computer’s password or fingerprint instead of the master password.")
+            } else {
+                t("Unlock with your fingerprint without entering your master password every time.")
+            },
             body.into_any_element(),
-        )
+        ))
     }
 
     fn render_browsers(&self, cx: &mut Context<Self>) -> AnyElement {

@@ -1,0 +1,106 @@
+# Keycove's AutoFill extension for macOS. `xcodegen generate` writes KeycoveMac.xcodeproj from this file;
+# scripts/macos-app.sh builds it and puts it inside Keycove.app (Contents/PlugIns). The app itself is
+# the Rust desktop app; this project holds only the extension.
+#
+# The extension does not open the vault: it asks the running Keycove app over a socket in the App
+# Group folder the two share (apps/desktop/src/bridge.rs, `autofill`).
+name: KeycoveMac
+
+options:
+  bundleIdPrefix: dev.xacnio
+  deploymentTarget:
+    macOS: "13.0"
+  developmentLanguage: en
+  createIntermediateGroups: true
+
+configFiles:
+  Debug: Config.xcconfig
+  Release: Config.xcconfig
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    MACOSX_DEPLOYMENT_TARGET: "13.0"
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_HARDENED_RUNTIME: YES
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+
+targets:
+  # Only for its provisioning profile: see KeycoveShell/main.swift.
+  KeycoveShell:
+    type: application
+    platform: macOS
+    # Lets Xcode turn App Groups on for the App ID and register the group with the team, so the
+    # group lands in the provisioning profile (macOS then lets the app into it without asking).
+    attributes:
+      SystemCapabilities:
+        com.apple.ApplicationGroups.Mac:
+          enabled: 1
+    sources:
+      - path: KeycoveShell
+    info:
+      path: KeycoveShell/Info.plist
+      properties:
+        CFBundleDisplayName: Keycove
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+    entitlements:
+      path: KeycoveShell/KeycoveShell.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.dev.xacnio.keycove
+        # The app needs the AutoFill entitlement too: macOS lists the extension in System Settings
+        # only when the app around it holds it as well.
+        com.apple.developer.authentication-services.autofill-credential-provider: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.xacnio.keycove.desktop
+        # A plain tool-like app; no sandbox, as the real one has none.
+        ENABLE_APP_SANDBOX: NO
+
+  KeycoveAutofill:
+    type: app-extension
+    platform: macOS
+    # Lets Xcode turn App Groups on for the App ID and register the group with the team, so the
+    # group lands in the provisioning profile (macOS then lets the app into it without asking).
+    attributes:
+      SystemCapabilities:
+        com.apple.ApplicationGroups.Mac:
+          enabled: 1
+    sources:
+      - path: KeycoveAutofill
+        excludes:
+          - "Info.plist"
+          - "KeycoveAutofill.entitlements"
+    dependencies:
+      - sdk: AuthenticationServices.framework
+    info:
+      path: KeycoveAutofill/Info.plist
+      properties:
+        CFBundleDisplayName: Keycove
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        # The folder the app and the extension share, where the app's socket is.
+        KeycoveAppGroup: group.dev.xacnio.keycove
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.authentication-services-credential-provider-ui
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).CredentialProviderViewController
+          NSExtensionAttributes:
+            ASCredentialProviderExtensionCapabilities:
+              ProvidesPasswords: true
+              # Sign-in and registration (macOS 14+), one-time codes (macOS 15+).
+              ProvidesPasskeys: true
+              ProvidesOneTimeCodes: true
+    entitlements:
+      path: KeycoveAutofill/KeycoveAutofill.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.application-groups:
+          - group.dev.xacnio.keycove
+        com.apple.developer.authentication-services.autofill-credential-provider: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.xacnio.keycove.desktop.autofill
+        INFOPLIST_KEY_NSHumanReadableCopyright: "© 2026 Alperen Çetin"

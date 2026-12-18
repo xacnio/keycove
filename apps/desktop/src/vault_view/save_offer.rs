@@ -245,6 +245,7 @@ impl VaultView {
             crate::platform::dark_frame(window);
             crate::platform::exclude_from_capture(window);
             crate::platform::keep_on_top(window);
+            crate::platform::hide_window_buttons(window);
             let username_input = cx.new(|cx| {
                 let mut input = InputState::new(window, cx).placeholder(t("No username"));
                 input.set_value(username.expose().to_owned(), window, cx);

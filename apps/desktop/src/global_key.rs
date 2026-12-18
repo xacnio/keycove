@@ -1,8 +1,9 @@
 //! The shortcut that opens quick search from any program, and what the system tells about the
 //! window the person was in: its program and title, for putting that program's logins first.
 //!
-//! Windows registers the shortcut with `RegisterHotKey` on a thread of its own. macOS and Linux
-//! come later; there the shortcut reports itself unavailable.
+//! Windows registers the shortcut with `RegisterHotKey` on a thread of its own. macOS registers
+//! it with Carbon's `RegisterEventHotKey`, which needs no Accessibility permission. Linux asks
+//! the desktop portal on Wayland and grabs the keys on X11 (`global_key/linux.rs`).
 
 use keycove_i18n::t;
 use futures::channel::mpsc::UnboundedSender;
@@ -38,16 +39,29 @@ impl Shortcut {
             key if key.len() == 1 && key.chars().all(|c| c.is_ascii_alphanumeric()) => key.to_ascii_uppercase(),
             _ => return Err(t("Choose Space, a letter (A–Z), or a number.")),
         };
+        // macOS: Option (with or without Shift) types a character in every app.
+        if cfg!(target_os = "macos") && !(ctrl || win) {
+            return Err(t("Also hold down Control or Command. Option alone types special characters."));
+        }
         if !(ctrl || alt || win) {
+            if cfg!(target_os = "linux") {
+                return Err(t("Also hold down Ctrl, Alt, or Super."));
+            }
             return Err(t("Also hold down Ctrl, Alt, or the Windows key."));
         }
         Ok(Self { ctrl, alt, shift, win, key })
     }
 
     /// The keys one by one, for drawing them as key caps: "Ctrl", "Shift", "Space".
+    /// macOS names them its own way and in its own order: "Control", "Option", "Shift", "Command".
     pub fn parts(&self) -> Vec<&str> {
         let mut parts = Vec::new();
-        for (on, name) in [(self.ctrl, "Ctrl"), (self.alt, "Alt"), (self.shift, "Shift"), (self.win, "Win")] {
+        let names = if cfg!(target_os = "macos") {
+            [(self.ctrl, "Control"), (self.alt, "Option"), (self.shift, "Shift"), (self.win, "Command")]
+        } else {
+            [(self.ctrl, "Ctrl"), (self.alt, "Alt"), (self.shift, "Shift"), (self.win, if cfg!(target_os = "linux") { "Super" } else { "Win" })]
+        };
+        for (on, name) in names {
             if on {
                 parts.push(name);
             }
@@ -391,7 +405,316 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+mod imp {
+    use super::{Pressed, Shortcut};
+    use futures::channel::mpsc::UnboundedSender;
+    use keycove_core::apps::{Focus, Platform};
+    use keycove_i18n::t;
+    use objc::runtime::Object;
+    use objc::{class, msg_send, sel, sel_impl};
+    use std::ffi::{CStr, c_void};
+
+    type OSStatus = i32;
+    type EventTargetRef = *mut c_void;
+    type EventHandlerRef = *mut c_void;
+    type EventHotKeyRef = *mut c_void;
+    type EventHandler = extern "C" fn(call: *mut c_void, event: *mut c_void, data: *mut c_void) -> OSStatus;
+
+    #[repr(C)]
+    struct EventHotKeyID {
+        signature: u32,
+        id: u32,
+    }
+
+    #[repr(C)]
+    struct EventTypeSpec {
+        class: u32,
+        kind: u32,
+    }
+
+    #[link(name = "Carbon", kind = "framework")]
+    unsafe extern "C" {
+        fn GetApplicationEventTarget() -> EventTargetRef;
+        fn InstallEventHandler(
+            target: EventTargetRef,
+            handler: EventHandler,
+            count: usize,
+            types: *const EventTypeSpec,
+            data: *mut c_void,
+            out: *mut EventHandlerRef,
+        ) -> OSStatus;
+        fn RemoveEventHandler(handler: EventHandlerRef) -> OSStatus;
+        fn RegisterEventHotKey(
+            key: u32,
+            modifiers: u32,
+            id: EventHotKeyID,
+            target: EventTargetRef,
+            options: u32,
+            out: *mut EventHotKeyRef,
+        ) -> OSStatus;
+        fn UnregisterEventHotKey(hotkey: EventHotKeyRef) -> OSStatus;
+    }
+
+    /// 'keyb' and kEventHotKeyPressed.
+    const KEYBOARD_EVENTS: u32 = u32::from_be_bytes(*b"keyb");
+    const HOT_KEY_PRESSED: u32 = 5;
+    /// Carbon's cmdKey, shiftKey, optionKey and controlKey.
+    const COMMAND: u32 = 1 << 8;
+    const SHIFT: u32 = 1 << 9;
+    const OPTION: u32 = 1 << 11;
+    const CONTROL: u32 = 1 << 12;
+    /// eventHotKeyExistsErr: another app registered the same keys.
+    const TAKEN: OSStatus = -9878;
+
+    /// The registration and its handler, undone on drop. Made and dropped on the main thread,
+    /// where Carbon delivers the presses.
+    pub struct Handle {
+        hotkey: EventHotKeyRef,
+        handler: EventHandlerRef,
+        sender: *mut UnboundedSender<Pressed>,
+    }
+
+    // SAFETY: the pointers are only used on the main thread (`apply` runs there); the mutex that
+    // keeps the handle only needs to move it.
+    unsafe impl Send for Handle {}
+
+    impl Drop for Handle {
+        fn drop(&mut self) {
+            // SAFETY: both were made by `register` and are undone once; the handler is gone
+            // before the sender it reads is freed.
+            unsafe {
+                if !self.hotkey.is_null() {
+                    UnregisterEventHotKey(self.hotkey);
+                }
+                if !self.handler.is_null() {
+                    RemoveEventHandler(self.handler);
+                }
+                drop(Box::from_raw(self.sender));
+            }
+        }
+    }
+
+    /// The ANSI keyboard's virtual key codes (kVK_ANSI_*, kVK_Space).
+    fn virtual_key(key: &str) -> Option<u32> {
+        let code = match key {
+            "Space" => 0x31,
+            "A" => 0x00, "S" => 0x01, "D" => 0x02, "F" => 0x03, "H" => 0x04, "G" => 0x05, "Z" => 0x06,
+            "X" => 0x07, "C" => 0x08, "V" => 0x09, "B" => 0x0B, "Q" => 0x0C, "W" => 0x0D, "E" => 0x0E,
+            "R" => 0x0F, "Y" => 0x10, "T" => 0x11, "O" => 0x1F, "U" => 0x20, "I" => 0x22, "P" => 0x23,
+            "L" => 0x25, "J" => 0x26, "K" => 0x28, "N" => 0x2D, "M" => 0x2E,
+            "1" => 0x12, "2" => 0x13, "3" => 0x14, "4" => 0x15, "6" => 0x16, "5" => 0x17, "9" => 0x19,
+            "7" => 0x1A, "8" => 0x1C, "0" => 0x1D,
+            _ => return None,
+        };
+        Some(code)
+    }
+
+    /// Option takes the place of AltGr on macOS, and the shortcut always holds Control or Command
+    /// besides: nothing to clash with.
+    pub fn altgr_char(_: &str, _: bool) -> Option<char> {
+        None
+    }
+
+    extern "C" fn pressed(_: *mut c_void, _: *mut c_void, data: *mut c_void) -> OSStatus {
+        // SAFETY: `data` is the handle's sender, freed only after this handler is removed.
+        let sender = unsafe { &*(data as *const UnboundedSender<Pressed>) };
+        // Read now, before Keycove's own window takes the front.
+        let _ = sender.unbounded_send(focused());
+        0
+    }
+
+    pub fn register(shortcut: &Shortcut, sender: UnboundedSender<Pressed>) -> Result<Handle, String> {
+        let key = virtual_key(&shortcut.key).ok_or(t("This key can’t be used."))?;
+        let mut modifiers = 0;
+        for (on, flag) in [(shortcut.ctrl, CONTROL), (shortcut.alt, OPTION), (shortcut.shift, SHIFT), (shortcut.win, COMMAND)] {
+            if on {
+                modifiers |= flag;
+            }
+        }
+        if modifiers == 0 {
+            return Err(t("At least one modifier key is required.").into());
+        }
+        let mut handle = Handle { hotkey: std::ptr::null_mut(), handler: std::ptr::null_mut(), sender: Box::into_raw(Box::new(sender)) };
+        let types = [EventTypeSpec { class: KEYBOARD_EVENTS, kind: HOT_KEY_PRESSED }];
+        // SAFETY: called on the main thread; the handler and the sender it is given live in
+        // `handle`, which undoes them in this order on drop (also when this fails half-way).
+        unsafe {
+            let target = GetApplicationEventTarget();
+            let status = InstallEventHandler(target, pressed, types.len(), types.as_ptr(), handle.sender.cast(), &mut handle.handler);
+            if status != 0 {
+                return Err(format!("InstallEventHandler: {status}"));
+            }
+            let id = EventHotKeyID { signature: u32::from_be_bytes(*b"KcQs"), id: 1 };
+            let status = RegisterEventHotKey(key, modifiers, id, target, 0, &mut handle.hotkey);
+            if status != 0 {
+                handle.hotkey = std::ptr::null_mut();
+                return Err(if status == TAKEN {
+                    t("Another program uses this shortcut. Choose a different key.").into()
+                } else {
+                    format!("RegisterEventHotKey: {status}")
+                });
+            }
+        }
+        Ok(handle)
+    }
+
+    /// An NSString as a Rust string; nil gives an empty one.
+    unsafe fn string(text: *mut Object) -> String {
+        if text.is_null() {
+            return String::new();
+        }
+        // SAFETY: UTF8String lives as long as the string, which outlives this copy.
+        unsafe {
+            let bytes: *const std::ffi::c_char = msg_send![text, UTF8String];
+            if bytes.is_null() { String::new() } else { CStr::from_ptr(bytes).to_string_lossy().into_owned() }
+        }
+    }
+
+    fn own_pid() -> i32 {
+        std::process::id() as i32
+    }
+
+    /// An NSRunningApplication as a Focus: its bundle id (its name when it has none) and, for a
+    /// program other than a browser, its name as the title. A browser's page title would need
+    /// the Screen Recording permission, so `window_title` gives it only when that is granted.
+    unsafe fn describe(app: *mut Object) -> Option<(Focus, i32)> {
+        if app.is_null() {
+            return None;
+        }
+        // SAFETY: plain property reads on an NSRunningApplication.
+        unsafe {
+            let pid: i32 = msg_send![app, processIdentifier];
+            if pid <= 0 || pid == own_pid() {
+                return None;
+            }
+            let name = string(msg_send![app, localizedName]);
+            let bundle = string(msg_send![app, bundleIdentifier]);
+            let id = if bundle.is_empty() { name.clone() } else { bundle };
+            if id.is_empty() {
+                return None;
+            }
+            let mut focus = Focus { platform: Platform::Macos, app: id, title: String::new(), class: String::new() };
+            if !focus.is_browser() {
+                focus.title = name;
+            }
+            Some((focus, pid))
+        }
+    }
+
+    /// The title of `pid`'s front window, when the system shares it: macOS gives other apps'
+    /// window titles only to apps with the Screen Recording permission, and asks nothing here.
+    fn window_title(pid: i32) -> Option<String> {
+        #[link(name = "CoreGraphics", kind = "framework")]
+        unsafe extern "C" {
+            fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> *mut Object;
+        }
+        // kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements
+        const ON_SCREEN: u32 = 1 | 16;
+        // SAFETY: the array is owned here and released; its dictionaries are read only. A CFArray
+        // and CFDictionary are an NSArray and NSDictionary.
+        unsafe {
+            let windows = CGWindowListCopyWindowInfo(ON_SCREEN, 0);
+            if windows.is_null() {
+                return None;
+            }
+            let key = |name: &CStr| -> *mut Object { msg_send![class!(NSString), stringWithUTF8String: name.as_ptr()] };
+            let (owner, layer, title) = (key(c"kCGWindowOwnerPID"), key(c"kCGWindowLayer"), key(c"kCGWindowName"));
+            let count: usize = msg_send![windows, count];
+            let mut found = None;
+            for index in 0..count {
+                let info: *mut Object = msg_send![windows, objectAtIndex: index];
+                let owner: *mut Object = msg_send![info, objectForKey: owner];
+                let layer: *mut Object = msg_send![info, objectForKey: layer];
+                if owner.is_null() || layer.is_null() {
+                    continue;
+                }
+                let (owner, layer): (i32, i32) = (msg_send![owner, intValue], msg_send![layer, intValue]);
+                if owner != pid || layer != 0 {
+                    continue;
+                }
+                // Windows are listed front to back: the first one is the front window.
+                let name: *mut Object = msg_send![info, objectForKey: title];
+                found = Some(string(name)).filter(|name| !name.is_empty());
+                break;
+            }
+            let () = msg_send![windows, release];
+            found
+        }
+    }
+
+    pub fn focused() -> Pressed {
+        // SAFETY: NSWorkspace reads; the frontmost app is retained by the workspace.
+        let described = unsafe {
+            let workspace: *mut Object = msg_send![class!(NSWorkspace), sharedWorkspace];
+            describe(msg_send![workspace, frontmostApplication])
+        };
+        let Some((mut focus, pid)) = described else {
+            return Pressed::default();
+        };
+        if let Some(title) = window_title(pid) {
+            focus.title = title;
+        }
+        Pressed { focus: Some(focus), window: pid as isize, monitor: None }
+    }
+
+    /// One entry per app that shows in the Dock (regular apps), Keycove left out.
+    pub fn open_windows() -> Vec<Focus> {
+        let mut found: Vec<Focus> = Vec::new();
+        // SAFETY: NSWorkspace reads on autoreleased objects, used within this call.
+        unsafe {
+            let workspace: *mut Object = msg_send![class!(NSWorkspace), sharedWorkspace];
+            let apps: *mut Object = msg_send![workspace, runningApplications];
+            if apps.is_null() {
+                return found;
+            }
+            let count: usize = msg_send![apps, count];
+            for index in 0..count {
+                let app: *mut Object = msg_send![apps, objectAtIndex: index];
+                // NSApplicationActivationPolicyRegular
+                let policy: isize = msg_send![app, activationPolicy];
+                if policy != 0 {
+                    continue;
+                }
+                if let Some((focus, _)) = describe(app)
+                    && focus.app != "com.apple.finder"
+                    && !found.iter().any(|seen| seen.app.eq_ignore_ascii_case(&focus.app))
+                {
+                    found.push(focus);
+                }
+            }
+        }
+        found
+    }
+
+    /// Brings the app with this process id back to the front.
+    pub fn restore(window: isize) {
+        let Ok(pid) = i32::try_from(window) else {
+            return;
+        };
+        if pid <= 0 || pid == own_pid() {
+            return;
+        }
+        // SAFETY: a lookup that gives nil for an app that has quit; activating is a request.
+        unsafe {
+            let app: *mut Object = msg_send![class!(NSRunningApplication), runningApplicationWithProcessIdentifier: pid];
+            if !app.is_null() {
+                // NSApplicationActivateIgnoringOtherApps; macOS 14 and later ignore the flag and
+                // let the app come forward because Keycove, in front, yields to it.
+                let _: objc::runtime::BOOL = msg_send![app, activateWithOptions: 2usize];
+            }
+        }
+    }
+}
+
+/// Linux: the desktop portal on Wayland, a key grab on X11.
+#[cfg(target_os = "linux")]
+#[path = "global_key/linux.rs"]
+pub mod linux;
+#[cfg(target_os = "linux")]
+use linux as imp;
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 mod imp {
     use super::{Pressed, Shortcut};
     use keycove_i18n::t;
@@ -424,6 +747,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(not(target_os = "macos"))]
     fn labels_and_defaults() {
         let shortcut = Shortcut::default();
         assert_eq!(shortcut.label(), "Ctrl + Alt + X");
@@ -434,13 +758,26 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(target_os = "macos"))]
     fn reads_pressed_keys() {
         assert_eq!(Shortcut::from_keys(true, true, false, false, "x").unwrap(), Shortcut::default());
         assert_eq!(Shortcut::from_keys(true, false, true, false, "space").unwrap().label(), "Ctrl + Shift + Space");
         assert_eq!(Shortcut::from_keys(false, true, false, false, "k").unwrap().label(), "Alt + K");
-        assert_eq!(Shortcut::from_keys(false, false, false, true, "7").unwrap().label(), "Win + 7");
+        let super_key = if cfg!(target_os = "linux") { "Super + 7" } else { "Win + 7" };
+        assert_eq!(Shortcut::from_keys(false, false, false, true, "7").unwrap().label(), super_key);
         assert!(Shortcut::from_keys(false, false, true, false, "a").is_err(), "Shift alone");
         assert!(Shortcut::from_keys(true, false, false, false, "f5").is_err());
         assert!(Shortcut::from_keys(true, false, false, false, "ş").is_err());
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn mac_names_and_option() {
+        assert_eq!(Shortcut::default().label(), "Control + Option + X");
+        assert_eq!(Shortcut::from_keys(false, false, true, true, "space").unwrap().label(), "Shift + Command + Space");
+        assert!(Shortcut::from_keys(false, true, false, false, "k").is_err(), "Option alone types a character");
+        assert!(Shortcut::from_keys(false, true, true, false, "k").is_err(), "Option + Shift too");
+        assert!(Shortcut::from_keys(true, true, false, false, "x").is_ok());
+        assert_eq!(imp::open_windows().iter().filter(|focus| focus.app.is_empty()).count(), 0);
     }
 }

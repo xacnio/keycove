@@ -1988,10 +1988,15 @@ extern "C" fn window_did_change_key_status(this: &Object, selector: Sel, _: id) 
     // in theory, we're not supposed to invoke this method manually but it balances out
     // the spurious `becomeKeyWindow` event and helps us work around that bug.
     if selector == sel!(windowDidBecomeKey:) && !is_active {
+        // Keycove: the lock is let go first. `resignKeyWindow` posts `windowDidResignKey:`, which
+        // comes straight back here and would wait forever on the lock this call still held: the
+        // app froze with its window never shown (seen when a keychain prompt had the focus).
+        let native_window = lock.native_window;
+        drop(lock);
         unsafe {
-            let _: () = msg_send![lock.native_window, resignKeyWindow];
-            return;
+            let _: () = msg_send![native_window, resignKeyWindow];
         }
+        return;
     }
 
     let executor = lock.executor.clone();

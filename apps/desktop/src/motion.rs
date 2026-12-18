@@ -1,6 +1,6 @@
 //! Motion: short fades and lifts when things appear, so changes are easy to follow. Every
-//! animation goes through here, and all of them stop when motion is reduced (the Windows
-//! "Animation effects" setting, or Keycove's own).
+//! animation goes through here, and all of them stop when motion is reduced (the system's setting
+//! — Windows' "Animation effects", macOS's "Reduce motion", GNOME's animations — or Keycove's own).
 
 use keycove_i18n::t;
 use crate::theme::px;
@@ -70,8 +70,26 @@ pub fn system_reduced() -> bool {
         };
         read.is_ok() && !on.as_bool()
     }
-    #[cfg(not(windows))]
-    false
+    #[cfg(target_os = "macos")]
+    // SAFETY: a property read on the shared workspace.
+    unsafe {
+        use objc::runtime::{BOOL, Object, YES};
+        use objc::{class, msg_send, sel, sel_impl};
+        let workspace: *mut Object = msg_send![class!(NSWorkspace), sharedWorkspace];
+        let reduce: BOOL = msg_send![workspace, accessibilityDisplayShouldReduceMotion];
+        reduce == YES
+    }
+    // GNOME's switch, read once a run: asking means starting a program.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        static REDUCED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *REDUCED.get_or_init(|| {
+            std::process::Command::new("gsettings")
+                .args(["get", "org.gnome.desktop.interface", "enable-animations"])
+                .output()
+                .is_ok_and(|output| output.status.success() && String::from_utf8_lossy(&output.stdout).trim() == "false")
+        })
+    }
 }
 
 fn ease_out(t: f32) -> f32 {
@@ -122,6 +140,22 @@ where
     element
         .with_animation(id, Animation::new(Duration::from_millis(160)).with_easing(ease_out), |element, t| {
             element.opacity(t)
+        })
+        .into_any_element()
+}
+
+/// The vault coming in as it unlocks: out of the dim, settling up into place a little slower than
+/// a page, so unlocking reads as the veil lifting off the app.
+pub fn reveal<E>(element: E, id: impl Into<ElementId>) -> AnyElement
+where
+    E: IntoElement + Styled + 'static,
+{
+    if reduced() {
+        return element.into_any_element();
+    }
+    element
+        .with_animation(id, Animation::new(Duration::from_millis(420)).with_easing(ease_out), |element, t| {
+            element.opacity(0.15 + 0.85 * t).relative().top(px((1. - t) * 18.))
         })
         .into_any_element()
 }

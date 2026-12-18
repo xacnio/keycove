@@ -1,201 +1,92 @@
-//! Google Drive sync on the desktop: the stored sign-in and the blocking round trips.
-//!
-//! Each device keeps one file in the account's hidden app folder,
-//! `kc-<vault id>-<device id>.kcsnap`, holding its sealed snapshot. A round trip downloads the
-//! other devices' files that changed since the last look and uploads this device's own.
-//!
-//! Next to the snapshots, one file per vault shared by all devices carries the look (see
-//! `keycove_core::vault::shared`): `kc-<vault id>-look.kclook` and `kc-<vault id>-picture.kcpic`.
+//! What sync keeps on the desktop between runs: the sealed sign-in of the provider the person
+//! connected, and how far the rounds got. The rounds themselves are `keycove_sync::engine`'s
+//! (`docs/sync.md`).
 
-use keycove_i18n::t;
-use keycove_core::VaultId;
-use keycove_core::vault::sync::{self as vault_sync, DeviceId};
-use keycove_drive::{Drive, RemoteFile, Tokens};
-use std::collections::HashMap;
+use keycove_drive::Connect;
+use keycove_sync::{Provider, Store, SyncState};
 use std::path::PathBuf;
 
-const EXTENSION: &str = ".kcsnap";
-const LOOK_EXTENSION: &str = ".kclook";
-const PICTURE_EXTENSION: &str = ".kcpic";
+/// The sealed sign-in: the provider's id on the first line, its session after it.
+fn session_path() -> PathBuf {
+    crate::store::data_dir().join("sync.session")
+}
 
-fn token_path() -> PathBuf {
+/// Where Google tokens were kept before there was a choice of provider.
+fn legacy_path() -> PathBuf {
     crate::store::data_dir().join("drive.token")
 }
 
-/// The saved Google sign-in, if any. Sealed with DPAPI like the Secret Key.
-pub fn load() -> Option<Drive> {
-    let protected = std::fs::read(token_path()).ok()?;
-    let plain = crate::platform::unprotect(&protected).ok()?;
-    Tokens::from_json(plain.expose()).map(Drive::new)
+/// The saved sign-in, if any. Sealed like the Secret Key.
+pub fn load() -> Option<Box<dyn Store>> {
+    let (store, resave) = match std::fs::read(session_path()) {
+        Ok(protected) => {
+            let plain = crate::platform::unprotect(&protected).ok()?;
+            (decode(plain.expose())?, crate::platform::is_unprotected(&protected))
+        }
+        // An older Keycove kept the Google tokens alone: they move into the new file.
+        Err(_) => {
+            let protected = std::fs::read(legacy_path()).ok()?;
+            let plain = crate::platform::unprotect(&protected).ok()?;
+            (Provider::Google.restore(plain.expose())?, true)
+        }
+    };
+    if resave && save(store.as_ref()).is_ok() {
+        let _ = std::fs::remove_file(legacy_path());
+    }
+    Some(store)
 }
 
-pub fn save(tokens: &Tokens) -> Result<(), String> {
-    let protected = crate::platform::protect(&tokens.to_json())?;
-    crate::store::write_private(&token_path(), &protected)
+pub fn save(store: &dyn Store) -> Result<(), String> {
+    let protected = crate::platform::protect(&encode(store))?;
+    crate::store::write_private(&session_path(), &protected)
 }
 
+fn encode(store: &dyn Store) -> zeroize::Zeroizing<Vec<u8>> {
+    let session = store.session();
+    let mut plain = zeroize::Zeroizing::new(Vec::with_capacity(session.len() + 8));
+    plain.extend_from_slice(store.provider().id().as_bytes());
+    plain.push(b'\n');
+    plain.extend_from_slice(&session);
+    plain
+}
+
+fn decode(plain: &[u8]) -> Option<Box<dyn Store>> {
+    let line = plain.iter().position(|byte| *byte == b'\n')?;
+    Provider::from_id(std::str::from_utf8(&plain[..line]).ok()?)?.restore(&plain[line + 1..])
+}
+
+/// Drops the sign-in and the sync state.
 pub fn forget() {
-    let _ = std::fs::remove_file(token_path());
+    let _ = std::fs::remove_file(session_path());
+    let _ = std::fs::remove_file(legacy_path());
+    let _ = std::fs::remove_file(state_path());
 }
 
-pub fn prefix(vault: VaultId) -> String {
-    format!("kc-{vault}-")
-}
-
-pub fn file_name(vault: VaultId, device: DeviceId) -> String {
-    format!("kc-{vault}-{}{EXTENSION}", device.to_hex())
-}
-
-/// The vault's look, shared by all its devices: accent and background.
-pub fn look_name(vault: VaultId) -> String {
-    format!("kc-{vault}-look{LOOK_EXTENSION}")
-}
-
-/// The vault's custom background picture, shared by all its devices.
-pub fn picture_name(vault: VaultId) -> String {
-    format!("kc-{vault}-picture{PICTURE_EXTENSION}")
-}
-
-/// The vault a snapshot file belongs to, read from its name.
-fn vault_of(name: &str) -> Option<VaultId> {
-    let hex = name.strip_prefix("kc-")?.strip_suffix(EXTENSION)?.split('-').next()?;
-    if hex.len() != 32 {
-        return None;
-    }
-    let mut bytes = [0u8; 16];
-    for (index, byte) in bytes.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(hex.get(index * 2..index * 2 + 2)?, 16).ok()?;
-    }
-    Some(VaultId::from_bytes(bytes))
-}
-
-/// What the other devices have uploaded since the last look.
-pub struct Pulled {
-    /// Every snapshot of this vault, this device's included.
-    pub files: Vec<RemoteFile>,
-    pub fresh: Vec<(RemoteFile, Vec<u8>)>,
-    /// The shared look file and picture file, if any device uploaded them.
-    pub look: Option<RemoteFile>,
-    pub picture: Option<RemoteFile>,
-    /// The look file's sealed bytes, when it changed since the last look and `fetch_look` asked.
-    pub look_bytes: Option<Vec<u8>>,
-    /// Other vaults synced into the same account, newest first. A round stops when there is
-    /// one: the person picks which vault the account keeps.
-    pub others: Vec<OtherVault>,
-}
-
-/// A different vault found in the account next to this one.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct OtherVault {
-    pub vault: VaultId,
-    /// How many devices uploaded a copy of it.
-    pub devices: usize,
-    /// When its newest copy was uploaded, as Google writes it (RFC 3339).
-    pub modified: String,
-}
-
-/// The vaults with copies in `files` other than `vault`, newest first.
-fn other_vaults(files: &[RemoteFile], vault: VaultId) -> Vec<OtherVault> {
-    let mut found: Vec<OtherVault> = Vec::new();
-    for file in files {
-        let Some(id) = vault_of(&file.name).filter(|id| *id != vault) else {
-            continue;
-        };
-        match found.iter_mut().find(|other| other.vault == id) {
-            Some(other) => {
-                other.devices += 1;
-                if file.modified > other.modified {
-                    other.modified = file.modified.clone();
-                }
-            }
-            None => found.push(OtherVault { vault: id, devices: 1, modified: file.modified.clone() }),
-        }
-    }
-    found.sort_by(|a, b| b.modified.cmp(&a.modified));
-    found
-}
-
-/// Deletes every file of `vault` from the account: its copies, look and picture.
-pub fn remove_vault(drive: &mut Drive, vault: VaultId) -> keycove_drive::Result<()> {
-    for file in drive.list(&prefix(vault))? {
-        drive.delete(&file.id)?;
-    }
-    Ok(())
-}
-
-/// The newest copy of `vault` in the account.
-pub fn newest_snapshot(drive: &mut Drive, vault: VaultId) -> keycove_drive::Result<Option<Vec<u8>>> {
-    let mut files: Vec<RemoteFile> = drive.list(&prefix(vault))?.into_iter().filter(|file| file.name.ends_with(EXTENSION)).collect();
-    files.sort_by(|a, b| b.modified.cmp(&a.modified));
-    match files.first() {
-        Some(file) => drive.download(&file.id).map(Some),
-        None => Ok(None),
+/// The account as the person knows it: "Google Drive · name@gmail.com", "iCloud".
+pub fn label(provider: Provider, account: &str) -> String {
+    if account.is_empty() {
+        provider.name().to_owned()
+    } else {
+        format!("{} · {account}", provider.name())
     }
 }
 
-pub fn pull(
-    drive: &mut Drive,
-    vault: VaultId,
-    own: &str,
-    seen: &HashMap<String, String>,
-    fetch_look: bool,
-) -> keycove_drive::Result<Pulled> {
-    // The whole account, so another vault synced into it shows up.
-    let everything = drive.list("kc-")?;
-    let others = other_vaults(&everything, vault);
-    let own_prefix = prefix(vault);
-    let all: Vec<RemoteFile> = everything.into_iter().filter(|file| file.name.starts_with(&own_prefix)).collect();
-    let (look_name, picture_name) = (look_name(vault), picture_name(vault));
-    let look = all.iter().find(|file| file.name == look_name).cloned();
-    let picture = all.iter().find(|file| file.name == picture_name).cloned();
-    let files: Vec<RemoteFile> = all.into_iter().filter(|file| file.name.ends_with(EXTENSION)).collect();
-    if !others.is_empty() {
-        // Nothing is merged or downloaded until the person has chosen.
-        return Ok(Pulled { files, fresh: Vec::new(), look, picture, look_bytes: None, others });
-    }
-    let mut fresh = Vec::new();
-    for file in &files {
-        if file.name == own || seen.get(&file.id) == Some(&file.modified) {
-            continue;
-        }
-        let bytes = drive.download(&file.id)?;
-        fresh.push((file.clone(), bytes));
-    }
-    let look_bytes = match &look {
-        Some(file) if fetch_look && seen.get(&file.id) != Some(&file.modified) => Some(drive.download(&file.id)?),
-        _ => None,
-    };
-    Ok(Pulled { files, fresh, look, picture, look_bytes, others })
+/// How far the rounds got (`keycove_sync::SyncState`). Nothing secret: file ids and times.
+fn state_path() -> PathBuf {
+    crate::store::data_dir().join("sync.state")
 }
 
-/// A vault found in the account, for setting up this device from it.
-pub struct Found {
-    pub devices: usize,
-    pub snapshot: Vec<u8>,
+/// The kept sync state. A device connected before it was kept carries on without joining again.
+pub fn load_state(connected: bool) -> SyncState {
+    match std::fs::read(state_path()) {
+        Ok(bytes) => SyncState::from_bytes(&bytes),
+        Err(_) if connected => SyncState::carried_over(),
+        Err(_) => SyncState::default(),
+    }
 }
 
-/// The newest snapshot of the most recently synced vault in the account.
-pub fn find_vault(drive: &mut Drive) -> Result<Option<Found>, String> {
-    let files = drive.list("kc-").map_err(|error| error.to_string())?;
-    let mut snapshots: Vec<(VaultId, RemoteFile)> = files
-        .into_iter()
-        .filter_map(|file| Some((vault_of(&file.name)?, file)))
-        .collect();
-    // Google writes every time in the same RFC 3339 form, so text order is time order.
-    snapshots.sort_by(|a, b| b.1.modified.cmp(&a.1.modified));
-    let Some((vault, newest)) = snapshots.first().cloned() else {
-        return Ok(None);
-    };
-    let devices = snapshots.iter().filter(|(id, _)| *id == vault).count();
-    let snapshot = drive.download(&newest.id).map_err(|error| error.to_string())?;
-    let info = vault_sync::peek(&snapshot).map_err(|error| error.to_string())?;
-    if info.vault_id != vault {
-        return Err(t("The vault file on Drive is inconsistent").into());
-    }
-    Ok(Some(Found {
-        devices,
-        snapshot,
-    }))
+pub fn save_state(state: &SyncState) {
+    let _ = crate::store::write_private(&state_path(), &state.to_bytes());
 }
 
 #[cfg(test)]
@@ -203,49 +94,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reads_vault_ids_from_names() {
-        let vault = VaultId::from_bytes([0xab; 16]);
-        let name = format!("kc-{vault}-{}{EXTENSION}", "00".repeat(16));
-        assert_eq!(vault_of(&name), Some(vault));
-        assert_eq!(vault_of("kc-zz-00.kcsnap"), None);
-        assert_eq!(vault_of("other.txt"), None);
-        assert!(name.starts_with(&prefix(vault)));
-    }
-
-    #[test]
-    fn finds_other_vaults_newest_first() {
-        let file = |name: String, modified: &str| RemoteFile { id: name.clone(), name, modified: modified.into(), size: 0 };
-        let (ours, older, newer) = (VaultId::from_bytes([1; 16]), VaultId::from_bytes([2; 16]), VaultId::from_bytes([3; 16]));
-        let device = |n: u8| format!("{}{EXTENSION}", format!("{n:02x}").repeat(16));
-        let files = vec![
-            file(format!("kc-{ours}-{}", device(1)), "2026-12-17T10:00:00Z"),
-            file(format!("kc-{older}-{}", device(2)), "2026-12-01T10:00:00Z"),
-            file(format!("kc-{older}-{}", device(3)), "2026-12-02T10:00:00Z"),
-            file(look_name(newer), "2026-12-17T11:00:00Z"),
-            file(format!("kc-{newer}-{}", device(4)), "2026-12-10T10:00:00Z"),
-        ];
-        let others = other_vaults(&files, ours);
-        assert_eq!(
-            others,
-            vec![
-                OtherVault { vault: newer, devices: 1, modified: "2026-12-10T10:00:00Z".into() },
-                OtherVault { vault: older, devices: 2, modified: "2026-12-02T10:00:00Z".into() },
-            ]
-        );
-        assert!(other_vaults(&files[..1], ours).is_empty());
-    }
-
-    #[test]
-    fn shared_files_are_not_snapshots() {
-        let vault = VaultId::from_bytes([0xab; 16]);
-        let (look, picture) = (look_name(vault), picture_name(vault));
-        assert_eq!(look, format!("kc-{vault}-look.kclook"));
-        assert_eq!(picture, format!("kc-{vault}-picture.kcpic"));
-        // `find_vault` and `pull` only take `.kcsnap` files.
-        for name in [&look, &picture] {
-            assert!(name.starts_with(&prefix(vault)));
-            assert!(!name.ends_with(EXTENSION));
-            assert_eq!(vault_of(name), None);
-        }
+    fn sessions_keep_their_provider() {
+        let icloud = Provider::ICloud.restore(br#"{"token":"t"}"#).unwrap();
+        let back = decode(&encode(icloud.as_ref())).unwrap();
+        assert_eq!(back.provider(), Provider::ICloud);
+        assert_eq!(back.session(), icloud.session());
+        // What an older Keycove kept for Google: the tokens alone, as `load` migrates them.
+        let tokens = br#"{"access":"a","refresh":"r","expires_at":0,"email":"me@example.com"}"#;
+        let google = Provider::Google.restore(tokens).unwrap();
+        let back = decode(&encode(google.as_ref())).unwrap();
+        assert_eq!((back.provider(), back.account().as_str()), (Provider::Google, "me@example.com"));
+        assert!(decode(b"dropbox\n{}").is_none());
+        assert!(decode(tokens).is_none());
+        assert_eq!(label(Provider::Google, "me@example.com"), "Google Drive · me@example.com");
+        assert_eq!(label(Provider::Google, ""), "Google Drive");
+        assert_eq!(label(Provider::ICloud, ""), "iCloud");
     }
 }

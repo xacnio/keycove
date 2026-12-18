@@ -250,7 +250,7 @@ impl VaultView {
                     // The section was made again elsewhere: this copy of its key is stale.
                     Ok(Err(Error::WrongCredentials)) => {
                         this.protected.unlock_message =
-                            Some(t("The section was recreated on another device. Unlock it with your password and set up Windows Hello again.").into())
+                            Some(crate::hello::say(t("The section was recreated on another device. Unlock it with your password and set up Windows Hello again.")).into())
                     }
                     Ok(Err(error)) => this.protected.unlock_message = Some(tr!("Couldn’t open: {error}", error).into()),
                     Err(error) => this.protected.unlock_message = Some(error.into()),
@@ -334,7 +334,7 @@ impl VaultView {
             crate::hello::disable(Slot::Section);
             self.protected.hello_enabled = false;
             self.protected.hello_ready = false;
-            self.protected.settings_message = Some((t("Windows Hello turned off for this section").into(), true));
+            self.protected.settings_message = Some((crate::hello::say(t("Windows Hello turned off for this section")).into(), true));
             cx.notify();
             return;
         }
@@ -355,7 +355,7 @@ impl VaultView {
                     Ok(()) => {
                         this.protected.hello_enabled = true;
                         this.protected.hello_ready = true;
-                        (t("You can now unlock the section with Windows Hello").into(), true)
+                        (crate::hello::say(t("You can now unlock the section with Windows Hello")).into(), true)
                     }
                     Err(error) => (error.into(), false),
                 });
@@ -513,8 +513,8 @@ impl VaultView {
                             theme::secondary_button("section-hello")
                                 .w_full()
                                 .h(px(36.))
-                                .child(icon("Hello", DIM, 15.))
-                                .child(t("Unlock with Windows Hello"))
+                                .child(icon(crate::hello::GLYPH, DIM, 15.))
+                                .child(crate::hello::say(t("Unlock with Windows Hello")))
                                 .on_click(cx.listener(|this, _, _, cx| this.unlock_section_with_hello(cx))),
                         )
                     }),
@@ -616,7 +616,7 @@ impl VaultView {
                                 .cursor_pointer()
                                 .child(toggle(page.hello_enabled))
                                 .child(label(
-                                    if page.busy { t("Waiting for Windows Hello…") } else { t("Unlock with Windows Hello") },
+                                    if page.busy { crate::hello::say(t("Waiting for Windows Hello…")) } else { crate::hello::say(t("Unlock with Windows Hello")) },
                                     t("Uses a separate TPM key from your vault. Your section password always works."),
                                 ))
                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_section_hello(cx))),

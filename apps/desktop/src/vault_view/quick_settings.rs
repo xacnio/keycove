@@ -93,11 +93,42 @@ impl VaultView {
         }
     }
 
-    pub(super) fn render_quick_settings(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// The desktop's answer about the shortcut (Wayland) changes the page when it comes.
+    pub(super) fn watch_system_keys(cx: &mut Context<Self>) {
+        #[cfg(target_os = "linux")]
+        {
+            use futures::StreamExt;
+            let mut changes = global_key::linux::watch();
+            cx.spawn(async move |this, cx| {
+                while changes.next().await.is_some() {
+                    if this.update(cx, |_, cx| cx.notify()).is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = cx;
+    }
+
+    /// Opens the desktop's own dialog for the keys, or asks again after a cancelled one.
+    fn change_system_keys(&mut self, failed: bool, cx: &mut Context<Self>) {
+        let result = if failed { register(Some(&self.settings.quick_shortcut)) } else { configure_system_keys() };
+        self.settings_page.shortcut_error = result.err().map(Into::into);
+        cx.notify();
+    }
+
+    /// Hidden where there is no system-wide shortcut (other Unix systems).
+    pub(super) fn render_quick_settings(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !cfg!(any(windows, target_os = "macos", target_os = "linux")) {
+            return None;
+        }
         let page = &self.settings_page;
         let on = self.settings.quick_search;
         let shortcut = &self.settings.quick_shortcut;
         let caps = div().flex().items_center().gap(px(4.)).children(shortcut.parts().into_iter().map(key_cap));
+        let system = system_keys();
         let recorder = theme::tabbable(div().id("shortcut-recorder"))
             .track_focus(&page.shortcut_focus)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.recorded_key(event, cx)))
@@ -113,7 +144,24 @@ impl VaultView {
             .when(page.recording, |field| {
                 field.child(div().flex_1().text_size(px(12.5)).text_color(rgb(accent_text())).child(t("Press a new shortcut… (Esc to cancel)")))
             })
-            .when(!page.recording, |field| {
+            .when_some(system.clone().filter(|_| !page.recording), |field, system| {
+                let failed = matches!(system, SystemKeys::Failed(_));
+                let shown = match system {
+                    SystemKeys::Bound(keys) if !keys.trim().is_empty() => {
+                        div().flex().items_center().gap(px(4.)).children(keys.split('+').map(|key| key_cap(key.trim()))).into_any_element()
+                    }
+                    SystemKeys::Bound(_) => note(MUTE, t("No keys assigned. Choose Change to set them.")),
+                    SystemKeys::Waiting => note(accent_text(), t("Confirm the shortcut in your desktop’s dialog…")),
+                    SystemKeys::Failed(_) => note(MUTE, t("Not set")),
+                };
+                field.child(div().flex_1().child(shown)).child(
+                    theme::secondary_button("shortcut-change")
+                        .h(px(26.))
+                        .child(if failed { t("Try again") } else { t("Change") })
+                        .on_click(cx.listener(move |this, _, _, cx| this.change_system_keys(failed, cx))),
+                )
+            })
+            .when(!page.recording && system.is_none(), |field| {
                 field
                     .child(div().flex_1().child(caps))
                     .child(
@@ -127,7 +175,7 @@ impl VaultView {
             let key = shortcut.key.clone();
             note(WARN, tr!("Ctrl + Alt is AltGr on your keyboard: AltGr + {key} types {typed}. With this shortcut it opens quick search instead.", key, typed))
         });
-        section(
+        Some(section(
             "Search",
             t("Quick search"),
             t("Use this shortcut in any app to open a small search window. Copy a username, password, or 2FA code. The window closes so you can paste it. Logins that match the current app or page appear first."),
@@ -154,7 +202,13 @@ impl VaultView {
                 )
                 .when(on, |column| column.child(recorder))
                 .children(warning)
-                .children(page.shortcut_error.clone().map(|error| note(DANGER, error)))
+                .children(page.shortcut_error.clone().or_else(|| match &system {
+                    Some(SystemKeys::Failed(error)) if on => Some(error.clone().into()),
+                    _ => None,
+                }).map(|error| note(DANGER, error)))
+                .when(on && system.is_some(), |column| {
+                    column.child(note(MUTE, t("Your desktop keeps this shortcut. You can also change it in your system’s keyboard settings.")))
+                })
                 .when(on, |column| {
                     column.child(
                         div()
@@ -166,13 +220,46 @@ impl VaultView {
                             .text_color(rgb(MUTE))
                             .child(hint("Enter", t("copy suggestion")))
                             .child(hint("Shift + Enter", t("username")))
-                            .child(hint("Ctrl + Enter", t("2FA code")))
+                            .child(hint(if cfg!(target_os = "macos") { "Command + Enter" } else { "Ctrl + Enter" }, t("2FA code")))
                             .child(hint("Esc", t("close"))),
                     )
                 })
                 .into_any_element(),
-        )
+        ))
     }
+}
+
+/// On Wayland the desktop, not Keycove, keeps the keys: what it made of them.
+#[derive(Clone)]
+enum SystemKeys {
+    Waiting,
+    Bound(String),
+    Failed(String),
+}
+
+#[cfg(target_os = "linux")]
+fn system_keys() -> Option<SystemKeys> {
+    use global_key::linux::{self, Status};
+    if !linux::system_keys() {
+        return None;
+    }
+    Some(match linux::status() {
+        Status::Off | Status::Waiting => SystemKeys::Waiting,
+        Status::Bound(keys) => SystemKeys::Bound(keys),
+        Status::Failed(error) => SystemKeys::Failed(error),
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn system_keys() -> Option<SystemKeys> {
+    None
+}
+
+fn configure_system_keys() -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    return global_key::linux::configure();
+    #[cfg(not(target_os = "linux"))]
+    Ok(())
 }
 
 fn key_cap(text: &str) -> AnyElement {

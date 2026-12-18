@@ -10,7 +10,15 @@ use gpui::{AnyElement, Context, FontWeight, div, rgb};
 use crate::theme::px;
 use std::time::Duration;
 
-const GIT_COMMAND: &str = "git config --global core.sshCommand C:/Windows/System32/OpenSSH/ssh.exe";
+/// What to run or write once so ssh and Git use the agent.
+fn setup_text() -> String {
+    if cfg!(windows) {
+        "git config --global core.sshCommand C:/Windows/System32/OpenSSH/ssh.exe".into()
+    } else {
+        // ~/.ssh/config: the first value found wins, so these lines go at the top.
+        format!("Host *\n  IdentityAgent \"{}\"", ssh_agent::address().unwrap_or_default())
+    }
+}
 
 impl VaultView {
     pub(super) fn render_ssh_agent(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -22,11 +30,15 @@ impl VaultView {
         let status = ssh_agent::status();
         let (color, text) = match (&status, on) {
             (_, false) => (MUTE, t("Off").to_owned()),
-            (Status::Running, true) => (SUCCESS, tr!("Running · {pipe}", pipe = ssh_agent::PIPE)),
-            (Status::Taken, true) => (
+            (Status::Running, true) => (SUCCESS, tr!("Running · {pipe}", pipe = ssh_agent::address().unwrap_or_default())),
+            (Status::Taken, true) if cfg!(windows) => (
                 WARN,
                 t("Another SSH agent is using this name, most likely the Windows “OpenSSH Authentication Agent” service. Stop it in Services, set its startup type to Disabled, then turn this setting off and back on.")
                     .to_owned(),
+            ),
+            (Status::Taken, true) => (
+                WARN,
+                t("Another program is using the agent’s socket. Close it, then turn this setting off and back on.").to_owned(),
             ),
             (Status::Failed(error), true) => (DANGER, tr!("Couldn’t start: {error}", error)),
             (Status::Off, true) => (MUTE, t("Starting…").to_owned()),
@@ -72,7 +84,14 @@ impl VaultView {
                     })),
             )
             .child(note("Shield", t("Keys are available when the vault and protected section are unlocked. For each signature, Keycove shows you which program is requesting it and asks for approval.")))
-            .child(note("Terminal", t("The Windows versions of ssh, scp, and sftp use Keycove automatically. Git for Windows includes its own ssh. Run this command once to use Keycove with Git:")))
+            .child(note(
+                "Terminal",
+                if cfg!(windows) {
+                    t("The Windows versions of ssh, scp, and sftp use Keycove automatically. Git for Windows includes its own ssh. Run this command once to use Keycove with Git:")
+                } else {
+                    t("Add these lines to the top of ~/.ssh/config once, so ssh, scp, sftp and Git use Keycove:")
+                },
+            ))
             .child(
                 div()
                     .flex()
@@ -84,10 +103,17 @@ impl VaultView {
                     .bg(theme::field())
                     .border_1()
                     .border_color(rgb(theme::LINE))
-                    .child(div().flex_1().min_w_0().font_family(MONO).text_size(px(11.5)).child(GIT_COMMAND))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .font_family(MONO)
+                            .text_size(px(11.5))
+                            .children(setup_text().lines().map(|line| div().child(line.replace(' ', "\u{a0}")))),
+                    )
                     .child(
                         icon_button("copy-git-ssh", "Copy", DIM)
-                            .on_click(cx.listener(|this, _, _, cx| this.copy(GIT_COMMAND, t("Command"), cx))),
+                            .on_click(cx.listener(|this, _, _, cx| this.copy(&setup_text(), t("Command"), cx))),
                     ),
             );
         Some(section("Terminal", t("SSH agent"), t("Let ssh and Git use keys from Keycove."), body.into_any_element()))

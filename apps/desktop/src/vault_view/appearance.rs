@@ -170,7 +170,7 @@ impl VaultView {
                                 div()
                                     .text_size(px(11.))
                                     .text_color(rgb(MUTE))
-                                    .child(t("Accent and background, the picture too, go to your other devices through Google Drive.")),
+                                    .child(t("Accent and background, the picture too, go to your other devices through sync.")),
                             ),
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -331,8 +331,8 @@ impl VaultView {
         };
         let mut tiles: Vec<AnyElement> = Vec::new();
         for backdrop in Backdrop::ALL {
-            let preview = div().size_full().bg(theme::sunken_fill()).child(div().size_full().bg(backdrop.swatch()));
-            tiles.push(tile(backdrop.id().to_owned(), backdrop_label(backdrop), preview.into_any_element(), Wallpaper::Clouds(backdrop)));
+            let preview = theme::backdrop_preview(backdrop);
+            tiles.push(tile(backdrop.id().to_owned(), backdrop_label(backdrop), preview, Wallpaper::Clouds(backdrop)));
         }
         for (name, label) in theme::PHOTOS {
             let wallpaper = Wallpaper::Photo(name);

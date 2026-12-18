@@ -28,6 +28,16 @@ impl Keycove {
         if hidden && self.tray.is_none() {
             crate::platform::show(window);
         }
+        // macOS: a start at sign-in sits in the menu bar only, out of the Dock.
+        #[cfg(target_os = "macos")]
+        if hidden && self.tray.is_some() {
+            crate::platform::show_in_dock(false);
+        }
+        // Wayland shows every new window: a start at sign-in leaves it for the tray instead.
+        #[cfg(all(unix, not(target_os = "macos")))]
+        if hidden && self.tray.is_some() {
+            crate::platform::hide(window);
+        }
         let this = cx.entity().downgrade();
         window.on_window_should_close(cx, move |window, cx| {
             this.update(cx, |this, cx| this.on_close(window, cx)).unwrap_or(true)
@@ -57,15 +67,28 @@ impl Keycove {
     /// Opens the window from the tray. Like a fresh launch, a locked vault offers Hello.
     fn reveal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let was_hidden = crate::platform::is_hidden(window);
+        crate::platform::show_in_dock(true);
         crate::platform::bring_to_front(window);
         if was_hidden {
             self.unlock_with_hello(window, cx);
         }
     }
 
+    /// Our own close button (Linux draws the window frame itself): the same choice as the system's
+    /// close, tray or quit. Windows routes it through WM_CLOSE, which asks `on_close`.
+    pub(super) fn close_button(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if cfg!(windows) {
+            crate::platform::request_close(window);
+        } else if self.on_close(window, cx) {
+            window.remove_window();
+        }
+    }
+
     /// The window's close button and Alt+F4. Returns whether the window may really close.
     fn on_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.tray.is_some() && self.close_to_tray(cx) && crate::platform::hide(window) {
+            // macOS: only the menu-bar icon stays.
+            crate::platform::show_in_dock(false);
             return false;
         }
         // Quitting: lock first, so the vault is wiped from memory and the last change syncs.

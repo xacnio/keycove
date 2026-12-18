@@ -114,6 +114,10 @@ pub struct WaylandWindowState {
     in_progress_window_controls: Option<WindowControls>,
     window_controls: WindowControls,
     client_inset: Option<Pixels>,
+    // Keycove patch: what a hidden window needs to come back as the same toplevel.
+    hidden: bool,
+    title: Option<String>,
+    min_size: Option<Size<Pixels>>,
 }
 
 #[derive(Clone)]
@@ -189,6 +193,9 @@ impl WaylandWindowState {
             in_progress_window_controls: None,
             window_controls: WindowControls::default(),
             client_inset: None,
+            hidden: false,
+            title: None,
+            min_size: options.window_min_size,
         })
     }
 
@@ -915,6 +922,15 @@ impl PlatformWindow for WaylandWindow {
         // Try to request an activation token. Even though the activation is likely going to be rejected,
         // KWin and Mutter can use the app_id to visually indicate we're requesting attention.
         let state = self.borrow();
+        // A token handed over by another program (Keycove patch) lets the compositor raise us.
+        let handed = crate::platform::linux::ACTIVATION_TOKEN
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+        if let (Some(activation), Some(token)) = (&state.globals.activation, handed) {
+            activation.activate(token, &state.surface);
+            return;
+        }
         if let (Some(activation), Some(app_id)) = (&state.globals.activation, state.app_id.clone())
         {
             state.client.set_pending_activation(state.surface.id());
@@ -937,7 +953,9 @@ impl PlatformWindow for WaylandWindow {
     }
 
     fn set_title(&mut self, title: &str) {
-        self.borrow().toplevel.set_title(title.to_string());
+        let mut state = self.borrow_mut();
+        state.toplevel.set_title(title.to_string());
+        state.title = Some(title.to_string());
     }
 
     fn set_app_id(&mut self, app_id: &str) {
@@ -1019,12 +1037,69 @@ impl PlatformWindow for WaylandWindow {
 
     fn draw(&self, scene: &Scene) {
         let mut state = self.borrow_mut();
+        // A hidden window has no role object: a buffer now would be a protocol error.
+        if state.hidden {
+            return;
+        }
         state.renderer.draw(scene);
     }
 
     fn completed_frame(&self) {
         let state = self.borrow();
+        if state.hidden {
+            return;
+        }
         state.surface.commit();
+    }
+
+    // Keycove patch: Wayland cannot hide a toplevel, only unmap it. Unmapping (a null buffer,
+    // then dropping the toplevel and xdg_surface roles) takes it out of the taskbar while the
+    // wl_surface, its renderer and the GPUI window live on. Showing gives the same surface a new
+    // toplevel, which maps again at its first configure.
+    fn set_shown(&self, shown: bool) -> bool {
+        let mut state = self.borrow_mut();
+        if state.hidden != shown {
+            return true;
+        }
+        if !shown {
+            state.hidden = true;
+            state.surface.attach(None, 0, 0);
+            state.surface.commit();
+            if let Some(decoration) = state.decoration.take() {
+                decoration.destroy();
+            }
+            state.toplevel.destroy();
+            state.xdg_surface.destroy();
+            state.acknowledged_first_configure = false;
+            state.in_progress_configure = None;
+            return true;
+        }
+        let surface = state.surface.clone();
+        let globals = state.globals.clone();
+        let xdg_surface = globals.wm_base.get_xdg_surface(&surface, &globals.qh, surface.id());
+        let toplevel = xdg_surface.get_toplevel(&globals.qh, surface.id());
+        if let Some(title) = state.title.clone() {
+            toplevel.set_title(title);
+        }
+        if let Some(app_id) = state.app_id.clone() {
+            toplevel.set_app_id(app_id);
+        }
+        if let Some(size) = state.min_size {
+            toplevel.set_min_size(size.width.0 as i32, size.height.0 as i32);
+        }
+        if state.maximized {
+            toplevel.set_maximized();
+        }
+        state.decoration = globals.decoration_manager.as_ref().map(|manager| {
+            let decoration = manager.get_toplevel_decoration(&toplevel, &globals.qh, surface.id());
+            decoration.set_mode(state.decorations.to_xdg());
+            decoration
+        });
+        state.xdg_surface = xdg_surface;
+        state.toplevel = toplevel;
+        state.hidden = false;
+        surface.commit();
+        true
     }
 
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {

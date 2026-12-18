@@ -32,7 +32,8 @@ pub fn vault_exists() -> bool {
     vault_path().exists()
 }
 
-/// The Secret Key, sealed with DPAPI so only this Windows user can read it.
+/// The Secret Key, sealed so only this user on this computer can read it: with DPAPI on Windows,
+/// with a key in the login keychain on macOS.
 pub fn save_secret_key(key: &AccountSecretKey) -> Result<(), String> {
     let protected = crate::platform::protect(key.as_bytes())?;
     write_private(&secret_key_path(), &protected)
@@ -47,7 +48,12 @@ pub fn load_secret_key() -> Option<AccountSecretKey> {
     let protected = std::fs::read(secret_key_path()).ok()?;
     let plain = crate::platform::unprotect(&protected).ok()?;
     let bytes: &[u8; 16] = plain.expose().try_into().ok()?;
-    Some(AccountSecretKey::from_bytes(bytes))
+    let key = AccountSecretKey::from_bytes(bytes);
+    // Written before this system sealed it (macOS before the keychain): seal it now.
+    if crate::platform::is_unprotected(&protected) {
+        let _ = save_secret_key(&key);
+    }
+    Some(key)
 }
 
 pub fn write_private(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
@@ -99,7 +105,7 @@ pub struct Settings {
     /// The window background's id, from `theme::Backdrop`.
     pub backdrop: String,
     /// Share the accent and background (the picture too) with the vault's other devices through
-    /// Google Drive.
+    /// sync.
     pub sync_look: bool,
     /// When the accent or background last changed, here or on another device (Unix ms). The
     /// newer look wins.

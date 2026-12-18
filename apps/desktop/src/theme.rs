@@ -248,18 +248,6 @@ impl Backdrop {
             Self::Plain => Vec::new(),
         }
     }
-
-    /// Two of its colours, for the swatch in the settings.
-    pub fn swatch(self) -> Background {
-        match self.clouds().as_slice() {
-            [first, second, ..] => linear_gradient(
-                135.,
-                linear_color_stop(alpha(first.2, 0.75), 0.),
-                linear_color_stop(alpha(second.2, 0.55), 1.),
-            ),
-            _ => rgb(RAISED).into(),
-        }
-    }
 }
 
 /// The pictures that come with Keycove: (settings id and file name, label).
@@ -474,9 +462,12 @@ pub fn wallpaper_layer(cx: &mut gpui::App) -> AnyElement {
                 _ => blurred_picture(&chosen, blur, cx).map_or(source, gpui::ImageSource::Render),
             };
             let dim = PICTURE_DIM.load(Ordering::Relaxed) as f32 / 100.;
+            // A covering picture is wider or taller than the window; clipped, or on Linux it spills
+            // over the clear margin round the window that is there for its shadow.
             div()
                 .absolute()
                 .inset_0()
+                .overflow_hidden()
                 .child(gpui::img(source).absolute().inset_0().size_full().object_fit(gpui::ObjectFit::Cover))
                 // The veil keeps text readable on a bright picture; a little darker at the bottom.
                 .when(dim > 0., |layer| {
@@ -488,35 +479,60 @@ pub fn wallpaper_layer(cx: &mut gpui::App) -> AnyElement {
                 })
                 .into_any_element()
         }
-        (None, Wallpaper::Clouds(backdrop)) => aurora(*backdrop).into_any_element(),
+        (None, Wallpaper::Clouds(backdrop)) => aurora(*backdrop, None).into_any_element(),
         (None, _) => div().into_any_element(),
     }
 }
 
-/// Soft clouds of colour behind the main window's content, for the glass to show. Each is a
-/// stack of circles, faint at the rim and building up to the centre: a radial gradient.
-fn aurora(backdrop: Backdrop) -> impl IntoElement {
-    const RINGS: usize = 36;
+/// Soft clouds of colour behind the main window's content, for the glass to show. Each is one
+/// disc with a wide Gaussian blur, worked out in the shader in full precision. (Stacking many
+/// faint rings instead rounds each to 8 bits on the way, and GPUs round differently: the same
+/// backdrop came out orange on one machine and violet on another.)
+///
+/// With `reference`, the clouds are drawn for a window that wide and shrunk to fit: a preview.
+fn aurora(backdrop: Backdrop, reference: Option<f32>) -> impl IntoElement {
     let clouds = backdrop.clouds();
     gpui::canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
-            for &((x, y), radius, color, strength) in &clouds {
-                let center = bounds.origin + point(bounds.size.width * x, bounds.size.height * y);
-                // Each ring adds this much, so all of them together reach `strength`.
-                let step = 1. - (1. - strength).powf(1. / RINGS as f32);
-                for ring in 0..RINGS {
-                    // Rings bunch up towards the rim, where the fade is slow.
-                    let r = radius * (1. - ring as f32 / RINGS as f32).sqrt();
-                    let square = gpui::Bounds::new(center - point(px(r), px(r)), gpui::size(px(2. * r), px(2. * r)));
-                    window.paint_quad(gpui::fill(square, alpha(color, step)).corner_radii(px(r)));
+            // The clouds are bigger than the window; kept inside it, or on Linux they paint over
+            // the clear margin round the window that is there for its shadow and resize handles.
+            window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+                let shrink = reference.map_or(1., |width| f32::from(bounds.size.width) / (width * scale()));
+                for &((x, y), radius, color, strength) in &clouds {
+                    let radius = radius * shrink;
+                    let center = bounds.origin + point(bounds.size.width * x, bounds.size.height * y);
+                    // A core a little over half the cloud's size, blurred (sigma) so that it fades
+                    // out at about its radius, as the clouds always did.
+                    let core = radius * 0.55;
+                    let disc = gpui::Bounds::new(center - point(px(core), px(core)), gpui::size(px(2. * core), px(2. * core)));
+                    window.paint_shadows(
+                        disc,
+                        gpui::Corners::all(px(core)),
+                        &[BoxShadow {
+                            color: alpha(color, strength),
+                            offset: point(px(0.), px(0.)),
+                            blur_radius: px(radius * 0.25),
+                            spread_radius: px(0.),
+                        }],
+                    );
                 }
-            }
+            });
         },
     )
     .absolute()
     .inset_0()
     .size_full()
+}
+
+/// A small picture of a backdrop as the window shows it, for the settings.
+pub fn backdrop_preview(backdrop: Backdrop) -> AnyElement {
+    div()
+        .size_full()
+        .relative()
+        .bg(self::backdrop())
+        .child(aurora(backdrop, Some(1100.)))
+        .into_any_element()
 }
 
 /// The colours GPUI's components (text fields, menus) take from the theme, after the accent.

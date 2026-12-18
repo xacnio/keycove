@@ -18,6 +18,13 @@ pub(super) struct CustomRow {
     value: Entity<InputState>,
 }
 
+impl CustomRow {
+    /// The row's kind, name and value, to tell whether the form changed.
+    pub(super) fn fingerprint(&self, cx: &gpui::App) -> String {
+        format!("{:?}\u{1f}{}\u{1f}{}", self.kind, self.name.read(cx).value(), self.value.read(cx).value())
+    }
+}
+
 impl Editor {
     /// Adds a field. With a name and value when the item already had it.
     pub(super) fn add_custom(&mut self, kind: FieldKind, field: Option<&CustomField>, window: &mut Window, cx: &mut Context<Self>) {

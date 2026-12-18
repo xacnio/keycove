@@ -4116,6 +4116,12 @@ impl Window {
         self.platform_window.activate();
     }
 
+    /// Takes the window off screen and out of the taskbar, or brings it back, without closing it.
+    /// Returns false where the platform cannot (only Linux can). Keycove patch.
+    pub fn set_window_shown(&self, shown: bool) -> bool {
+        self.platform_window.set_shown(shown)
+    }
+
     /// Minimize the current window at the platform level.
     pub fn minimize_window(&self) {
         self.platform_window.minimize();

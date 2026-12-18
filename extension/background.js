@@ -208,6 +208,48 @@ async function siteIcon(pageUrl) {
   }
 }
 
+// A login saved without an icon (typed in Keycove, imported, or saved from a page the browser
+// had no icon for yet) takes the site's icon the next time its page is opened. Each site is
+// asked about once in a while, and only when Keycove is open and this browser is paired.
+const ICON_RECHECK_MS = 30 * 60 * 1000;
+const iconChecked = new Map();
+
+async function refreshIcons(pageUrl, items) {
+  try {
+    if (!isWeb(pageUrl)) return;
+    const origin = new URL(pageUrl).origin;
+    const checked = iconChecked.get(origin);
+    if (checked && Date.now() - checked < ICON_RECHECK_MS) return;
+    if (!items) {
+      const { token } = await chrome.storage.local.get("token");
+      if (!token) return;
+      const reply = await call({ type: "list", url: pageUrl });
+      if (reply.type !== "logins") return;
+      items = reply.items;
+    }
+    if (iconChecked.size > 256) iconChecked.clear();
+    if (!items.some((item) => !item.nearby && !item.icon)) {
+      iconChecked.set(origin, Date.now());
+      return;
+    }
+    // None yet (the page is still loading it): the next icon change asks again.
+    const icon = await siteIcon(pageUrl);
+    if (!icon) return;
+    iconChecked.set(origin, Date.now());
+    call({ type: "site_icon", url: pageUrl, icon });
+  } catch {
+    // Nothing to show: the next visit tries again.
+  }
+}
+
+// The browser knows a tab's icon once it shows it.
+chrome.tabs.onUpdated.addListener((_tabId, change, tab) => {
+  if (change.favIconUrl && !tab.incognito && isWeb(tab.url)) {
+    // Its own icon cache takes a moment to hold the new icon.
+    setTimeout(() => refreshIcons(tab.url), 1500);
+  }
+});
+
 /** Hands a login typed on a page to Keycove, which asks in its own window whether to keep it. */
 async function offerSave(frameUrl, username, password) {
   if (!isWeb(frameUrl) || !password) return;
@@ -286,6 +328,7 @@ async function handle(message, sender) {
       const wide = !fromPage && message.wide === true;
       const reply = await call({ type: "list", url, ...(wide ? { wide: true } : {}) });
       if (reply.type !== "logins") return { error: reply.code, message: reply.message };
+      refreshIcons(url, reply.items);
       // Icons are for the popup; the page's menu draws letters.
       const items = fromPage ? reply.items.map(({ icon, ...item }) => item) : reply.items;
       return { items, url };

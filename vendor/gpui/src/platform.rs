@@ -8,6 +8,9 @@ mod linux;
 #[cfg(target_os = "macos")]
 mod mac;
 
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+pub use linux::set_activation_token;
+
 #[cfg(any(
     all(
         any(target_os = "linux", target_os = "freebsd"),
@@ -541,6 +544,11 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn set_app_id(&mut self, _app_id: &str) {}
     fn map_window(&mut self) -> anyhow::Result<()> {
         Ok(())
+    }
+    /// Takes the window off screen (and out of the taskbar) or brings it back, keeping it alive.
+    /// Returns false where the platform cannot. Keycove patch.
+    fn set_shown(&self, _shown: bool) -> bool {
+        false
     }
     fn window_controls(&self) -> WindowControls {
         WindowControls::default()

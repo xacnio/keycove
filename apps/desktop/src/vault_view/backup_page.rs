@@ -232,7 +232,7 @@ impl VaultView {
         section(
             "Upload",
             t("Backup and export"),
-            t("Keep your vault safe even if you don’t use Drive."),
+            t("Keep your vault safe even if you don’t use sync."),
             body.into_any_element(),
         )
     }

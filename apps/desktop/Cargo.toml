@@ -13,6 +13,7 @@ keycove-bridge.workspace = true
 keycove-ssh.workspace = true
 keycove-cert.workspace = true
 keycove-drive.workspace = true
+keycove-sync.workspace = true
 keycove-i18n.workspace = true
 futures = "0.3"
 sha2 = "0.11"
@@ -33,6 +34,30 @@ keycove-pdf.workspace = true
 
 [build-dependencies]
 embed-resource = "3"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# The device key that seals the Secret Key lives in the login keychain.
+security-framework = "3"
+# Hiding the window buttons of the small windows that draw their own.
+objc = "0.2"
+# The menu-bar icon.
+tray-icon = { version = "=0.23.1", default-features = false }
+# Touch ID: the reply of LocalAuthentication's prompt is an Objective-C block.
+block = "0.1"
+# The boot session's id, which ends Touch ID's readiness at a restart.
+libc = "0.2"
+
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+# The device key that seals the Secret Key lives in the desktop's keyring (GNOME Keyring, KWallet).
+secret-service = { version = "5", features = ["rt-async-io-crypto-rust"] }
+# logind (is the screen locked?) and fprintd (fingerprint unlock) over D-Bus.
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+# The tray icon, as a StatusNotifierItem (KDE, and GNOME with the AppIndicator extension).
+ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Quick search's shortcut on X11: a key grab on the root window, and the window in front.
+x11rb = "0.13"
 
 [target.'cfg(windows)'.dependencies]
 tray-icon = { version = "=0.23.1", default-features = false }
@@ -61,3 +86,7 @@ windows = { version = "0.58", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+
+[lints.rust]
+# The objc macros (macOS) test a feature this crate does not have.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("cargo-clippy"))'] }

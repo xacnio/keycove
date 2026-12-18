@@ -1,7 +1,8 @@
-//! Keycove as the SSH agent of Windows' own OpenSSH: it serves `\\.\pipe\openssh-ssh-agent`,
-//! the pipe `ssh`, `git` and `scp` look for.
+//! Keycove as an SSH agent. On Windows it serves `\\.\pipe\openssh-ssh-agent`, the pipe the
+//! system's `ssh`, `git` and `scp` look for. On macOS and Linux it is a socket in Keycove's own
+//! folder, which `IdentityAgent` in `~/.ssh/config` points `ssh` at.
 //!
-//! * The pipe takes only this Windows user (and SYSTEM), never a remote client.
+//! * The pipe or socket takes only this user (and SYSTEM on Windows), never a remote client.
 //! * Listing keys and signing are answered on the UI thread: keys only while the vault (and
 //!   the protected section, where SSH keys live) is open, and every signature only after the
 //!   person allows it, seeing which program asked.
@@ -16,7 +17,18 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-pub const PIPE: &str = r"\\.\pipe\openssh-ssh-agent";
+#[cfg(windows)]
+const PIPE: &str = r"\\.\pipe\openssh-ssh-agent";
+
+/// Where the agent listens: Windows' OpenSSH pipe, or a socket beside the browser's.
+pub fn address() -> Option<String> {
+    #[cfg(windows)]
+    return Some(PIPE.to_owned());
+    #[cfg(unix)]
+    return keycove_bridge::pipe::socket_path()
+        .ok()
+        .and_then(|bridge| Some(bridge.parent()?.join("ssh-agent.sock").to_string_lossy().into_owned()));
+}
 
 /// A program connected to the agent.
 #[derive(Clone, Debug)]
@@ -77,9 +89,16 @@ pub fn connect(sender: mpsc::UnboundedSender<Incoming>) {
 pub fn set_running(on: bool) {
     let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     let was_running = status() == Status::Running;
+    let Some(address) = address() else {
+        set_status(Status::Failed(t("Couldn’t find the home folder").into()));
+        return;
+    };
     if was_running {
-        // The server waits in ConnectNamedPipe: knock once so it sees it is no longer wanted.
-        let _ = std::fs::OpenOptions::new().read(true).write(true).open(PIPE);
+        // The server waits for a client: knock once so it sees it is no longer wanted.
+        #[cfg(windows)]
+        let _ = std::fs::OpenOptions::new().read(true).write(true).open(&address);
+        #[cfg(unix)]
+        let _ = std::os::unix::net::UnixStream::connect(&address);
     }
     if !on {
         set_status(Status::Off);
@@ -90,7 +109,7 @@ pub fn set_running(on: bool) {
     };
     std::thread::Builder::new()
         .name("keycove-ssh-agent".into())
-        .spawn(move || serve(PIPE, generation, sender))
+        .spawn(move || serve(&address, generation, sender))
         .ok();
 }
 
@@ -137,7 +156,7 @@ fn serve(name: &str, generation: u64, sender: mpsc::UnboundedSender<Incoming>) {
     }
 }
 
-fn answer(mut connection: std::fs::File, client: Client, sender: mpsc::UnboundedSender<Incoming>) {
+fn answer(mut connection: keycove_bridge::pipe::Stream, client: Client, sender: mpsc::UnboundedSender<Incoming>) {
     while let Some(message) = agent::read_message(&mut connection) {
         let ask = match agent::parse(&message) {
             Request::List => Some(Ask::List),

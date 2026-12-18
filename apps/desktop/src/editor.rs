@@ -247,6 +247,12 @@ pub struct Editor {
     _scramble_task: Option<Task<()>>,
     /// Kinds the person hid from the menu; the picker leaves them out too.
     hidden_kinds: Vec<ItemKind>,
+    /// The sites the vault has logins for, offered under a new login's title.
+    sites: Vec<SiteChoice>,
+    /// The long choice (a server's protocol) whose options are spread open.
+    open_choice: Option<&'static str>,
+    /// A new item whose kind is still to be picked: the form waits behind a grid of kinds.
+    choosing_kind: bool,
     /// The person's own fields, and whether the menu of their kinds is open.
     custom: Vec<custom_fields::CustomRow>,
     custom_serial: usize,
@@ -255,6 +261,8 @@ pub struct Editor {
     apps: Vec<keycove_core::apps::AppLink>,
     app_windows: Option<Vec<keycove_core::apps::Focus>>,
     app_form: Option<app_links::AppForm>,
+    /// What the form held when it was first shown, to tell whether closing it loses anything.
+    baseline: Option<u64>,
     /// Redraws the card picture as its fields are typed.
     _subscriptions: Vec<Subscription>,
 }
@@ -322,7 +330,8 @@ impl Editor {
             .collect::<Vec<(Field, Entity<InputState>)>>();
         let subscriptions = inputs
             .iter()
-            .filter(|(field, _)| matches!(field, Field::Number | Field::Holder | Field::Expiry | Field::Url))
+            // The title too: a new login's title offers the sites it may belong to.
+            .filter(|(field, _)| matches!(field, Field::Title | Field::Number | Field::Holder | Field::Expiry | Field::Url))
             .map(|(field, input)| {
                 let field = *field;
                 cx.subscribe_in(input, window, move |this: &mut Self, _, event: &InputEvent, window, cx| {
@@ -363,12 +372,16 @@ impl Editor {
             scramble: None,
             _scramble_task: None,
             hidden_kinds: Vec::new(),
+            sites: Vec::new(),
+            choosing_kind: false,
+            open_choice: None,
             custom: Vec::new(),
             custom_serial: 0,
             field_menu: false,
             apps: Vec::new(),
             app_windows: None,
             app_form: None,
+            baseline: None,
             _subscriptions: subscriptions,
         };
         if let Some((id, overview, details)) = existing {
@@ -383,6 +396,132 @@ impl Editor {
         self.hidden_kinds = kinds;
     }
 
+    /// Opens a new item on the grid of kinds rather than straight on a form.
+    pub fn choose_kind(&mut self) {
+        self.choosing_kind = self.id.is_none() && !self.compact;
+    }
+
+    /// The vault's sites, so a new login can join one by its name instead of a typed address.
+    pub fn offer_sites(&mut self, sites: Vec<SiteChoice>) {
+        self.sites = sites;
+    }
+
+    /// The first step of a new item: every kind as a card, everyday ones apart from technical.
+    fn render_kind_grid(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let shown = |kind: &ItemKind| *kind == self.kind || !self.hidden_kinds.contains(kind);
+        let everyday: Vec<ItemKind> =
+            crate::item_kinds::ADDABLE.into_iter().filter(|kind| !crate::item_kinds::TECHNICAL.contains(kind)).filter(shown).collect();
+        let technical: Vec<ItemKind> =
+            crate::item_kinds::ADDABLE.into_iter().filter(|kind| crate::item_kinds::TECHNICAL.contains(kind)).filter(shown).collect();
+        let group = |title: &'static str, kinds: Vec<ItemKind>, cx: &mut Context<Self>| {
+            let count = kinds.len();
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(div().text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(MUTE)).child(t(title).to_uppercase()))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_x(px(8.))
+                        .children(kinds.into_iter().map(|kind| {
+                            theme::tabbable(div().id(SharedString::from(format!("pick-{kind:?}"))))
+                                .flex_grow()
+                                .flex_basis(px(KIND_CARD))
+                                .min_w(px(KIND_CARD))
+                                .mb(px(8.))
+                                .flex()
+                                .items_center()
+                                .gap(px(10.))
+                                .p(px(10.))
+                                .rounded(px(9.))
+                                .bg(theme::raised())
+                                .cursor_pointer()
+                                .hover(|style| style.bg(theme::hover()))
+                                .child(
+                                    div()
+                                        .size(px(32.))
+                                        .flex_shrink_0()
+                                        .rounded(px(8.))
+                                        .bg(theme::field())
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(icon(crate::item_kinds::glyph(kind), accent_text(), 15.)),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(crate::item_kinds::name(kind)))
+                                        .child(div().text_size(px(11.5)).text_color(rgb(MUTE)).child(crate::item_kinds::blurb(kind))),
+                                )
+                                .on_click(cx.listener(move |this, _, window, cx| this.set_kind(kind, window, cx)))
+                        }))
+                        // Empty, flat cards: the last row keeps the others' widths.
+                        .children((0..count.min(4)).map(|_| div().flex_grow().flex_basis(px(KIND_CARD)).min_w(px(KIND_CARD)).h(px(0.)))),
+                )
+        };
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .px(px(24.))
+                    .pt(px(20.))
+                    .pb(px(14.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(t("New item")))
+                            .child(div().mt(px(2.)).text_size(px(12.)).text_color(rgb(MUTE)).child(t("What are you saving?"))),
+                    )
+                    .child(theme::icon_button("cancel-pick", "X", DIM).on_click(cx.listener(|_, _, _, cx| cx.emit(EditorEvent::Cancel)))),
+            )
+            .child(
+                div()
+                    .id("kind-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px(px(24.))
+                    .pb(px(20.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(14.))
+                    .child(group("Everyday", everyday, cx))
+                    .when(!technical.is_empty(), |column| column.child(group("Technical", technical, cx))),
+            )
+    }
+
+    /// The sites a new login's title points at, unless its address already names one.
+    fn site_matches(&self, cx: &Context<Self>) -> Vec<SiteChoice> {
+        if self.id.is_some() || self.kind != ItemKind::Login || self.compact {
+            return Vec::new();
+        }
+        let typed = self.value(Field::Title, cx).trim().to_lowercase();
+        let url = self.value(Field::Url, cx);
+        let current = url.split([',', ' ']).map(keycove_core::model::registrable_domain).find(|site| !site.is_empty());
+        if typed.chars().count() < 2 || current.as_deref().is_some_and(|current| self.sites.iter().any(|site| site.site == current)) {
+            return Vec::new();
+        }
+        self.sites
+            .iter()
+            .filter(|site| site.name.to_lowercase().contains(&typed) || site.site.contains(&typed))
+            .take(4)
+            .cloned()
+            .collect()
+    }
+
+    fn join_site(&mut self, site: SiteChoice, window: &mut Window, cx: &mut Context<Self>) {
+        self.prefill_site(&site.name, &site.url, window, cx);
+        cx.notify();
+    }
+
     /// The option picked for one of the kind's choices, or its first.
     fn choice(&self, key: &str) -> &'static str {
         if let Some(picked) = self.choices.get(key) {
@@ -391,8 +530,37 @@ impl Editor {
         spec_of(self.kind, key).map_or("", kinds::default_choice)
     }
 
+    /// Everything the person can change in the form, folded into one number.
+    fn snapshot(&self, cx: &gpui::App) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        format!("{:?}", self.kind).hash(&mut hash);
+        for (_, input) in &self.inputs {
+            input.read(cx).value().as_ref().hash(&mut hash);
+        }
+        if let Some((password, _)) = &self.scramble {
+            password.expose().hash(&mut hash);
+        }
+        self.choices.hash(&mut hash);
+        for row in &self.custom {
+            row.fingerprint(cx).hash(&mut hash);
+        }
+        format!("{:?}{:?}{}", self.apps, self.url_match, self.autofill).hash(&mut hash);
+        hash.finish()
+    }
+
+    /// Whether closing the form now would lose something typed or changed in it.
+    pub fn is_dirty(&self, cx: &gpui::App) -> bool {
+        self.baseline.is_some_and(|baseline| baseline != self.snapshot(cx))
+    }
+
     fn set_kind(&mut self, kind: ItemKind, window: &mut Window, cx: &mut Context<Self>) {
+        // Picking the kind of a new item is not an edit: the blank form of that kind is the start.
+        if !self.is_dirty(cx) {
+            self.baseline = None;
+        }
         self.kind = kind;
+        self.choosing_kind = false;
         self.refresh_hints(window, cx);
         self.focus_first(window, cx);
         self.name_card(window, cx);
@@ -792,6 +960,16 @@ impl Editor {
     #[cfg(debug_assertions)]
     pub fn demo_url_match(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.set_url_match(UrlMatch::Prefix, window, cx);
+    }
+
+    /// A new login for a site the vault already has: its name and address are filled in, the
+    /// username is next.
+    pub fn prefill_site(&mut self, title: &str, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.set(Field::Title, title, window, cx);
+        self.set(Field::Url, url, window, cx);
+        if let Some(input) = self.input(Field::Username) {
+            input.update(cx, |input, cx| input.focus(window, cx));
+        }
     }
 
     /// A new login for the page the browser is on, in its own small window.
@@ -1224,22 +1402,95 @@ impl Editor {
     fn render_choice(&self, spec: &kinds::Spec, options: &'static [(&'static str, &'static str)], cx: &mut Context<Self>) -> AnyElement {
         let key = spec.key;
         let picked = self.choice(key);
+        let label = div().text_size(px(11.5)).font_weight(FontWeight::MEDIUM).text_color(rgb(DIM)).child(t(spec.label));
+        // A few options sit side by side; a long list is a select that opens onto them, grouped.
+        if options.len() <= 4 {
+            return div()
+                .flex()
+                .flex_col()
+                .gap(px(5.))
+                .child(label)
+                .child(div().flex().flex_wrap().gap(px(6.)).children(options.iter().map(|&(option, label)| {
+                    theme::choice(SharedString::from(format!("choice-{key}-{option}")), picked == option)
+                        .h(px(28.))
+                        .child(t(label))
+                        .on_click(cx.listener(move |this, _, window, cx| this.pick_choice(key, option, window, cx)))
+                })))
+                .into_any_element();
+        }
+        let open = self.open_choice == Some(key);
+        let picked_label = options.iter().find(|(option, _)| *option == picked).map_or(picked, |(_, label)| t(label));
+        let port = (key == "protocol").then(|| kinds::default_port(picked)).flatten();
+        let select = theme::tabbable(div().id(SharedString::from(format!("select-{key}"))))
+            .h(px(36.))
+            .px(px(10.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .rounded(px(7.))
+            .bg(theme::field())
+            .border_1()
+            .border_color(if open { rgb(accent_text()) } else { rgb(theme::LINE) })
+            .cursor_pointer()
+            .hover(|style| style.border_color(rgb(theme::LINE_STRONG)))
+            .child(icon(choice_glyph(key, picked), accent_text(), 14.))
+            .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(picked_label))
+            .children(port.map(|port| div().text_size(px(12.)).text_color(rgb(MUTE)).child(tr!("port {port}", port))))
+            .child(div().flex_1())
+            .child(icon("ChevronDown", MUTE, 13.))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.open_choice = if this.open_choice == Some(key) { None } else { Some(key) };
+                cx.notify();
+            }));
+        let mut groups: Vec<(&'static str, Vec<(&'static str, &'static str)>)> = Vec::new();
+        for &(option, label) in options {
+            let group = choice_group(key, option);
+            match groups.iter_mut().find(|(name, _)| *name == group) {
+                Some((_, members)) => members.push((option, label)),
+                None => groups.push((group, vec![(option, label)])),
+            }
+        }
+        let panel = open.then(|| {
+            div()
+                .p(px(10.))
+                .rounded(px(8.))
+                .bg(theme::raised())
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .children(groups.into_iter().map(|(group, members)| {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .when(!group.is_empty(), |column| {
+                            column.child(div().text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(MUTE)).child(t(group).to_uppercase()))
+                        })
+                        .child(div().flex().flex_wrap().gap(px(6.)).children(members.into_iter().map(|(option, label)| {
+                            let on = picked == option;
+                            theme::choice(SharedString::from(format!("choice-{key}-{option}")), on)
+                                .h(px(30.))
+                                .child(icon(choice_glyph(key, option), if on { accent_text() } else { MUTE }, 13.))
+                                .child(t(label))
+                                .on_click(cx.listener(move |this, _, window, cx| this.pick_choice(key, option, window, cx)))
+                        })))
+                }))
+        });
         div()
             .flex()
             .flex_col()
             .gap(px(5.))
-            .child(div().text_size(px(11.5)).font_weight(FontWeight::MEDIUM).text_color(rgb(DIM)).child(t(spec.label)))
-            .child(div().flex().flex_wrap().gap(px(6.)).children(options.iter().map(|&(option, label)| {
-                theme::choice(SharedString::from(format!("choice-{key}-{option}")), picked == option)
-                    .h(px(28.))
-                    .child(t(label))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.choices.insert(key, option);
-                        this.refresh_hints(window, cx);
-                        cx.notify();
-                    }))
-            })))
+            .child(label)
+            .child(select)
+            .children(panel.map(|panel| crate::motion::enter(panel, SharedString::from(format!("choices-{key}")), 4.)))
             .into_any_element()
+    }
+
+    fn pick_choice(&mut self, key: &'static str, option: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        self.choices.insert(key, option);
+        self.open_choice = None;
+        self.refresh_hints(window, cx);
+        cx.notify();
     }
 
     fn fail(&mut self, error: String, cx: &mut Context<Self>) {
@@ -1282,19 +1533,32 @@ struct Collected {
 
 impl Render for Editor {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let kind_picker = (self.id.is_none() && !self.compact).then(|| {
-            div()
+        if self.choosing_kind {
+            return self.render_kind_grid(cx).into_any_element();
+        }
+        if self.baseline.is_none() {
+            self.baseline = Some(self.snapshot(cx));
+        }
+        // A new item names its kind in the header, with the way back to the grid.
+        let kind_switch = (self.id.is_none() && !self.compact).then(|| {
+            theme::tabbable(div().id("change-kind"))
                 .flex()
-                .flex_wrap()
+                .items_center()
                 .gap(px(6.))
-                .children(crate::item_kinds::ADDABLE.iter().filter(|kind| **kind == self.kind || !self.hidden_kinds.contains(kind)).map(|&kind| {
-                    let on = self.kind == kind;
-                    let label = crate::item_kinds::short(kind);
-                    theme::choice(SharedString::from(format!("kind-{kind:?}")), on)
-                        .h(px(28.))
-                        .child(icon(crate::item_kinds::glyph(kind), if on { accent_text() } else { MUTE }, 13.))
-                        .child(label)
-                        .on_click(cx.listener(move |this, _, window, cx| this.set_kind(kind, window, cx)))
+                .h(px(28.))
+                .px(px(10.))
+                .rounded(px(7.))
+                .bg(theme::raised())
+                .cursor_pointer()
+                .text_size(px(12.5))
+                .font_weight(FontWeight::MEDIUM)
+                .hover(|style| style.bg(theme::hover()))
+                .child(icon(crate::item_kinds::glyph(self.kind), accent_text(), 13.))
+                .child(crate::item_kinds::name(self.kind))
+                .child(div().text_color(rgb(MUTE)).font_weight(FontWeight::NORMAL).child(t("Change type")))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.choosing_kind = true;
+                    cx.notify();
                 }))
         });
         let preview = (self.kind == ItemKind::Card).then(|| {
@@ -1334,6 +1598,7 @@ impl Render for Editor {
             && self.auto_title.is_some()
             && self.auto_title.as_deref() == Some(self.value(Field::Title, cx).as_str()))
         .then_some(t("Filled in from the card number. You can change it."));
+        let site_matches = self.site_matches(cx);
         let kind = self.kind;
         let protocol = self.choice("protocol");
         let key_empty = kind == ItemKind::SshKey && self.value(Field::Value("private_key"), cx).is_empty();
@@ -1424,6 +1689,29 @@ impl Render for Editor {
                                     )
                                 }),
                         )
+                        .when(field == Field::Title && !site_matches.is_empty(), |column| {
+                            column.child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(t("Add to a site you have:")))
+                                    .children(site_matches.iter().map(|site| {
+                                        let choice = site.clone();
+                                        theme::choice(SharedString::from(format!("join-{}", site.site)), false)
+                                            .h(px(24.))
+                                            .child(icon("Globe", MUTE, 12.))
+                                            .child(if site.name.to_lowercase() == site.site {
+                                                site.site.clone()
+                                            } else {
+                                                format!("{} · {}", site.name, site.site)
+                                            })
+                                            .child(div().text_color(rgb(MUTE)).child(tr!("{count} {count|account|accounts}", count = site.count)))
+                                            .on_click(cx.listener(move |this, _, window, cx| this.join_site(choice.clone(), window, cx)))
+                                    })),
+                            )
+                        })
                         .when(field == Field::Password && self.rules_open, |column| {
                             column.child(crate::motion::enter(div().flex().flex_col().child(self.render_rules(cx)), "rules-open", 6.))
                         })
@@ -1508,6 +1796,7 @@ impl Render for Editor {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(if self.id.is_some() { t("Edit item") } else { t("New item") }),
                     )
+                    .children(kind_switch)
                     .child(
                         theme::icon_button("cancel-edit", "X", DIM)
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(EditorEvent::Cancel))),
@@ -1524,7 +1813,6 @@ impl Render for Editor {
                     .flex()
                     .flex_col()
                     .gap(px(14.))
-                    .children(kind_picker)
                     .children(preview)
                     .children(fields),
             )
@@ -1553,6 +1841,7 @@ impl Render for Editor {
                             .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
                     ),
             )
+            .into_any_element()
     }
 }
 
@@ -1598,4 +1887,44 @@ fn encode(text: &str) -> String {
             _ => format!("%{byte:02X}"),
         })
         .collect()
+}
+
+/// A site of the vault's logins, to add a new login to.
+#[derive(Clone)]
+pub struct SiteChoice {
+    /// The registrable domain the list groups by.
+    pub site: String,
+    /// What its logins are called.
+    pub name: String,
+    /// The address of one of them, for the new one.
+    pub url: String,
+    pub count: usize,
+}
+
+/// A kind's card in the new item grid at its narrowest; the cards share out the rest.
+const KIND_CARD: f32 = 210.;
+
+/// The heading a long choice's option is listed under: a protocol's use.
+fn choice_group(key: &str, option: &str) -> &'static str {
+    if key != "protocol" {
+        return "";
+    }
+    match option {
+        "ssh" | "telnet" => "Command line",
+        "sftp" | "ftp" | "ftps" | "smb" => "File transfer",
+        "rdp" | "vnc" => "Remote desktop",
+        "mysql" | "postgresql" | "mongodb" | "redis" | "mssql" => "Database",
+        _ => "Other",
+    }
+}
+
+/// The icon of a choice's option.
+fn choice_glyph(key: &str, option: &str) -> &'static str {
+    match choice_group(key, option) {
+        "Command line" => "Terminal",
+        "File transfer" => "Folder",
+        "Remote desktop" => "Monitor",
+        "Database" => "Database",
+        _ => "Server",
+    }
 }

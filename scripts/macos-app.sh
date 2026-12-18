@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# Builds Keycove for macOS and lays it out as an app:
+#
+#   target/dist/Keycove.app/Contents/MacOS/keycove        the app
+#   target/dist/Keycove.app/Contents/MacOS/keycove-host   the browsers' native messaging host
+#   target/dist/Keycove.app/Contents/Resources/extension  the Chromium extension, to load unpacked
+#
+# Signing: KEYCOVE_SIGN_IDENTITY="Developer ID Application: …" signs with that certificate
+# (hardened runtime, ready to notarize); without it the app is signed ad hoc, which runs on
+# this Mac only. The extension signing key (extension/key.pem) is never copied.
+#
+#   scripts/macos-app.sh            release build
+#   scripts/macos-app.sh debug      debug build (faster)
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root"
+
+profile="${1:-release}"
+
+# The Apple developer team: KEYCOVE_TEAM_ID, or DEVELOPMENT_TEAM in ios/Local.xcconfig (shared with the
+# iPhone app). With a team the app gets its App Group and the AutoFill extension; without one it is
+# built without them (the browser extension still works).
+team="${KEYCOVE_TEAM_ID:-}"
+if [ -z "$team" ] && [ -f ios/Local.xcconfig ]; then
+    team="$(sed -n 's/^[[:space:]]*DEVELOPMENT_TEAM[[:space:]]*=[[:space:]]*\([A-Z0-9]*\).*/\1/p' ios/Local.xcconfig | head -1)"
+fi
+export KEYCOVE_TEAM_ID="$team"
+
+features=()
+# Without a working Metal compiler (Command Line Tools only, or Xcode 26+ before its Metal
+# Toolchain is downloaded) GPUI compiles its shaders when it starts instead.
+if ! xcrun metal --version >/dev/null 2>&1; then features=(--features gpui/runtime_shaders); fi
+if [ "$profile" = "release" ]; then
+    cargo build --release -p keycove -p keycove-host ${features[@]+"${features[@]}"}
+    out="target/release"
+else
+    cargo build -p keycove -p keycove-host ${features[@]+"${features[@]}"}
+    out="target/debug"
+fi
+
+version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+app="target/dist/Keycove.app"
+rm -rf "$app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/extension"
+cp "$out/keycove" "$out/keycove-host" "$app/Contents/MacOS/"
+rsync -a --exclude key.pem extension/ "$app/Contents/Resources/extension/"
+if [ -e "$app/Contents/Resources/extension/key.pem" ]; then echo "the extension key must not be packaged" >&2; exit 1; fi
+
+# The icon: every size macOS asks for, from the 1024 px picture.
+iconset="$(mktemp -d)/Keycove.iconset"
+mkdir -p "$iconset"
+for size in 16 32 128 256 512; do
+    sips -z $size $size apps/desktop/assets/macos/icon.png --out "$iconset/icon_${size}x${size}.png" >/dev/null
+    sips -z $((size * 2)) $((size * 2)) apps/desktop/assets/macos/icon.png --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil -c icns "$iconset" -o "$app/Contents/Resources/Keycove.icns"
+
+cat > "$app/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>Keycove</string>
+    <key>CFBundleDisplayName</key><string>Keycove</string>
+    <key>CFBundleIdentifier</key><string>dev.xacnio.keycove.desktop</string>
+    <key>CFBundleExecutable</key><string>keycove</string>
+    <key>CFBundleIconFile</key><string>Keycove</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>${version}</string>
+    <key>CFBundleVersion</key><string>${version}</string>
+    <key>LSMinimumSystemVersion</key><string>13.0</string>
+    <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
+    <key>CFBundleLocalizations</key><array><string>en</string><string>tr</string></array>
+</dict>
+</plist>
+PLIST
+
+identity="${KEYCOVE_SIGN_IDENTITY:-}"
+entitlements=()
+if [ -n "$team" ]; then
+    # The AutoFill extension (macos/), signed by Xcode with the team's profile for its entitlements.
+    xcodegen="${XCODEGEN:-$(command -v xcodegen || echo "$HOME/tools/xcodegen/bin/xcodegen")}"
+    (cd macos && "$xcodegen" generate --quiet)
+    configuration=$([ "$profile" = "release" ] && echo Release || echo Debug)
+    # KeycoveShell is built only for the app's own provisioning profile (see macos/KeycoveShell/main.swift).
+    for scheme in KeycoveAutofill KeycoveShell; do
+        xcodebuild -project macos/KeycoveMac.xcodeproj -scheme "$scheme" -configuration "$configuration" \
+            -derivedDataPath target/macos-dd -allowProvisioningUpdates -allowProvisioningDeviceRegistration \
+            DEVELOPMENT_TEAM="$team" build -quiet
+    done
+    shell="target/macos-dd/Build/Products/$configuration/KeycoveShell.app"
+    cp "$shell/Contents/embedded.provisionprofile" "$app/Contents/"
+    # Gone again, so Launchpad and Spotlight don't show a second "Keycove".
+    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$shell" 2>/dev/null || true
+    rm -rf "$shell"
+    mkdir -p "$app/Contents/PlugIns"
+    cp -R "target/macos-dd/Build/Products/$configuration/KeycoveAutofill.appex" "$app/Contents/PlugIns/"
+    # The app signs with the extension's certificate unless one was named.
+    # By the certificate's SHA-1 rather than its name: Xcode can leave several certificates of the same
+    # name in the keychain, and codesign refuses a name that matches more than one.
+    if [ -z "$identity" ]; then
+        certs="$(mktemp -d)"
+        (cd "$certs" && codesign -d --extract-certificates "$OLDPWD/$app/Contents/PlugIns/KeycoveAutofill.appex" 2>/dev/null)
+        identity="$(openssl x509 -inform DER -in "$certs/codesign0" -noout -fingerprint -sha1 | sed 's/.*=//; s/://g')"
+        rm -rf "$certs"
+    fi
+    # The app's identity and AutoFill entitlement, as its profile grants them (macOS lists the AutoFill
+    # extension in System Settings only when the app around it holds that entitlement too), and its
+    # App Group: the folder its AutoFill socket is in.
+    plist="$(mktemp -d)/Keycove.entitlements"
+    cat > "$plist" <<ENTITLEMENTS
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>com.apple.application-identifier</key><string>${team}.dev.xacnio.keycove.desktop</string>
+    <key>com.apple.developer.team-identifier</key><string>${team}</string>
+    <key>com.apple.developer.authentication-services.autofill-credential-provider</key><true/>
+    <key>com.apple.security.application-groups</key>
+    <array><string>group.dev.xacnio.keycove</string></array>
+</dict>
+</plist>
+ENTITLEMENTS
+    entitlements=(--entitlements "$plist")
+else
+    echo "No Apple developer team (ios/Local.xcconfig): building without the AutoFill extension." >&2
+fi
+
+# Inside out: the host first, then the app around it (the extension is already signed).
+if [ -n "$identity" ]; then
+    sign=(codesign --force --timestamp --options runtime --sign "$identity")
+else
+    sign=(codesign --force --sign -)
+fi
+"${sign[@]}" "$app/Contents/MacOS/keycove-host"
+"${sign[@]}" ${entitlements[@]+"${entitlements[@]}"} "$app"
+codesign --verify --strict "$app"
+echo "Done: $app"

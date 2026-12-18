@@ -1,15 +1,15 @@
-//! Another vault in the Google account: sync stops and the person picks which vault the account
+//! Another vault in the synced account: sync stops and the person picks which vault the account
 //! keeps.
 //!
 //! Each vault syncs its own files (`kc-<vault id>-…`), so two vaults in one account would never
 //! see each other and only one of them could ever be set up on a new device. That happens after
 //! Keycove was reset on one device and a new vault was made there. Keeping this vault removes the
-//! other one's files from Drive; taking the other one replaces the vault here, after its master
-//! password and Secret Key opened it, and removes this vault's files from Drive.
+//! other one's files from the account; taking the other one replaces the vault here, after its
+//! master password and Secret Key opened it, and removes this vault's files from the account.
 
 use keycove_i18n::{t, tr};
 use super::{VaultEvent, VaultView};
-use crate::cloud::{self, OtherVault};
+use crate::cloud;
 use crate::secure_input::{SecureInput, SecureInputEvent};
 use crate::store;
 use crate::theme::{self, DANGER, DIM, MONO, MUTE, WARN, icon, primary_button};
@@ -19,6 +19,8 @@ use crate::theme::px;
 use gpui_component::input::{Input, InputState};
 use keycove_core::vault::Vault;
 use keycove_crypto::AccountSecretKey;
+use keycove_sync::engine::{self, OtherVault};
+use keycove_sync::Provider;
 
 pub(super) struct Conflict {
     /// The newest other vault: the one offered to take over.
@@ -46,7 +48,12 @@ impl Conflict {
     }
 }
 
-/// `2026-12-17T10:42:01.123Z` → `2026-12-17 10:42` (UTC, as Google keeps it).
+/// The name of the provider the conflict is in.
+fn remote_name(view: &VaultView) -> &'static str {
+    view.sync_provider().map_or("", Provider::name)
+}
+
+/// `2026-12-17T10:42:01.123Z` → `2026-12-17 10:42` (UTC, as the providers keep it).
 fn when(modified: &str) -> String {
     match (modified.get(..10), modified.get(11..16)) {
         (Some(day), Some(time)) => format!("{day} {time}"),
@@ -83,7 +90,7 @@ impl VaultView {
         self.conflict_step(Step::TakeOver { password, secret_key }, cx);
     }
 
-    /// Keeps this vault: the other vaults' files leave Drive, then sync goes on.
+    /// Keeps this vault: the other vaults' files leave the account, then sync goes on.
     fn keep_this_vault(&mut self, cx: &mut Context<Self>) {
         let Some(conflict) = self.cloud.conflict.as_mut() else {
             return;
@@ -91,7 +98,7 @@ impl VaultView {
         if conflict.busy {
             return;
         }
-        let Some(mut drive) = self.cloud.drive.take() else {
+        let Some(mut remote) = self.cloud.store.take() else {
             return;
         };
         conflict.busy = true;
@@ -99,19 +106,20 @@ impl VaultView {
         let others: Vec<_> = conflict.others.iter().map(|other| other.vault).collect();
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let (drive, result) = cx
+            let (remote, result) = cx
                 .background_executor()
                 .spawn(async move {
-                    let result = others.into_iter().try_for_each(|vault| cloud::remove_vault(&mut drive, vault));
-                    (drive, result)
+                    let result = others.into_iter().try_for_each(|vault| engine::remove_vault(remote.as_mut(), vault));
+                    (remote, result)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                this.cloud.drive = Some(drive);
+                this.cloud.store = Some(remote);
                 match result {
                     Ok(()) => {
                         this.cloud.conflict = None;
-                        this.notify_toast(t("The other vault was removed from Google Drive"), cx);
+                        let provider = remote_name(this);
+                        this.notify_toast(tr!("The other vault was removed from {provider}", provider), cx);
                         this.sync_now(cx);
                     }
                     Err(error) => {
@@ -128,7 +136,7 @@ impl VaultView {
     }
 
     /// Opens the other vault with its credentials; once they work, this vault's files leave
-    /// Drive and the app puts the other vault in this one's place.
+    /// the account and the app puts the other vault in this one's place.
     fn take_over(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         let Some(conflict) = self.cloud.conflict.as_mut() else {
             return;
@@ -145,11 +153,11 @@ impl VaultView {
             return;
         };
         let typed = password.update(cx, |field, _| field.take_typed());
-        let Some(mut drive) = self.cloud.drive.take() else {
+        let Some(mut remote) = self.cloud.store.take() else {
             return;
         };
         let Some(own) = self.vault.as_ref().map(|vault| vault.header().vault_id) else {
-            self.cloud.drive = Some(drive);
+            self.cloud.store = Some(remote);
             return;
         };
         let other = conflict.other.vault;
@@ -157,33 +165,29 @@ impl VaultView {
         conflict.error = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let (drive, result) = cx
+            let (remote, result) = cx
                 .background_executor()
                 .spawn(async move {
-                    let result = (|| -> Result<_, String> {
-                        let snapshot = cloud::newest_snapshot(&mut drive, other)
-                            .map_err(|error| error.to_string())?
-                            .ok_or_else(|| t("That vault is no longer on Google Drive.").to_owned())?;
-                        // An old reading of the keys moves to the typed password at the next unlock.
-                        let vault_key = typed
-                            .attempt(|password| Vault::stage_replacement(&store::vault_path(), &snapshot, password, &key))
-                            .map(|(vault_key, _)| vault_key)
-                            .map_err(|error| match error {
-                                keycove_core::Error::WrongCredentials => t("Incorrect master password or Secret Key.").to_owned(),
-                                other => other.to_string(),
-                            })?;
-                        // This vault is given up: its copies would only stop the next round again.
-                        if let Err(error) = cloud::remove_vault(&mut drive, own) {
-                            Vault::cancel_replacement(&store::vault_path());
-                            return Err(error.to_string());
-                        }
-                        Ok((vault_key, key))
-                    })();
-                    (drive, result)
+                    // An old reading of the keys moves to the typed password at the next unlock.
+                    let result = engine::take_over(
+                        remote.as_mut(),
+                        own,
+                        other,
+                        |snapshot| {
+                            typed
+                                .attempt(|password| Vault::stage_replacement(&store::vault_path(), snapshot, password, &key))
+                                .map(|(vault_key, _)| vault_key)
+                                .map_err(keycove_sync::Error::Vault)
+                        },
+                        || Vault::cancel_replacement(&store::vault_path()),
+                    )
+                    .map(|vault_key| (vault_key, key))
+                    .map_err(|error| error.to_string());
+                    (remote, result)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                this.cloud.drive = Some(drive);
+                this.cloud.store = Some(remote);
                 match result {
                     Ok((vault_key, secret_key)) => cx.emit(VaultEvent::Replace { vault_key, secret_key }),
                     Err(error) => {
@@ -202,13 +206,13 @@ impl VaultView {
     /// Stops syncing instead of choosing now. The question comes back on the next connection.
     fn conflict_disconnect(&mut self, cx: &mut Context<Self>) {
         self.cloud.conflict = None;
-        self.disconnect_drive(cx);
+        self.disconnect(cx);
     }
 
     /// Demo screens: another vault in the account, at each step of the question.
     #[cfg(debug_assertions)]
     pub(super) fn demo_conflict(&mut self, page: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.cloud.email = Some("ornek@gmail.com".into());
+        self.cloud.account = Some((Provider::Google, cloud::label(Provider::Google, "ornek@gmail.com").into()));
         self.cloud.conflict = Conflict::new(vec![OtherVault {
             vault: keycove_core::VaultId::from_bytes([0x7a; 16]),
             devices: 2,
@@ -236,12 +240,13 @@ impl VaultView {
                 .child(text)
         };
         let wide = |button: gpui::Stateful<gpui::Div>| button.w_full().h(px(38.)).justify_center();
-        let (title, text, body): (&str, String, AnyElement) = match &conflict.step {
+        let provider = remote_name(self);
+        let (title, text, body): (String, String, AnyElement) = match &conflict.step {
             Step::Choose => (
-                t("Another vault is on Google Drive"),
+                tr!("Another vault is on {provider}", provider),
                 tr!(
                     "{email} already holds a different Keycove vault. Sync is paused until you choose which one this account keeps. Only one vault can sync through it.",
-                    email = self.cloud.email.clone().unwrap_or_default()
+                    email = self.cloud.account.as_ref().map(|(_, account)| account.clone()).unwrap_or_default()
                 ),
                 div()
                     .w_full()
@@ -265,7 +270,7 @@ impl VaultView {
                     .child(
                         wide(theme::secondary_button("conflict-take"))
                             .child(icon("Cloud", DIM, 13.))
-                            .child(t("Use the vault on Drive instead"))
+                            .child(tr!("Use the vault on {provider} instead", provider))
                             .on_click(cx.listener(|this, _, window, cx| this.start_take_over(window, cx))),
                     )
                     .child(
@@ -276,8 +281,8 @@ impl VaultView {
                     .into_any_element(),
             ),
             Step::Keep => (
-                t("Remove the other vault from Drive?"),
-                t("Its copies are deleted from Google Drive and this vault syncs in their place. Devices still using that vault keep their items but will ask the same question. If it may hold items you don’t have anywhere else, open it on such a device first and export them.").to_owned(),
+                tr!("Remove the other vault from {provider}?", provider),
+                tr!("Its copies are deleted from {provider} and this vault syncs in their place. Devices still using that vault keep their items but will ask the same question. If it may hold items you don’t have anywhere else, open it on such a device first and export them.", provider),
                 div()
                     .w_full()
                     .flex()
@@ -300,8 +305,8 @@ impl VaultView {
                     .into_any_element(),
             ),
             Step::TakeOver { password, secret_key } => (
-                t("Use the vault on Drive"),
-                t("Enter that vault’s master password and Secret Key. Once they open it, it replaces the vault on this computer, and this vault’s copies are removed from Drive. Items that exist only here are lost; export them first if you need them.").to_owned(),
+                tr!("Use the vault on {provider}", provider),
+                tr!("Enter that vault’s master password and Secret Key. Once they open it, it replaces the vault on this computer, and this vault’s copies are removed from {provider}. Items that exist only here are lost; export them first if you need them.", provider),
                 div()
                     .w_full()
                     .flex()

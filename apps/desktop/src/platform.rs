@@ -16,6 +16,20 @@ fn hwnd(window: &Window) -> Option<windows::Win32::Foundation::HWND> {
     }
 }
 
+/// macOS: the NSWindow behind a GPUI window.
+#[cfg(target_os = "macos")]
+fn ns_window(window: &Window) -> Option<*mut objc::runtime::Object> {
+    use objc::runtime::Object;
+    use objc::{msg_send, sel, sel_impl};
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let RawWindowHandle::AppKit(handle) = HasWindowHandle::window_handle(window).ok()?.as_raw() else {
+        return None;
+    };
+    // SAFETY: the view is this window's live NSView; asking for its window has no effect.
+    let ns_window: *mut Object = unsafe { msg_send![handle.ns_view.as_ptr().cast::<Object>(), window] };
+    (!ns_window.is_null()).then_some(ns_window)
+}
+
 /// Dark window frame, and on Windows 11 a border in the app's line colour instead of the accent
 /// colour Windows would pick.
 pub fn dark_frame(window: &Window) {
@@ -115,6 +129,27 @@ pub fn exclude_from_capture(window: &Window) {
     let _ = window;
 }
 
+/// macOS: hides the system's window buttons (the traffic lights) of a small window that draws
+/// its own close button, so they do not sit over its header. Elsewhere there are none to hide.
+pub fn hide_window_buttons(window: &Window) {
+    #[cfg(target_os = "macos")]
+    if let Some(ns_window) = ns_window(window) {
+        use objc::runtime::{Object, YES};
+        use objc::{msg_send, sel, sel_impl};
+        // SAFETY: AppKit calls on the main thread; the standard buttons (close, minimise, zoom)
+        // belong to this window.
+        unsafe {
+            for kind in 0u64..3 {
+                let button: *mut Object = msg_send![ns_window, standardWindowButton: kind];
+                if !button.is_null() {
+                    let () = msg_send![button, setHidden: YES];
+                }
+            }
+        }
+    }
+    let _ = window;
+}
+
 /// Keeps the window above other programs' windows, the browser included.
 pub fn keep_on_top(window: &Window) {
     #[cfg(windows)]
@@ -134,6 +169,8 @@ pub fn keep_on_top(window: &Window) {
 pub struct Placement {
     #[cfg(windows)]
     hwnd: windows::Win32::Foundation::HWND,
+    #[cfg(target_os = "macos")]
+    ns_window: *mut objc::runtime::Object,
     rect: [i32; 4],
 }
 
@@ -145,7 +182,9 @@ pub fn placement(window: &Window, bounds: gpui::Bounds<gpui::Pixels>) -> Option<
     let rect = [physical(bounds.origin.x), physical(bounds.origin.y), physical(bounds.size.width), physical(bounds.size.height)];
     #[cfg(windows)]
     return hwnd(window).map(|hwnd| Placement { hwnd, rect });
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    return ns_window(window).map(|ns_window| Placement { ns_window, rect });
+    #[cfg(all(unix, not(target_os = "macos")))]
     return Some(Placement { rect });
 }
 
@@ -167,6 +206,22 @@ pub fn place(placement: Placement, activate: bool) {
             let _ = SetWindowPos(placement.hwnd, None, x, y, width, height, flags);
             if activate {
                 let _ = SetForegroundWindow(placement.hwnd);
+            }
+        }
+    }
+    // macOS opens it at the size asked for; it only has to be shown. A pop-up is a
+    // non-activating panel: it takes the keys while the app below stays the active one.
+    #[cfg(target_os = "macos")]
+    {
+        use objc::runtime::Object;
+        use objc::{msg_send, sel, sel_impl};
+        let nil = std::ptr::null_mut::<Object>();
+        // SAFETY: AppKit calls on the main thread with this app's own window.
+        unsafe {
+            if activate {
+                let () = msg_send![placement.ns_window, makeKeyAndOrderFront: nil];
+            } else {
+                let () = msg_send![placement.ns_window, orderFront: nil];
             }
         }
     }
@@ -270,6 +325,23 @@ pub fn show(window: &Window) {
             let _ = ShowWindowAsync(hwnd, command);
         }
     }
+    #[cfg(target_os = "macos")]
+    if let Some(ns_window) = ns_window(window) {
+        use objc::runtime::{NO, Object};
+        use objc::{class, msg_send, sel, sel_impl};
+        // SAFETY: AppKit calls on the main thread with this app's own window.
+        unsafe {
+            let () = msg_send![ns_window, deminiaturize: std::ptr::null_mut::<Object>()];
+            let () = msg_send![ns_window, makeKeyAndOrderFront: std::ptr::null_mut::<Object>()];
+            let app: *mut Object = msg_send![class!(NSApplication), sharedApplication];
+            let () = msg_send![app, activateIgnoringOtherApps: NO];
+        }
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    if TUCKED_AWAY.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        window.set_window_shown(true);
+        window.activate_window();
+    }
     let _ = window;
 }
 
@@ -284,8 +356,58 @@ pub fn hide(window: &Window) -> bool {
         }
         return true;
     }
-    let _ = window;
-    false
+    #[cfg(target_os = "macos")]
+    if let Some(ns_window) = ns_window(window) {
+        use objc::runtime::Object;
+        use objc::{msg_send, sel, sel_impl};
+        // SAFETY: AppKit call on the main thread with this app's own window.
+        unsafe {
+            let () = msg_send![ns_window, orderOut: std::ptr::null_mut::<Object>()];
+        }
+        return true;
+    }
+    // Linux: the window is unmapped (X11) or loses its toplevel (Wayland), which takes it out of
+    // the taskbar and dock; the tray icon brings it back. Should that fail, it goes down to the
+    // dock instead.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if !window.set_window_shown(false) {
+            window.minimize_window();
+        }
+        TUCKED_AWAY.store(true, std::sync::atomic::Ordering::Relaxed);
+        return true;
+    }
+    #[allow(unreachable_code)]
+    {
+        let _ = window;
+        false
+    }
+}
+
+/// Linux: the window was sent down by closing it, and not brought back since.
+#[cfg(all(unix, not(target_os = "macos")))]
+static TUCKED_AWAY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// macOS: whether Keycove has a Dock icon (and a place in the app switcher). It leaves the Dock
+/// while only the menu-bar icon is left, and comes back with the main window. Quick search and
+/// the other small windows open without it. Elsewhere nothing changes.
+pub fn show_in_dock(shown: bool) {
+    #[cfg(target_os = "macos")]
+    {
+        use objc::runtime::Object;
+        use objc::{class, msg_send, sel, sel_impl};
+        // NSApplicationActivationPolicyRegular and NSApplicationActivationPolicyAccessory.
+        let policy: isize = if shown { 0 } else { 1 };
+        // SAFETY: AppKit calls on the main thread.
+        unsafe {
+            let app: *mut Object = msg_send![class!(NSApplication), sharedApplication];
+            let current: isize = msg_send![app, activationPolicy];
+            if current != policy {
+                let _: objc::runtime::BOOL = msg_send![app, setActivationPolicy: policy];
+            }
+        }
+    }
+    let _ = shown;
 }
 
 /// True while the window sits in the tray.
@@ -296,8 +418,21 @@ pub fn is_hidden(window: &Window) -> bool {
         // SAFETY: a read-only query.
         return unsafe { !IsWindowVisible(hwnd).as_bool() };
     }
-    let _ = window;
-    false
+    #[cfg(target_os = "macos")]
+    if let Some(ns_window) = ns_window(window) {
+        use objc::runtime::BOOL;
+        use objc::{msg_send, sel, sel_impl};
+        // SAFETY: a read-only AppKit query on the main thread.
+        let visible: BOOL = unsafe { msg_send![ns_window, isVisible] };
+        return visible == objc::runtime::NO;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    return TUCKED_AWAY.load(std::sync::atomic::Ordering::Relaxed) && !window.is_window_active();
+    #[allow(unreachable_code)]
+    {
+        let _ = window;
+        false
+    }
 }
 
 /// Closes the window the way Alt+F4 does, so the close handler decides (tray or quit).
@@ -430,7 +565,7 @@ fn read_run_value() -> Option<String> {
     }
 }
 
-/// Whether Keycove starts when the user signs in to Windows.
+/// Whether Keycove starts when the user signs in.
 pub fn autostart_enabled() -> bool {
     #[cfg(debug_assertions)]
     if crate::demo::enabled() {
@@ -439,14 +574,64 @@ pub fn autostart_enabled() -> bool {
     #[cfg(windows)]
     return read_run_value().is_some();
     #[cfg(not(windows))]
-    false
+    autostart_file().is_some_and(|file| file.exists())
+}
+
+/// macOS: a LaunchAgent of the user's. Linux: an XDG autostart entry.
+#[cfg(not(windows))]
+fn autostart_file() -> Option<std::path::PathBuf> {
+    let home = std::path::PathBuf::from(std::env::var_os("HOME")?);
+    #[cfg(target_os = "macos")]
+    return Some(home.join("Library/LaunchAgents/dev.xacnio.keycove.plist"));
+    #[cfg(not(target_os = "macos"))]
+    {
+        let config = std::env::var_os("XDG_CONFIG_HOME").map(std::path::PathBuf::from).filter(|dir| dir.is_absolute());
+        Some(config.unwrap_or_else(|| home.join(".config")).join("autostart/keycove.desktop"))
+    }
+}
+
+/// What starts Keycove at sign-in, in the background.
+#[cfg(not(windows))]
+fn autostart_entry() -> Option<String> {
+    let exe = std::env::current_exe().ok()?;
+    let exe = exe.to_str()?;
+    let escape = |text: &str| text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    #[cfg(target_os = "macos")]
+    return Some(format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+         <plist version=\"1.0\">\n<dict>\n\
+         \t<key>Label</key>\n\t<string>dev.xacnio.keycove</string>\n\
+         \t<key>ProgramArguments</key>\n\t<array>\n\t\t<string>{}</string>\n\t\t<string>{}</string>\n\t</array>\n\
+         \t<key>RunAtLoad</key>\n\t<true/>\n\
+         \t<key>ProcessType</key>\n\t<string>Interactive</string>\n\
+         </dict>\n</plist>\n",
+        escape(exe),
+        crate::shell::BACKGROUND_ARGUMENT
+    ));
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = escape;
+        // The Exec key quotes arguments with double quotes; backslashes, quotes, dollars and
+        // backticks inside are escaped.
+        let quoted: String = exe.chars().flat_map(|c| if matches!(c, '"' | '`' | '$' | '\\') { vec!['\\', c] } else { vec![c] }).collect();
+        Some(format!(
+            "[Desktop Entry]\nType=Application\nName=Keycove\nExec=\"{quoted}\" {}\nX-GNOME-Autostart-enabled=true\nNoDisplay=true\n",
+            crate::shell::BACKGROUND_ARGUMENT
+        ))
+    }
 }
 
 /// Adds or removes the sign-in entry under HKCU\…\Run.
 pub fn set_autostart(on: bool) -> Result<(), String> {
-    // A development build would leave Windows starting a file in target\debug.
+    // A development build would leave the system starting a file in target/debug.
     if cfg!(debug_assertions) {
-        return Err(t("Start with Windows is disabled in development builds").into());
+        return Err(if cfg!(windows) {
+            t("Start with Windows is disabled in development builds")
+        } else {
+            t("Starting at sign-in is disabled in development builds")
+        }
+        .into());
     }
     #[cfg(windows)]
     {
@@ -475,8 +660,18 @@ pub fn set_autostart(on: bool) -> Result<(), String> {
     }
     #[cfg(not(windows))]
     {
-        let _ = on;
-        Err(t("Not supported on this system").into())
+        let file = autostart_file().ok_or(t("Couldn’t find the home folder"))?;
+        if !on {
+            return match std::fs::remove_file(&file) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.to_string()),
+                _ => Ok(()),
+            };
+        }
+        let entry = autostart_entry().ok_or(t("Couldn’t find the app path"))?;
+        if let Some(dir) = file.parent() {
+            std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
+        }
+        std::fs::write(&file, entry).map_err(|error| tr!("Couldn’t save the startup entry: {error}", error))
     }
 }
 
@@ -485,6 +680,12 @@ pub fn refresh_autostart() {
     #[cfg(all(windows, not(debug_assertions)))]
     if let (Some(current), Some(wanted)) = (read_run_value(), autostart_command())
         && current != wanted
+    {
+        let _ = set_autostart(true);
+    }
+    #[cfg(all(not(windows), not(debug_assertions)))]
+    if let (Some(file), Some(wanted)) = (autostart_file(), autostart_entry())
+        && std::fs::read_to_string(&file).is_ok_and(|current| current != wanted)
     {
         let _ = set_autostart(true);
     }
@@ -508,8 +709,59 @@ pub fn session_locked() -> bool {
             !switched
         }
     }
-    #[cfg(not(windows))]
-    false
+    #[cfg(target_os = "macos")]
+    return mac_session_locked();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    return linux_session_locked();
+}
+
+/// macOS: the screen is locked (Control-Command-Q, the screen saver with a password, sleep), or
+/// another user has the screen.
+#[cfg(target_os = "macos")]
+fn mac_session_locked() -> bool {
+    use objc::runtime::{BOOL, NO, Object, YES};
+    use objc::{class, msg_send, sel, sel_impl};
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGSessionCopyCurrentDictionary() -> *mut Object;
+    }
+    // SAFETY: the dictionary is owned here (Copy) and released; it is toll-free bridged to
+    // NSDictionary, whose values for these keys are NSNumbers.
+    unsafe {
+        let session = CGSessionCopyCurrentDictionary();
+        if session.is_null() {
+            return false;
+        }
+        let flag = |key: &std::ffi::CStr| -> Option<bool> {
+            let key: *mut Object = msg_send![class!(NSString), stringWithUTF8String: key.as_ptr()];
+            let value: *mut Object = msg_send![session, objectForKey: key];
+            (!value.is_null()).then(|| {
+                let on: BOOL = msg_send![value, boolValue];
+                on == YES
+            })
+        };
+        let locked = flag(c"CGSSessionScreenIsLocked") == Some(true) || flag(c"kCGSSessionOnConsoleKey") == Some(NO == YES);
+        let _: () = msg_send![session, release];
+        locked
+    }
+}
+
+/// Linux: logind's word on this session (GNOME, KDE and others tell it when they lock).
+#[cfg(all(unix, not(target_os = "macos")))]
+fn linux_session_locked() -> bool {
+    static BUS: std::sync::OnceLock<Option<zbus::blocking::Connection>> = std::sync::OnceLock::new();
+    let Some(bus) = BUS.get_or_init(|| zbus::blocking::Connection::system().ok()) else {
+        return false;
+    };
+    let Ok(session) = zbus::blocking::Proxy::new(
+        bus,
+        "org.freedesktop.login1",
+        "/org/freedesktop/login1/session/auto",
+        "org.freedesktop.login1.Session",
+    ) else {
+        return false;
+    };
+    session.get_property::<bool>("LockedHint").unwrap_or(false)
 }
 
 /// Keeps crash dumps (which would hold decrypted memory) from being written or sent, and stops
@@ -705,15 +957,42 @@ unsafe fn free_blob(blob: windows::Win32::Security::Cryptography::CRYPT_INTEGER_
     }
 }
 
-/// Without DPAPI the key file relies on the user's file permissions alone.
-#[cfg(not(windows))]
+/// macOS seals with a key of this device kept in the keychain (`keychain.rs`).
+#[cfg(target_os = "macos")]
 pub fn protect(data: &[u8]) -> Result<Vec<u8>, String> {
-    Ok(data.to_vec())
+    crate::keychain::protect(data)
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 pub fn unprotect(data: &[u8]) -> Result<keycove_crypto::SecretBytes, String> {
-    Ok(keycove_crypto::SecretBytes::from_slice(data))
+    crate::keychain::unprotect(data)
+}
+
+/// Whether a file was written unsealed (before the keychain was used) and should be sealed now.
+pub fn is_unprotected(data: &[u8]) -> bool {
+    #[cfg(unix)]
+    return crate::keychain::is_plain(data) && crate::keychain::available();
+    #[cfg(not(unix))]
+    {
+        let _ = data;
+        false
+    }
+}
+
+/// Linux seals with a key of this device kept in the desktop's keyring (`keychain.rs`). Without a
+/// keyring (a server, a bare window manager) the file relies on its permissions alone.
+#[cfg(all(unix, not(target_os = "macos")))]
+pub fn protect(data: &[u8]) -> Result<Vec<u8>, String> {
+    if crate::keychain::available() {
+        crate::keychain::protect(data)
+    } else {
+        Ok(data.to_vec())
+    }
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+pub fn unprotect(data: &[u8]) -> Result<keycove_crypto::SecretBytes, String> {
+    crate::keychain::unprotect(data)
 }
 
 /// Puts a secret on the clipboard, marked so Windows keeps it out of clipboard history and

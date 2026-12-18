@@ -4,10 +4,17 @@ use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, FontWeight, MouseButton, Window, WindowControlArea, div, rgb, rgba};
 use crate::theme::px;
 
-/// Brand, drag area, lock button (when open) and window controls.
+/// Room the traffic lights take at the bar's left on macOS (three buttons from 14 px in, and a gap).
+const TRAFFIC_LIGHTS: f32 = 84.;
+
+/// Brand, drag area, lock button (when open) and window controls. On macOS the system draws
+/// the window buttons (the traffic lights) at the left: the brand starts after them and the
+/// bar has no buttons of its own.
 pub fn titlebar(
     open: bool,
     on_lock: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    status: Option<gpui::AnyElement>,
     window: &Window,
 ) -> Div {
     let control = |id: &'static str, hover: gpui::Hsla| {
@@ -38,7 +45,7 @@ pub fn titlebar(
             div()
                 .flex_1()
                 .h_full()
-                .pl(px(12.))
+                .pl(px(if cfg!(target_os = "macos") { TRAFFIC_LIGHTS } else { 12. }))
                 .flex()
                 .items_center()
                 .gap(px(8.))
@@ -54,6 +61,7 @@ pub fn titlebar(
                     }
                 }),
         )
+        .children(status)
         .when(open, |bar| {
             bar.child(
                 theme::secondary_button("lock")
@@ -64,19 +72,21 @@ pub fn titlebar(
                     .on_click(on_lock),
             )
         })
-        .child(
-            control("minimize", theme::hover())
-                .child(icon("WindowMinimize", DIM, 15.))
-                .on_click(|_, window, _| window.minimize_window()),
-        )
-        .child(
-            control("maximize", theme::hover())
-                .child(icon(maximize, DIM, 15.))
-                .on_click(|_, window, _| window.zoom_window()),
-        )
-        .child(
-            control("close", rgba(0xc42b1cff).into())
-                .child(icon("WindowClose", DIM, 15.))
-                .on_click(|_, window, _| crate::platform::request_close(window)),
-        )
+        .when(!cfg!(target_os = "macos"), |bar| {
+            bar.child(
+                control("minimize", theme::hover())
+                    .child(icon("WindowMinimize", DIM, 15.))
+                    .on_click(|_, window, _| window.minimize_window()),
+            )
+            .child(
+                control("maximize", theme::hover())
+                    .child(icon(maximize, DIM, 15.))
+                    .on_click(|_, window, _| window.zoom_window()),
+            )
+            .child(
+                control("close", rgba(0xc42b1cff).into())
+                    .child(icon("WindowClose", DIM, 15.))
+                    .on_click(on_close),
+            )
+        })
 }

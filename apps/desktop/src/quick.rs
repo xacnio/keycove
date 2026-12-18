@@ -108,6 +108,7 @@ pub fn open(root: WeakEntity<Keycove>, asks: UnboundedSender<QuickAsk>, pressed:
             },
             |window, cx| {
                 crate::platform::dark_frame(window);
+                crate::platform::hide_window_buttons(window);
                 crate::platform::exclude_from_capture(window);
                 crate::platform::keep_on_top(window);
                 let view = cx.new(|cx| QuickView::new(root, asks, pressed, window, cx));
@@ -122,6 +123,29 @@ pub fn open(root: WeakEntity<Keycove>, asks: UnboundedSender<QuickAsk>, pressed:
         if let Ok(Some(placement)) = cx.update_window(handle, |_, window, _| crate::platform::placement(window, bounds)) {
             crate::platform::place(placement, !quiet);
         }
+        // X11 leaves a window opened hidden unmapped until it is shown (Wayland maps it anyway).
+        #[cfg(target_os = "linux")]
+        let _ = cx.update_window(handle, |_, window, _| {
+            use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            let x11 = match HasWindowHandle::window_handle(window).map(|handle| handle.as_raw()) {
+                Ok(RawWindowHandle::Xcb(x11)) => Some(x11.window.get()),
+                Ok(RawWindowHandle::Xlib(x11)) => Some(x11.window as u32),
+                _ => None,
+            };
+            if let Some(x11) = x11 {
+                global_key::linux::prepare_x11(x11);
+            }
+            window.set_window_shown(true);
+            if quiet {
+                return;
+            }
+            // X11: asked as the shortcut's press, which the window manager lets take the focus
+            // from the program in front. Wayland: with the token the portal handed over.
+            match x11 {
+                Some(x11) => global_key::linux::activate_x11(x11),
+                None => window.activate_window(),
+            }
+        });
     })
     .detach();
     Some(handle)
@@ -144,6 +168,8 @@ pub struct QuickView {
     was_active: bool,
     /// A login just linked to the window's program, to say so.
     linked: Option<ItemId>,
+    /// The window's own focus, for Esc when no field is shown (Touch ID or Hello only, no vault).
+    keys: gpui::FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -205,6 +231,7 @@ impl QuickView {
             busy: false,
             was_active: false,
             linked: None,
+            keys: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
         view.focus_input(window, cx);
@@ -214,7 +241,8 @@ impl QuickView {
     fn focus_input(&self, window: &mut Window, cx: &mut Context<Self>) {
         match self.vault(cx) {
             Vault::Locked { password: true, .. } => self.password.read(cx).focus(window),
-            _ => self.search.update(cx, |search, cx| search.focus(window, cx)),
+            Vault::Open(_) => self.search.update(cx, |search, cx| search.focus(window, cx)),
+            _ => window.focus(&self.keys),
         }
     }
 
@@ -390,7 +418,13 @@ fn suggested(row: &QuickRow, copied: Option<QuickField>) -> QuickField {
 impl Render for QuickView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let body = match self.vault(cx) {
-            Vault::Open(view) => self.render_list(view, window, cx),
+            Vault::Open(view) => {
+                // Unlocked with Touch ID or Hello: the search field takes the keys now.
+                if self.keys.is_focused(window) {
+                    self.search.update(cx, |search, cx| search.focus(window, cx));
+                }
+                self.render_list(view, window, cx)
+            }
             Vault::Locked { password, hello } => self.render_locked(password, hello, cx),
             Vault::Elsewhere => self.render_elsewhere(cx),
         };
@@ -404,6 +438,7 @@ impl Render for QuickView {
             .border_color(rgb(theme::LINE_STRONG))
             .text_color(rgb(TEXT))
             .font_family("Geist")
+            .track_focus(&self.keys)
             .capture_key_down(cx.listener(Self::key_down))
             .child(body)
     }
@@ -508,7 +543,7 @@ impl QuickView {
                         footer
                             .child(hint("↵", t("Copy")))
                             .child(hint("⇧↵", t("Username")))
-                            .child(hint("Ctrl ↵", "2FA"))
+                            .child(hint(if cfg!(target_os = "macos") { "Cmd ↵" } else { "Ctrl ↵" }, "2FA"))
                     })
                     .child(div().flex_1())
                     .children(link_button),
@@ -680,8 +715,8 @@ impl QuickView {
                     theme::secondary_button("quick-hello")
                         .w_full()
                         .h(px(36.))
-                        .child(icon("Hello", DIM, 14.))
-                        .child(t("Unlock with Windows Hello"))
+                        .child(icon(crate::hello::GLYPH, DIM, 14.))
+                        .child(crate::hello::say(t("Unlock with Windows Hello")))
                         .on_click(cx.listener(|this, _, _, cx| this.hello(cx))),
                 )
             })

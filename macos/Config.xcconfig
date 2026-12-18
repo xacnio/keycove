@@ -1,0 +1,5 @@
+// The Mac AutoFill extension. Your team comes from the iPhone app's Local.xcconfig (not in git), so it
+// is written down once: copy ios/Local.xcconfig.example to ios/Local.xcconfig and set DEVELOPMENT_TEAM.
+DEVELOPMENT_TEAM =
+
+#include? "../ios/Local.xcconfig"

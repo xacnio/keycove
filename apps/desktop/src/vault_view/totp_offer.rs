@@ -523,6 +523,7 @@ impl VaultView {
             crate::platform::dark_frame(window);
             crate::platform::exclude_from_capture(window);
             crate::platform::keep_on_top(window);
+            crate::platform::hide_window_buttons(window);
             let codes_input = cx.new(|cx| {
                 let mut input = InputState::new(window, cx)
                     .multi_line(true)

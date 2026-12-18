@@ -1,0 +1,8 @@
+# Written by `xcodegen generate` (scripts/macos-app.sh runs it)
+*.xcodeproj/
+KeycoveAutofill/Info.plist
+KeycoveAutofill/KeycoveAutofill.entitlements
+xcuserdata/
+DerivedData/
+KeycoveShell/Info.plist
+KeycoveShell/KeycoveShell.entitlements

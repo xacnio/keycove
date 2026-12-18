@@ -166,6 +166,7 @@ impl VaultView {
             crate::platform::exclude_from_capture(window);
             // Stays above the browser it was opened from while the login is typed.
             crate::platform::keep_on_top(window);
+            crate::platform::hide_window_buttons(window);
             let editor = cx.new(|cx| Editor::new(None, ItemKind::Login, window, cx));
             editor.update(cx, |editor, cx| editor.prefill_login(&title, &page, &page, window, cx));
             #[cfg(debug_assertions)]

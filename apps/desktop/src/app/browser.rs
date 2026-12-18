@@ -122,8 +122,9 @@ impl Keycove {
     }
 
     fn on_browser(&mut self, incoming: Incoming, window: &mut Window, cx: &mut Context<Self>) {
-        let Incoming { envelope, reply } = incoming;
-        let paired = bridge::is_paired(&envelope);
+        let Incoming { envelope, reply, system } = incoming;
+        // The system's AutoFill asks only for the field the person is filling, so it needs no pairing.
+        let paired = system || bridge::is_paired(&envelope);
         let response = match envelope.request {
             Request::Status => {
                 // The ways the popup itself can unlock: only for a paired browser.
@@ -141,6 +142,7 @@ impl Keycove {
                     hello,
                 }
             }
+            Request::Pair { .. } if system => Response::error(ErrorCode::BadRequest, t("Invalid pairing request")),
             Request::Pair { browser, code } => {
                 let client = envelope.client.unwrap_or_default();
                 if self.vault_state() != VaultState::Unlocked {
@@ -151,6 +153,11 @@ impl Keycove {
                     self.ask_to_pair(client, browser, code, reply, window, cx);
                     return;
                 }
+            }
+            // Passkeys sign in as the person: only for the system's AutoFill, which shows its sheet for
+            // the page that asked and has checked the page belongs to the site.
+            Request::PasskeyList { .. } | Request::PasskeyAssert { .. } | Request::PasskeyCreate { .. } if !system => {
+                Response::error(ErrorCode::Denied, t("Passkeys are offered only through the system’s AutoFill"))
             }
             _ if !paired => Response::error(ErrorCode::NotPaired, t("This browser isn’t paired with Keycove")),
             Request::Unlock => {
@@ -300,6 +307,8 @@ impl Keycove {
     /// Brings the window up for a browser request. A window coming back from the tray is shown
     /// asynchronously, so the foreground is taken again once it is on screen.
     pub(super) fn raise(&self, window: &mut Window, cx: &mut Context<Self>) {
+        // macOS: the main window brings the Dock icon back with it.
+        crate::platform::show_in_dock(true);
         crate::platform::bring_to_front(window);
         cx.spawn_in(window, async move |_, cx| {
             cx.background_executor().timer(Duration::from_millis(200)).await;

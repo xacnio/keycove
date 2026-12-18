@@ -12,7 +12,10 @@ mod editor;
 mod generator_view;
 mod global_key;
 mod hello;
+mod identity_store;
 mod item_kinds;
+#[cfg(unix)]
+mod keychain;
 mod motion;
 mod platform;
 mod quick;
@@ -24,6 +27,7 @@ mod store;
 mod symbols;
 mod theme;
 mod titlebar;
+mod tray_art;
 mod vault_view;
 
 use gpui::{
@@ -45,8 +49,14 @@ fn main() {
     theme::set_picture_look(settings.picture_blur, settings.picture_dim);
     app_icon::set(&settings.app_icon);
     let hidden = launch.hidden;
-    Application::new()
-        .with_assets(theme::Assets)
+    // macOS: clicking the Dock icon (or opening the app again) while the window is closed to the
+    // menu bar brings it back.
+    let reopen = launch.sender.clone();
+    let application = Application::new().with_assets(theme::Assets);
+    application.on_reopen(move |_| {
+        let _ = reopen.unbounded_send(shell::Command::Show);
+    });
+    application
         .run(move |cx: &mut App| {
             gpui_component::init(cx);
             gpui_component::Theme::change(gpui_component::ThemeMode::Dark, None, cx);
@@ -96,11 +106,15 @@ fn main() {
                     titlebar: Some(TitlebarOptions {
                         title: Some("Keycove".into()),
                         appears_transparent: true,
-                        traffic_light_position: None,
+                        // macOS draws its own window buttons: centred in the 40 px title bar,
+                        // where the title bar leaves room for them.
+                        traffic_light_position: cfg!(target_os = "macos").then(|| gpui::point(px(14.), px(13.))),
                     }),
                     window_decorations: cfg!(target_os = "linux").then_some(gpui::WindowDecorations::Client),
                     focus: !quiet && !hidden,
                     show: !hidden,
+                    // Linux: ties the window to keycove.desktop (its icon in the dock).
+                    app_id: Some("keycove".into()),
                     ..Default::default()
                 },
                 |window, cx| {

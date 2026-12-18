@@ -184,6 +184,7 @@ impl VaultView {
         };
         Some(
             well()
+                .min_w_0()
                 .p(px(12.))
                 .flex()
                 .flex_col()
@@ -194,8 +195,11 @@ impl VaultView {
                         .gap(px(10.))
                         .child(div().pt(px(1.)).child(icon("Link", MUTE, 14.)))
                         .child(
+                            // Without a floor of zero the text sets the width and runs past the panel
+                            // instead of wrapping.
                             div()
                                 .flex_1()
+                                .min_w_0()
                                 .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child(title))
                                 .child(div().mt(px(2.)).text_size(px(11.5)).text_color(rgb(MUTE)).child(hint)),
                         ),

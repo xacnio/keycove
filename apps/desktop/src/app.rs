@@ -3,7 +3,7 @@
 use keycove_i18n::{t, tr};
 use crate::secure_input::{SecureInput, SecureInputEvent};
 use crate::store::{self, Settings};
-use crate::theme::{self, DANGER, DIM, MUTE, TEXT, chip, icon, primary_button};
+use crate::theme::{self, DANGER, DIM, MUTE, TEXT, icon, primary_button};
 use crate::titlebar::titlebar;
 use crate::vault_view::VaultView;
 use futures::channel::oneshot;
@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 mod background;
 mod browser;
 mod join;
+mod lock_screen;
 mod quick_host;
 mod reset;
 mod ssh;
@@ -41,7 +42,7 @@ enum Phase {
         vault: Option<UnlockedVault>,
         saved: bool,
     },
-    /// Setting this device up from a vault synced through Google Drive.
+    /// Setting this device up from a vault synced through Google Drive or iCloud.
     Join(join::Stage),
     /// Asking before Keycove is reset on this computer; the locked vault waits for a way back.
     Reset {
@@ -380,10 +381,10 @@ impl Keycove {
             }
         };
         if !crate::hello::is_enabled(crate::hello::Slot::Vault) {
-            return refuse(reply, ErrorCode::Failed, t("Windows Hello is off"));
+            return refuse(reply, ErrorCode::Failed, crate::hello::say(t("Windows Hello is off")));
         }
         if !self.hello_ready {
-            return refuse(reply, ErrorCode::Failed, t(crate::hello::NEEDS_PASSWORD));
+            return refuse(reply, ErrorCode::Failed, crate::hello::say(t(crate::hello::NEEDS_PASSWORD)));
         }
         if self.busy {
             return refuse(reply, ErrorCode::Failed, t("Keycove is unlocking"));
@@ -442,6 +443,13 @@ impl Keycove {
         let settings = self.settings.clone();
         let view = cx.new(|cx| VaultView::new(vault, settings, window, cx));
         self.watch_vault(&view, window, cx);
+        // The title bar shows the vault's sync state: it draws again when the vault does.
+        // The system's AutoFill suggestions follow the vault too (macOS).
+        view.update(cx, |view, _| view.sync_identities());
+        self._subscriptions.push(cx.observe(&view, |_, view, cx| {
+            view.update(cx, |view, _| view.sync_identities());
+            cx.notify();
+        }));
         self.last_input = Instant::now();
         self.phase = Phase::Open(view);
         self.sync_tray();
@@ -534,6 +542,12 @@ impl Render for Keycove {
             ),
         };
         let open = matches!(self.phase, Phase::Open(_));
+        let locked = matches!(self.phase, Phase::Unlock { .. });
+        // The vault's state and sync, in the title bar while it is open.
+        let status = match &self.phase {
+            Phase::Open(view) => Some(view.update(cx, |view, cx| view.status_pill(cx))),
+            _ => None,
+        };
         // Each screen (setup, unlock, the open vault…) fades in when it takes over.
         let screen = match &self.phase {
             Phase::Setup { .. } => "screen-setup",
@@ -544,7 +558,11 @@ impl Render for Keycove {
             Phase::Open(_) => "screen-open",
             Phase::Broken(_) => "screen-broken",
         };
-        let body = crate::motion::fade(div().size_full().child(body), screen);
+        let body = if open {
+            crate::motion::reveal(div().size_full().child(body), screen)
+        } else {
+            crate::motion::fade(div().size_full().child(body), screen)
+        };
         div()
             .id("root")
             .relative()
@@ -572,7 +590,18 @@ impl Render for Keycove {
             .on_mouse_move(cx.listener(|this, _, _, _| this.touch()))
             // Behind everything, for the glass surfaces to show.
             .child(theme::wallpaper_layer(cx))
-            .child(titlebar(open, cx.listener(|this, _, window, cx| this.lock(window, cx)), window))
+            // Locked, the out-of-focus app sits behind the title bar too, which turns clear.
+            .when(locked, |root| root.child(lock_screen::backdrop()))
+            .child(
+                titlebar(
+                    open,
+                    cx.listener(|this, _, window, cx| this.lock(window, cx)),
+                    cx.listener(|this, _, window, cx| this.close_button(window, cx)),
+                    status,
+                    window,
+                )
+                .when(locked, |bar| bar.bg(gpui::transparent_black()).border_color(gpui::transparent_black())),
+            )
             .child(div().relative().flex_1().min_h_0().child(body))
             .children(self.render_ssh_waiting())
             .children(self.render_pairing(cx))
@@ -614,8 +643,7 @@ impl Keycove {
                         .child(icon("Cloud", DIM, 14.))
                         .child(t("I already have a vault"))
                         .on_click(cx.listener(|this, _, window, cx| this.show_join(window, cx))),
-                )
-                .child(security_chips()),
+                ),
         )
     }
 
@@ -630,7 +658,7 @@ impl Keycove {
         } else {
             t("Personal vault")
         };
-        card(
+        lock_screen::lock_screen(card_column(
             t("Welcome back"),
             subtitle,
             div()
@@ -651,8 +679,8 @@ impl Keycove {
                         theme::secondary_button("hello")
                             .w_full()
                             .h(px(36.))
-                            .child(icon("Hello", DIM, 15.))
-                            .child(t("Unlock with Windows Hello"))
+                            .child(icon(crate::hello::GLYPH, DIM, 15.))
+                            .child(crate::hello::say(t("Unlock with Windows Hello")))
                             .on_click(cx.listener(|this, _, window, cx| this.unlock_with_hello(window, cx))),
                     )
                 })
@@ -661,14 +689,15 @@ impl Keycove {
                         div()
                             .w_full()
                             .flex()
+                            .items_start()
                             .gap(px(8.))
                             .text_size(px(12.))
                             .text_color(rgb(DIM))
-                            .child(icon("Hello", DIM, 14.))
-                            .child(div().flex_1().child(t("Your computer restarted. Unlock once with your master password to use Windows Hello again."))),
+                            .child(icon(crate::hello::GLYPH, DIM, 14.))
+                            // min_w_0: the line wraps inside the column instead of running past it.
+                            .child(div().flex_1().min_w_0().whitespace_normal().child(crate::hello::say(t("Your computer restarted. Unlock once with your master password to use Windows Hello again.")))),
                     )
                 })
-                .child(security_chips())
                 .child(
                     div()
                         .id("forgot")
@@ -681,7 +710,7 @@ impl Keycove {
                         .child(t("Forgot your master password or Secret Key? Reset Keycove"))
                         .on_click(cx.listener(|this, _, window, cx| this.show_reset(window, cx))),
                 ),
-        )
+        ).into_any_element())
     }
 
     fn render_kit(&self, secret_key: &AccountSecretKey, saved: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -778,15 +807,18 @@ fn centered(content: impl IntoElement) -> AnyElement {
 
 /// The centred column used by setup, unlock and the Emergency Kit.
 fn card(title: &str, subtitle: &str, body: impl IntoElement) -> AnyElement {
-    centered(
-        div()
-            .w(px(360.))
-            .pb(px(40.))
-            .flex()
-            .flex_col()
-            .child(header(title, subtitle))
-            .child(body),
-    )
+    centered(card_column(title, subtitle, body))
+}
+
+/// The column of [`card`] without the centring, for a screen that places it itself.
+fn card_column(title: &str, subtitle: &str, body: impl IntoElement) -> gpui::Div {
+    div()
+        .w(px(360.))
+        .pb(px(30.))
+        .flex()
+        .flex_col()
+        .child(header(title, subtitle))
+        .child(body)
 }
 
 fn header(title: &str, subtitle: &str) -> impl IntoElement {
@@ -829,13 +861,3 @@ fn meter(fraction: f32, enough: bool) -> impl IntoElement {
         )
 }
 
-fn security_chips() -> impl IntoElement {
-    div()
-        .mt(px(18.))
-        .flex()
-        .justify_center()
-        .gap(px(6.))
-        .child(chip(t("Secret Key + password"), "Chip", true))
-        .child(chip(t("Post-quantum"), "Atom", true))
-        .child(div().text_color(rgb(MUTE)))
-}

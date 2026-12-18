@@ -285,14 +285,17 @@ impl VaultView {
     pub(super) fn render_pdf(&self, view: &PdfView, cx: &mut Context<Self>) -> AnyElement {
         let range = view.range();
         let has_text = view.has_text();
+        // In a narrow detail the buttons go under the text instead of past the edge.
         let bar = div()
             .flex()
+            .flex_wrap()
             .items_center()
+            .justify_end()
             .gap(px(8.))
             .px(px(4.))
             .text_size(px(12.))
             .text_color(rgb(MUTE))
-            .child(div().flex_1().child(if !has_text {
+            .child(div().flex_1().min_w(px(180.)).child(if !has_text {
                 tr!("{count} {count|page|pages} · No selectable text", count = view.total)
             } else {
                 tr!("{count} {count|page|pages} · Drag over the text to select it", count = view.total)

@@ -3,7 +3,10 @@
 use keycove_i18n::{t, tr};
 use super::VaultView;
 use gpui::Context;
-use keycove_bridge::{ErrorCode, LoginSummary, Request, Response};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use keycove_bridge::{ErrorCode, LoginSummary, PasskeySummary, Request, Response};
+use keycove_core::passkey;
 use keycove_core::model::{
     BackupCode,
     Details, ItemKind, Overview, PastPassword, UrlMatch, host_of, page_address, registrable_domain, same_site,
@@ -44,6 +47,8 @@ impl VaultView {
                     (
                         *nearby,
                         std::cmp::Reverse(specificity(&entry.overview, &url)),
+                        // The order the person put the site's logins in.
+                        entry.overview.rank_key(),
                         std::cmp::Reverse(entry.overview.used_at.unwrap_or(0)),
                         !entry.overview.favorite,
                     )
@@ -100,6 +105,26 @@ impl VaultView {
                     password: details.password.as_ref().map(SecretString::try_clone),
                     totp,
                 }
+            }
+            Request::SiteIcon { url, icon } => {
+                let Some(icon) = crate::site_icon::from_browser(&icon) else { return Response::Ok };
+                // Only the logins that belong on this page and have no icon: one left out for the
+                // site's other pages, or one with its own icon, keeps what it has.
+                let bare: Vec<ItemId> = vault
+                    .entries()
+                    .iter()
+                    .filter(|entry| {
+                        entry.overview.kind == ItemKind::Login
+                            && !entry.overview.trashed
+                            && entry.overview.icon().is_none()
+                            && placement(&entry.overview, &url) == Some(Place::Here)
+                    })
+                    .map(|entry| entry.id)
+                    .collect();
+                for id in bare {
+                    self.give_icon(id, &icon, false, cx);
+                }
+                Response::Ok
             }
             Request::AutoFill { url } => {
                 if !is_web(&url) {
@@ -222,8 +247,104 @@ impl VaultView {
                 self.copy_from_browser(text.expose(), cx);
                 Response::Ok
             }
+            Request::CodeList { url } => match self.answer_browser(Request::List { url, wide: false }, cx) {
+                Response::Logins { items } => Response::Logins {
+                    items: items.into_iter().filter(|item| item.has_totp).collect(),
+                },
+                other => other,
+            },
+            Request::PasskeyList { rp_id } => {
+                let Some(rp_id) = passkey::normalize_rp_id(&rp_id) else {
+                    return Response::error(ErrorCode::BadRequest, t("Missing information"));
+                };
+                Response::Passkeys {
+                    items: self
+                        .passkeys_for(&rp_id)
+                        .into_iter()
+                        .map(|(id, title, passkey)| PasskeySummary {
+                            id: id.to_string(),
+                            title,
+                            user_name: passkey.user_name.clone(),
+                            credential_id: STANDARD.encode(&passkey.credential_id),
+                            user_handle: STANDARD.encode(&passkey.user_handle),
+                        })
+                        .collect(),
+                }
+            }
+            Request::PasskeyAssert { rp_id, item, credential_id, client_data_hash } => {
+                let (Some(rp_id), Some(hash)) = (passkey::normalize_rp_id(&rp_id), STANDARD.decode(client_data_hash.trim()).ok())
+                else {
+                    return Response::error(ErrorCode::BadRequest, t("Missing information"));
+                };
+                let wanted = credential_id.as_deref().and_then(passkey::decode);
+                let chosen = self.passkeys_for(&rp_id).into_iter().find(|(id, _, passkey)| {
+                    item.as_deref().is_some_and(|item| item == id.to_string())
+                        || wanted.as_ref().is_some_and(|wanted| *wanted == passkey.credential_id)
+                });
+                let Some((id, _, passkey)) = chosen else {
+                    return Response::error(ErrorCode::NotFound, t("No passkey for this site"));
+                };
+                let assertion = passkey.assert(&hash);
+                if let Some(vault) = self.vault.as_mut() {
+                    let _ = vault.edit_overview(id, |overview| overview.used_at = Some(keycove_core::now_ms()));
+                }
+                let site = passkey.rp_id.clone();
+                self.notify_toast(tr!("Signed in to {site} with a passkey", site), cx);
+                Response::PasskeyAssertion {
+                    credential_id: STANDARD.encode(&passkey.credential_id),
+                    user_handle: STANDARD.encode(&passkey.user_handle),
+                    authenticator_data: STANDARD.encode(&assertion.authenticator_data),
+                    signature: STANDARD.encode(&assertion.signature),
+                }
+            }
+            Request::PasskeyCreate { rp_id, user_name, display_name, user_handle, client_data_hash: _ } => {
+                let handle = STANDARD.decode(user_handle.trim()).ok().or_else(|| passkey::decode(&user_handle));
+                let valid = user_name.len() <= 256 && display_name.len() <= 256;
+                let (Some(handle), true) = (handle, valid) else {
+                    return Response::error(ErrorCode::BadRequest, t("Missing information"));
+                };
+                let made = passkey::Passkey::generate(&rp_id, &user_name, &display_name, &handle)
+                    .and_then(|made| made.to_item().map(|item| (made, item)));
+                let (made, (overview, details)) = match made {
+                    Ok(made) => made,
+                    Err(error) => return Response::error(ErrorCode::BadRequest, error.to_string()),
+                };
+                let Some(vault) = self.vault.as_mut() else {
+                    return Response::error(ErrorCode::Locked, t("Keycove is locked"));
+                };
+                if let Err(error) = vault.add(overview, &details) {
+                    return Response::error(ErrorCode::Failed, error.to_string());
+                }
+                let site = made.rp_id.clone();
+                self.notify_toast(tr!("Saved a passkey for {site}", site), cx);
+                cx.notify();
+                Response::PasskeyRegistration {
+                    credential_id: STANDARD.encode(&made.credential_id),
+                    attestation_object: STANDARD.encode(made.attestation_object()),
+                }
+            }
             _ => Response::error(ErrorCode::BadRequest, t("Unexpected request")),
         }
+    }
+
+    /// The passkeys saved for a relying party that can sign: (item, title, passkey).
+    fn passkeys_for(&self, rp_id: &str) -> Vec<(ItemId, String, passkey::Passkey)> {
+        let Some(vault) = self.vault.as_ref() else {
+            return Vec::new();
+        };
+        let mut found: Vec<_> = vault
+            .entries()
+            .iter()
+            .filter(|entry| entry.overview.kind == ItemKind::Passkey && !entry.overview.trashed)
+            .filter_map(|entry| {
+                let details = vault.details(entry.id).ok()?;
+                let passkey = passkey::Passkey::from_item(&entry.overview, &details)?;
+                passkey::matches(&passkey.rp_id, rp_id).then(|| (entry.id, entry.overview.title.clone(), passkey, entry.overview.used_at))
+            })
+            .collect();
+        // The one used last first.
+        found.sort_by_key(|(_, _, _, used)| std::cmp::Reverse(used.unwrap_or(0)));
+        found.into_iter().map(|(id, title, passkey, _)| (id, title, passkey)).collect()
     }
 
     /// The item, if it exists and belongs on the page; with `wide`, anywhere on the page's site.

@@ -19,8 +19,13 @@ impl VaultView {
             return None;
         }
         let mut rows: Vec<AnyElement> = Vec::new();
-        rows.extend(self.render_file_preview(cx));
-        rows.extend(files.iter().map(|file| self.file_row(file, trashed, cx)));
+        // Each file's name, size and actions first; the shown one's preview right under it.
+        for file in files {
+            rows.push(self.file_row(file, trashed, cx));
+            if self.file_preview.as_ref().is_some_and(|preview| preview.file_id == file.id) {
+                rows.extend(self.render_file_preview(cx));
+            }
+        }
         if !trashed {
             rows.push(
                 div()

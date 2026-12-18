@@ -1,9 +1,9 @@
 //! Setting up this device from a vault the user already has on another device.
 //!
-//! Sign in to Google, find the newest sealed snapshot in the hidden app folder, then open it
-//! here with the master password and the Secret Key from the Emergency Kit. Neither ever leaves
-//! this computer; the snapshot is useless without both. A backup file from Settings works the
-//! same way, without Google.
+//! Sign in to the sync provider (Google Drive or iCloud), find the newest sealed snapshot there,
+//! then open it here with the master password and the Secret Key from the Emergency Kit. Neither
+//! ever leaves this computer; the snapshot is useless without both. A backup file from Settings
+//! works the same way, without the cloud.
 
 use keycove_i18n::{t, tr};
 use super::{Keycove, Phase, card};
@@ -12,26 +12,34 @@ use crate::secure_input::SecureInput;
 use crate::store;
 use crate::theme::{self, accent_text, DIM, MUTE, icon, primary_button};
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Entity, FontWeight, Window, div, rgb};
+use gpui::{AnyElement, Context, Entity, FontWeight, SharedString, Window, div, rgb};
 use crate::theme::px;
 use gpui_component::input::{Input, InputState};
 use keycove_core::Error as CoreError;
 use keycove_core::vault::Vault;
 use keycove_crypto::AccountSecretKey;
-use keycove_drive::{AuthError, Drive};
+use keycove_drive::{AuthError, Connect};
+use keycove_sync::{Provider, Store};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+/// A vault to set this device up from: the newest copy in the account, or a backup file.
+pub(super) struct Found {
+    /// How many devices sync it; 0 for a backup file.
+    devices: usize,
+    snapshot: Vec<u8>,
+}
 
 // Lives once, briefly, on the setup screen.
 #[allow(clippy::large_enum_variant)]
 pub(super) enum Stage {
-    /// Waiting for the user to start (or finish) the Google sign-in.
+    /// Waiting for the user to start (or finish) the sign-in.
     SignIn { cancel: Option<Arc<AtomicBool>> },
     Found {
         /// `None` when restoring from a backup file.
-        drive: Option<Drive>,
-        found: cloud::Found,
-        /// The Google account, or the backup file's name.
+        remote: Option<Box<dyn Store>>,
+        found: Found,
+        /// The synced account, or the backup file's name.
         origin: String,
         password: Entity<SecureInput>,
         secret_key: Entity<InputState>,
@@ -46,7 +54,7 @@ impl Keycove {
         cx.notify();
     }
 
-    fn join_sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn join_sign_in(&mut self, provider: Provider, window: &mut Window, cx: &mut Context<Self>) {
         let Phase::Join(Stage::SignIn { cancel }) = &mut self.phase else {
             return;
         };
@@ -60,20 +68,25 @@ impl Keycove {
         let (url_sender, url) = futures::channel::oneshot::channel::<String>();
         let work = cx.background_executor().spawn(async move {
             // `Err(None)`: cancelled, nothing to say.
-            type Outcome = Result<(Drive, Option<cloud::Found>), Option<String>>;
-            let tokens = keycove_drive::authorize(
-                move |url| {
-                    let _ = url_sender.send(url);
-                },
-                &flag,
-            )
-            .map_err(|error| match error {
-                AuthError::Cancelled => None,
-                other => Some(other.to_string()),
-            })?;
-            let mut drive = Drive::new(tokens);
-            let found = cloud::find_vault(&mut drive).map_err(Some)?;
-            Outcome::Ok((drive, found))
+            type Outcome = Result<(Box<dyn Store>, Option<Found>), Option<String>>;
+            let mut remote = provider
+                .sign_in(
+                    move |url| {
+                        let _ = url_sender.send(url);
+                    },
+                    &flag,
+                )
+                .map_err(|error| match error {
+                    AuthError::Cancelled => None,
+                    other => Some(other.to_string()),
+                })?;
+            // The most recently synced vault, when the account holds more than one.
+            let found = keycove_sync::engine::find_vaults(remote.as_mut())
+                .map_err(|error| Some(error.to_string()))?
+                .into_iter()
+                .next()
+                .map(|found| Found { devices: found.devices, snapshot: found.snapshot });
+            Outcome::Ok((remote, found))
         });
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(url) = url.await {
@@ -86,14 +99,18 @@ impl Keycove {
                 }
                 this.phase = Phase::Join(Stage::SignIn { cancel: None });
                 match result {
-                    Ok((drive, Some(found))) => {
-                        let origin = drive.email().to_owned();
-                        this.show_found(Some(drive), found, origin, window, cx);
+                    Ok((remote, Some(found))) => {
+                        let origin = cloud::label(provider, &remote.account());
+                        this.show_found(Some(remote), found, origin, window, cx);
                     }
-                    Ok((drive, None)) => {
+                    Ok((remote, None)) => {
                         this.error = Some(
-                            tr!("No Keycove vault found for {email}. On your other device, go to Settings › Sync and connect to Google Drive first.", email = drive.email())
-                                .into(),
+                            tr!(
+                                "No Keycove vault found in {account}. On your other device, go to Settings › Sync and connect to {provider} first.",
+                                account = cloud::label(provider, &remote.account()),
+                                provider = provider.name()
+                            )
+                            .into(),
                         );
                     }
                     Err(None) => {}
@@ -107,8 +124,8 @@ impl Keycove {
 
     fn show_found(
         &mut self,
-        drive: Option<Drive>,
-        found: cloud::Found,
+        remote: Option<Box<dyn Store>>,
+        found: Found,
         origin: String,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -120,7 +137,7 @@ impl Keycove {
         secret_key.update(cx, |field, cx| field.focus(window, cx));
         self.error = None;
         self.phase = Phase::Join(Stage::Found {
-            drive,
+            remote,
             found,
             origin,
             password,
@@ -155,7 +172,7 @@ impl Keycove {
                             .file_name()
                             .map(|name| name.to_string_lossy().into_owned())
                             .unwrap_or_default();
-                        let found = cloud::Found { devices: 0, snapshot };
+                        let found = Found { devices: 0, snapshot };
                         this.show_found(None, found, name, window, cx);
                     }
                     Err(error) => this.error = Some(error.into()),
@@ -180,7 +197,7 @@ impl Keycove {
             return;
         }
         let Phase::Join(Stage::Found {
-            drive,
+            remote,
             found,
             password,
             secret_key,
@@ -197,7 +214,7 @@ impl Keycove {
             cx.notify();
             return;
         };
-        let drive = drive.take();
+        let remote = remote.take();
         let snapshot = found.snapshot.clone();
         let typed = password.update(cx, |field, _| field.take_typed());
         self.busy = true;
@@ -224,16 +241,16 @@ impl Keycove {
                 match result {
                     Ok(vault) => {
                         let _ = store::save_secret_key(&key);
-                        if let Some(drive) = &drive
-                            && let Err(error) = cloud::save(drive.tokens())
+                        if let Some(remote) = &remote
+                            && let Err(error) = cloud::save(remote.as_ref())
                         {
-                            this.error = Some(tr!("Couldn’t save your Google session: {error}", error).into());
+                            this.error = Some(tr!("Couldn’t save session: {error}", error).into());
                         }
                         this.open(vault, window, cx);
                     }
                     Err(error) => {
-                        if let Phase::Join(Stage::Found { drive: slot, password, .. }) = &mut this.phase {
-                            *slot = drive;
+                        if let Phase::Join(Stage::Found { remote: slot, password, .. }) = &mut this.phase {
+                            *slot = remote;
                             password.update(cx, |field, cx| {
                                 field.invalid = true;
                                 cx.notify();
@@ -279,7 +296,7 @@ impl Keycove {
                     .on_click(cx.listener(|this, _, window, cx| this.restore_from_file(window, cx)));
                 card(
                     t("Connect to your existing vault"),
-                    t("If you enabled Google Drive under Settings › Sync on your other device, an encrypted copy of your vault is there. Sign in with Google or choose your backup file. You’ll need your master password and Secret Key to open the vault here."),
+                    t("If you turned on sync under Settings › Sync on your other device, an encrypted copy of your vault is in your Google Drive or iCloud. Sign in to it or choose your backup file. You’ll need your master password and Secret Key to open the vault here."),
                     div()
                         .w_full()
                         .flex()
@@ -307,16 +324,26 @@ impl Keycove {
                                         .on_click(cx.listener(|this, _, _, cx| this.cancel_join_sign_in(cx))),
                                 )
                                 .into_any_element()
-                        } else if !keycove_drive::configured() {
+                        } else if !Provider::ALL.into_iter().any(Provider::configured) {
                             div()
                                 .text_size(px(12.))
                                 .text_color(rgb(MUTE))
-                                .child(t("Google sign-in isn’t configured in this build of Keycove."))
+                                .child(t("Cloud sync isn’t configured in this build of Keycove."))
                                 .into_any_element()
                         } else {
-                            primary_button("join-google", t("Sign in with Google"))
-                                .w_full()
-                                .on_click(cx.listener(|this, _, window, cx| this.join_sign_in(window, cx)))
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(8.))
+                                .children(Provider::ALL.into_iter().filter(|provider| provider.configured()).map(|provider| {
+                                    let label = match provider {
+                                        Provider::Google => t("Sign in with Google"),
+                                        Provider::ICloud => t("Sign in with iCloud"),
+                                    };
+                                    primary_button(SharedString::from(format!("join-{}", provider.id())), label)
+                                        .w_full()
+                                        .on_click(cx.listener(move |this, _, window, cx| this.join_sign_in(provider, window, cx)))
+                                }))
                                 .into_any_element()
                         })
                         .when(!waiting, |column| column.child(restore))
@@ -328,9 +355,9 @@ impl Keycove {
                 origin,
                 password,
                 secret_key,
-                drive,
+                remote,
             } => {
-                let (glyph, detail) = match (drive, found.devices) {
+                let (glyph, detail) = match (remote, found.devices) {
                     (None, _) => ("File", t("Encrypted backup file").to_owned()),
                     (Some(_), count) => ("Cloud", tr!("Vault syncing on {count} {count|device|devices}", count)),
                 };

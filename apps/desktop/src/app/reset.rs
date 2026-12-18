@@ -1,8 +1,8 @@
-//! Starting over on this computer, and putting another vault from Google Drive in place of the
-//! open one.
+//! Starting over on this computer, and putting another vault from the synced account in place
+//! of the open one.
 //!
-//! Resetting deletes the vault, its Secret Key, Windows Hello and the Google sign-in from this
-//! computer only; copies on Drive, other devices and backup files stay. It is offered on the lock
+//! Resetting deletes the vault, its Secret Key, Windows Hello and the sync sign-in from this
+//! computer only; copies in the cloud, other devices and backup files stay. It is offered on the lock
 //! screen, for when the master password or Secret Key is gone, and needs a typed word.
 
 use keycove_i18n::t;
@@ -75,7 +75,7 @@ impl Keycove {
     pub(super) fn render_reset(&self, word: &Entity<InputState>, cx: &mut Context<Self>) -> AnyElement {
         card(
             t("Reset Keycove on this computer"),
-            t("This deletes the vault, its Secret Key, Windows Hello and the Google sign-in from this computer. Copies on Google Drive, your other devices and backup files stay. Items that exist only on this computer are lost for good."),
+            crate::hello::say(t("This deletes the vault, its Secret Key, Windows Hello and the sync sign-in from this computer. Copies on Google Drive or iCloud, your other devices and backup files stay. Items that exist only on this computer are lost for good.")),
             div()
                 .w_full()
                 .flex()
@@ -85,7 +85,7 @@ impl Keycove {
                     div()
                         .text_size(px(12.))
                         .text_color(rgb(DIM))
-                        .child(t("Afterwards you can create a new vault, or set this computer up again from Google Drive or a backup with that vault’s master password and Secret Key.")),
+                        .child(t("Afterwards you can create a new vault, or set this computer up again from Google Drive, iCloud or a backup with that vault’s master password and Secret Key.")),
                 )
                 .child(Input::new(word).h(px(38.)))
                 .children(self.error_line())
@@ -151,7 +151,8 @@ impl Keycove {
                 self.open(vault, window, cx);
                 if let Phase::Open(view) = &self.phase {
                     view.update(cx, |view, cx| {
-                        view.notify_toast(t("This computer now uses the vault from Google Drive"), cx)
+                        let provider = view.sync_provider().map_or("", keycove_sync::Provider::name);
+                        view.notify_toast(keycove_i18n::tr!("This computer now uses the vault from {provider}", provider), cx)
                     });
                 }
             }

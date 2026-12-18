@@ -1,4 +1,5 @@
-//! Windows Hello unlock.
+//! Windows Hello unlock; Touch ID on macOS and polkit's authentication on Linux (their `platform`
+//! modules at the end of the file) work the same way.
 //!
 //! Enabling creates a key pair in the TPM through `KeyCredentialManager`. Windows only uses the
 //! private key after the user passes Hello (face, fingerprint or PIN), and it never leaves the
@@ -104,12 +105,12 @@ struct Kept {
 }
 
 fn read_kept(slot: Slot) -> Result<Kept, String> {
-    let protected = std::fs::read(slot.path()).map_err(|_| t("Windows Hello is off").to_owned())?;
+    let protected = std::fs::read(slot.path()).map_err(|_| crate::hello::say(t("Windows Hello is off")).to_owned())?;
     let file = crate::platform::unprotect(&protected)?;
     let file = file.expose();
     let version = file.first().copied().unwrap_or_default();
     if !matches!(version, OLD_VERSION | FILE_VERSION) || file.len() < 1 + CHALLENGE_LEN {
-        return Err(t("Windows Hello data is damaged. Unlock with your password and set up Windows Hello again.").into());
+        return Err(crate::hello::say(t("Windows Hello data is damaged. Unlock with your password and set up Windows Hello again.")).into());
     }
     Ok(Kept { version, challenge: file[1..1 + CHALLENGE_LEN].to_vec(), sealed: file[1 + CHALLENGE_LEN..].to_vec() })
 }
@@ -192,7 +193,7 @@ pub fn arm(slot: Slot, key: &Key, vault_id: VaultId) {
 pub fn unlock(slot: Slot, vault_id: VaultId) -> Result<Key, String> {
     let kept = read_kept(slot)?;
     let session = match kept.version {
-        FILE_VERSION => Some(read_session(slot, &kept.challenge).ok_or_else(|| t(NEEDS_PASSWORD).to_owned())?),
+        FILE_VERSION => Some(read_session(slot, &kept.challenge).ok_or_else(|| say(t(NEEDS_PASSWORD)).to_owned())?),
         _ => None,
     };
     let signature = platform::sign(slot.credential(), &kept.challenge)?;
@@ -202,7 +203,7 @@ pub fn unlock(slot: Slot, vault_id: VaultId) -> Result<Key, String> {
 
 /// The part of [`unlock`] after the prompt.
 fn open_with(slot: Slot, vault_id: VaultId, kept: &Kept, session: Option<Vec<u8>>, hello_key: &Key) -> Result<Key, String> {
-    let changed = || t("Your Windows Hello key has changed. Unlock with your password and set up Windows Hello again.").to_owned();
+    let changed = || crate::hello::say(t("Your Windows Hello key has changed. Unlock with your password and set up Windows Hello again.")).to_owned();
     match session {
         Some(sealed) => open_key(hello_key, &sealed, &slot.context(vault_id, b"/session")).map_err(|_| changed()),
         None => {
@@ -228,6 +229,59 @@ pub fn available() -> bool {
     platform::available()
 }
 
+/// The icon of unlocking this way: a face for Windows Hello, a fingerprint for Touch ID, a shield
+/// for the system's own check on Linux.
+pub const GLYPH: &str = if cfg!(windows) {
+    "Hello"
+} else if cfg!(target_os = "macos") {
+    "Fingerprint"
+} else {
+    "ShieldCheck"
+};
+
+/// A translated text about Windows Hello, naming what this system has instead: Touch ID on a Mac,
+/// the system's authentication on Linux. Called around `t` with the text inside, so the text stays where the
+/// translation check finds it. The texts are made once each and kept: there are a few dozen.
+pub fn say(text: &'static str) -> &'static str {
+    if cfg!(windows) || !text.contains("Windows Hello") {
+        return text;
+    }
+    static MADE: std::sync::Mutex<Vec<(&'static str, &'static str)>> = std::sync::Mutex::new(Vec::new());
+    let mut made = MADE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some((_, said)) = made.iter().find(|(from, _)| *from == text) {
+        return said;
+    }
+    let turkish = keycove_i18n::current() == keycove_i18n::Lang::Tr;
+    // Turkish suffixes follow the last sound: "Windows Hello'yu", "Touch ID'yi", "parmak izini".
+    let replaced = if cfg!(target_os = "macos") {
+        text.replace("Windows Hello'yu", "Touch ID'yi").replace("Windows Hello", "Touch ID")
+    } else if turkish {
+        text.replace("Windows Hello'yu", "sistem doğrulamasını").replace("Windows Hello", "sistem doğrulaması")
+    } else {
+        text.replace("Windows Hello", "system authentication")
+    };
+    // "system authentication is off" starts a sentence.
+    let mut chars = replaced.chars();
+    let replaced = match chars.next() {
+        Some(first) if first.is_lowercase() => first.to_uppercase().chain(chars).collect(),
+        _ => replaced,
+    };
+    let said: &'static str = replaced.leak();
+    made.push((text, said));
+    said
+}
+
+/// What unlocking this way is called on its own, as a settings title.
+pub fn title() -> &'static str {
+    if cfg!(windows) {
+        "Windows Hello"
+    } else if cfg!(target_os = "macos") {
+        "Touch ID"
+    } else {
+        keycove_i18n::t("System authentication")
+    }
+}
+
 #[cfg(windows)]
 mod platform {
     use super::SecretBytes;
@@ -251,9 +305,9 @@ mod platform {
         match status {
             KeyCredentialStatus::UserCanceled => t("Canceled").into(),
             KeyCredentialStatus::UserPrefersPassword => t("You chose to unlock with your password").into(),
-            KeyCredentialStatus::NotFound => t("Windows Hello setup not found. Set it up again.").into(),
+            KeyCredentialStatus::NotFound => crate::hello::say(t("Windows Hello setup not found. Set it up again.")).into(),
             KeyCredentialStatus::SecurityDeviceLocked => t("Your security device is locked. Try again later.").into(),
-            _ => t("Windows Hello failed").into(),
+            _ => crate::hello::say(t("Windows Hello failed")).into(),
         }
     }
 
@@ -366,7 +420,253 @@ mod platform {
     }
 }
 
-#[cfg(not(windows))]
+/// Touch ID, with the same files and rules as Windows Hello.
+///
+/// There is no TPM key to sign with: the secret the Hello key comes from is 32 random bytes in the
+/// login keychain, readable only by Keycove, and handed out after macOS confirms the person with
+/// Touch ID (or an Apple Watch, or the login password when Touch ID is locked out). The session
+/// file is sealed with this Mac's device key bound to the boot session's id, so a restart makes
+/// it unreadable and the master password comes first again, as on Windows.
+#[cfg(target_os = "macos")]
+mod platform {
+    use super::SecretBytes;
+    use block::ConcreteBlock;
+    use keycove_i18n::t;
+    use objc::runtime::{BOOL, Object, YES};
+    use objc::{class, msg_send, sel, sel_impl};
+
+    #[link(name = "LocalAuthentication", kind = "framework")]
+    unsafe extern "C" {}
+
+    const SERVICE: &str = "Keycove Touch ID";
+    /// `LAPolicyDeviceOwnerAuthentication`: Touch ID or a watch, the login password as a fallback.
+    const POLICY_OWNER: isize = 2;
+    /// `LAPolicyDeviceOwnerAuthenticationWithBiometricsOrWatch`.
+    const POLICY_BIOMETRICS_OR_WATCH: isize = 4;
+
+    fn can_evaluate(policy: isize) -> bool {
+        // SAFETY: a fresh LAContext, released after one query; a nil error pointer is allowed.
+        unsafe {
+            let context: *mut Object = msg_send![class!(LAContext), new];
+            if context.is_null() {
+                return false;
+            }
+            let error: *mut *mut Object = std::ptr::null_mut();
+            let ok: BOOL = msg_send![context, canEvaluatePolicy: policy error: error];
+            let _: () = msg_send![context, release];
+            ok == YES
+        }
+    }
+
+    /// Touch ID, or a paired Apple Watch, is set up. A debug build can be told to accept the login
+    /// password alone (`KEYCOVE_TOUCH_ID_PASSWORD=1`), for Macs and VMs without a sensor.
+    pub fn available() -> bool {
+        if cfg!(debug_assertions) && std::env::var_os("KEYCOVE_TOUCH_ID_PASSWORD").is_some() {
+            return can_evaluate(POLICY_OWNER);
+        }
+        can_evaluate(POLICY_BIOMETRICS_OR_WATCH)
+    }
+
+    /// Shows the system's Touch ID prompt and waits for it.
+    fn confirm() -> Result<(), String> {
+        let (sender, receiver) = std::sync::mpsc::channel::<Result<(), isize>>();
+        let reply = ConcreteBlock::new(move |success: BOOL, error: *mut Object| {
+            let result = if success == YES {
+                Ok(())
+            } else if error.is_null() {
+                Err(0)
+            } else {
+                // SAFETY: an NSError handed to the reply.
+                Err(unsafe { msg_send![error, code] })
+            };
+            let _ = sender.send(result);
+        })
+        .copy();
+        let reason = std::ffi::CString::new(t("unlock your vault")).unwrap_or_default();
+        // SAFETY: plain Objective-C calls; the context lives until the reply has come.
+        let context: *mut Object = unsafe {
+            let context: *mut Object = msg_send![class!(LAContext), new];
+            if context.is_null() {
+                return Err(t("Touch ID failed").into());
+            }
+            let reason: *mut Object = msg_send![class!(NSString), stringWithUTF8String: reason.as_ptr()];
+            let _: () = msg_send![context, evaluatePolicy: POLICY_OWNER localizedReason: reason reply: &*reply];
+            context
+        };
+        let result = receiver.recv().unwrap_or(Err(0));
+        // SAFETY: the context made above, no longer used.
+        unsafe {
+            let _: () = msg_send![context, release];
+        }
+        result.map_err(|code| {
+            match code {
+                // User, system and app cancel.
+                -2 | -4 | -9 => t("Canceled"),
+                // The person chose the password.
+                -3 => t("You chose to unlock with your password"),
+                // Locked out after failed tries.
+                -8 => t("Touch ID is locked. Unlock your Mac with its password, then try again."),
+                // Not available or not enrolled.
+                -6 | -7 => t("Touch ID isn’t set up on this Mac. Add a fingerprint in System Settings › Touch ID & Password."),
+                _ => t("Touch ID failed"),
+            }
+            .to_owned()
+        })
+    }
+
+    fn read_secret(name: &str) -> Result<SecretBytes, String> {
+        match crate::keychain::read(SERVICE, name)? {
+            Some(bytes) => Ok(SecretBytes::from_slice(&bytes)),
+            None => Err(t("Touch ID setup not found. Set it up again.").into()),
+        }
+    }
+
+    /// Confirms the person, then makes a new secret (replacing any) and returns it.
+    pub fn create_and_sign(name: &str, _challenge: &[u8]) -> Result<SecretBytes, String> {
+        confirm()?;
+        let secret: zeroize::Zeroizing<[u8; 32]> =
+            zeroize::Zeroizing::new(keycove_crypto::random_array().map_err(|error| error.to_string())?);
+        crate::keychain::write(SERVICE, name, secret.as_slice())?;
+        Ok(SecretBytes::from_slice(secret.as_slice()))
+    }
+
+    /// Confirms the person, then returns the secret. The same every time, like Hello's signature.
+    pub fn sign(name: &str, _challenge: &[u8]) -> Result<SecretBytes, String> {
+        // Missing setup shows before the prompt, not after it.
+        read_secret(name)?;
+        confirm()?;
+        read_secret(name)
+    }
+
+    pub fn delete(name: &str) {
+        crate::keychain::remove(SERVICE, name);
+    }
+
+    /// This boot's id: a new one after every restart.
+    pub(super) fn boot_session() -> Result<Vec<u8>, String> {
+        let mut buffer = [0u8; 64];
+        let mut length = buffer.len();
+        // SAFETY: a fixed buffer with its length, read by name.
+        let status = unsafe {
+            libc::sysctlbyname(c"kern.bootsessionuuid".as_ptr(), buffer.as_mut_ptr().cast(), &mut length, std::ptr::null_mut(), 0)
+        };
+        if status != 0 || length == 0 {
+            return Err(t("damaged").into());
+        }
+        Ok(buffer[..length].to_vec())
+    }
+
+    pub fn protect_for_session(plain: Vec<u8>) -> Result<Vec<u8>, String> {
+        let plain = zeroize::Zeroizing::new(plain);
+        crate::keychain::seal_bound(&plain, &boot_session()?)
+    }
+
+    /// Fails after a restart: the boot's id has changed.
+    pub fn unprotect_for_session(data: Vec<u8>) -> Result<SecretBytes, String> {
+        crate::keychain::open_bound(&data, &boot_session()?)
+    }
+}
+
+/// Unlock with the system on Linux through polkit, with the same files and rules as Windows Hello.
+///
+/// The secret the Hello key comes from is 32 random bytes in the desktop's keyring (as the device
+/// key is), handed out after polkit's dialog confirms the person: their password, or a finger
+/// where the system's PAM takes fingerprints (fprintd). The session
+/// file is sealed with the device key bound to this boot's id, so a restart asks for the master
+/// password first, as on Windows.
+#[cfg(all(unix, not(target_os = "macos")))]
+mod platform {
+    use super::SecretBytes;
+    use keycove_i18n::t;
+    use std::collections::HashMap;
+    use zbus::blocking::{Connection, Proxy};
+    use zbus::zvariant::Value;
+
+    const SERVICE: &str = "Keycove system unlock";
+    /// Keycove's polkit action, from `assets/linux/dev.xacnio.keycove.policy`.
+    const ACTION: &str = "dev.xacnio.keycove.unlock";
+    const POLICY: &str = "/usr/share/polkit-1/actions/dev.xacnio.keycove.policy";
+
+    /// Keycove's polkit action is installed, and there is a keyring to keep the secret in.
+    pub fn available() -> bool {
+        std::path::Path::new(POLICY).exists() && crate::keychain::available()
+    }
+
+    /// The system's own authentication dialog: the person's password, or their fingerprint
+    /// where the system's sign-in takes one. polkit runs it and tells whether it went through.
+    fn confirm() -> Result<(), String> {
+        let bus = Connection::system().map_err(|error| error.to_string())?;
+        let authority = Proxy::new(
+            &bus,
+            "org.freedesktop.PolicyKit1",
+            "/org/freedesktop/PolicyKit1/Authority",
+            "org.freedesktop.PolicyKit1.Authority",
+        )
+        .map_err(|error| error.to_string())?;
+        let name = bus.unique_name().ok_or("no bus name")?.to_string();
+        let subject: (&str, HashMap<&str, Value>) = ("system-bus-name", HashMap::from([("name", Value::from(name))]));
+        let details: HashMap<&str, &str> = HashMap::new();
+        // 1: the dialog may be shown.
+        let (authorized, _, _): (bool, bool, HashMap<String, String>) = authority
+            .call("CheckAuthorization", &(subject, ACTION, details, 1u32, ""))
+            .map_err(|error| error.to_string())?;
+        if authorized { Ok(()) } else { Err(t("The system didn’t confirm it was you").into()) }
+    }
+
+    fn read_secret(name: &str) -> Result<SecretBytes, String> {
+        match crate::keychain::read(SERVICE, name)? {
+            Some(bytes) => Ok(SecretBytes::from_slice(&bytes)),
+            None => Err(t("System unlock setup not found. Set it up again.").into()),
+        }
+    }
+
+    pub fn create_and_sign(name: &str, _challenge: &[u8]) -> Result<SecretBytes, String> {
+        confirm()?;
+        let secret: zeroize::Zeroizing<[u8; 32]> =
+            zeroize::Zeroizing::new(keycove_crypto::random_array().map_err(|error| error.to_string())?);
+        crate::keychain::write(SERVICE, name, secret.as_slice())?;
+        Ok(SecretBytes::from_slice(secret.as_slice()))
+    }
+
+    pub fn sign(name: &str, _challenge: &[u8]) -> Result<SecretBytes, String> {
+        read_secret(name)?;
+        confirm()?;
+        read_secret(name)
+    }
+
+    pub fn delete(name: &str) {
+        crate::keychain::remove(SERVICE, name);
+    }
+
+    /// This boot's id: a new one after every restart.
+    pub(super) fn boot_session() -> Result<Vec<u8>, String> {
+        let id = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").map_err(|error| error.to_string())?;
+        Ok(id.trim().as_bytes().to_vec())
+    }
+
+    pub fn protect_for_session(plain: Vec<u8>) -> Result<Vec<u8>, String> {
+        let plain = zeroize::Zeroizing::new(plain);
+        crate::keychain::seal_bound(&plain, &boot_session()?)
+    }
+
+    pub fn unprotect_for_session(data: Vec<u8>) -> Result<SecretBytes, String> {
+        crate::keychain::open_bound(&data, &boot_session()?)
+    }
+}
+
+#[cfg(all(test, unix))]
+mod unix_tests {
+    #[test]
+    fn asks_the_system_without_a_prompt() {
+        // Either answer is fine (a Mac without a sensor says no); the call must not fail or hang.
+        let _ = super::platform::available();
+        let boot = super::platform::boot_session().unwrap();
+        assert!(boot.len() >= 32, "a UUID string");
+        assert_eq!(boot, super::platform::boot_session().unwrap());
+    }
+}
+
+#[cfg(not(any(windows, unix)))]
 mod platform {
     use super::SecretBytes;
     use keycove_i18n::t;

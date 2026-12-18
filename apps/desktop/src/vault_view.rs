@@ -9,9 +9,11 @@ use crate::theme::{
     primary_button, well,
 };
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Entity, FontWeight, SharedString, Subscription, Window, div, relative, rgb, uniform_list};
+use gpui::{AnyElement, Context, Entity, FontWeight, SharedString, Subscription, Window, div, rgb, uniform_list};
 use crate::theme::px;
 use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::menu::{ContextMenuExt, PopupMenuItem};
+use gpui_component::scroll::{ScrollableElement, Scrollbar};
 use keycove_core::model::{BackupCode, Details, ItemKind};
 use keycove_core::totp::{Totp, unix_seconds};
 use keycove_core::vault::UnlockedVault;
@@ -31,7 +33,9 @@ mod pdf_view;
 mod bridge_api;
 mod cloud_sync;
 mod look_sync;
+mod editor_modal;
 mod linking;
+mod live_code;
 mod protected;
 mod quick_add;
 pub mod quick_api;
@@ -49,7 +53,7 @@ pub mod ssh_keys;
 /// What the open vault asks of the app around it.
 pub enum VaultEvent {
     /// Put the vault staged next to this one (see `Vault::stage_replacement`) in its place: the
-    /// person chose another vault from Google Drive and its credentials opened it.
+    /// person chose another vault from the synced account and its credentials opened it.
     Replace {
         vault_key: keycove_crypto::Key,
         secret_key: keycove_crypto::AccountSecretKey,
@@ -116,12 +120,18 @@ enum Sort {
 
 pub struct VaultView {
     vault: Option<UnlockedVault>,
+    /// What the system's AutoFill suggestions were last made from (see `sync_identities`).
+    identity_fingerprint: Option<(usize, i64)>,
     settings: Settings,
     category: Category,
     sort: Sort,
     card_filter: CardFilter,
     search: Entity<InputState>,
     selected: Option<ItemId>,
+    /// The site whose logins the detail shows side by side (its row in the list was clicked).
+    selected_site: Option<String>,
+    /// The open site's sort menu is showing.
+    site_sort_open: bool,
     /// Secrets of the selected item only; dropped (and wiped) when the selection changes.
     details: Option<(ItemId, Details)>,
     /// The selected item's notes, in a read-only box so they can be selected and copied.
@@ -130,6 +140,15 @@ pub struct VaultView {
     /// The selected item's 2FA backup codes while they are revealed, likewise.
     revealed: Option<(SharedString, Instant)>,
     authenticators: Vec<(ItemId, SharedString, SharedString, Totp)>,
+    /// The live codes on screen, each its own small view that redraws every frame (by item, and
+    /// whether it is a card).
+    /// The open form has changes and closing it asks first.
+    discard_ask: bool,
+    /// Where the long item list is scrolled, for its scrollbar.
+    list_scroll: gpui::UniformListScrollHandle,
+    /// The short list's (cards under their headings, an empty list).
+    rows_scroll: gpui::ScrollHandle,
+    live_codes: std::cell::RefCell<std::collections::HashMap<(ItemId, bool), Entity<live_code::LiveCode>>>,
     /// The linking panel lists every candidate, not just the matching ones.
     link_open: bool,
     /// The file whose Remove button is showing, waiting for a second click.
@@ -192,6 +211,7 @@ impl VaultView {
         subscriptions.extend(protected_subscriptions);
         crate::platform::exclude_from_capture(window);
         let mut view = Self {
+            identity_fingerprint: None,
             vault: Some(vault),
             settings,
             category: Category::All,
@@ -199,10 +219,16 @@ impl VaultView {
             card_filter: CardFilter::All,
             search,
             selected: None,
+            selected_site: None,
+            site_sort_open: false,
             details: None,
             notes_view: None,
             revealed: None,
             authenticators: Vec::new(),
+            live_codes: Default::default(),
+            discard_ask: false,
+            list_scroll: gpui::UniformListScrollHandle::new(),
+            rows_scroll: gpui::ScrollHandle::new(),
             link_open: false,
             removing_file: None,
             file_preview: None,
@@ -531,6 +557,20 @@ impl VaultView {
         cx.notify();
     }
 
+    /// macOS: gives the system the logins, passkeys and codes to suggest when the vault changed.
+    pub fn sync_identities(&mut self) {
+        if !cfg!(target_os = "macos") {
+            return;
+        }
+        let Some(vault) = self.vault.as_ref() else { return };
+        let fingerprint = crate::identity_store::fingerprint(vault);
+        if self.identity_fingerprint == Some(fingerprint) {
+            return;
+        }
+        self.identity_fingerprint = Some(fingerprint);
+        crate::identity_store::replace(crate::identity_store::collect(vault));
+    }
+
     fn vault(&self) -> &UnlockedVault {
         self.vault.as_ref().expect("vault is open while the view exists")
     }
@@ -606,13 +646,38 @@ impl VaultView {
     }
 
     fn select_first_visible(&mut self, cx: &mut Context<Self>) {
+        // An open site stays open while the list still shows its logins.
+        if let Some(site) = self.selected_site.clone() {
+            if self.visible(cx).iter().any(|id| self.site_of(*id).as_deref() == Some(site.as_str())) {
+                return;
+            }
+            self.selected_site = None;
+        }
         let first = self.visible(cx).first().copied();
         if self.selected.is_none_or(|id| !self.visible(cx).contains(&id)) {
+            // The list's first line is shown as clicking it would: a login with a site opens the
+            // site's cards. A form in use stays (this also runs after a sync).
+            if self.category != Category::Trash
+                && let Some(site) = first.and_then(|id| self.site_of(id))
+            {
+                self.select(None, cx);
+                self.selected_site = Some(site);
+                cx.notify();
+                return;
+            }
             self.select(first, cx);
         }
     }
 
     fn select(&mut self, id: Option<ItemId>, cx: &mut Context<Self>) {
+        // A login of the open site keeps the site (its detail offers the way back); anything else
+        // leaves it.
+        if let Some(id) = id
+            && self.selected_site.is_some()
+            && self.site_of(id) != self.selected_site
+        {
+            self.selected_site = None;
+        }
         self.revealed = None;
         self.details = None;
         self.notes_view = None;
@@ -628,6 +693,21 @@ impl VaultView {
             }
         }
         cx.notify();
+    }
+
+    /// An item clicked in the list: shown in place of a form left open, as a category change does.
+    /// Not part of `select`, which a sync or a save also calls while a form is in use.
+    /// A login with a site opens the site, even as its only account: its card, and the way to
+    /// add another one beside it.
+    fn pick(&mut self, id: ItemId, cx: &mut Context<Self>) {
+        self.editor = None;
+        if self.category != Category::Trash
+            && let Some(site) = self.site_of(id)
+        {
+            self.open_site(site, cx);
+            return;
+        }
+        self.select(Some(id), cx);
     }
 
     fn set_category(&mut self, category: Category, cx: &mut Context<Self>) {
@@ -647,6 +727,7 @@ impl VaultView {
             self.load_emails(cx);
         }
         self.selected = None;
+        self.selected_site = None;
         self.select_first_visible(cx);
         cx.notify();
     }
@@ -714,7 +795,61 @@ impl VaultView {
             Category::Authenticator => ItemKind::Authenticator,
             _ => ItemKind::Login,
         };
+        // A list of one kind adds that kind; anywhere else the kind is picked first.
+        let implied = matches!(self.category, Category::Kind(_) | Category::Authenticator);
+        // "New" while a site is open adds another account to it.
+        if id.is_none()
+            && kind == ItemKind::Login
+            && let Some(site) = self.selected_site.clone()
+        {
+            self.add_to_site(site, window, cx);
+            return;
+        }
         self.open_editor_for(id, kind, window, cx);
+        if id.is_none()
+            && !implied
+            && let Some(editor) = &self.editor
+        {
+            editor.update(cx, |editor, _| editor.choose_kind());
+        }
+    }
+
+    /// Every site the vault has logins for, most logins first, for a new login to join.
+    fn site_choices(&self) -> Vec<crate::editor::SiteChoice> {
+        let vault = self.vault();
+        let logins: Vec<ItemId> = vault
+            .entries()
+            .iter()
+            .filter(|entry| entry.overview.kind == ItemKind::Login && !entry.overview.trashed)
+            .map(|entry| entry.id)
+            .collect();
+        let mut sites: Vec<crate::editor::SiteChoice> = keycove_core::group_by_site(logins, |id| self.site_of(*id))
+            .into_iter()
+            .filter_map(|row| {
+                let (site, members) = match row {
+                    keycove_core::SiteRow::Site { site, members } => (site, members),
+                    keycove_core::SiteRow::One(id) => (self.site_of(id)?, vec![id]),
+                };
+                let url = members.iter().find_map(|id| vault.entry(*id)?.overview.urls.first().cloned())?;
+                Some(crate::editor::SiteChoice { name: self.site_name(&site, &members), count: members.len(), site, url })
+            })
+            .collect();
+        sites.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.site.cmp(&b.site)));
+        sites
+    }
+
+    /// A new login for a site, with its name and address already filled in.
+    fn add_to_site(&mut self, site: String, window: &mut Window, cx: &mut Context<Self>) {
+        let members = self.site_members(&site, cx);
+        let url = members
+            .iter()
+            .find_map(|id| self.vault().entry(*id)?.overview.urls.first().cloned())
+            .unwrap_or_else(|| format!("https://{site}"));
+        let title = self.site_name(&site, &members);
+        self.open_editor_for(None, ItemKind::Login, window, cx);
+        if let Some(editor) = self.editor.clone() {
+            editor.update(cx, |editor, cx| editor.prefill_site(&title, &url, window, cx));
+        }
     }
 
     fn open_editor_for(&mut self, id: Option<ItemId>, kind: ItemKind, window: &mut Window, cx: &mut Context<Self>) {
@@ -726,23 +861,39 @@ impl VaultView {
             .into_iter()
             .filter(|&kind| self.settings.hidden_nav.iter().any(|id| id == crate::item_kinds::id(kind)))
             .collect();
+        let sites = if id.is_none() { self.site_choices() } else { Vec::new() };
         let editor = cx.new(|cx| {
             let mut editor = Editor::new(existing, kind, window, cx);
             editor.hide_kinds(hidden);
+            editor.offer_sites(sites);
             editor
         });
         self._subscriptions.push(cx.subscribe_in(&editor, window, |this, _, event, _, cx| {
             match event {
-                EditorEvent::Cancel => this.editor = None,
+                EditorEvent::Cancel => this.close_editor(false, cx),
                 EditorEvent::Save(id, overview, details) => {
                     if this.store(*id, (**overview).clone(), details, cx).is_some() {
                         this.editor = None;
+                        this.discard_ask = false;
                     }
                 }
             }
             cx.notify();
         }));
         self.editor = Some(editor);
+        self.discard_ask = false;
+        cx.notify();
+    }
+
+    /// Closes the form. With changes in it, it asks first, unless `discard` says they go.
+    fn close_editor(&mut self, discard: bool, cx: &mut Context<Self>) {
+        let dirty = self.editor.as_ref().is_some_and(|editor| editor.read(cx).is_dirty(cx));
+        if dirty && !discard {
+            self.discard_ask = true;
+        } else {
+            self.editor = None;
+            self.discard_ask = false;
+        }
         cx.notify();
     }
 
@@ -828,18 +979,17 @@ impl Render for VaultView {
         let page = |content: AnyElement| {
             crate::motion::fade(div().flex_1().min_w_0().flex().child(page(content)), SharedString::from(format!("page-{epoch}")))
         };
-        let detail_key: SharedString = match (&self.editor, self.selected) {
-            (Some(editor), _) => format!("editor-{}", editor.entity_id()).into(),
-            (None, Some(id)) => format!("detail-{id}").into(),
-            (None, None) => "detail-none".into(),
+        let detail_key: SharedString = match self.selected {
+            Some(id) => format!("detail-{id}").into(),
+            None => "detail-none".into(),
         };
         let main: AnyElement = match self.category {
             Category::Generator => page(self.generator.clone().into_any_element()),
             Category::Settings => page(self.render_settings(cx)),
             Category::Audit => page(self.render_audit(cx)),
             Category::Emails => page(self.render_emails(window, cx)),
-            Category::Authenticator if self.editor.is_none() => page(self.render_authenticators(cx)),
-            _ if self.editor.is_none() && self.section_locked_here() => page(self.render_section_lock(cx)),
+            Category::Authenticator => page(self.render_authenticators(cx)),
+            _ if self.section_locked_here() => page(self.render_section_lock(cx)),
             _ => div()
                 .flex_1()
                 .flex()
@@ -866,6 +1016,7 @@ impl Render for VaultView {
             .flex()
             .child(self.render_sidebar(cx))
             .child(div().flex_1().min_w_0().flex().child(main))
+            .children(self.render_editor_modal(cx))
             .children(self.render_conflict(cx))
             .children(self.toast.as_ref().map(|(text, _)| {
                 toast(text.clone(), SharedString::from(format!("toast-{}", self.toast_serial)))
@@ -884,7 +1035,7 @@ enum NavGroup {
     Tools,
 }
 
-/// A sidebar entry that can be hidden in the settings. "All items", the trash and the settings
+/// A sidebar entry that can be hidden in the settings. "All", the trash and the settings
 /// always stay.
 struct NavEntry {
     id: &'static str,
@@ -996,7 +1147,6 @@ impl VaultView {
                 rows.push(nav(entry.id, entry.glyph, entry.label, entry.category, count).into_any_element());
             }
         }
-        let (sync_text, synced) = self.sync_status();
         // A floating panel, as in Shotcove: inset from the window's edges, with its own corners.
         div()
             .w(px(SIDEBAR - 12.))
@@ -1023,7 +1173,7 @@ impl VaultView {
                     .flex()
                     .flex_col()
                     .gap(px(3.))
-                    .child(nav("all", "Grid", t("All items"), Category::All, Some(self.count(Category::All))))
+                    .child(nav("all", "Grid", t("All"), Category::All, Some(self.count(Category::All))))
                     .children(rows)
                     .child(nav("trash", "Trash", t("Trash"), Category::Trash, Some(self.count(Category::Trash)))),
             )
@@ -1034,48 +1184,6 @@ impl VaultView {
                     .flex()
                     .flex_col()
                     .gap(px(6.))
-                    // Where the vault lives and whether it syncs, in a card of its own.
-                    .child(
-                        div()
-                            .id("sync-status")
-                            .px(px(12.))
-                            .py(px(10.))
-                            .rounded(px(14.))
-                            .bg(theme::sunken_fill())
-                            .border_1()
-                            .border_color(theme::edge())
-                            .flex()
-                            .flex_col()
-                            .gap(px(7.))
-                            .text_size(px(12.))
-                            .cursor_pointer()
-                            .hover(|style| style.border_color(rgb(theme::LINE_STRONG)))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(9.))
-                                    .text_color(rgb(DIM))
-                                    .child(icon("ShieldCheck", theme::SUCCESS, 14.))
-                                    .child(t("Local vault · Encrypted")),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(9.))
-                                    .text_color(rgb(if synced { DIM } else { MUTE }))
-                                    .child(
-                                        div()
-                                            .size(px(7.))
-                                            .mx(px(3.5))
-                                            .rounded_full()
-                                            .bg(rgb(if synced { theme::SUCCESS } else { MUTE })),
-                                    )
-                                    .child(sync_text),
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| this.set_category(Category::Settings, cx))),
-                    )
                     .child(nav("settings", "Gear", t("Settings"), Category::Settings, None)),
             )
     }
@@ -1085,7 +1193,11 @@ impl VaultView {
     fn list_row(&self, id: ItemId, index: usize, slot: f32, animate: bool, cx: &Context<Self>) -> Option<AnyElement> {
         let vault = self.vault();
         let entry = vault.entry(id)?;
-        let on = self.selected == Some(id);
+        let on = match &self.selected_site {
+            // A site's only login stands for its site in the list.
+            Some(site) => self.category != Category::Trash && self.site_of(id).as_ref() == Some(site),
+            None => self.selected == Some(id),
+        };
         let overview = &entry.overview;
         let subtitle = if overview.subtitle.is_empty() {
             overview.urls.first().cloned().unwrap_or_default()
@@ -1120,7 +1232,7 @@ impl VaultView {
                     Some(crate::cards::Expiry::Soon) => Some(alert_tag(t("EXPIRING"), WARN)),
                     _ => None,
                 })
-                .on_click(cx.listener(move |this, _, _, cx| this.select(Some(id), cx)))
+                .on_click(cx.listener(move |this, _, _, cx| this.pick(id, cx)))
                 .into_any_element(),
         )
         .map(|row| {
@@ -1133,11 +1245,111 @@ impl VaultView {
         })
     }
 
+    /// Where the vault lives and whether it syncs, as a small pill in the title bar: a shield (the
+    /// vault is local and encrypted, which its tooltip says), a dot that is green while sync is on,
+    /// and the sync's state. A click opens the sync settings.
+    pub fn status_pill(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let (sync_text, synced) = self.sync_status();
+        theme::tabbable(div().id("sync-status"))
+            .h(px(26.))
+            .px(px(10.))
+            .mr(px(8.))
+            .rounded(px(13.))
+            .flex()
+            .items_center()
+            .gap(px(7.))
+            .text_size(px(11.5))
+            .text_color(rgb(if synced { DIM } else { MUTE }))
+            .cursor_pointer()
+            .hover(|style| style.bg(theme::hover()))
+            .child(icon("ShieldCheck", theme::SUCCESS, 13.))
+            .child(div().size(px(6.)).rounded_full().bg(rgb(if synced { theme::SUCCESS } else { MUTE })))
+            .child(div().whitespace_nowrap().child(sync_text))
+            .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new(t("Local vault · Encrypted")).build(window, cx))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.settings_page.section = settings_page::Section::Sync;
+                this.set_category(Category::Settings, cx);
+            }))
+            .into_any_element()
+    }
+
+    /// The list's rows with each site's logins as one row (`group_by_site` in keycove-core).
+    fn list_lines(&self, ids: &[ItemId]) -> Vec<ListLine> {
+        let vault = self.vault();
+        let site = |id: &ItemId| if self.category == Category::Trash { None } else { vault.entry(*id).and_then(|entry| keycove_core::site_of(&entry.overview)) };
+        keycove_core::group_by_site(ids.to_vec(), site)
+            .into_iter()
+            .map(|row| match row {
+                keycove_core::SiteRow::One(id) => ListLine::Item(id),
+                keycove_core::SiteRow::Site { site, members } => ListLine::Site { site, ids: members },
+            })
+            .collect()
+    }
+
+    /// The row of a site with more than one login: its picture, its name and how many logins.
+    /// Clicking it shows them all side by side in the detail.
+    fn site_row(&self, site: &str, ids: &[ItemId], index: usize, slot: f32, animate: bool, cx: &Context<Self>) -> Option<AnyElement> {
+        let vault = self.vault();
+        let first = &vault.entry(*ids.first()?)?.overview;
+        let name = self.site_name(site, ids);
+        let count = tr!("{count} {count|account|accounts}", count = ids.len());
+        let line = if name == site { count.clone() } else { format!("{site} · {count}") };
+        // Marked while the site is open, or one of its logins.
+        let on = self.selected_site.as_deref() == Some(site) || self.selected.is_some_and(|id| ids.contains(&id));
+        let key = site.to_owned();
+        let row = theme::tabbable(div().id(SharedString::from(format!("site-{site}"))))
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .px(px(8.))
+            .h(px(54.))
+            .rounded(px(8.))
+            .cursor_pointer()
+            .when(on, |row| row.bg(theme::selected_fill()))
+            .when(!on, |row| row.hover(|style| style.bg(theme::hover())))
+            .child(div().w(px(slot)).flex_shrink_0().flex().justify_center().child(item_badge(first, LIST_BADGE)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(one_line(name).text_size(px(13.5)).font_weight(FontWeight::MEDIUM))
+                    .child(one_line(line).text_size(px(11.5)).text_color(rgb(MUTE))),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .px(px(7.))
+                    .py(px(1.))
+                    .rounded(px(10.))
+                    .bg(theme::raised())
+                    .text_size(px(11.))
+                    .font_family(MONO)
+                    .text_color(rgb(DIM))
+                    .child(ids.len().to_string()),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| this.open_site(key.clone(), cx)));
+        let row = div().w_full().flex_shrink_0().flex().flex_col().pb(px(1.)).child(row);
+        Some(if animate {
+            crate::motion::enter_after(row, SharedString::from(format!("row-{}-site-{site}", self.view_epoch)), 6., index)
+        } else {
+            row.into_any_element()
+        })
+    }
+
+    /// The logins' title when they all share it ("Kick"), the site's domain otherwise.
+    fn site_name(&self, site: &str, ids: &[ItemId]) -> String {
+        let vault = self.vault();
+        let titles: std::collections::HashSet<String> =
+            ids.iter().filter_map(|id| vault.entry(*id)).map(|entry| entry.overview.title.trim().to_lowercase()).collect();
+        let first = ids.first().and_then(|id| vault.entry(*id)).map(|entry| entry.overview.title.trim().to_owned()).unwrap_or_default();
+        if titles.len() == 1 && !first.is_empty() { first } else { site.to_owned() }
+    }
+
     fn render_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let ids = self.visible(cx);
         let vault = self.vault();
         let title = match self.category {
-            Category::All => t("All items"),
+            Category::All => t("All"),
             Category::Favorites => t("Favorites"),
             Category::Kind(kind) => crate::item_kinds::plural(kind),
             Category::Authenticator => t("Authenticator"),
@@ -1204,18 +1416,34 @@ impl VaultView {
         }
         // Long lists draw only the rows in view; cards (few, grouped under headings) draw all.
         let virtual_list = rows.is_empty() && !ids.is_empty();
+        let lines = std::rc::Rc::new(if virtual_list { self.list_lines(&ids) } else { Vec::new() });
         let ids = std::rc::Rc::new(ids);
         let list = virtual_list.then(|| {
-            let (view, ids) = (cx.entity(), ids.clone());
-            uniform_list("item-list-rows", ids.len(), move |range, _, cx| {
+            let (view, lines, scroll) = (cx.entity(), lines.clone(), self.list_scroll.clone());
+            uniform_list("item-list-rows", lines.len(), move |range, _, cx| {
                 view.update(cx, |this, cx| {
-                    range.filter_map(|index| this.list_row(ids[index], index, slot, animate, cx)).collect::<Vec<_>>()
+                    range
+                        .filter_map(|index| match &lines[index] {
+                            ListLine::Item(id) => this.list_row(*id, index, slot, animate, cx),
+                            ListLine::Site { site, ids } => this.site_row(site, ids, index, slot, animate, cx),
+                        })
+                        .collect::<Vec<_>>()
                 })
             })
-            .flex_1()
-            .min_h_0()
+            .track_scroll(scroll)
+            .size_full()
             .px(px(8.))
             .pb(px(8.))
+        });
+        // The long list's own scrollbar, over its right edge. The bar is absolutely placed but sets no
+        // edges, so it sits in a layer pinned to all four sides; on its own it lands below the list.
+        let list = list.map(|list| {
+            div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .child(list)
+                .child(div().absolute().top_0().left_0().right_0().bottom_0().child(Scrollbar::vertical(&self.list_scroll)))
         });
         div()
             .flex_1()
@@ -1290,11 +1518,15 @@ impl VaultView {
             .children(list)
             .when(virtual_list, |column| column.children(self.locked_note(cx).map(|note| div().px(px(8.)).pb(px(8.)).child(note))))
             .when(!virtual_list, |column| column.child(
+                // Its own scroll handle and bar: `overflow_y_scrollbar` moves the column's style to a wrapper and
+                // leaves the rows only as wide as their text, so a selected row's fill stopped short.
+                div().relative().flex_1().min_h_0().flex().flex_col().child(
                 div()
                     .id("item-list")
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .track_scroll(&self.rows_scroll)
                     .px(px(8.))
                     .pb(px(8.))
                     .flex()
@@ -1338,13 +1570,415 @@ impl VaultView {
                                 })),
                         )
                     }),
+                )
+                .child(div().absolute().top_0().left_0().right_0().bottom_0().child(Scrollbar::vertical(&self.rows_scroll))),
             ))
     }
 
-    fn render_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        if let Some(editor) = &self.editor {
-            return div().flex_1().min_w_0().h_full().child(editor.clone()).into_any_element();
+    /// The site a login belongs to, as the list groups it.
+    fn site_of(&self, id: ItemId) -> Option<String> {
+        self.vault().entry(id).and_then(|entry| keycove_core::site_of(&entry.overview))
+    }
+
+    /// Shows all of a site's logins in the detail, side by side. A form left open gives way to it.
+    fn open_site(&mut self, site: String, cx: &mut Context<Self>) {
+        self.editor = None;
+        self.site_sort_open = false;
+        self.select(None, cx);
+        self.selected_site = Some(site);
+        cx.notify();
+    }
+
+    /// Copies a value of one of the site's logins straight from its card.
+    fn copy_from_card(&mut self, id: ItemId, what: CardCopy, cx: &mut Context<Self>) {
+        let Ok(details) = self.vault().details(id) else {
+            return;
+        };
+        let text = match what {
+            CardCopy::Username => details.username.as_ref().map(|value| zeroize::Zeroizing::new(value.expose().to_owned())),
+            CardCopy::Password => details.password.as_ref().map(|value| zeroize::Zeroizing::new(value.expose().to_owned())),
+            CardCopy::Code => details.totp.as_ref().and_then(|totp| totp.code_now().ok()),
+        };
+        let Some(text) = text.filter(|text| !text.is_empty()) else {
+            return;
+        };
+        let label = match what {
+            CardCopy::Username => t("Username"),
+            CardCopy::Password => t("Password"),
+            CardCopy::Code => t("Code"),
+        };
+        let seconds = self.copy_and_clear(&text, cx);
+        if let Some(vault) = self.vault.as_mut() {
+            let _ = vault.edit_overview(id, |overview| overview.used_at = Some(keycove_core::now_ms()));
         }
+        self.notify_toast(tr!("{what} copied · Clipboard clears in {seconds} sec", what = label, seconds), cx);
+    }
+
+    fn render_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(site) = self.selected_site.clone() {
+            if self.details.is_none() {
+                return self.render_site(&site, cx);
+            }
+            // One of the site's logins: the way back to all of them above its detail.
+            let detail = self.render_item_detail(window, cx);
+            return div()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .flex()
+                .flex_col()
+                .child(self.site_back(&site, cx))
+                .child(div().flex_1().min_h_0().flex().child(detail))
+                .into_any_element();
+        }
+        self.render_item_detail(window, cx)
+    }
+
+    /// The logins of the site in the list, as the list has them (its category, its search).
+    fn site_members(&self, site: &str, cx: &Context<Self>) -> Vec<ItemId> {
+        self.visible(cx).into_iter().filter(|id| self.site_of(*id).as_deref() == Some(site)).collect()
+    }
+
+    /// The site's logins in the order the person put them in (kept in the vault, so every device
+    /// and the browser extension show the same); logins never put in order keep the list's order
+    /// after the others.
+    fn site_sorted(&self, site: &str, cx: &Context<Self>) -> Vec<ItemId> {
+        let mut members = self.site_members(site, cx);
+        let vault = self.vault();
+        members.sort_by_key(|id| vault.entry(*id).map_or(u32::MAX, |entry| entry.overview.rank_key()));
+        members
+    }
+
+    /// Writes `order` as the site's ranks. Quietly: putting logins in order is not changing them.
+    fn save_site_order(&mut self, order: &[ItemId], cx: &mut Context<Self>) {
+        if let Some(vault) = self.vault.as_mut() {
+            for (rank, id) in order.iter().enumerate() {
+                let rank = u32::try_from(rank).ok();
+                if vault.entry(*id).is_some_and(|entry| entry.overview.site_rank() != rank) {
+                    let _ = vault.edit_overview_quietly(*id, |overview| overview.set_site_rank(rank));
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// Puts the site's logins in order once, by `by`; dragging fine-tunes it from there.
+    fn sort_site(&mut self, site: &str, by: SiteSort, cx: &mut Context<Self>) {
+        self.site_sort_open = false;
+        let mut order = self.site_sorted(site, cx);
+        let vault = self.vault();
+        let lower = |text: &str| text.to_lowercase();
+        order.sort_by(|a, b| {
+            let (Some(a), Some(b)) = (vault.entry(*a).map(|entry| &entry.overview), vault.entry(*b).map(|entry| &entry.overview)) else {
+                return std::cmp::Ordering::Equal;
+            };
+            match by {
+                SiteSort::Name => lower(&a.title).cmp(&lower(&b.title)).then_with(|| lower(&a.subtitle).cmp(&lower(&b.subtitle))),
+                SiteSort::Username => lower(&a.subtitle).cmp(&lower(&b.subtitle)),
+                SiteSort::Recent => b.used_at.unwrap_or(b.updated_at).cmp(&a.used_at.unwrap_or(a.updated_at)),
+                SiteSort::Favorites => b.favorite.cmp(&a.favorite),
+            }
+        });
+        self.save_site_order(&order, cx);
+    }
+
+    /// "Sort ▾", and its menu of orders to put the site's logins in.
+    fn site_sort_menu(&self, site: &str, cx: &mut Context<Self>) -> AnyElement {
+        let open = self.site_sort_open;
+        let button = theme::tabbable(div().id("site-sort"))
+            .h(px(28.))
+            .px(px(9.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .rounded(px(7.))
+            .cursor_pointer()
+            .text_size(px(12.))
+            .text_color(rgb(DIM))
+            .when(open, |button| button.bg(theme::hover()))
+            .hover(|style| style.bg(theme::hover()))
+            .child(icon("Sort", DIM, 13.))
+            .child(t("Sort"))
+            .child(icon("ChevronDown", MUTE, 11.))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.site_sort_open = !this.site_sort_open;
+                cx.notify();
+            }));
+        let menu = open.then(|| {
+            let option = |key: &'static str, glyph: &'static str, label: &'static str, by: SiteSort, cx: &mut Context<Self>| {
+                let site = site.to_owned();
+                theme::tabbable(div().id(SharedString::from(format!("site-sort-{key}"))))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(10.))
+                    .py(px(7.))
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .text_size(px(12.5))
+                    .hover(|style| style.bg(theme::hover()))
+                    .child(icon(glyph, MUTE, 13.))
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, _, cx| this.sort_site(&site, by, cx)))
+            };
+            // Right under the button and flush with its right edge; a solid pane of frosted glass
+            // (the accent faintly through a light sheen), so the cards behind don't show through.
+            gpui::deferred(
+                div().absolute().top(px(32.)).right_0().child(
+                    div()
+                        .id("site-sort-menu")
+                        .occlude()
+                        .w(px(230.))
+                        .p(px(4.))
+                        .rounded(px(10.))
+                        .bg(rgb(theme::RAISED))
+                        .border_1()
+                        .border_color(rgb(theme::LINE_STRONG))
+                        .shadow(theme::popover_shadow())
+                        .child(
+                            div().absolute().inset_0().rounded(px(10.)).bg(gpui::linear_gradient(
+                                180.,
+                                gpui::linear_color_stop(theme::alpha(theme::accent(), 0.10), 0.),
+                                gpui::linear_color_stop(theme::alpha(0xffffff, 0.02), 1.),
+                            )),
+                        )
+                        .flex()
+                        .flex_col()
+                        .child(option("name", "Tag", t("By name"), SiteSort::Name, cx))
+                        .child(option("username", "User", t("By username"), SiteSort::Username, cx))
+                        .child(option("recent", "Clock", t("Recently used first"), SiteSort::Recent, cx))
+                        .child(option("favorites", "Star", t("Favorites first"), SiteSort::Favorites, cx))
+                        .child(div().mx(px(6.)).my(px(4.)).h(px(1.)).bg(rgb(theme::LINE)))
+                        .child(
+                            div()
+                                .px(px(10.))
+                                .py(px(5.))
+                                .text_size(px(11.))
+                                .text_color(rgb(MUTE))
+                                .child(t("Or drag the cards. The order is the same in the browser extension and on your phone.")),
+                        )
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                            this.site_sort_open = false;
+                            cx.notify();
+                        })),
+                ),
+            )
+            .with_priority(1)
+        });
+        div().relative().child(button).children(menu).into_any_element()
+    }
+
+    /// A card dropped on another: it takes that card's place, and the site keeps this order.
+    fn move_card(&mut self, site: &str, moved: ItemId, onto: ItemId, cx: &mut Context<Self>) {
+        if moved == onto {
+            return;
+        }
+        let mut order = self.site_sorted(site, cx);
+        let (Some(from), Some(to)) = (order.iter().position(|id| *id == moved), order.iter().position(|id| *id == onto)) else {
+            return;
+        };
+        order.remove(from);
+        order.insert(to, moved);
+        self.save_site_order(&order, cx);
+    }
+
+    /// "‹ kick.com · 2 accounts" above a login opened from its site.
+    fn site_back(&self, site: &str, cx: &Context<Self>) -> AnyElement {
+        let members = self.site_members(site, cx);
+        let key = site.to_owned();
+        div()
+            .px(px(16.))
+            .pt(px(12.))
+            .child(
+                theme::tabbable(div().id("site-back"))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .px(px(8.))
+                    .py(px(4.))
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .text_size(px(12.))
+                    .text_color(rgb(DIM))
+                    .hover(|style| style.bg(theme::hover()))
+                    .child(icon("ChevronLeft", DIM, 13.))
+                    .child(format!("{} · {}", self.site_name(site, &members), tr!("{count} {count|account|accounts}", count = members.len())))
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_site(key.clone(), cx))),
+            )
+            .into_any_element()
+    }
+
+    /// All of a site's logins as cards: who each is for, and copying its username, password and
+    /// code without opening it. A card opens its login.
+    fn render_site(&self, site: &str, cx: &mut Context<Self>) -> AnyElement {
+        let members = self.site_sorted(site, cx);
+        let vault = self.vault();
+        let Some(first) = members.first().and_then(|id| vault.entry(*id)) else {
+            return div().flex_1().into_any_element();
+        };
+        let name = self.site_name(site, &members);
+        let page = first.overview.urls.first().cloned();
+        let count = tr!("{count} {count|account|accounts}", count = members.len());
+        let sort_menu = (members.len() > 1).then(|| self.site_sort_menu(site, cx));
+        let now = unix_seconds();
+        let cards = members.iter().filter_map(|&id| {
+            let overview = &vault.entry(id)?.overview;
+            let host = overview.urls.first().map(|url| keycove_core::model::host_of(url).trim_start_matches("www.").to_lowercase()).unwrap_or_default();
+            let has_username = !overview.subtitle.is_empty();
+            let username = if has_username { overview.subtitle.clone() } else { t("No username").to_owned() };
+            // A login with 2FA shows its current code, live, with the seconds it has left.
+            let code = overview.has_totp.then(|| vault.details(id).ok()?.totp).flatten().map(|totp| {
+                let code = totp.code_at(now).map(|code| group_digits(&code)).unwrap_or_else(|_| "--- ---".into());
+                (code, totp.remaining_at(now))
+            });
+            let copy = |key: &str, glyph: &'static str, what: CardCopy| {
+                icon_button(SharedString::from(format!("card-{key}-{id}")), glyph, MUTE).on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.copy_from_card(id, what, cx);
+                }))
+            };
+            Some(
+                theme::tabbable(div().id(SharedString::from(format!("site-card-{id}"))))
+                    .flex_grow()
+                    .flex_basis(px(CARD_MIN))
+                    .min_w(px(CARD_MIN))
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .p(px(12.))
+                    .rounded(px(10.))
+                    .bg(theme::raised())
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme::hover()))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(item_badge(overview, 24.))
+                            .child(one_line(overview.title.clone()).flex_1().min_w_0().text_size(px(13.)).font_weight(FontWeight::MEDIUM))
+
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_shrink_0()
+                                    .child(
+                                        icon_button(
+                                            SharedString::from(format!("card-favorite-{id}")),
+                                            if overview.favorite { "StarFilled" } else { "Star" },
+                                            if overview.favorite { WARN } else { MUTE },
+                                        )
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.toggle_favorite(id, cx);
+                                        })),
+                                    )
+                                    .child(copy("user", "User", CardCopy::Username))
+                                    .child(copy("password", "Key", CardCopy::Password)),
+                            ),
+                    )
+                    // The username in full, wrapped rather than cut: it is what tells the cards apart.
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .text_color(rgb(if has_username { TEXT } else { MUTE }))
+                            .child(username),
+                    )
+                    .when(!host.is_empty() && host != site, |card| {
+                        card.child(one_line(host.clone()).text_size(px(11.)).text_color(rgb(MUTE)))
+                    })
+                    .children(code.map(|(code, left)| {
+                        div()
+                            .id(SharedString::from(format!("card-code-{id}")))
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .px(px(8.))
+                            .py(px(4.))
+                            .rounded(px(6.))
+                            .bg(theme::field())
+                            .hover(|style| style.bg(theme::hover()))
+                            .child(icon("Otp", MUTE, 12.))
+                            .child(div().flex_1().font_family(MONO).text_size(px(13.)).text_color(rgb(LINK)).child(code))
+                            .child(div().text_size(px(11.)).text_color(rgb(if left <= 5 { WARN } else { MUTE })).child(format!("{left}s")))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.copy_from_card(id, CardCopy::Code, cx);
+                            }))
+                    }))
+                    .on_click(cx.listener(move |this, _, _, cx| this.select(Some(id), cx)))
+                    // Dragged onto another card, it takes that card's place.
+                    .on_drag(CardDrag { id, title: overview.title.clone() }, |drag, _, _, cx| cx.new(|_| drag.clone()))
+                    .drag_over::<CardDrag>(|style, _, _, _| style.border_1().border_color(rgb(accent_text())))
+                    .on_drop(cx.listener({
+                        let site = site.to_owned();
+                        move |this, drag: &CardDrag, _, cx| this.move_card(&site, drag.id, id, cx)
+                    })),
+            )
+        });
+        // Empty cards of no height after the last: the last row keeps the others' widths instead of
+        // stretching its cards across.
+        let key = site.to_owned();
+        let add_card = theme::tabbable(div().id("site-add-card"))
+            .flex_grow()
+            .flex_basis(px(CARD_MIN))
+            .min_w(px(CARD_MIN))
+            .min_h(px(72.))
+            .mb(px(10.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(6.))
+            .rounded(px(10.))
+            .border_1()
+            .border_dashed()
+            .border_color(rgb(theme::LINE_STRONG))
+            .cursor_pointer()
+            .text_size(px(12.5))
+            .text_color(rgb(MUTE))
+            .hover(|style| style.bg(theme::hover()).text_color(rgb(TEXT)))
+            .child(icon("Plus", MUTE, 13.))
+            .child(t("Add account"))
+            .on_click(cx.listener(move |this, _, window, cx| this.add_to_site(key.clone(), window, cx)));
+        let fillers = (0..members.len().min(6)).map(|_| div().flex_grow().flex_basis(px(CARD_MIN)).min_w(px(CARD_MIN)).h(px(0.)));
+        div()
+            .id("site-view")
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .overflow_y_scrollbar()
+            .px(px(20.))
+            .pt(px(18.))
+            .pb(px(20.))
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            // Neither shrinks when the cards run past the bottom: squeezed, the heading slid under them.
+            .child(
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap(px(10.))
+                    .pb(px(4.))
+                    .child(item_badge(&first.overview, 32.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(one_line(name.clone()).text_size(px(15.)).font_weight(FontWeight::SEMIBOLD))
+                            .child(div().text_size(px(11.5)).text_color(rgb(MUTE)).child(if name == site { count } else { format!("{site} · {count}") })),
+                    )
+                    .children(sort_menu)
+                    .children(page.map(|page| {
+                        icon_button("site-open", "ExternalLink", MUTE).on_click(move |_, _, cx| cx.open_url(&with_scheme(&page)))
+                    })),
+            )
+            .child(div().flex().flex_shrink_0().flex_wrap().gap_x(px(10.)).children(cards.map(|card| card.mb(px(10.)))).child(add_card).children(fillers))
+            .into_any_element()
+    }
+
+    fn render_item_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some((id, _)) = self.details.as_ref() else {
             return div()
                 .flex_1()
@@ -1401,7 +2035,7 @@ impl VaultView {
             }
         }
         if let Some(totp) = &details.totp {
-            first.push(self.totp_row(totp, cx));
+            first.push(self.totp_row(id, totp, cx));
         }
         if !details.backup_codes.is_empty() {
             first.push(self.backup_codes_row(&details.backup_codes, cx));
@@ -1546,7 +2180,7 @@ impl VaultView {
                     .id("detail-scroll")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
+                    .overflow_y_scrollbar()
                     .px(px(24.))
                     .pb(px(16.))
                     .child(
@@ -1940,41 +2574,32 @@ impl VaultView {
         }
     }
 
-    fn totp_row(&self, totp: &Totp, cx: &mut Context<Self>) -> AnyElement {
-        let now = unix_seconds();
-        let code = totp.code_at(now).map(|code| group_digits(&code)).unwrap_or_else(|_| "------".into());
-        let left = totp.remaining_at(now);
-        let low = left <= 5;
-        let fraction = left as f32 / totp.period.max(1) as f32;
-        // In its last seconds the code is about to change: the next one shows beside it.
-        let next = low.then(|| totp.code_at(now + u64::from(totp.period)).ok()).flatten().map(|code| {
-            let code = group_digits(&code);
-            div().font_family(MONO).text_size(px(11.)).text_color(rgb(MUTE)).child(tr!("Next {code}", code))
-        });
+    /// The live code of an item, kept between frames.
+    fn live_code(&self, id: ItemId, totp: &Totp, style: live_code::LiveStyle, cx: &mut Context<Self>) -> Entity<live_code::LiveCode> {
+        let key = (id, style == live_code::LiveStyle::Card);
+        let existing = self.live_codes.borrow().get(&key).cloned();
+        if let Some(view) = existing {
+            view.update(cx, |view, _| view.set(totp));
+            return view;
+        }
+        let view = cx.new(|_| live_code::LiveCode::new(live_code::copy(totp), style));
+        self.live_codes.borrow_mut().insert(key, view.clone());
+        view
+    }
+
+    fn totp_row(&self, id: ItemId, totp: &Totp, cx: &mut Context<Self>) -> AnyElement {
         row(
             t("One-time code"),
             div()
-                .flex()
-                .items_center()
-                .gap(px(10.))
+                .id("totp-code")
                 .pt(px(2.))
-                .child(countdown_ring(fraction, left, low, 26.))
-                .child(
-                    div()
-                        .id("totp-code")
-                        .px(px(6.))
-                        .ml(px(-6.))
-                        .rounded(px(6.))
-                        .cursor_pointer()
-                        .hover(|style| style.bg(theme::hover()))
-                        .font_family(MONO)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_size(px(22.))
-                        .text_color(rgb(if low { WARN } else { accent_text() }))
-                        .child(code)
-                        .on_click(cx.listener(|this, _, _, cx| this.copy_totp(cx))),
-                )
-                .children(next),
+                .px(px(6.))
+                .ml(px(-6.))
+                .rounded(px(6.))
+                .cursor_pointer()
+                .hover(|style| style.bg(theme::hover()))
+                .child(self.live_code(id, totp, live_code::LiveStyle::Detail, cx))
+                .on_click(cx.listener(|this, _, _, cx| this.copy_totp(cx))),
             vec![
                 icon_button("copy-totp", "Copy", DIM)
                     .on_click(cx.listener(|this, _, _, cx| this.copy_totp(cx)))
@@ -1983,24 +2608,58 @@ impl VaultView {
         )
     }
 
+    /// The icon of a login on the same site as `overview` (an authenticator with an address).
+    fn site_icon_for(&self, overview: &keycove_core::model::Overview) -> Option<String> {
+        let sites: Vec<String> = overview
+            .urls
+            .iter()
+            .map(|url| keycove_core::model::registrable_domain(url).to_lowercase())
+            .filter(|site| !site.is_empty())
+            .collect();
+        if sites.is_empty() {
+            return None;
+        }
+        self.vault().entries().iter().find_map(|entry| {
+            let other = &entry.overview;
+            (other.kind == ItemKind::Login && !other.trashed)
+                .then(|| other.icon())
+                .flatten()
+                .filter(|_| other.urls.iter().any(|url| sites.contains(&keycove_core::model::registrable_domain(url).to_lowercase())))
+                .map(str::to_owned)
+        })
+    }
+
+    /// Goes from a code to its item: a login's code to the login, an authenticator to itself.
+    fn open_from_codes(&mut self, id: ItemId, cx: &mut Context<Self>) {
+        self.set_category(Category::All, cx);
+        self.select(Some(id), cx);
+    }
+
     fn render_authenticators(&self, cx: &mut Context<Self>) -> AnyElement {
-        let now = unix_seconds();
+        let view = cx.weak_entity();
         let tiles = self.authenticators.iter().enumerate().map(|(index, (id, title, account, totp))| {
             let id = *id;
-            let in_login = self.vault().entry(id).is_some_and(|entry| entry.overview.kind == ItemKind::Login);
-            let code = totp.code_at(now).map(|code| group_digits(&code)).unwrap_or_default();
-            let next = totp
-                .code_at(now + u64::from(totp.period))
-                .map(|code| group_digits(&code))
-                .unwrap_or_default();
-            let left = totp.remaining_at(now);
-            let low = left <= 5;
-            let fraction = left as f32 / totp.period.max(1) as f32;
+            let entry = self.vault().entry(id);
+            let in_login = entry.is_some_and(|entry| entry.overview.kind == ItemKind::Login);
+            // The site's icon when the item (or the login it is in) has one, the letter otherwise.
+            let badge = match entry {
+                Some(entry) if entry.overview.icon().is_none() && !in_login => self
+                    .site_icon_for(&entry.overview)
+                    .and_then(|icon| crate::site_icon::tile(&icon, 24.))
+                    .unwrap_or_else(|| item_badge(&entry.overview, 24.)),
+                Some(entry) => item_badge(&entry.overview, 24.),
+                None => monogram(title, 24.).into_any_element(),
+            };
+            let live = self.live_code(id, totp, live_code::LiveStyle::Card, cx);
+            let open_label = if in_login { t("Go to login") } else { t("Open item") };
+            let menu_view = view.clone();
             theme::tabbable(
                 panel()
                     .id(SharedString::from(format!("tile-{index}")))
-                    .flex_1()
-                    .min_w_0()
+                    // As many columns as fit, every card the same width (see the fillers below).
+                    .flex_grow()
+                    .flex_basis(px(CODE_CARD_MIN))
+                    .min_w(px(CODE_CARD_MIN))
                     .flex()
                     .flex_col()
                     .rounded(px(10.))
@@ -2015,96 +2674,88 @@ impl VaultView {
                     .flex()
                     .items_center()
                     .gap(px(9.))
-                    .child(monogram(title, 24.))
+                    .child(badge)
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .child(one_line(title.clone()).text_size(px(12.5)).font_weight(FontWeight::MEDIUM))
-                            .child(one_line(account.clone()).text_size(px(11.)).text_color(rgb(MUTE))),
+                            .child(one_line(if in_login { SharedString::from(format!("{account} · {}", t("linked to login"))) } else { account.clone() }).text_size(px(11.)).text_color(rgb(MUTE))),
                     )
-                    .when(in_login, |header| {
-                        header.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(4.))
-                                .text_size(px(10.5))
-                                .text_color(rgb(MUTE))
-                                .child(icon("Key", MUTE, 11.))
-                                .child(t("linked to login")),
-                        )
-                    })
-                    .when(!in_login, |header| {
-                        header.child(
-                            icon_button(SharedString::from(format!("tile-link-{index}")), "Link", MUTE).on_click(
-                                cx.listener(move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.start_link(id, cx);
-                                }),
+                    .child(
+                        div()
+                            .flex()
+                            .flex_shrink_0()
+                            .when(!in_login, |buttons| {
+                                buttons.child(
+                                    icon_button(SharedString::from(format!("tile-link-{index}")), "Link", MUTE).on_click(
+                                        cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.start_link(id, cx);
+                                        }),
+                                    ),
+                                )
+                            })
+                            .child(
+                                icon_button(SharedString::from(format!("tile-edit-{index}")), "Pencil", MUTE).on_click(
+                                    cx.listener(move |this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        this.open_editor(Some(id), window, cx);
+                                    }),
+                                ),
+                            )
+                            .child(
+                                icon_button(SharedString::from(format!("tile-open-{index}")), "ChevronRight", MUTE).on_click(
+                                    cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.open_from_codes(id, cx);
+                                    }),
+                                ),
                             ),
-                        )
-                    }),
-            )
-            .child(
-                div()
-                    .mt(px(12.))
-                    .flex()
-                    .items_end()
-                    .justify_between()
-                    .child(
-                        div()
-                            .font_family(MONO)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(24.))
-                            .text_color(rgb(if low { WARN } else { TEXT }))
-                            .child(code),
-                    )
-                    .child(
-                        div()
-                            .mb(px(5.))
-                            .font_family(MONO)
-                            .text_size(px(11.))
-                            .text_color(rgb(if low { WARN } else { MUTE }))
-                            .child(format!("{left}s")),
                     ),
             )
-            .child(
-                div()
-                    .h(px(16.))
-                    .font_family(MONO)
-                    .text_size(px(10.5))
-                    .text_color(rgb(MUTE))
-                    .when(low, |line| line.child(tr!("next {next}", next))),
-            )
-            .child(
-                // Inside the padding: GPUI clips children to the box, not to its rounded corners.
-                div()
-                    .mt(px(4.))
-                    .mb(px(14.))
-                    .h(px(3.))
-                    .rounded_full()
-                    .bg(rgb(theme::LINE))
-                    .child(div().h_full().w(relative(fraction)).rounded_full().bg(rgb(if low { WARN } else { accent() }))),
-            )
+            .child(live)
             .on_click(cx.listener(move |this, _, _, cx| {
                 let code = this.authenticators.get(index).and_then(|(_, _, _, totp)| totp.code_now().ok());
                 if let Some(code) = code {
                     this.copy(&code, t("Code"), cx);
                 }
             }))
+            .context_menu(move |menu, _, _| {
+                let action = |view: gpui::WeakEntity<VaultView>, what: CodeMenu| {
+                    move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut gpui::App| {
+                        let _ = view.update(cx, |this, cx| match what {
+                            CodeMenu::Copy => {
+                                let code = this.authenticators.get(index).and_then(|(_, _, _, totp)| totp.code_now().ok());
+                                if let Some(code) = code {
+                                    this.copy(&code, t("Code"), cx);
+                                }
+                            }
+                            CodeMenu::Open => this.open_from_codes(id, cx),
+                            CodeMenu::Edit => this.open_editor(Some(id), window, cx),
+                            CodeMenu::Link => this.start_link(id, cx),
+                        });
+                    }
+                };
+                let menu = menu
+                    .item(PopupMenuItem::new(t("Copy code")).on_click(action(menu_view.clone(), CodeMenu::Copy)))
+                    .item(PopupMenuItem::new(open_label).on_click(action(menu_view.clone(), CodeMenu::Open)))
+                    .item(PopupMenuItem::new(t("Edit")).on_click(action(menu_view.clone(), CodeMenu::Edit)));
+                if in_login {
+                    menu
+                } else {
+                    menu.item(PopupMenuItem::new(t("Link to a login")).on_click(action(menu_view.clone(), CodeMenu::Link)))
+                }
+            })
             .into_any_element()
         });
         let mut tiles: Vec<AnyElement> = tiles.collect();
-        let mut rows = Vec::new();
-        while !tiles.is_empty() {
-            let rest = tiles.split_off(tiles.len().min(3));
-            let mut row = std::mem::replace(&mut tiles, rest);
-            while row.len() < 3 {
-                row.push(div().flex_1().min_w_0().into_any_element());
-            }
-            rows.push(div().flex().flex_shrink_0().gap(px(10.)).children(row));
+        // Empty cards with no height after the last ones: the last row's cards keep the width of
+        // the full rows above them instead of stretching.
+        if !tiles.is_empty() {
+            tiles.extend((0..8).map(|_| div().flex_grow().flex_basis(px(CODE_CARD_MIN)).min_w(px(CODE_CARD_MIN)).h(px(0.)).into_any_element()));
         }
+        let rows = [div().flex().flex_wrap().gap(px(10.)).children(tiles)];
         div()
             .flex_1()
             .flex()
@@ -2126,7 +2777,7 @@ impl VaultView {
                     .id("otp-scroll")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
+                    .overflow_y_scrollbar()
                     .child(
                         div()
                             .flex()
@@ -2146,6 +2797,63 @@ impl VaultView {
             )
             .into_any_element()
     }
+}
+
+/// The narrowest an authenticator card gets: its code and seconds always fit on one line.
+const CODE_CARD_MIN: f32 = 230.;
+
+/// What a code card's right-click menu does.
+#[derive(Clone, Copy)]
+enum CodeMenu {
+    Copy,
+    Open,
+    Edit,
+    Link,
+}
+
+/// One row of the item list once a site's logins are put together.
+enum ListLine {
+    Item(ItemId),
+    Site { site: String, ids: Vec<ItemId> },
+}
+
+/// What a site's logins can be put in order by, once.
+#[derive(Clone, Copy)]
+enum SiteSort {
+    Name,
+    Username,
+    Recent,
+    Favorites,
+}
+
+/// A site's card being dragged to a new place; drawn under the pointer as its title.
+#[derive(Clone)]
+struct CardDrag {
+    id: ItemId,
+    title: String,
+}
+
+impl gpui::Render for CardDrag {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px(px(12.))
+            .py(px(8.))
+            .rounded(px(8.))
+            .bg(theme::raised())
+            .border_1()
+            .border_color(rgb(accent_text()))
+            .text_size(px(12.5))
+            .font_weight(FontWeight::MEDIUM)
+            .child(self.title.clone())
+    }
+}
+
+/// What a login's card in a site's view copies.
+#[derive(Clone, Copy)]
+enum CardCopy {
+    Username,
+    Password,
+    Code,
 }
 
 /// A group's name in the item list, with how many items it holds.
@@ -2184,6 +2892,8 @@ pub(crate) fn item_badge(overview: &keycove_core::model::Overview, size: f32) ->
 
 /// The size of the tiles in the item list.
 const LIST_BADGE: f32 = 36.;
+/// A card's narrowest in a site's view; the cards share out the rest of the width.
+const CARD_MIN: f32 = 220.;
 
 /// How wide a card's picture is next to a tile of `size`: about as tall as the tile, so it
 /// doesn't look like a sliver beside the square tiles.
@@ -2211,8 +2921,13 @@ fn group(rows: Vec<AnyElement>) -> AnyElement {
         .flex_col()
         .overflow_hidden()
         .children(rows.into_iter().enumerate().map(move |(index, row)| {
+            // GPUI clips to the group's box, not its rounded corners: the first and last rows round
+            // their own (the group's radius less its border), or the hover fill pokes out.
+            let inner = px(9.);
             div()
                 .when(index + 1 < count, |row| row.border_b_1().border_color(rgb(theme::LINE)))
+                .when(index == 0, |row| row.rounded_t(inner))
+                .when(index + 1 == count, |row| row.rounded_b(inner))
                 .hover(|style| style.bg(theme::field()))
                 .child(row)
         }))
