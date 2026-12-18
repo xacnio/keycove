@@ -31,7 +31,7 @@ struct SiteScreen: View {
                 header
                 LazyVGrid(columns: columns, spacing: 12) {
                     ForEach(logins, id: \.id) { item in
-                        SiteCard(item: item, site: site, codeSlot: codeSlot, dimmed: dragging == item.id)
+                        SiteCard(item: item, site: site, codeSlot: codeSlot, compact: sizeClass != .regular, dimmed: dragging == item.id)
                             .onDrag {
                                 dragging = item.id
                                 dragOrder = saved
@@ -159,12 +159,52 @@ private struct SiteCard: View {
     let item: Item
     let site: String
     var codeSlot = false
+    /// Full width (a phone's one column): everything on one line, as tall as its content.
+    var compact = false
     var dimmed = false
     @EnvironmentObject private var router: Router
     @Environment(\.look) private var look
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        Group {
+            if compact { compactContent } else { fullContent }
+        }
+        .padding(12)
+        .glass(shape)
+        .overlay(shape.stroke(selected ? look.accent.opacity(0.7) : Color.clear, lineWidth: 1))
+        .contentShape(shape)
+        .opacity(dimmed ? 0.45 : 1)
+        .onTapGesture { router.push(.detail(item.id)) }
+        .accessibilityAddTraits(.isButton)
+    }
+
+    /// The compact row: picture and who it is on the left, the copy buttons on the right. No reserved
+    /// lines or extra height — the username sits right under the title.
+    private var compactContent: some View {
+        HStack(spacing: 12) {
+            HomeItemBadge(item: item, size: 40).frame(width: 40)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(item.title.isEmpty ? L("untitled") : item.title)
+                        .font(.geist(15, .semibold)).foregroundStyle(Palette.text).lineLimit(1)
+                    if item.favorite {
+                        Image(systemName: "star.fill").font(.system(size: 12)).foregroundStyle(homeFavoriteColor)
+                    }
+                }
+                Text(subtitleLine)
+                    .font(.kcCaption).foregroundStyle(Palette.dim).lineLimit(1).truncationMode(.middle)
+                if item.hasTotp { HomeLiveCode(id: item.id) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            favoriteButton
+            copyButton(symbol: "person.fill", what: .username)
+            copyButton(symbol: "key.fill", what: .password)
+        }
+    }
+
+    /// The tall card for a roomy multi-column layout (an iPad).
+    private var fullContent: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 10) {
                 HomeItemBadge(item: item, size: 32).frame(width: 32)
@@ -177,15 +217,7 @@ private struct SiteCard: View {
                 }
                 // Room for the host line, so a card with one is no taller than one without.
                 .frame(maxWidth: .infinity, minHeight: 32, alignment: .topLeading)
-                Button { HomeActions.toggleFavorite(item) } label: {
-                    Image(systemName: item.favorite ? "star.fill" : "star")
-                        .font(.system(size: 15))
-                        .foregroundStyle(item.favorite ? homeFavoriteColor : Palette.dim)
-                        .frame(width: 30, height: 30)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(L(item.favorite ? "home_unfavorite" : "home_add_favorite"))
+                favoriteButton
             }
             // The whole username, on two lines when it is long: the reason to tell the cards apart.
             Text(item.subtitle.isEmpty ? "—" : item.subtitle)
@@ -206,22 +238,33 @@ private struct SiteCard: View {
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(item.hasTotp ? 0.04 : 0)))
             }
         }
-        .padding(12)
         .frame(maxWidth: .infinity, minHeight: 150, maxHeight: .infinity, alignment: .topLeading)
-        .glass(shape)
-        .overlay(shape.stroke(selected ? look.accent.opacity(0.7) : Color.clear, lineWidth: 1))
-        .contentShape(shape)
-        .opacity(dimmed ? 0.45 : 1)
-        .onTapGesture { router.push(.detail(item.id)) }
-        .accessibilityAddTraits(.isButton)
     }
 
     private var selected: Bool { router.regular && router.current == .detail(item.id) }
+
+    /// The login's username and its own host (when that isn't the site itself) on one line.
+    private var subtitleLine: String {
+        let parts = [item.subtitle.isEmpty ? nil : item.subtitle, host.isEmpty ? nil : host].compactMap { $0 }
+        return parts.isEmpty ? "—" : parts.joined(separator: "  ·  ")
+    }
 
     /// The login's own host, when it isn't the site itself.
     private var host: String {
         let own = item.homeHost.lowercased()
         return own.isEmpty || own == site ? "" : own
+    }
+
+    private var favoriteButton: some View {
+        Button { HomeActions.toggleFavorite(item) } label: {
+            Image(systemName: item.favorite ? "star.fill" : "star")
+                .font(.system(size: 15))
+                .foregroundStyle(item.favorite ? homeFavoriteColor : Palette.dim)
+                .frame(width: 30, height: 30)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(L(item.favorite ? "home_unfavorite" : "home_add_favorite"))
     }
 
     /// A copy button with only its glyph, big enough to hit without looking: a person for the username, a key for the password.
@@ -230,7 +273,7 @@ private struct SiteCard: View {
         return Button { HomeActions.copy(what, of: item) } label: {
             Image(systemName: symbol).font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(look.accentText)
-                .frame(maxWidth: .infinity, minHeight: 44)
+                .frame(maxWidth: compact ? 44 : .infinity, minHeight: 44)
             .background(shape.fill(look.accent.opacity(0.14)))
             .contentShape(shape)
         }
