@@ -1,5 +1,59 @@
 import SwiftUI
+import UIKit
 import KeycoveCore
+
+/// Draws the Secret Key onto a plain dark card and returns it as an image, to save to Photos or Files.
+func secretKeyImage(_ secretKey: String) -> UIImage {
+    let width: CGFloat = 1080
+    let margin: CGFloat = 72
+    let monoFont = UIFont.monospacedSystemFont(ofSize: 58, weight: .bold)
+    let labelFont = UIFont.systemFont(ofSize: 40, weight: .regular)
+    // Wrap the key onto as many lines as it needs at this width, breaking on its dashes.
+    let maxLineWidth = width - margin * 2
+    let monoAttrs: [NSAttributedString.Key: Any] = [.font: monoFont]
+    var lines: [String] = []
+    var line = ""
+    for chunk in secretKey.split(separator: "-", omittingEmptySubsequences: false).map(String.init) {
+        let candidate = line.isEmpty ? chunk : "\(line)-\(chunk)"
+        if !line.isEmpty, (candidate as NSString).size(withAttributes: monoAttrs).width > maxLineWidth {
+            lines.append("\(line)-")
+            line = chunk
+        } else {
+            line = candidate
+        }
+    }
+    if !line.isEmpty { lines.append(line) }
+    let lineHeight: CGFloat = 78
+    let height = margin * 2 + 60 + CGFloat(lines.count) * lineHeight + 40
+    let renderer = UIGraphicsImageRenderer(size: CGSize(width: width, height: height))
+    return renderer.image { context in
+        UIColor(red: 17 / 255, green: 18 / 255, blue: 24 / 255, alpha: 1).setFill()
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        ("Keycove · Secret Key" as NSString).draw(
+            at: CGPoint(x: margin, y: margin),
+            withAttributes: [.font: labelFont, .foregroundColor: UIColor(red: 150 / 255, green: 155 / 255, blue: 170 / 255, alpha: 1)]
+        )
+        var y = margin + 60
+        for text in lines {
+            (text as NSString).draw(at: CGPoint(x: margin, y: y), withAttributes: [.font: monoFont, .foregroundColor: UIColor.white])
+            y += lineHeight
+        }
+    }
+}
+
+/// A share sheet over an image, so the person can "Save Image" to Photos or "Save to Files".
+struct ImageShareSheet: UIViewControllerRepresentable {
+    let image: UIImage
+    let done: () -> Void
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        let controller = UIActivityViewController(activityItems: [image], applicationActivities: nil)
+        controller.completionWithItemsHandler = { _, _, _, _ in done() }
+        return controller
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
 
 /// The app icon chosen in the settings, as the home screen shows it.
 struct AppLogo: View {
@@ -45,6 +99,7 @@ struct SecretKeyCard: View {
     let secretKey: String
     var showShare = true
     @Environment(\.look) private var look
+    @State private var savingImage = false
 
     var body: some View {
         Panel {
@@ -63,6 +118,13 @@ struct SecretKeyCard: View {
                             .font(.kcButton)
                             .foregroundStyle(look.accentText)
                     }
+                    Button {
+                        savingImage = true
+                    } label: {
+                        Label(L("save_image"), systemImage: "photo")
+                            .font(.kcButton)
+                            .foregroundStyle(look.accentText)
+                    }
                     if showShare {
                         ShareButton(item: secretKey) {
                             Label(L("ios_share"), systemImage: "square.and.arrow.up")
@@ -74,6 +136,10 @@ struct SecretKeyCard: View {
                 .buttonStyle(.plain)
             }
             .padding(18)
+        }
+        .sheet(isPresented: $savingImage) {
+            ImageShareSheet(image: secretKeyImage(secretKey)) { savingImage = false }
+                .ignoresSafeArea()
         }
     }
 }
@@ -107,7 +173,15 @@ struct SetupFlow: View {
                 )
             } destination: { step in
                 switch step {
-                case .create: CreateScreen { newSecretKey = $0 }
+                case .create:
+                    CreateScreen { key in
+                        // A password-only vault has no Secret Key to show: it is open already, go straight in.
+                        if let key {
+                            newSecretKey = key
+                        } else {
+                            Session.shared.refresh()
+                        }
+                    }
                 case .restore: RestoreScreen()
                 }
             }
@@ -195,31 +269,47 @@ extension View {
 /// A new vault, a step at a time: the master password with its strength, the same password again, then the Secret Key
 /// (`SecretKeyScreen`, step 3).
 private struct CreateScreen: View {
-    let onCreated: (String) -> Void
+    /// The new vault's Secret Key, or nil for a password-only vault (nothing to show, already open).
+    let onCreated: (String?) -> Void
     @EnvironmentObject private var session: Session
+    @Environment(\.look) private var look
     @State private var step = 1
     @State private var password = ""
     @State private var again = ""
     @State private var busy = false
     @State private var error: String?
+    /// Default to the strongest: a Secret Key plus the password. "Password only" is the opt-in.
+    @State private var passwordOnly = false
 
     private var tooShort: Bool { password.count < 8 }
+    // With no Secret Key, the password is the whole defence: demand at least a fair one (2 of 4).
+    private var tooWeak: Bool { passwordOnly && KeycoveCore.passwordStrength(password: password) < 2 }
+    private var blocked: Bool { tooShort || tooWeak }
     private var mismatch: Bool { !again.isEmpty && again != password }
-    private var ready: Bool { !tooShort && again == password }
+    private var ready: Bool { !blocked && again == password }
 
     var body: some View {
         SetupForm(title: L("create_vault")) {
-            SetupSteps(current: step, total: 3)
+            SetupSteps(current: step, total: passwordOnly ? 2 : 3)
             if step == 1 {
-                Text(L("create_intro")).font(.kcCallout).foregroundStyle(Palette.onBackdropText).onBackdrop()
+                choiceRow(selected: !passwordOnly, title: L("vault_type_highest"), hint: L("vault_type_highest_hint")) {
+                    passwordOnly = false
+                    error = nil
+                }
+                choiceRow(selected: passwordOnly, title: L("vault_type_simple"), hint: L("vault_type_simple_hint")) {
+                    passwordOnly = true
+                    error = nil
+                }
+                Text(L(passwordOnly ? "create_intro_simple" : "create_intro"))
+                    .font(.kcCallout).foregroundStyle(Palette.onBackdropText).onBackdrop()
                 KcField(label: L("master_password"), text: $password, secret: true, submitLabel: .next, onSubmit: next)
                 if !password.isEmpty {
                     StrengthBar(level: Int(KeycoveCore.passwordStrength(password: password)))
                 }
-                Text(L(tooShort ? "password_min" : "password_note"))
+                Text(L(tooShort ? "password_min" : (tooWeak ? "password_weak_only" : "password_note")))
                     .font(.kcCaption)
                     .foregroundStyle(Palette.onBackdropText).onBackdrop()
-                PrimaryButton(title: L("setup_continue"), enabled: !tooShort, action: next)
+                PrimaryButton(title: L("setup_continue"), enabled: !blocked, action: next)
             } else {
                 Text(L("create_again_intro")).font(.kcCallout).foregroundStyle(Palette.onBackdropText).onBackdrop()
                 KcField(
@@ -238,8 +328,29 @@ private struct CreateScreen: View {
         .onChangeCompat(of: password) { _, _ in error = nil }
     }
 
+    private func choiceRow(selected: Bool, title: String, hint: String, action: @escaping () -> Void) -> some View {
+        let shape = RoundedRectangle(cornerRadius: fieldRadius, style: .continuous)
+        return Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: selected ? "largecircle.fill.circle" : "circle")
+                    .font(.system(size: 20))
+                    .foregroundStyle(selected ? look.accentText : Palette.dim)
+                    .frame(width: 28)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.geist(15, .medium)).foregroundStyle(Palette.text)
+                    Text(hint).font(.kcCaption).foregroundStyle(Palette.dim)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(16)
+            .glass(shape, tint: selected ? look.accent : nil)
+            .overlay(shape.strokeBorder(selected ? look.accent : Color.clear, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+    }
+
     private func next() {
-        guard !tooShort else { return }
+        guard !blocked else { return }
         withAnimation(.easeOut(duration: 0.2)) { step = 2 }
     }
 
@@ -249,11 +360,16 @@ private struct CreateScreen: View {
         let secret = Data(password.utf8)
         Task { @MainActor in
             do {
-                let key = try await session.work { try KeycoveCore.createVault(password: secret) }
-                Keys.saveSecretKey(key)
-                // The vault is open now; keep the Secret Key screen up until it is confirmed.
-                Session.shared.holdRefresh = true
-                onCreated(key)
+                if passwordOnly {
+                    try await session.work { try KeycoveCore.createVaultPasswordOnly(password: secret) }
+                    onCreated(nil)
+                } else {
+                    let key = try await session.work { try KeycoveCore.createVault(password: secret) }
+                    Keys.saveSecretKey(key)
+                    // The vault is open now; keep the Secret Key screen up until it is confirmed.
+                    Session.shared.holdRefresh = true
+                    onCreated(key)
+                }
             } catch {
                 self.error = describe(error)
                 busy = false
@@ -265,6 +381,11 @@ private struct CreateScreen: View {
 private struct SecretKeyScreen: View {
     let secretKey: String
     let onDone: () -> Void
+    @Environment(\.look) private var look
+    // Three confirmations: this key is critical, so a deliberate acknowledgement before the vault.
+    @State private var confirmed = [false, false, false]
+
+    private let checks = ["confirm_wrote_down", "confirm_no_recovery", "confirm_needed_elsewhere"]
 
     var body: some View {
         SetupForm(title: L("secret_key")) {
@@ -272,8 +393,26 @@ private struct SecretKeyScreen: View {
             Text(L("secret_key_intro")).font(.kcCallout).foregroundStyle(Palette.onBackdropText).onBackdrop()
             SecretKeyCard(secretKey: secretKey)
             Text(L("secret_key_note")).font(.kcCaption).foregroundStyle(Palette.onBackdropText).onBackdrop()
-            PrimaryButton(title: L("saved_it"), action: onDone)
+            ForEach(Array(checks.enumerated()), id: \.offset) { index, key in
+                confirmRow(checked: confirmed[index], text: L(key)) { confirmed[index].toggle() }
+            }
+            PrimaryButton(title: L("go_to_vault"), enabled: confirmed.allSatisfy { $0 }, action: onDone)
         }
         .navigationBarBackButtonHidden(true)
+    }
+
+    private func confirmRow(checked: Bool, text: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: checked ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 20))
+                    .foregroundStyle(checked ? look.accentText : Palette.dim)
+                    .frame(width: 28)
+                Text(text).font(.kcCallout).foregroundStyle(Palette.text)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.vertical, 8)
+        }
+        .buttonStyle(.plain)
     }
 }

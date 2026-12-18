@@ -98,6 +98,9 @@
 "codes_tap_to_copy" = "Kopyalamak için dokun";
 "codes_view_grid" = "Kart olarak göster";
 "codes_view_list" = "Liste olarak göster";
+"confirm_needed_elsewhere" = "Kasayı başka bir cihazda açmak için parolamla birlikte ona ihtiyacım olacağını biliyorum.";
+"confirm_no_recovery" = "Kimsenin — Keycove’un bile — onu benim için kurtaramayacağını anlıyorum.";
+"confirm_wrote_down" = "Gizli Anahtar’ımı güvenli bir yere yazdım ya da kaydettim.";
 "conflict_gone" = "Diğer kasa artık eşitleme hesabında yok.";
 "conflict_keep" = "Bu kasayı tut";
 "conflict_keep_confirm" = "Sil ve bunu tut";
@@ -119,6 +122,7 @@
 "create" = "Kasayı oluştur";
 "create_again_intro" = "Ana parolanı bir kez daha yaz; doğru yazdığından emin olalım.";
 "create_intro" = "Bir ana parola seç. Kasanı, Keycove’un şimdi oluşturacağı Gizli Anahtar ile birlikte açar. Kimse onu senin için sıfırlayamaz.";
+"create_intro_simple" = "Güçlü bir ana parola seç. Bu kasayı koruyan tek şey odur — Gizli Anahtar yoktur ve kimse onu senin için sıfırlayamaz.";
 "create_vault" = "Yeni kasa oluştur";
 "drive_allow_again" = "Erişime yeniden izin ver";
 "drive_change_account" = "Hesabı değiştir";
@@ -158,6 +162,7 @@
 "floating_on_text" = "Bir giriş alanına dokununca sağ üstte belirir.";
 "generate" = "Parola üret";
 "generator" = "Parola üretici";
+"go_to_vault" = "Kasama git";
 "google_drive" = "Google Drive";
 "have_keycove" = "Zaten bir kasam var";
 "hide" = "Gizle";
@@ -470,6 +475,9 @@
 "join_drive" = "Google Drive’dan";
 "join_drive_hint" = "Diğer cihazının eşitlendiği yer";
 "join_icloud" = "iCloud’dan";
+"key_image_failed" = "Resim kaydedilemedi: %1$@";
+"key_image_name" = "keycove-gizli-anahtar.png";
+"key_image_saved" = "Gizli Anahtar resim olarak kaydedildi";
 "length" = "Uzunluk";
 "lock" = "Kilitle";
 "lock_hour" = "Bir saat kullanılmayınca";
@@ -546,6 +554,7 @@
 "password" = "Parola";
 "password_min" = "En az 8 karakter. Birkaç rastgele kelime güçlü bir parola olur.";
 "password_note" = "Uzun ve akılda kalan, kısa ve karmaşıktan iyidir.";
+"password_weak_only" = "Tahmin etmesi çok kolay. Gizli Anahtar olmadığından tek koruma bu parola — daha güçlü yap.";
 "passwords_differ" = "Parolalar aynı değil";
 "photo_aurora" = "Kuzey ışıkları";
 "photo_dusk" = "Alacakaranlık";
@@ -570,12 +579,14 @@
 "reset_word" = "SIFIRLA";
 "restore" = "Kasayı aç";
 "restore_creds_intro" = "Bu kasanın ana parolasını ve Gizli Anahtar’ını gir.";
+"restore_creds_intro_simple" = "Bu kasanın ana parolasını gir.";
 "restore_found" = "Kasa bulundu";
 "restore_intro" = "Kasan nerede? Google Drive’ında ya da iCloud’unda bul veya başka bir cihazdaki Keycove’dan kaydedilmiş şifreli bir yedek dosyası (.kcbackup) seç.";
 "restore_title" = "Kasanı getir";
 "save" = "Kaydet";
 "save_backup" = "Yedek dosyası kaydet";
 "save_backup_text" = "Kasanın tamamı, şifreli. Ana parolan ve Gizli Anahtar’ınla açılır.";
+"save_image" = "Resim olarak kaydet";
 "save_login_q" = "Bu giriş kaydedilsin mi?";
 "save_login_text" = "Keycove onu %1$@ için saklar ve bir dahaki sefere doldurur.";
 "saved_it" = "Gizli Anahtar’ımı kaydettim";
@@ -796,6 +807,10 @@
 "use_password_this" = "Bunu kullan";
 "username_or_email" = "Kullanıcı adı veya e-posta";
 "vault_replaced" = "Artık bu telefonda diğer kasa açık.";
+"vault_type_highest" = "En yüksek güvenlik";
+"vault_type_highest_hint" = "Bir Gizli Anahtar ve ana parolan. En güçlü koruma: kimse kasayı yalnızca parolayla açamaz.";
+"vault_type_simple" = "Yalnızca parola";
+"vault_type_simple_hint" = "Kasayı yalnızca ana parolan açar — saklanacak başka bir şey yok. Daha basit, ama tüm koruma parolanda.";
 "website" = "Web sitesi";
 "welcome_back" = "Tekrar hoş geldin";
 "welcome_tagline" = "Parolaların, kodların ve kartların bu telefonda şifreli. Keycove hesabı yok, Keycove sunucusu yok.";

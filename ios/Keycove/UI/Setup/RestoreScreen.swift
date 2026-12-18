@@ -24,9 +24,13 @@ struct RestoreScreen: View {
     @State private var finding: CloudProvider?
     @State private var picking = false
     @State private var step = 1
+    /// Whether the found vault is protected by a Secret Key, so we know whether to ask for one.
+    @State private var needsKey = true
 
     private var fromFile: Bool { file != nil && source == nil }
-    private var ready: Bool { file != nil && !password.isEmpty && !secretKey.trimmingCharacters(in: .whitespaces).isEmpty }
+    private var ready: Bool {
+        file != nil && !password.isEmpty && (!needsKey || !secretKey.trimmingCharacters(in: .whitespaces).isEmpty)
+    }
 
     var body: some View {
         SetupForm(title: L("restore_title")) {
@@ -80,23 +84,35 @@ struct RestoreScreen: View {
         ) {
             withAnimation(.easeOut(duration: 0.2)) { step = 1 }
         }
-        Text(L("restore_creds_intro")).font(.kcCallout).foregroundStyle(Palette.onBackdropText).onBackdrop()
-        KcField(label: L("master_password"), text: $password, secret: true, autofocus: true)
+        Text(L(needsKey ? "restore_creds_intro" : "restore_creds_intro_simple"))
+            .font(.kcCallout).foregroundStyle(Palette.onBackdropText).onBackdrop()
         KcField(
-            label: L("secret_key"),
-            text: $secretKey,
-            mono: true,
-            capitalization: .characters,
-            error: error,
-            submitLabel: .done,
-            onSubmit: restore
+            label: L("master_password"),
+            text: $password,
+            secret: true,
+            error: needsKey ? nil : error,
+            submitLabel: needsKey ? .next : .done,
+            onSubmit: needsKey ? nil : restore,
+            autofocus: true
         )
+        if needsKey {
+            KcField(
+                label: L("secret_key"),
+                text: $secretKey,
+                mono: true,
+                capitalization: .characters,
+                error: error,
+                submitLabel: .done,
+                onSubmit: restore
+            )
+        }
         PrimaryButton(title: L("restore"), busy: busy, enabled: ready, action: restore)
     }
 
-    /// Something to open was found: on to its credentials.
+    /// Something to open was found: note its type, then on to its credentials.
     private func advance() {
         error = nil
+        needsKey = file.map { KeycoveCore.backupNeedsSecretKey(backup: $0) } ?? true
         withAnimation(.easeOut(duration: 0.2)) { step = 2 }
     }
 
@@ -194,9 +210,16 @@ struct RestoreScreen: View {
 
     private func restore() {
         guard ready, !busy, let bytes = file else { return }
-        guard let key = KeycoveCore.normalizeSecretKey(text: secretKey) else {
-            error = L("bad_secret_key")
-            return
+        // A two-secret vault needs its key; a password-only one is opened by the password alone.
+        let key: String?
+        if needsKey {
+            guard let parsed = KeycoveCore.normalizeSecretKey(text: secretKey) else {
+                error = L("bad_secret_key")
+                return
+            }
+            key = parsed
+        } else {
+            key = nil
         }
         busy = true
         let secret = Data(password.utf8)
@@ -209,7 +232,11 @@ struct RestoreScreen: View {
                     var failure: KeycoveError?
                     for candidate in candidates {
                         do {
-                            try KeycoveCore.joinFromBackup(backup: candidate, password: secret, secretKey: key)
+                            if let key {
+                                try KeycoveCore.joinFromBackup(backup: candidate, password: secret, secretKey: key)
+                            } else {
+                                try KeycoveCore.joinFromBackupPasswordOnly(backup: candidate, password: secret)
+                            }
                             failure = nil
                             break
                         } catch let wrong as KeycoveError where wrong.isWrongCredentials {
@@ -218,7 +245,7 @@ struct RestoreScreen: View {
                     }
                     if let failure { throw failure }
                 }
-                Keys.saveSecretKey(key)
+                if let key { Keys.saveSecretKey(key) }
                 if let joined { CloudSync.shared.joined(joined) }
                 Session.shared.refresh()
             } catch {

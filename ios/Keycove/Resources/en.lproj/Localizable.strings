@@ -98,6 +98,9 @@
 "codes_tap_to_copy" = "Tap to copy";
 "codes_view_grid" = "Show as cards";
 "codes_view_list" = "Show as list";
+"confirm_needed_elsewhere" = "I know I need it, with my password, to open this vault on another device.";
+"confirm_no_recovery" = "I understand nobody — not even Keycove — can recover it for me.";
+"confirm_wrote_down" = "I wrote down or saved my Secret Key somewhere safe.";
 "conflict_gone" = "The other vault is no longer in the sync account.";
 "conflict_keep" = "Keep this vault";
 "conflict_keep_confirm" = "Delete and keep this";
@@ -119,6 +122,7 @@
 "create" = "Create vault";
 "create_again_intro" = "Type your master password once more, to be sure it is the one you meant.";
 "create_intro" = "Choose a master password. It opens your vault together with a Secret Key that Keycove makes now. Nobody can reset it for you.";
+"create_intro_simple" = "Choose a strong master password. It is the only thing protecting this vault — there is no Secret Key, and nobody can reset it for you.";
 "create_vault" = "Create a new vault";
 "drive_allow_again" = "Allow access again";
 "drive_change_account" = "Change account";
@@ -158,6 +162,7 @@
 "floating_on_text" = "Appears at the top right when you tap a sign-in field.";
 "generate" = "Generate a password";
 "generator" = "Password generator";
+"go_to_vault" = "Go to my vault";
 "google_drive" = "Google Drive";
 "have_keycove" = "I already have a vault";
 "hide" = "Hide";
@@ -470,6 +475,9 @@
 "join_drive" = "From Google Drive";
 "join_drive_hint" = "Where your other device syncs";
 "join_icloud" = "From iCloud";
+"key_image_failed" = "Couldn’t save the image: %1$@";
+"key_image_name" = "keycove-secret-key.png";
+"key_image_saved" = "Secret Key saved as an image";
 "length" = "Length";
 "lock" = "Lock";
 "lock_hour" = "An hour without use";
@@ -546,6 +554,7 @@
 "password" = "Password";
 "password_min" = "At least 8 characters. A few random words make a strong one.";
 "password_note" = "Long and easy to remember beats short and complicated.";
+"password_weak_only" = "Too easy to guess. With no Secret Key, this password is the only protection — make it stronger.";
 "passwords_differ" = "The passwords don’t match";
 "photo_aurora" = "Northern lights";
 "photo_dusk" = "Dusk";
@@ -570,12 +579,14 @@
 "reset_word" = "RESET";
 "restore" = "Open vault";
 "restore_creds_intro" = "Enter the master password and Secret Key of this vault.";
+"restore_creds_intro_simple" = "Enter this vault’s master password.";
 "restore_found" = "Vault found";
 "restore_intro" = "Where is your vault? Find it in your Google Drive or iCloud, or choose an encrypted backup file (.kcbackup) saved from Keycove on another device.";
 "restore_title" = "Bring your vault";
 "save" = "Save";
 "save_backup" = "Save a backup file";
 "save_backup_text" = "The whole vault, encrypted. Opens with your master password and Secret Key.";
+"save_image" = "Save as image";
 "save_login_q" = "Save this login?";
 "save_login_text" = "Keycove keeps it for %1$@ and fills it next time.";
 "saved_it" = "I saved my Secret Key";
@@ -796,6 +807,10 @@
 "use_password_this" = "Use this";
 "username_or_email" = "Username or email";
 "vault_replaced" = "The other vault is open on this phone now.";
+"vault_type_highest" = "Highest security";
+"vault_type_highest_hint" = "A Secret Key and your master password. The strongest protection: nobody can open the vault with the password alone.";
+"vault_type_simple" = "Password only";
+"vault_type_simple_hint" = "Only your master password opens the vault — nothing extra to keep. Simpler, but your password is the whole defence.";
 "website" = "Website";
 "welcome_back" = "Welcome back";
 "welcome_tagline" = "Your passwords, codes and cards, encrypted on this phone. No Keycove account, no Keycove server.";

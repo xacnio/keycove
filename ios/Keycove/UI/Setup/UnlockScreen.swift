@@ -31,8 +31,11 @@ struct UnlockScreen: View {
     @State private var wasInBackground = false
     @State private var biometricReady = false
     @State private var storedKey: String?
+    /// Whether the vault on this phone is protected by a Secret Key at all (false for a password-only vault).
+    @State private var vaultNeedsKey = true
 
-    private var needsSecretKey: Bool { storedKey == nil }
+    // Ask for the Secret Key only when the vault uses one and it is not already kept on this phone.
+    private var needsSecretKey: Bool { vaultNeedsKey && storedKey == nil }
     private var canUnlock: Bool {
         !password.isEmpty && (!needsSecretKey || !secretKeyText.trimmingCharacters(in: .whitespaces).isEmpty)
     }
@@ -108,6 +111,7 @@ struct UnlockScreen: View {
         .sheet(isPresented: $resetting) { ResetSheet() }
         .onAppear {
             storedKey = Keys.secretKey()
+            vaultNeedsKey = KeycoveCore.vaultNeedsSecretKey()
             biometricReady = Biometric.canUnlock()
             if biometricReady { unlockWithBiometrics() }
         }
@@ -117,6 +121,7 @@ struct UnlockScreen: View {
             if new == .active, old != .active, wasInBackground {
                 wasInBackground = false
                 storedKey = Keys.secretKey()
+                vaultNeedsKey = KeycoveCore.vaultNeedsSecretKey()
                 biometricReady = Biometric.canUnlock()
                 if biometricReady { unlockWithBiometrics() }
             }
@@ -154,6 +159,22 @@ struct UnlockScreen: View {
 
     private func unlock() {
         guard canUnlock, !busy else { return }
+        // A password-only vault opens with the password alone, no Secret Key.
+        if !vaultNeedsKey {
+            busy = true
+            let secret = Data(password.utf8)
+            Task { @MainActor in
+                do {
+                    try await session.work { try KeycoveCore.unlockPasswordOnly(password: secret) }
+                    password = ""
+                    session.refresh()
+                } catch {
+                    self.error = describe(error)
+                }
+                busy = false
+            }
+            return
+        }
         let key: String
         if let storedKey {
             key = storedKey
