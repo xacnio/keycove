@@ -101,12 +101,14 @@
 "confirm_needed_elsewhere" = "Kasayı başka bir cihazda açmak için parolamla birlikte ona ihtiyacım olacağını biliyorum.";
 "confirm_no_recovery" = "Kimsenin — Keycove’un bile — onu benim için kurtaramayacağını anlıyorum.";
 "confirm_wrote_down" = "Gizli Anahtar’ımı güvenli bir yere yazdım ya da kaydettim.";
+"conflict_contents_hidden" = "İçeriği şifreli kalır: kimlik bilgileri olmadan kaç kayıt içerdiği görülemez.";
 "conflict_gone" = "Diğer kasa artık eşitleme hesabında yok.";
 "conflict_keep" = "Bu kasayı tut";
 "conflict_keep_confirm" = "Sil ve bunu tut";
 "conflict_keep_q" = "Diğer kasa eşitleme hesabından silinsin mi?";
 "conflict_keep_text" = "Diğer kasa eşitleme hesabından silinir.";
 "conflict_keep_warning" = "Eşitleme hesabındaki kopyaları kalıcı olarak silinir. Onu kullanan cihazlar bu hesapla eşitlemeyi bırakır. İçinde gereken bir şey kalmadığından emin ol.";
+"conflict_size" = "Şifreli boyut: %1$@";
 "conflict_stop" = "Eşitlemeyi durdur";
 "conflict_stop_text" = "Eşitleme kapanır; hiçbir şey silinmez.";
 "conflict_take" = "Diğer kasayı kullan";
@@ -114,8 +116,11 @@
 "conflict_take_text" = "Bu telefondaki kasanın yerine geçer. Onun ana parolası ve Gizli Anahtar’ı gerekir.";
 "conflict_take_title" = "Diğer kasayı kullan";
 "conflict_take_warning" = "Bu telefondaki kasa hem burada hem eşitleme hesabında silinir ve yerine diğer kasa gelir. Diğer kasanın Gizli Anahtar’ını ve ana parolasını gir.";
+"conflict_take_warning_simple" = "Bu telefondaki kasa hem burada hem hesapta silinir ve yerine diğer kasa gelir. Diğer kasanın ana parolasını gir.";
 "conflict_text" = "Eşitleme hesabında farklı bir kasa var; %1$@ eşitledi, %2$@. Bir hesap tek bir kasayı eşitler: hangisini istiyorsun?";
 "conflict_title" = "Bu hesapta başka bir kasa var";
+"conflict_type_password" = "Yalnızca ana parolayla açılır";
+"conflict_type_secret" = "Ana parola ve Gizli Anahtar ile açılır";
 "copied" = "Kopyalandı";
 "copy" = "Kopyala";
 "could_not_fill" = "Keycove bu forma yazamadı. Parolayı Keycove’dan kopyala.";

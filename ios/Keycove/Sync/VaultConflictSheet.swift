@@ -53,6 +53,12 @@ struct VaultConflictSheet: View {
             let when = remoteTime(other.modified).map { relativeTime($0) } ?? ""
             Text(L("conflict_text", Lp("conflict_devices", Int(other.devices)), when))
                 .font(.kcCallout).foregroundStyle(Palette.dim)
+            Text(
+                L("conflict_size", formatBytes(other.size)) + "\n" +
+                    L(other.needsSecretKey ? "conflict_type_secret" : "conflict_type_password")
+            )
+            .font(.kcCaption).foregroundStyle(Palette.dim)
+            Text(L("conflict_contents_hidden")).font(.kcCaption).foregroundStyle(Palette.mute)
             ChoiceRow(symbol: "checkmark.icloud", tint: Palette.success, title: L("conflict_keep"), text: L("conflict_keep_text"), enabled: !busy) {
                 step = .keep
                 error = nil
@@ -67,8 +73,11 @@ struct VaultConflictSheet: View {
         case .keep:
             Text(L("conflict_keep_warning")).font(.kcCallout).foregroundStyle(Palette.dim)
         case .takeOver:
-            Text(L("conflict_take_warning")).font(.kcCallout).foregroundStyle(Palette.dim)
-            KcField(label: L("secret_key"), text: $secretKey, mono: true, capitalization: .characters)
+            Text(L(other.needsSecretKey ? "conflict_take_warning" : "conflict_take_warning_simple"))
+                .font(.kcCallout).foregroundStyle(Palette.dim)
+            if other.needsSecretKey {
+                KcField(label: L("secret_key"), text: $secretKey, mono: true, capitalization: .characters)
+            }
             KcField(label: L("master_password"), text: $password, secret: true, contentType: .password, submitLabel: .go) {
                 if !busy && !password.isEmpty { takeOver() }
             }
@@ -84,9 +93,10 @@ struct VaultConflictSheet: View {
             PrimaryButton(title: L("conflict_keep_confirm"), busy: busy, action: keep)
             QuietButton(L("back"), color: Palette.dim, action: back).disabled(busy)
         case .takeOver:
+            let needsKey = sync.status.conflict.first?.needsSecretKey ?? true
             PrimaryButton(
                 title: L("conflict_take_confirm"), busy: busy,
-                enabled: !password.isEmpty && !secretKey.trimmingCharacters(in: .whitespaces).isEmpty,
+                enabled: !password.isEmpty && (!needsKey || !secretKey.trimmingCharacters(in: .whitespaces).isEmpty),
                 action: takeOver
             )
             QuietButton(L("back"), color: Palette.dim, action: back).disabled(busy)
@@ -109,9 +119,17 @@ struct VaultConflictSheet: View {
     }
 
     private func takeOver() {
-        guard let key = KeycoveCore.normalizeSecretKey(text: secretKey) else {
-            error = L("bad_secret_key")
-            return
+        // A two-secret vault needs its key; a password-only one opens with the password alone.
+        let needsKey = sync.status.conflict.first?.needsSecretKey ?? true
+        let key: String?
+        if needsKey {
+            guard let parsed = KeycoveCore.normalizeSecretKey(text: secretKey) else {
+                error = L("bad_secret_key")
+                return
+            }
+            key = parsed
+        } else {
+            key = nil
         }
         busy = true
         error = nil
@@ -127,6 +145,16 @@ struct VaultConflictSheet: View {
             }
         }
     }
+}
+
+/// A byte count as the person reads it: 48128 → "47 KB".
+private func formatBytes(_ bytes: UInt64) -> String {
+    if bytes < 1024 {
+        return "\(bytes) B"
+    } else if bytes < 1024 * 1024 {
+        return "\(bytes / 1024) KB"
+    }
+    return String(format: "%.1f MB", Double(bytes) / (1024.0 * 1024.0))
 }
 
 private struct ChoiceRow: View {

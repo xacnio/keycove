@@ -84,6 +84,11 @@ enum Keys {
         return String(data: data, encoding: .utf8)
     }
 
+    /// Forgets the stored Secret Key (e.g. after switching to a password-only vault).
+    static func clearSecretKey() {
+        SecItemDelete(base(secretAccount) as CFDictionary)
+    }
+
     // MARK: Biometric unlock
 
     /// Whether Face ID / Touch ID unlock is set up for the vault with this id (never prompts).

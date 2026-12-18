@@ -245,16 +245,21 @@ final class CloudSync: ObservableObject {
     /// Takes the newest other vault in this one's place: the engine opens it with its master password and Secret Key first,
     /// then removes this vault's files from the provider; then the vaults are swapped here. Returns an error message, or nil
     /// once the other vault is open here.
-    func useOtherVault(password: Data, secretKey: String) async -> String? {
+    func useOtherVault(password: Data, secretKey: String?) async -> String? {
         guard let other = status.conflict.first?.vaultId, connected else { return L("conflict_gone") }
         do {
-            try await worker.run { try $0.useOtherVault(other: other, password: password, secretKey: secretKey) }
+            // A two-secret vault needs its key; a password-only one opens with the password alone.
+            if let secretKey {
+                try await worker.run { try $0.useOtherVault(other: other, password: password, secretKey: secretKey) }
+            } else {
+                try await worker.run { try $0.useOtherVaultPasswordOnly(other: other, password: password) }
+            }
             try KeycoveCore.finishVaultReplacement()
         } catch {
             return describe(error)
         }
-        // The other vault's Secret Key opens it from now on; the biometric key was for this one.
-        Keys.saveSecretKey(secretKey)
+        // The other vault opens from now on; the biometric key was for this one.
+        if let secretKey { Keys.saveSecretKey(secretKey) } else { Keys.clearSecretKey() }
         Keys.clearBiometric()
         status.conflict = []
         Session.shared.refresh()

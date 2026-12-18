@@ -101,12 +101,14 @@
 "confirm_needed_elsewhere" = "I know I need it, with my password, to open this vault on another device.";
 "confirm_no_recovery" = "I understand nobody — not even Keycove — can recover it for me.";
 "confirm_wrote_down" = "I wrote down or saved my Secret Key somewhere safe.";
+"conflict_contents_hidden" = "Its contents stay encrypted: how many items it holds can’t be seen without its credentials.";
 "conflict_gone" = "The other vault is no longer in the sync account.";
 "conflict_keep" = "Keep this vault";
 "conflict_keep_confirm" = "Delete and keep this";
 "conflict_keep_q" = "Delete the other vault from the sync account?";
 "conflict_keep_text" = "The other vault is deleted from the sync account.";
 "conflict_keep_warning" = "Its copies in the sync account are deleted for good. Devices that use it stop syncing with this account. Make sure nothing in it is still needed.";
+"conflict_size" = "Encrypted size: %1$@";
 "conflict_stop" = "Stop syncing";
 "conflict_stop_text" = "Turns sync off; nothing is deleted.";
 "conflict_take" = "Use the other vault";
@@ -114,8 +116,11 @@
 "conflict_take_text" = "It replaces this phone’s vault. Needs its master password and Secret Key.";
 "conflict_take_title" = "Use the other vault";
 "conflict_take_warning" = "This phone’s vault is deleted, here and in the sync account, and the other vault takes its place. Enter the other vault’s Secret Key and master password.";
+"conflict_take_warning_simple" = "This phone’s vault is deleted, here and in the account, and the other vault takes its place. Enter the other vault’s master password.";
 "conflict_text" = "The sync account has a different vault, synced by %1$@ %2$@. One account syncs one vault: which one do you want?";
 "conflict_title" = "Another vault is in this account";
+"conflict_type_password" = "Opened by a master password alone";
+"conflict_type_secret" = "Opened by a master password and Secret Key";
 "copied" = "Copied";
 "copy" = "Copy";
 "could_not_fill" = "Keycove couldn’t type into this form. Copy the password from Keycove instead.";
