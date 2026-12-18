@@ -210,12 +210,12 @@ fun CompactTile(tile: Tile, modifier: Modifier = Modifier) {
  * its group (the list being looked at), [selected] is marked (the editor's current kind).
  */
 @Composable
-fun KindGrid(onPick: (String) -> Unit, first: String? = null, selected: String? = null, withFiles: Boolean = false) {
+fun KindGrid(onPick: (String) -> Unit, first: String? = null, selected: String? = null, withFiles: Boolean = false, hideTechnical: Boolean = false) {
     val addable = Kinds.all.filter { it.addable }
     // A file item is picked from storage, not typed: offered when adding, never as an editor's kind.
     val file = Kinds.of("document").takeIf { withFiles }
     val everyday = (addable.filter { !it.technical } + listOfNotNull(file)).sortedBy { if (it.kind == first) 0 else 1 }
-    val technical = addable.filter { it.technical }.sortedBy { if (it.kind == first) 0 else 1 }
+    val technical = if (hideTechnical) emptyList() else addable.filter { it.technical }.sortedBy { if (it.kind == first) 0 else 1 }
     fun tiles(kinds: List<uniffi.keycove_mobile.KindInfo>) = kinds.map { kind ->
         Tile(kind.kind, glyphIcon(kind.glyph), kind.short.ifBlank { kind.name }, selected = kind.kind == selected) { onPick(kind.kind) }
     }
@@ -241,7 +241,9 @@ fun CategoryGrid(
     onNavigate: (String) -> Unit,
     selected: String? = null,
 ) {
-    val (everyday, technical) = Category.groups(all)
+    val (everyday, allTechnical) = Category.groups(all)
+    // The technical kinds hide from the list when the person chose to (synced with the look).
+    val technical = if (dev.xacnio.keycove.Look.hideTechnical) emptyList() else allTechnical
     val tags = Category.tags(all)
     fun count(category: String) = all.count { Category.accepts(category, it) }
     val categories = buildList {

@@ -10,6 +10,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.core.graphics.ColorUtils
 import dev.xacnio.keycove.sync.CloudSync
+import dev.xacnio.keycove.ui.home.Kinds
 import java.io.File
 
 /**
@@ -36,7 +37,16 @@ object Look {
     private const val MAX_PICTURE = 25L * 1024 * 1024
 
     /** [blur] and [dim]: how much a picture is blurred and darkened, in percent (the desktop's). */
-    data class Choice(val accent: String, val wallpaper: String, val changedAt: Long, val blur: Int = 0, val dim: Int = DEFAULT_DIM)
+    data class Choice(
+        val accent: String,
+        val wallpaper: String,
+        val changedAt: Long,
+        val blur: Int = 0,
+        val dim: Int = DEFAULT_DIM,
+        /** Item kinds hidden from the category list and the add menu; null = never set (the
+         *  default: the technical kinds hidden). Synced with the rest of the look. */
+        val hiddenKinds: List<String>? = null,
+    )
 
     /** The veil a picture always had before it could be set. */
     const val DEFAULT_DIM = 50
@@ -67,18 +77,38 @@ object Look {
             prefs.getLong("look_changed_at", 0),
             prefs.getInt("look_blur", 0),
             prefs.getInt("look_dim", DEFAULT_DIM),
+            if (prefs.contains("look_hidden")) {
+                (prefs.getString("look_hidden", "") ?: "").split(",").filter { it.isNotEmpty() }
+            } else {
+                null
+            },
         )
     }
 
     private fun store(next: Choice) {
         choice = next
-        Session.prefs().edit()
+        val edit = Session.prefs().edit()
             .putString("look_accent", next.accent)
             .putString("look_wallpaper", next.wallpaper)
             .putLong("look_changed_at", next.changedAt)
             .putInt("look_blur", next.blur)
             .putInt("look_dim", next.dim)
-            .apply()
+        if (next.hiddenKinds == null) edit.remove("look_hidden") else edit.putString("look_hidden", next.hiddenKinds.joinToString(","))
+        edit.apply()
+    }
+
+    /** The technical kinds' ids, from the catalog (server, ssh_key, …). */
+    val technicalIds: List<String> get() = Kinds.technical.toList()
+
+    /** Whether the technical kinds are hidden from the category list and the add menu. The
+     *  default (never set) hides them, so most people never see them. */
+    val hideTechnical: Boolean get() = (choice.hiddenKinds ?: technicalIds).isNotEmpty()
+
+    fun setHideTechnical(on: Boolean) {
+        val next = if (on) technicalIds else emptyList()
+        if (next == (choice.hiddenKinds ?: technicalIds)) return
+        store(choice.copy(hiddenKinds = next, changedAt = System.currentTimeMillis()))
+        CloudSync.soon()
     }
 
     fun setAccent(id: String) {
@@ -269,6 +299,7 @@ object Look {
         val changedAt: Long,
         val blur: Int? = null,
         val dim: Int? = null,
+        val hiddenKinds: List<String>? = null,
     )
 
     /**
@@ -277,7 +308,7 @@ object Look {
      */
     fun adopt(remote: Remote, pictureReady: Boolean) {
         val wallpaper = if (pictureReady) remote.wallpaper else choice.wallpaper
-        store(Choice(remote.accent, wallpaper, remote.changedAt, remote.blur ?: choice.blur, remote.dim ?: choice.dim))
+        store(Choice(remote.accent, wallpaper, remote.changedAt, remote.blur ?: choice.blur, remote.dim ?: choice.dim, remote.hiddenKinds ?: choice.hiddenKinds))
     }
 
     /** The look here counts as changed at [at]: one chosen before the look synced. */

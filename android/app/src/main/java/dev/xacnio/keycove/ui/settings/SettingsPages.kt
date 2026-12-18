@@ -25,6 +25,7 @@ import androidx.compose.material.icons.outlined.Password
 import androidx.compose.material.icons.outlined.ScreenLockPortrait
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Upload
+import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.Watch
 import androidx.compose.material3.AlertDialog
@@ -377,6 +378,19 @@ internal fun AppearancePage(toast: (String) -> Unit) {
     Column(Modifier.fillMaxWidth()) {
         SectionLabel(stringResource(R.string.settings_other_devices))
         LookSyncPanel()
+    }
+    var hideTechnical by remember { mutableStateOf(dev.xacnio.keycove.Look.hideTechnical) }
+    SettingsGroup(null) {
+        SwitchSettingRow(
+            stringResource(R.string.hide_technical),
+            hideTechnical,
+            Icons.Outlined.Dns,
+            Hue.Security,
+            stringResource(R.string.hide_technical_text),
+        ) {
+            hideTechnical = it
+            dev.xacnio.keycove.Look.setHideTechnical(it)
+        }
     }
 }
 

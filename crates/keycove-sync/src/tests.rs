@@ -96,6 +96,7 @@ impl Looks {
             picture_sha256: None,
             picture_blur: Some(10),
             picture_dim: Some(50),
+            hidden_kinds: None,
         };
         Looks { look: Some(look), pictures: HashMap::new(), adopted: Vec::new() }
     }

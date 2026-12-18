@@ -98,6 +98,7 @@ fn syncs_the_held_vault_through_a_foreign_store() {
         picture_sha256: None,
         picture_blur: Some(10),
         picture_dim: Some(50),
+        hidden_kinds: None,
     };
     let engine = SyncEngine::new(None, Arc::new(Looks(Mutex::new(look))));
     assert!(matches!(engine.round(), Err(SyncError::NotConnected)));
@@ -149,6 +150,7 @@ fn current_look() -> SyncLook {
         picture_sha256: None,
         picture_blur: None,
         picture_dim: None,
+        hidden_kinds: None,
     }
 }
 

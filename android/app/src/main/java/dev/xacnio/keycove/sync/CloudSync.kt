@@ -238,6 +238,7 @@ object CloudSync {
                 pictureSha256 = null,
                 pictureBlur = choice.blur.coerceIn(0, 100).toUByte(),
                 pictureDim = choice.dim.coerceIn(0, 100).toUByte(),
+                hiddenKinds = choice.hiddenKinds,
             )
         }
 
@@ -251,7 +252,7 @@ object CloudSync {
         override fun savePicture(name: String, bytes: ByteArray): Boolean = Look.savePicture(name, bytes)
 
         override fun adopt(look: SyncLook, pictureReady: Boolean) {
-            val remote = Look.Remote(look.accent, look.wallpaper, look.changedAt, look.pictureBlur?.toInt(), look.pictureDim?.toInt())
+            val remote = Look.Remote(look.accent, look.wallpaper, look.changedAt, look.pictureBlur?.toInt(), look.pictureDim?.toInt(), look.hiddenKinds)
             val seen = Look.choice.changedAt
             // Not over a change made here meanwhile: the next round decides again.
             handler.post { if (Look.choice.changedAt == seen) Look.adopt(remote, pictureReady) }

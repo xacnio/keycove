@@ -35,6 +35,12 @@ pub struct Look {
     pub picture_blur: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture_dim: Option<u8>,
+    /// Item kinds the person hid from the category/sidebar lists and the add menu (ids like
+    /// "server", "ssh_key"): the technical kinds, hidden by default so most people never see
+    /// them. `None` = never set (missing from files written before this synced); the device
+    /// keeps its own then. The items stay in All and in search.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden_kinds: Option<Vec<String>>,
 }
 
 impl Look {
@@ -99,7 +105,7 @@ mod tests {
     use super::*;
 
     pub(crate) fn look(accent: &str, wallpaper: &str, changed_at: i64) -> Look {
-        Look { accent: accent.into(), wallpaper: wallpaper.into(), changed_at, picture_sha256: None, picture_blur: None, picture_dim: None }
+        Look { accent: accent.into(), wallpaper: wallpaper.into(), changed_at, picture_sha256: None, picture_blur: None, picture_dim: None, hidden_kinds: None }
     }
 
     #[test]

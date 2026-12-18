@@ -431,6 +431,9 @@ pub struct SyncLook {
     /// this device's then).
     pub picture_blur: Option<u8>,
     pub picture_dim: Option<u8>,
+    /// Item kinds hidden from the lists and the add menu (ids like "server", "ssh_key"); `None`
+    /// in files from before they synced (keep this device's then).
+    pub hidden_kinds: Option<Vec<String>>,
 }
 
 impl From<SyncLook> for Look {
@@ -442,6 +445,7 @@ impl From<SyncLook> for Look {
             picture_sha256: look.picture_sha256,
             picture_blur: look.picture_blur,
             picture_dim: look.picture_dim,
+            hidden_kinds: look.hidden_kinds,
         }
     }
 }
@@ -455,6 +459,7 @@ impl From<Look> for SyncLook {
             picture_sha256: look.picture_sha256,
             picture_blur: look.picture_blur,
             picture_dim: look.picture_dim,
+            hidden_kinds: look.hidden_kinds,
         }
     }
 }

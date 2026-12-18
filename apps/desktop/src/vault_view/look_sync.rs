@@ -25,6 +25,7 @@ impl LocalLook for ViewLook {
                     picture_sha256: None,
                     picture_blur: Some(settings.picture_blur),
                     picture_dim: Some(settings.picture_dim),
+                    hidden_kinds: Some(settings.hidden_nav.clone()),
                 })
             })
             .flatten()
@@ -67,6 +68,7 @@ impl VaultView {
         }
         let changed_at = look.changed_at;
         let (blur, dim) = (look.picture_blur, look.picture_dim);
+        let hidden_kinds = look.hidden_kinds.clone();
         self.set_setting(cx, |settings| {
             settings.accent = accent.to_owned();
             if let Some(id) = backdrop {
@@ -77,6 +79,10 @@ impl VaultView {
             }
             if let Some(dim) = dim {
                 settings.picture_dim = dim.min(100);
+            }
+            // The technical kinds hidden elsewhere (missing from older devices: keep ours).
+            if let Some(hidden) = hidden_kinds {
+                settings.hidden_nav = hidden;
             }
             settings.look_changed_at = changed_at;
         });

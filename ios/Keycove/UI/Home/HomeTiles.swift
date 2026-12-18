@@ -160,13 +160,14 @@ struct HomeKindGrid: View {
     var first: String?
     var selected: String?
     var withFiles = false
+    var hideTechnical = false
 
     var body: some View {
         let addable = HomeKinds.all.filter(\.addable)
         // A file item is picked from storage, not typed: offered when adding, never as an editor's kind.
         let file: [KindInfo] = withFiles ? (HomeKinds.of("document").map { [$0] } ?? []) : []
         let everyday = ordered(addable.filter { !$0.technical } + file)
-        let technical = ordered(addable.filter(\.technical))
+        let technical = hideTechnical ? [] : ordered(addable.filter(\.technical))
         VStack(alignment: .leading, spacing: 0) {
             HomeTileGrid(tiles: tiles(everyday))
             if !technical.isEmpty {
@@ -202,6 +203,7 @@ struct HomeCategoryGrid: View {
     let onPick: (String) -> Void
     let onNavigate: (Route) -> Void
     var selected: String?
+    @ObservedObject private var look = Look.shared
 
     var body: some View {
         let tags = HomeOverview.tags(items)
@@ -229,7 +231,8 @@ struct HomeCategoryGrid: View {
         var categories = [HomeCategory.all, HomeCategory.favorites]
         if groups.everyday.contains(HomeCategory.codes) { categories.append(HomeCategory.codes) }
         categories += groups.everyday.filter { $0 != HomeCategory.codes }
-        categories += groups.technical
+        // The technical kinds hide from the list when the person chose to (synced with the look).
+        if !look.hideTechnical { categories += groups.technical }
         var result: [HomeTile] = categories.map { category in
             HomeTile(
                 key: category,
@@ -397,7 +400,7 @@ struct HomeAddItemSheet: View {
             HomeKindGrid(onPick: { kind in
                 dismiss()
                 onPick(kind)
-            }, first: first, withFiles: true)
+            }, first: first, withFiles: true, hideTechnical: Look.shared.hideTechnical)
         }
     }
 }

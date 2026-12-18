@@ -40,6 +40,16 @@ struct AppearanceSettingsPage: View {
                     )
                 }
             }
+
+            Panel {
+                PrefSwitchRow(
+                    title: L("hide_technical"),
+                    subtitle: L("hide_technical_text"),
+                    symbol: "server.rack",
+                    tint: PrefHue.security,
+                    isOn: Binding(get: { lookModel.hideTechnical }, set: { lookModel.setHideTechnical($0) })
+                )
+            }
         }
         .onAppear { icon = AppIcons.current() }
     }

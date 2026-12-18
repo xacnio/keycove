@@ -838,6 +838,8 @@ impl VaultView {
             if !show {
                 settings.hidden_nav.extend(ids.iter().map(|id| (*id).to_owned()));
             }
+            // Hidden kinds ride on the look now, so the choice reaches the other devices.
+            settings.look_changed_at = keycove_core::now_ms();
         });
     }
 

@@ -38,6 +38,9 @@ final class Look: ObservableObject {
         var changedAt: Int64
         var blur: Int = 0
         var dim: Int = Look.defaultDim
+        /// Item kinds hidden from the category list and the add menu; nil = never set (the
+        /// default: the technical kinds hidden). Synced with the rest of the look.
+        var hiddenKinds: [String]? = nil
     }
 
     @Published private(set) var choice: Choice
@@ -63,7 +66,8 @@ final class Look: ObservableObject {
             wallpaper: d.string(forKey: "look_wallpaper") ?? "violet",
             changedAt: Int64(d.object(forKey: "look_changed_at") as? Int ?? 0),
             blur: d.object(forKey: "look_blur") as? Int ?? 0,
-            dim: d.object(forKey: "look_dim") as? Int ?? Look.defaultDim
+            dim: d.object(forKey: "look_dim") as? Int ?? Look.defaultDim,
+            hiddenKinds: d.object(forKey: "look_hidden") as? [String]
         )
     }
 
@@ -74,9 +78,31 @@ final class Look: ObservableObject {
         defaults.set(Int(next.changedAt), forKey: "look_changed_at")
         defaults.set(next.blur, forKey: "look_blur")
         defaults.set(next.dim, forKey: "look_dim")
+        if let hidden = next.hiddenKinds {
+            defaults.set(hidden, forKey: "look_hidden")
+        } else {
+            defaults.removeObject(forKey: "look_hidden")
+        }
     }
 
     private nonisolated static func now() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
+
+    /// The technical kinds' ids (server, ssh_key, …), from the shared catalog.
+    nonisolated static var technicalIds: [String] { KeycoveCore.kinds().filter { $0.technical }.map { $0.kind } }
+
+    /// Whether the technical kinds are hidden from the category list and the add menu. The default
+    /// (never set) hides them, so most people never see them.
+    var hideTechnical: Bool { !(choice.hiddenKinds ?? Look.technicalIds).isEmpty }
+
+    func setHideTechnical(_ on: Bool) {
+        let next = on ? Look.technicalIds : []
+        guard next != (choice.hiddenKinds ?? Look.technicalIds) else { return }
+        var updated = choice
+        updated.hiddenKinds = next
+        updated.changedAt = Look.now()
+        store(updated)
+        CloudSync.shared.soon()
+    }
 
     func setAccent(_ id: String) {
         guard id != choice.accent else { return }
@@ -344,7 +370,8 @@ final class Look: ObservableObject {
         guard sync else { return nil }
         return SyncLook(
             accent: choice.accent, wallpaper: choice.wallpaper, changedAt: choice.changedAt, pictureSha256: nil,
-            pictureBlur: UInt8(clamping: choice.blur), pictureDim: UInt8(clamping: choice.dim)
+            pictureBlur: UInt8(clamping: choice.blur), pictureDim: UInt8(clamping: choice.dim),
+            hiddenKinds: choice.hiddenKinds
         )
     }
 
@@ -356,7 +383,8 @@ final class Look: ObservableObject {
             wallpaper: pictureReady ? remote.wallpaper : choice.wallpaper,
             changedAt: remote.changedAt,
             blur: remote.pictureBlur.map { min(Int($0), 100) } ?? choice.blur,
-            dim: remote.pictureDim.map { min(Int($0), 100) } ?? choice.dim
+            dim: remote.pictureDim.map { min(Int($0), 100) } ?? choice.dim,
+            hiddenKinds: remote.hiddenKinds ?? choice.hiddenKinds
         ))
     }
 
