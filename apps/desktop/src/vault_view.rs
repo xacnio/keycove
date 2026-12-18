@@ -47,6 +47,7 @@ mod value_rows;
 mod vault_conflict;
 mod wifi_qr;
 mod kit_page;
+mod strength_page;
 mod settings_page;
 mod site_icons;
 pub mod ssh_keys;

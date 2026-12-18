@@ -37,6 +37,22 @@ impl KdfParams {
         parallelism: 4,
     };
 
+    /// More memory and passes for a vault that only computers open: about two seconds on a laptop.
+    /// Every device that unlocks the vault derives the same key, so a phone must have the memory.
+    pub const STRONG: Self = Self {
+        memory_kib: 256 * 1024,
+        iterations: 4,
+        parallelism: 4,
+    };
+
+    /// For a vault that is worth a long attack: about four seconds on a laptop, and half a gigabyte
+    /// of memory on every device that unlocks it.
+    pub const MAX_COST: Self = Self {
+        memory_kib: 512 * 1024,
+        iterations: 6,
+        parallelism: 4,
+    };
+
     /// Stored parameters below this are refused, so a tampered vault header cannot quietly
     /// weaken the next password change.
     pub const MINIMUM: Self = Self {

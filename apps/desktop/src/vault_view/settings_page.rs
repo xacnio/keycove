@@ -93,6 +93,12 @@ pub(super) struct State {
     new: Entity<SecureInput>,
     confirm: Entity<SecureInput>,
     password_message: Option<(SharedString, bool)>,
+    /// The cost of guessing the master password, as chosen (an index into the levels; none until
+    /// one is picked) and the
+    /// password asked before it is applied.
+    pub(super) strength_level: Option<usize>,
+    pub(super) strength_password: Entity<SecureInput>,
+    pub(super) strength_message: Option<(SharedString, bool)>,
     /// `None` until the system has answered.
     pub(super) hello_available: Option<bool>,
     hello_enabled: bool,
@@ -168,6 +174,15 @@ impl State {
                 }
             }
         }));
+        let strength_password = cx.new(|cx| SecureInput::new(t("Master password"), cx));
+        subscriptions.push(cx.subscribe_in(&strength_password, window, |this, _, event, _, cx| match event {
+            SecureInputEvent::Submit => this.apply_strength(cx),
+            SecureInputEvent::Changed => {
+                if this.settings_page.strength_message.take().is_some() {
+                    cx.notify();
+                }
+            }
+        }));
         VaultView::watch_system_keys(cx);
         let shortcut_focus = cx.focus_handle();
         // Clicking elsewhere while recording gives the old shortcut back.
@@ -187,6 +202,9 @@ impl State {
                 new,
                 confirm,
                 password_message: None,
+                strength_level: None,
+                strength_password,
+                strength_message: None,
                 hello_available: None,
                 hello_enabled: crate::hello::is_enabled(crate::hello::Slot::Vault),
                 scroll: gpui::ScrollHandle::new(),
@@ -213,7 +231,8 @@ impl State {
         self.import_error = None;
         self.kaspersky = None;
         self.kit_message = None;
-        for field in [&self.current, &self.new, &self.confirm, &self.kaspersky_password, &self.kit_password] {
+        self.strength_message = None;
+        for field in [&self.current, &self.new, &self.confirm, &self.kaspersky_password, &self.kit_password, &self.strength_password] {
             field.update(cx, |field, _| field.clear());
         }
     }
@@ -558,6 +577,7 @@ impl VaultView {
                 Some(self.render_section_settings(cx)),
                 self.render_ssh_agent(cx),
                 Some(self.render_password(cx)),
+                self.render_strength(cx),
                 Some(self.render_secret_key(cx)),
             ]
             .into_iter()

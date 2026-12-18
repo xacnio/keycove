@@ -383,16 +383,37 @@ impl UnlockedVault {
         Ok(open_key(&unlock_key, &self.header.wrapped_vault_key, &self.header.vault_key_context()).is_ok())
     }
 
-    /// Re-wraps the vault key under a new password with a fresh salt. Items are untouched.
+    /// Re-wraps the vault key under a new password with a fresh salt. Items are untouched. A
+    /// vault set to a costlier derivation keeps it.
     pub fn change_password(
         &mut self,
         new_password: &SecretBytes,
         secret_key: &AccountSecretKey,
     ) -> Result<()> {
+        let current = self.header.kdf;
+        let floor = KdfParams::RECOMMENDED;
+        let kdf = KdfParams {
+            memory_kib: current.memory_kib.max(floor.memory_kib),
+            iterations: current.iterations.max(floor.iterations),
+            parallelism: current.parallelism.max(floor.parallelism),
+        };
+        self.rewrap(new_password, secret_key, kdf)
+    }
+
+    /// Re-wraps the vault key under `password` (the same one, to only change the cost of guessing
+    /// it) with a fresh salt and the key derivation `kdf`. Items are untouched. The new cost
+    /// reaches the other devices with the header, and each of them must have the memory for it.
+    pub fn rewrap(
+        &mut self,
+        password: &SecretBytes,
+        secret_key: &AccountSecretKey,
+        kdf: KdfParams,
+    ) -> Result<()> {
+        kdf.validate()?;
         let mut header = self.header.clone();
         header.salt = keycove_crypto::random_array()?;
-        header.kdf = KdfParams::RECOMMENDED;
-        let unlock_key = derive_unlock_key(new_password, secret_key, &header.salt, header.kdf)?;
+        header.kdf = kdf;
+        let unlock_key = derive_unlock_key(password, secret_key, &header.salt, header.kdf)?;
         header.wrapped_vault_key =
             seal_key(&unlock_key, &self.vault_key, &header.vault_key_context())?;
         let tx = self.conn.transaction()?;
@@ -771,6 +792,30 @@ mod tests {
         assert_eq!(vault.header().kdf, KdfParams::RECOMMENDED);
         let failed = vault.lock().unlock(&password("old"), &secret_key).unwrap_err();
         let vault = failed.vault.unlock(&password("new"), &secret_key).unwrap();
+        assert!(vault.details(id).is_ok());
+    }
+
+    #[test]
+    fn rewrap_changes_only_the_cost_and_a_costlier_vault_keeps_it_through_a_password_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vault.kcvault");
+        let (mut vault, secret_key) = Vault::create_with(&path, &password("pw"), FAST).unwrap();
+        let (overview, details) = login("Discord", "x");
+        let id = vault.add(overview, &details).unwrap();
+        let before = vault.header().salt;
+        let costlier = KdfParams { memory_kib: 160 * 1024, iterations: 5, parallelism: 2 };
+        vault.rewrap(&password("pw"), &secret_key, costlier).unwrap();
+        assert_eq!(vault.header().kdf, costlier);
+        assert_ne!(vault.header().salt, before);
+        // A cost below the floor is refused and changes nothing.
+        let weak = KdfParams { memory_kib: 1024, ..costlier };
+        assert!(vault.rewrap(&password("pw"), &secret_key, weak).is_err());
+        assert_eq!(vault.header().kdf, costlier);
+
+        vault.change_password(&password("new"), &secret_key).unwrap();
+        // The recommended floor applies per field: nothing gets cheaper.
+        assert_eq!(vault.header().kdf, KdfParams { memory_kib: 160 * 1024, iterations: 5, parallelism: 4 });
+        let vault = vault.lock().unlock(&password("new"), &secret_key).unwrap();
         assert!(vault.details(id).is_ok());
     }
 
