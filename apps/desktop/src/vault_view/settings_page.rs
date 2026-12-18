@@ -10,6 +10,7 @@ use gpui::{
     AnyElement, Context, Entity, FontWeight, PathPromptOptions, SharedString, Subscription, Window, div, rgb,
 };
 use crate::theme::px;
+use gpui_component::scroll::Scrollbar;
 use keycove_core::ItemKind;
 use keycove_core::import::{self, Format, Imported, kaspersky_vault};
 use std::path::PathBuf;
@@ -73,6 +74,10 @@ impl Section {
 
 pub(super) struct State {
     pub(super) section: Section,
+    /// About › Credits shows every package, not just the credits.
+    pub(super) credits_open: bool,
+    /// Where the long list of packages is scrolled, for its bar.
+    pub(super) credits_scroll: gpui::UniformListScrollHandle,
     import: Option<Preview>,
     import_error: Option<SharedString>,
     /// The file that was just imported, how many items it gave, and whether it was plaintext (then
@@ -170,6 +175,8 @@ impl State {
         (
             Self {
                 section: Section::Security,
+                credits_open: false,
+                credits_scroll: gpui::UniformListScrollHandle::new(),
                 import: None,
                 import_error: None,
                 imported_from: None,
@@ -575,7 +582,7 @@ impl VaultView {
                 self.render_look_sync(cx),
                 self.render_motion(cx),
             ],
-            Section::About => vec![render_about(), render_notices()],
+            Section::About => vec![self.render_about(cx), self.render_credits(cx)],
         };
         let entry = |section: Section| {
             let on = section == current;
@@ -601,15 +608,18 @@ impl VaultView {
                     .children(Section::ALL.map(entry)),
             )
             .child(
+                // Its own bar over the right edge (the pinned layer: an absolute bar with no edges would land below).
+                div().relative().flex_1().min_w_0().flex().flex_col().child(
                 div()
                     .id("settings-scroll")
                     .track_scroll(&self.settings_page.scroll)
                     .flex_1()
-                    .min_w_0()
+                    .min_h_0()
                     .overflow_y_scroll()
                     .child(
                         div()
-                            .max_w(px(720.))
+                            .w_full()
+                            .max_w(px(1100.))
                             .flex()
                             .flex_col()
                             .gap(px(12.))
@@ -626,7 +636,8 @@ impl VaultView {
                                 SharedString::from(format!("section-{}", current.id())),
                                 6.,
                             )),
-                    ),
+                    ))
+                .child(div().absolute().top_0().left_0().right_0().bottom_0().child(Scrollbar::vertical(&self.settings_page.scroll))),
             )
             .into_any_element()
     }
@@ -1486,58 +1497,141 @@ pub(super) fn section(glyph: &str, title: &'static str, subtitle: &'static str, 
         .into_any_element()
 }
 
-fn render_about() -> AnyElement {
-    let line = |label: &'static str, value: String| {
-        div()
-            .flex()
-            .gap(px(10.))
-            .py(px(3.))
-            .text_size(px(12.))
-            .child(div().w(px(150.)).flex_shrink_0().text_color(rgb(MUTE)).child(label))
-            .child(div().flex_1().min_w_0().text_color(rgb(TEXT)).child(value))
-    };
-    section(
-        "Atom",
-        t("Encryption"),
-        t("How your vault is protected on this computer."),
-        div()
-            .flex()
-            .flex_col()
-            .child(line(t("Key derivation"), t("Argon2id · 128 MiB · 3 passes + 128-bit Secret Key").into()))
-            .child(line(t("Item encryption"), t("XChaCha20-Poly1305 · separate key per item").into()))
-            .child(line(t("Post-quantum"), t("X-Wing (ML-KEM-768 + X25519) · for sync and sharing").into()))
-            .child(line(t("Memory"), t("Locked pages · cleared after use · screen capture blocked").into()))
-            .child(line(t("Vault file"), store::vault_path().display().to_string()))
-            .child(line(t("Version"), format!("Keycove {}", env!("CARGO_PKG_VERSION"))))
-            .into_any_element(),
-    )
-}
+impl VaultView {
+    pub(super) fn render_about(&self, cx: &mut Context<Self>) -> AnyElement {
+        let build = if cfg!(debug_assertions) { t("Debug build") } else { t("Release build") };
+        let version = format!("Keycove {}", env!("CARGO_PKG_VERSION"));
+        let built = format!("{build} · {} · {}", env!("KEYCOVE_COMMIT"), env!("KEYCOVE_BUILT"));
+        let system = crate::platform::system_name();
+        // What a bug report needs, in one paste.
+        let details = format!("{version}
+{built}
+{system}");
 
-/// Credits for the data Keycove ships with.
-fn render_notices() -> AnyElement {
-    let source = |name: &'static str, license: &'static str, use_: &'static str| {
-        div()
+        let header = panel()
+            .rounded(px(10.))
+            .p(px(16.))
+            .flex_shrink_0()
             .flex()
             .items_center()
-            .gap(px(10.))
-            .py(px(5.))
+            .gap(px(16.))
+            .child(theme::logo_tile(56.))
             .child(
                 div()
                     .flex_1()
-                    .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child(name))
-                    .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(use_)),
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(div().text_size(px(18.)).font_weight(FontWeight::SEMIBOLD).child(version))
+                    .child(div().text_size(px(12.)).text_color(rgb(MUTE)).child(built))
+                    .child(div().text_size(px(12.)).text_color(rgb(MUTE)).child(system)),
             )
-            .child(theme::chip(license, "File", false))
-    };
-    section(
-        "Card",
-        t("Card data"),
-        t("Keycove uses a local lookup table to identify the bank and card network. Your card number never leaves this device."),
-        div()
+            .child(
+                theme::secondary_button("about-copy-details")
+                    .child(icon("Copy", MUTE, 14.))
+                    .child(t("Copy details"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(details.clone()));
+                        this.notify_toast(t("Details copied"), cx);
+                    })),
+            );
+
+        // What protects the vault, said plainly: one card for each thing, the technical name small underneath.
+        let mut cards = vec![
+            protection(
+                "Key",
+                t("Password and Secret Key"),
+                t("Opening the vault takes your password and the Secret Key kept on your devices. Guessing the password alone gets nobody in."),
+                "Argon2id · 128 MiB · 3 passes",
+            ),
+            protection(
+                "Lock",
+                t("Every item sealed on its own"),
+                t("Each item has its own key, so opening one never opens another."),
+                "XChaCha20-Poly1305",
+            ),
+            protection(
+                "Atom",
+                t("Safe against quantum computers"),
+                t("Your vault file, and its copies on Google Drive or iCloud, are sealed with 256-bit keys. Quantum computers can’t meaningfully weaken those. The connection to Google Drive also uses a post-quantum key exchange."),
+                "256-bit keys · X25519MLKEM768",
+            ),
+            protection(
+                "Shield",
+                t("Secrets stay in memory only briefly"),
+                t("A password is decrypted only when you copy, show or fill it. It sits in locked memory and is wiped right after."),
+                "",
+            ),
+        ];
+        // The rest depends on the system: only Windows can hide the window from capture.
+        if cfg!(windows) {
+            cards.push(protection(
+                "EyeOff",
+                t("Hidden from screen capture"),
+                t("Screenshots, recordings and screen sharing show a black window instead of your vault."),
+                "WDA_EXCLUDEFROMCAPTURE",
+            ));
+            cards.push(protection(
+                "ShieldCheck",
+                t("No crash reports, no snooping"),
+                t("Windows never writes Keycove’s memory into a crash report, and other programs on this PC can’t read it."),
+                "",
+            ));
+            cards.push(protection(
+                "Database",
+                t("Secret Key sealed to this PC"),
+                t("Your Secret Key is saved in a file that only this Windows account can open."),
+                "DPAPI",
+            ));
+        } else if cfg!(target_os = "macos") {
+            cards.push(protection(
+                "Database",
+                t("Secret Key sealed by your Keychain"),
+                t("Your Secret Key is saved in a file sealed with a key from this Mac’s login Keychain."),
+                "Keychain",
+            ));
+        } else {
+            cards.push(protection(
+                "Database",
+                t("Secret Key sealed by your keyring"),
+                t("Your Secret Key is saved in a file sealed with a key from your desktop’s keyring (GNOME Keyring or KWallet)."),
+                "Secret Service",
+            ));
+        }
+        // As many cards to a row as fit; the last row's cards grow to fill it.
+        let rows = div().flex().flex_wrap().gap(px(10.)).children(cards);
+        let encryption = div()
             .flex()
             .flex_col()
-            .child(source("Techbuddie Solutions · binlist-data", "CC BY 4.0", t("Worldwide BIN ranges (combines lists by Ian Nuttall and Venelin Kochev)")))
-            .child(source("mamuk0 · turkey-binlist-json", "Apache 2.0", t("BIN ranges and card programs for Turkish banks")))
-            .into_any_element(),
-    )
+            .gap(px(10.))
+            .child(
+                div()
+                    .px(px(2.))
+                    .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).child(t("Encryption")))
+                    .child(div().mt(px(2.)).text_size(px(12.)).text_color(rgb(MUTE)).child(t("How your vault is protected on this computer."))),
+            )
+            .child(rows);
+        div().flex().flex_col().gap(px(14.)).child(header).child(encryption).into_any_element()
+    }
 }
+
+/// One thing that protects the vault: what it does in plain words, and its technical name in small print.
+fn protection(glyph: &str, title: &'static str, text: &'static str, technical: &'static str) -> AnyElement {
+    well()
+        .flex_basis(px(300.))
+        .flex_grow()
+        .min_w(px(260.))
+        .p(px(14.))
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .child(icon(glyph, accent_text(), 18.))
+        .child(div().mt(px(2.)).text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).child(title))
+        .child(div().text_size(px(12.)).line_height(px(17.)).text_color(rgb(MUTE)).child(text))
+        .when(!technical.is_empty(), |card| {
+            card.child(div().mt(px(2.)).text_size(px(11.)).font_family(MONO).text_color(rgb(DIM)).child(technical))
+        })
+        .into_any_element()
+}
+

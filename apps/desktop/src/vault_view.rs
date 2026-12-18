@@ -32,6 +32,7 @@ mod file_preview;
 mod pdf_view;
 mod bridge_api;
 mod cloud_sync;
+mod credits_page;
 mod look_sync;
 mod editor_modal;
 mod linking;
@@ -462,6 +463,25 @@ impl VaultView {
                     let _ = cx.update(|cx| cx.refresh_windows());
                 })
                 .detach();
+            }
+            "settings-about" | "settings-about-mid" | "settings-about-end" | "settings-about-list" => {
+                self.set_category(Category::Settings, cx);
+                self.settings_page.section = settings_page::Section::About;
+                self.settings_page.credits_open = page == "settings-about-list";
+                if page != "settings-about" {
+                    let scroll = self.settings_page.scroll.clone();
+                    let to_licenses = page != "settings-about-mid";
+                    cx.spawn(async move |_, cx| {
+                        cx.background_executor().timer(std::time::Duration::from_millis(600)).await;
+                        if to_licenses {
+                            scroll.scroll_to_bottom();
+                        } else {
+                            scroll.set_offset(gpui::point(px(0.), px(-560.)));
+                        }
+                        let _ = cx.update(|cx| cx.refresh_windows());
+                    })
+                    .detach();
+                }
             }
             "settings-look" => {
                 self.set_category(Category::Settings, cx);

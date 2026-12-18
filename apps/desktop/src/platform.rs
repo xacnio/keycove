@@ -565,6 +565,74 @@ fn read_run_value() -> Option<String> {
     }
 }
 
+/// The system and processor for the About page: "Windows 11 Pro 24H2 (build 26100.2605) · x64".
+pub fn system_name() -> String {
+    let processor = match std::env::consts::ARCH {
+        "x86_64" => "x64",
+        "aarch64" => "ARM64",
+        "x86" => "x86",
+        other => other,
+    };
+    #[cfg(windows)]
+    let system = windows_version().unwrap_or_else(|| "Windows".to_owned());
+    #[cfg(target_os = "macos")]
+    let system = "macOS".to_owned();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let system = "Linux".to_owned();
+    format!("{system} · {processor}")
+}
+
+/// What Windows says about itself in the registry. `ProductName` still reads "Windows 10" on
+/// Windows 11 (the number never changed), so the build number decides which it is.
+#[cfg(windows)]
+fn windows_version() -> Option<String> {
+    use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW};
+    use windows::core::HSTRING;
+    const KEY: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+    let text = |name: &str| -> Option<String> {
+        let (key, name) = (HSTRING::from(KEY), HSTRING::from(name));
+        let mut size = 0u32;
+        // SAFETY: the first call asks for the size, the second fills a buffer of that size.
+        unsafe {
+            RegGetValueW(HKEY_LOCAL_MACHINE, &key, &name, RRF_RT_REG_SZ, None, None, Some(&mut size)).ok().ok()?;
+            let mut buffer = vec![0u16; (size as usize).div_ceil(2)];
+            RegGetValueW(HKEY_LOCAL_MACHINE, &key, &name, RRF_RT_REG_SZ, None, Some(buffer.as_mut_ptr().cast()), Some(&mut size))
+                .ok()
+                .ok()?;
+            let end = buffer.iter().position(|unit| *unit == 0).unwrap_or(buffer.len());
+            Some(String::from_utf16_lossy(&buffer[..end]))
+        }
+    };
+    let revision = || -> Option<u32> {
+        let (key, name) = (HSTRING::from(KEY), HSTRING::from("UBR"));
+        let (mut value, mut size) = (0u32, 4u32);
+        // SAFETY: `value` is the four bytes a DWORD needs.
+        unsafe {
+            RegGetValueW(HKEY_LOCAL_MACHINE, &key, &name, RRF_RT_REG_DWORD, None, Some((&mut value as *mut u32).cast()), Some(&mut size))
+                .ok()
+                .ok()?;
+        }
+        Some(value)
+    };
+    let build: u32 = text("CurrentBuildNumber")?.trim().parse().ok()?;
+    let product = text("ProductName").unwrap_or_default();
+    // "Windows 10 Pro" -> "Pro".
+    let edition = product.trim_start_matches("Windows").trim().trim_start_matches(|c: char| c.is_ascii_digit()).trim();
+    let release = text("DisplayVersion").or_else(|| text("ReleaseId")).unwrap_or_default();
+    let mut name = String::from(if build >= 22_000 { "Windows 11" } else { "Windows 10" });
+    for part in [edition, release.trim()] {
+        if !part.is_empty() {
+            name.push(' ');
+            name.push_str(part);
+        }
+    }
+    let build = match revision() {
+        Some(revision) => format!("{build}.{revision}"),
+        None => build.to_string(),
+    };
+    Some(format!("{name} (build {build})"))
+}
+
 /// Whether Keycove starts when the user signs in.
 pub fn autostart_enabled() -> bool {
     #[cfg(debug_assertions)]
