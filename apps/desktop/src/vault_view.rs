@@ -58,7 +58,8 @@ pub enum VaultEvent {
     /// person chose another vault from the synced account and its credentials opened it.
     Replace {
         vault_key: keycove_crypto::Key,
-        secret_key: keycove_crypto::AccountSecretKey,
+        /// The other vault's Secret Key, or `None` when it is a password-only vault.
+        secret_key: Option<keycove_crypto::AccountSecretKey>,
     },
 }
 

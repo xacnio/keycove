@@ -115,10 +115,10 @@ impl Keycove {
     pub(super) fn watch_vault(&mut self, view: &Entity<VaultView>, window: &mut Window, cx: &mut Context<Self>) {
         self._subscriptions.push(cx.subscribe_in(view, window, |this, _, event: &VaultEvent, window, cx| match event {
             VaultEvent::Replace { vault_key, secret_key } => {
-                let Ok(bytes) = <&[u8; 16]>::try_from(secret_key.as_bytes()) else {
-                    return;
-                };
-                let secret_key = keycove_crypto::AccountSecretKey::from_bytes(bytes);
+                // Clone the key through its bytes (it isn't `Clone`); a password-only vault has none.
+                let secret_key = secret_key.as_ref().and_then(|key| {
+                    <&[u8; 16]>::try_from(key.as_bytes()).ok().map(keycove_crypto::AccountSecretKey::from_bytes)
+                });
                 this.replace_vault(vault_key.try_clone(), secret_key, window, cx)
             }
         }));
@@ -128,7 +128,7 @@ impl Keycove {
     fn replace_vault(
         &mut self,
         vault_key: keycove_crypto::Key,
-        secret_key: keycove_crypto::AccountSecretKey,
+        secret_key: Option<keycove_crypto::AccountSecretKey>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -142,8 +142,15 @@ impl Keycove {
         let path = store::vault_path();
         match Vault::finish_replacement(&path, vault_key) {
             Ok(vault) => {
-                if let Err(error) = store::save_secret_key(&secret_key) {
-                    self.error = Some(keycove_i18n::tr!("Couldn’t save your Secret Key: {error}", error).into());
+                match &secret_key {
+                    // The new vault uses a Secret Key: keep it on this computer.
+                    Some(secret_key) => {
+                        if let Err(error) = store::save_secret_key(secret_key) {
+                            self.error = Some(keycove_i18n::tr!("Couldn’t save your Secret Key: {error}", error).into());
+                        }
+                    }
+                    // A password-only vault: drop any Secret Key the old vault left behind.
+                    None => store::forget_secret_key(),
                 }
                 // The replacement is a different file, with its own count of changes.
                 crate::rollback::forget();

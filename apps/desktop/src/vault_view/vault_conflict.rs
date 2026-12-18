@@ -53,6 +53,17 @@ fn remote_name(view: &VaultView) -> &'static str {
     view.sync_provider().map_or("", Provider::name)
 }
 
+/// A byte count as the person reads it: `48128` → `47 KB`.
+fn size_text(bytes: u64) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if bytes < 1024 * 1024 {
+        format!("{} KB", bytes / 1024)
+    } else {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    }
+}
+
 /// `2026-12-17T10:42:01.123Z` → `2026-12-17 10:42` (UTC, as the providers keep it).
 fn when(modified: &str) -> String {
     match (modified.get(..10), modified.get(11..16)) {
@@ -138,6 +149,8 @@ impl VaultView {
     /// Opens the other vault with its credentials; once they work, this vault's files leave
     /// the account and the app puts the other vault in this one's place.
     fn take_over(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        // A password-only vault opens with the password alone; a two-secret one needs its key too.
+        let needs_key = self.cloud.conflict.as_ref().map(|conflict| conflict.other.needs_secret_key).unwrap_or(true);
         let Some(conflict) = self.cloud.conflict.as_mut() else {
             return;
         };
@@ -147,10 +160,17 @@ impl VaultView {
         if conflict.busy || password.read(cx).is_empty() {
             return;
         }
-        let Ok(key) = AccountSecretKey::parse(&secret_key.read(cx).value()) else {
-            conflict.error = Some(t("Invalid Secret Key. Enter it exactly as shown in your Emergency Kit.").into());
-            cx.notify();
-            return;
+        let key = if needs_key {
+            match AccountSecretKey::parse(&secret_key.read(cx).value()) {
+                Ok(key) => Some(key),
+                Err(_) => {
+                    conflict.error = Some(t("Invalid Secret Key. Enter it exactly as shown in your Emergency Kit.").into());
+                    cx.notify();
+                    return;
+                }
+            }
+        } else {
+            None
         };
         let typed = password.update(cx, |field, _| field.take_typed());
         let Some(mut remote) = self.cloud.store.take() else {
@@ -175,7 +195,7 @@ impl VaultView {
                         other,
                         |snapshot| {
                             typed
-                                .attempt(|password| Vault::stage_replacement(&store::vault_path(), snapshot, password, &key))
+                                .attempt(|password| Vault::stage_replacement_opt(&store::vault_path(), snapshot, password, key.as_ref()))
                                 .map(|(vault_key, _)| vault_key)
                                 .map_err(keycove_sync::Error::Vault)
                         },
@@ -217,6 +237,8 @@ impl VaultView {
             vault: keycove_core::VaultId::from_bytes([0x7a; 16]),
             devices: 2,
             modified: "2026-12-16T21:14:03.120Z".into(),
+            size: 48_128,
+            needs_secret_key: true,
         }]);
         match page {
             "conflict-keep" => self.conflict_step(Step::Keep, cx),
@@ -261,7 +283,22 @@ impl VaultView {
                             .gap(px(6.))
                             .child(fact("Cloud", tr!("Synced from {count} {count|device|devices}", count = other.devices)))
                             .child(fact("Clock", tr!("Last copy: {time} (UTC)", time = when(&other.modified))))
-                            .child(fact("Key", tr!("Vault {id}", id = other.vault.to_string().get(..8).unwrap_or_default().to_owned()))),
+                            .child(fact("Database", tr!("Encrypted size: {size}", size = size_text(other.size))))
+                            .child(fact(
+                                "Key",
+                                if other.needs_secret_key {
+                                    t("Opened by a master password and Secret Key").to_owned()
+                                } else {
+                                    t("Opened by a master password alone").to_owned()
+                                },
+                            ))
+                            .child(fact("Fingerprint", tr!("Vault {id}", id = other.vault.to_string().get(..8).unwrap_or_default().to_owned())))
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(MUTE))
+                                    .child(t("Its contents stay encrypted: how many items it holds can’t be seen without its credentials.")),
+                            ),
                     )
                     .child(
                         wide(primary_button("conflict-keep", t("Keep the vault on this computer")))
@@ -306,13 +343,17 @@ impl VaultView {
             ),
             Step::TakeOver { password, secret_key } => (
                 tr!("Use the vault on {provider}", provider),
-                tr!("Enter that vault’s master password and Secret Key. Once they open it, it replaces the vault on this computer, and this vault’s copies are removed from {provider}. Items that exist only here are lost; export them first if you need them.", provider),
+                if other.needs_secret_key {
+                    tr!("Enter that vault’s master password and Secret Key. Once they open it, it replaces the vault on this computer, and this vault’s copies are removed from {provider}. Items that exist only here are lost; export them first if you need them.", provider)
+                } else {
+                    tr!("Enter that vault’s master password. Once it opens, the vault replaces the one on this computer, and this vault’s copies are removed from {provider}. Items that exist only here are lost; export them first if you need them.", provider)
+                },
                 div()
                     .w_full()
                     .flex()
                     .flex_col()
                     .gap(px(8.))
-                    .child(Input::new(secret_key).h(px(38.)).font_family(MONO))
+                    .when(other.needs_secret_key, |row| row.child(Input::new(secret_key).h(px(38.)).font_family(MONO)))
                     .child(div().w_full().flex().child(password.clone()))
                     .child(
                         wide(primary_button("conflict-take-yes", if busy { t("Opening…") } else { t("Replace this vault") }))

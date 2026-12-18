@@ -399,6 +399,11 @@ pub(crate) const ENTRIES: &[(&str, &str)] = &[
     ("Vault {id}", "Kasa {id}"),
     ("{email} already holds a different Keycove vault. Sync is paused until you choose which one this account keeps. Only one vault can sync through it.", "{email} hesabında başka bir Keycove kasası var. Bu hesapta hangisinin kalacağını seçene kadar eşitleme durdu. Bir hesapla yalnızca bir kasa eşitlenebilir."),
     ("Sign in with your Apple Account in the browser, then return here.", "Tarayıcıda Apple hesabınla giriş yap; sonra buraya dön."),
+    ("Encrypted size: {size}", "Şifreli boyut: {size}"),
+    ("Opened by a master password and Secret Key", "Ana parola ve Gizli Anahtar ile açılır"),
+    ("Opened by a master password alone", "Yalnızca ana parolayla açılır"),
+    ("Its contents stay encrypted: how many items it holds can’t be seen without its credentials.", "İçeriği şifreli kalır: kimlik bilgileri olmadan kaç kayıt içerdiği görülemez."),
+    ("Enter that vault’s master password. Once it opens, the vault replaces the one on this computer, and this vault’s copies are removed from {provider}. Items that exist only here are lost; export them first if you need them.", "O kasanın ana parolasını gir. Açıldığında bu bilgisayardaki kasanın yerini alır ve bu kasanın kopyaları {provider} üzerinden kaldırılır. Yalnızca burada olan kayıtlar kaybolur; gerekiyorsa önce dışa aktar."),
     ("Protected by your master password", "Ana parolanla korunuyor"),
     ("This vault has no Secret Key. Your master password alone opens it, stretched with a memory-hard function so guessing is slow and costly.", "Bu kasanın Gizli Anahtarı yok. Onu yalnızca ana parolan açar; parola, bellek yoğun bir fonksiyonla güçlendirilir; böylece tahmin etmek yavaş ve maliyetlidir."),
 ];
