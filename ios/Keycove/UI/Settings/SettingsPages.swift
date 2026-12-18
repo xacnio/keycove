@@ -89,6 +89,7 @@ struct SecuritySettingsPage: View {
     @State private var choosingLock = false
     @State private var choosingLeave = false
     @State private var showingKey = false
+    @State private var changingPassword = false
     @State private var biometricOn = Biometric.enabled
     @Environment(\.look) private var look
 
@@ -157,6 +158,16 @@ struct SecuritySettingsPage: View {
                 ) {
                     PrefChevron()
                 }
+                PrefDivider()
+                PrefRow(
+                    title: L("change_master_password"),
+                    subtitle: L("change_master_password_text"),
+                    symbol: "key.horizontal",
+                    tint: PrefHue.security,
+                    action: { changingPassword = true }
+                ) {
+                    PrefChevron()
+                }
             }
 
             if places.section.state != "off" {
@@ -189,6 +200,7 @@ struct SecuritySettingsPage: View {
             Button(L("cancel"), role: .cancel) {}
         }
         .sheet(isPresented: $showingKey) { SecretKeySheet() }
+        .sheet(isPresented: $changingPassword) { ChangePasswordSheet() }
     }
 
     private func leaveLabel(_ seconds: Int) -> String {
@@ -276,6 +288,91 @@ private struct SecretKeySheet: View {
                 } else {
                     error = L("wrong_master_password")
                 }
+            } catch {
+                self.error = describe(error)
+            }
+            busy = false
+        }
+    }
+}
+
+/// Changes the vault's master password: asks for the current one and the new one twice. The Secret
+/// Key (for a two-secret vault) comes from this iPhone's Keychain, so it is not asked for. The new
+/// password reaches the other devices on the next sync.
+private struct ChangePasswordSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var current = ""
+    @State private var next = ""
+    @State private var confirm = ""
+    @State private var error: String?
+    @State private var busy = false
+    @State private var done = false
+
+    var body: some View {
+        StackNavigation {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    if done {
+                        Text(L("master_password_changed")).font(PrefFont.title).foregroundStyle(Palette.onBackdropText).onBackdrop()
+                        PrimaryButton(title: L("ios_done")) { dismiss() }
+                    } else {
+                        Text(L("change_master_password_text")).font(PrefFont.title).foregroundStyle(Palette.onBackdropText).onBackdrop()
+                        KcField(
+                            label: L("current_password"), text: $current, secret: true, contentType: .password,
+                            submitLabel: .next, onSubmit: {}
+                        )
+                        KcField(
+                            label: L("new_password"), text: $next, secret: true, contentType: .newPassword,
+                            submitLabel: .next, onSubmit: {}
+                        )
+                        KcField(
+                            label: L("confirm_password"), text: $confirm, secret: true, contentType: .newPassword,
+                            error: error, submitLabel: .go, onSubmit: change
+                        )
+                        PrimaryButton(
+                            title: L("change"), busy: busy,
+                            enabled: !current.isEmpty && !next.isEmpty && !confirm.isEmpty, action: change
+                        )
+                    }
+                }
+                .padding(20)
+            }
+            .dismissesKeyboardOnScroll()
+            .navigationTitle(L("change_master_password"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(L("ios_close")) { dismiss() }
+                }
+            }
+            .keycoveScreen()
+        }
+        .sheetLook([.medium, .large], background: Palette.background)
+        .preferredColorScheme(.dark)
+    }
+
+    private func change() {
+        guard !current.isEmpty, !next.isEmpty, !confirm.isEmpty, !busy else { return }
+        guard next == confirm else {
+            error = L("passwords_dont_match")
+            return
+        }
+        busy = true
+        error = nil
+        let currentData = Data(current.utf8)
+        let nextData = Data(next.utf8)
+        let key = Keys.secretKey() ?? ""
+        Task { @MainActor in
+            do {
+                try await Session.shared.work {
+                    try KeycoveCore.changeMasterPassword(current: currentData, newPassword: nextData, secretKey: key)
+                }
+                current = ""
+                next = ""
+                confirm = ""
+                done = true
+            } catch let wrong as KeycoveError where wrong.isWrongCredentials {
+                error = L("wrong_master_password")
             } catch {
                 self.error = describe(error)
             }

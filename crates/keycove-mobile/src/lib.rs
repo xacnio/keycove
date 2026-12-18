@@ -337,6 +337,28 @@ pub fn check_master_password(password: Vec<u8>, secret_key: String) -> Result<bo
     with_vault(|vault| Ok(vault.verify_password(&password, &secret_key)?))
 }
 
+/// Changes the vault's master password after checking the current one. The vault stays open with
+/// the same key; the new header reaches the other devices on the next sync. A two-secret vault
+/// still needs its Secret Key; a password-only vault ignores any key passed. Returns
+/// `WrongCredentials` when the current password (or Secret Key) is wrong.
+#[uniffi::export]
+pub fn change_master_password(current: Vec<u8>, new_password: Vec<u8>, secret_key: String) -> Result<()> {
+    let current = secret(current);
+    let new_password = secret(new_password);
+    with_vault(|vault| {
+        let key = if vault.needs_secret_key() {
+            Some(AccountSecretKey::parse(&secret_key).map_err(|_| KeycoveError::WrongCredentials)?)
+        } else {
+            None
+        };
+        if !vault.verify_password_opt(&current, key.as_ref())? {
+            return Err(KeycoveError::WrongCredentials);
+        }
+        vault.change_password_opt(&new_password, key.as_ref())?;
+        Ok(())
+    })
+}
+
 /// First half of taking over another vault from Google Drive: opens its snapshot with that
 /// vault's master password and Secret Key and builds it next to this one, which stays open and
 /// untouched. Wrong credentials leave nothing behind.

@@ -285,4 +285,14 @@
     <string name="wrong_master_password">Wrong master password.</string>
     <string name="picture_blur">Blur</string>
     <string name="picture_dim">Darken</string>
+    <string name="change_master_password">Change master password</string>
+    <string name="change_master_password_text">Set a new password for this vault. Your other devices update on the next sync.</string>
+    <string name="current_password">Current password</string>
+    <string name="new_password">New password</string>
+    <string name="confirm_password">Confirm new password</string>
+    <string name="passwords_dont_match">The new passwords don’t match.</string>
+    <string name="master_password_changed">Master password changed.</string>
+    <string name="change">Change</string>
+    <string name="hide_technical">Hide technical items</string>
+    <string name="hide_technical_text">Hides servers, SSH keys, API keys and the like from the lists and the add menu. They stay in All and in search.</string>
 </resources>

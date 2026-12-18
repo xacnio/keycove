@@ -181,6 +181,7 @@ internal fun SecurityPage(tools: ToolsState, onOpen: (String) -> Unit) {
     var lockWithScreen by remember { mutableStateOf(Session.lockWithScreen) }
     var choosing by remember { mutableStateOf(false) }
     var showingKey by remember { mutableStateOf(false) }
+    var changingPassword by remember { mutableStateOf(false) }
     val biometric = remember { Biometric.available(context) }
 
     PageIntro(stringResource(R.string.settings_security_intro))
@@ -222,8 +223,17 @@ internal fun SecurityPage(tools: ToolsState, onOpen: (String) -> Unit) {
             Hue.Security,
             onClick = { showingKey = true },
         ) { Chevron() }
+        RowDivider()
+        SettingRow(
+            stringResource(R.string.change_master_password),
+            stringResource(R.string.change_master_password_text),
+            Icons.Outlined.Password,
+            Hue.Security,
+            onClick = { changingPassword = true },
+        ) { Chevron() }
     }
     if (showingKey) dev.xacnio.keycove.ui.SecretKeyDialog { showingKey = false }
+    if (changingPassword) dev.xacnio.keycove.ui.ChangePasswordDialog { changingPassword = false }
     SettingsGroup(stringResource(R.string.home_protected_section)) {
         SettingRow(
             stringResource(R.string.home_protected_section),

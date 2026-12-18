@@ -46,6 +46,7 @@ import dev.xacnio.keycove.sync.CloudSync
 import dev.xacnio.keycove.ui.item.relativeTime
 import kotlinx.coroutines.launch
 import uniffi.keycove_mobile.KeycoveException
+import uniffi.keycove_mobile.changeMasterPassword
 import uniffi.keycove_mobile.checkMasterPassword
 import uniffi.keycove_mobile.deleteVault
 import uniffi.keycove_mobile.normalizeSecretKey
@@ -319,5 +320,77 @@ fun SecretKeyDialog(onDismiss: () -> Unit) {
             }
         },
         dismissButton = { if (shown == null) QuietButton(stringResource(R.string.cancel), onDismiss, color = Palette.Dim) },
+    )
+}
+
+/**
+ * Changes the vault's master password. Asks for the current one and the new one twice; the Secret
+ * Key (for a two-secret vault) comes from this device, so it is not asked for. The new password
+ * reaches the other devices on the next sync.
+ */
+@Composable
+fun ChangePasswordDialog(onDismiss: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var current by remember { mutableStateOf("") }
+    var next by remember { mutableStateOf("") }
+    var confirm by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val wrong = stringResource(R.string.wrong_master_password)
+    val mismatch = stringResource(R.string.passwords_dont_match)
+    val done = stringResource(R.string.master_password_changed)
+    val context = LocalContext.current
+    val submit = submit@{
+        if (current.isEmpty() || next.isEmpty() || busy) return@submit
+        if (next != confirm) {
+            error = mismatch
+            return@submit
+        }
+        busy = true
+        scope.launch {
+            try {
+                Session.work { changeMasterPassword(current.toByteArray(), next.toByteArray(), Keys.secretKey() ?: "") }
+                android.widget.Toast.makeText(context, done, android.widget.Toast.LENGTH_SHORT).show()
+                onDismiss()
+            } catch (failed: KeycoveException) {
+                error = if (failed is KeycoveException.WrongCredentials) wrong else failed.message
+                busy = false
+            }
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Palette.Surface,
+        title = { Text(stringResource(R.string.change_master_password)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    stringResource(R.string.change_master_password_text),
+                    color = Palette.Dim,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                KcField(
+                    current, { current = it; error = null }, stringResource(R.string.current_password),
+                    secret = true, imeAction = ImeAction.Next,
+                )
+                KcField(
+                    next, { next = it; error = null }, stringResource(R.string.new_password),
+                    secret = true, imeAction = ImeAction.Next,
+                )
+                KcField(
+                    confirm, { confirm = it; error = null }, stringResource(R.string.confirm_password),
+                    secret = true, imeAction = ImeAction.Go, onDone = submit, error = error,
+                )
+            }
+        },
+        confirmButton = {
+            PrimaryButton(
+                stringResource(R.string.change),
+                submit,
+                enabled = current.isNotEmpty() && next.isNotEmpty() && confirm.isNotEmpty(),
+                busy = busy,
+            )
+        },
+        dismissButton = { QuietButton(stringResource(R.string.cancel), onDismiss, color = Palette.Dim) },
     )
 }

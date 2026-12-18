@@ -666,6 +666,16 @@
 "show_secret_key_ask" = "Enter your master password to see this vault’s Secret Key.";
 "show_secret_key_shown" = "A new device needs this key and your master password. Keep it out of sight.";
 "show_secret_key_text" = "For setting up a new device. Asks for your master password.";
+"change_master_password" = "Change master password";
+"change_master_password_text" = "Set a new password for this vault. Your other devices update on the next sync.";
+"current_password" = "Current password";
+"new_password" = "New password";
+"confirm_password" = "Confirm new password";
+"passwords_dont_match" = "The new passwords don’t match.";
+"master_password_changed" = "Master password changed.";
+"change" = "Change";
+"hide_technical" = "Hide technical items";
+"hide_technical_text" = "Hides servers, SSH keys, API keys and the like from the lists and the add menu. They stay in All and in search.";
 "site_add_account" = "Add account";
 "site_copy_password" = "Password";
 "site_copy_username" = "Username";

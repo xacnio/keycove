@@ -279,4 +279,14 @@
     <string name="wrong_master_password">Ana parola yanlış.</string>
     <string name="picture_blur">Bulanıklık</string>
     <string name="picture_dim">Karartma</string>
+    <string name="change_master_password">Ana parolayı değiştir</string>
+    <string name="change_master_password_text">Bu kasa için yeni bir parola belirle. Diğer cihazların bir sonraki eşitlemede güncellenir.</string>
+    <string name="current_password">Mevcut parola</string>
+    <string name="new_password">Yeni parola</string>
+    <string name="confirm_password">Yeni parolayı doğrula</string>
+    <string name="passwords_dont_match">Yeni parolalar eşleşmiyor.</string>
+    <string name="master_password_changed">Ana parola değiştirildi.</string>
+    <string name="change">Değiştir</string>
+    <string name="hide_technical">Teknik öğeleri gizle</string>
+    <string name="hide_technical_text">Sunucular, SSH anahtarları, API anahtarları ve benzerlerini listelerden ve ekleme menüsünden gizler. Tümü’nde ve aramada kalırlar.</string>
 </resources>

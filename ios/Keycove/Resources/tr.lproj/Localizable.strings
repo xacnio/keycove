@@ -666,6 +666,16 @@
 "show_secret_key_ask" = "Bu kasanın Gizli Anahtar’ını görmek için ana parolanı gir.";
 "show_secret_key_shown" = "Yeni bir cihaz bu anahtara ve ana parolana ihtiyaç duyar. Başkalarının görmesine izin verme.";
 "show_secret_key_text" = "Yeni bir cihaz kurmak için. Ana parolanı sorar.";
+"change_master_password" = "Ana parolayı değiştir";
+"change_master_password_text" = "Bu kasa için yeni bir parola belirle. Diğer cihazların bir sonraki eşitlemede güncellenir.";
+"current_password" = "Mevcut parola";
+"new_password" = "Yeni parola";
+"confirm_password" = "Yeni parolayı doğrula";
+"passwords_dont_match" = "Yeni parolalar eşleşmiyor.";
+"master_password_changed" = "Ana parola değiştirildi.";
+"change" = "Değiştir";
+"hide_technical" = "Teknik öğeleri gizle";
+"hide_technical_text" = "Sunucular, SSH anahtarları, API anahtarları ve benzerlerini listelerden ve ekleme menüsünden gizler. Tümü’nde ve aramada kalırlar.";
 "site_add_account" = "Hesap ekle";
 "site_copy_password" = "Parola";
 "site_copy_username" = "Kullanıcı adı";
