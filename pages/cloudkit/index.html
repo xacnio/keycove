@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<!--
+  iCloud sign-in return page for Keycove (the CloudKit API token's "Sign In Callback").
+
+  Apple only accepts https callbacks for Production tokens, so Apple sends the browser here and this page hands the
+  sign-in straight on to the Keycove app waiting on this computer or phone (http://127.0.0.1:53682/cloudkit).
+  Nothing is stored or sent anywhere else: the page has no scripts from elsewhere, no analytics and no referrer.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-CzB/RDFrwXlR+FcRnv8W4pPFfX16zz7OlI0aV2mzABU='; style-src 'unsafe-inline'">
+<title>Keycove</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: grid; place-items: center; padding: 24px; overflow: hidden;
+    background: #0d0d14; color: #ecebf5;
+    font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  /* The Violet backdrop: the accent and its violet end, as the app has them. */
+  body::before, body::after {
+    content: ""; position: fixed; border-radius: 50%; filter: blur(90px); pointer-events: none;
+  }
+  body::before { width: 620px; height: 620px; left: -160px; top: -260px; background: #7262ff; opacity: .38; }
+  body::after { width: 560px; height: 560px; right: -180px; bottom: -280px; background: #a855f7; opacity: .26; }
+  .card {
+    position: relative; z-index: 1; width: 100%; max-width: 400px; padding: 40px 32px 32px;
+    text-align: center; border-radius: 24px;
+    background: rgba(22, 21, 34, .72); border: 1px solid rgba(255, 255, 255, .08);
+    box-shadow: 0 24px 80px rgba(0, 0, 0, .45);
+    backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px);
+    animation: rise .5s cubic-bezier(.2, .8, .2, 1) both;
+  }
+  .mark {
+    position: relative; width: 72px; height: 72px; margin: 0 auto 24px; border-radius: 20px;
+    display: grid; place-items: center;
+    background: linear-gradient(145deg, #7262ff, #a855f7);
+    box-shadow: 0 12px 32px rgba(114, 98, 255, .45);
+  }
+  .mark svg { width: 40px; height: 40px; }
+  .badge {
+    position: absolute; right: -8px; bottom: -8px; width: 30px; height: 30px; border-radius: 50%;
+    display: grid; place-items: center; border: 3px solid #161522;
+    animation: pop .4s .35s cubic-bezier(.3, 1.6, .5, 1) both;
+  }
+  .spin { width: 22px; height: 22px; margin: 0 auto 18px; border-radius: 50%; border: 2.5px solid rgba(255,255,255,.14);
+          border-top-color: #a99cff; animation: turn .8s linear infinite; }
+  .done .spin { display: none; }
+  h1 { margin: 0 0 8px; font-size: 21px; font-weight: 650; letter-spacing: -.01em; }
+  p { margin: 0; color: #a6a3bd; }
+  .foot { margin-top: 28px; font-size: 12.5px; color: #6f6c86; }
+  @keyframes rise { from { opacity: 0; transform: translateY(12px) scale(.98); } }
+  @keyframes turn { to { transform: rotate(360deg); } }
+  @keyframes pop { from { opacity: 0; transform: scale(.4); } }
+  @media (prefers-reduced-motion: reduce) { .card { animation: none; } .spin { animation-duration: 2s; } }
+</style>
+</head>
+<body>
+<main class="card">
+  <div class="mark">
+    <svg viewBox="0 0 64 64" aria-hidden="true"><path fill="#fff" d="M21 10h21v10h-8L24 30v10H10V21Z M43 54H22V44h8l10-10V24h14v19Z"/></svg>
+  </div>
+  <div class="spin" aria-hidden="true"></div>
+  <h1 id="title">Returning to Keycove…</h1>
+  <p id="text">Finishing your iCloud sign-in in the app.</p>
+  <div class="foot">Keycove</div>
+</main>
+<script>
+(function () {
+  var query = window.location.search;
+  // Drop the token from the address bar and history before leaving.
+  history.replaceState(null, "", window.location.pathname);
+  if (new URLSearchParams(query).get("ckWebAuthToken")) {
+    window.location.replace("http://127.0.0.1:53682/cloudkit" + query);
+  } else {
+    document.querySelector(".card").classList.add("done");
+    document.getElementById("title").textContent = "Sign-in didn\u2019t finish";
+    document.getElementById("text").textContent = "Go back to the Keycove app and try again.";
+  }
+})();
+</script>
+</body>
+</html>
