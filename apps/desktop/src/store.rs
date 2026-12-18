@@ -153,9 +153,45 @@ impl Default for Settings {
     }
 }
 
+/// Where the sites that never get a save offer are kept, sealed like the Secret Key: the list says
+/// where its owner has accounts, which `settings.json` (readable by any program) must not.
+fn never_save_path() -> std::path::PathBuf {
+    data_dir().join("never-save.sealed")
+}
+
+/// What goes into `settings.json`: everything but the list of sites.
+fn settings_json(settings: &Settings) -> Result<Vec<u8>, String> {
+    let mut value = serde_json::to_value(settings).map_err(|error| error.to_string())?;
+    if let Some(fields) = value.as_object_mut() {
+        fields.remove("never_save");
+    }
+    serde_json::to_vec_pretty(&value).map_err(|error| error.to_string())
+}
+
 pub fn save_settings(settings: &Settings) -> Result<(), String> {
-    let bytes = serde_json::to_vec_pretty(settings).map_err(|error| error.to_string())?;
+    let bytes = settings_json(settings)?;
+    // The list goes first: a failure here leaves it where it was, in `settings.json`.
+    save_never_save(&settings.never_save)?;
     write_private(&data_dir().join("settings.json"), &bytes)
+}
+
+fn save_never_save(sites: &[String]) -> Result<(), String> {
+    if sites.is_empty() {
+        let _ = std::fs::remove_file(never_save_path());
+        return Ok(());
+    }
+    let json = zeroize::Zeroizing::new(serde_json::to_vec(sites).map_err(|error| error.to_string())?);
+    write_private(&never_save_path(), &crate::platform::protect(&json)?)
+}
+
+fn load_never_save() -> Vec<String> {
+    let Ok(sealed) = std::fs::read(never_save_path()) else {
+        return Vec::new();
+    };
+    let Ok(plain) = crate::platform::unprotect(&sealed) else {
+        return Vec::new();
+    };
+    serde_json::from_slice(plain.expose()).unwrap_or_default()
 }
 
 /// Overwrites a plaintext export with zeros before deleting it. (On SSDs and copy-on-write
@@ -211,7 +247,14 @@ pub fn read_export(path: &std::path::Path) -> Result<keycove_crypto::SecretBytes
 }
 
 pub fn load_settings() -> Settings {
-    load_settings_from(std::fs::read(data_dir().join("settings.json")).ok())
+    let mut settings = load_settings_from(std::fs::read(data_dir().join("settings.json")).ok());
+    if settings.never_save.is_empty() {
+        settings.never_save = load_never_save();
+    } else {
+        // Written by a Keycove that kept the list in `settings.json`: it moves to the sealed file.
+        let _ = save_settings(&settings);
+    }
+    settings
 }
 
 fn load_settings_from(bytes: Option<Vec<u8>>) -> Settings {
@@ -221,6 +264,20 @@ fn load_settings_from(bytes: Option<Vec<u8>>) -> Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sites_without_save_offers_stay_out_of_settings_json() {
+        let settings = Settings { never_save: vec!["bank.example".to_owned()], ..Settings::default() };
+        let json = String::from_utf8(settings_json(&settings).unwrap()).unwrap();
+        assert!(!json.contains("bank.example") && !json.contains("never_save"));
+        // A settings.json from before still reads, so the list can move to its sealed file.
+        let old = load_settings_from(Some(br#"{"never_save":["bank.example"]}"#.to_vec()));
+        assert_eq!(old.never_save, ["bank.example"]);
+        // The rest of the settings are what was saved.
+        let back = load_settings_from(Some(json.into_bytes()));
+        assert_eq!(back.auto_lock_minutes, settings.auto_lock_minutes);
+        assert!(back.never_save.is_empty());
+    }
 
     #[test]
     fn older_settings_sync_the_look() {
