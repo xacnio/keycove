@@ -64,11 +64,15 @@ object Datasets {
     class Inline(private val request: InlineSuggestionsRequest?) {
         private var used = 0
 
-        /** The spec for the next chip, while the keyboard takes more. */
+        /**
+         * The spec for the next chip, while the keyboard takes more. [reserve] keeps that many of
+         * the keyboard's slots free for chips still to come — logins pass 1 so the pinned "search"
+         * chip always gets a slot and every account stays reachable from the keyboard.
+         */
         @RequiresApi(Build.VERSION_CODES.R)
-        fun next(): InlinePresentationSpec? {
+        fun next(reserve: Int = 0): InlinePresentationSpec? {
             val request = request ?: return null
-            if (used >= request.maxSuggestionCount) return null
+            if (used >= (request.maxSuggestionCount - reserve).coerceAtLeast(1)) return null
             val specs = request.inlinePresentationSpecs
             if (specs.isEmpty()) return null
             return specs[minOf(used++, specs.size - 1)]
@@ -113,7 +117,7 @@ object Datasets {
         val filled = credentials(item.id, false)
         val subtitle = item.subtitle.ifBlank { filled.username }
         val presentation = presentation(context, item.title, subtitle, R.drawable.ic_inline)
-        val chip = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) inline.next()?.let { inline(context, it, item.title, subtitle) } else null
+        val chip = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) inline.next(reserve = 1)?.let { inline(context, it, item.title, subtitle) } else null
         return Dataset.Builder().apply {
             put(form, loginValues(filled), presentation, chip)
         }.build()
@@ -128,7 +132,7 @@ object Datasets {
         val code = totpCode(item.id)?.code ?: return null
         val subtitle = listOf(context.getString(R.string.one_time_code), item.subtitle).filter(String::isNotBlank).joinToString(" · ")
         val presentation = presentation(context, item.title, subtitle, R.drawable.ic_inline)
-        val chip = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) inline.next()?.let { inline(context, it, item.title, subtitle) } else null
+        val chip = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) inline.next(reserve = 1)?.let { inline(context, it, item.title, subtitle) } else null
         return Dataset.Builder().apply {
             put(form, { slot -> if (slot == Slot.Code) AutofillValue.forText(code) else null }, presentation, chip)
         }.build()
@@ -179,10 +183,12 @@ object Datasets {
     fun response(context: Context, form: Form, matches: List<Item>, inlineRequest: InlineSuggestionsRequest?): FillResponse {
         val inline = Inline(inlineRequest)
         val builder = FillResponse.Builder()
+        // The keyboard shows only its own few inline chips (and reserves one for "search"), but the
+        // dropdown can list many, so every matching account is here to pick from.
         if (form.isCodeOnly) {
-            matches.take(6).forEach { item -> code(context, form, item, inline)?.let(builder::addDataset) }
+            matches.take(12).forEach { item -> code(context, form, item, inline)?.let(builder::addDataset) }
         } else {
-            matches.take(6).forEach { builder.addDataset(login(context, form, it, inline)) }
+            matches.take(12).forEach { builder.addDataset(login(context, form, it, inline)) }
         }
         builder.addDataset(
             opener(
