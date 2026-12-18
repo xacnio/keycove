@@ -29,24 +29,24 @@ pub struct KdfParams {
 }
 
 impl KdfParams {
-    /// 128 MiB, 3 passes, 4 lanes: about a second on a laptop, still workable on phones that
-    /// must derive the same key.
+    /// 128 MiB, 3 passes, 4 lanes. The memory is the real cost to an attacker; the time is tens of
+    /// milliseconds on a fast desktop and up to a second on a phone that must derive the same key.
     pub const RECOMMENDED: Self = Self {
         memory_kib: 128 * 1024,
         iterations: 3,
         parallelism: 4,
     };
 
-    /// More memory and passes for a vault that only computers open: about two seconds on a laptop.
-    /// Every device that unlocks the vault derives the same key, so a phone must have the memory.
+    /// 256 MiB for a vault that is worth more to attack. Every device that unlocks the vault derives
+    /// the same key, so a phone must have the memory for it.
     pub const STRONG: Self = Self {
         memory_kib: 256 * 1024,
         iterations: 4,
         parallelism: 4,
     };
 
-    /// For a vault that is worth a long attack: about four seconds on a laptop, and half a gigabyte
-    /// of memory on every device that unlocks it.
+    /// 512 MiB of memory on every device that unlocks the vault: for a vault worth a sustained,
+    /// well-funded attack. Many phones cannot spare this much.
     pub const MAX_COST: Self = Self {
         memory_kib: 512 * 1024,
         iterations: 6,
@@ -77,8 +77,8 @@ impl KdfParams {
     }
 }
 
-/// Derives the Account Unlock Key. Takes about a second with [`KdfParams::RECOMMENDED`];
-/// call it off the UI thread.
+/// Derives the Account Unlock Key. With [`KdfParams::RECOMMENDED`] this is tens of milliseconds on
+/// a fast desktop and up to about a second on a phone; call it off the UI thread.
 pub fn derive_unlock_key(
     password: &SecretBytes,
     secret_key: &AccountSecretKey,

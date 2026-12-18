@@ -2,7 +2,7 @@
 //! keys, licences, Wi-Fi) behind a password of their own, stretched with the Secret Key like the
 //! master password. While it is locked those items show only as a count, and none can be added.
 //!
-//! Deriving a section password takes about a second: call these off the main thread.
+//! Deriving a section password can take up to about a second on a phone: call these off the main thread.
 
 use crate::{KeycoveError, Result, secret, with_vault};
 use keycove_core::vault::{SectionPassword, SectionState};

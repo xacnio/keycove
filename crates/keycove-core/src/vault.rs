@@ -171,7 +171,7 @@ impl Vault {
         read_writes(&self.conn)
     }
 
-    /// Derives the unlock key (about a second; run it off the UI thread) and opens the vault.
+    /// Derives the unlock key (up to about a second on a phone; run it off the UI thread) and opens the vault.
     pub fn unlock(
         self,
         password: &SecretBytes,

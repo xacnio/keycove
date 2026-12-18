@@ -27,9 +27,9 @@ fn name(level: usize) -> &'static str {
 
 fn about(level: usize) -> &'static str {
     match level {
-        0 => t("About a second to unlock on a laptop. Works on every phone."),
-        1 => t("Twice the memory and an extra pass: about two seconds on a laptop. Older phones may take several seconds, or run out of memory."),
-        _ => t("Half a gigabyte of memory per unlock: about four seconds on a laptop. Many phones can’t do this; choose it only if every device that unlocks this vault is a recent computer."),
+        0 => t("128 MiB of memory for every guess — the default. Quick to unlock, and works on every phone."),
+        1 => t("256 MiB a guess: twice the memory an attacker must buy to go fast. A little slower to unlock; older phones may run short of memory."),
+        _ => t("512 MiB a guess: costly to attack in bulk. Many phones can’t spare this — pick it only if every device that unlocks this vault is a recent computer."),
     }
 }
 

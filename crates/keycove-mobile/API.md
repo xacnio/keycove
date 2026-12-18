@@ -4,7 +4,7 @@ The UniFFI surface the Android app uses. All names below are the Kotlin ones (ca
 `u8` → `UByte`, `u16` → `UShort`, `i64` → `Long`). Every function marked **throws** raises
 `KeycoveException` (`WrongCredentials`, `Locked`, `Failed(message)`); `Failed` messages are already translated
 for the language passed to `start`. Calls that derive a key (`unlock`, `createVault`, `unlockSection`,
-`createSection`, `changeSectionPassword`, `joinFromBackup`) take about a second: run them off the main thread.
+`createSection`, `changeSectionPassword`, `joinFromBackup`) can take up to about a second on a phone: run them off the main thread.
 Everything is in-process and blocking; there is no network in this crate.
 
 Kind keys: `login card identity note authenticator passkey document server ssh_key wallet api_key license

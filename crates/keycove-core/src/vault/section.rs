@@ -47,7 +47,7 @@ pub struct SectionParams {
     salt: [u8; SALT_LEN],
 }
 
-/// The section password turned into a key (about a second: do it off the UI thread).
+/// The section password turned into a key (up to about a second on a phone: do it off the UI thread).
 pub struct SectionPassword {
     kdf: KdfParams,
     salt: [u8; SALT_LEN],
