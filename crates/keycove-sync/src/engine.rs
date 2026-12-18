@@ -89,7 +89,8 @@ pub struct Round {
     pub devices: usize,
 }
 
-/// A different vault found in the account next to this one.
+/// A different vault found in the account next to this one. The fields are all readable without
+/// the vault's credentials; its contents (how many items, their names) stay sealed and unknown.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OtherVault {
     pub vault: VaultId,
@@ -97,6 +98,11 @@ pub struct OtherVault {
     pub devices: usize,
     /// When its newest copy was uploaded (UTC RFC 3339).
     pub modified: String,
+    /// The size in bytes of its newest encrypted snapshot (the vault database, not the item count).
+    pub size: u64,
+    /// Whether it is protected by a Secret Key (false for a password-only vault). Read from the
+    /// snapshot header, which carries this in the clear so a joining device knows what to ask for.
+    pub needs_secret_key: bool,
 }
 
 /// One sync round trip. `state` keeps what it got through even when it fails halfway.
@@ -111,8 +117,23 @@ pub fn round(
     state.bind(store.provider(), vault_id);
     // The whole account, so another vault synced into it shows up.
     let everything = store.list(names::ALL)?;
-    let others = other_vaults(&everything, vault_id);
+    let mut others = other_vaults(&everything, vault_id);
     if !others.is_empty() {
+        // Read each other vault's type from its newest snapshot (readable without its credentials),
+        // so the conflict screen can say what it is and ask for a Secret Key only when there is one.
+        for other in &mut others {
+            let newest = everything
+                .iter()
+                .filter(|file| file.name.ends_with(SNAPSHOT) && names::vault_of(&file.name) == Some(other.vault))
+                .max_by(|a, b| a.modified.cmp(&b.modified));
+            if let Some(file) = newest {
+                if let Ok(bytes) = store.download(&file.id) {
+                    if let Ok(needs) = keycove_core::vault::sync::snapshot_needs_secret_key(&bytes) {
+                        other.needs_secret_key = needs;
+                    }
+                }
+            }
+        }
         // Nothing is merged or uploaded until the person has chosen.
         return Ok(Round { others, ..Round::default() });
     }
@@ -279,9 +300,17 @@ fn other_vaults(files: &[RemoteFile], vault: VaultId) -> Vec<OtherVault> {
                 other.devices += 1;
                 if file.modified > other.modified {
                     other.modified = file.modified.clone();
+                    other.size = file.size;
                 }
             }
-            None => found.push(OtherVault { vault: id, devices: 1, modified: file.modified.clone() }),
+            None => found.push(OtherVault {
+                vault: id,
+                devices: 1,
+                modified: file.modified.clone(),
+                size: file.size,
+                // Filled from the snapshot in `round`; a two-secret vault until then.
+                needs_secret_key: true,
+            }),
         }
     }
     found.sort_by(|a, b| b.modified.cmp(&a.modified));
@@ -414,8 +443,8 @@ mod tests {
         assert_eq!(
             others,
             vec![
-                OtherVault { vault: newer, devices: 1, modified: "2026-12-10T10:00:00Z".into() },
-                OtherVault { vault: older, devices: 2, modified: "2026-12-02T10:00:00Z".into() },
+                OtherVault { vault: newer, devices: 1, modified: "2026-12-10T10:00:00Z".into(), size: 0, needs_secret_key: true },
+                OtherVault { vault: older, devices: 2, modified: "2026-12-02T10:00:00Z".into(), size: 0, needs_secret_key: true },
             ]
         );
         assert!(other_vaults(&files[..1], ours).is_empty());

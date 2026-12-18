@@ -255,9 +255,20 @@ impl Vault {
         password: &SecretBytes,
         secret_key: &AccountSecretKey,
     ) -> Result<keycove_crypto::Key> {
+        Self::stage_replacement_opt(path, snapshot, password, Some(secret_key))
+    }
+
+    /// Like [`Vault::stage_replacement`], but the Secret Key is optional: a password-only vault is
+    /// staged with the password alone (`secret_key` is `None`).
+    pub fn stage_replacement_opt(
+        path: &Path,
+        snapshot: &[u8],
+        password: &SecretBytes,
+        secret_key: Option<&AccountSecretKey>,
+    ) -> Result<keycove_crypto::Key> {
         let incoming = incoming_path(path);
         Self::remove_files(&incoming)?;
-        let staged = Self::join(&incoming, snapshot, password, secret_key)?;
+        let staged = Self::join_opt(&incoming, snapshot, password, secret_key)?;
         let key = staged.export_vault_key();
         // Closing it folds SQLite's journal back into the file.
         drop(staged);

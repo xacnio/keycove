@@ -284,7 +284,14 @@ fn another_vault_stops_the_round_until_one_is_chosen() {
 
     b.add("waits");
     let stopped = b.round();
-    assert_eq!(stopped.others, [engine::OtherVault { vault: other_id, devices: 1, modified: found[0].modified.clone() }]);
+    assert_eq!(stopped.others.len(), 1);
+    let only = &stopped.others[0];
+    assert_eq!(only.vault, other_id);
+    assert_eq!(only.devices, 1);
+    assert_eq!(only.modified, found[0].modified);
+    // Read from the snapshot without its credentials: a two-secret vault of a non-empty size.
+    assert!(only.needs_secret_key);
+    assert!(only.size > 0);
     assert!(!stopped.changed && !b.state.checked());
     assert!(engine::prepare_flush(&mut b.vault, &b.state).unwrap().is_none());
 
