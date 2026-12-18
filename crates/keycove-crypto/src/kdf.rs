@@ -77,11 +77,25 @@ impl KdfParams {
     }
 }
 
-/// Derives the Account Unlock Key. With [`KdfParams::RECOMMENDED`] this is tens of milliseconds on
-/// a fast desktop and up to about a second on a phone; call it off the UI thread.
+/// Derives the Account Unlock Key from the password and the Secret Key. With
+/// [`KdfParams::RECOMMENDED`] this is tens of milliseconds on a fast desktop and up to about a
+/// second on a phone; call it off the UI thread.
 pub fn derive_unlock_key(
     password: &SecretBytes,
     secret_key: &AccountSecretKey,
+    salt: &[u8; SALT_LEN],
+    params: KdfParams,
+) -> Result<Key> {
+    derive_unlock_key_opt(password, Some(secret_key), salt, params)
+}
+
+/// Derives the Account Unlock Key. With a Secret Key the file cannot be attacked by guessing the
+/// password alone (its 128 bits join the key). A password-only vault (`secret_key` is `None`) drops
+/// that second secret: the master password is then the only thing between an attacker who holds the
+/// file and its contents, so its strength is all that protects it.
+pub fn derive_unlock_key_opt(
+    password: &SecretBytes,
+    secret_key: Option<&AccountSecretKey>,
     salt: &[u8; SALT_LEN],
     params: KdfParams,
 ) -> Result<Key> {
@@ -99,14 +113,18 @@ pub fn derive_unlock_key(
         )
         .map_err(|_| Error::KdfParams)?,
     );
-    let mut ikm = SecretBytes::zeroed(Key::LEN * 2);
-    let (stretched, from_secret_key) = ikm.expose_mut().split_at_mut(Key::LEN);
+    // With a Secret Key the input keying material is the stretched password followed by a key
+    // derived from the Secret Key; without one it is the stretched password alone. The two can
+    // never collide: a vault is one kind or the other, and the lengths differ.
+    let mut ikm = SecretBytes::zeroed(if secret_key.is_some() { Key::LEN * 2 } else { Key::LEN });
     argon
-        .hash_password_into(normalized.expose(), salt, stretched)
+        .hash_password_into(normalized.expose(), salt, &mut ikm.expose_mut()[..Key::LEN])
         .map_err(|_| Error::Kdf)?;
-    Hkdf::<Sha512>::new(Some(salt), secret_key.as_bytes())
-        .expand(SECRET_KEY_INFO, from_secret_key)
-        .map_err(|_| Error::Kdf)?;
+    if let Some(secret_key) = secret_key {
+        Hkdf::<Sha512>::new(Some(salt), secret_key.as_bytes())
+            .expand(SECRET_KEY_INFO, &mut ikm.expose_mut()[Key::LEN..])
+            .map_err(|_| Error::Kdf)?;
+    }
 
     let mut unlock = SecretBytes::zeroed(Key::LEN);
     Hkdf::<Sha512>::new(Some(salt), ikm.expose())
@@ -162,6 +180,21 @@ mod tests {
         assert_ne!(base, derive_unlock_key(&password, &secret_key(1), &[8u8; SALT_LEN], FAST).unwrap());
         let slower = KdfParams { iterations: 3, ..FAST };
         assert_ne!(base, derive_unlock_key(&password, &secret_key(1), &salt, slower).unwrap());
+    }
+
+    #[test]
+    fn password_only_derives_without_a_secret_key_and_differs_from_the_two_secret_key() {
+        let password = SecretBytes::from_slice(b"correct horse battery staple");
+        let salt = [5u8; SALT_LEN];
+        let a = derive_unlock_key_opt(&password, None, &salt, FAST).unwrap();
+        let b = derive_unlock_key_opt(&password, None, &salt, FAST).unwrap();
+        assert_eq!(a, b, "password-only derivation must be stable");
+        // Same password, now with a Secret Key, yields a different key: the two kinds never collide.
+        let with_key = derive_unlock_key_opt(&password, Some(&secret_key(1)), &salt, FAST).unwrap();
+        assert_ne!(a, with_key);
+        // A different password still matters without a Secret Key.
+        let other = derive_unlock_key_opt(&SecretBytes::from_slice(b"different"), None, &salt, FAST).unwrap();
+        assert_ne!(a, other);
     }
 
     #[test]

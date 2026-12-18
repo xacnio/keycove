@@ -12,7 +12,7 @@ pub mod secret;
 pub mod secret_key;
 
 pub use error::{Error, Result};
-pub use kdf::{KdfParams, derive_key, derive_unlock_key};
+pub use kdf::{KdfParams, derive_key, derive_unlock_key, derive_unlock_key_opt};
 pub use kem::{KemKeyPair, KemPublicKey};
 pub use secret::{Key, SecretBytes};
 pub use secret_key::AccountSecretKey;

@@ -88,6 +88,12 @@ pub fn peek(snapshot: &[u8]) -> Result<SnapshotInfo> {
     Ok(parse(snapshot)?.info)
 }
 
+/// Whether the vault in this snapshot is protected by a Secret Key, so a joining device knows
+/// whether to ask for one. Readable without the password (it is in the cleartext header).
+pub fn snapshot_needs_secret_key(snapshot: &[u8]) -> Result<bool> {
+    Ok(parse(snapshot)?.header.header.needs_secret_key)
+}
+
 pub(super) fn set_header_changed_at(conn: &Connection, at: i64) -> Result<()> {
     conn.execute(
         "INSERT OR REPLACE INTO meta (key, value) VALUES ('header_changed_at', ?1)",
@@ -154,11 +160,23 @@ impl Vault {
         password: &SecretBytes,
         secret_key: &AccountSecretKey,
     ) -> Result<UnlockedVault> {
+        Self::join_opt(path, snapshot, password, Some(secret_key))
+    }
+
+    /// As [`Self::join`], for a vault that may be password-only. A two-secret vault still needs its
+    /// Secret Key; a password-only vault ignores any key passed.
+    pub fn join_opt(
+        path: &Path,
+        snapshot: &[u8],
+        password: &SecretBytes,
+        secret_key: Option<&AccountSecretKey>,
+    ) -> Result<UnlockedVault> {
         let parsed = parse(snapshot)?;
         let header = parsed.header.header.clone();
         header.kdf.validate()?;
+        let secret_key = if header.needs_secret_key { secret_key } else { None };
         let unlock_key =
-            keycove_crypto::derive_unlock_key(password, secret_key, &header.salt, header.kdf)?;
+            keycove_crypto::derive_unlock_key_opt(password, secret_key, &header.salt, header.kdf)?;
         let vault_key = open_key(&unlock_key, &header.wrapped_vault_key, &header.vault_key_context())
             .map_err(|_| Error::WrongCredentials)?;
         open(&vault_key, &header.check, &header.check_context())
@@ -715,6 +733,8 @@ fn encode_header(header: &Header) -> Vec<u8> {
     out.extend_from_slice(&header.salt);
     put_blob(&mut out, &header.wrapped_vault_key);
     put_blob(&mut out, &header.check);
+    // So a joining device knows whether to ask for a Secret Key before it can derive the key.
+    out.push(u8::from(header.needs_secret_key));
     out
 }
 
@@ -787,6 +807,8 @@ fn parse(snapshot: &[u8]) -> Result<Parsed<'_>> {
     let changed_at = if version >= 4 { 0 } else { i64::from_le_bytes(fields.array()?) };
     let wrapped_vault_key = fields.blob()?.to_vec();
     let check = fields.blob()?.to_vec();
+    // Version 4 adds whether the vault uses a Secret Key; older snapshots always did.
+    let needs_secret_key = if version >= 4 { fields.take(1)?[0] != 0 } else { true };
     fields.end()?;
 
     Ok(Parsed {
@@ -802,6 +824,7 @@ fn parse(snapshot: &[u8]) -> Result<Parsed<'_>> {
                 format,
                 vault_id,
                 kdf,
+                needs_secret_key,
                 salt,
                 wrapped_vault_key,
                 check,
@@ -1186,6 +1209,30 @@ mod tests {
         let own = b.export_snapshot().unwrap();
         assert!(b.merge_snapshot(&own).unwrap().unchanged);
         assert!(matches!(b.merge_snapshot(b"junk"), Err(Error::Sync(_))));
+    }
+
+    #[test]
+    fn a_password_only_vault_joins_without_a_secret_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src.kcvault");
+        let mut a = Vault::create_password_only(&src, &password("only the password"), FAST).unwrap();
+        let (overview, details) = login("Discord", "x");
+        let id = a.add(overview, &details).unwrap();
+        let snapshot = a.export_snapshot().unwrap();
+
+        // The snapshot advertises, in the clear, that no Secret Key is needed.
+        assert!(!snapshot_needs_secret_key(&snapshot).unwrap());
+
+        // A new device restores it with the password alone.
+        let dst = dir.path().join("dst.kcvault");
+        let b = Vault::join_opt(&dst, &snapshot, &password("only the password"), None).unwrap();
+        assert!(!b.needs_secret_key());
+        assert_eq!(b.details(id).unwrap().password.unwrap().expose(), "x");
+
+        // A two-secret vault's snapshot says the opposite.
+        let (mut c, _key) = Vault::create_with(&dir.path().join("c.kcvault"), &password("pw"), FAST).unwrap();
+        let two = c.export_snapshot().unwrap();
+        assert!(snapshot_needs_secret_key(&two).unwrap());
     }
 
     #[test]

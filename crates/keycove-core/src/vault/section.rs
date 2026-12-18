@@ -19,7 +19,7 @@ use crate::encoding::{from_secret_json, to_secret_json};
 use crate::{Error, ItemId, Result, VaultId};
 use keycove_crypto::kdf::SALT_LEN;
 use keycove_crypto::seal::{open, open_key, seal, seal_key};
-use keycove_crypto::{AccountSecretKey, KdfParams, Key, SecretBytes, derive_unlock_key};
+use keycove_crypto::{AccountSecretKey, KdfParams, Key, SecretBytes, derive_unlock_key_opt};
 use rusqlite::{Connection, OptionalExtension, params};
 
 const CHECK_PLAINTEXT: &[u8] = b"keycove protected section";
@@ -57,22 +57,32 @@ pub struct SectionPassword {
 impl SectionPassword {
     /// For a new section or a new password: a fresh salt.
     pub fn new(password: &SecretBytes, secret_key: &AccountSecretKey) -> Result<Self> {
+        Self::with(KdfParams::RECOMMENDED, keycove_crypto::random_array()?, password, Some(secret_key))
+    }
+
+    /// For a new section in a password-only vault: no account Secret Key.
+    pub fn new_opt(password: &SecretBytes, secret_key: Option<&AccountSecretKey>) -> Result<Self> {
         Self::with(KdfParams::RECOMMENDED, keycove_crypto::random_array()?, password, secret_key)
     }
 
     /// For opening the section as it is.
     pub fn derive(params: SectionParams, password: &SecretBytes, secret_key: &AccountSecretKey) -> Result<Self> {
+        Self::with(params.kdf, params.salt, password, Some(secret_key))
+    }
+
+    /// As [`Self::derive`], for a password-only vault.
+    pub fn derive_opt(params: SectionParams, password: &SecretBytes, secret_key: Option<&AccountSecretKey>) -> Result<Self> {
         Self::with(params.kdf, params.salt, password, secret_key)
     }
 
     #[cfg(test)]
     pub(crate) fn fast(password: &SecretBytes, secret_key: &AccountSecretKey) -> Result<Self> {
-        Self::with(KdfParams::MINIMUM, keycove_crypto::random_array()?, password, secret_key)
+        Self::with(KdfParams::MINIMUM, keycove_crypto::random_array()?, password, Some(secret_key))
     }
 
-    fn with(kdf: KdfParams, salt: [u8; SALT_LEN], password: &SecretBytes, secret_key: &AccountSecretKey) -> Result<Self> {
+    fn with(kdf: KdfParams, salt: [u8; SALT_LEN], password: &SecretBytes, secret_key: Option<&AccountSecretKey>) -> Result<Self> {
         kdf.validate()?;
-        let unlock_key = derive_unlock_key(password, secret_key, &salt, kdf)?;
+        let unlock_key = derive_unlock_key_opt(password, secret_key, &salt, kdf)?;
         Ok(Self { kdf, salt, unlock_key })
     }
 }

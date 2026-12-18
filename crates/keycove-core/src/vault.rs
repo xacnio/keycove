@@ -14,7 +14,7 @@ use crate::encoding::{from_secret_json, to_secret_json};
 use crate::{Details, Error, ItemId, Overview, Result, VaultId};
 use keycove_crypto::kdf::SALT_LEN;
 use keycove_crypto::seal::{open, open_key, seal, seal_key};
-use keycove_crypto::{AccountSecretKey, KdfParams, Key, SecretBytes, derive_unlock_key};
+use keycove_crypto::{AccountSecretKey, KdfParams, Key, SecretBytes, derive_unlock_key, derive_unlock_key_opt};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use std::path::Path;
 
@@ -57,6 +57,9 @@ pub struct Header {
     pub format: u32,
     pub vault_id: VaultId,
     pub kdf: KdfParams,
+    /// Whether the vault is protected by a Secret Key as well as the master password. A
+    /// password-only vault (`false`) rests on the master password alone.
+    pub needs_secret_key: bool,
     salt: [u8; SALT_LEN],
     wrapped_vault_key: Vec<u8>,
     check: Vec<u8>,
@@ -130,6 +133,7 @@ impl Vault {
             format: FORMAT,
             vault_id: VaultId::generate()?,
             kdf,
+            needs_secret_key: true,
             salt: keycove_crypto::random_array()?,
             wrapped_vault_key: Vec::new(),
             check: Vec::new(),
@@ -156,6 +160,42 @@ impl Vault {
         Ok((vault, secret_key))
     }
 
+    /// Creates a vault protected by the master password alone — no Secret Key. Nothing extra needs
+    /// to be shown or kept, but the master password is then the only thing protecting the file, so
+    /// the caller should insist on a strong one. Returns it unlocked.
+    pub fn create_password_only(path: &Path, password: &SecretBytes, kdf: KdfParams) -> Result<UnlockedVault> {
+        let mut conn = connect(path, true)?;
+        let existing: i64 = conn.query_row("SELECT COUNT(*) FROM meta", [], |row| row.get(0))?;
+        if existing > 0 {
+            return Err(Error::AlreadyExists);
+        }
+        let mut header = Header {
+            format: FORMAT,
+            vault_id: VaultId::generate()?,
+            kdf,
+            needs_secret_key: false,
+            salt: keycove_crypto::random_array()?,
+            wrapped_vault_key: Vec::new(),
+            check: Vec::new(),
+        };
+        let unlock_key = derive_unlock_key_opt(password, None, &header.salt, kdf)?;
+        let vault_key = Key::generate()?;
+        header.wrapped_vault_key = seal_key(&unlock_key, &vault_key, &header.vault_key_context())?;
+        header.check = seal(&vault_key, CHECK_PLAINTEXT, &header.check_context())?;
+        let tx = conn.transaction()?;
+        write_header(&tx, &header)?;
+        sync::set_header_changed_at(&tx, crate::now_ms())?;
+        tx.commit()?;
+        Ok(UnlockedVault {
+            conn,
+            header,
+            vault_key,
+            entries: Vec::new(),
+            section: None,
+            section_key: None,
+        })
+    }
+
     pub fn open(path: &Path) -> Result<Self> {
         let conn = connect(path, false)?;
         let header = read_header(&conn)?;
@@ -171,13 +211,30 @@ impl Vault {
         read_writes(&self.conn)
     }
 
+    /// Whether this vault is protected by a Secret Key as well as the master password.
+    pub fn needs_secret_key(&self) -> bool {
+        self.header.needs_secret_key
+    }
+
     /// Derives the unlock key (up to about a second on a phone; run it off the UI thread) and opens the vault.
     pub fn unlock(
         self,
         password: &SecretBytes,
         secret_key: &AccountSecretKey,
     ) -> std::result::Result<UnlockedVault, UnlockError> {
-        let vault_key = derive_unlock_key(password, secret_key, &self.header.salt, self.header.kdf)
+        self.unlock_opt(password, Some(secret_key))
+    }
+
+    /// Opens a vault that may be password-only. A two-secret vault still needs its Secret Key
+    /// (`None` is refused); a password-only vault ignores any key passed and derives from the
+    /// password alone.
+    pub fn unlock_opt(
+        self,
+        password: &SecretBytes,
+        secret_key: Option<&AccountSecretKey>,
+    ) -> std::result::Result<UnlockedVault, UnlockError> {
+        let secret_key = if self.header.needs_secret_key { secret_key } else { None };
+        let vault_key = derive_unlock_key_opt(password, secret_key, &self.header.salt, self.header.kdf)
             .map_err(Error::from)
             .and_then(|unlock_key| {
                 open_key(
@@ -396,11 +453,21 @@ impl UnlockedVault {
         Ok(())
     }
 
-    /// Checks the current password (and Secret Key) without changing anything. Costs one key
-    /// derivation.
+    /// Checks the current password (and Secret Key, if the vault has one) without changing
+    /// anything. Costs one key derivation.
     pub fn verify_password(&self, password: &SecretBytes, secret_key: &AccountSecretKey) -> Result<bool> {
-        let unlock_key = derive_unlock_key(password, secret_key, &self.header.salt, self.header.kdf)?;
+        self.verify_password_opt(password, Some(secret_key))
+    }
+
+    pub fn verify_password_opt(&self, password: &SecretBytes, secret_key: Option<&AccountSecretKey>) -> Result<bool> {
+        let secret_key = if self.header.needs_secret_key { secret_key } else { None };
+        let unlock_key = derive_unlock_key_opt(password, secret_key, &self.header.salt, self.header.kdf)?;
         Ok(open_key(&unlock_key, &self.header.wrapped_vault_key, &self.header.vault_key_context()).is_ok())
+    }
+
+    /// Whether this vault is protected by a Secret Key as well as the master password.
+    pub fn needs_secret_key(&self) -> bool {
+        self.header.needs_secret_key
     }
 
     /// Re-wraps the vault key under a new password with a fresh salt. Items are untouched. A
@@ -410,6 +477,15 @@ impl UnlockedVault {
         new_password: &SecretBytes,
         secret_key: &AccountSecretKey,
     ) -> Result<()> {
+        self.change_password_opt(new_password, Some(secret_key))
+    }
+
+    /// As [`Self::change_password`], for a vault that may be password-only.
+    pub fn change_password_opt(
+        &mut self,
+        new_password: &SecretBytes,
+        secret_key: Option<&AccountSecretKey>,
+    ) -> Result<()> {
         let current = self.header.kdf;
         let floor = KdfParams::RECOMMENDED;
         let kdf = KdfParams {
@@ -417,7 +493,7 @@ impl UnlockedVault {
             iterations: current.iterations.max(floor.iterations),
             parallelism: current.parallelism.max(floor.parallelism),
         };
-        self.rewrap(new_password, secret_key, kdf)
+        self.rewrap_opt(new_password, secret_key, kdf)
     }
 
     /// Re-wraps the vault key under `password` (the same one, to only change the cost of guessing
@@ -429,11 +505,22 @@ impl UnlockedVault {
         secret_key: &AccountSecretKey,
         kdf: KdfParams,
     ) -> Result<()> {
+        self.rewrap_opt(password, Some(secret_key), kdf)
+    }
+
+    /// As [`Self::rewrap`], for a vault that may be password-only.
+    pub fn rewrap_opt(
+        &mut self,
+        password: &SecretBytes,
+        secret_key: Option<&AccountSecretKey>,
+        kdf: KdfParams,
+    ) -> Result<()> {
         kdf.validate()?;
+        let secret_key = if self.header.needs_secret_key { secret_key } else { None };
         let mut header = self.header.clone();
         header.salt = keycove_crypto::random_array()?;
         header.kdf = kdf;
-        let unlock_key = derive_unlock_key(password, secret_key, &header.salt, header.kdf)?;
+        let unlock_key = derive_unlock_key_opt(password, secret_key, &header.salt, header.kdf)?;
         header.wrapped_vault_key =
             seal_key(&unlock_key, &self.vault_key, &header.vault_key_context())?;
         let tx = self.conn.transaction()?;
@@ -573,6 +660,7 @@ fn write_header(conn: &Connection, header: &Header) -> Result<()> {
     put.execute(params!["salt", &header.salt[..]])?;
     put.execute(params!["vault_key", header.wrapped_vault_key])?;
     put.execute(params!["check", header.check])?;
+    put.execute(params!["needs_secret_key", &[u8::from(header.needs_secret_key)][..]])?;
     Ok(())
 }
 
@@ -601,10 +689,15 @@ fn read_header(conn: &Connection) -> Result<Header> {
         parallelism: word(8),
     };
     kdf.validate()?;
+    let get_opt = |key: &str| -> Result<Option<Vec<u8>>> {
+        Ok(conn.query_row("SELECT value FROM meta WHERE key = ?1", params![key], |row| row.get(0)).optional()?)
+    };
+    let needs_secret_key = get_opt("needs_secret_key")?.map(|value| value != [0]).unwrap_or(true);
     Ok(Header {
         format,
         vault_id: VaultId::from_slice(&get("vault_id")?).ok_or(Error::Corrupt(t("bad vault id")))?,
         kdf,
+        needs_secret_key,
         salt: get("salt")?
             .try_into()
             .map_err(|_| Error::Corrupt(t("bad salt")))?,
@@ -827,6 +920,44 @@ mod tests {
         assert_eq!(locked.writes().unwrap(), now);
         let vault = locked.unlock(&password("pw"), &secret_key).unwrap();
         assert_eq!(vault.writes().unwrap(), now);
+    }
+
+    #[test]
+    fn password_only_vault_opens_with_the_password_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v.kcvault");
+        let mut vault = Vault::create_password_only(&path, &password("only the password"), FAST).unwrap();
+        assert!(!vault.needs_secret_key());
+        let (overview, details) = login("Discord", "secret");
+        let id = vault.add(overview, &details).unwrap();
+        drop(vault.lock());
+
+        // Opens with the password and no Secret Key.
+        let opened = Vault::open(&path).unwrap();
+        assert!(!opened.needs_secret_key());
+        let vault = opened.unlock_opt(&password("only the password"), None).unwrap();
+        assert_eq!(vault.details(id).unwrap().password.unwrap().expose(), "secret");
+
+        // A wrong password is refused, and a stray Secret Key makes no difference.
+        let locked = Vault::open(&path).unwrap();
+        let stray = keycove_crypto::AccountSecretKey::generate().unwrap();
+        assert!(locked.unlock_opt(&password("wrong"), Some(&stray)).is_err());
+        let locked = Vault::open(&path).unwrap();
+        assert!(locked.unlock_opt(&password("only the password"), Some(&stray)).is_ok());
+    }
+
+    #[test]
+    fn a_two_secret_vault_still_needs_its_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v.kcvault");
+        let (vault, secret_key) = Vault::create_with(&path, &password("pw"), FAST).unwrap();
+        assert!(vault.needs_secret_key());
+        drop(vault.lock());
+        // No key -> refused, even with the right password.
+        let locked = Vault::open(&path).unwrap();
+        assert!(locked.unlock_opt(&password("pw"), None).is_err());
+        let locked = Vault::open(&path).unwrap();
+        assert!(locked.unlock_opt(&password("pw"), Some(&secret_key)).is_ok());
     }
 
     #[test]
