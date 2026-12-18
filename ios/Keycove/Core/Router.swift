@@ -4,11 +4,15 @@ import SwiftUI
 /// `recent`, `trash`-less, or an item kind key (`login`, `card`, …).
 enum Route: Hashable {
     case category(String)
+    /// One site's logins as a grid of cards.
+    case site(String)
     case detail(String)
     /// An existing item.
     case edit(String)
     /// A new item of this kind.
     case new(String)
+    /// A new login for this site, its name and address filled in.
+    case newForSite(String)
     case trash
     case settings
     /// A page of the settings (`appearance`, `security`, `sync`, `about`, …).
@@ -27,6 +31,14 @@ enum Route: Hashable {
 /// it. Opening something from the sidebar replaces the detail's root (`open`); screens inside the detail still push.
 @MainActor
 final class Router: ObservableObject {
+    /// The app's one router, for a list's rows to navigate without watching it (a row that watches the router is drawn
+    /// again on every push).
+    private(set) static weak var shared: Router?
+
+    init() {
+        Router.shared = self
+    }
+
     @Published var path: [Route] = []
     /// Regular width only: the detail column's first screen, nil for the placeholder.
     @Published private(set) var root: Route?
@@ -62,6 +74,29 @@ final class Router: ObservableObject {
 
     func push(_ route: Route) { path.append(route) }
 
+    /// Phone only: the floating bar's tab at the root of the stack (home, the generator or the settings). The tabs
+    /// swap in place, with no back button, and what is pushed goes over the tab's screen.
+    @Published private(set) var tab: HomeNavTab = .vault
+    /// Set by the floating bar's Search away from home; home opens its search field and clears it.
+    @Published var pendingSearch = false
+
+    /// One of the floating bar's own screens (the generator, the settings): the phone's root tab, an iPad's detail.
+    func openTab(_ route: Route) {
+        guard !regular else { return open(route) }
+        path.removeAll()
+        switch route {
+        case .generator: tab = .generator
+        case .settings: tab = .settings
+        default: tab = .vault
+        }
+    }
+
+    /// The floating bar's Search from a screen other than home: back to home with its search field up.
+    func searchHome() {
+        popToRoot()
+        pendingSearch = true
+    }
+
     /// Goes back; on an iPad, from the detail's first screen, back to the placeholder.
     func pop() {
         if !path.isEmpty {
@@ -74,6 +109,7 @@ final class Router: ObservableObject {
     func popToRoot() {
         path.removeAll()
         root = nil
+        tab = .vault
     }
 
     /// Replaces the top screen (a saved editor gives way to the item's page, as the desktop selects it).

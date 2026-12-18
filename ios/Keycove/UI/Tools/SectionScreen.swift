@@ -221,7 +221,7 @@ struct SectionScreen: View {
         }
         .task(id: [session.all.count, lock.changes, refreshes]) { loadState() }
         // Being here counts as using the section: its lock timer starts again.
-        .onChange(of: state) { _, now in if now == "open" { lock.touch() } }
+        .onChangeCompat(of: state) { _, now in if now == "open" { lock.touch() } }
         // Like the vault's lock screen: ask for Face ID at once, the first time.
         .task(id: canBiometric) {
             if canBiometric && !prompted {

@@ -6,4 +6,26 @@
     <string name="ios_autofill_vault_missing">Kasanı oluşturmak ya da geri yüklemek için Keycove\'u bir kez aç.</string>
     <string name="ios_autofill_secret_key">Gizli Anahtar</string>
     <string name="ios_autofill_all_logins">Tüm girişler</string>
+    <!-- Sync providers: the iPhone-only texts, and the shared ones that still name Google Drive alone. -->
+    <string name="ios_sync_offline">%1$s şu an erişilemiyor. Keycove daha sonra yeniden dener.</string>
+    <string name="ios_cloud_switch">Geçiş yap</string>
+    <string name="ios_join_icloud">iCloud’dan</string>
+    <string name="settings_sync_intro">Bu telefonu ve diğer cihazlarını Google Drive ya da iCloud üzerinden eşit tut ya da kasayı bir yedek dosyasıyla elle taşı.</string>
+    <string name="look_sync_text">Vurgu rengi ve arka plan, resmin de dahil, eşitlemeyle diğer cihazlarına gider.</string>
+    <string name="reset_warning">Bu telefondaki kasa silinir ve eşitleme kapanır. Diğer cihazların ve eşitleme hesabı kopyalarını korur; bu telefonu onlardan yeniden kurabilirsin.</string>
+    <string name="conflict_title">Bu hesapta başka bir kasa var</string>
+    <string name="conflict_text">Eşitleme hesabında farklı bir kasa var; %1$s eşitledi, %2$s. Bir hesap tek bir kasayı eşitler: hangisini istiyorsun?</string>
+    <string name="conflict_gone">Diğer kasa artık eşitleme hesabında yok.</string>
+    <string name="conflict_keep_q">Diğer kasa eşitleme hesabından silinsin mi?</string>
+    <string name="conflict_keep_text">Diğer kasa eşitleme hesabından silinir.</string>
+    <string name="conflict_keep_warning">Eşitleme hesabındaki kopyaları kalıcı olarak silinir. Onu kullanan cihazlar bu hesapla eşitlemeyi bırakır. İçinde gereken bir şey kalmadığından emin ol.</string>
+    <string name="conflict_stop_text">Eşitleme kapanır; hiçbir şey silinmez.</string>
+    <string name="conflict_take_warning">Bu telefondaki kasa hem burada hem eşitleme hesabında silinir ve yerine diğer kasa gelir. Diğer kasanın Gizli Anahtar’ını ve ana parolasını gir.</string>
+    <!-- What the shared sync engine reports (SyncError), in the iPhone's words. -->
+    <string name="ios_sync_api">%1$s bir hatayla yanıt verdi (%2$s): %3$s</string>
+    <string name="ios_sync_locked">Keycove kilitli. Kilidi açtığında yeniden eşitler.</string>
+    <string name="ios_sync_wrong_credentials">Ana parola ya da Gizli Anahtar yanlış.</string>
+    <string name="ios_sync_inconsistent">%1$s içindeki bir kasa dosyası adıyla uyuşmuyor. Keycove ona dokunmadı.</string>
+    <string name="ios_sync_not_connected">Eşitleme bağlı değil. Ayarlar’dan yeniden bağla.</string>
+    <string name="ios_icloud_not_configured">iCloud bu Keycove sürümünde kurulu değil.</string>
 </resources>

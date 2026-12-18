@@ -8,17 +8,30 @@ enum BiometricOutcome {
     case fallback(String?)
 }
 
-/// Face ID / Touch ID unlock, for the app and the AutoFill extension. Always on where the device has
-/// it: the vault key is sealed silently after each master-password unlock.
+/// Face ID / Touch ID unlock, for the app and the AutoFill extension. On by default where the device has
+/// it: the vault key is sealed silently after each master-password unlock. Settings can switch it off.
 enum Biometric {
+    private static let enabledKey = "biometric_unlock_enabled"
+
+    /// The person's choice in Settings (shared with the AutoFill extension through the App Group).
+    /// Off removes the sealed key, so only the master password opens the vault; on seals it again
+    /// right away when the vault is open.
+    static var enabled: Bool {
+        get { Shared.defaults.object(forKey: enabledKey) as? Bool ?? true }
+        set {
+            Shared.defaults.set(newValue, forKey: enabledKey)
+            if newValue { enroll() } else { Keys.clearBiometric() }
+        }
+    }
+
     /// Whether the lock screen can offer it for this vault.
     static func canUnlock() -> Bool {
-        Biometry.available && Keys.hasBiometric(KeycoveCore.vaultId())
+        enabled && Biometry.available && Keys.hasBiometric(KeycoveCore.vaultId())
     }
 
     /// Sets biometric unlock up for the open vault, if the device can and it is not yet.
     static func enroll() {
-        guard KeycoveCore.isUnlocked(), Biometry.available, let id = KeycoveCore.vaultId(), !Keys.hasBiometric(id) else { return }
+        guard enabled, KeycoveCore.isUnlocked(), Biometry.available, let id = KeycoveCore.vaultId(), !Keys.hasBiometric(id) else { return }
         Task.detached(priority: .utility) {
             do {
                 if KeycoveCore.isUnlocked(), !Keys.hasBiometric(id) {

@@ -31,21 +31,63 @@ final class Session: ObservableObject {
         }
     }
 
-    /// Lock when the app goes to the background.
-    var lockWithScreen: Bool {
-        get { defaults.object(forKey: "lock_with_screen") as? Bool ?? true }
+    /// Seconds after leaving the app before the vault locks: 0 at once, `Session.neverOnLeave` only by the other
+    /// rules (idle time, the iPhone locking, by hand). A quick trip to another app (to copy a code) asks nothing.
+    /// Before this setting there was an on/off switch (`lock_with_screen`): off becomes "never", on the default.
+    var lockOnLeaveSeconds: Int {
+        get {
+            if let seconds = defaults.object(forKey: "lock_on_leave_seconds") as? Int { return seconds }
+            if defaults.object(forKey: "lock_with_screen") as? Bool == false { return Self.neverOnLeave }
+            return 60
+        }
         set {
-            defaults.set(newValue, forKey: "lock_with_screen")
+            defaults.set(newValue, forKey: "lock_on_leave_seconds")
             objectWillChange.send()
         }
     }
 
-    private init() {}
+    static let neverOnLeave = -1
+    static let leaveOptions = [0, 30, 60, 300, neverOnLeave]
+
+    /// When the app went to the background; checked on the way back.
+    private var leftAt: Date?
+
+    private init() {
+        // The iPhone locking (with a passcode set) locks the vault at once, whatever the delay above.
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated {
+                let session = Session.shared
+                if session.state == .unlocked { session.lockNow() }
+            }
+        }
+    }
+
+    /// The app went to the background.
+    func didLeave() {
+        guard state == .unlocked else { return }
+        if lockOnLeaveSeconds == 0 {
+            lockNow()
+        } else {
+            leftAt = Date()
+        }
+    }
+
+    /// The app is coming back (before anything shows): locks if it was away longer than the delay.
+    func willReturn() {
+        defer { leftAt = nil }
+        guard let leftAt, state == .unlocked else { return }
+        let seconds = lockOnLeaveSeconds
+        if seconds != Self.neverOnLeave, Date().timeIntervalSince(leftAt) >= Double(seconds) { lockNow() }
+    }
 
     /// Once at launch.
     func start() {
         Shared.startVault()
         refresh()
+        // Starts WatchConnectivity at launch, so the Apple Watch is caught up as soon as it can be.
+        WatchSync.shared.update()
     }
 
     /// Reads the state from the library again (after creating, joining or unlocking, or on return to the app).
@@ -59,18 +101,28 @@ final class Session: ObservableObject {
             Biometric.enroll()
             CloudSync.shared.soon()
         } else {
+            TotpCache.clear()
             all = []
             // A locked vault offers nothing to fill; a removed one must not leave names behind.
-            if next == .none { AutofillIdentities.clear() }
+            if next == .none {
+                AutofillIdentities.clear()
+                // A removed vault clears the Apple Watch too.
+                WatchSync.shared.update()
+            }
         }
     }
 
     /// The list again, after an item changed (this also asks for a sync soon; `quiet` after a sync merged).
     func reload(quiet: Bool = false) {
         if !quiet { CloudSync.shared.soon() }
+        TotpCache.clear()
         all = (try? KeycoveCore.items()) ?? []
+        // The lists' site icons, decoded off the main thread before their rows ask.
+        HomeSiteIcons.prepare(all)
         // The system's AutoFill list of logins follows the vault.
         AutofillIdentities.refresh(items: all)
+        // And the Apple Watch's codes (sent only when they changed).
+        WatchSync.shared.update()
     }
 
     /// Counts as use: the idle lock starts again.

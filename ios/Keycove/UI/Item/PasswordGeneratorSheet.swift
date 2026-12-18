@@ -119,8 +119,7 @@ struct PasswordGeneratorSheet: View {
             .padding(20)
         }
         .background(Palette.surface)
-        .presentationDetents([.large])
-        .presentationDragIndicator(.visible)
+        .sheetLook([.large], indicator: true)
         .onAppear { regenerate() }
     }
 

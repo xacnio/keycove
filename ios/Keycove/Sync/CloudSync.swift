@@ -2,19 +2,25 @@ import Foundation
 import UIKit
 import KeycoveCore
 
-/// Keeps the vault in step with the cloud (Google Drive): the same files as the desktop and Android. Each device keeps its sealed
-/// snapshot as `kc-<vault id>-<device id>.kcsnap` in the hidden app folder, and a round trip merges the other devices' newer
-/// snapshots and uploads this one's when it changed. The look travels next to them (`kc-<vault id>-look.kclook` and
-/// `-picture.kcpic`), newest change wins.
+/// Keeps the vault in step with the cloud (Google Drive or iCloud, docs/sync.md): the same files as the desktop and Android,
+/// through the same engine, `SyncEngine` from the Rust library. A round lists the account, merges the other devices' newer
+/// snapshots, uploads this one's when it changed, and syncs the look; this class only decides when, and shows how it went.
 ///
 /// Rounds run only while the vault is open (a snapshot needs the vault key): when it opens, a few seconds after a change,
 /// every few minutes while open, and right before it locks.
+///
+/// Threading: the engine blocks, and so do the stores and the look it calls back into. Every engine call runs on one serial
+/// queue of its own (`SyncWorker`), never on the main thread nor in Swift concurrency's pool. Callbacks that need the main
+/// thread (the look, Google's tokens) hop to it and wait, which is safe because the main thread never waits for the sync
+/// queue while it has work (`SyncWorker.idle`).
 @MainActor
 final class CloudSync: ObservableObject {
     static let shared = CloudSync()
 
     struct Status: Equatable {
-        var connected = false
+        /// Where this device syncs; nil = not syncing.
+        var provider: CloudProvider?
+        /// The Google account's address (iCloud has none to show).
         var email = ""
         var busy = false
         /// Milliseconds since 1970; 0 = never.
@@ -22,54 +28,37 @@ final class CloudSync: ObservableObject {
         var error: String?
         /// Google wants the person to allow access again (from the settings).
         var needsSignIn = false
-        /// Other vaults in the account: rounds stop until the person picks which one stays.
+        var connected: Bool { provider != nil }
+        /// Other vaults in the account, newest first: rounds stop until the person picks which one stays.
         var conflict: [OtherVault] = []
-    }
-
-    /// A different vault synced into the same account; the newest comes first in a list.
-    struct OtherVault: Equatable {
-        var id: String
-        var devices: Int
-        var modified: String
-    }
-
-    /// A vault found in the account while setting up: its newest snapshot.
-    struct Found {
-        var snapshot: Data
-        var devices: Int
-        /// ISO-8601, as Drive reports it.
-        var modified: String
-    }
-
-    struct Unavailable: LocalizedError {
-        var errorDescription: String? { "Sync is not available yet." }
-    }
-
-    private struct NeedsSignIn: Error {}
-
-    private struct RoundFailure: LocalizedError {
-        var message: String
-        var errorDescription: String? { message }
     }
 
     @Published private(set) var status: Status
 
     var connected: Bool { status.connected }
 
-    private static let snapshotSuffix = ".kcsnap"
-    private static let lookLabel = "look"
-    private static let pictureLabel = "picture"
     private static let soonSeconds = 4.0
     private static let everySeconds = 180.0
 
+    private let worker: SyncWorker
     private var scheduled: Task<Void, Never>?
-
-    /// A round looked at the account since it was connected and found no other vault, so a copy may go up on its own
-    /// (before the lock).
-    private var checked = false
+    /// Bumped by every connect and disconnect: what a round started before reports is dropped.
+    private var generation = 0
 
     private init() {
-        status = Status(connected: SyncKeys.connected, email: SyncKeys.email, lastSync: SyncKeys.lastSync)
+        SyncKeys.migrate()
+        let provider = SyncKeys.provider
+        let email = SyncKeys.account
+        worker = SyncWorker(state: SyncKeys.state, look: LookBridge())
+        // Nothing runs on the sync queue yet.
+        let lastSync = worker.now { $0.lastSync() } ?? 0
+        status = Status(provider: provider, email: email, lastSync: lastSync)
+        if let provider {
+            // Going on from the kept state: no new connection (a Google store with its address needs no network).
+            worker.post { engine in
+                if let store = try? provider.store(email: email) { engine.resume(store: store) }
+            }
+        }
     }
 
     // MARK: Scheduling
@@ -102,229 +91,149 @@ final class CloudSync: ObservableObject {
     }
 
     private func runRound() async {
+        let started = generation
         var problem: String?
+        var signedOut = false
+        var outcome: RoundOutcome?
+        var lastSync: Int64?
         do {
-            try await round(retryToken: nil)
-        } catch is NeedsSignIn {
-            status.needsSignIn = true
-            problem = L("drive_needs_sign_in")
-        } catch let failed {
-            problem = describe(failed)
+            let done = try await worker.run { engine in (try engine.round(), engine.lastSync()) }
+            outcome = done.0
+            lastSync = done.1
+        } catch let failed as SyncError {
+            switch failed {
+            case .SignedOut(.google): signedOut = true
+            default: break
+            }
+            // The vault locked during the round: nothing to tell.
+            if failed != .Locked { problem = failed.text }
+        } catch {
+            problem = describe(error)
         }
-        let now = Int64(Date().timeIntervalSince1970 * 1000)
-        if problem == nil {
-            SyncKeys.lastSync = now
-            status.lastSync = now
+        // Disconnected or connected again meanwhile: that status is the one to keep.
+        guard started == generation else { return }
+        if let outcome {
+            if !outcome.others.isEmpty {
+                status.conflict = outcome.others
+            } else {
+                if outcome.changed || outcome.passwordChanged { Session.shared.reload(quiet: true) }
+                problem = outcome.mergeProblem
+            }
         }
+        if let lastSync { status.lastSync = lastSync }
         status.error = problem
-        status.needsSignIn = status.needsSignIn && problem != nil
+        // Google is allowed again from the settings; iCloud comes back once the device is signed in.
+        status.needsSignIn = signedOut
         status.busy = false
         scheduled?.cancel()
         if KeycoveCore.isUnlocked() { schedule(after: Self.everySeconds) }
     }
 
-    /// Uploads this phone's snapshot before the vault locks, if it changed since the last one.
+    /// Uploads this phone's snapshot before the vault locks, if it changed since the last one and a round has checked the
+    /// account for another vault in this run. Call it while the vault is still unlocked.
     func beforeLock() {
         scheduled?.cancel()
-        guard connected, KeycoveCore.isUnlocked(), checked, status.conflict.isEmpty else { return }
-        let bytes: Data
-        let fingerprint: String
-        let name: String
-        do {
-            fingerprint = try KeycoveCore.syncFingerprint().base64EncodedString()
-            if fingerprint == SyncKeys.uploaded { return }
-            bytes = try KeycoveCore.exportBackup()
-            name = try ownName()
-        } catch {
-            return
-        }
+        // A job on the sync queue may be waiting for the main thread: never wait for it here. A round under way uploads
+        // the snapshot itself, or the next one after unlocking does.
+        guard connected, KeycoveCore.isUnlocked(), status.conflict.isEmpty, worker.idle else { return }
+        guard let pending = try? worker.now({ try $0.prepareFlush() }) else { return }
         // The app may be on its way to the background: ask for the few seconds the upload needs.
         var task = UIBackgroundTaskIdentifier.invalid
         task = UIApplication.shared.beginBackgroundTask(withName: "keycove-sync") {
             UIApplication.shared.endBackgroundTask(task)
         }
-        Task {
-            defer { UIApplication.shared.endBackgroundTask(task) }
-            do {
-                guard let token = try await GoogleAuth.shared.accessToken() else { return }
-                let drive = Drive(token: token)
-                let existing = try await drive.list(prefix: name).first { $0.name == name }
-                let file = try await drive.upload(name: name, existing: existing?.id, bytes: bytes)
-                remember(file)
-                SyncKeys.uploaded = fingerprint
-            } catch {
-                // The next round uploads it.
-            }
+        worker.post { _ in
+            // Works with the vault locked; on failure the next round uploads it.
+            try? pending.send()
+            Task { @MainActor in UIApplication.shared.endBackgroundTask(task) }
         }
-    }
-
-    private func ownName() throws -> String {
-        guard let vault = KeycoveCore.vaultId() else { throw RoundFailure(message: "Keycove is locked") }
-        return "kc-\(vault)-\(try KeycoveCore.deviceId())\(Self.snapshotSuffix)"
     }
 
     // MARK: Connecting
 
     /// Shows Google's sign-in sheet and returns an access token. Throws `CancellationError` when the person backs out (nothing
     /// to show), or an error with a message to show.
-    func signIn() async throws -> String {
+    func signInToGoogle() async throws -> String {
         try await GoogleAuth.shared.signIn()
     }
 
-    /// After the person allowed access: remembers the account and syncs at once. Returns an error message, or nil.
-    func connected(token: String) async -> String? {
+    /// Syncs through `provider` from now on (Google after its sign-in sheet; iCloud needs the device's account) and syncs at
+    /// once, as a new connection. Another provider this device used is disconnected first. Returns an error message, or nil.
+    func connect(_ provider: CloudProvider) async -> String? {
+        let old = status.provider
+        let email: String
         do {
-            let email = try await Drive(token: token).email()
-            SyncKeys.connected = true
-            SyncKeys.email = email
-            SyncKeys.forgetProgress()
-            checked = false
-            status = Status(connected: true, email: email)
-            now()
-            return nil
+            if provider == .icloud { try await CloudKitStore.checkAccount() }
+            email = try await worker.run { engine in
+                // Google: asks for the account's address, which also proves the access works.
+                let store = try provider.store(email: nil)
+                // Withdraws Google's access when leaving it.
+                if old != nil && old != provider { engine.disconnect() }
+                engine.connect(store: store)
+                return store.account()
+            }
         } catch {
             return describe(error)
         }
+        if old == .google && provider != .google { Task { await GoogleAuth.shared.revokeAndForget() } }
+        generation += 1
+        SyncKeys.provider = provider
+        SyncKeys.account = email
+        status = Status(provider: provider, email: email)
+        now()
+        return nil
     }
 
-    /// Stops syncing and forgets the account.
+    /// Stops syncing and forgets the provider (Google's access is withdrawn).
     func disconnect() {
         scheduled?.cancel()
-        checked = false
-        SyncKeys.forgetProgress()
-        SyncKeys.connected = false
-        SyncKeys.email = ""
-        SyncKeys.lastSync = 0
+        generation += 1
+        let was = status.provider
+        SyncKeys.provider = nil
+        SyncKeys.account = ""
         status = Status()
-        // Withdraws the access at Google and drops the refresh token (read when this task starts).
-        Task { await GoogleAuth.shared.revokeAndForget() }
+        worker.post { $0.disconnect() }
+        // Drops the refresh token too (the engine's store revokes with an access token, when it gets one).
+        if was == .google { Task { await GoogleAuth.shared.revokeAndForget() } }
     }
 
-    /// Every vault in the account, the most recently synced first. An account can hold more than one (a vault made again
-    /// after a reset): setting up tries each with the credentials given, so the one they open is taken.
-    func findVaults(token: String) async throws -> [Found] {
-        let drive = Drive(token: token)
-        let files = try await drive.list(prefix: "kc-").filter { $0.name.hasSuffix(Self.snapshotSuffix) }
-        var groups: [String: [DriveFile]] = [:]
-        for file in files {
-            if let vault = vaultOf(file.name) { groups[vault, default: []].append(file) }
-        }
-        let newest = groups.values
-            .compactMap { copies in copies.max { $0.modified < $1.modified }.map { ($0, copies.count) } }
-            .sorted { $0.0.modified > $1.0.modified }
-        var found: [Found] = []
-        for (file, devices) in newest {
-            found.append(Found(snapshot: try await drive.download(file.id), devices: devices, modified: file.modified))
-        }
-        return found
-    }
-
-    /// After joining a vault found on Drive: keep syncing with it.
-    func joined(token: String) {
-        Task { _ = await connected(token: token) }
-    }
-
-    // MARK: A round trip
-
-    private func remember(_ file: DriveFile) {
-        var seen = SyncKeys.seen
-        seen[file.id] = file.modified
-        SyncKeys.seen = seen
-    }
-
-    private func round(retryToken: String?) async throws {
-        let token: String
-        if let retryToken {
-            token = retryToken
-        } else if let fresh = try await GoogleAuth.shared.accessToken() {
-            token = fresh
-        } else {
-            throw NeedsSignIn()
-        }
+    /// Deletes this vault's files (every device's copy, the look and the picture) from the provider's account, so no device
+    /// can join or restore it from there, then stops syncing (the next round would put this device's copy back).
+    /// Returns an error message, or nil.
+    func removeCloudCopy() async -> String? {
+        guard connected else { return nil }
+        scheduled?.cancel()
         do {
-            try await roundWith(Drive(token: token))
-        } catch let failed as DriveError where failed.status == 401 && retryToken == nil {
-            // An access token can die early: ask for a new one.
-            guard let renewed = try await GoogleAuth.shared.renewed(refused: token) else { throw NeedsSignIn() }
-            try await round(retryToken: renewed)
+            try await worker.run { try $0.removeCloudCopy() }
+        } catch {
+            return describe(error)
         }
+        disconnect()
+        return nil
     }
 
-    private func roundWith(_ drive: Drive) async throws {
-        guard let vault = KeycoveCore.vaultId() else { return }
-        let own = try ownName()
-        // The whole account, so another vault synced into it shows up.
-        let everything = try await drive.list(prefix: "kc-")
-        let others = otherVaults(everything, vault: vault)
-        if !others.isEmpty {
-            status.conflict = others
-            return
-        }
-        checked = true
-        let files = everything.filter { $0.name.hasPrefix("kc-\(vault)-") }
-        var seen = SyncKeys.seen
-
-        // Theirs first, so ours carries the merge.
-        var changed = false
-        var failure: String?
-        for file in files {
-            if !file.name.hasSuffix(Self.snapshotSuffix) || file.name == own || seen[file.id] == file.modified { continue }
-            do {
-                let bytes = try await drive.download(file.id)
-                let report = try await Session.shared.work { try KeycoveCore.mergeBackup(backup: bytes) }
-                if report.added + report.updated + report.removed > 0 || report.passwordChanged { changed = true }
-                seen[file.id] = file.modified
-            } catch let failed as DriveError where failed.status == 401 {
-                throw failed
-            } catch {
-                failure = describe(error)
-            }
-        }
-        SyncKeys.seen = seen
-        if changed { Session.shared.reload(quiet: true) }
-
-        let fingerprint = try await Session.shared.work { try KeycoveCore.syncFingerprint() }.base64EncodedString()
-        let existing = files.first { $0.name == own }
-        if existing == nil || fingerprint != SyncKeys.uploaded {
-            let bytes = try await Session.shared.work { try KeycoveCore.exportBackup() }
-            let file = try await drive.upload(name: own, existing: existing?.id, bytes: bytes)
-            remember(file)
-            SyncKeys.uploaded = fingerprint
-        }
-
-        if Look.shared.sync { try await syncLook(drive, vault: vault, files: files) }
-        if let failure { throw RoundFailure(message: failure) }
+    /// Every vault in the provider's account with its newest snapshot, the most recently synced first. An account can hold
+    /// more than one (a vault made again after a reset): setting up tries each with the credentials given, so the one they
+    /// open is taken. Google needs its sign-in first.
+    func findVaults(_ provider: CloudProvider) async throws -> [FoundVault] {
+        if provider == .icloud { try await CloudKitStore.checkAccount() }
+        // No address needed: this store only looks.
+        return try await worker.run { _ in try KeycoveCore.findVaults(store: try provider.store(email: "")) }
     }
 
-    /// The vault id in a snapshot's name: `kc-<32 hex>-<device>.kcsnap`.
-    private func vaultOf(_ name: String) -> String? {
-        guard name.hasPrefix("kc-"), name.hasSuffix(Self.snapshotSuffix) else { return nil }
-        let id = String(name.dropFirst(3).prefix { $0 != "-" })
-        let hex = Set("0123456789abcdef")
-        return id.count == 32 && id.allSatisfy({ hex.contains($0) }) ? id : nil
-    }
-
-    private func otherVaults(_ files: [DriveFile], vault: String) -> [OtherVault] {
-        var groups: [String: [DriveFile]] = [:]
-        for file in files {
-            if let id = vaultOf(file.name), id != vault { groups[id, default: []].append(file) }
-        }
-        return groups
-            .map { id, copies in OtherVault(id: id, devices: copies.count, modified: copies.map(\.modified).max() ?? "") }
-            .sorted { $0.modified > $1.modified }
+    /// After joining a vault found in a provider: keep syncing with it.
+    func joined(_ provider: CloudProvider) {
+        Task { _ = await connect(provider) }
     }
 
     // MARK: Another vault in the account
 
-    /// Keeps this vault: the other vaults' files leave Drive, then sync goes on. Returns an error message, or nil.
+    /// Keeps this vault: the other vaults' files leave the provider, then sync goes on. Returns an error message, or nil.
     func keepThisVault() async -> String? {
-        let others = status.conflict.map(\.id)
+        let others = status.conflict.map(\.vaultId)
+        guard connected, !others.isEmpty else { return L("conflict_gone") }
         do {
-            guard let token = try await GoogleAuth.shared.accessToken() else { throw NeedsSignIn() }
-            let drive = Drive(token: token)
-            for other in others { try await removeVault(drive, vault: other) }
-        } catch is NeedsSignIn {
-            return L("drive_needs_sign_in")
+            try await worker.run { try $0.keepThisVault(others: others) }
         } catch {
             return describe(error)
         }
@@ -333,33 +242,13 @@ final class CloudSync: ObservableObject {
         return nil
     }
 
-    /// Takes the newest other vault in this one's place: opens it with its master password and Secret Key first, then removes
-    /// this vault's files from Drive and swaps the vaults. Returns an error message, or nil once the other vault is open here.
+    /// Takes the newest other vault in this one's place: the engine opens it with its master password and Secret Key first,
+    /// then removes this vault's files from the provider; then the vaults are swapped here. Returns an error message, or nil
+    /// once the other vault is open here.
     func useOtherVault(password: Data, secretKey: String) async -> String? {
-        guard let other = status.conflict.first?.id, let own = KeycoveCore.vaultId() else { return L("conflict_gone") }
+        guard let other = status.conflict.first?.vaultId, connected else { return L("conflict_gone") }
         do {
-            guard let token = try await GoogleAuth.shared.accessToken() else { throw NeedsSignIn() }
-            let drive = Drive(token: token)
-            let copies = try await drive.list(prefix: "kc-\(other)-").filter { $0.name.hasSuffix(Self.snapshotSuffix) }
-            guard let newest = copies.max(by: { $0.modified < $1.modified }) else {
-                throw RoundFailure(message: L("conflict_gone"))
-            }
-            let snapshot = try await drive.download(newest.id)
-            try await Session.shared.work {
-                try KeycoveCore.stageVaultReplacement(snapshot: snapshot, password: password, secretKey: secretKey)
-            }
-            do {
-                try await removeVault(drive, vault: own)
-            } catch {
-                KeycoveCore.cancelVaultReplacement()
-                throw error
-            }
-        } catch is NeedsSignIn {
-            return L("drive_needs_sign_in")
-        } catch {
-            return describe(error)
-        }
-        do {
+            try await worker.run { try $0.useOtherVault(other: other, password: password, secretKey: secretKey) }
             try KeycoveCore.finishVaultReplacement()
         } catch {
             return describe(error)
@@ -367,62 +256,87 @@ final class CloudSync: ObservableObject {
         // The other vault's Secret Key opens it from now on; the biometric key was for this one.
         Keys.saveSecretKey(secretKey)
         Keys.clearBiometric()
-        SyncKeys.forgetProgress()
-        checked = false
         status.conflict = []
         Session.shared.refresh()
         return nil
     }
+}
 
-    private func removeVault(_ drive: Drive, vault: String) async throws {
-        for file in try await drive.list(prefix: "kc-\(vault)-") { try await drive.delete(file.id) }
+/// The sync engine and the one serial queue every call to it runs on. The engine's state is kept after each call.
+private final class SyncWorker: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "dev.xacnio.keycove.sync", qos: .utility)
+    private let engine: SyncEngine
+    private let lock = NSLock()
+    /// Jobs posted and not finished.
+    private var jobs = 0
+
+    init(state: Data?, look: LookHost) {
+        engine = SyncEngine(state: state, look: look)
     }
 
-    // MARK: The look
+    /// Nothing posted is waiting or running: `now` returns at once.
+    var idle: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return jobs == 0
+    }
 
-    private func syncLook(_ drive: Drive, vault: String, files: [DriveFile]) async throws {
-        let lookName = "kc-\(vault)-look.kclook"
-        let pictureName = "kc-\(vault)-picture.kcpic"
-        let lookFile = files.first { $0.name == lookName }
-        let pictureFile = files.first { $0.name == pictureName }
-        let look = Look.shared
-
-        if let lookFile, lookFile.modified != SyncKeys.lookSeen {
-            let plain = try KeycoveCore.openShared(label: Self.lookLabel, sealed: try await drive.download(lookFile.id))
-            if let remote = Look.parse(plain) {
-                SyncKeys.lookSeen = lookFile.modified
-                SyncKeys.lookRemoteChangedAt = remote.changedAt
-                SyncKeys.lookRemoteSha = remote.pictureSha
-                SyncKeys.lookRemote = String(data: Look.toRemoteJson(remote), encoding: .utf8)
-            }
+    /// Runs `work` on the sync queue and waits for it without blocking the caller.
+    func run<T>(_ work: @escaping (SyncEngine) throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            post { engine in continuation.resume(with: Result { try work(engine) }) }
         }
-        let remoteChangedAt = lookFile == nil ? -1 : SyncKeys.lookRemoteChangedAt
-        let local = look.choice
+    }
 
-        if lookFile != nil, remoteChangedAt > local.changedAt {
-            guard let text = SyncKeys.lookRemote, let remote = Look.parse(Data(text.utf8)) else { return }
-            if !look.hasPicture(remote) {
-                guard case .custom(let name) = Look.wallpaper(of: remote.wallpaper), let pictureFile else { return }
-                let bytes = try KeycoveCore.openShared(label: Self.pictureLabel, sealed: try await drive.download(pictureFile.id))
-                if let sha = remote.pictureSha, Look.sha256(bytes) != sha { return }
-                guard look.savePicture(name: name, bytes: bytes) else { return }
-            }
-            look.adopt(remote)
-            return
+    /// Runs `work` on the sync queue, later.
+    func post(_ work: @escaping (SyncEngine) -> Void) {
+        lock.lock()
+        jobs += 1
+        lock.unlock()
+        queue.async { [self] in
+            work(engine)
+            SyncKeys.state = engine.state()
+            lock.lock()
+            jobs -= 1
+            lock.unlock()
         }
+    }
 
-        if lookFile == nil || local.changedAt > remoteChangedAt {
-            let sha = look.pictureSha()
-            if let sha, sha != SyncKeys.lookRemoteSha,
-               case .custom(let name) = look.wallpaper, let file = look.pictureFile(name), let bytes = try? Data(contentsOf: file) {
-                let sealed = try KeycoveCore.sealShared(label: Self.pictureLabel, plain: bytes)
-                _ = try await drive.upload(name: pictureName, existing: pictureFile?.id, bytes: sealed)
-            }
-            let sealed = try KeycoveCore.sealShared(label: Self.lookLabel, plain: look.toJson())
-            let uploaded = try await drive.upload(name: lookName, existing: lookFile?.id, bytes: sealed)
-            SyncKeys.lookSeen = uploaded.modified
-            SyncKeys.lookRemoteChangedAt = local.changedAt
-            SyncKeys.lookRemoteSha = sha
+    /// Runs `work` on the sync queue and blocks for it: only when `idle` (nothing there can be waiting for the caller),
+    /// and only for calls that don't reach the network or the main thread.
+    func now<T>(_ work: (SyncEngine) throws -> T) rethrows -> T {
+        try queue.sync {
+            let result = try work(engine)
+            SyncKeys.state = engine.state()
+            return result
         }
+    }
+}
+
+/// The app's look for the engine, which calls it on the sync queue: each call hops to the main thread and waits.
+private final class LookBridge: LookHost, @unchecked Sendable {
+    private func onMain<T: Sendable>(_ work: @MainActor () -> T) -> T {
+        if Thread.isMainThread { return MainActor.assumeIsolated(work) }
+        return DispatchQueue.main.sync { MainActor.assumeIsolated(work) }
+    }
+
+    func current() -> SyncLook? {
+        onMain { Look.shared.syncLook }
+    }
+
+    func picture(name: String) -> Data? {
+        onMain { Look.shared.pictureFile(name) }.flatMap { try? Data(contentsOf: $0) }
+    }
+
+    func savePicture(name: String, bytes: Data) -> Bool {
+        onMain { Look.shared.savePicture(name: name, bytes: bytes) }
+    }
+
+    func adopt(look: SyncLook, pictureReady: Bool) {
+        onMain { Look.shared.adopt(look, pictureReady: pictureReady) }
+    }
+
+    func markChanged(changedAt: Int64) {
+        onMain { Look.shared.markChanged(changedAt) }
     }
 }

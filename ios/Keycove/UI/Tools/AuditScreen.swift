@@ -147,7 +147,7 @@ struct AuditScreen: View {
 
     var body: some View {
         ToolsForm(L("tools_audit_title")) {
-            Text(L("tools_audit_local")).font(.kcCaption).foregroundStyle(Palette.mute)
+            Text(L("tools_audit_local")).font(.kcCaption).foregroundStyle(Palette.onBackdropText).onBackdrop()
             if let report { ScoreCard(report: report) }
             HStack(spacing: 10) {
                 ToolsSecondaryButton(
@@ -163,7 +163,7 @@ struct AuditScreen: View {
                 .fixedSize(horizontal: true, vertical: false)
             }
             Text(L(report?.breachChecked == true ? "tools_audit_breach_done" : "tools_audit_breach_note"))
-                .font(.kcCaption).foregroundStyle(Palette.mute)
+                .font(.kcCaption).foregroundStyle(Palette.onBackdropText).onBackdrop()
             if let error { Banner(text: error, color: Palette.danger) }
 
             if let report {
@@ -174,6 +174,7 @@ struct AuditScreen: View {
                 ProgressView().tint(look.accent).frame(maxWidth: .infinity).padding(.top, 40)
             }
         }
+        .scrollThumb()
         // Again whenever the list changes: an item fixed from here comes back corrected.
         .task(id: session.all) { await scan() }
         .onDisappear { breachTask?.cancel() }
@@ -193,22 +194,24 @@ private struct AuditResults: View {
     let onOpen: (String) -> Void
 
     var body: some View {
-        VStack(spacing: 14) {
+        VStack(alignment: .leading, spacing: 14) {
             AuditTiles(report: report, selected: filter, onPick: onPick)
             let rows = report.items.filter(filter.keeps)
-            Panel {
-                if rows.isEmpty {
+            if rows.isEmpty {
+                Panel {
                     VStack(spacing: 6) {
                         Image(systemName: "checkmark.shield").font(.system(size: 30)).foregroundStyle(Palette.success)
                         Text(L(report.checked == 0 ? "tools_audit_nothing_title" : "tools_audit_clean_title")).font(.kcHeadline)
                         Text(L(report.checked == 0 ? "tools_audit_nothing_text" : "tools_audit_clean_text"))
-                            .font(.kcCaption).foregroundStyle(Palette.mute).multilineTextAlignment(.center)
+                            .font(.kcCaption).foregroundStyle(Palette.dim).multilineTextAlignment(.center)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 32).padding(.horizontal, 16)
-                } else {
-                    ForEach(Array(rows.enumerated()), id: \.offset) { index, issue in
-                        if index > 0 { ToolsRule() }
+                }
+            } else {
+                // Each issue on its own card, drawn as it scrolls in: a vault with many issues opens at once.
+                LazyVStack(spacing: homeRowGap) {
+                    ForEach(rows, id: \.item.id) { issue in
                         IssueRow(issue: issue) { onOpen(issue.item.id) }
                     }
                 }
@@ -232,7 +235,7 @@ private struct ScoreCard: View {
                         .rotationEffect(.degrees(-90))
                     VStack(spacing: 0) {
                         Text(String(report.score)).font(.geistMono(26)).fontWeight(.bold)
-                        Text("/ 100").font(.geist(10, relativeTo: .caption2)).foregroundStyle(Palette.mute)
+                        Text("/ 100").font(.geist(10, relativeTo: .caption2)).foregroundStyle(Palette.dim)
                     }
                 }
                 .frame(width: 84, height: 84)
@@ -283,42 +286,60 @@ private struct AuditTiles: View {
     }
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 10)], spacing: 10) {
-            ForEach(tiles) { tile in
-                AuditTile(tile: tile, on: selected == tile.filter) { onPick(tile.filter) }
+        let tiles = self.tiles
+        VStack(alignment: .leading, spacing: 8) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                ForEach(tiles) { tile in
+                    AuditTile(tile: tile, on: selected == tile.filter) { onPick(tile.filter) }
+                }
+            }
+            // What the chosen kind means, under the tiles rather than in each.
+            if let picked = tiles.first(where: { $0.filter == selected }) {
+                Text(picked.hint)
+                    .font(.kcCaption)
+                    .foregroundStyle(Palette.onBackdropText)
+                    .onBackdrop()
+                    .padding(.horizontal, 4)
             }
         }
     }
 }
 
+/// A kind of issue as a low tile: a plain icon, its name, how many. The chosen one takes the accent.
 private struct AuditTile: View {
     let tile: TileSpec
     let on: Bool
     let action: () -> Void
+    @Environment(\.look) private var look
 
     var body: some View {
-        let active = tile.count == 0 ? Palette.mute : tile.color
-        let shape = RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
-                    Image(systemName: tile.symbol).font(.system(size: 14)).foregroundStyle(active)
-                    Text(tile.label).font(.kcButton).foregroundStyle(Palette.text).lineLimit(1)
-                }
+            HStack(spacing: 10) {
+                Image(systemName: tile.symbol)
+                    .font(.system(size: 19))
+                    .foregroundStyle(on ? look.accentText : Palette.dim)
+                    .frame(width: 26)
+                Text(tile.label)
+                    .font(.geist(15, .semibold))
+                    .foregroundStyle(Palette.text)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 Text(String(tile.count))
-                    .font(.geistMono(24))
-                    .foregroundStyle(tile.count == 0 ? Palette.mute : Palette.text)
-                Text(tile.hint)
-                    .font(.kcCaption).foregroundStyle(Palette.mute)
-                    .lineLimit(2, reservesSpace: true)
-                    .multilineTextAlignment(.leading)
+                    .font(.geistMono(15))
+                    .foregroundStyle(tile.count == 0 ? Palette.dim : (on ? look.accentText : tile.color))
+                    .fixedSize()
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(14)
-            .background(shape.fill(on ? Palette.field : Palette.surface.opacity(0.85)))
-            .overlay(shape.stroke(on ? tile.color.opacity(0.7) : Palette.line, lineWidth: on ? 1.5 : 1))
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, minHeight: 54)
+            .glass(shape, tint: on ? look.accent : nil)
+            .overlay(shape.strokeBorder(on ? look.accent.opacity(0.55) : Color.clear, lineWidth: 1))
+            .contentShape(shape)
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
@@ -331,13 +352,14 @@ private struct IssueRow: View {
         let item = issue.item
         Button(action: action) {
             HStack(spacing: 12) {
-                ItemTile(title: item.title, kind: item.kind, size: 38)
+                HomeItemBadge(item: item, size: 38)
+                    .frame(width: item.kind == "card" && item.card != nil ? 38 * 1.55 : 38)
                 VStack(alignment: .leading, spacing: 6) {
                     VStack(alignment: .leading, spacing: 0) {
                         Text(item.title.isEmpty ? L("untitled") : item.title)
                             .font(.kcBodyMedium).foregroundStyle(Palette.text).lineLimit(1)
                         if !item.subtitle.trimmingCharacters(in: .whitespaces).isEmpty {
-                            Text(item.subtitle).font(.kcCaption).foregroundStyle(Palette.mute).lineLimit(1)
+                            Text(item.subtitle).font(.kcCaption).foregroundStyle(Palette.dim).lineLimit(1)
                         }
                     }
                     ToolsFlow(spacing: 5) {
@@ -366,6 +388,7 @@ private struct IssueRow: View {
             .padding(.horizontal, 14).padding(.vertical, 12)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(HomeRowButtonStyle())
+        .homeRowCard()
     }
 }

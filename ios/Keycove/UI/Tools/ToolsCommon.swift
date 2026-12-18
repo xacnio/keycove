@@ -31,7 +31,7 @@ struct ToolsForm<Content: View>: View {
             .padding(.bottom, 32)
             .readableWidth()
         }
-        .scrollDismissesKeyboard(.interactively)
+        .dismissesKeyboardOnScroll()
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .keycoveScreen()
@@ -68,8 +68,8 @@ struct ToolsChoice: View {
                 .font(mono ? .geistMono(15) : .kcButton)
                 .foregroundStyle(selected ? Palette.text : Palette.dim)
                 .padding(.horizontal, 14).padding(.vertical, 8)
-                .background(Capsule().fill(selected ? look.accent.opacity(0.22) : Palette.field))
-                .overlay(Capsule().stroke(selected ? look.accent.opacity(0.6) : Palette.line, lineWidth: 1))
+                .glass(Capsule(), tint: selected ? look.accent : nil)
+                .overlay(Capsule().strokeBorder(selected ? look.accent.opacity(0.6) : Color.clear, lineWidth: 1))
         }
         .buttonStyle(.plain)
     }
@@ -116,8 +116,7 @@ struct ToolsSecondaryButton: View {
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 16)
             .frame(height: 48)
-            .background(shape.fill(Palette.field))
-            .overlay(shape.stroke(Palette.line, lineWidth: 1))
+            .glass(shape)
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
@@ -172,7 +171,26 @@ struct ToolsHero: View {
 }
 
 /// Views side by side, wrapping onto the next line when the row is full (Android's `FlowRow`).
-struct ToolsFlow: Layout {
+struct ToolsFlow<Content: View>: View {
+    var spacing: CGFloat = 6
+    private let content: Content
+
+    init(spacing: CGFloat = 6, @ViewBuilder content: () -> Content) {
+        self.spacing = spacing
+        self.content = content()
+    }
+
+    var body: some View {
+        if #available(iOS 16.0, *) {
+            ToolsFlowLayout(spacing: spacing) { content }
+        } else {
+            LegacyFlow(spacing: spacing, lineSpacing: spacing) { content }
+        }
+    }
+}
+
+@available(iOS 16.0, *)
+private struct ToolsFlowLayout: Layout {
     var spacing: CGFloat = 6
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {

@@ -3,6 +3,7 @@ import AuthenticationServices
 import CryptoKit
 import Security
 import UIKit
+import KeycoveCore
 
 enum GoogleAuthError: LocalizedError {
     /// The build has no Google client id (`GOOGLE_IOS_CLIENT_ID_PREFIX` in project.yml).
@@ -221,5 +222,27 @@ extension GoogleAuth: ASWebAuthenticationPresentationContextProviding {
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
         let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap { $0.windows }
         return windows.first { $0.isKeyWindow } ?? windows.first ?? ASPresentationAnchor()
+    }
+}
+
+/// Google's access tokens for the shared sync engine's Drive store (`googleDriveStore`), from the sign-in above. The engine
+/// calls it on the sync thread and waits; `GoogleAuth` itself works on the main thread, which never waits for the sync
+/// thread, so this can't deadlock.
+final class GoogleTokenSource: GoogleTokens, @unchecked Sendable {
+    func accessToken(refused: String?) throws -> String {
+        let token: String?
+        do {
+            token = try blocking { @MainActor in
+                if let refused { return try await GoogleAuth.shared.renewed(refused: refused) }
+                return try await GoogleAuth.shared.accessToken()
+            }
+        } catch let failed as URLError {
+            throw StoreError.Offline(reason: failed.localizedDescription)
+        } catch {
+            throw StoreError.Api(status: 0, detail: describe(error))
+        }
+        // No refresh token, or Google withdrew it: the person has to allow access again.
+        guard let token else { throw StoreError.SignedOut }
+        return token
     }
 }

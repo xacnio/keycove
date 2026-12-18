@@ -45,7 +45,7 @@ mv "$headers/keycove_mobileFFI.modulemap" "$headers/module.modulemap"
 
 # Only the static library is needed on iOS (the crate also builds a cdylib for Android).
 for target in "$device" "${sim_targets[@]}"; do
-  IPHONEOS_DEPLOYMENT_TARGET=17.0 cargo rustc -p keycove-mobile --lib --crate-type staticlib $flag --target "$target"
+  IPHONEOS_DEPLOYMENT_TARGET=15.0 cargo rustc -p keycove-mobile --lib --crate-type staticlib $flag --target "$target"
 done
 
 lib() { echo "target/$1/$profile/libkeycove_mobile.a"; }

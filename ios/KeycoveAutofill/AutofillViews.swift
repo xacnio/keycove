@@ -19,12 +19,12 @@ struct AutofillRoot: View {
     @ObservedObject var model: AutofillModel
 
     var body: some View {
-        NavigationStack {
+        StackNavigation {
             Group {
                 switch model.phase {
                 case .starting: ProgressView().tint(Style.accent).frame(maxWidth: .infinity, maxHeight: .infinity)
                 case .missing: Message(text: L("ios_autofill_vault_missing"))
-                case .locked: AutofillLocked(model: model)
+                case .locked: AutofillLocked(model: model, heading: model.heading)
                 case .unlocked:
                     if model.isRecord {
                         ProgressView().tint(Style.accent).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -34,7 +34,7 @@ struct AutofillRoot: View {
                 }
             }
             .background(Style.background.ignoresSafeArea())
-            .navigationTitle(L("fill_with_keycove"))
+            .navigationTitle(L(model.isCodes ? "otp_fill_title" : "fill_with_keycove"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -67,13 +67,18 @@ struct AutofillLocked: View {
     var heading: String?
 
     var body: some View {
+        // The system shows the extension in a full-height sheet; the few controls sit in the middle of what is left above
+        // the keyboard, within reach of a thumb, rather than at the very top.
+        GeometryReader { space in
         ScrollView {
             VStack(spacing: 16) {
+                AutofillLogo()
+                    .padding(.bottom, 4)
+
                 Text(heading ?? L("unlock_to_fill", model.place))
                     .font(.headline)
                     .foregroundStyle(Style.text)
                     .multilineTextAlignment(.center)
-                    .padding(.top, 24)
 
                 if model.canUseBiometrics {
                     Button {
@@ -115,6 +120,10 @@ struct AutofillLocked: View {
                 .disabled(model.password.isEmpty || model.busy)
             }
             .padding(20)
+            .frame(maxWidth: 520)
+            .frame(maxWidth: .infinity, minHeight: space.size.height)
+        }
+        .bouncesOnlyWhenScrollable()
         }
     }
 
@@ -144,8 +153,19 @@ private struct AutofillList: View {
         let items = model.shown
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
+                let passkeys = model.query.isEmpty ? model.passkeys : []
+                if !passkeys.isEmpty {
+                    SectionTitle(text: L("passkey_section"))
+                    ForEach(passkeys, id: \.id) { passkey in
+                        Button { model.choose(passkey) } label: { PasskeyRow(passkey: passkey) }.buttonStyle(.plain)
+                        Rectangle().fill(Style.line).frame(height: 1).padding(.leading, 74)
+                    }
+                    if !model.everything.isEmpty { SectionTitle(text: L("passkey_passwords_section")) }
+                }
                 if model.everything.isEmpty {
-                    Message(text: L("ios_autofill_no_logins", model.place))
+                    if passkeys.isEmpty {
+                        Message(text: L(model.isCodes ? "otp_none" : "ios_autofill_no_logins", model.place))
+                    }
                 } else {
                     if !model.hasMatches && model.query.isEmpty {
                         Text(L("no_match_here"))
@@ -187,6 +207,41 @@ private struct Row: View {
     }
 }
 
+private struct SectionTitle: View {
+    let text: String
+
+    var body: some View {
+        Text(text.uppercased())
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(Style.mute)
+            .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 6)
+    }
+}
+
+/// A passkey: a key symbol in the tile, the account and the site.
+private struct PasskeyRow: View {
+    let passkey: PasskeyEntry
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Image(systemName: "person.badge.key.fill")
+                .font(.headline)
+                .foregroundStyle(Style.accent)
+                .frame(width: 42, height: 42)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Style.surface))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Style.line, lineWidth: 1))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(passkey.userName.isEmpty ? passkey.displayName : passkey.userName)
+                    .font(.body.weight(.medium)).foregroundStyle(Style.text).lineLimit(1)
+                Text(L("passkey_entry_subtitle", passkey.rpId)).font(.footnote).foregroundStyle(Style.mute).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 20).padding(.vertical, 10)
+        .contentShape(Rectangle())
+    }
+}
+
 /// The screen behind "Settings → Passwords → AutoFill → Keycove": nothing to set up in it.
 struct AutofillConfiguration: View {
     let done: () -> Void
@@ -207,4 +262,29 @@ struct AutofillConfiguration: View {
         .background(Style.background.ignoresSafeArea())
         .preferredColorScheme(.dark)
     }
+}
+
+/// The app's logo, as the icon the person chose for the home screen. The pictures are the app's own (`Preview-<id>` in
+/// its asset catalog), read from the app bundle around this extension, so the extension carries no copies.
+struct AutofillLogo: View {
+    var size: CGFloat = 64
+
+    var body: some View {
+        if let image = Self.image {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFit()
+                .frame(width: size, height: size)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private static let image: UIImage? = {
+        // …/Keycove.app/PlugIns/KeycoveAutofill.appex → …/Keycove.app
+        let appURL = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
+        guard let app = Bundle(url: appURL) else { return nil }
+        let id = Shared.defaults.string(forKey: "app_icon_id") ?? "violet"
+        return UIImage(named: "Preview-\(id)", in: app, compatibleWith: nil)
+            ?? UIImage(named: "Preview-violet", in: app, compatibleWith: nil)
+    }()
 }

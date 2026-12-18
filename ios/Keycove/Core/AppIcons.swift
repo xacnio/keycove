@@ -27,16 +27,22 @@ enum AppIcons {
     @MainActor
     static var supportsChange: Bool { UIApplication.shared.supportsAlternateIcons }
 
+    /// Where the icon in use is noted for the AutoFill extension, which shows it but can't ask the system.
+    static let sharedKey = "app_icon_id"
+
     /// The icon in use now.
     @MainActor
     static func current() -> Icon {
         let name = UIApplication.shared.alternateIconName
-        return all.first { $0.alternateName == name } ?? all[0]
+        let icon = all.first { $0.alternateName == name } ?? all[0]
+        if Shared.defaults.string(forKey: sharedKey) != icon.id { Shared.defaults.set(icon.id, forKey: sharedKey) }
+        return icon
     }
 
     /// Switches the home screen icon (iOS shows its own "You have changed the icon" alert).
     @MainActor
     static func set(_ icon: Icon) async throws {
         try await UIApplication.shared.setAlternateIconName(icon.alternateName)
+        Shared.defaults.set(icon.id, forKey: sharedKey)
     }
 }

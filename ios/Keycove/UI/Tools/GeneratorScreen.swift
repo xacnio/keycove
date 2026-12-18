@@ -199,6 +199,7 @@ struct GeneratorScreen: View {
             SectionLabel(L("tools_gen_check_title"))
             PasswordChecker()
         }
+        .homeTabBar(.generator)
     }
 }
 

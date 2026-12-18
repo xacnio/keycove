@@ -47,8 +47,7 @@ struct DetailPlaceholder: View {
         }
         .padding(32)
         .frame(maxWidth: 420)
-        .background(RoundedRectangle(cornerRadius: cardRadius, style: .continuous).fill(Palette.surface.opacity(0.6)))
-        .overlay(RoundedRectangle(cornerRadius: cardRadius, style: .continuous).stroke(Palette.line, lineWidth: 1))
+        .glass(RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .navigationBarTitleDisplayMode(.inline)
         .keycoveScreen()

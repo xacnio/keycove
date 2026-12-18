@@ -9,7 +9,28 @@ import UniformTypeIdentifiers
 // MARK: - Flow layout
 
 /// Chips that wrap onto the next line (Compose's `FlowRow`).
-struct ItemFlow: Layout {
+struct ItemFlow<Content: View>: View {
+    var spacing: CGFloat = 8
+    var lineSpacing: CGFloat = 8
+    private let content: Content
+
+    init(spacing: CGFloat = 8, lineSpacing: CGFloat = 8, @ViewBuilder content: () -> Content) {
+        self.spacing = spacing
+        self.lineSpacing = lineSpacing
+        self.content = content()
+    }
+
+    var body: some View {
+        if #available(iOS 16.0, *) {
+            ItemFlowLayout(spacing: spacing, lineSpacing: lineSpacing) { content }
+        } else {
+            LegacyFlow(spacing: spacing, lineSpacing: lineSpacing) { content }
+        }
+    }
+}
+
+@available(iOS 16.0, *)
+private struct ItemFlowLayout: Layout {
     var spacing: CGFloat = 8
     var lineSpacing: CGFloat = 8
 

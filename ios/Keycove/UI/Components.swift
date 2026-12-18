@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit.UIGestureRecognizerSubclass
 import UIKit
 
 let cardRadius: CGFloat = 16
@@ -17,7 +18,7 @@ struct PrimaryButton: View {
     private var active: Bool { enabled && !busy }
 
     var body: some View {
-        Button(action: action) {
+        Button(action: { if active { action() } }) {
             ZStack {
                 if busy {
                     ProgressView().tint(.white)
@@ -27,14 +28,26 @@ struct PrimaryButton: View {
             }
             .frame(maxWidth: .infinity)
             .frame(height: 52)
-            .foregroundStyle(active ? Color.white : Palette.mute)
-            .background(
-                RoundedRectangle(cornerRadius: fieldRadius, style: .continuous)
-                    .fill(active ? AnyShapeStyle(look.gradient) : AnyShapeStyle(Palette.raised))
-            )
+            .foregroundStyle(active ? Color.white : Palette.dim)
+            .primaryButtonFace(active: active, gradient: look.gradient)
         }
         .buttonStyle(.plain)
-        .disabled(!active)
+        // Not `disabled`: that fades the whole button, glass and all, to a pale grey on a light picture.
+        .allowsHitTesting(active)
+    }
+}
+
+extension View {
+    /// The main button's face: the accent's gradient when it can be pressed, a pane of glass (as the fields around it)
+    /// while it can't.
+    @ViewBuilder
+    fileprivate func primaryButtonFace(active: Bool, gradient: LinearGradient) -> some View {
+        let shape = RoundedRectangle(cornerRadius: fieldRadius, style: .continuous)
+        if active {
+            background(shape.fill(gradient))
+        } else {
+            glass(shape)
+        }
     }
 }
 
@@ -73,13 +86,8 @@ struct Panel<Content: View>: View {
     var body: some View {
         VStack(spacing: 0) { content }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: cardRadius, style: .continuous).fill(Palette.surface.opacity(0.85))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: cardRadius, style: .continuous).stroke(Palette.line, lineWidth: 1)
-            )
             .clipShape(RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
+            .glass(RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
     }
 }
 
@@ -90,16 +98,23 @@ struct RowDivider: View {
     }
 }
 
+/// A small label over a panel, right on the backdrop: brighter than the dim text inside panes, with a soft shadow, so it
+/// reads on a bright picture too.
 struct SectionLabel: View {
     let text: String
+    var color: Color = Palette.onBackdropText
 
-    init(_ text: String) { self.text = text }
+    init(_ text: String, color: Color = Palette.onBackdropText) {
+        self.text = text
+        self.color = color
+    }
 
     var body: some View {
         Text(text.uppercased())
             .font(.kcLabel)
             .tracking(1)
-            .foregroundStyle(Palette.mute)
+            .foregroundStyle(color)
+            .onBackdrop()
             .padding(.leading, 4)
             .padding(.top, 4)
             .padding(.bottom, 2)
@@ -119,7 +134,53 @@ struct Note: View {
 
 // MARK: - Fields
 
-/// A text field in Keycove's look: the label above, the value below, an eye for secrets.
+/// The pane behind a text field: the cards' glass, outlined in the accent only while it has the cursor (red on an error).
+private struct FieldGlass: ViewModifier {
+    let focused: Bool
+    let error: Bool
+    @Environment(\.look) private var look
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: fieldRadius, style: .continuous)
+        content
+            .glass(shape)
+            .overlay {
+                if error || focused {
+                    shape.strokeBorder(error ? Palette.danger : look.accent, lineWidth: 1.5)
+                }
+            }
+    }
+}
+
+extension View {
+    func fieldGlass(focused: Bool, error: Bool = false) -> some View {
+        modifier(FieldGlass(focused: focused, error: error))
+    }
+}
+
+/// What a field's return key says: SwiftUI's `SubmitLabel` for the plain fields, UIKit's for the secret one.
+enum KcSubmit {
+    case next, go, done
+
+    var label: SubmitLabel {
+        switch self {
+        case .next: return .next
+        case .go: return .go
+        case .done: return .done
+        }
+    }
+
+    var returnKey: UIReturnKeyType {
+        switch self {
+        case .next: return .next
+        case .go: return .go
+        case .done: return .done
+        }
+    }
+}
+
+/// A text field in Keycove's look: the label above, the value below, an eye for secrets. A secret is one UIKit field
+/// whose dots come and go (`SecretTextField`), so showing it never loses what was typed.
 struct KcField: View {
     let label: String
     @Binding var text: String
@@ -130,19 +191,23 @@ struct KcField: View {
     var contentType: UITextContentType?
     var capitalization: TextInputAutocapitalization = .never
     var error: String?
-    var submitLabel: SubmitLabel = .next
+    var submitLabel: KcSubmit = .next
     var onSubmit: (() -> Void)?
+    /// Takes the cursor when it appears (the next step of a form).
+    var autofocus = false
 
     @State private var shown = false
-    @FocusState private var focused: Bool
+    @FocusState private var plainFocused: Bool
+    @State private var secretFocused = false
     @Environment(\.look) private var look
 
     private var font: Font { mono ? .geistMono(16) : .kcBody }
+    private var focused: Bool { secret ? secretFocused : plainFocused }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(label).font(.kcCaption).foregroundStyle(focused ? look.accentText : Palette.mute)
+                Text(label).font(.kcCaption).foregroundStyle(focused ? look.accentText : Palette.dim)
                 HStack(spacing: 8) {
                     input
                     if secret {
@@ -157,25 +222,46 @@ struct KcField: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
-            .background(RoundedRectangle(cornerRadius: fieldRadius, style: .continuous).fill(Palette.field))
-            .overlay(
-                RoundedRectangle(cornerRadius: fieldRadius, style: .continuous)
-                    .stroke(error != nil ? Palette.danger : (focused ? look.accent : Palette.line), lineWidth: 1)
-            )
+            .fieldGlass(focused: focused, error: error != nil)
             .contentShape(Rectangle())
-            .onTapGesture { focused = true }
+            .onTapGesture { if secret { secretFocused = true } else { plainFocused = true } }
             if let error {
-                Note(text: error, color: Palette.danger)
+                Note(text: error, color: Palette.danger).onBackdrop()
             }
+        }
+        .task {
+            guard autofocus else { return }
+            // After the screen has settled, or the field would not take the cursor.
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            if secret { secretFocused = true } else { plainFocused = true }
         }
     }
 
     @ViewBuilder private var input: some View {
+        if secret {
+            SecretTextField(
+                text: $text,
+                secure: !shown,
+                font: .scaled(mono ? "GeistMono-Medium" : "Geist-Regular", size: 16),
+                textColor: UIColor(Palette.text),
+                tint: UIColor(look.accent),
+                keyboard: keyboard,
+                contentType: contentType,
+                autocapitalization: .none,
+                returnKey: submitLabel.returnKey,
+                focused: $secretFocused,
+                onSubmit: onSubmit
+            )
+            .frame(minHeight: 22)
+        } else {
+            plainInput
+        }
+    }
+
+    @ViewBuilder private var plainInput: some View {
         Group {
-            if secret && !shown {
-                SecureField("", text: $text)
-            } else if multiline {
-                TextField("", text: $text, axis: .vertical).lineLimit(3...10)
+            if multiline {
+                GrowingTextField(text: $text, lines: 3...10)
             } else {
                 TextField("", text: $text)
             }
@@ -186,8 +272,8 @@ struct KcField: View {
         .textContentType(contentType)
         .textInputAutocapitalization(capitalization)
         .autocorrectionDisabled()
-        .focused($focused)
-        .submitLabel(submitLabel)
+        .focused($plainFocused)
+        .submitLabel(submitLabel.label)
         .onSubmit { onSubmit?() }
     }
 }
@@ -258,25 +344,6 @@ func kindSymbol(_ kind: String) -> String {
     case "wifi": return "wifi"
     case "certificate": return "checkmark.shield.fill"
     default: return "tag.fill"
-    }
-}
-
-/// The countdown around a one-time code.
-struct CountdownRing: View {
-    let fraction: Double
-    var low = false
-    var size: CGFloat = 22
-    @Environment(\.look) private var look
-
-    var body: some View {
-        ZStack {
-            Circle().stroke(Palette.line, lineWidth: 2.5)
-            Circle()
-                .trim(from: 0, to: CGFloat(min(max(fraction, 0), 1)))
-                .stroke(low ? Palette.danger : look.accent, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-        }
-        .frame(width: size, height: size)
     }
 }
 
@@ -376,5 +443,57 @@ struct Centered<Content: View>: View {
             .multilineTextAlignment(.center)
             .padding(24)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+// MARK: - Touch watch
+
+/// Calls `action` on every touch in the window without taking part in it. A SwiftUI gesture over the whole app, even a
+/// simultaneous one, keeps UIKit's own controls from their taps: the search field's clear and close buttons stop
+/// working. A recognizer on the window that fails at once sees each touch and leaves it to everything else.
+struct TouchWatch: UIViewRepresentable {
+    let action: () -> Void
+
+    func makeUIView(context: Context) -> WatchView { WatchView(action: action) }
+
+    func updateUIView(_ view: WatchView, context: Context) { view.watcher.action = action }
+
+    final class WatchView: UIView {
+        let watcher = TouchWatcher()
+
+        init(action: @escaping () -> Void) {
+            super.init(frame: .zero)
+            watcher.action = action
+            isUserInteractionEnabled = false
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            watcher.view?.removeGestureRecognizer(watcher)
+            window?.addGestureRecognizer(watcher)
+        }
+    }
+
+    final class TouchWatcher: UIGestureRecognizer {
+        var action: () -> Void = {}
+
+        override init(target: Any?, action: Selector?) {
+            super.init(target: target, action: action)
+            cancelsTouchesInView = false
+            delaysTouchesBegan = false
+            delaysTouchesEnded = false
+        }
+
+        convenience init() { self.init(target: nil, action: nil) }
+
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+            action()
+            state = .failed
+        }
+
+        override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+        override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
     }
 }

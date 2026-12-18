@@ -278,7 +278,8 @@ private struct ItemDetailBody: View {
         let name = kind?.name ?? ""
         let line = item.kind == "authenticator" && !item.subtitle.isEmpty ? "\(name) · \(item.subtitle)" : name
         return HStack(spacing: 14) {
-            ItemBadge(item: item, size: 52)
+            // The site's icon when it has one, as the list shows it.
+            HomeItemBadge(item: item, size: 52)
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.title.trimmingCharacters(in: .whitespaces).isEmpty ? L("untitled") : item.title)
                     .font(.kcTitle).foregroundStyle(Palette.text)

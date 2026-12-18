@@ -14,12 +14,14 @@ It is written to be built on a Mac with Xcode 15.4 or newer; nothing here builds
 | `Keycove/UI` | Theme, backdrop, shared components, then `Setup`, `Home`, `Item`, `Tools`, `Settings`. |
 | `Keycove/Sync` | Google Drive sync (same files as desktop and Android) and the AutoFill identity list. |
 | `KeycoveAutofill/` | The AutoFill Credential Provider extension (Settings › Passwords › AutoFill). |
-| `KeycoveShare/` | The "Add to Keycove" Share extension: save a login from Safari or any app that shares a link or text (iOS 17+). |
+| `KeycoveShare/` | The "Add to Keycove" Share extension: save a login from Safari or any app that shares a link or text. |
 | `Strings/` | iOS-only texts, laid over the Android ones. |
 
 ## Building
 
-The app runs on iPhone and iPad (iOS 17 or newer). On a regular-width screen (iPad, full screen or split view) it shows a sidebar (the home screen) and a detail column; `Router.open` fills the detail column, `Router.push` stacks on it.
+The app runs on iPhone and iPad (iOS 15 or newer). On a regular-width screen (iPad, full screen or split view) it shows a sidebar (the home screen) and a detail column; `Router.open` fills the detail column, `Router.push` stacks on it.
+
+Before iOS 17 a few things are simpler (`Shared/Compat.swift`, `Keycove/UI/CompatViews.swift`): AutoFill fills passwords but no passkeys, and on iOS 15 sheets open at full height and the iPad shows the phone's layout (the split view needs iOS 16).
 
 1. Once: `brew install xcodegen`, Xcode 15.4 or newer with its command line tools, and `rustup` (the script adds the iOS targets).
 2. `scripts/ios-rust.sh` — builds the Rust vault for device and simulator into `ios/KeycoveCore`. `scripts/ios-rust.sh debug`

@@ -84,6 +84,21 @@ struct GlyphTile: View {
 }
 
 /// The item's picture, as on the desktop: a card's thumbnail, a kind tile, or a monogram.
+/// The vault's description of each kind, asked of it once: a list asks for it on every row it draws.
+enum KindInfoCache {
+    private static var known: [String: KindInfo?] = [:]
+    private static let lock = NSLock()
+
+    static func info(_ kind: String) -> KindInfo? {
+        lock.lock()
+        defer { lock.unlock() }
+        if let found = known[kind] { return found }
+        let info = KeycoveCore.kindInfo(kind: kind)
+        known[kind] = info
+        return info
+    }
+}
+
 struct ItemBadge: View {
     let item: Item
     let size: CGFloat
@@ -91,7 +106,7 @@ struct ItemBadge: View {
     var body: some View {
         if item.kind == "card", let card = item.card {
             CardThumbnail(colors: card.colors, network: card.network, width: size * 1.55)
-        } else if let info = KeycoveCore.kindInfo(kind: item.kind), info.hasValues || item.kind == "document" {
+        } else if let info = KindInfoCache.info(item.kind), info.hasValues || item.kind == "document" {
             GlyphTile(glyph: info.glyph, size: size)
         } else {
             Monogram(title: item.title, size: size)
@@ -118,8 +133,8 @@ struct ChoiceChip: View {
             }
             .padding(.horizontal, 14).padding(.vertical, 9)
             .frame(minHeight: 40)
-            .background(shape.fill(selected ? look.accent.opacity(0.18) : Palette.field))
-            .overlay(shape.stroke(selected ? look.accent : Palette.line, lineWidth: 1))
+            .glass(shape, tint: selected ? look.accent : nil)
+            .overlay(shape.strokeBorder(selected ? look.accent : Color.clear, lineWidth: 1))
         }
         .buttonStyle(.plain)
     }

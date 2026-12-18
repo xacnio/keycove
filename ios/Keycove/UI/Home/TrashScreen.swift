@@ -17,7 +17,8 @@ struct TrashScreen: View {
             } else {
                 Text(L("home_trash_hint"))
                     .font(.kcCaption)
-                    .foregroundStyle(Palette.mute)
+                    .foregroundStyle(Palette.onBackdropText)
+                    .onBackdrop()
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 12).padding(.bottom, 6)
                     .listRowBackground(Color.clear)
@@ -29,18 +30,15 @@ struct TrashScreen: View {
             }
         }
         .listStyle(.plain)
-        .scrollContentBackground(.hidden)
+        .hidesScrollBackground()
+        .scrollThumb()
         .readableWidth()
         .keycoveScreen()
         .navigationTitle(L("home_trash"))
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            if !items.isEmpty {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(L("home_empty_trash"), role: .destructive) { confirmEmpty = true }
-                        .foregroundStyle(Palette.danger)
-                }
-            }
+        .toolbarItem(.topBarTrailing, if: !items.isEmpty) {
+            Button(L("home_empty_trash"), role: .destructive) { confirmEmpty = true }
+                .foregroundStyle(Palette.danger)
         }
         .onAppear(perform: load)
         .onReceive(session.$all) { _ in load() }
@@ -93,14 +91,7 @@ struct TrashScreen: View {
         }
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
-        .listRowInsets(EdgeInsets(top: 1, leading: 8, bottom: 1, trailing: 8))
-        .swipeActions(edge: .leading, allowsFullSwipe: true) {
-            Button { restore(item) } label: { Label(L("home_restore"), systemImage: "arrow.uturn.backward") }
-                .tint(look.accent)
-        }
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button(role: .destructive) { pendingDelete = item } label: { Label(L("home_delete_forever"), systemImage: "trash") }
-        }
+        .homeRowInsets()
     }
 
     private var emptyState: some View {
@@ -111,19 +102,26 @@ struct TrashScreen: View {
                 .frame(width: 56, height: 56)
                 .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(look.accent.opacity(0.16)))
             Text(L("home_trash_empty")).font(.kcHeadline).foregroundStyle(Palette.text).padding(.top, 14)
-            Text(L("home_trash_empty_text")).font(.kcCallout).foregroundStyle(Palette.mute).padding(.top, 4)
+            Text(L("home_trash_empty_text")).font(.kcCallout).foregroundStyle(Palette.dim).padding(.top, 4)
                 .multilineTextAlignment(.center)
         }
+        .padding(.horizontal, 20).padding(.vertical, 24)
         .frame(maxWidth: .infinity)
-        .padding(.top, 72)
+        // A pane of glass, so the words read on any backdrop.
+        .glass(RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
+        .padding(.horizontal, 4)
+        .padding(.top, 48)
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
     }
 
+    /// Read off the main thread, so the screen slides in at once.
     private func load() {
-        let trashed = (try? KeycoveCore.trashedItems()) ?? []
-        items = trashed.sorted { $0.updatedAt > $1.updatedAt }
-        loaded = true
+        Task {
+            let trashed = (try? await session.work { try KeycoveCore.trashedItems() }) ?? []
+            items = trashed.sorted { $0.updatedAt > $1.updatedAt }
+            loaded = true
+        }
     }
 
     private func restore(_ item: Item) {

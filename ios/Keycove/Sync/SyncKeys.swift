@@ -1,9 +1,10 @@
 import Foundation
 import Security
+import KeycoveCore
 
 /// What the cloud sync remembers between launches: the Google refresh token in the Keychain (this device
-/// only, never in a backup), everything else in the shared defaults (none of it is secret: an account
-/// address, file ids and times, a fingerprint).
+/// only, never in a backup), everything else in the shared defaults (none of it is secret: the provider, an
+/// account address, and the sync engine's state).
 enum SyncKeys {
     private static let refreshAccount = "google_refresh_token"
     private static var defaults: UserDefaults { Shared.defaults }
@@ -41,77 +42,61 @@ enum SyncKeys {
 
     // MARK: Plain state
 
-    static var connected: Bool {
-        get { defaults.bool(forKey: "drive_connected") }
-        set { defaults.set(newValue, forKey: "drive_connected") }
+    /// The provider this device syncs through, nil = none.
+    static var provider: CloudProvider? {
+        get { defaults.string(forKey: "sync_with").flatMap(CloudProvider.init(rawValue:)) }
+        set { set(newValue?.rawValue, "sync_with", in: defaults) }
     }
 
-    static var email: String {
-        get { defaults.string(forKey: "drive_email") ?? "" }
-        set { defaults.set(newValue, forKey: "drive_email") }
+    /// The Google account's address, to show (iCloud has none).
+    static var account: String {
+        get { defaults.string(forKey: "sync_account") ?? "" }
+        set { set(newValue.isEmpty ? nil : newValue, "sync_account", in: defaults) }
     }
 
-    /// Milliseconds since 1970; 0 = never.
-    static var lastSync: Int64 {
-        get { Int64(defaults.object(forKey: "drive_last_sync") as? Int ?? 0) }
-        set { defaults.set(Int(newValue), forKey: "drive_last_sync") }
-    }
-
-    /// The fingerprint of the snapshot last uploaded.
-    static var uploaded: String? {
-        get { defaults.string(forKey: "drive_uploaded") }
-        set { set(newValue, "drive_uploaded") }
-    }
-
-    /// Drive file id → its modified time when last merged.
-    static var seen: [String: String] {
-        get {
-            guard let text = defaults.string(forKey: "drive_seen"), let data = text.data(using: .utf8),
-                  let map = try? JSONSerialization.jsonObject(with: data) as? [String: String] else { return [:] }
-            return map
-        }
+    /// The shared sync engine's state (`SyncEngine.state()`): file ids and times, the last upload's fingerprint, the cloud's
+    /// look, the last sync. Written from the sync thread after every engine call.
+    static var state: Data? {
+        get { defaults.data(forKey: "sync_state") }
         set {
-            let data = (try? JSONSerialization.data(withJSONObject: newValue, options: [.sortedKeys])) ?? Data("{}".utf8)
-            defaults.set(String(data: data, encoding: .utf8), forKey: "drive_seen")
+            if let newValue { defaults.set(newValue, forKey: "sync_state") } else { defaults.removeObject(forKey: "sync_state") }
         }
     }
 
-    static var lookSeen: String? {
-        get { defaults.string(forKey: "look_seen") }
-        set { set(newValue, "look_seen") }
-    }
-
-    static var lookRemoteChangedAt: Int64 {
-        get { Int64(defaults.object(forKey: "look_remote_changed_at") as? Int ?? -1) }
-        set { defaults.set(Int(newValue), forKey: "look_remote_changed_at") }
-    }
-
-    static var lookRemoteSha: String? {
-        get { defaults.string(forKey: "look_remote_sha") }
-        set { set(newValue, "look_remote_sha") }
-    }
-
-    /// The other device's look file, as `Look.toRemoteJson` wrote it.
-    static var lookRemote: String? {
-        get { defaults.string(forKey: "look_remote") }
-        set { set(newValue, "look_remote") }
-    }
-
-    private static func set(_ value: String?, _ key: String) {
+    private static func set(_ value: String?, _ key: String, in defaults: UserDefaults) {
         if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) }
     }
 
-    /// Forget what was seen and uploaded (a new account, or another vault took this one's place).
-    static func forgetProgress() {
-        for key in ["drive_seen", "drive_uploaded", "look_seen", "look_remote_changed_at", "look_remote_sha", "look_remote"] {
-            defaults.removeObject(forKey: key)
-        }
-    }
+    // MARK: Before the shared engine
 
-    /// Everything, on disconnect.
-    static func forgetAll() {
-        forgetProgress()
-        for key in ["drive_connected", "drive_email", "drive_last_sync"] { defaults.removeObject(forKey: key) }
-        clearRefreshToken()
+    /// What the app kept before the sync ran in Rust (`LegacySyncPrefs`), and the keys beside them.
+    static let legacyKeys = [
+        "sync_provider", "drive_connected", "drive_email", "drive_seen", "drive_uploaded", "drive_last_sync",
+        "look_seen", "look_remote", "look_remote_changed_at", "look_remote_sha",
+    ]
+
+    /// Once: turns the old prefs into the engine's state, so a device that synced before goes on where it was (no new
+    /// connection, the look not joined again), then deletes them. Does nothing once they are gone.
+    static func migrate(_ defaults: UserDefaults = Shared.defaults) {
+        guard legacyKeys.contains(where: { defaults.object(forKey: $0) != nil }) else { return }
+        // Before there was a choice only Google Drive was remembered (`drive_connected`).
+        let provider = defaults.string(forKey: "sync_provider") ?? (defaults.bool(forKey: "drive_connected") ? "google" : nil)
+        if let provider, let chosen = CloudProvider(rawValue: provider), defaults.string(forKey: "sync_with") == nil {
+            func number(_ key: String) -> Int64? { (defaults.object(forKey: key) as? NSNumber)?.int64Value }
+            let legacy = LegacySyncPrefs(
+                provider: provider,
+                seen: defaults.string(forKey: "drive_seen"),
+                uploaded: defaults.string(forKey: "drive_uploaded"),
+                lastSync: number("drive_last_sync"),
+                lookSeen: defaults.string(forKey: "look_seen"),
+                lookRemote: defaults.string(forKey: "look_remote"),
+                lookRemoteChangedAt: number("look_remote_changed_at"),
+                lookRemoteSha: defaults.string(forKey: "look_remote_sha")
+            )
+            defaults.set(migrateSyncState(legacy: legacy), forKey: "sync_state")
+            set(chosen.rawValue, "sync_with", in: defaults)
+            set(defaults.string(forKey: "drive_email").flatMap { $0.isEmpty ? nil : $0 }, "sync_account", in: defaults)
+        }
+        for key in legacyKeys { defaults.removeObject(forKey: key) }
     }
 }

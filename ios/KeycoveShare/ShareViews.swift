@@ -20,7 +20,7 @@ struct ShareRoot: View {
     @ObservedObject var model: ShareModel
 
     var body: some View {
-        NavigationStack {
+        StackNavigation {
             Group {
                 switch model.phase {
                 case .starting:
@@ -38,12 +38,8 @@ struct ShareRoot: View {
             .background(Style.background.ignoresSafeArea())
             .navigationTitle(L("ios_share_title"))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                if model.phase != .saved {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button(L("cancel")) { model.dismiss() }
-                    }
-                }
+            .toolbarItem(.cancellationAction, if: model.phase != .saved) {
+                Button(L("cancel")) { model.dismiss() }
             }
         }
         .preferredColorScheme(.dark)
@@ -167,7 +163,7 @@ private struct ShareForm: View {
                     ShareField(label: L("title"), text: $model.title, capitalization: .words)
                 }
                 ShareField(label: L("website"), text: $model.website, keyboard: .URL)
-                    .onChange(of: model.website) { _, _ in model.refreshSameSite() }
+                    .onChangeCompat(of: model.website) { _, _ in model.refreshSameSite() }
                 ShareField(label: L("username_or_email"), text: $model.username, keyboard: .emailAddress, contentType: .username)
                 SharePasswordField(model: model)
                 ShareField(label: L("notes"), text: $model.notes, multiline: true, capitalization: .sentences)
@@ -195,7 +191,7 @@ private struct ShareForm: View {
             }
             .padding(20)
         }
-        .scrollDismissesKeyboard(.interactively)
+        .dismissesKeyboardOnScroll()
     }
 }
 
@@ -208,17 +204,15 @@ private struct SharePasswordField: View {
         VStack(alignment: .leading, spacing: 3) {
             Text(L("password")).font(.caption).foregroundStyle(Style.mute)
             HStack(spacing: 10) {
-                Group {
-                    if shown {
-                        TextField("", text: $model.password)
-                    } else {
-                        SecureField("", text: $model.password)
-                    }
-                }
-                .font(Font.system(.body, design: .monospaced))
-                .foregroundStyle(Style.text)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
+                // One field whose dots come and go: swapping a secure field for a plain one lost the password on the
+                // next key.
+                SecretTextField(
+                    text: $model.password,
+                    secure: !shown,
+                    font: .scaled(nil, size: 17, monospaced: true),
+                    textColor: UIColor(Style.text)
+                )
+                .frame(minHeight: 22)
                 Button {
                     model.generate()
                     shown = true
@@ -275,7 +269,7 @@ private struct ShareField: View {
         if secure {
             SecureField("", text: $text)
         } else if multiline {
-            TextField("", text: $text, axis: .vertical).lineLimit(2...6)
+            GrowingTextField(text: $text, lines: 2...6)
         } else {
             TextField("", text: $text)
         }

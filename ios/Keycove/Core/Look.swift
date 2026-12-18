@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 import ImageIO
 import CryptoKit
+import KeycoveCore
 
 /// The look, the same choices as on the desktop and Android: an accent colour and what lies behind the
 /// screens (colour clouds, a picture that comes with Keycove, or one of the person's own).
@@ -246,24 +247,31 @@ final class Look: ObservableObject {
 
     private var imageCache: (wallpaper: Wallpaper, side: Int, image: UIImage)?
 
+    /// Where a picture's file is; nil for the clouds.
+    func pictureURL(_ wallpaper: Wallpaper) -> URL? {
+        switch wallpaper {
+        case .photo(let id):
+            return Bundle.main.url(forResource: id, withExtension: "jpg", subdirectory: "backgrounds")
+        case .custom(let name):
+            return pictureFile(name)
+        case .clouds:
+            return nil
+        }
+    }
+
+    private func pictureData(_ wallpaper: Wallpaper) -> Data? {
+        pictureURL(wallpaper).flatMap { try? Data(contentsOf: $0) }
+    }
+
     /// The picture to draw, scaled down to about `maxSide` pixels. Kept for the next screen's first frame.
     func image(for wallpaper: Wallpaper, maxSide: Int) -> UIImage? {
         if let cache = imageCache, cache.wallpaper == wallpaper, cache.side == maxSide { return cache.image }
-        let data: Data?
-        switch wallpaper {
-        case .photo(let id):
-            data = Bundle.main.url(forResource: id, withExtension: "jpg", subdirectory: "backgrounds").flatMap { try? Data(contentsOf: $0) }
-        case .custom(let name):
-            data = pictureFile(name).flatMap { try? Data(contentsOf: $0) }
-        case .clouds:
-            data = nil
-        }
-        guard let data, let image = Look.downscaled(data, maxSide: maxSide) else { return nil }
+        guard let data = pictureData(wallpaper), let image = Look.downscaled(data, maxSide: maxSide) else { return nil }
         imageCache = (wallpaper, maxSide, image)
         return image
     }
 
-    private nonisolated static func downscaled(_ data: Data, maxSide: Int) -> UIImage? {
+    nonisolated static func downscaled(_ data: Data, maxSide: Int) -> UIImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -273,73 +281,90 @@ final class Look: ObservableObject {
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary).map { UIImage(cgImage: $0) }
     }
 
+    // MARK: How light the backdrop is
+
+    /// The picture's mean luminance (0 dark … 1 white), by wallpaper and picture version; measured once on a tiny copy.
+    private var lightnessCache: [String: Double] = [:]
+
+    /// How light what lies behind the screens is after its veil, 0 (the dark default) to 1 (a white picture with no
+    /// veil). Glass darkens more and text on the backdrop takes a stronger shadow as it rises, so light text stays readable
+    /// on a bright picture while the default keeps its see-through look.
+    var backdropLight: Double {
+        let picture: Double
+        switch wallpaper {
+        case .clouds:
+            return 0
+        case .photo, .custom:
+            let key = "\(choice.wallpaper)#\(pictureVersion)"
+            if let known = lightnessCache[key] {
+                picture = known
+            } else {
+                picture = measureLightness() ?? 0
+                lightnessCache[key] = picture
+            }
+        }
+        // The veil is black at dim × 0.84 at the top to dim × 1.16 at the bottom: about dim on the whole.
+        let veil = min(Double(choice.dim) / 100, 1)
+        return max(0, min(1, picture * (1 - veil)))
+    }
+
+    private func measureLightness() -> Double? {
+        // Its own tiny copy: the screen's cached picture stays as it is.
+        guard let data = pictureData(wallpaper), let image = Look.downscaled(data, maxSide: 64)?.cgImage else { return nil }
+        let side = 16
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(
+                data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+            ) else { return false }
+            context.interpolationQuality = .medium
+            context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+            return true
+        }
+        guard drawn else { return nil }
+        var total = 0.0
+        for index in 0..<(side * side) {
+            let r = Double(pixels[index * 4]) / 255
+            let g = Double(pixels[index * 4 + 1]) / 255
+            let b = Double(pixels[index * 4 + 2]) / 255
+            total += 0.2126 * r + 0.7152 * g + 0.0722 * b
+        }
+        return total / Double(side * side)
+    }
+
     nonisolated static func sha256(_ bytes: Data) -> String {
         SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// The custom picture's SHA-256, if the look shows one and it is here.
-    func pictureSha() -> String? {
-        guard case .custom(let name) = wallpaper, let file = pictureFile(name), let bytes = try? Data(contentsOf: file) else { return nil }
-        return Look.sha256(bytes)
-    }
-
     // MARK: Sync
 
-    /// What another device's look file says. `blur` and `dim` are nil in files from before they synced:
-    /// this device keeps its own.
-    struct Remote {
-        var accent: String
-        var wallpaper: String
-        var changedAt: Int64
-        var pictureSha: String?
-        var blur: Int?
-        var dim: Int?
+    /// The look as the shared sync engine reads it, or nil when it doesn't sync. (The engine hashes the picture itself.)
+    var syncLook: SyncLook? {
+        guard sync else { return nil }
+        return SyncLook(
+            accent: choice.accent, wallpaper: choice.wallpaper, changedAt: choice.changedAt, pictureSha256: nil,
+            pictureBlur: UInt8(clamping: choice.blur), pictureDim: UInt8(clamping: choice.dim)
+        )
     }
 
-    /// The look as the cloud file carries it.
-    func toJson() -> Data {
-        var object: [String: Any] = [
-            "accent": choice.accent,
-            "wallpaper": choice.wallpaper,
-            "changed_at": choice.changedAt,
-            "picture_blur": choice.blur,
-            "picture_dim": choice.dim,
-        ]
-        object["picture_sha256"] = pictureSha() ?? NSNull()
-        return (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()
+    /// Takes the vault's look from another device, its `changedAt` too. Without its picture here (`pictureReady` false) this
+    /// device's background stays; blur and dim stay when the file doesn't carry them.
+    func adopt(_ remote: SyncLook, pictureReady: Bool) {
+        store(Choice(
+            accent: remote.accent,
+            wallpaper: pictureReady ? remote.wallpaper : choice.wallpaper,
+            changedAt: remote.changedAt,
+            blur: remote.pictureBlur.map { min(Int($0), 100) } ?? choice.blur,
+            dim: remote.pictureDim.map { min(Int($0), 100) } ?? choice.dim
+        ))
     }
 
-    nonisolated static func parse(_ bytes: Data) -> Remote? {
-        guard let json = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
-              let accent = json["accent"] as? String,
-              let wallpaper = json["wallpaper"] as? String,
-              let changed = (json["changed_at"] as? NSNumber)?.int64Value else { return nil }
-        let sha = (json["picture_sha256"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-        func percent(_ key: String) -> Int? {
-            (json[key] as? NSNumber).map { $0.intValue }.flatMap { $0 >= 0 ? min($0, 100) : nil }
-        }
-        return Remote(accent: accent, wallpaper: wallpaper, changedAt: changed, pictureSha: sha, blur: percent("picture_blur"), dim: percent("picture_dim"))
-    }
-
-    nonisolated static func toRemoteJson(_ remote: Remote) -> Data {
-        var object: [String: Any] = ["accent": remote.accent, "wallpaper": remote.wallpaper, "changed_at": remote.changedAt]
-        object["picture_sha256"] = remote.pictureSha ?? NSNull()
-        if let blur = remote.blur { object["picture_blur"] = blur }
-        if let dim = remote.dim { object["picture_dim"] = dim }
-        return (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()
-    }
-
-    /// Takes another device's newer look (its picture already saved, if it has one).
-    func adopt(_ remote: Remote) {
-        store(Choice(accent: remote.accent, wallpaper: remote.wallpaper, changedAt: remote.changedAt,
-                     blur: remote.blur ?? choice.blur, dim: remote.dim ?? choice.dim))
-    }
-
-    /// Whether the picture `remote` names is already here with the same bytes.
-    func hasPicture(_ remote: Remote) -> Bool {
-        guard case .custom(let name) = Look.wallpaper(of: remote.wallpaper) else { return true }
-        guard let file = pictureFile(name), let bytes = try? Data(contentsOf: file) else { return false }
-        return remote.pictureSha == nil || Look.sha256(bytes) == remote.pictureSha
+    /// The look here counts as changed at `changedAt`: one chosen before it synced goes up as the newest.
+    func markChanged(_ changedAt: Int64) {
+        var next = choice
+        next.changedAt = changedAt
+        store(next)
     }
 }
 

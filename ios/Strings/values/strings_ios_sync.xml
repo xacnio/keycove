@@ -6,4 +6,26 @@
     <string name="ios_autofill_vault_missing">Open Keycove once to create or restore your vault.</string>
     <string name="ios_autofill_secret_key">Secret Key</string>
     <string name="ios_autofill_all_logins">All logins</string>
+    <!-- Sync providers: the iPhone-only texts, and the shared ones that still name Google Drive alone. -->
+    <string name="ios_sync_offline">Can’t reach %1$s right now. Keycove tries again later.</string>
+    <string name="ios_cloud_switch">Switch</string>
+    <string name="ios_join_icloud">From iCloud</string>
+    <string name="settings_sync_intro">Keep this phone and your other devices in step through Google Drive or iCloud, or move the vault by hand with a backup file.</string>
+    <string name="look_sync_text">Accent and background, your picture too, go to your other devices with sync.</string>
+    <string name="reset_warning">The vault on this phone is deleted and sync is turned off. Your other devices and the sync account keep their copies, so you can set this phone up from them again.</string>
+    <string name="conflict_title">Another vault is in this account</string>
+    <string name="conflict_text">The sync account has a different vault, synced by %1$s %2$s. One account syncs one vault: which one do you want?</string>
+    <string name="conflict_gone">The other vault is no longer in the sync account.</string>
+    <string name="conflict_keep_q">Delete the other vault from the sync account?</string>
+    <string name="conflict_keep_text">The other vault is deleted from the sync account.</string>
+    <string name="conflict_keep_warning">Its copies in the sync account are deleted for good. Devices that use it stop syncing with this account. Make sure nothing in it is still needed.</string>
+    <string name="conflict_stop_text">Turns sync off; nothing is deleted.</string>
+    <string name="conflict_take_warning">This phone’s vault is deleted, here and in the sync account, and the other vault takes its place. Enter the other vault’s Secret Key and master password.</string>
+    <!-- What the shared sync engine reports (SyncError), in the iPhone's words. -->
+    <string name="ios_sync_api">%1$s answered with an error (%2$s): %3$s</string>
+    <string name="ios_sync_locked">Keycove is locked. It syncs again once you unlock it.</string>
+    <string name="ios_sync_wrong_credentials">Wrong master password or Secret Key.</string>
+    <string name="ios_sync_inconsistent">A vault file in %1$s doesn’t match its name. Keycove left it alone.</string>
+    <string name="ios_sync_not_connected">Sync isn’t connected. Connect it again in Settings.</string>
+    <string name="ios_icloud_not_configured">iCloud isn’t set up in this build of Keycove.</string>
 </resources>

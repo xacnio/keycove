@@ -8,132 +8,115 @@ struct SettingsScreen: View {
     @EnvironmentObject private var session: Session
     @ObservedObject private var sync = CloudSync.shared
     @ObservedObject private var look = Look.shared
-    @StateObject private var places = HomePlaces()
     @State private var autofillOn: Bool?
-    @State private var confirmRemove = false
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         PrefPage(title: L("settings")) {
-            PrefIntro(L("settings_home_intro"))
-
             PrefGroup {
-                topic("autofill", L("settings_autofill"), autofillSummary, "key.viewfinder", PrefHue.autofill)
-                RowDivider()
-                topic("security", L("section_security"), securitySummary, "shield", PrefHue.security)
-                RowDivider()
-                topic("sync", L("settings_sync_backup"), syncSummary, "arrow.triangle.2.circlepath.icloud", PrefHue.sync)
-                RowDivider()
-                topic("appearance", L("section_appearance"), lookSummary, "paintpalette", PrefHue.appearance)
-                RowDivider()
-                topic("tools", L("home_tools"), toolsSummary, "wrench.and.screwdriver", PrefHue.tools)
+                topic("autofill", L("settings_autofill"), autofillValue, "key.viewfinder", PrefHue.autofill)
+                PrefDivider()
+                topic("security", L("section_security"), lockValue, "shield", PrefHue.security)
+                PrefDivider()
+                topic(
+                    "sync", L("settings_sync_backup"), syncValue, "arrow.triangle.2.circlepath.icloud", PrefHue.sync,
+                    valueColor: syncTrouble ? Palette.warn : Palette.dim
+                )
+                PrefDivider()
+                topic("appearance", L("section_appearance"), prefAccentName(look.choice.accent), "paintpalette", PrefHue.appearance)
+                PrefDivider()
+                topic("tools", L("home_tools"), nil, "wrench.and.screwdriver", PrefHue.tools)
             }
 
-            PrefGroup(L("settings_app")) {
+            WatchSettingsGroup()
+
+            PrefGroup(L("settings_app"), note: L("ios_settings_language_text")) {
                 PrefRow(
                     title: L("settings_language"),
-                    subtitle: L("ios_settings_language_text"),
-                    detail: languageName,
+                    value: languageName,
                     symbol: "globe",
                     tint: PrefHue.app,
                     action: openAppSettings
                 ) {
                     Image(systemName: "arrow.up.forward").font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.mute)
                 }
-                RowDivider()
-                PrefRow(title: L("settings_version", appVersion), symbol: "info.circle", tint: PrefHue.app)
+                PrefDivider()
+                PrefRow(
+                    title: L("settings_about"),
+                    value: L("settings_version", appVersion),
+                    symbol: "info.circle",
+                    tint: PrefHue.app,
+                    action: { router.push(.settingsPage("about")) }
+                ) {
+                    PrefChevron()
+                }
             }
 
-            PrefDangerGroup(L("settings_danger")) {
+            PrefGroup {
                 PrefRow(
-                    title: L("remove_vault"),
-                    subtitle: L("remove_vault_text"),
+                    title: L("manage_title"),
                     symbol: "trash",
                     tint: Palette.danger,
-                    titleColor: Palette.danger,
-                    action: { confirmRemove = true }
-                )
+                    action: { router.push(.settingsPage("manage")) }
+                ) {
+                    PrefChevron()
+                }
             }
         }
-        .onAppear {
-            places.refresh()
-            Task { await checkAutofill() }
-        }
-        .onReceive(session.$all) { _ in places.refresh() }
-        .onChange(of: scenePhase) { _, phase in
+        .homeTabBar(.settings)
+        .onAppear { Task { await checkAutofill() } }
+        .onChangeCompat(of: scenePhase) { _, phase in
             if phase == .active { Task { await checkAutofill() } }
-        }
-        .alert(L("remove_vault_q"), isPresented: $confirmRemove) {
-            Button(L("remove"), role: .destructive) {
-                router.popToRoot()
-                removeVaultFromDevice()
-            }
-            Button(L("cancel"), role: .cancel) {}
-        } message: {
-            Text(L("remove_vault_warning"))
         }
     }
 
-    private func topic(_ page: String, _ title: String, _ summary: String, _ symbol: String, _ tint: Color) -> some View {
-        PrefRow(title: title, subtitle: summary, symbol: symbol, tint: tint, action: { router.push(.settingsPage(page)) }) {
+    private func topic(
+        _ page: String, _ title: String, _ value: String?, _ symbol: String, _ tint: Color, valueColor: Color = Palette.dim
+    ) -> some View {
+        PrefRow(title: title, value: value, valueColor: valueColor, symbol: symbol, tint: tint, action: { router.push(.settingsPage(page)) }) {
             PrefChevron()
         }
     }
 
-    // MARK: Summaries
+    // MARK: Values (one short line each, at the row's end)
 
-    private var autofillSummary: String {
-        guard let autofillOn else { return L("settings_autofill") }
-        return prefSentence(L("settings_sum_autofill", L(autofillOn ? "settings_state_on" : "settings_state_off")))
+    private var autofillValue: String? {
+        guard let autofillOn else { return nil }
+        return prefSentence(L(autofillOn ? "settings_state_on" : "settings_state_off"))
     }
 
-    private var securitySummary: String {
-        let lock: String
+    private var lockValue: String {
         switch session.lockMinutes {
-        case 0: lock = L("settings_sum_lock_never")
-        case 60: lock = L("settings_sum_lock_hour")
-        default: lock = L("settings_sum_lock_minutes", session.lockMinutes)
+        case 0: return L("settings_sum_lock_never")
+        case 60: return L("settings_sum_lock_hour")
+        default: return L("settings_sum_lock_minutes", session.lockMinutes)
         }
-        return Biometric.canUnlock() ? lock + " · " + L("settings_sum_fingerprint") : lock
     }
 
-    private var syncSummary: String {
+    private var syncTrouble: Bool {
         let status = sync.status
-        if !status.connected { return L("settings_sum_drive_off") }
-        if status.busy { return L("settings_sum_drive_syncing") }
-        if status.error != nil { return L("settings_sum_drive_problem") }
-        if status.lastSync > 0 { return L("settings_sum_drive_synced", relativeTime(status.lastSync)) }
-        return L("settings_sum_drive_never")
+        return status.provider != nil && !status.busy && (status.error != nil || status.needsSignIn || !status.conflict.isEmpty)
     }
 
-    private var lookSummary: String {
-        let accent = prefAccentName(look.choice.accent)
-        let background: String
-        switch look.wallpaper {
-        case .clouds(let id): background = prefBackdropName(id)
-        case .photo(let id): background = prefPhotoName(id)
-        case .custom: background = L("your_picture")
-        }
-        return accent + " · " + background
-    }
-
-    private var toolsSummary: String {
-        var parts = [L("settings_sum_tools")]
-        switch places.section.state {
-        case "locked": parts.append(L("settings_sum_section_locked"))
-        case "open": parts.append(L("settings_sum_section_open"))
-        default: break
-        }
-        if places.trashCount == 0 { parts.append(L("settings_sum_trash_empty")) }
-        return parts.joined(separator: " · ")
+    /// The provider's name, or Off.
+    private var syncValue: String {
+        sync.status.provider?.name ?? prefSentence(L("settings_state_off"))
     }
 
     // MARK: The app
 
     private var languageName: String {
-        let code = Bundle.main.preferredLocalizations.first ?? Locale.current.language.languageCode?.identifier ?? "en"
+        let code = Bundle.main.preferredLocalizations.first ?? systemLanguageCode ?? "en"
         let own = Locale(identifier: code).localizedString(forLanguageCode: code) ?? code
         return prefSentence(own)
+    }
+
+    /// The device's language, as a code (`Locale.Language` is iOS 16's).
+    private var systemLanguageCode: String? {
+        if #available(iOS 16.0, *) {
+            return Locale.current.language.languageCode?.identifier
+        }
+        return Locale.current.languageCode
     }
 
     private var appVersion: String {
@@ -209,6 +192,9 @@ struct SettingsPageScreen: View {
         case "sync", "backup": SyncSettingsPage()
         case "appearance": AppearanceSettingsPage()
         case "tools": ToolsSettingsPage()
+        case "about": AboutSettingsPage()
+        case "manage": ManageDataPage()
+        case "open_source": OpenSourceSettingsPage()
         default: SettingsScreen()
         }
     }

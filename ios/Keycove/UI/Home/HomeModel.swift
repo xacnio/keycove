@@ -137,11 +137,138 @@ func homeSortLabel(_ sort: String) -> String {
 func homeSorted(_ items: [Item], _ sort: String) -> [Item] {
     switch sort {
     case HomeCategory.sortName:
-        return items.sorted { $0.title.lowercased() < $1.title.lowercased() }
+        // Each title lowered once, not on every comparison.
+        return items.map { ($0.title.lowercased(), $0) }.sorted { $0.0 < $1.0 }.map(\.1)
     case HomeCategory.sortChanged:
         return items.sorted { $0.updatedAt > $1.updatedAt }
     default:
-        return items.sorted { ($0.usedAt > 0 ? $0.usedAt : $0.updatedAt) > ($1.usedAt > 0 ? $1.usedAt : $1.updatedAt) }
+        return items.sorted { homeRecency($0) > homeRecency($1) }
+    }
+}
+
+private func homeRecency(_ item: Item) -> Int64 {
+    item.usedAt > 0 ? item.usedAt : item.updatedAt
+}
+
+/// The `count` most recently used, in that order, without sorting the whole vault.
+func homeRecent(_ items: [Item], count: Int) -> [Item] {
+    var best: [Item] = []
+    for item in items {
+        let recency = homeRecency(item)
+        if best.count == count, let last = best.last, homeRecency(last) >= recency { continue }
+        let index = best.firstIndex { homeRecency($0) < recency } ?? best.count
+        best.insert(item, at: index)
+        if best.count > count { best.removeLast() }
+    }
+    return best
+}
+
+/// What a category list shows, worked out once for what it depends on and kept: the list's view is drawn again for many
+/// reasons (a push, the search bar, a sheet), and filtering, sorting and grouping a large vault each time made it stutter.
+@MainActor
+final class HomeListMemo: ObservableObject {
+    enum Layout: Equatable { case sites, cards, grid }
+
+    struct Input: Equatable {
+        var items: [Item]
+        var category: String
+        var filter: String
+        var sort: String
+        var cardFilter: HomeCardFilter
+        var layout: Layout
+    }
+
+    struct CardGroup {
+        let name: String
+        let items: [Item]
+    }
+
+    struct Output {
+        /// Nothing in the category, before the search and the card filter.
+        var categoryEmpty = true
+        /// What the list shows, sorted.
+        var shown: [Item] = []
+        /// `sites`: the rows with each site's logins together.
+        var entries: [HomeSiteEntry] = []
+        /// `cards`: by bank.
+        var groups: [CardGroup] = []
+    }
+
+    private var last: (input: Input, output: Output)?
+
+    func output(_ input: Input) -> Output {
+        // Comparing the item lists is quick when they are the same list, as they are unless the vault changed.
+        if let last, last.input == input { return last.output }
+        var output = Output()
+        let inCategory = input.category == HomeCategory.all ? input.items : input.items.filter { HomeCategory.accepts(input.category, $0) }
+        output.categoryEmpty = inCategory.isEmpty
+        let kept = inCategory.filter { input.cardFilter.keeps($0) && $0.homeMatches(input.filter) }
+        output.shown = homeSorted(kept, input.sort)
+        switch input.layout {
+        case .sites: output.entries = HomeSiteEntry.group(output.shown)
+        case .cards: output.groups = Self.group(output.shown)
+        case .grid: break
+        }
+        last = (input, output)
+        return output
+    }
+
+    /// Grouped by issuer, banks A–Z with the unnamed last; each group keeps the list's order.
+    private static func group(_ cards: [Item]) -> [CardGroup] {
+        var order: [String] = []
+        var byName: [String: [Item]] = [:]
+        for item in cards {
+            let name = item.card?.issuer?.trimmingCharacters(in: .whitespaces) ?? ""
+            if byName[name] == nil { order.append(name) }
+            byName[name, default: []].append(item)
+        }
+        let named = order.filter { !$0.isEmpty }.sorted { $0.lowercased() < $1.lowercased() }
+        let names = named + (order.contains("") ? [""] : [])
+        return names.map { CardGroup(name: $0, items: byName[$0] ?? []) }
+    }
+}
+
+/// How many items each place of home holds, and the tags and kinds in use: counted in one pass over the vault when it
+/// changes, not once per tile on every redraw.
+@MainActor
+enum HomeOverview {
+    private static var items: [Item] = []
+    private static var counted = false
+    private static var counts: [String: Int] = [:]
+    private static var tagList: [String] = []
+    private static var kindGroups: (everyday: [String], technical: [String]) = ([], [])
+
+    private static func update(_ next: [Item]) {
+        if counted && next == items { return }
+        items = next
+        counted = true
+        var counts: [String: Int] = [HomeCategory.all: next.count, HomeCategory.favorites: 0, HomeCategory.codes: 0]
+        for item in next {
+            if item.favorite { counts[HomeCategory.favorites, default: 0] += 1 }
+            if item.hasTotp { counts[HomeCategory.codes, default: 0] += 1 }
+            counts[HomeCategory.kind(item.kind), default: 0] += 1
+            for tag in Set(item.tags.map { $0.lowercased() }) { counts["tag:" + tag, default: 0] += 1 }
+        }
+        Self.counts = counts
+        tagList = HomeCategory.tags(next)
+        kindGroups = HomeCategory.groups(next)
+    }
+
+    static func count(_ category: String, in items: [Item]) -> Int {
+        update(items)
+        if let tag = HomeCategory.tagOf(category) { return counts["tag:" + tag.lowercased()] ?? 0 }
+        if let found = counts[category] { return found }
+        return items.filter { HomeCategory.accepts(category, $0) }.count
+    }
+
+    static func tags(_ items: [Item]) -> [String] {
+        update(items)
+        return tagList
+    }
+
+    static func groups(_ items: [Item]) -> (everyday: [String], technical: [String]) {
+        update(items)
+        return kindGroups
     }
 }
 
@@ -150,10 +277,7 @@ extension Item {
     func homeMatches(_ query: String) -> Bool {
         let words = query.lowercased().split(separator: " ").map(String.init).filter { !$0.isEmpty }
         if words.isEmpty { return true }
-        var haystack = title.lowercased() + " " + subtitle.lowercased()
-        for url in urls { haystack += " " + url.lowercased() }
-        for package in packages { haystack += " " + package.lowercased() }
-        for tag in tags { haystack += " " + tag.lowercased() }
+        let haystack = HomeSearchText.of(self)
         return words.allSatisfy { haystack.contains($0) }
     }
 
@@ -205,17 +329,44 @@ struct HomeSectionInfo: Equatable {
     }
 }
 
-/// The protected section and the trash as home shows them; read again whenever items change or the screen returns.
+/// The protected section and the trash as home shows them; read again whenever the items change or home returns. One for
+/// the app, read off the main thread: a list being pushed doesn't wait for the vault.
 @MainActor
 final class HomePlaces: ObservableObject {
+    static let shared = HomePlaces()
+
     @Published private(set) var section = HomeSectionInfo.off
     @Published private(set) var trashCount = 0
 
+    private var reading = false
+    private var again = false
+    private var watch: Any?
+
+    private init() {
+        // `$all` tells before the list changes; the vault itself has changed by then.
+        watch = Session.shared.$all.sink { [weak self] _ in self?.refresh() }
+    }
+
     func refresh() {
-        let next = HomeSectionInfo.read()
-        if next != section { section = next }
-        let count = (try? KeycoveCore.trashedItems().count) ?? 0
-        if count != trashCount { trashCount = count }
+        guard !reading else {
+            again = true
+            return
+        }
+        reading = true
+        Task.detached(priority: .utility) {
+            let section = HomeSectionInfo.read()
+            let count = (try? KeycoveCore.trashedItems().count) ?? 0
+            await MainActor.run {
+                let places = HomePlaces.shared
+                if section != places.section { places.section = section }
+                if count != places.trashCount { places.trashCount = count }
+                places.reading = false
+                if places.again {
+                    places.again = false
+                    places.refresh()
+                }
+            }
+        }
     }
 }
 
@@ -280,5 +431,21 @@ enum HomeActions {
         } catch {
             Toaster.shared.show(describe(error))
         }
+    }
+}
+
+/// Each item's search text, lowercased once and kept until the item changes: a search filters every item on each key.
+enum HomeSearchText {
+    private static let cache = NSCache<NSString, NSString>()
+
+    static func of(_ item: Item) -> String {
+        let key = "\(item.id)|\(item.updatedAt)" as NSString
+        if let text = cache.object(forKey: key) { return text as String }
+        var text = item.title.lowercased() + " " + item.subtitle.lowercased()
+        for url in item.urls { text += " " + url.lowercased() }
+        for package in item.packages { text += " " + package.lowercased() }
+        for tag in item.tags { text += " " + tag.lowercased() }
+        cache.setObject(text as NSString, forKey: key)
+        return text
     }
 }

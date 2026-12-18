@@ -33,7 +33,7 @@ struct SetupForm<Content: View>: View {
                 .padding(.bottom, 32)
                 .readableWidth()
         }
-        .scrollDismissesKeyboard(.interactively)
+        .dismissesKeyboardOnScroll()
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .keycoveScreen()
@@ -64,7 +64,7 @@ struct SecretKeyCard: View {
                             .foregroundStyle(look.accentText)
                     }
                     if showShare {
-                        ShareLink(item: secretKey) {
+                        ShareButton(item: secretKey) {
                             Label(L("ios_share"), systemImage: "square.and.arrow.up")
                                 .font(.kcButton)
                                 .foregroundStyle(look.accentText)
@@ -92,7 +92,7 @@ struct SetupFlow: View {
 
     var body: some View {
         if let key = newSecretKey {
-            NavigationStack {
+            StackNavigation {
                 SecretKeyScreen(secretKey: key) {
                     newSecretKey = nil
                     Session.shared.holdRefresh = false
@@ -100,16 +100,15 @@ struct SetupFlow: View {
                 }
             }
         } else {
-            NavigationStack(path: $path) {
+            PathNavigation(path: $path) {
                 WelcomeScreen(
                     onCreate: { path.append(.create) },
                     onRestore: { path.append(.restore) }
                 )
-                .navigationDestination(for: SetupStep.self) { step in
-                    switch step {
-                    case .create: CreateScreen { newSecretKey = $0 }
-                    case .restore: RestoreScreen()
-                    }
+            } destination: { step in
+                switch step {
+                case .create: CreateScreen { newSecretKey = $0 }
+                case .restore: RestoreScreen()
                 }
             }
         }
@@ -126,11 +125,11 @@ private struct WelcomeScreen: View {
             AppLogo(size: 84)
             Text("Keycove")
                 .font(.kcLargeTitle)
-                .foregroundStyle(Palette.text)
+                .foregroundStyle(Palette.text).onBackdrop()
                 .padding(.top, 24)
             Text(L("welcome_tagline"))
                 .font(.kcBody)
-                .foregroundStyle(Palette.dim)
+                .foregroundStyle(Palette.onBackdropText).onBackdrop()
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 320)
                 .padding(.top, 8)
@@ -143,14 +142,62 @@ private struct WelcomeScreen: View {
         .padding(24)
         .readableWidth(520)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .toolbar(.hidden, for: .navigationBar)
+        .hidesNavigationBar()
         .keycoveScreen()
     }
 }
 
+/// Where a setup form is: thin bars, the accent up to the current step, and "Step 2 of 3" under them.
+struct SetupSteps: View {
+    let current: Int
+    let total: Int
+    @Environment(\.look) private var look
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                ForEach(1...max(total, 1), id: \.self) { step in
+                    Capsule()
+                        .fill(step <= current ? look.accent : Color.white.opacity(0.18))
+                        .frame(height: 4)
+                }
+            }
+            Text(L("setup_step", current, total))
+                .font(.kcCaption)
+                .foregroundStyle(Palette.onBackdropText)
+                .onBackdrop()
+        }
+        .padding(.bottom, 6)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L("setup_step", current, total))
+    }
+}
+
+extension View {
+    /// The bar's back button goes a step back while there is one; on the first step it leaves the screen.
+    func setupBack(step: Binding<Int>) -> some View {
+        navigationBarBackButtonHidden(step.wrappedValue > 1)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    if step.wrappedValue > 1 {
+                        Button {
+                            withAnimation(.easeOut(duration: 0.2)) { step.wrappedValue -= 1 }
+                        } label: {
+                            Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold))
+                        }
+                        .accessibilityLabel(L("back"))
+                    }
+                }
+            }
+    }
+}
+
+/// A new vault, a step at a time: the master password with its strength, the same password again, then the Secret Key
+/// (`SecretKeyScreen`, step 3).
 private struct CreateScreen: View {
     let onCreated: (String) -> Void
     @EnvironmentObject private var session: Session
+    @State private var step = 1
     @State private var password = ""
     @State private var again = ""
     @State private var busy = false
@@ -162,25 +209,38 @@ private struct CreateScreen: View {
 
     var body: some View {
         SetupForm(title: L("create_vault")) {
-            Text(L("create_intro")).font(.kcCallout).foregroundStyle(Palette.dim)
-            KcField(label: L("master_password"), text: $password, secret: true)
-            if !password.isEmpty {
-                StrengthBar(level: Int(KeycoveCore.passwordStrength(password: password)))
+            SetupSteps(current: step, total: 3)
+            if step == 1 {
+                Text(L("create_intro")).font(.kcCallout).foregroundStyle(Palette.onBackdropText).onBackdrop()
+                KcField(label: L("master_password"), text: $password, secret: true, submitLabel: .next, onSubmit: next)
+                if !password.isEmpty {
+                    StrengthBar(level: Int(KeycoveCore.passwordStrength(password: password)))
+                }
+                Text(L(tooShort ? "password_min" : "password_note"))
+                    .font(.kcCaption)
+                    .foregroundStyle(Palette.onBackdropText).onBackdrop()
+                PrimaryButton(title: L("setup_continue"), enabled: !tooShort, action: next)
+            } else {
+                Text(L("create_again_intro")).font(.kcCallout).foregroundStyle(Palette.onBackdropText).onBackdrop()
+                KcField(
+                    label: L("master_password_again"),
+                    text: $again,
+                    secret: true,
+                    error: mismatch ? L("passwords_differ") : error,
+                    submitLabel: .done,
+                    onSubmit: create,
+                    autofocus: true
+                )
+                PrimaryButton(title: L("create"), busy: busy, enabled: ready, action: create)
             }
-            KcField(
-                label: L("master_password_again"),
-                text: $again,
-                secret: true,
-                error: mismatch ? L("passwords_differ") : error,
-                submitLabel: .done,
-                onSubmit: create
-            )
-            Text(L(tooShort ? "password_min" : "password_note"))
-                .font(.kcCaption)
-                .foregroundStyle(Palette.mute)
-            PrimaryButton(title: L("create"), busy: busy, enabled: ready, action: create)
         }
-        .onChange(of: password) { _, _ in error = nil }
+        .setupBack(step: $step)
+        .onChangeCompat(of: password) { _, _ in error = nil }
+    }
+
+    private func next() {
+        guard !tooShort else { return }
+        withAnimation(.easeOut(duration: 0.2)) { step = 2 }
     }
 
     private func create() {
@@ -208,9 +268,10 @@ private struct SecretKeyScreen: View {
 
     var body: some View {
         SetupForm(title: L("secret_key")) {
-            Text(L("secret_key_intro")).font(.kcCallout).foregroundStyle(Palette.dim)
+            SetupSteps(current: 3, total: 3)
+            Text(L("secret_key_intro")).font(.kcCallout).foregroundStyle(Palette.onBackdropText).onBackdrop()
             SecretKeyCard(secretKey: secretKey)
-            Text(L("secret_key_note")).font(.kcCaption).foregroundStyle(Palette.mute)
+            Text(L("secret_key_note")).font(.kcCaption).foregroundStyle(Palette.onBackdropText).onBackdrop()
             PrimaryButton(title: L("saved_it"), action: onDone)
         }
         .navigationBarBackButtonHidden(true)

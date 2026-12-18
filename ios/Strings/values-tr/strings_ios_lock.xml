@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ios_lock_on_leave">Keycove’dan çıkınca kilitle</string>
+    <string name="ios_lock_on_leave_text">iPhone’u kilitleyince Keycove her zaman hemen kilitlenir.</string>
+    <string name="ios_lock_leave_now">Hemen</string>
+    <string name="ios_lock_leave_seconds">%1$d saniye sonra</string>
+    <string name="ios_lock_leave_minute">1 dakika sonra</string>
+    <string name="ios_lock_leave_minutes">%1$d dakika sonra</string>
+    <string name="ios_lock_leave_never">Hiçbir zaman</string>
+</resources>

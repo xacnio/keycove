@@ -54,6 +54,7 @@ enum BiometricFailure: Error {
 enum Keys {
     private static let secretAccount = "secret_key"
     private static let biometricAccount = "vault_key.biometric"
+    private static let graceAccount = "vault_key.autofill_grace"
     private static var defaults: UserDefaults { Shared.defaults }
 
     private static func base(_ account: String) -> [String: Any] {
@@ -151,8 +152,47 @@ enum Keys {
         defaults.removeObject(forKey: "biometric_vault")
     }
 
+    // MARK: AutoFill grace
+
+    /// Keeps the vault key for the AutoFill extension's next fills until `until`. The system starts a new extension
+    /// process for each fill, so the open vault can't simply stay in memory. Readable only while the iPhone is
+    /// unlocked, never leaves it, and is thrown away when read after the deadline.
+    static func saveGrace(vaultKey: Data, until: Date) {
+        clearGrace()
+        var stamp = until.timeIntervalSince1970.bitPattern.bigEndian
+        var data = Data(bytes: &stamp, count: MemoryLayout<UInt64>.size)
+        data.append(vaultKey)
+        var query = base(graceAccount)
+        query[kSecValueData as String] = data
+        query[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        SecItemAdd(query as CFDictionary, nil)
+    }
+
+    /// The kept vault key while its deadline hasn't passed (never prompts).
+    static func graceKey() -> Data? {
+        var query = base(graceAccount)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+              let data = result as? Data, data.count > MemoryLayout<UInt64>.size else { return nil }
+        let raw = data.prefix(MemoryLayout<UInt64>.size).reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
+        let until = Date(timeIntervalSince1970: Double(bitPattern: raw))
+        // A deadline far ahead means the clock was turned back or the item is not ours: don't trust it either.
+        guard until > Date(), until.timeIntervalSinceNow < 600 else {
+            clearGrace()
+            return nil
+        }
+        return Data(data.dropFirst(MemoryLayout<UInt64>.size))
+    }
+
+    static func clearGrace() {
+        SecItemDelete(base(graceAccount) as CFDictionary)
+    }
+
     /// Everything, when the vault is removed from the phone.
     static func clearAll() {
+        clearGrace()
         clearBiometric()
         SecItemDelete(base(secretAccount) as CFDictionary)
     }

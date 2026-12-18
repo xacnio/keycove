@@ -98,6 +98,22 @@
       <string>Kilitli · %1$d öğe</string>
     </dict>
   </dict>
+  <key>home_site_accounts</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%1$d hesap</string>
+      <key>other</key>
+      <string>%1$d hesap</string>
+    </dict>
+  </dict>
   <key>home_trash_emptied</key>
   <dict>
     <key>NSStringLocalizedFormatKey</key>
@@ -224,6 +240,22 @@
       <string>%1$@ · %2$d sürüm</string>
       <key>other</key>
       <string>%1$@ · %2$d sürüm</string>
+    </dict>
+  </dict>
+  <key>manage_trash_category_count</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%1$d öğe çöp kutusuna taşınacak.</string>
+      <key>other</key>
+      <string>%1$d öğe çöp kutusuna taşınacak.</string>
     </dict>
   </dict>
   <key>settings_sum_trash</key>

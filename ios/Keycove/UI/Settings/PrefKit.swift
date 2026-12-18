@@ -1,7 +1,58 @@
 import SwiftUI
 
-// What the settings pages are built from: a scrolling page, groups of rows in a panel, rows with a coloured symbol, a switch row.
-// (Android's `settings/SettingsKit.kt`.)
+// What the settings pages are built from: a scrolling page, groups of rows in a glass panel, rows with a plain symbol, a
+// switch row, footnotes under panels. (Android's `settings/SettingsKit.kt`.) Like the iPhone's own Settings: one line per
+// row, a short value at its end; one tone for every symbol, so the titles lead; only what can't be undone is red.
+
+/// The few type sizes of the settings, a step under the rest of the app: lists of options read best small and even.
+enum PrefFont {
+    static let title = Font.geist(16, .regular, relativeTo: .body)
+    static let subtitle = Font.geist(13, .regular, relativeTo: .caption)
+    static let value = Font.geist(15, .regular, relativeTo: .callout)
+    static let intro = Font.geist(13, .regular, relativeTo: .footnote)
+}
+
+/// The symbol at the start of a row: plain and large, no box behind it, in the dim tone; red only for danger.
+struct PrefSymbol: View {
+    let name: String
+    let tint: Color
+
+    static let width: CGFloat = 30
+
+    var body: some View {
+        Image(systemName: name)
+            .font(.system(size: 21, weight: .regular))
+            .foregroundStyle(tint == Palette.danger ? Palette.danger : Palette.dim)
+            .frame(width: Self.width, height: 28)
+    }
+}
+
+/// Between rows of a panel, starting where the titles start so the symbols stand in a column.
+struct PrefDivider: View {
+    var body: some View {
+        Rectangle().fill(Palette.line).frame(height: 1).padding(.leading, 14 + PrefSymbol.width + 12)
+    }
+}
+
+/// What explains a panel, under it, right on the backdrop: small, in the brighter tone with a soft shadow.
+struct PrefFootnote: View {
+    let text: String
+    var color: Color = Palette.onBackdropText
+
+    init(_ text: String, color: Color = Palette.onBackdropText) {
+        self.text = text
+        self.color = color
+    }
+
+    var body: some View {
+        Text(text)
+            .font(PrefFont.intro)
+            .foregroundStyle(color)
+            .onBackdrop()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 6)
+    }
+}
 
 /// A settings page: its title in the bar, its content in a scrolling column.
 struct PrefPage<Content: View>: View {
@@ -15,12 +66,12 @@ struct PrefPage<Content: View>: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 22) { content }
+            VStack(alignment: .leading, spacing: 20) { content }
                 .padding(16)
                 .padding(.bottom, 24)
                 .readableWidth()
         }
-        .scrollDismissesKeyboard(.interactively)
+        .dismissesKeyboardOnScroll()
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .keycoveScreen()
@@ -34,7 +85,7 @@ struct PrefIntro: View {
     init(_ text: String) { self.text = text }
 
     var body: some View {
-        Text(text).font(.kcCallout).foregroundStyle(Palette.dim).frame(maxWidth: .infinity, alignment: .leading)
+        PrefFootnote(text)
     }
 }
 
@@ -54,7 +105,7 @@ struct PrefGroup<Content: View>: View {
         VStack(alignment: .leading, spacing: 6) {
             if let label { SectionLabel(label) }
             Panel { content }
-            if let note { Note(text: note, color: Palette.mute) }
+            if let note { PrefFootnote(note) }
         }
     }
 }
@@ -62,19 +113,20 @@ struct PrefGroup<Content: View>: View {
 /// Like `PrefGroup`, red: for what can't be undone.
 struct PrefDangerGroup<Content: View>: View {
     let label: String
+    var note: String?
     private let content: Content
 
-    init(_ label: String, @ViewBuilder content: () -> Content) {
+    init(_ label: String, note: String? = nil, @ViewBuilder content: () -> Content) {
         self.label = label
+        self.note = note
         self.content = content()
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(label.uppercased())
-                .font(.kcLabel).tracking(1).foregroundStyle(Palette.danger.opacity(0.85))
-                .padding(.leading, 4).padding(.top, 4).padding(.bottom, 2)
+            SectionLabel(label, color: Palette.danger)
             Panel { content }
+            if let note { PrefFootnote(note) }
         }
     }
 }
@@ -92,6 +144,9 @@ struct PrefRow<Trailing: View>: View {
     var subtitle: String?
     var detail: String?
     var detailColor: Color = Palette.mute
+    /// A short value at the row's end, before what trails it, on one line ("On", "Version 0.1.0").
+    var value: String?
+    var valueColor: Color = Palette.dim
     let symbol: String
     let tint: Color
     var titleColor: Color = Palette.text
@@ -101,6 +156,7 @@ struct PrefRow<Trailing: View>: View {
 
     init(
         title: String, subtitle: String? = nil, detail: String? = nil, detailColor: Color = Palette.mute,
+        value: String? = nil, valueColor: Color = Palette.dim,
         symbol: String, tint: Color, titleColor: Color = Palette.text, enabled: Bool = true,
         action: (() -> Void)? = nil, @ViewBuilder trailing: () -> Trailing
     ) {
@@ -108,6 +164,8 @@ struct PrefRow<Trailing: View>: View {
         self.subtitle = subtitle
         self.detail = detail
         self.detailColor = detailColor
+        self.value = value
+        self.valueColor = valueColor
         self.symbol = symbol
         self.tint = tint
         self.titleColor = titleColor
@@ -125,26 +183,27 @@ struct PrefRow<Trailing: View>: View {
     }
 
     private var row: some View {
-        HStack(spacing: 14) {
-            Image(systemName: symbol)
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(tint)
-                .frame(width: 32, height: 32)
-                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(tint.opacity(0.15)))
+        HStack(spacing: 12) {
+            PrefSymbol(name: symbol, tint: tint)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.kcBodyMedium).foregroundStyle(enabled ? titleColor : Palette.mute)
+                Text(title).font(PrefFont.title).foregroundStyle(enabled ? titleColor : Palette.mute)
+                    .lineLimit(value == nil ? 2 : 1)
                 if let subtitle {
-                    Text(subtitle).font(.kcCaption).foregroundStyle(Palette.mute).multilineTextAlignment(.leading)
+                    Text(subtitle).font(PrefFont.subtitle).foregroundStyle(Palette.dim).multilineTextAlignment(.leading)
                 }
                 if let detail {
-                    Text(detail).font(.kcCaption).foregroundStyle(detailColor).multilineTextAlignment(.leading)
+                    Text(detail).font(PrefFont.subtitle).foregroundStyle(detailColor).multilineTextAlignment(.leading)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .layoutPriority(1)
+            if let value {
+                Text(value).font(PrefFont.value).foregroundStyle(valueColor).lineLimit(1).truncationMode(.tail)
+            }
             trailing
         }
-        .padding(.horizontal, 16).padding(.vertical, 12)
-        .frame(minHeight: 60)
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .frame(minHeight: 52)
         .contentShape(Rectangle())
     }
 }
@@ -152,10 +211,12 @@ struct PrefRow<Trailing: View>: View {
 extension PrefRow where Trailing == EmptyView {
     init(
         title: String, subtitle: String? = nil, detail: String? = nil, detailColor: Color = Palette.mute,
+        value: String? = nil, valueColor: Color = Palette.dim,
         symbol: String, tint: Color, titleColor: Color = Palette.text, enabled: Bool = true, action: (() -> Void)? = nil
     ) {
         self.init(
-            title: title, subtitle: subtitle, detail: detail, detailColor: detailColor, symbol: symbol, tint: tint,
+            title: title, subtitle: subtitle, detail: detail, detailColor: detailColor, value: value, valueColor: valueColor,
+            symbol: symbol, tint: tint,
             titleColor: titleColor, enabled: enabled, action: action
         ) { EmptyView() }
     }
@@ -172,23 +233,19 @@ struct PrefSwitchRow: View {
 
     var body: some View {
         Toggle(isOn: $isOn) {
-            HStack(spacing: 14) {
-                Image(systemName: symbol)
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(tint)
-                    .frame(width: 32, height: 32)
-                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(tint.opacity(0.15)))
+            HStack(spacing: 12) {
+                PrefSymbol(name: symbol, tint: tint)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.kcBodyMedium).foregroundStyle(Palette.text)
+                    Text(title).font(PrefFont.title).foregroundStyle(Palette.text)
                     if let subtitle {
-                        Text(subtitle).font(.kcCaption).foregroundStyle(Palette.mute).multilineTextAlignment(.leading)
+                        Text(subtitle).font(PrefFont.subtitle).foregroundStyle(Palette.dim).multilineTextAlignment(.leading)
                     }
                 }
             }
         }
         .tint(look.accent)
-        .padding(.horizontal, 16).padding(.vertical, 12)
-        .frame(minHeight: 60)
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .frame(minHeight: 52)
     }
 }
 

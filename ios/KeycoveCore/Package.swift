@@ -9,7 +9,7 @@ import PackageDescription
 // never gets in the way.
 let package = Package(
     name: "KeycoveCore",
-    platforms: [.iOS(.v17)],
+    platforms: [.iOS(.v15)],
     products: [
         .library(name: "KeycoveCore", targets: ["KeycoveCore"]),
     ],

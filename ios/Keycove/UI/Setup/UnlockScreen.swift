@@ -43,11 +43,11 @@ struct UnlockScreen: View {
                 AppLogo(size: 68).padding(.top, 72)
                 Text(L("welcome_back"))
                     .font(.kcTitle)
-                    .foregroundStyle(Palette.text)
+                    .foregroundStyle(Palette.text).onBackdrop()
                     .padding(.top, 20)
                 Text(subtitle ?? L("unlock_hint"))
                     .font(.kcCallout)
-                    .foregroundStyle(Palette.dim)
+                    .foregroundStyle(Palette.onBackdropText).onBackdrop()
                     .multilineTextAlignment(.center)
                     .padding(.top, 6)
                 VStack(spacing: 14) {
@@ -60,7 +60,7 @@ struct UnlockScreen: View {
                         onSubmit: needsSecretKey ? nil : unlock
                     )
                     if needsSecretKey {
-                        Note(text: L("ios_unlock_secret_key_hint"))
+                        Note(text: L("ios_unlock_secret_key_hint")).onBackdrop()
                         KcField(
                             label: L("secret_key"),
                             text: $secretKeyText,
@@ -92,7 +92,7 @@ struct UnlockScreen: View {
                 } label: {
                     Text(L("reset_link"))
                         .font(.kcCaption)
-                        .foregroundStyle(Palette.mute)
+                        .foregroundStyle(Palette.onBackdropText).onBackdrop()
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 12).padding(.vertical, 8)
                 }
@@ -103,7 +103,7 @@ struct UnlockScreen: View {
             .padding(.bottom, 24)
             .readableWidth(480)
         }
-        .scrollDismissesKeyboard(.interactively)
+        .dismissesKeyboardOnScroll()
         .keycoveScreen()
         .sheet(isPresented: $resetting) { ResetSheet() }
         .onAppear {
@@ -111,7 +111,7 @@ struct UnlockScreen: View {
             biometricReady = Biometric.canUnlock()
             if biometricReady { unlockWithBiometrics() }
         }
-        .onChange(of: phase) { old, new in
+        .onChangeCompat(of: phase) { old, new in
             if new == .background { wasInBackground = true }
             // Back from the background (not from the system's own prompt): ask for the face again.
             if new == .active, old != .active, wasInBackground {
@@ -121,7 +121,7 @@ struct UnlockScreen: View {
                 if biometricReady { unlockWithBiometrics() }
             }
         }
-        .onChange(of: password) { _, _ in error = nil }
+        .onChangeCompat(of: password) { _, _ in error = nil }
     }
 
     private func unlockWithBiometrics() {
@@ -194,11 +194,11 @@ struct ResetSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        StackNavigation {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    Text(L("reset_warning")).font(.kcCallout).foregroundStyle(Palette.dim)
-                    Text(L("reset_type", word)).font(.kcCallout).foregroundStyle(Palette.text)
+                    Text(L("reset_warning")).font(.kcCallout).foregroundStyle(Palette.onBackdropText).onBackdrop()
+                    Text(L("reset_type", word)).font(.kcCallout).foregroundStyle(Palette.text).onBackdrop()
                     KcField(label: word, text: $typed, capitalization: .characters, submitLabel: .done)
                     PrimaryButton(title: L("reset"), enabled: ready) {
                         guard ready else { return }
@@ -214,8 +214,7 @@ struct ResetSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .keycoveScreen()
         }
-        .presentationDetents([.medium, .large])
-        .presentationBackground(Palette.background)
+        .sheetLook([.medium, .large], background: Palette.background)
         .preferredColorScheme(.dark)
     }
 }

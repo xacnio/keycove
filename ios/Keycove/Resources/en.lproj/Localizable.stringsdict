@@ -98,6 +98,22 @@
       <string>Locked · %1$d items</string>
     </dict>
   </dict>
+  <key>home_site_accounts</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%1$d account</string>
+      <key>other</key>
+      <string>%1$d accounts</string>
+    </dict>
+  </dict>
   <key>home_trash_emptied</key>
   <dict>
     <key>NSStringLocalizedFormatKey</key>
@@ -224,6 +240,22 @@
       <string>%1$@ · %2$d version</string>
       <key>other</key>
       <string>%1$@ · %2$d versions</string>
+    </dict>
+  </dict>
+  <key>manage_trash_category_count</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%1$d item goes to the trash.</string>
+      <key>other</key>
+      <string>%1$d items go to the trash.</string>
     </dict>
   </dict>
   <key>settings_sum_trash</key>

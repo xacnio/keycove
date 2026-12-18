@@ -1,9 +1,9 @@
 import SwiftUI
 import KeycoveCore
 
-/// Drive holds a different vault than this phone's: sync stops until the person picks one. Keeping this vault deletes the
-/// other one from Drive; using the other vault opens it with its master password and Secret Key and puts it in this one's place.
-/// (Android's `VaultConflictDialog`.)
+/// The sync provider holds a different vault than this phone's: sync stops until the person picks one. Keeping this vault
+/// deletes the other one from the provider; using the other vault opens it with its master password and Secret Key and puts
+/// it in this one's place. (Android's `VaultConflictDialog`.)
 struct VaultConflictSheet: View {
     @ObservedObject private var sync = CloudSync.shared
     @Environment(\.look) private var look
@@ -32,7 +32,7 @@ struct VaultConflictSheet: View {
         }
         .keycoveScreen()
         .interactiveDismissDisabled()
-        .onChange(of: sync.status.conflict.first?.id) { _, _ in
+        .onChangeCompat(of: sync.status.conflict.first?.vaultId) { _, _ in
             step = .choose
             error = nil
         }
@@ -47,11 +47,11 @@ struct VaultConflictSheet: View {
     }
 
     @ViewBuilder
-    private func content(_ other: CloudSync.OtherVault) -> some View {
+    private func content(_ other: OtherVault) -> some View {
         switch step {
         case .choose:
-            let when = driveTime(other.modified).map { relativeTime($0) } ?? ""
-            Text(L("conflict_text", Lp("conflict_devices", other.devices), when))
+            let when = remoteTime(other.modified).map { relativeTime($0) } ?? ""
+            Text(L("conflict_text", Lp("conflict_devices", Int(other.devices)), when))
                 .font(.kcCallout).foregroundStyle(Palette.dim)
             ChoiceRow(symbol: "checkmark.icloud", tint: Palette.success, title: L("conflict_keep"), text: L("conflict_keep_text"), enabled: !busy) {
                 step = .keep
@@ -167,7 +167,7 @@ private struct VaultConflictModifier: ViewModifier {
 }
 
 extension View {
-    /// Shows the "another vault is in this Google account" choice over the open vault while there is one.
+    /// Shows the "another vault is in this account" choice over the open vault while there is one.
     func vaultConflictSheet() -> some View {
         modifier(VaultConflictModifier())
     }

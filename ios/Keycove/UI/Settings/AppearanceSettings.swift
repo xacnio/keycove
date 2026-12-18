@@ -1,5 +1,4 @@
 import SwiftUI
-import PhotosUI
 import ImageIO
 import KeycoveCore
 
@@ -9,7 +8,6 @@ struct AppearanceSettingsPage: View {
     @ObservedObject private var lookModel = Look.shared
     @Environment(\.look) private var colors
     @State private var icon: AppIcons.Icon?
-    @State private var pickerItem: PhotosPickerItem?
 
     var body: some View {
         PrefPage(title: L("section_appearance")) {
@@ -70,7 +68,7 @@ struct AppearanceSettingsPage: View {
                                 .overlay(Circle().stroke(selected ? Color(rgb: accent.rgb) : .clear, lineWidth: 2))
                             Text(prefAccentName(accent.id))
                                 .font(.kcLabel)
-                                .foregroundStyle(selected ? Palette.text : Palette.mute)
+                                .foregroundStyle(selected ? Palette.text : Palette.dim)
                                 .lineLimit(1)
                         }
                         .frame(maxWidth: .infinity)
@@ -97,9 +95,7 @@ struct AppearanceSettingsPage: View {
                             choose(option)
                         } label: {
                             VStack(spacing: 6) {
-                                Image(option.preview)
-                                    .resizable()
-                                    .scaledToFit()
+                                PrefIconThumb(name: option.preview)
                                     .frame(width: 56, height: 56)
                                     .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
                                     .padding(3)
@@ -109,7 +105,7 @@ struct AppearanceSettingsPage: View {
                                     )
                                 Text(option.label)
                                     .font(.kcLabel)
-                                    .foregroundStyle(selected ? Palette.text : Palette.mute)
+                                    .foregroundStyle(selected ? Palette.text : Palette.dim)
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.8)
                             }
@@ -123,7 +119,7 @@ struct AppearanceSettingsPage: View {
                 }
                 Text(AppIcons.supportsChange ? L("app_icon_note") : L("ios_icon_unsupported"))
                     .font(.kcCaption)
-                    .foregroundStyle(Palette.mute)
+                    .foregroundStyle(Palette.dim)
             }
             .padding(16)
         }
@@ -158,7 +154,8 @@ struct AppearanceSettingsPage: View {
                         PrefWallpaperTile(label: prefBackdropName(id), selected: wallpaper == .clouds(id), action: {
                             lookModel.setWallpaper(id)
                         }) {
-                            PrefCloudsPreview(backdrop: id, colors: colors)
+                            // Flattened into one picture: a dozen soft gradients per tile are slow to draw as layers.
+                            PrefCloudsPreview(backdrop: id, colors: colors).drawingGroup()
                         }
                     }
                     ForEach(Look.photos, id: \.self) { id in
@@ -168,7 +165,7 @@ struct AppearanceSettingsPage: View {
                             PrefPicturePreview(wallpaper: .photo(id), version: 0)
                         }
                     }
-                    PhotosPicker(selection: $pickerItem, matching: .images) {
+                    PhotoPickerButton(onPick: choosePicture) {
                         PrefWallpaperTile(label: L("your_picture"), selected: customName != nil, action: nil) {
                             if customName != nil {
                                 PrefPicturePreview(wallpaper: wallpaper, version: lookModel.pictureVersion)
@@ -202,15 +199,15 @@ struct AppearanceSettingsPage: View {
             }
             .padding(16)
         }
-        .onChange(of: pickerItem) { _, item in
-            guard let item else { return }
-            Task { @MainActor in
-                if let data = try? await item.loadTransferable(type: Data.self) {
-                    if let problem = Look.shared.choosePicture(data) { Toaster.shared.show(problem) }
-                } else {
-                    Toaster.shared.show(L("picture_unreadable"))
-                }
-                pickerItem = nil
+    }
+
+    /// The picture chosen as the background, or why it can't be.
+    private func choosePicture(_ photo: PickedPhoto) {
+        Task { @MainActor in
+            if let data = await photo.data() {
+                if let problem = Look.shared.choosePicture(data) { Toaster.shared.show(problem) }
+            } else {
+                Toaster.shared.show(L("picture_unreadable"))
             }
         }
     }
@@ -250,9 +247,12 @@ private struct PrefWallpaperTile<Preview: View>: View {
     private var content: some View {
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         return VStack(spacing: 6) {
-            preview
+            // The tile's own size comes first; the preview fills it and is cut to it, so a wide picture can't push the
+            // tile out of its column.
+            Color.clear
                 .frame(maxWidth: .infinity)
                 .aspectRatio(1.5, contentMode: .fit)
+                .overlay { preview }
                 .clipShape(shape)
                 .overlay(shape.stroke(selected ? look.accent : Palette.line, lineWidth: selected ? 2 : 1))
                 .overlay(alignment: .topTrailing) {
@@ -265,7 +265,7 @@ private struct PrefWallpaperTile<Preview: View>: View {
                 }
             Text(label)
                 .font(.kcLabel)
-                .foregroundStyle(selected ? Palette.text : Palette.mute)
+                .foregroundStyle(selected ? Palette.text : Palette.dim)
                 .lineLimit(1)
         }
         .contentShape(Rectangle())
@@ -308,6 +308,13 @@ private struct PrefPicturePreview: View {
     let version: Int
     @State private var image: UIImage?
 
+    init(wallpaper: Look.Wallpaper, version: Int) {
+        self.wallpaper = wallpaper
+        self.version = version
+        // One already made shows at once, without a blank first frame.
+        _image = State(initialValue: PrefThumbnails.cached(wallpaper))
+    }
+
     var body: some View {
         ZStack {
             Palette.field
@@ -325,6 +332,10 @@ private struct PrefPicturePreview: View {
 /// Small pictures for the grid, kept by name. (Not `Look`'s own cache, which holds the one the screen draws.)
 private enum PrefThumbnails {
     private static let cache = NSCache<NSString, UIImage>()
+
+    static func cached(_ wallpaper: Look.Wallpaper) -> UIImage? {
+        cache.object(forKey: "\(wallpaper)" as NSString)
+    }
 
     static func load(_ wallpaper: Look.Wallpaper) async -> UIImage? {
         let key = "\(wallpaper)" as NSString
@@ -368,9 +379,9 @@ private struct PrefLevelRow: View {
         let shown = live ?? Double(value)
         VStack(spacing: 2) {
             HStack {
-                Text(label).font(.kcCallout).foregroundStyle(Palette.text)
+                Text(label).font(PrefFont.title).foregroundStyle(Palette.text)
                 Spacer()
-                Text("\(Int(shown.rounded()))%").font(.geistMono(13)).foregroundStyle(Palette.mute)
+                Text("\(Int(shown.rounded()))%").font(.geistMono(13)).foregroundStyle(Palette.dim)
             }
             Slider(
                 value: Binding(get: { live ?? Double(value) }, set: { next in
@@ -387,5 +398,45 @@ private struct PrefLevelRow: View {
             }
             .tint(look.accent)
         }
+    }
+}
+
+/// An app icon's preview, decoded and drawn at its small size off the main thread once, then kept.
+private struct PrefIconThumb: View {
+    let name: String
+    @State private var image: UIImage?
+    @Environment(\.displayScale) private var scale
+
+    init(name: String) {
+        self.name = name
+        _image = State(initialValue: PrefIconThumbs.cache.object(forKey: name as NSString))
+    }
+
+    var body: some View {
+        ZStack {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFit()
+            } else {
+                Palette.field
+            }
+        }
+        .task(id: name) {
+            guard image == nil else { return }
+            image = await PrefIconThumbs.load(name, side: 56 * scale)
+        }
+    }
+}
+
+private enum PrefIconThumbs {
+    static let cache = NSCache<NSString, UIImage>()
+
+    static func load(_ name: String, side: CGFloat) async -> UIImage? {
+        if let cached = cache.object(forKey: name as NSString) { return cached }
+        let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+            guard let full = UIImage(named: name) else { return nil }
+            return full.preparingThumbnail(of: CGSize(width: side, height: side)) ?? full
+        }.value
+        if let image { cache.setObject(image, forKey: name as NSString) }
+        return image
     }
 }

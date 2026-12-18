@@ -2,27 +2,39 @@ import SwiftUI
 import KeycoveCore
 
 /// One category of the vault as a list: everything, favorites, the codes, one kind or one tag. The title opens the category
-/// grid to move to another. Cards are grouped by bank and can be filtered; the Authenticator list shows live codes.
+/// grid to move to another. Cards are grouped by bank and can be filtered; the Authenticator category shows its live codes
+/// as a grid of cards (or as the list).
 /// (Android's `CategoryList`.)
 struct CategoryListScreen: View {
     @EnvironmentObject private var session: Session
     @EnvironmentObject private var router: Router
-    @StateObject private var places = HomePlaces()
+    @ObservedObject private var places = HomePlaces.shared
+    @StateObject private var memo = HomeListMemo()
+    /// Code cards across, from the list's width.
+    @State private var codeColumns = 2
     @State private var current: String
     @State private var query = ""
+    /// What the list is filtered by: the query, a moment after the typing stops.
+    @State private var filter = ""
     @State private var sort = HomeCategory.sort
     @State private var cardFilter = HomeCardFilter.all
     @State private var adding = false
+    @State private var searchActive = false
+    /// Bumped by the bar's Search: the cursor goes in the search field.
+    @State private var searchRequest = 0
     @State private var switching = false
     @State private var undo: Item?
+    /// The Authenticator category as cards (the default) or as the list.
+    @AppStorage("home_codes_grid") private var codesGrid = true
 
     init(category: String) {
         _current = State(initialValue: HomeCategory.normalized(category))
     }
 
     private var label: String { HomeCategory.label(current) }
-    private var searching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
+    private var searching: Bool { !filter.trimmingCharacters(in: .whitespaces).isEmpty }
     private var isCards: Bool { HomeCategory.kindOf(current) == "card" }
+    private var isCodes: Bool { current == HomeCategory.codes }
 
     /// The kind a new item starts as: the open category's, or an authenticator in the codes list.
     private var newKind: String? {
@@ -30,35 +42,60 @@ struct CategoryListScreen: View {
         return HomeCategory.kindOf(current)
     }
 
+    private var layout: HomeListMemo.Layout {
+        if isCards { return .cards }
+        return isCodes && codesGrid ? .grid : .sites
+    }
+
     var body: some View {
-        let inCategory = session.all.filter { HomeCategory.accepts(current, $0) }
-        let shown = inCategory.filter { (isCards ? cardFilter.keeps($0) : true) && $0.homeMatches(query) }
+        let list = memo.output(HomeListMemo.Input(
+            items: session.all, category: current, filter: filter, sort: sort,
+            cardFilter: isCards ? cardFilter : .all, layout: layout
+        ))
         List {
-            HomeListHeader(label: searching ? L("home_results") : label, count: shown.count, sort: $sort)
-            if isCards && !searching && !inCategory.isEmpty {
+            HomeListHeader(label: searching ? L("home_results") : label, count: list.shown.count, sort: $sort)
+            if isCards && !searching && !list.categoryEmpty {
                 cardFilters
             }
             if current == HomeCategory.all && !searching && places.section.state == "locked" && places.section.lockedCount > 0 {
                 HomeLockedNote(count: places.section.lockedCount) { router.push(.section) }
             }
-            if shown.isEmpty {
+            if list.shown.isEmpty {
                 HomeEmptyList(vaultEmpty: session.all.isEmpty, searching: searching)
             } else if isCards {
-                cardGroups(homeSorted(shown, sort))
+                cardGroups(list.groups)
+            } else if isCodes && codesGrid {
+                HomeCodeGrid(items: list.shown, columns: codeColumns, onTrash: trash)
             } else {
-                ForEach(homeSorted(shown, sort), id: \.id) { item in
-                    HomeListRow(item: item, codes: current == HomeCategory.codes, onTrash: trash)
-                }
+                HomeSiteRows(entries: list.entries, openAll: searching, codes: isCodes, onTrash: trash)
             }
         }
+        // A search lists every login under its site: a fresh list from its top rather than one that jumps.
+        .id(searching)
         .listStyle(.plain)
-        .scrollContentBackground(.hidden)
+        .hidesScrollBackground()
+        .homeSelection()
+        .scrollThumb(searching)
+        .background(GeometryReader { proxy in
+            Color.clear
+                .onAppear { measure(proxy.size.width) }
+                .onChangeCompat(of: proxy.size.width) { _, width in measure(width) }
+        })
         .readableWidth()
-        .scrollDismissesKeyboard(.interactively)
-        .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 84) }
+        .dismissesKeyboardOnScroll()
+        .safeAreaInset(edge: .bottom) { Color.clear.frame(height: router.regular ? 84 : HomeNavBar.inset) }
         .keycoveScreen()
         .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: L("home_search_in", label))
+        .homeSearchable(text: $query, isPresented: $searchActive, placement: .navigationBarDrawer(displayMode: .automatic), prompt: L("home_search_in", label))
+        .homeSearchFocus(request: searchRequest, isPresented: $searchActive)
+        // The list filters once typing pauses, so each key doesn't redraw it; an emptied field shows everything at once.
+        .task(id: query) {
+            if !query.trimmingCharacters(in: .whitespaces).isEmpty {
+                try? await Task.sleep(nanoseconds: 150_000_000)
+                if Task.isCancelled { return }
+            }
+            filter = query
+        }
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Button { switching = true } label: {
@@ -72,7 +109,28 @@ struct CategoryListScreen: View {
                 .accessibilityLabel(L("home_switch_category"))
             }
         }
-        .overlay(alignment: .bottomTrailing) { HomeAddButton { adding = true } }
+        // Not while searching: the search field's close button takes that corner (see the home screen).
+        .toolbarItem(.topBarTrailing, if: isCodes && !searchActive) {
+            Button {
+                withAnimation(.easeOut(duration: 0.2)) { codesGrid.toggle() }
+            } label: {
+                Image(systemName: codesGrid ? "list.bullet" : "square.grid.2x2")
+            }
+            .accessibilityLabel(L(codesGrid ? "codes_view_list" : "codes_view_grid"))
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if router.regular { HomeAddButton { adding = true } }
+        }
+        .overlay(alignment: .bottom) {
+            if !router.regular {
+                HomeNavBar(
+                    selected: searchActive || searching ? .search : .vault,
+                    onVault: { router.popToRoot() },
+                    onSearch: { searchRequest += 1 },
+                    onAdd: { adding = true }
+                )
+            }
+        }
         .homeUndoBar(item: $undo)
         .sheet(isPresented: $adding) {
             HomeAddItemSheet(first: newKind) { kind in
@@ -94,8 +152,11 @@ struct CategoryListScreen: View {
                 onNavigate: { router.push($0) }
             )
         }
-        .onAppear { places.refresh() }
-        .onReceive(session.$all) { _ in places.refresh() }
+    }
+
+    private func measure(_ width: CGFloat) {
+        let columns = HomeCodeGrid.columns(width: width)
+        if columns != codeColumns { codeColumns = columns }
     }
 
     // MARK: Cards
@@ -116,33 +177,13 @@ struct CategoryListScreen: View {
 
     /// The cards of one bank after another, the unnamed last.
     @ViewBuilder
-    private func cardGroups(_ cards: [Item]) -> some View {
-        let groups = Self.group(cards)
+    private func cardGroups(_ groups: [HomeListMemo.CardGroup]) -> some View {
         ForEach(groups, id: \.name) { group in
             HomeListHeading(name: group.name.isEmpty ? L("home_other_bank") : group.name, count: group.items.count)
             ForEach(group.items, id: \.id) { item in
                 HomeListRow(item: item, onTrash: trash)
             }
         }
-    }
-
-    private struct CardGroup {
-        let name: String
-        let items: [Item]
-    }
-
-    /// Grouped by issuer, banks A–Z with the unnamed last; each group keeps the list's order.
-    private static func group(_ cards: [Item]) -> [CardGroup] {
-        var order: [String] = []
-        var byName: [String: [Item]] = [:]
-        for item in cards {
-            let name = item.card?.issuer?.trimmingCharacters(in: .whitespaces) ?? ""
-            if byName[name] == nil { order.append(name) }
-            byName[name, default: []].append(item)
-        }
-        let named = order.filter { !$0.isEmpty }.sorted { $0.lowercased() < $1.lowercased() }
-        let names = named + (order.contains("") ? [""] : [])
-        return names.map { CardGroup(name: $0, items: byName[$0] ?? []) }
     }
 
     private func trash(_ item: Item) {

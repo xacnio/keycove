@@ -1,7 +1,6 @@
 import SwiftUI
 import UIKit
 import AVFoundation
-import PhotosUI
 import Vision
 
 // Scanning the QR code a site shows for two-factor setup: with the camera, or from a picture in Photos.
@@ -58,7 +57,6 @@ struct QrScannerSheet: View {
     @State private var access = AVCaptureDevice.authorizationStatus(for: .video)
     @State private var cameraFailed = false
     @State private var problem: String?
-    @State private var photo: PhotosPickerItem?
     @State private var working = false
 
     var body: some View {
@@ -89,13 +87,6 @@ struct QrScannerSheet: View {
             guard problem != nil else { return }
             try? await Task.sleep(nanoseconds: 3_500_000_000)
             if !Task.isCancelled { problem = nil }
-        }
-        .onChange(of: photo) { _, item in
-            guard let item else { return }
-            Task {
-                await read(item)
-                photo = nil
-            }
         }
     }
 
@@ -145,7 +136,7 @@ struct QrScannerSheet: View {
                     .multilineTextAlignment(.center)
                     .shadow(color: .black.opacity(0.6), radius: 3)
             }
-            PhotosPicker(selection: $photo, matching: .images) {
+            PhotoPickerButton(onPick: { photo in Task { await read(photo) } }) {
                 HStack(spacing: 8) {
                     if working { ProgressView().tint(.white) } else { Image(systemName: "photo.on.rectangle") }
                     Text(L("ios_scan_photo")).font(.kcButton)
@@ -179,10 +170,10 @@ struct QrScannerSheet: View {
     }
 
     /// A QR code in a picture the person chose.
-    private func read(_ item: PhotosPickerItem) async {
+    private func read(_ photo: PickedPhoto) async {
         working = true
         defer { working = false }
-        guard let data = try? await item.loadTransferable(type: Data.self) else {
+        guard let data = await photo.data() else {
             problem = ScanProblem.noQr.text
             return
         }

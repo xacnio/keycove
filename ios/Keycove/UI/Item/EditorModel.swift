@@ -26,14 +26,20 @@ final class EditorModel: ObservableObject {
         return form.tidy() != original.tidy()
     }
 
-    func load(id: String?, kind: String?, session: Session) async {
+    func load(id: String?, kind: String?, site: String? = nil, session: Session) async {
         guard form == nil else { return }
         knownTags = (try? KeycoveCore.tags()) ?? []
         do {
-            let start = try await session.work { () -> ItemInput in
+            var start = try await session.work { () -> ItemInput in
                 if let id { return try KeycoveCore.itemFull(id: id).input }
                 return try KeycoveCore.newItem(kind: kind ?? "login")
             }.tidy()
+            // Another account for a site: its name and the address its logins use.
+            if id == nil, let site {
+                let logins = session.all.filter { $0.site == site }
+                start.title = HomeSiteEntry.name(of: site, logins: logins)
+                start.urls = [logins.lazy.compactMap(\.urls.first).first ?? "https://" + site]
+            }
             form = start
             original = start
             info = KeycoveCore.kindInfo(kind: start.kind)

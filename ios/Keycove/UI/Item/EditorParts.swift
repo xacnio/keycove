@@ -29,13 +29,19 @@ struct EditField: View {
 
     @State private var text = ""
     @State private var shown = false
-    @FocusState private var focused: Bool
+    @FocusState private var plainFocused: Bool
+    @State private var secretFocused = false
     @Environment(\.look) private var look
+
+    /// A secret is one UIKit field whose dots come and go (`SecretTextField`), so showing it never loses what was typed;
+    /// a shown secret of several lines takes the growing field.
+    private var usesSecretField: Bool { secret && (!multiline || !shown) }
+    private var focused: Bool { usesSecretField ? secretFocused : plainFocused }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(label).font(.kcCaption).foregroundStyle(focused ? look.accentText : Palette.mute)
+                Text(label).font(.kcCaption).foregroundStyle(focused ? look.accentText : Palette.dim)
                 HStack(spacing: 4) {
                     input
                     if secret {
@@ -52,13 +58,9 @@ struct EditField: View {
                 }
             }
             .padding(.horizontal, 14).padding(.vertical, 10)
-            .background(RoundedRectangle(cornerRadius: fieldRadius, style: .continuous).fill(Palette.field))
-            .overlay(
-                RoundedRectangle(cornerRadius: fieldRadius, style: .continuous)
-                    .stroke(error != nil ? Palette.danger : (focused ? look.accent : Palette.line), lineWidth: 1)
-            )
+            .fieldGlass(focused: focused, error: error != nil)
             .contentShape(Rectangle())
-            .onTapGesture { focused = true }
+            .onTapGesture { if usesSecretField { secretFocused = true } else { plainFocused = true } }
             if let error {
                 Note(text: error, color: Palette.danger)
             } else if let supporting {
@@ -66,11 +68,11 @@ struct EditField: View {
             }
         }
         .onAppear { text = show(value) }
-        .onChange(of: value) { _, new in
+        .onChangeCompat(of: value) { _, new in
             let shownText = show(new)
             if shownText != text { text = shownText }
         }
-        .onChange(of: text) { _, typed in
+        .onChangeCompat(of: text) { _, typed in
             guard let next = accept(typed, value) else {
                 text = show(value)
                 return
@@ -87,11 +89,30 @@ struct EditField: View {
     }
 
     @ViewBuilder private var input: some View {
+        if usesSecretField {
+            SecretTextField(
+                text: $text,
+                secure: !shown,
+                placeholder: hint.flatMap { !$0.isEmpty && $0 != label ? $0 : nil },
+                font: .scaled(mono ? "GeistMono-Medium" : "Geist-Regular", size: mono ? 15 : 16),
+                textColor: UIColor(Palette.text),
+                placeholderColor: UIColor(Palette.mute),
+                tint: UIColor(look.accent),
+                keyboard: keyboard,
+                returnKey: onSubmit == nil ? .next : .done,
+                focused: $secretFocused,
+                onSubmit: onSubmit
+            )
+            .frame(minHeight: 22)
+        } else {
+            plainInput
+        }
+    }
+
+    @ViewBuilder private var plainInput: some View {
         Group {
-            if secret && !shown {
-                SecureField("", text: $text, prompt: prompt)
-            } else if multiline {
-                TextField("", text: $text, prompt: prompt, axis: .vertical).lineLimit(3...14)
+            if multiline {
+                GrowingTextField(text: $text, prompt: prompt, lines: 3...14)
             } else {
                 TextField("", text: $text, prompt: prompt)
             }
@@ -101,7 +122,7 @@ struct EditField: View {
         .keyboardType(keyboard)
         .textInputAutocapitalization(capitalization)
         .autocorrectionDisabled()
-        .focused($focused)
+        .focused($plainFocused)
         .submitLabel(onSubmit == nil ? (multiline ? .return : .next) : .done)
         .onSubmit { onSubmit?() }
     }
@@ -216,8 +237,7 @@ struct FieldKindPicker: View {
             .padding(.horizontal, 12).padding(.bottom, 16)
         }
         .background(Palette.surface)
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
+        .sheetLook([.medium, .large], indicator: true)
     }
 }
 
@@ -374,8 +394,7 @@ struct AddAppSheet: View {
             .padding(20)
         }
         .background(Palette.surface)
-        .presentationDetents([.large])
-        .presentationDragIndicator(.visible)
+        .sheetLook([.large], indicator: true)
         .onAppear {
             if platform == nil { platform = platforms.first { $0.key == "ios" } ?? platforms.first }
         }
@@ -439,7 +458,6 @@ struct KindPickerSheet: View {
             .padding(.horizontal, 12).padding(.bottom, 16)
         }
         .background(Palette.surface)
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
+        .sheetLook([.medium, .large], indicator: true)
     }
 }

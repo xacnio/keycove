@@ -80,6 +80,12 @@ private struct FormRow: View {
                     known: model.knownTags
                 )
             }
+        } else if field.style == "choice" && field.options.count > 4 {
+            // A long list (a server's protocol) is a menu, grouped, rather than a wall of chips.
+            VStack(alignment: .leading, spacing: 8) {
+                SectionLabel(field.label).padding(.top, 4)
+                ChoiceMenu(field: field, selected: form.read(field.key)) { model.set(form.write(field.key, $0)) }
+            }
         } else if field.style == "choice" {
             VStack(alignment: .leading, spacing: 8) {
                 SectionLabel(field.label).padding(.top, 4)
@@ -253,7 +259,8 @@ private struct SshKeyHint: View {
     }
 
     var body: some View {
-        Group {
+        // Never empty: an empty Group drops its modifiers, and the task below would never run.
+        ZStack(alignment: .leading) {
             if let key = info {
                 if key.unreadable {
                     ItemHint(text: L("itm_ssh_unreadable"), color: Palette.warn)
@@ -262,6 +269,8 @@ private struct SshKeyHint: View {
                 } else {
                     ItemHint(text: [key.keyType, key.fingerprint].filter { !$0.isEmpty }.joined(separator: " · "), color: Palette.dim)
                 }
+            } else {
+                Color.clear.frame(height: 0)
             }
         }
         .task(id: Query(key: privateKey, passphrase: passphrase)) {
@@ -309,7 +318,8 @@ private struct CertificateHint: View {
     }
 
     var body: some View {
-        Group {
+        // Never empty: an empty Group drops its modifiers, and the task below would never run.
+        ZStack(alignment: .leading) {
             if let info {
                 if let problem = info.error {
                     ItemHint(text: problem, color: Palette.warn)
@@ -328,6 +338,8 @@ private struct CertificateHint: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 4)
                 }
+            } else {
+                Color.clear.frame(height: 0)
             }
         }
         .task(id: Query(certificate: certificate, chain: chain, privateKey: privateKey, password: password)) {
@@ -455,14 +467,19 @@ private struct CardPreview: View {
     let found: CardInfo
     let kindOptions: [CardKindOption]
 
-    var body: some View {
+    /// The small line under the issuer: product, kind, business, virtual.
+    private var productLine: String {
         let kind = form.card.kind ?? found.kind
         let virtual = form.card.virtualCard ?? found.virtualCard
-        let kindLabel: String = kindOptions.first { $0.key == kind }?.label ?? found.kindLabel
-        var parts: [String] = [found.product, kindLabel]
+        let kindLabel: String? = kindOptions.first { $0.key == kind }?.label ?? found.kindLabel
+        var parts: [String] = [found.product, kindLabel].compactMap { $0 }
         if found.business { parts.append(L("itm_business")) }
         if virtual { parts.append(L("itm_virtual")) }
-        let look = CardLook(colors: found.colors, issuer: found.issuer, productLine: parts.joined(separator: " · "), network: found.network)
+        return parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        let look = CardLook(colors: found.colors, issuer: found.issuer, productLine: productLine, network: found.network)
         CardFront(look: look, digits: form.card.number, formatted: found.formatted, holder: form.card.holder, expiry: form.card.expiry, reveal: true)
             .frame(maxWidth: 420)
             .frame(maxWidth: .infinity)
@@ -505,6 +522,73 @@ private struct CardTypeChoice: View {
             if form.card.kind == nil && form.card.virtualCard == nil && (found.kind != nil || found.virtualCard) {
                 ItemHint(text: L("itm_card_detected"))
             }
+        }
+    }
+}
+
+/// A choice with many options as one field that opens a menu, its options in groups with an icon each (a server's
+/// protocol: command line, file transfer, remote desktop, databases), as the desktop's editor shows it.
+struct ChoiceMenu: View {
+    let field: EditorField
+    let selected: String
+    let onPick: (String) -> Void
+    @Environment(\.look) private var look
+
+    private static let groups = ["cli", "files", "desktop", "database", "other"]
+
+    static func group(_ key: String, _ option: String) -> String {
+        guard key == "protocol" else { return "other" }
+        switch option {
+        case "ssh", "telnet": return "cli"
+        case "sftp", "ftp", "ftps", "smb": return "files"
+        case "rdp", "vnc": return "desktop"
+        case "mysql", "postgresql", "mongodb", "redis", "mssql": return "database"
+        default: return "other"
+        }
+    }
+
+    static func symbol(_ group: String) -> String {
+        switch group {
+        case "cli": return "terminal"
+        case "files": return "folder"
+        case "desktop": return "display"
+        case "database": return "cylinder.split.1x2"
+        default: return "server.rack"
+        }
+    }
+
+    var body: some View {
+        let current = field.options.first { $0.key == selected }
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        Menu {
+            ForEach(Self.groups, id: \.self) { group in
+                let members = field.options.filter { Self.group(field.key, $0.key) == group }
+                if !members.isEmpty {
+                    Section(field.key == "protocol" ? L("choice_group_" + group) : "") {
+                        ForEach(members, id: \.key) { option in
+                            Button { onPick(option.key) } label: {
+                                if option.key == selected {
+                                    Label(option.label, systemImage: "checkmark")
+                                } else {
+                                    Label(option.label, systemImage: Self.symbol(group))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: Self.symbol(Self.group(field.key, selected)))
+                    .font(.system(size: 15)).foregroundStyle(look.accentText).frame(width: 22)
+                Text(current?.label ?? "—").font(.kcBody).foregroundStyle(Palette.text)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.mute)
+            }
+            .padding(.horizontal, 14).frame(minHeight: 48)
+            .background(shape.fill(Palette.raised))
+            .overlay(shape.stroke(Palette.line, lineWidth: 1))
+            .contentShape(shape)
         }
     }
 }

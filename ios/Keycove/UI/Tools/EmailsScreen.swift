@@ -216,15 +216,15 @@ struct EmailsScreen: View {
         .onDisappear { checkTask?.cancel() }
         .alert(
             L("tools_emails_breach_title"),
-            isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } })
-        ) {
+            isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
+            presenting: asking
+        ) { addresses in
             Button(L("cancel"), role: .cancel) { asking = nil }
             Button(L("tools_audit_breach_go")) {
-                let addresses = asking ?? []
                 asking = nil
                 check(addresses)
             }
-        } message: {
+        } message: { _ in
             Text(L("tools_emails_breach_explain"))
         }
     }

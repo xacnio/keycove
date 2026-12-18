@@ -6,8 +6,14 @@ import KeycoveCore
 enum AutofillTarget {
     /// The person picks a login for these sites (`ASCredentialServiceIdentifier` hosts; empty = any).
     case list(domains: [String])
-    /// The system asks for one login by its record identifier (the item id): unlock, then fill it.
+    /// The system asks for one login by its record identifier (the item id): unlock, then fill it. Also a passkey sign-in,
+    /// a passkey registration or a one-time code the system asked for by record: unlock, then `pick` does the work.
     case record(String)
+    /// A passkey sign-in for `rpId` (`allowed`: the credential ids the site accepts; empty = any): the passkeys for it, then the
+    /// logins for the sites, as for `list`.
+    case passkeys(rpId: String, domains: [String], allowed: [Data])
+    /// A one-time code field (iOS 18): the logins and authenticators with a code for these sites.
+    case codes(domains: [String])
 }
 
 /// The state behind the AutoFill sheet: unlock (Face ID / Touch ID, else the master password), then the logins for the site.
@@ -32,22 +38,48 @@ final class AutofillModel: ObservableObject {
     @Published private(set) var everything: [Item] = []
     @Published private(set) var canUseBiometrics = false
     @Published private(set) var needsSecretKey = false
+    /// The passkeys for the site, for a passkey sign-in.
+    @Published private(set) var passkeys: [PasskeyEntry] = []
 
     let target: AutofillTarget
+    /// What the unlock screen says, instead of "Unlock to fill <site>".
+    let heading: String?
     /// The login chosen (its item id).
     private let pick: (String) -> Void
+    /// The passkey chosen, for a passkey sign-in.
+    private let pickPasskey: (PasskeyEntry) -> Void
     private let cancel: () -> Void
 
-    init(target: AutofillTarget, pick: @escaping (String) -> Void, cancel: @escaping () -> Void) {
+    init(
+        target: AutofillTarget,
+        heading: String? = nil,
+        pick: @escaping (String) -> Void,
+        pickPasskey: @escaping (PasskeyEntry) -> Void = { _ in },
+        cancel: @escaping () -> Void
+    ) {
         self.target = target
+        self.heading = heading
         self.pick = pick
+        self.pickPasskey = pickPasskey
         self.cancel = cancel
     }
 
     /// What the person sees as the place: the first site, or a general word.
     var place: String {
-        if case .list(let domains) = target, let first = domains.first { return first }
+        switch target {
+        case .list(let domains), .codes(let domains):
+            if let first = domains.first { return first }
+        case .passkeys(let rpId, _, _):
+            return rpId
+        case .record:
+            break
+        }
         return L("ios_autofill_any_site")
+    }
+
+    var isCodes: Bool {
+        if case .codes = target { return true }
+        return false
     }
 
     var isRecord: Bool {
@@ -58,6 +90,8 @@ final class AutofillModel: ObservableObject {
     func dismiss() { cancel() }
 
     func choose(_ item: Item) { pick(item.id) }
+
+    func choose(_ passkey: PasskeyEntry) { pickPasskey(passkey) }
 
     /// The logins to show: what matches the site, or what the search finds among all of them.
     var shown: [Item] {
@@ -81,7 +115,7 @@ final class AutofillModel: ObservableObject {
             return
         }
         needsSecretKey = Keys.secretKey() == nil
-        if KeycoveCore.isUnlocked() {
+        if AutofillGrace.resume() {
             opened()
             return
         }
@@ -95,7 +129,9 @@ final class AutofillModel: ObservableObject {
         busy = true
         error = nil
         switch await Biometric.unlock() {
-        case .unlocked: opened()
+        case .unlocked:
+            AutofillGrace.start()
+            opened()
         case .fallback(let message):
             error = message
             canUseBiometrics = Biometric.canUnlock()
@@ -124,6 +160,7 @@ final class AutofillModel: ObservableObject {
             if Keys.secretKey() == nil { Keys.saveSecretKey(key) }
             password = ""
             secretKeyText = ""
+            AutofillGrace.start()
             opened()
         } catch {
             self.error = describe(error)
@@ -134,21 +171,39 @@ final class AutofillModel: ObservableObject {
     // MARK: The logins
 
     private func opened() {
-        everything = ((try? KeycoveCore.items()) ?? []).filter { $0.kind == "login" && !$0.trashed }
         switch target {
         case .record(let id):
             phase = .unlocked
             pick(id)
         case .list(let domains):
-            var seen = Set<String>()
-            var found: [Item] = []
-            for domain in domains {
-                for item in (try? KeycoveCore.findLogins(webDomain: domain, packageName: nil)) ?? [] where seen.insert(item.id).inserted {
-                    found.append(item)
-                }
-            }
-            matches = found
+            everything = Self.logins()
+            matches = Self.found(for: domains) { try KeycoveCore.findLogins(webDomain: $0, packageName: nil) }
+            phase = .unlocked
+        case .passkeys(let rpId, let domains, let allowed):
+            passkeys = ((try? KeycoveCore.passkeysFor(rpId: rpId)) ?? []).filter { allowed.isEmpty || allowed.contains($0.credentialId) }
+            everything = Self.logins()
+            matches = Self.found(for: domains) { try KeycoveCore.findLogins(webDomain: $0, packageName: nil) }
+            phase = .unlocked
+        case .codes(let domains):
+            everything = (try? KeycoveCore.findOneTimeCodes(webDomain: nil, packageName: nil)) ?? []
+            matches = Self.found(for: domains) { try KeycoveCore.findOneTimeCodes(webDomain: $0, packageName: nil) }
             phase = .unlocked
         }
+    }
+
+    private static func logins() -> [Item] {
+        ((try? KeycoveCore.items()) ?? []).filter { $0.kind == "login" && !$0.trashed }
+    }
+
+    /// What fits any of the sites, each item once, in the order found.
+    private static func found(for domains: [String], _ find: (String) throws -> [Item]) -> [Item] {
+        var seen = Set<String>()
+        var found: [Item] = []
+        for domain in domains {
+            for item in (try? find(domain)) ?? [] where seen.insert(item.id).inserted {
+                found.append(item)
+            }
+        }
+        return found
     }
 }

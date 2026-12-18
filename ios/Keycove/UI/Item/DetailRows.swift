@@ -380,7 +380,8 @@ struct DetailTotpRow: View {
     @Environment(\.look) private var look
 
     var body: some View {
-        Group {
+        // Never empty: an empty Group drops its modifiers, and the task would never run to fetch the first code.
+        ZStack {
             if let now = code {
                 let low = now.remaining <= 5
                 let label = L("one_time_code")
@@ -390,7 +391,7 @@ struct DetailTotpRow: View {
                 }, content: {
                     HStack(spacing: 12) {
                         ZStack {
-                            CountdownRing(fraction: Double(now.remaining) / Double(max(now.period, 1)), low: low, size: 30)
+                            CountdownRing(period: now.period, low: low, size: 30)
                             Text("\(now.remaining)").font(.geist(10)).foregroundStyle(Palette.mute)
                         }
                         let half = now.code.count / 2
@@ -399,12 +400,17 @@ struct DetailTotpRow: View {
                             .foregroundStyle(low ? Palette.warn : look.accentText)
                     }
                 })
+            } else {
+                Color.clear.frame(height: 1)
             }
         }
         .task(id: id) {
             while !Task.isCancelled {
-                code = try? KeycoveCore.totpCode(id: id)
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                // Asked of the vault once a period; the seconds left come from the clock.
+                code = TotpCache.code(id)
+                // On the second's edge, so the number and the smooth ring turn over together.
+                let millis = Int(Date().timeIntervalSince1970 * 1000) % 1000
+                try? await Task.sleep(nanoseconds: UInt64(1000 - millis) * 1_000_000)
             }
         }
     }
@@ -450,8 +456,8 @@ struct DetailBackupCodesRow: View {
                         ) { mark(code, used: !isUsed) }
                         VStack(alignment: .leading, spacing: 1) {
                             Text(code.code).font(.geistMono(15))
-                                .foregroundStyle(isUsed ? Palette.mute : Palette.text)
                                 .strikethrough(isUsed)
+                                .foregroundStyle(isUsed ? Palette.mute : Palette.text)
                             if let at = code.usedAt {
                                 Text(L("itm_used_ago", relativeTime(at))).font(.kcLabel).foregroundStyle(Palette.mute)
                             }

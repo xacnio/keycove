@@ -172,7 +172,7 @@ struct SaveRoot: View {
     @ObservedObject var form: SaveModel
 
     var body: some View {
-        NavigationStack {
+        StackNavigation {
             Group {
                 switch unlock.phase {
                 case .starting:
@@ -197,7 +197,7 @@ struct SaveRoot: View {
         .preferredColorScheme(.dark)
         .tint(SaveStyle.accent)
         .task { await unlock.start() }
-        .onChange(of: unlock.phase) { _, phase in
+        .onChangeCompat(of: unlock.phase) { _, phase in
             if phase == .unlocked { form.opened() }
         }
     }
@@ -241,9 +241,9 @@ private struct SaveForm: View {
             }
             .padding(20)
         }
-        .onChange(of: model.username) { _, _ in model.refreshMatch() }
-        .onChange(of: model.website) { _, _ in model.refreshMatch() }
-        .onChange(of: model.password) { _, _ in model.refreshMatch() }
+        .onChangeCompat(of: model.username) { _, _ in model.refreshMatch() }
+        .onChangeCompat(of: model.website) { _, _ in model.refreshMatch() }
+        .onChangeCompat(of: model.password) { _, _ in model.refreshMatch() }
     }
 
     private var canSave: Bool { !model.password.isEmpty && !model.busy }
@@ -267,17 +267,15 @@ private struct SaveForm: View {
         VStack(alignment: .leading, spacing: 3) {
             Text(L("ios_save_password")).font(.caption).foregroundStyle(SaveStyle.mute)
             HStack(spacing: 8) {
-                Group {
-                    if shown {
-                        TextField("", text: $model.password)
-                    } else {
-                        SecureField("", text: $model.password)
-                    }
-                }
-                .font(shown ? Font.system(.body, design: .monospaced) : Font.body)
-                .foregroundStyle(SaveStyle.text)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
+                // One field whose dots come and go: swapping a secure field for a plain one lost the password on the
+                // next key.
+                SecretTextField(
+                    text: $model.password,
+                    secure: !shown,
+                    font: .scaled(nil, size: 17, monospaced: true),
+                    textColor: UIColor(SaveStyle.text)
+                )
+                .frame(minHeight: 22)
                 Button {
                     shown.toggle()
                 } label: {

@@ -29,13 +29,13 @@ struct AutofillSettingsPage: View {
             if enabled != true {
                 PrefGroup(L("ios_autofill_steps_title"), note: L("ios_autofill_note")) {
                     step(1, "ios_autofill_step_1")
-                    RowDivider()
+                    PrefDivider()
                     step(2, "ios_autofill_step_2")
-                    RowDivider()
+                    PrefDivider()
                     step(3, "ios_autofill_step_3")
                 }
             } else {
-                Note(text: L("ios_autofill_note"), color: Palette.mute)
+                PrefFootnote(L("ios_autofill_note"))
             }
 
             // iOS 26.2+: the system offers Keycove new passwords; the extension reads this switch (SavePasswordSupport.defaultsKey).
@@ -61,7 +61,7 @@ struct AutofillSettingsPage: View {
             }
         }
         .task { enabled = await prefAutofillEnabled() }
-        .onChange(of: scenePhase) { _, phase in
+        .onChangeCompat(of: scenePhase) { _, phase in
             if phase == .active { Task { enabled = await prefAutofillEnabled() } }
         }
     }
@@ -73,7 +73,7 @@ struct AutofillSettingsPage: View {
                 .foregroundStyle(look.accentText)
                 .frame(width: 28, height: 28)
                 .background(Circle().fill(look.accent.opacity(0.16)))
-            Text(L(key)).font(.kcCallout).foregroundStyle(Palette.dim).frame(maxWidth: .infinity, alignment: .leading)
+            Text(L(key)).font(PrefFont.title).foregroundStyle(Palette.dim).frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
     }
@@ -85,9 +85,11 @@ struct AutofillSettingsPage: View {
 struct SecuritySettingsPage: View {
     @EnvironmentObject private var session: Session
     @EnvironmentObject private var router: Router
-    @StateObject private var places = HomePlaces()
+    @ObservedObject private var places = HomePlaces.shared
     @State private var choosingLock = false
+    @State private var choosingLeave = false
     @State private var showingKey = false
+    @State private var biometricOn = Biometric.enabled
     @Environment(\.look) private var look
 
     private static let lockOptions = [1, 5, 15, 60, 0]
@@ -107,30 +109,45 @@ struct SecuritySettingsPage: View {
                 ) {
                     PrefChevron()
                 }
-                RowDivider()
-                PrefSwitchRow(
-                    title: L("lock_with_screen"),
-                    subtitle: L("settings_lock_with_screen_text"),
-                    symbol: "iphone.gen3",
+                PrefDivider()
+                PrefRow(
+                    title: L("ios_lock_on_leave"),
+                    subtitle: L("ios_lock_on_leave_text"),
+                    detail: leaveLabel(session.lockOnLeaveSeconds),
+                    detailColor: look.accentText,
+                    symbol: "rectangle.portrait.and.arrow.right",
                     tint: PrefHue.security,
-                    isOn: Binding(get: { session.lockWithScreen }, set: { session.lockWithScreen = $0 })
-                )
+                    action: { choosingLeave = true }
+                ) {
+                    PrefChevron()
+                }
             }
 
             PrefGroup(L("settings_unlocking"), note: L("settings_master_note")) {
-                let available = Biometry.available
-                PrefRow(
-                    title: L("settings_fingerprint"),
-                    subtitle: L(available ? "settings_fingerprint_on_text" : "settings_fingerprint_off_text"),
-                    symbol: Biometry.symbol,
-                    tint: available ? Palette.success : Palette.mute,
-                    action: nil
-                ) {
-                    if available && Biometric.canUnlock() {
-                        Image(systemName: "checkmark").font(.system(size: 13, weight: .bold)).foregroundStyle(Palette.success)
-                    }
+                if Biometry.available {
+                    PrefSwitchRow(
+                        title: L("settings_fingerprint"),
+                        subtitle: L(biometricOn ? "settings_fingerprint_on_text" : "settings_fingerprint_switched_off_text"),
+                        symbol: Biometry.symbol,
+                        tint: Palette.success,
+                        isOn: Binding(
+                            get: { biometricOn },
+                            set: { on in
+                                Biometric.enabled = on
+                                biometricOn = on
+                            }
+                        )
+                    )
+                } else {
+                    PrefRow(
+                        title: L("settings_fingerprint"),
+                        subtitle: L("settings_fingerprint_off_text"),
+                        symbol: Biometry.symbol,
+                        tint: Palette.mute,
+                        action: nil
+                    ) { EmptyView() }
                 }
-                RowDivider()
+                PrefDivider()
                 PrefRow(
                     title: L("show_secret_key"),
                     subtitle: L("show_secret_key_text"),
@@ -163,7 +180,25 @@ struct SecuritySettingsPage: View {
             }
             Button(L("cancel"), role: .cancel) {}
         }
+        .confirmationDialog(L("ios_lock_on_leave"), isPresented: $choosingLeave, titleVisibility: .visible) {
+            ForEach(Session.leaveOptions, id: \.self) { seconds in
+                Button(leaveLabel(seconds) + (seconds == session.lockOnLeaveSeconds ? "  ✓" : "")) {
+                    session.lockOnLeaveSeconds = seconds
+                }
+            }
+            Button(L("cancel"), role: .cancel) {}
+        }
         .sheet(isPresented: $showingKey) { SecretKeySheet() }
+    }
+
+    private func leaveLabel(_ seconds: Int) -> String {
+        switch seconds {
+        case 0: return L("ios_lock_leave_now")
+        case Session.neverOnLeave: return L("ios_lock_leave_never")
+        case 60: return L("ios_lock_leave_minute")
+        case let s where s < 60: return L("ios_lock_leave_seconds", s)
+        default: return L("ios_lock_leave_minutes", seconds / 60)
+        }
     }
 
     private func lockLabel(_ minutes: Int) -> String {
@@ -193,17 +228,17 @@ private struct SecretKeySheet: View {
     private let stored = Keys.secretKey()
 
     var body: some View {
-        NavigationStack {
+        StackNavigation {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if let shown {
-                        Text(L("show_secret_key_shown")).font(.kcCallout).foregroundStyle(Palette.dim)
+                        Text(L("show_secret_key_shown")).font(PrefFont.title).foregroundStyle(Palette.onBackdropText).onBackdrop()
                         SecretKeyCard(secretKey: shown)
                         PrimaryButton(title: L("ios_done")) { dismiss() }
                     } else if stored == nil {
-                        Text(L("secret_key_missing")).font(.kcCallout).foregroundStyle(Palette.warn)
+                        Text(L("secret_key_missing")).font(PrefFont.title).foregroundStyle(Palette.warn).onBackdrop()
                     } else {
-                        Text(L("show_secret_key_ask")).font(.kcCallout).foregroundStyle(Palette.dim)
+                        Text(L("show_secret_key_ask")).font(PrefFont.title).foregroundStyle(Palette.onBackdropText).onBackdrop()
                         KcField(
                             label: L("master_password"), text: $password, secret: true, contentType: .password,
                             error: error, submitLabel: .go, onSubmit: reveal
@@ -213,7 +248,7 @@ private struct SecretKeySheet: View {
                 }
                 .padding(20)
             }
-            .scrollDismissesKeyboard(.interactively)
+            .dismissesKeyboardOnScroll()
             .navigationTitle(L("secret_key"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -223,8 +258,7 @@ private struct SecretKeySheet: View {
             }
             .keycoveScreen()
         }
-        .presentationDetents([.medium, .large])
-        .presentationBackground(Palette.background)
+        .sheetLook([.medium, .large], background: Palette.background)
         .preferredColorScheme(.dark)
     }
 
@@ -256,23 +290,26 @@ private struct SecretKeySheet: View {
 struct ToolsSettingsPage: View {
     @EnvironmentObject private var router: Router
     @EnvironmentObject private var session: Session
-    @StateObject private var places = HomePlaces()
+    @ObservedObject private var places = HomePlaces.shared
 
     var body: some View {
         PrefPage(title: L("home_tools")) {
             PrefIntro(L("settings_tools_intro"))
             PrefGroup {
-                tool(L("home_generator"), L("home_generator_text"), "wand.and.stars", homeGeneratorColor, .generator)
-                RowDivider()
+                // On a phone the generator is on the floating bar.
+                if router.regular {
+                    tool(L("home_generator"), L("home_generator_text"), "wand.and.stars", homeGeneratorColor, .generator)
+                    PrefDivider()
+                }
                 tool(L("home_audit"), L("home_audit_text"), "checkmark.shield", Palette.success, .audit)
-                RowDivider()
+                PrefDivider()
                 tool(L("home_emails"), L("home_emails_text"), "envelope", PrefHue.sync, .emails)
-                RowDivider()
+                PrefDivider()
                 tool(
                     L("home_protected_section"), sectionText(places.section),
                     places.section.state == "open" ? "lock.open" : "lock", PrefHue.appearance, .section
                 )
-                RowDivider()
+                PrefDivider()
                 tool(
                     L("home_trash"),
                     places.trashCount == 0 ? L("home_trash_empty_short") : Lp("home_trash_text", places.trashCount),
@@ -281,12 +318,182 @@ struct ToolsSettingsPage: View {
             }
         }
         .onAppear { places.refresh() }
-        .onReceive(session.$all) { _ in places.refresh() }
     }
 
     private func tool(_ title: String, _ text: String, _ symbol: String, _ tint: Color, _ route: Route) -> some View {
         PrefRow(title: title, subtitle: text, symbol: symbol, tint: tint, action: { router.push(route) }) {
             PrefChevron()
+        }
+    }
+}
+
+// MARK: - Manage data
+
+/// Settings › Manage data: what removes things in bulk. Items (a whole category to the trash, emptying the trash), the
+/// sync provider's copy (stop syncing, or delete it there too), and this phone's vault. (Android's `ManageDataPage`.)
+struct ManageDataPage: View {
+    @EnvironmentObject private var session: Session
+    @EnvironmentObject private var router: Router
+    @ObservedObject private var sync = CloudSync.shared
+    @ObservedObject private var places = HomePlaces.shared
+    @State private var pickingKind = false
+    @State private var trashingKind: String?
+    @State private var confirmEmpty = false
+    @State private var confirmStop = false
+    @State private var confirmDeleteCloud = false
+    @State private var deletingCloud = false
+    @State private var confirmRemove = false
+
+    private struct KindCount {
+        let kind: String
+        let name: String
+        let count: Int
+    }
+
+    /// The kinds that have items, with how many, in the order the vault lists its kinds.
+    private var kinds: [KindCount] {
+        var counts: [String: Int] = [:]
+        for item in session.all { counts[item.kind, default: 0] += 1 }
+        return HomeKinds.all.compactMap { info in
+            guard let count = counts[info.kind], count > 0 else { return nil }
+            return KindCount(kind: info.kind, name: info.plural, count: count)
+        }
+    }
+
+    var body: some View {
+        PrefPage(title: L("manage_title")) {
+            PrefGroup(L("manage_items"), note: L("manage_trash_category_text")) {
+                PrefRow(
+                    title: L("manage_trash_category"),
+                    symbol: "tray.and.arrow.down",
+                    tint: Palette.danger,
+                    enabled: !kinds.isEmpty,
+                    action: { pickingKind = true }
+                ) {
+                    PrefChevron()
+                }
+                PrefDivider()
+                PrefRow(
+                    title: L("manage_empty_trash"),
+                    value: "\(places.trashCount)",
+                    symbol: "trash.slash",
+                    tint: Palette.danger,
+                    enabled: places.trashCount > 0,
+                    action: { confirmEmpty = true }
+                )
+            }
+
+            if let provider = sync.status.provider {
+                PrefGroup(L("manage_sync")) {
+                    PrefRow(
+                        title: L("manage_stop_sync"),
+                        value: provider.name,
+                        symbol: "icloud.slash",
+                        tint: PrefHue.sync,
+                        enabled: !deletingCloud,
+                        action: { confirmStop = true }
+                    )
+                    PrefDivider()
+                    PrefRow(
+                        title: L("manage_delete_cloud", provider.name),
+                        symbol: "xmark.icloud",
+                        tint: Palette.danger,
+                        titleColor: Palette.danger,
+                        enabled: !deletingCloud,
+                        action: { confirmDeleteCloud = true }
+                    ) {
+                        if deletingCloud { ProgressView() }
+                    }
+                }
+            }
+
+            PrefDangerGroup(L("manage_this_phone"), note: L("remove_vault_text")) {
+                PrefRow(
+                    title: L("remove_vault"),
+                    symbol: "trash",
+                    tint: Palette.danger,
+                    titleColor: Palette.danger,
+                    action: { confirmRemove = true }
+                )
+            }
+        }
+        .onAppear { places.refresh() }
+        .confirmationDialog(L("manage_pick_category"), isPresented: $pickingKind, titleVisibility: .visible) {
+            ForEach(kinds, id: \.kind) { entry in
+                Button("\(entry.name) · \(entry.count)") { trashingKind = entry.kind }
+            }
+            Button(L("cancel"), role: .cancel) {}
+        }
+        .alert(
+            trashingKind.map { L("manage_trash_category_q", HomeKinds.of($0)?.plural ?? $0) } ?? "",
+            isPresented: Binding(get: { trashingKind != nil }, set: { if !$0 { trashingKind = nil } }),
+            presenting: trashingKind
+        ) { kind in
+            Button(L("manage_move"), role: .destructive) { trash(kind: kind) }
+            Button(L("cancel"), role: .cancel) {}
+        } message: { kind in
+            Text(Lp("manage_trash_category_count", session.all.filter { $0.kind == kind }.count))
+        }
+        .alert(L("home_empty_trash_q"), isPresented: $confirmEmpty) {
+            Button(L("home_empty_trash"), role: .destructive) { emptyTrash() }
+            Button(L("cancel"), role: .cancel) {}
+        } message: {
+            Text(Lp("home_empty_trash_text", places.trashCount))
+        }
+        .alert(L("manage_stop_sync_q"), isPresented: $confirmStop) {
+            Button(L("manage_stop"), role: .destructive) { sync.disconnect() }
+            Button(L("cancel"), role: .cancel) {}
+        } message: {
+            Text(L("manage_stop_sync_text", sync.status.provider?.name ?? ""))
+        }
+        .alert(L("manage_delete_cloud_q", sync.status.provider?.name ?? ""), isPresented: $confirmDeleteCloud) {
+            Button(L("manage_delete"), role: .destructive) { deleteCloudCopy() }
+            Button(L("cancel"), role: .cancel) {}
+        } message: {
+            Text(L("manage_delete_cloud_text", sync.status.provider?.name ?? ""))
+        }
+        .alert(L("remove_vault_q"), isPresented: $confirmRemove) {
+            Button(L("remove"), role: .destructive) {
+                router.popToRoot()
+                removeVaultFromDevice()
+            }
+            Button(L("cancel"), role: .cancel) {}
+        } message: {
+            Text(L("remove_vault_warning"))
+        }
+    }
+
+    private func trash(kind: String) {
+        let ids = session.all.filter { $0.kind == kind }.map(\.id)
+        guard !ids.isEmpty else { return }
+        do {
+            try KeycoveCore.trashItems(ids: ids)
+            session.reload()
+            places.refresh()
+            Toaster.shared.show(L("manage_trashed"))
+        } catch {
+            Toaster.shared.show(describe(error))
+        }
+    }
+
+    private func emptyTrash() {
+        do {
+            let count = try KeycoveCore.emptyTrash()
+            Toaster.shared.show(Lp("home_trash_emptied", Int(count)))
+            session.reload(quiet: true)
+            places.refresh()
+        } catch {
+            Toaster.shared.show(describe(error))
+        }
+    }
+
+    private func deleteCloudCopy() {
+        guard let name = sync.status.provider?.name else { return }
+        deletingCloud = true
+        Task {
+            let problem = await sync.removeCloudCopy()
+            deletingCloud = false
+            Toaster.shared.show(problem ?? L("manage_cloud_deleted", name))
         }
     }
 }

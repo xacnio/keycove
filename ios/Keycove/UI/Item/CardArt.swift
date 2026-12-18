@@ -266,9 +266,7 @@ private struct BackValueBox: View {
             Text(value.label).font(geist(8.5 * k, "Medium")).foregroundStyle(white(0.55))
             HStack(spacing: 4 * k) {
                 if signature {
-                    UnevenRoundedRectangle(topLeadingRadius: 4 * k, bottomLeadingRadius: 4 * k, bottomTrailingRadius: 0, topTrailingRadius: 0)
-                        .fill(LinearGradient(colors: [hsl(0, 0, 0.9), hsl(0, 0, 0.8)], startPoint: .leading, endPoint: .trailing))
-                        .frame(height: 28 * k)
+                    signatureStrip
                 }
                 Button(action: value.onCopy) {
                     Text(value.shown)
@@ -285,6 +283,33 @@ private struct BackValueBox: View {
                 if !signature { Spacer(minLength: 0) }
             }
         }
+    }
+
+    /// The signature strip, rounded on its leading side only.
+    @ViewBuilder private var signatureStrip: some View {
+        let fill = LinearGradient(colors: [hsl(0, 0, 0.9), hsl(0, 0, 0.8)], startPoint: .leading, endPoint: .trailing)
+        if #available(iOS 16.0, *) {
+            UnevenRoundedRectangle(topLeadingRadius: 4 * k, bottomLeadingRadius: 4 * k, bottomTrailingRadius: 0, topTrailingRadius: 0)
+                .fill(fill)
+                .frame(height: 28 * k)
+        } else {
+            LeadingRoundedRectangle(radius: 4 * k)
+                .fill(fill)
+                .frame(height: 28 * k)
+        }
+    }
+}
+
+/// A rectangle with its leading corners rounded, for iOS 15 (`UnevenRoundedRectangle` is iOS 16's).
+private struct LeadingRoundedRectangle: Shape {
+    let radius: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        Path(UIBezierPath(
+            roundedRect: rect,
+            byRoundingCorners: [.topLeft, .bottomLeft],
+            cornerRadii: CGSize(width: radius, height: radius)
+        ).cgPath)
     }
 }
 
@@ -350,8 +375,8 @@ struct CardThumbnail: View {
         }
         .padding(3 * k)
         .frame(width: width, height: width / cardRatio, alignment: .bottomTrailing)
-        .background(cardGradient(colors))
-        .clipShape(shape)
+        // The gradient filled into the shape rather than clipped to it: a list of cards then needs no mask per row.
+        .background(shape.fill(cardGradient(colors)))
         .overlay(shape.stroke(white(0.1), lineWidth: 1))
     }
 }
@@ -418,7 +443,7 @@ struct CardSection: View {
             .background(GeometryReader { proxy in
                 Color.clear
                     .onAppear { width = proxy.size.width }
-                    .onChange(of: proxy.size.width) { _, new in width = new }
+                    .onChangeCompat(of: proxy.size.width) { _, new in width = new }
             })
             .rotation3DEffect(.degrees(angle), axis: (x: 0, y: 1, z: 0), perspective: 0.5)
             .contentShape(Rectangle())

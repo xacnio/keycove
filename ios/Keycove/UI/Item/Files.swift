@@ -86,7 +86,7 @@ struct NewFilesScreen: View {
                 router.pop()
             }
         }
-        .onChange(of: importing) { _, open in
+        .onChangeCompat(of: importing) { _, open in
             guard !open else { return }
             // Closing the picker without choosing gives no answer; wait a moment for one before leaving.
             Task {
@@ -185,7 +185,7 @@ struct FilesPanel: View {
                 .buttonStyle(.plain)
             }
         }
-        .onChange(of: files.first?.id) { _, first in
+        .onChangeCompat(of: files.first?.id) { _, first in
             showing = previewOf != nil ? first : (files.contains { $0.id == showing } ? showing : nil)
         }
         .alert(
@@ -408,7 +408,7 @@ private struct PdfKitView: UIViewRepresentable {
         let view = PDFView()
         view.document = document
         view.autoScales = true
-        view.displayMode = .singleContinuous
+        view.displayMode = .singlePageContinuous
         view.displayDirection = .vertical
         view.backgroundColor = UIColor(Palette.field)
         return view

@@ -33,13 +33,13 @@ struct HomeTileView: View {
                         .foregroundStyle(tile.selected ? look.accentText : Palette.dim)
                     Spacer(minLength: 0)
                     if tile.locked {
-                        Image(systemName: homeGlyph("Lock")).font(.system(size: 12)).foregroundStyle(Palette.mute)
+                        Image(systemName: homeGlyph("Lock")).font(.system(size: 12)).foregroundStyle(Palette.dim)
                             .accessibilityLabel(L("home_locked"))
                     }
                     if let count = tile.count {
                         Text("\(count)")
                             .font(.geistMono(13))
-                            .foregroundStyle(tile.selected ? look.accentText : Palette.mute)
+                            .foregroundStyle(tile.selected ? look.accentText : Palette.dim)
                     }
                 }
                 Spacer(minLength: 0)
@@ -55,25 +55,76 @@ struct HomeTileView: View {
             .padding(.vertical, 12)
             .frame(minHeight: 88)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(shape.fill(tile.selected ? look.accent.opacity(0.14) : Palette.surface.opacity(0.8)))
-            .overlay(shape.stroke(tile.selected ? look.accent.opacity(0.55) : Palette.line, lineWidth: 1))
+            .glass(shape, tint: tile.selected ? look.accent : nil)
+            .overlay(shape.stroke(tile.selected ? look.accent.opacity(0.55) : Color.clear, lineWidth: 1))
             .contentShape(shape)
         }
         .buttonStyle(.plain)
     }
 }
 
-/// Tiles in rows of three (two with a large text size); every box in a row is as tall as the tallest.
+/// A place in the vault as a low, wide tile (home's categories): its icon, its name on one line, its count at the end.
+/// Plain icon in the dim tone, the accent only on the chosen tile.
+struct HomeCompactTileView: View {
+    let tile: HomeTile
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        Button(action: tile.action) {
+            HStack(spacing: 10) {
+                Image(systemName: tile.symbol)
+                    .font(.system(size: 20))
+                    .foregroundStyle(tile.selected ? look.accentText : Palette.dim)
+                    .frame(width: 28)
+                Text(tile.label)
+                    .font(.geist(15, .semibold))
+                    .foregroundStyle(Palette.text)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if tile.locked {
+                    Image(systemName: homeGlyph("Lock")).font(.system(size: 12)).foregroundStyle(Palette.dim)
+                        .accessibilityLabel(L("home_locked"))
+                }
+                if let count = tile.count {
+                    Text("\(count)")
+                        .font(.geistMono(14))
+                        .foregroundStyle(tile.selected ? look.accentText : Palette.dim)
+                        .fixedSize()
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, minHeight: 54, maxHeight: .infinity)
+            .glass(shape, tint: tile.selected ? look.accent : nil)
+            .overlay(shape.strokeBorder(tile.selected ? look.accent.opacity(0.55) : Color.clear, lineWidth: 1))
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(tile.selected ? .isSelected : [])
+    }
+}
+
+/// Tiles in rows of three (two with a large text size); every box in a row is as tall as the tallest. `compact`: the low,
+/// wide tiles of home's categories, two across (three where there is room, one at the largest text sizes).
 struct HomeTileGrid: View {
     let tiles: [HomeTile]
+    var compact = false
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.inSidebar) private var inSidebar
 
     /// Three across (two with a large text size); four where there is room: a wide sheet on an iPad, not its narrow sidebar.
     private var columns: Int {
+        let roomy = sizeClass == .regular && !inSidebar
+        if compact {
+            if typeSize >= .accessibility2 { return 1 }
+            return roomy ? 3 : 2
+        }
         if typeSize >= .xxLarge { return 2 }
-        return sizeClass == .regular && !inSidebar ? 4 : 3
+        return roomy ? 4 : 3
     }
 
     var body: some View {
@@ -85,7 +136,11 @@ struct HomeTileGrid: View {
             ForEach(rows.indices, id: \.self) { index in
                 HStack(spacing: 10) {
                     ForEach(rows[index]) { tile in
-                        HomeTileView(tile: tile).frame(maxWidth: .infinity, maxHeight: .infinity)
+                        if compact {
+                            HomeCompactTileView(tile: tile).frame(maxWidth: .infinity, maxHeight: .infinity)
+                        } else {
+                            HomeTileView(tile: tile).frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
                     }
                     ForEach(0..<(columns - rows[index].count), id: \.self) { _ in
                         Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
@@ -149,12 +204,12 @@ struct HomeCategoryGrid: View {
     var selected: String?
 
     var body: some View {
-        let tags = HomeCategory.tags(items)
+        let tags = HomeOverview.tags(items)
         VStack(alignment: .leading, spacing: 0) {
-            HomeTileGrid(tiles: tiles())
+            HomeTileGrid(tiles: tiles(), compact: true)
             if !tags.isEmpty {
                 SectionLabel(L("home_tags")).padding(.top, 18)
-                HomeFlowLayout(spacing: 8) {
+                HomeFlow(spacing: 8) {
                     ForEach(tags, id: \.self) { tag in
                         let category = HomeCategory.tag(tag)
                         HomeTagPill(
@@ -170,7 +225,7 @@ struct HomeCategoryGrid: View {
     }
 
     private func tiles() -> [HomeTile] {
-        let groups = HomeCategory.groups(items)
+        let groups = HomeOverview.groups(items)
         var categories = [HomeCategory.all, HomeCategory.favorites]
         if groups.everyday.contains(HomeCategory.codes) { categories.append(HomeCategory.codes) }
         categories += groups.everyday.filter { $0 != HomeCategory.codes }
@@ -206,7 +261,7 @@ struct HomeCategoryGrid: View {
     }
 
     private func count(_ category: String) -> Int {
-        items.filter { HomeCategory.accepts(category, $0) }.count
+        HomeOverview.count(category, in: items)
     }
 }
 
@@ -223,19 +278,38 @@ private struct HomeTagPill: View {
             HStack(spacing: 6) {
                 Image(systemName: homeGlyph("Tag")).font(.system(size: 13)).foregroundStyle(Palette.dim)
                 Text(tag).font(.geist(14, .semibold)).foregroundStyle(Palette.text).lineLimit(1)
-                Text("\(count)").font(.geistMono(13)).foregroundStyle(selected ? look.accentText : Palette.mute)
+                Text("\(count)").font(.geistMono(13)).foregroundStyle(selected ? look.accentText : Palette.dim)
             }
             .padding(.leading, 12).padding(.trailing, 14).padding(.vertical, 8)
             .frame(minHeight: 40)
-            .background(Capsule().fill(selected ? look.accent.opacity(0.2) : Palette.surface.opacity(0.85)))
-            .overlay(Capsule().stroke(selected ? look.accent.opacity(0.6) : Palette.line, lineWidth: 1))
+            .glass(Capsule(), tint: selected ? look.accent : nil)
+            .overlay(Capsule().stroke(selected ? look.accent.opacity(0.6) : Color.clear, lineWidth: 1))
         }
         .buttonStyle(.plain)
     }
 }
 
 /// Lays its children out left to right and wraps to a new line when they don't fit (the tags).
-struct HomeFlowLayout: Layout {
+struct HomeFlow<Content: View>: View {
+    var spacing: CGFloat = 8
+    private let content: Content
+
+    init(spacing: CGFloat = 8, @ViewBuilder content: () -> Content) {
+        self.spacing = spacing
+        self.content = content()
+    }
+
+    var body: some View {
+        if #available(iOS 16.0, *) {
+            HomeFlowLayout(spacing: spacing) { content }
+        } else {
+            LegacyFlow(spacing: spacing, lineSpacing: spacing) { content }
+        }
+    }
+}
+
+@available(iOS 16.0, *)
+private struct HomeFlowLayout: Layout {
     var spacing: CGFloat = 8
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
@@ -281,8 +355,8 @@ struct HomeSheetTitle: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.kcTitle).foregroundStyle(Palette.text)
-            if let hint { Text(hint).font(.kcCallout).foregroundStyle(Palette.mute) }
+            Text(title).font(.kcTitle).foregroundStyle(Palette.text).onBackdrop()
+            if let hint { Text(hint).font(.kcCallout).foregroundStyle(Palette.onBackdropText).onBackdrop() }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.leading, 4)
@@ -305,9 +379,7 @@ private struct HomeSheetBody<Content: View>: View {
                 .padding(.bottom, 32)
         }
         .keycoveScreen()
-        .presentationDetents([.fraction(0.7), .large])
-        .presentationDragIndicator(.visible)
-        .presentationBackground(Palette.background)
+        .sheetLook([.fraction(0.7), .large], indicator: true, background: Palette.background)
         .preferredColorScheme(.dark)
     }
 }

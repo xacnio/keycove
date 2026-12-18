@@ -102,36 +102,28 @@ final class LookTests: XCTestCase {
 
     // MARK: Look files
 
-    func testRemoteLookRoundTrips() throws {
-        let remote = Look.Remote(accent: "cyan", wallpaper: "photo:dusk", changedAt: 1_700_000_000_123,
-                                 pictureSha: "abc123", blur: 30, dim: 60)
-        let back = try XCTUnwrap(Look.parse(Look.toRemoteJson(remote)))
-        XCTAssertEqual(back.accent, "cyan")
-        XCTAssertEqual(back.wallpaper, "photo:dusk")
-        XCTAssertEqual(back.changedAt, 1_700_000_000_123)
-        XCTAssertEqual(back.pictureSha, "abc123")
-        XCTAssertEqual(back.blur, 30)
-        XCTAssertEqual(back.dim, 60)
-    }
+    func testAdoptingTheVaultsLook() {
+        let look = Look.shared
+        let before = look.choice
+        defer {
+            look.adopt(SyncLook(accent: before.accent, wallpaper: before.wallpaper, changedAt: before.changedAt, pictureSha256: nil,
+                                pictureBlur: UInt8(before.blur), pictureDim: UInt8(before.dim)), pictureReady: true)
+        }
+        look.adopt(SyncLook(accent: "cyan", wallpaper: "photo:dusk", changedAt: 42, pictureSha256: nil, pictureBlur: 30, pictureDim: nil),
+                   pictureReady: true)
+        XCTAssertEqual(look.choice.accent, "cyan")
+        XCTAssertEqual(look.choice.wallpaper, "photo:dusk")
+        XCTAssertEqual(look.choice.changedAt, 42)
+        XCTAssertEqual(look.choice.blur, 30)
+        XCTAssertEqual(look.choice.dim, before.dim)
 
-    func testOlderLookFilesHaveNoBlurOrDim() throws {
-        let json = #"{"accent":"red","wallpaper":"plain","changed_at":5,"picture_sha256":null}"#
-        let remote = try XCTUnwrap(Look.parse(Data(json.utf8)))
-        XCTAssertEqual(remote.accent, "red")
-        XCTAssertEqual(remote.changedAt, 5)
-        XCTAssertNil(remote.pictureSha)
-        XCTAssertNil(remote.blur)
-        XCTAssertNil(remote.dim)
-    }
-
-    func testLookFilesAreRangeCheckedAndRejectedWhenBroken() throws {
-        let json = #"{"accent":"red","wallpaper":"plain","changed_at":5,"picture_blur":250,"picture_dim":-3}"#
-        let remote = try XCTUnwrap(Look.parse(Data(json.utf8)))
-        XCTAssertEqual(remote.blur, 100)
-        XCTAssertNil(remote.dim)
-
-        XCTAssertNil(Look.parse(Data("nope".utf8)))
-        XCTAssertNil(Look.parse(Data(#"{"accent":"red"}"#.utf8)))
+        // Its picture isn't here: the background stays, the rest is taken.
+        look.adopt(SyncLook(accent: "red", wallpaper: "custom:background-1.jpg", changedAt: 43, pictureSha256: "ab",
+                            pictureBlur: nil, pictureDim: nil), pictureReady: false)
+        XCTAssertEqual(look.choice.accent, "red")
+        XCTAssertEqual(look.choice.wallpaper, "photo:dusk")
+        look.markChanged(50)
+        XCTAssertEqual(look.choice.changedAt, 50)
     }
 
     func testSha256() {

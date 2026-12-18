@@ -2,48 +2,53 @@ import SwiftUI
 import UniformTypeIdentifiers
 import KeycoveCore
 
-/// Settings → Sync and backup: Google Drive (connect, sync now, disconnect) and backup files (save one, bring one in).
-/// (Android's `SyncPage` and `DrivePanel`.)
+/// Settings → Sync and backup: the sync provider, Google Drive or iCloud (connect, sync now, disconnect, switch), and backup
+/// files (save one, bring one in). (Android's `SyncPage` and `DrivePanel`.)
 struct SyncSettingsPage: View {
     @ObservedObject private var sync = CloudSync.shared
     @EnvironmentObject private var session: Session
     @Environment(\.look) private var look
 
-    @State private var connecting = false
+    /// The provider being connected, while it is.
+    @State private var connecting: CloudProvider?
+    /// The provider the person picked in place of the current one, until they confirm.
+    @State private var switching: CloudProvider?
     @State private var backup: BackupFile?
     @State private var saving = false
     @State private var merging = false
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                Text(L("settings_sync_intro")).font(.kcCallout).foregroundStyle(Palette.dim)
+        PrefPage(title: L("settings_sync_backup")) {
+            PrefIntro(L("settings_sync_intro"))
 
+            if let provider = sync.status.provider {
                 VStack(alignment: .leading, spacing: 6) {
-                    SectionLabel(L("google_drive"))
-                    drivePanel
-                    Note(text: L("settings_sync_note"), color: Palette.mute)
-                }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    SectionLabel(L("settings_backup_files"))
-                    Panel {
-                        SyncRow(title: L("save_backup"), subtitle: L("save_backup_text"), symbol: "square.and.arrow.down", tint: look.accentText, action: save) {
-                            chevron
-                        }
-                        RowDivider()
-                        SyncRow(title: L("merge_backup"), subtitle: L("merge_backup_text"), symbol: "square.and.arrow.up", tint: look.accentText, action: { merging = true }) {
-                            chevron
-                        }
-                    }
-                    Note(text: L("settings_backup_note"), color: Palette.mute)
+                    SectionLabel(provider.name)
+                    connectedPanel(provider)
+                    PrefFootnote(L("settings_sync_note"))
                 }
             }
-            .padding(16)
+
+            VStack(alignment: .leading, spacing: 6) {
+                SectionLabel(L("cloud_choose_title"))
+                choicePanel
+                PrefFootnote(L("cloud_choose_text"))
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                SectionLabel(L("settings_backup_files"))
+                Panel {
+                    PrefRow(title: L("save_backup"), subtitle: L("save_backup_text"), symbol: "square.and.arrow.down", tint: look.accentText, action: save) {
+                        chevron
+                    }
+                    PrefDivider()
+                    PrefRow(title: L("merge_backup"), subtitle: L("merge_backup_text"), symbol: "square.and.arrow.up", tint: look.accentText, action: { merging = true }) {
+                        chevron
+                    }
+                }
+                PrefFootnote(L("settings_backup_note"))
+            }
         }
-        .navigationTitle(L("settings_sync_backup"))
-        .navigationBarTitleDisplayMode(.inline)
-        .keycoveScreen()
         .fileExporter(isPresented: $saving, document: backup, contentType: .data, defaultFilename: backupName) { result in
             switch result {
             case .success: Toaster.shared.show(L("backup_saved"))
@@ -54,51 +59,88 @@ struct SyncSettingsPage: View {
         .fileImporter(isPresented: $merging, allowedContentTypes: [.data]) { result in
             if case .success(let url) = result { merge(url) }
         }
+        .alert(
+            switching.map { L("cloud_switch_q", $0.name) } ?? "",
+            isPresented: Binding(get: { switching != nil }, set: { if !$0 { switching = nil } }),
+            presenting: switching
+        ) { provider in
+            // The alert hands the provider over: `switching` is already cleared when the button runs.
+            Button(L("ios_cloud_switch")) { connect(provider) }
+            Button(L("cancel"), role: .cancel) {}
+        } message: { _ in
+            Text(L("cloud_switch_text", sync.status.provider?.name ?? ""))
+        }
     }
 
-    private var chevron: some View {
-        Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.mute)
-    }
+    private var chevron: some View { PrefChevron() }
 
-    // MARK: Google Drive
+    // MARK: The provider
 
-    @ViewBuilder
-    private var drivePanel: some View {
+    private func connectedPanel(_ provider: CloudProvider) -> some View {
         let status = sync.status
-        Panel {
-            if !status.connected {
-                SyncRow(title: L("drive_connect"), subtitle: L("drive_connect_text"), symbol: "icloud.and.arrow.up", tint: look.accentText, enabled: !connecting, action: connect) {
-                    if connecting { ProgressView() } else { chevron }
-                }
-            } else {
-                let problem = status.error != nil && !status.busy
-                SyncRow(
-                    title: L("google_drive"),
-                    subtitle: status.email.isEmpty ? nil : status.email,
-                    detail: line(status),
-                    detailColor: problem ? Palette.warn : Palette.mute,
-                    symbol: "checkmark.icloud",
-                    tint: problem ? Palette.warn : Palette.success
-                )
-                RowDivider()
-                SyncRow(
-                    title: L(status.needsSignIn ? "drive_allow_again" : "drive_sync_now"),
-                    symbol: status.needsSignIn ? "key" : "arrow.triangle.2.circlepath",
+        let problem = status.error != nil && !status.busy
+        return Panel {
+            PrefRow(
+                title: provider.name,
+                subtitle: status.email.isEmpty ? nil : status.email,
+                detail: line(status),
+                detailColor: problem ? Palette.warn : Palette.mute,
+                symbol: "checkmark.icloud",
+                tint: problem ? Palette.warn : Palette.success
+            )
+            PrefDivider()
+            PrefRow(
+                title: L(status.needsSignIn ? "drive_allow_again" : "drive_sync_now"),
+                symbol: status.needsSignIn ? "key" : "arrow.triangle.2.circlepath",
+                tint: look.accentText,
+                enabled: !status.busy && connecting == nil,
+                action: { if status.needsSignIn { connect(provider) } else { sync.now() } }
+            ) {
+                if status.busy || connecting == provider { ProgressView() }
+            }
+            if provider == .google {
+                PrefDivider()
+                // Google's sign-in again (it offers the account chooser), then the new account in place of this one, as a
+                // first connection does; the old account's access is not withdrawn first.
+                PrefRow(
+                    title: L("drive_change_account"),
+                    subtitle: L("drive_change_account_text"),
+                    symbol: "person.2.circle",
                     tint: look.accentText,
-                    enabled: !status.busy,
-                    action: { if status.needsSignIn { connect() } else { sync.now() } }
+                    enabled: !status.busy && connecting == nil,
+                    action: { connect(.google) }
                 ) {
-                    if status.busy { ProgressView() }
+                    if connecting == .google { ProgressView() } else { chevron }
                 }
-                RowDivider()
-                SyncRow(
-                    title: L("drive_disconnect"),
-                    subtitle: L("settings_drive_disconnect_text"),
-                    symbol: "link.badge.plus",
-                    tint: Palette.danger,
-                    titleColor: Palette.danger,
-                    action: { sync.disconnect() }
-                )
+            }
+            PrefDivider()
+            PrefRow(
+                title: L("drive_disconnect"),
+                subtitle: L("cloud_disconnect_text", provider.name),
+                symbol: "link.badge.plus",
+                tint: Palette.danger,
+                titleColor: Palette.danger,
+                action: { sync.disconnect() }
+            )
+        }
+    }
+
+    /// The providers this device does not sync with: picking one connects it, in place of the current one after asking.
+    private var choicePanel: some View {
+        let others = CloudProvider.allCases.filter { $0 != sync.status.provider }
+        return Panel {
+            ForEach(Array(others.enumerated()), id: \.element) { index, provider in
+                if index > 0 { PrefDivider() }
+                PrefRow(
+                    title: L(provider == .google ? "drive_connect" : "icloud_connect"),
+                    subtitle: L(provider == .google ? "drive_connect_text" : "icloud_connect_text"),
+                    symbol: provider == .google ? "icloud.and.arrow.up" : "icloud",
+                    tint: look.accentText,
+                    enabled: connecting == nil,
+                    action: { if sync.connected { switching = provider } else { connect(provider) } }
+                ) {
+                    if connecting == provider { ProgressView() } else { chevron }
+                }
             }
         }
     }
@@ -110,13 +152,14 @@ struct SyncSettingsPage: View {
         return L("drive_never")
     }
 
-    private func connect() {
-        connecting = true
+    /// Google shows its sign-in sheet first; iCloud uses the device's account.
+    private func connect(_ provider: CloudProvider) {
+        connecting = provider
         Task {
-            defer { connecting = false }
+            defer { connecting = nil }
             do {
-                let token = try await sync.signIn()
-                if let failed = await sync.connected(token: token) { Toaster.shared.show(failed) }
+                if provider == .google { _ = try await sync.signInToGoogle() }
+                if let failed = await sync.connect(provider) { Toaster.shared.show(failed) }
             } catch is CancellationError {
                 // The person backed out.
             } catch {
@@ -176,81 +219,5 @@ private struct BackupFile: FileDocument {
 
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
         FileWrapper(regularFileWithContents: data)
-    }
-}
-
-/// A row of a settings panel: an icon in a tinted square, a title and its lines, something on the right.
-private struct SyncRow<Trailing: View>: View {
-    let title: String
-    var subtitle: String?
-    var detail: String?
-    var detailColor: Color = Palette.mute
-    let symbol: String
-    let tint: Color
-    var titleColor: Color = Palette.text
-    var enabled = true
-    var action: (() -> Void)?
-    private let trailing: Trailing
-
-    init(
-        title: String, subtitle: String? = nil, detail: String? = nil, detailColor: Color = Palette.mute,
-        symbol: String, tint: Color, titleColor: Color = Palette.text, enabled: Bool = true,
-        action: (() -> Void)? = nil, @ViewBuilder trailing: () -> Trailing
-    ) {
-        self.title = title
-        self.subtitle = subtitle
-        self.detail = detail
-        self.detailColor = detailColor
-        self.symbol = symbol
-        self.tint = tint
-        self.titleColor = titleColor
-        self.enabled = enabled
-        self.action = action
-        self.trailing = trailing()
-    }
-
-    var body: some View {
-        if let action {
-            Button(action: action) { row }.buttonStyle(.plain).disabled(!enabled)
-        } else {
-            row
-        }
-    }
-
-    private var row: some View {
-        HStack(spacing: 14) {
-            Image(systemName: symbol)
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(tint)
-                .frame(width: 32, height: 32)
-                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(tint.opacity(0.15)))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.kcBodyMedium).foregroundStyle(enabled ? titleColor : Palette.mute)
-                if let subtitle {
-                    Text(subtitle).font(.kcCaption).foregroundStyle(Palette.mute).multilineTextAlignment(.leading)
-                }
-                if let detail {
-                    Text(detail).font(.kcCaption).foregroundStyle(detailColor).multilineTextAlignment(.leading)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            trailing
-        }
-        .padding(.horizontal, 16).padding(.vertical, 12)
-        .frame(minHeight: 60)
-        .contentShape(Rectangle())
-    }
-}
-
-extension SyncRow where Trailing == EmptyView {
-    init(
-        title: String, subtitle: String? = nil, detail: String? = nil, detailColor: Color = Palette.mute,
-        symbol: String, tint: Color, titleColor: Color = Palette.text, enabled: Bool = true,
-        action: (() -> Void)? = nil
-    ) {
-        self.init(
-            title: title, subtitle: subtitle, detail: detail, detailColor: detailColor, symbol: symbol, tint: tint,
-            titleColor: titleColor, enabled: enabled, action: action
-        ) { EmptyView() }
     }
 }

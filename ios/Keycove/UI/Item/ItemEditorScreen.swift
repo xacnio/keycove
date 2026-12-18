@@ -24,6 +24,8 @@ private let maxKeyFile = 1024 * 1024
 struct ItemEditorScreen: View {
     let id: String?
     let kind: String?
+    /// A new login joins this site's: its name and address come filled in.
+    var site: String? = nil
 
     @EnvironmentObject private var session: Session
     @EnvironmentObject private var router: Router
@@ -58,7 +60,7 @@ struct ItemEditorScreen: View {
                 Button(L("cancel")) { leave() }.tint(look.accentText)
             }
         }
-        .task { await model.load(id: id, kind: kind, session: session) }
+        .task { await model.load(id: id, kind: kind, site: site, session: session) }
         .sheet(item: $sheet) { which in
             Group {
                 switch which {
@@ -81,8 +83,7 @@ struct ItemEditorScreen: View {
                     }
                 }
             }
-            .presentationDetents([.medium, .large])
-            .presentationBackground(Palette.surface)
+            .sheetLook([.medium, .large], background: Palette.surface)
         }
         .sheet(isPresented: $generator) {
             PasswordGeneratorSheet { password in
@@ -130,7 +131,7 @@ struct ItemEditorScreen: View {
             .padding(.bottom, 16)
             .readableWidth()
         }
-        .scrollDismissesKeyboard(.interactively)
+        .dismissesKeyboardOnScroll()
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 8) {
                 if let error = model.error {
@@ -200,8 +201,7 @@ private struct KindButton: View {
                 Image(systemName: "chevron.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(look.accentText)
             }
             .padding(.horizontal, 12).padding(.vertical, 10)
-            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Palette.surface.opacity(0.85)))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Palette.line, lineWidth: 1))
+            .glass(RoundedRectangle(cornerRadius: 16, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
