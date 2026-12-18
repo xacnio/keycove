@@ -87,29 +87,14 @@ fun PickerScreen(
             }
             IconButton(onClick = onClose) { Icon(Icons.Outlined.Close, stringResource(R.string.close), tint = Palette.Dim) }
         }
-        TextField(
-            value = query,
-            onValueChange = { query = it },
-            modifier = Modifier.fillMaxWidth().padding(16.dp).border(1.dp, Palette.Line, FieldShape),
-            placeholder = { Text(stringResource(R.string.search_logins), color = Palette.Mute) },
-            leadingIcon = { Icon(Icons.Outlined.Search, null, tint = Palette.Mute) },
-            singleLine = true,
-            shape = FieldShape,
-            colors = TextFieldDefaults.colors(
-                focusedContainerColor = Palette.Field,
-                unfocusedContainerColor = Palette.Field,
-                focusedIndicatorColor = Color.Transparent,
-                unfocusedIndicatorColor = Color.Transparent,
-                cursorColor = Palette.Accent,
-            ),
-        )
+        SearchBar(query, { query = it }, Modifier.padding(16.dp), hint = stringResource(R.string.search_logins))
         val listState = androidx.compose.foundation.lazy.rememberLazyListState()
         Box(Modifier.weight(1f)) {
         LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
             if (query.isBlank()) {
                 if (matches.isNotEmpty()) {
                     item { SectionLabel(stringResource(R.string.suggested), Modifier.padding(start = 8.dp)) }
-                    items(matches, key = { "m" + it.id }) { ItemRow(it) { onPick(it) } }
+                    items(matches, key = { "m" + it.id }) { PickerRow(it, onPick) }
                 } else {
                     item {
                         Text(
@@ -123,10 +108,10 @@ fun PickerScreen(
                 val rest = logins.filter { login -> matches.none { it.id == login.id } }
                 if (rest.isNotEmpty()) {
                     item { SectionLabel(stringResource(R.string.all_logins), Modifier.padding(start = 8.dp, top = 12.dp)) }
-                    items(rest, key = { "a" + it.id }) { ItemRow(it) { onPick(it) } }
+                    items(rest, key = { "a" + it.id }) { PickerRow(it, onPick) }
                 }
             } else {
-                items(found, key = { it.id }) { ItemRow(it) { onPick(it) } }
+                items(found, key = { it.id }) { PickerRow(it, onPick) }
                 if (found.isEmpty()) {
                     item {
                         Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -138,5 +123,17 @@ fun PickerScreen(
         }
         FastScroller(listState)
         }
+    }
+}
+
+/** A login in the picker, on its own pane of glass so it reads over any wallpaper. */
+@Composable
+private fun PickerRow(item: Item, onPick: (Item) -> Unit) {
+    Box(
+        Modifier
+            .padding(vertical = 3.dp)
+            .glass(androidx.compose.foundation.shape.RoundedCornerShape(14.dp)),
+    ) {
+        ItemRow(item) { onPick(item) }
     }
 }
