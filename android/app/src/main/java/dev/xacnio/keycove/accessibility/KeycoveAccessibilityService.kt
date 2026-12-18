@@ -154,10 +154,17 @@ class KeycoveAccessibilityService : AccessibilityService() {
             hideBubble()
             return
         }
-        val domain = urlBar?.text?.toString()?.let(::domainOf)
+        var domain = urlBar?.text?.toString()?.let(::domainOf)
         if (Browsers.isBrowser(app) && domain == null) {
             hideBubble()
             return
+        }
+        // An in-app browser (a WebView, not a browser we know): the field has no URL bar, but the
+        // app usually shows the host in its own toolbar. Read it from there — never from the page
+        // itself (a link on the page would be the wrong site), so the list matches the real site
+        // instead of the host app. Autofill already gets this through the framework's webDomain.
+        if (domain == null && !Browsers.isBrowser(app) && inWebView(focused)) {
+            domain = chromeHost(root)
         }
         // A login also starts with its username alone (Google, Microsoft: the password comes on
         // the next page), so a field that says it is one counts, as does a site with a login saved.
@@ -201,6 +208,42 @@ class KeycoveAccessibilityService : AccessibilityService() {
     }
 
     private fun hasPassword(root: AccessibilityNodeInfo): Boolean = editables(root).any { it.isPassword }
+
+    /** Whether [node] sits inside a WebView (an in-app web page). */
+    private fun inWebView(node: AccessibilityNodeInfo?): Boolean {
+        var current = node
+        var depth = 0
+        while (current != null && depth < 50) {
+            if (current.className?.contains("WebView") == true) return true
+            current = current.parent
+            depth++
+        }
+        return false
+    }
+
+    /**
+     * The host the app shows in its own chrome around a WebView — a non-editable label whose text
+     * is a bare domain (`example.com`), skipping the page's own content. A page title with spaces
+     * won't pass [domainOf], which keeps links and headings on the page from being mistaken for it.
+     */
+    private fun chromeHost(root: AccessibilityNodeInfo): String? {
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var visited = 0
+        while (queue.isNotEmpty() && visited < 1500) {
+            val node = queue.removeFirst()
+            visited++
+            // The page lives inside the WebView: its text is not the app's address label.
+            if (node.className?.contains("WebView") == true) continue
+            if (!node.isEditable && node.isVisibleToUser) {
+                listOfNotNull(node.text?.toString(), node.contentDescription?.toString())
+                    .firstNotNullOfOrNull(::domainOf)
+                    ?.let { return it }
+            }
+            for (index in 0 until node.childCount) node.getChild(index)?.let(queue::add)
+        }
+        return null
+    }
 
     /** An email or username field, by its type or by what it says it is (its hint, id, label). */
     private fun looksLikeUsername(node: AccessibilityNodeInfo): Boolean {
