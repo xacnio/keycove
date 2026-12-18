@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,10 +14,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridItemInfo
@@ -51,12 +52,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -74,7 +74,6 @@ import dev.xacnio.keycove.ui.AccentBrush
 import dev.xacnio.keycove.ui.glass
 import dev.xacnio.keycove.Session
 import dev.xacnio.keycove.ui.Backdrop
-import dev.xacnio.keycove.ui.GeistMono
 import dev.xacnio.keycove.ui.FastScroller
 import dev.xacnio.keycove.ui.Palette
 import dev.xacnio.keycove.ui.navigationBarRoom
@@ -151,6 +150,52 @@ fun SiteScreen(site: String, onOpen: (Item) -> Unit, onAdd: () -> Unit, onBack: 
             position.y >= info.offset.y && position.y <= info.offset.y + info.size.height
     }
 
+    // While a card is dragged near the top or bottom edge, the list scrolls that way on its own, so a
+    // card can be carried to the very top of a long list without a second finger. Pixels per frame.
+    var autoScroll by remember { mutableStateOf(0f) }
+
+    // Where the held card's centre is now, in the grid's own coordinates.
+    fun draggedCenter(): Offset? {
+        val id = dragging ?: return null
+        val current = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "login:$id" } ?: return null
+        return Offset(
+            current.offset.x + current.size.width / 2f + dragOffset.x,
+            current.offset.y + current.size.height / 2f + dragOffset.y,
+        )
+    }
+
+    // Puts the held card into the slot its centre is over, keeping it under the finger.
+    fun reorderAt(center: Offset) {
+        val id = dragging ?: return
+        val current = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "login:$id" } ?: return
+        val target = itemAt(center)?.takeIf { it.key != current.key } ?: return
+        val order = (dragOrder ?: latest).toMutableList()
+        val from = order.indexOfFirst { it.id == id }
+        val to = order.indexOfFirst { "login:" + it.id == target.key }
+        if (from >= 0 && to >= 0) {
+            order.add(to, order.removeAt(from))
+            dragOrder = order
+            dragOffset += Offset(
+                (current.offset.x - target.offset.x).toFloat(),
+                (current.offset.y - target.offset.y).toFloat(),
+            )
+        }
+    }
+
+    LaunchedEffect(dragging) {
+        if (dragging == null) return@LaunchedEffect
+        while (dragging != null) {
+            val step = autoScroll
+            if (step != 0f) {
+                val moved = grid.scrollBy(step)
+                // The list slid under the finger: keep the card where the finger is, and re-place it.
+                dragOffset += Offset(0f, moved)
+                draggedCenter()?.let(::reorderAt)
+            }
+            withFrameNanos { }
+        }
+    }
+
     Backdrop {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             Row(Modifier.fillMaxWidth().height(60.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -210,38 +255,32 @@ fun SiteScreen(site: String, onOpen: (Item) -> Unit, onAdd: () -> Unit, onBack: 
                                 }
                             },
                             onDrag = { change, amount ->
-                                val id = dragging ?: return@detectDragGesturesAfterLongPress
+                                if (dragging == null) return@detectDragGesturesAfterLongPress
                                 change.consume()
                                 dragOffset += amount
-                                val current = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "login:$id" } ?: return@detectDragGesturesAfterLongPress
-                                val center = Offset(
-                                    current.offset.x + current.size.width / 2f + dragOffset.x,
-                                    current.offset.y + current.size.height / 2f + dragOffset.y,
-                                )
-                                val target = itemAt(center)?.takeIf { it.key != current.key } ?: return@detectDragGesturesAfterLongPress
-                                val order = (dragOrder ?: latest).toMutableList()
-                                val from = order.indexOfFirst { it.id == id }
-                                val to = order.indexOfFirst { "login:" + it.id == target.key }
-                                if (from >= 0 && to >= 0) {
-                                    order.add(to, order.removeAt(from))
-                                    dragOrder = order
-                                    // The card moved to the target's slot: keep it under the finger.
-                                    dragOffset += Offset(
-                                        (current.offset.x - target.offset.x).toFloat(),
-                                        (current.offset.y - target.offset.y).toFloat(),
-                                    )
+                                val center = draggedCenter() ?: return@detectDragGesturesAfterLongPress
+                                // Near an edge, hand off to the auto-scroll loop; speed grows into the edge.
+                                val edge = 96.dp.toPx()
+                                val viewport = grid.layoutInfo.viewportSize.height.toFloat()
+                                autoScroll = when {
+                                    center.y < edge -> -((edge - center.y) / edge) * 26f
+                                    viewport > 0f && center.y > viewport - edge -> ((center.y - (viewport - edge)) / edge) * 26f
+                                    else -> 0f
                                 }
+                                reorderAt(center)
                             },
                             onDragEnd = {
                                 dragOrder?.let(::save)
                                 dragOrder = null
                                 dragging = null
                                 dragOffset = Offset.Zero
+                                autoScroll = 0f
                             },
                             onDragCancel = {
                                 dragOrder = null
                                 dragging = null
                                 dragOffset = Offset.Zero
+                                autoScroll = 0f
                             },
                         )
                     },
@@ -255,7 +294,6 @@ fun SiteScreen(site: String, onOpen: (Item) -> Unit, onAdd: () -> Unit, onBack: 
                     SiteCard(
                         item,
                         site,
-                        codeSlot = logins.any { it.hasTotp },
                         onOpen = { onOpen(item) },
                         onFavorite = { favorite(item) },
                         toast = toast,
@@ -309,7 +347,6 @@ private fun SiteHeader(site: String, name: String, logins: List<Item>) {
 private fun SiteCard(
     item: Item,
     site: String,
-    codeSlot: Boolean,
     onOpen: () -> Unit,
     onFavorite: () -> Unit,
     toast: (String) -> Unit,
@@ -321,52 +358,43 @@ private fun SiteCard(
     val nothing = stringResource(R.string.home_nothing_to_copy)
     val usernameLabel = stringResource(R.string.site_copy_username)
     val passwordLabel = stringResource(R.string.site_copy_password)
-    Column(
+    // Full width, so everything sits on one line: the picture and who it is on the left, the copy
+    // buttons on the right. No reserved rows or extra height — just as tall as its content.
+    Row(
         modifier
             .fillMaxWidth()
-            .heightIn(min = 150.dp)
             .glass(shape)
             .clickable(onClick = onOpen)
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            ItemBadge(item, 32.dp)
-            // Room for the host line, so a card with one is no taller than one without.
-            Column(Modifier.weight(1f).heightIn(min = 34.dp)) {
-                Text(item.title.ifBlank { stringResource(R.string.untitled) }, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (host != null) Text(host, color = Palette.Mute, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        ItemBadge(item, 40.dp)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(item.title.ifBlank { stringResource(R.string.untitled) }, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                if (item.favorite) Icon(Icons.Outlined.Star, null, tint = FavoriteColor, modifier = Modifier.size(13.dp))
             }
-            Icon(
-                if (item.favorite) Icons.Outlined.Star else Icons.Outlined.StarOutline,
-                stringResource(if (item.favorite) R.string.home_unfavorite else R.string.home_add_favorite),
-                tint = if (item.favorite) FavoriteColor else Palette.Mute,
-                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onFavorite).padding(4.dp).size(20.dp),
+            Text(
+                listOfNotNull(item.subtitle.ifBlank { null }, host).joinToString("  ·  ").ifBlank { "—" },
+                color = Palette.Dim,
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
+            if (item.hasTotp) LiveCode(item.id)
         }
-        // The whole username, on two lines when it is long: the reason to tell the cards apart.
-        Text(item.subtitle.ifBlank { "—" }, fontWeight = FontWeight.Medium, fontSize = 15.sp, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            CopyPill(Icons.Filled.Person, usernameLabel, Modifier.weight(1f)) {
-                copyCredential(context, item, usernameLabel, nothing, toast) { it.username to false }
-            }
-            CopyPill(Icons.Filled.Key, passwordLabel, Modifier.weight(1f)) {
-                copyCredential(context, item, passwordLabel, nothing, toast) { it.password to true }
-            }
+        Icon(
+            if (item.favorite) Icons.Outlined.Star else Icons.Outlined.StarOutline,
+            stringResource(if (item.favorite) R.string.home_unfavorite else R.string.home_add_favorite),
+            tint = if (item.favorite) FavoriteColor else Palette.Mute,
+            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onFavorite).padding(6.dp).size(20.dp),
+        )
+        CopyPill(Icons.Filled.Person, usernameLabel, Modifier.width(44.dp)) {
+            copyCredential(context, item, usernameLabel, nothing, toast) { it.username to false }
         }
-        // When one login of the site has a code, every card keeps room for one: the cards stay the same height.
-        if (item.hasTotp || codeSlot) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (item.hasTotp) Palette.Line.copy(alpha = 0.5f) else Color.Transparent),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                // The code's height, held before the first code arrives and on cards without one.
-                Text("000 000", fontFamily = GeistMono, fontSize = 17.sp, modifier = Modifier.padding(vertical = 6.dp).alpha(0f))
-                if (item.hasTotp) LiveCode(item.id)
-            }
+        CopyPill(Icons.Filled.Key, passwordLabel, Modifier.width(44.dp)) {
+            copyCredential(context, item, passwordLabel, nothing, toast) { it.password to true }
         }
     }
 }
