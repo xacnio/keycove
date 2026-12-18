@@ -34,15 +34,21 @@ final class CloudKitStore: RemoteStore, @unchecked Sendable {
 
     func list(prefix: String) throws -> [RemoteFile] {
         try mapped { [database] in
-            let query = CKQuery(recordType: Self.recordType, predicate: NSPredicate(format: "name BEGINSWITH %@", prefix))
+            // CloudKit caps a BEGINS_WITH filter value at 30 characters, but our prefix is
+            // `kc-<32 hex vault id>-` (36). Query with the first 30 (still unique to this vault)
+            // and keep only the records whose name matches the full prefix.
+            let queryPrefix = String(prefix.prefix(30))
+            let query = CKQuery(recordType: Self.recordType, predicate: NSPredicate(format: "name BEGINSWITH %@", queryPrefix))
             var files: [RemoteFile] = []
             var page = try await database.records(matching: query, desiredKeys: ["name"])
             while true {
                 for (_, result) in page.matchResults {
                     let record = try result.get()
+                    let name = record["name"] as? String ?? record.recordID.recordName
+                    guard name.hasPrefix(prefix) else { continue }
                     files.append(RemoteFile(
                         id: record.recordID.recordName,
-                        name: record["name"] as? String ?? record.recordID.recordName,
+                        name: name,
                         modified: Self.stamp(record.modificationDate),
                         size: 0
                     ))

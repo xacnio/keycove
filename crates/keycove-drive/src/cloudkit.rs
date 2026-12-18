@@ -374,11 +374,15 @@ impl Store for CloudKit {
     fn list(&mut self, prefix: &str) -> Result<Vec<RemoteFile>> {
         let mut files = Vec::new();
         let mut marker: Option<String> = None;
+        // CloudKit caps a BEGINS_WITH filter value at 30 characters, but our prefix is
+        // `kc-<32 hex vault id>-` (36). Query with the first 30 (still unique to this vault) and
+        // keep only the records whose name matches the full prefix below.
+        let query_prefix: String = prefix.chars().take(30).collect();
         loop {
             let mut request = json!({
                 "query": {
                     "recordType": RECORD_TYPE,
-                    "filterBy": [{ "fieldName": "name", "comparator": "BEGINS_WITH", "fieldValue": { "value": prefix } }],
+                    "filterBy": [{ "fieldName": "name", "comparator": "BEGINS_WITH", "fieldValue": { "value": query_prefix } }],
                 },
                 "desiredKeys": ["name", "data"],
                 "resultsLimit": 200,
