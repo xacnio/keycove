@@ -127,6 +127,18 @@ private fun Vault() {
     fun push(screen: String) {
         if (screen.startsWith("tab:")) return tab(screen.removePrefix("tab:"))
         forward = true
+        // A login belongs to a site: open it inside its site's grid, so Back lands on the site's
+        // other accounts (as the desktop does) instead of jumping straight out to the list it came
+        // from. Skip it when that grid is already the screen underneath.
+        if (screen.startsWith("detail:")) {
+            val id = screen.removePrefix("detail:")
+            val item = Session.itemList.value.firstOrNull { it.id == id }
+            val site = item?.site?.takeIf { item.kind == "login" && it.isNotBlank() }
+            if (site != null && stack.last() != "site:$site") {
+                stack = stack + "site:$site" + screen
+                return
+            }
+        }
         stack = stack + screen
     }
     fun pop() {

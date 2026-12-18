@@ -53,7 +53,7 @@ fun siteName(site: String, logins: List<Item>): String {
 /** A site's logins in the order put in (here or on the desktop); unranked ones after, as they came. */
 fun rankedLogins(logins: List<Item>): List<Item> = logins.sortedBy { it.siteRank ?: UInt.MAX_VALUE }
 
-/** A site's group sits where its first login was; a site with one login stays a plain row. */
+/** A site's group sits where its first login was; even a site with one login opens its own screen. */
 fun groupBySite(items: List<Item>): List<SiteEntry> {
     val bySite = LinkedHashMap<String, MutableList<Item>>()
     val order = mutableListOf<Any>()
@@ -70,9 +70,9 @@ fun groupBySite(items: List<Item>): List<SiteEntry> {
             SiteEntry.One(entry)
         } else {
             // In the order the logins were put in on the desktop (a stable sort: the rest keep the
-            // list's order after them).
-            val logins = rankedLogins(bySite.getValue(entry as String))
-            if (logins.size == 1) SiteEntry.One(logins[0]) else SiteEntry.Site(entry, logins)
+            // list's order after them). A single login still becomes a site, so it opens the same
+            // grid (with "Add account") as a site with many.
+            SiteEntry.Site(entry as String, rankedLogins(bySite.getValue(entry)))
         }
     }
 }

@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.grid.LazyGridItemInfo
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -54,15 +55,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -72,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import dev.xacnio.keycove.R
+import dev.xacnio.keycove.ui.AccentBrush
 import dev.xacnio.keycove.ui.glass
 import dev.xacnio.keycove.Session
 import dev.xacnio.keycove.ui.Backdrop
@@ -178,10 +177,25 @@ fun SiteScreen(site: String, onOpen: (Item) -> Unit, onAdd: () -> Unit, onBack: 
                         SortRow(Icons.Outlined.Star, stringResource(R.string.site_sort_favorites)) { sort(SiteSort.Favorites) }
                     }
                 }
+                // At the top, within reach: a long list of accounts would bury it at the bottom.
+                Box(
+                    Modifier
+                        .padding(start = 2.dp, end = 6.dp)
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(AccentBrush)
+                        .clickable(onClick = onAdd),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Outlined.Add, stringResource(R.string.site_add_account), tint = Palette.AccentText, modifier = Modifier.size(20.dp))
+                }
             }
             Box(Modifier.weight(1f)) {
+            // One card per row on a phone: side by side the username and buttons are too cramped to
+            // read. A tablet, with room to spare, keeps two or more.
+            val wide = LocalConfiguration.current.screenWidthDp >= 600
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(158.dp),
+                columns = if (wide) GridCells.Adaptive(220.dp) else GridCells.Fixed(1),
                 state = grid,
                 modifier = Modifier
                     .fillMaxSize()
@@ -259,7 +273,6 @@ fun SiteScreen(site: String, onOpen: (Item) -> Unit, onAdd: () -> Unit, onBack: 
                         },
                     )
                 }
-                item(key = "add") { AddCard(onAdd) }
                 item(key = "hint", span = { GridItemSpan(maxLineSpan) }) {
                     Text(stringResource(R.string.site_drag_hint), color = Palette.Mute, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 4.dp))
                 }
@@ -373,27 +386,3 @@ private fun CopyPill(icon: ImageVector, label: String, modifier: Modifier, onCli
     }
 }
 
-/** "+ Add account": a new login for this site, its name and address filled in. */
-@Composable
-private fun AddCard(onAdd: () -> Unit) {
-    val accent = Palette.Accent
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 150.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .drawBehind {
-                drawRoundRect(
-                    accent.copy(alpha = 0.45f),
-                    cornerRadius = CornerRadius(16.dp.toPx()),
-                    style = Stroke(width = 1.2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f))),
-                )
-            }
-            .clickable(onClick = onAdd),
-        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Icon(Icons.Outlined.Add, null, tint = Palette.AccentText)
-        Text(stringResource(R.string.site_add_account), color = Palette.AccentText, style = MaterialTheme.typography.labelLarge)
-    }
-}
