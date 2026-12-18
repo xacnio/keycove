@@ -363,16 +363,51 @@
     }
   });
 
+  // What Keycove has for this page, asked once in a while rather than at every focus.
+  let known = { at: 0, reply: null };
+
+  function whatIsKnown() {
+    if (!known.reply || Date.now() - known.at > 5000) {
+      known = { at: Date.now(), reply: send({ op: "list" }) };
+    }
+    return known.reply;
+  }
+
+  /** Room for the button: it sits inside the field, so a small box (one digit of a code) gets none. */
+  function roomy(el) {
+    const rect = el.getBoundingClientRect();
+    return rect.width >= 110 && rect.height >= 26 && !(el.maxLength > 0 && el.maxLength <= 2);
+  }
+
+  /** Whether the button has anything to offer here: a login or a code for this page, or a locked app to open. */
+  function worthShowing(reply, kind) {
+    if (reply.error) return reply.error === "locked";
+    return kind === "otp" ? reply.items.some((item) => item.has_totp) : reply.items.length > 0;
+  }
+
+  let focusToken = 0;
+
   document.addEventListener(
     "focusin",
-    (event) => {
+    async (event) => {
       if (retired) return;
       if (!connected()) return retire();
       const el = event.composedPath?.()[0] || event.target;
       const kind = roleOf(el);
-      if (!kind) {
+      const token = ++focusToken;
+      if (!kind || !roomy(el)) {
         if (el !== host) hideAll();
         return;
+      }
+      // A field for a new password always offers the generator; elsewhere the button stays away
+      // unless Keycove has something for this page (a sign-up form with several password fields
+      // counts as new).
+      const makesPassword = kind === "new-password" || (kind === "login" && el.type === "password" && passwordFields(el.form || document).length > 1);
+      if (!makesPassword) {
+        hideAll();
+        const reply = await whatIsKnown();
+        if (token !== focusToken || retired) return;
+        if (!worthShowing(reply, kind)) return;
       }
       field = el;
       role = kind;
