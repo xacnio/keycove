@@ -577,14 +577,16 @@ impl VaultView {
         let current = self.settings_page.section;
         let sections: Vec<AnyElement> = match current {
             Section::Security => [
+                // A warning first when it applies, then: unlocking, the vault's credentials, and
+                // finally the protected section and the SSH agent.
                 self.render_older_vault(cx),
                 Some(self.render_security(cx)),
                 self.render_hello(cx),
-                Some(self.render_section_settings(cx)),
-                self.render_ssh_agent(cx),
                 Some(self.render_password(cx)),
                 self.render_strength(cx),
                 self.vault.as_ref().map(|v| v.needs_secret_key()).unwrap_or(true).then(|| self.render_secret_key(cx)),
+                Some(self.render_section_settings(cx)),
+                self.render_ssh_agent(cx),
             ]
             .into_iter()
             .flatten()
