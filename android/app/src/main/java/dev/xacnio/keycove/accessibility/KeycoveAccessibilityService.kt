@@ -470,7 +470,8 @@ class KeycoveAccessibilityService : AccessibilityService() {
             shown.removeAll { it.id == picked.id }
             shown.add(0, picked)
         }
-        val rows = shown.take(5).map { item ->
+        // Every match, not a handful: the panel scrolls when there are many.
+        val rows = shown.take(50).map { item ->
             val secret = when (want) {
                 Want.Username -> null
                 Want.Password -> "••••••••"

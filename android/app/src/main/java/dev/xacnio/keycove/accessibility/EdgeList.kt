@@ -101,8 +101,24 @@ class EdgeList(private val context: Context) {
                 setPadding(dp(10), dp(6), dp(10), dp(10))
                 maxLines = 3
             })
+        } else {
+            val listContent = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+            rows.forEach { row -> listContent.addView(rowView(row) { onPick(row.item) }) }
+            // Cap the height so a long list scrolls instead of growing down the whole screen;
+            // a short list still wraps to its own size.
+            val maxHeight = dp(296)
+            val scroll = object : android.widget.ScrollView(context) {
+                override fun onMeasure(widthSpec: Int, heightSpec: Int) {
+                    super.onMeasure(widthSpec, View.MeasureSpec.makeMeasureSpec(maxHeight, View.MeasureSpec.AT_MOST))
+                }
+            }.apply {
+                isVerticalScrollBarEnabled = false
+                overScrollMode = View.OVER_SCROLL_NEVER
+                isFillViewport = true
+                addView(listContent, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            }
+            body.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
-        rows.forEach { row -> body.addView(rowView(row) { onPick(row.item) }) }
         body.addView(View(context).apply { setBackgroundColor(0xFF282838.toInt()) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)).apply {
             topMargin = dp(4)
             bottomMargin = dp(4)
@@ -120,18 +136,18 @@ class EdgeList(private val context: Context) {
     private fun rowView(row: Row, onClick: () -> Unit): View = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(8), dp(8), dp(8), dp(8))
+        setPadding(dp(8), dp(6), dp(8), dp(6))
         background = ripple()
         setOnClickListener { onClick() }
         contentDescription = listOf(row.item.title, row.item.subtitle).filter { it.isNotBlank() }.joinToString(", ")
         val hue = tileHue(row.item.kind, row.item.title).toArgb()
-        addView(text(row.item.title.trim().firstOrNull()?.toString()?.uppercase(Locale.getDefault()) ?: "?", 15f, 0xFFFFFFFF.toInt(), semibold).apply {
+        addView(text(row.item.title.trim().firstOrNull()?.toString()?.uppercase(Locale.getDefault()) ?: "?", 14f, 0xFFFFFFFF.toInt(), semibold).apply {
             gravity = Gravity.CENTER
             background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(hue, (hue and 0x00FFFFFF) or 0xA6000000.toInt())).apply {
-                cornerRadius = dp(10).toFloat()
+                cornerRadius = dp(9).toFloat()
             }
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, LinearLayout.LayoutParams(dp(34), dp(34)))
+        }, LinearLayout.LayoutParams(dp(30), dp(30)))
         addView(LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             addView(LinearLayout(context).apply {
