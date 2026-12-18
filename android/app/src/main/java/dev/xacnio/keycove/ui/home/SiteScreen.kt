@@ -57,6 +57,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
@@ -66,8 +67,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.zIndex
 import dev.xacnio.keycove.R
 import dev.xacnio.keycove.ui.AccentBrush
 import dev.xacnio.keycove.ui.glass
@@ -102,7 +103,6 @@ fun SiteScreen(site: String, onOpen: (Item) -> Unit, onAdd: () -> Unit, onBack: 
     // The order while a card is dragged; null: the saved one.
     var dragOrder by remember { mutableStateOf<List<Item>?>(null) }
     var dragging by remember { mutableStateOf<String?>(null) }
-    var dragOffset by remember { mutableStateOf(Offset.Zero) }
     var sorting by remember { mutableStateOf(false) }
     val logins = dragOrder ?: saved
     val name = siteName(site, saved)
@@ -152,27 +152,19 @@ fun SiteScreen(site: String, onOpen: (Item) -> Unit, onAdd: () -> Unit, onBack: 
     // While a card is dragged near the top or bottom edge, the list scrolls that way on its own, so a
     // card can be carried to the very top of a long list without a second finger. Pixels per frame.
     var autoScroll by remember { mutableStateOf(0f) }
-    // The finger, and where in the card it was grabbed, both in the grid's own coordinates. The card
-    // follows the finger; nothing is accumulated, so a scroll under it can never leave it behind.
+    // The finger, and where in the card it was grabbed, in the grid's own coordinates. The dragged card
+    // is drawn in a layer over the grid at the finger (its slot keeps an empty gap), so a scroll under
+    // it never clips it or leaves it behind.
     var finger by remember { mutableStateOf(Offset.Zero) }
     var grab by remember { mutableStateOf(Offset.Zero) }
+    var floatSize by remember { mutableStateOf(IntSize.Zero) }
 
     fun slotOf(id: String): LazyGridItemInfo? = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "login:$id" }
 
-    // The held card's centre, as the finger carries it (independent of where its slot scrolled to).
+    // The dragged card's centre, as the finger carries it (independent of where its slot scrolled to).
     fun anchor(): Offset = finger - grab
 
-    // Pin the card to the finger: its translation is the anchor minus where its slot sits right now.
-    fun syncOffset() {
-        val slot = dragging?.let(::slotOf) ?: return
-        val center = anchor()
-        dragOffset = Offset(
-            center.x - (slot.offset.x + slot.size.width / 2f),
-            center.y - (slot.offset.y + slot.size.height / 2f),
-        )
-    }
-
-    // Put the held card into the slot the finger is over.
+    // Put the dragged card into the slot the finger is over.
     fun reorder() {
         val id = dragging ?: return
         val current = slotOf(id) ?: return
@@ -193,8 +185,6 @@ fun SiteScreen(site: String, onOpen: (Item) -> Unit, onAdd: () -> Unit, onBack: 
                 grid.scrollBy(autoScroll)
                 reorder()
             }
-            // Every frame, so the card settles under the finger as the layout catches up to a reorder.
-            syncOffset()
             withFrameNanos { }
         }
     }
@@ -255,9 +245,8 @@ fun SiteScreen(site: String, onOpen: (Item) -> Unit, onAdd: () -> Unit, onBack: 
                                     dragging = (info.key as String).removePrefix("login:")
                                     dragOrder = latest
                                     finger = at
-                                    // Where in the card it was grabbed, so it doesn't snap its centre to the finger.
+                                    // Where in the card it was grabbed, so the floating copy sits where the card was.
                                     grab = Offset(at.x - (info.offset.x + info.size.width / 2f), at.y - (info.offset.y + info.size.height / 2f))
-                                    dragOffset = Offset.Zero
                                 }
                             },
                             onDrag = { change, _ ->
@@ -269,24 +258,21 @@ fun SiteScreen(site: String, onOpen: (Item) -> Unit, onAdd: () -> Unit, onBack: 
                                 val viewport = grid.layoutInfo.viewportSize.height.toFloat()
                                 val y = anchor().y
                                 autoScroll = when {
-                                    y < edge -> -((edge - y) / edge) * 26f
-                                    viewport > 0f && y > viewport - edge -> ((y - (viewport - edge)) / edge) * 26f
+                                    y < edge -> -((edge - y) / edge) * 18f
+                                    viewport > 0f && y > viewport - edge -> ((y - (viewport - edge)) / edge) * 18f
                                     else -> 0f
                                 }
                                 reorder()
-                                syncOffset()
                             },
                             onDragEnd = {
                                 dragOrder?.let(::save)
                                 dragOrder = null
                                 dragging = null
-                                dragOffset = Offset.Zero
                                 autoScroll = 0f
                             },
                             onDragCancel = {
                                 dragOrder = null
                                 dragging = null
-                                dragOffset = Offset.Zero
                                 autoScroll = 0f
                             },
                         )
@@ -304,18 +290,8 @@ fun SiteScreen(site: String, onOpen: (Item) -> Unit, onAdd: () -> Unit, onBack: 
                         onOpen = { onOpen(item) },
                         onFavorite = { favorite(item) },
                         toast = toast,
-                        modifier = if (held) {
-                            Modifier
-                                .zIndex(1f)
-                                .graphicsLayer {
-                                    translationX = dragOffset.x
-                                    translationY = dragOffset.y
-                                    scaleX = 1.04f
-                                    scaleY = 1.04f
-                                }
-                        } else {
-                            Modifier.animateItem()
-                        },
+                        // The held card leaves an empty gap where it will drop; the moving copy is the overlay below.
+                        modifier = if (held) Modifier.graphicsLayer { alpha = 0f } else Modifier.animateItem(),
                     )
                 }
                 item(key = "hint", span = { GridItemSpan(maxLineSpan) }) {
@@ -323,6 +299,30 @@ fun SiteScreen(site: String, onOpen: (Item) -> Unit, onAdd: () -> Unit, onBack: 
                 }
             }
             FastScroller(grid, bottomPadding = navigationBarRoom())
+            // The dragged card, drawn over the grid at the finger: never clipped by the list, never lost
+            // when the list scrolls under it.
+            val dragItem = dragging?.let { id -> logins.firstOrNull { it.id == id } }
+            if (dragItem != null) {
+                SiteCard(
+                    dragItem,
+                    site,
+                    onOpen = {},
+                    onFavorite = {},
+                    toast = toast,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .onSizeChanged { floatSize = it }
+                        .graphicsLayer {
+                            val viewport = grid.layoutInfo.viewportSize.height.toFloat()
+                            val top = anchor().y - floatSize.height / 2f
+                            translationY = if (viewport > 0f) top.coerceIn(0f, (viewport - floatSize.height).coerceAtLeast(0f)) else top
+                            scaleX = 1.04f
+                            scaleY = 1.04f
+                            shadowElevation = 16f
+                        },
+                )
+            }
             }
         }
     }
