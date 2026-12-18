@@ -80,10 +80,16 @@ fun VaultConflictDialog() {
         }
     }
     val takeOver = takeOver@{
-        val key = normalizeSecretKey(secretKey)
-        if (key == null) {
-            error = badKey
-            return@takeOver
+        // A two-secret vault needs its key; a password-only one opens with the password alone.
+        val key = if (other.needsSecretKey) {
+            val parsed = normalizeSecretKey(secretKey)
+            if (parsed == null) {
+                error = badKey
+                return@takeOver
+            }
+            parsed
+        } else {
+            null
         }
         busy = true
         error = null
@@ -123,6 +129,17 @@ fun VaultConflictDialog() {
                             color = Palette.Dim,
                             style = MaterialTheme.typography.bodyMedium,
                         )
+                        Text(
+                            stringResource(R.string.conflict_size, formatBytes(other.size)) + "\n" +
+                                stringResource(if (other.needsSecretKey) R.string.conflict_type_secret else R.string.conflict_type_password),
+                            color = Palette.Dim,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Text(
+                            stringResource(R.string.conflict_contents_hidden),
+                            color = Palette.Mute,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
                         ChoiceRow(Icons.Outlined.CloudDone, Palette.Success, stringResource(R.string.conflict_keep), stringResource(R.string.conflict_keep_text), !busy) {
                             step = ConflictStep.Keep
                             error = null
@@ -137,8 +154,13 @@ fun VaultConflictDialog() {
                     }
                     ConflictStep.Keep -> Text(stringResource(R.string.conflict_keep_warning), color = Palette.Dim, style = MaterialTheme.typography.bodyMedium)
                     ConflictStep.TakeOver -> {
-                        Text(stringResource(R.string.conflict_take_warning), color = Palette.Dim, style = MaterialTheme.typography.bodyMedium)
-                        KcField(secretKey, { secretKey = it; error = null }, stringResource(R.string.secret_key), mono = true)
+                        Text(
+                            stringResource(if (other.needsSecretKey) R.string.conflict_take_warning else R.string.conflict_take_warning_simple),
+                            color = Palette.Dim, style = MaterialTheme.typography.bodyMedium,
+                        )
+                        if (other.needsSecretKey) {
+                            KcField(secretKey, { secretKey = it; error = null }, stringResource(R.string.secret_key), mono = true)
+                        }
                         KcField(
                             password, { password = it; error = null }, stringResource(R.string.master_password),
                             secret = true, imeAction = ImeAction.Go, onDone = { if (!busy && password.isNotEmpty()) takeOver() },
@@ -154,7 +176,7 @@ fun VaultConflictDialog() {
                 ConflictStep.Keep -> PrimaryButton(stringResource(R.string.conflict_keep_confirm), keep, busy = busy)
                 ConflictStep.TakeOver -> PrimaryButton(
                     stringResource(R.string.conflict_take_confirm), { takeOver() },
-                    enabled = password.isNotEmpty() && secretKey.isNotBlank(), busy = busy,
+                    enabled = password.isNotEmpty() && (!other.needsSecretKey || secretKey.isNotBlank()), busy = busy,
                 )
             }
         },
@@ -162,6 +184,13 @@ fun VaultConflictDialog() {
             if (step != ConflictStep.Choose && !busy) QuietButton(stringResource(R.string.back), back, color = Palette.Dim)
         },
     )
+}
+
+/** A byte count as the person reads it: 48128 → "47 KB". */
+private fun formatBytes(bytes: Long): String = when {
+    bytes < 1024 -> "$bytes B"
+    bytes < 1024 * 1024 -> "${bytes / 1024} KB"
+    else -> String.format(java.util.Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
 }
 
 @Composable

@@ -91,6 +91,11 @@ object Keys {
 
     fun secretKey(): String? = openText("secret_key")
 
+    /** Forgets the stored Secret Key (e.g. after switching to a password-only vault). */
+    fun clearSecretKey() {
+        prefs().edit().remove("secret_key").apply()
+    }
+
     // ---- Sync session ----
 
     /** Keeps a sync store's session (opaque bytes from `RemoteStore.session()`) with the provider's id next to it. */

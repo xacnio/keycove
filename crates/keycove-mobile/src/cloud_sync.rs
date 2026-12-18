@@ -551,6 +551,10 @@ pub struct OtherVault {
     pub devices: u32,
     /// When its newest copy was uploaded (UTC RFC 3339).
     pub modified: String,
+    /// The size in bytes of its newest encrypted snapshot (the database, not the item count).
+    pub size: u64,
+    /// Whether it needs a Secret Key (false for a password-only vault); read without its credentials.
+    pub needs_secret_key: bool,
 }
 
 /// What a round did.
@@ -653,6 +657,20 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl SyncEngine {
+    /// Opens the other vault (with or without a Secret Key) next to this one, stages it in this
+    /// vault's place and drops this vault's files from the account.
+    fn take_over_vault(&self, other: String, password: Vec<u8>, secret_key: Option<AccountSecretKey>) -> Result<(), SyncError> {
+        let password = crate::secret(password);
+        let other = names::parse_vault_id(&other).ok_or(SyncError::Gone { provider: self.provider()? })?;
+        let own = HeldVault.vault_id()?;
+        self.with_store(|store, state| {
+            engine::take_over(store, own, other, |snapshot| stage(snapshot, &password, secret_key.as_ref()), crate::cancel_vault_replacement)?;
+            // Another vault from here on.
+            *state = SyncState::default();
+            Ok(())
+        })
+    }
+
     fn with_store<T>(&self, work: impl FnOnce(&mut dyn Store, &mut SyncState) -> keycove_sync::Result<T>) -> Result<T, SyncError> {
         let mut inner = lock(&self.inner);
         let Inner { store, state } = &mut *inner;
@@ -707,7 +725,13 @@ impl SyncEngine {
             others: round
                 .others
                 .into_iter()
-                .map(|other| OtherVault { vault_id: other.vault.to_string(), devices: other.devices as u32, modified: other.modified })
+                .map(|other| OtherVault {
+                    vault_id: other.vault.to_string(),
+                    devices: other.devices as u32,
+                    modified: other.modified,
+                    size: other.size,
+                    needs_secret_key: other.needs_secret_key,
+                })
                 .collect(),
             changed: round.changed,
             password_changed: round.password_changed,
@@ -753,16 +777,14 @@ impl SyncEngine {
     /// its master password and Secret Key next to this vault, then removes this vault's files
     /// from the account. Then call `finish_vault_replacement` and keep the new Secret Key.
     pub fn use_other_vault(&self, other: String, password: Vec<u8>, secret_key: String) -> Result<(), SyncError> {
-        let password = crate::secret(password);
-        let other = names::parse_vault_id(&other).ok_or(SyncError::Gone { provider: self.provider()? })?;
-        let own = HeldVault.vault_id()?;
         let secret_key = AccountSecretKey::parse(&secret_key).map_err(|_| SyncError::WrongCredentials)?;
-        self.with_store(|store, state| {
-            engine::take_over(store, own, other, |snapshot| stage(snapshot, &password, &secret_key), crate::cancel_vault_replacement)?;
-            // Another vault from here on.
-            *state = SyncState::default();
-            Ok(())
-        })
+        self.take_over_vault(other, password, Some(secret_key))
+    }
+
+    /// Like [`SyncEngine::use_other_vault`], but for a password-only vault: opens it with its
+    /// master password and no Secret Key.
+    pub fn use_other_vault_password_only(&self, other: String, password: Vec<u8>) -> Result<(), SyncError> {
+        self.take_over_vault(other, password, None)
     }
 
     /// What to keep for the next start, after any call.
@@ -790,10 +812,11 @@ impl SyncEngine {
     }
 }
 
-/// Builds the other vault next to this one, as `stage_vault_replacement` does.
-fn stage(snapshot: &[u8], password: &SecretBytes, secret_key: &AccountSecretKey) -> keycove_sync::Result<()> {
+/// Builds the other vault next to this one, as `stage_vault_replacement` does. A password-only
+/// vault is staged with no Secret Key (`secret_key` is `None`).
+fn stage(snapshot: &[u8], password: &SecretBytes, secret_key: Option<&AccountSecretKey>) -> keycove_sync::Result<()> {
     let path = crate::with_state(|state| Ok(crate::vault_path(state))).map_err(|_| Error::Locked)?;
-    let key = Vault::stage_replacement(&path, snapshot, password, secret_key)?;
+    let key = Vault::stage_replacement_opt(&path, snapshot, password, secret_key)?;
     crate::with_state(|state| {
         state.staged = Some(key);
         Ok(())

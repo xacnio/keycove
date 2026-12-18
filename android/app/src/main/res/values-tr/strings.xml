@@ -250,6 +250,11 @@
     <string name="conflict_keep_confirm">Sil ve bunu tut</string>
     <string name="conflict_take_title">Diğer kasayı kullan</string>
     <string name="conflict_take_warning">Bu telefondaki kasa hem burada hem hesapta silinir ve yerine diğer kasa gelir. Diğer kasanın Gizli Anahtar’ını ve ana parolasını gir.</string>
+    <string name="conflict_take_warning_simple">Bu telefondaki kasa hem burada hem hesapta silinir ve yerine diğer kasa gelir. Diğer kasanın ana parolasını gir.</string>
+    <string name="conflict_size">Şifreli boyut: %1$s</string>
+    <string name="conflict_type_secret">Ana parola ve Gizli Anahtar ile açılır</string>
+    <string name="conflict_type_password">Yalnızca ana parolayla açılır</string>
+    <string name="conflict_contents_hidden">İçeriği şifreli kalır: kimlik bilgileri olmadan kaç kayıt içerdiği görülemez.</string>
     <string name="conflict_take_confirm">Diğer kasayı kullan</string>
     <string name="conflict_gone">Diğer kasa artık hesapta yok.</string>
     <string name="vault_replaced">Artık bu telefonda diğer kasa açık.</string>

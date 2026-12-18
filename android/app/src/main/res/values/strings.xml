@@ -256,6 +256,11 @@
     <string name="conflict_keep_confirm">Delete and keep this</string>
     <string name="conflict_take_title">Use the other vault</string>
     <string name="conflict_take_warning">This phone’s vault is deleted, here and in the account, and the other vault takes its place. Enter the other vault’s Secret Key and master password.</string>
+    <string name="conflict_take_warning_simple">This phone’s vault is deleted, here and in the account, and the other vault takes its place. Enter the other vault’s master password.</string>
+    <string name="conflict_size">Encrypted size: %1$s</string>
+    <string name="conflict_type_secret">Opened by a master password and Secret Key</string>
+    <string name="conflict_type_password">Opened by a master password alone</string>
+    <string name="conflict_contents_hidden">Its contents stay encrypted: how many items it holds can’t be seen without its credentials.</string>
     <string name="conflict_take_confirm">Use the other vault</string>
     <string name="conflict_gone">The other vault is no longer in the account.</string>
     <string name="vault_replaced">The other vault is open on this phone now.</string>

@@ -71,7 +71,15 @@ object CloudSync {
     }
 
     /** A different vault synced into the same account; the newest comes first in a list. */
-    data class OtherVault(val id: String, val devices: Int, val modified: String)
+    data class OtherVault(
+        val id: String,
+        val devices: Int,
+        val modified: String,
+        /** Bytes of its newest encrypted snapshot (the database, not the item count). */
+        val size: Long = 0,
+        /** Whether it needs a Secret Key (false for a password-only vault). */
+        val needsSecretKey: Boolean = true,
+    )
 
     private const val SOON_MS = 4_000L
     private const val EVERY_MS = 3 * 60_000L
@@ -180,7 +188,7 @@ object CloudSync {
                     error = error,
                     lastSync = last ?: _status.value.lastSync,
                     needsSignIn = signedOut,
-                    conflict = round?.others?.map { OtherVault(it.vaultId, it.devices.toInt(), it.modified) } ?: _status.value.conflict,
+                    conflict = round?.others?.map { OtherVault(it.vaultId, it.devices.toInt(), it.modified, it.size.toLong(), it.needsSecretKey) } ?: _status.value.conflict,
                 )
                 handler.removeCallbacks(roundLater)
                 if (isUnlocked()) handler.postDelayed(roundLater, EVERY_MS)
@@ -448,7 +456,7 @@ object CloudSync {
     /** Debug builds: a made-up other vault, to see the choice without a provider. */
     fun demoConflict() {
         val modified = java.time.Instant.now().minusSeconds(3 * 3600).toString()
-        _status.value = _status.value.copy(conflict = listOf(OtherVault("0123456789abcdef0123456789abcdef", 2, modified)))
+        _status.value = _status.value.copy(conflict = listOf(OtherVault("0123456789abcdef0123456789abcdef", 2, modified, 48_128, true)))
     }
 
     /**
@@ -504,14 +512,16 @@ object CloudSync {
      * Secret Key first, then removes this vault's files from the account and swaps the vaults.
      * [onDone] gets an error, or null once the other vault is open here.
      */
-    fun useOtherVault(password: ByteArray, secretKey: String, onDone: (String?) -> Unit) {
+    fun useOtherVault(password: ByteArray, secretKey: String?, onDone: (String?) -> Unit) {
         val other = _status.value.conflict.firstOrNull()?.id ?: return
         val provider = _status.value.provider ?: return
         worker.execute {
             val engine = engine()
             val error = try {
                 resume(engine, provider)
-                engine.useOtherVault(other, password, secretKey)
+                // A two-secret vault needs its key; a password-only one opens with the password alone.
+                if (secretKey != null) engine.useOtherVault(other, password, secretKey)
+                else engine.useOtherVaultPasswordOnly(other, password)
                 null
             } catch (failed: Exception) {
                 describe(failed)
@@ -530,8 +540,8 @@ object CloudSync {
                     onDone(describe(failed))
                     return@post
                 }
-                // The other vault's Secret Key opens it from now on; the fingerprint was for this one.
-                Keys.saveSecretKey(secretKey)
+                // The other vault opens from now on; the fingerprint was for this one.
+                if (secretKey != null) Keys.saveSecretKey(secretKey) else Keys.clearSecretKey()
                 Keys.clearBiometric()
                 _status.value = _status.value.copy(conflict = emptyList())
                 onDone(null)
