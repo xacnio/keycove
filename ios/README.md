@@ -61,6 +61,20 @@ xcodebuild test -project Keycove.xcodeproj -scheme Keycove   -destination 'platf
 Android strings: it builds the Rust vault, checks that the string tables are up to date, generates the project, builds without signing
 and runs the tests. It can also be started by hand (workflow_dispatch).
 
+## Build numbers (Xcode Cloud and local archives)
+
+Xcode Cloud numbers its builds with a counter (`202612190005`, `…0006`). An archive made by hand must not collide with
+those or sort below them, so it takes the newest number App Store Connect has and adds a dotted suffix: `202612190005.1`,
+`.2`, … (Apple compares the parts one by one, so this sits between `…0005` and `…0006`). Pass the result to the archive:
+
+```sh
+CURRENT_PROJECT_VERSION=$(KEYCOVE_ASC_KEY_ID=… KEYCOVE_ASC_ISSUER_ID=… KEYCOVE_ASC_KEY_PATH=… scripts/ios-build-number.py)
+xcodebuild archive … CURRENT_PROJECT_VERSION=$CURRENT_PROJECT_VERSION
+```
+
+The app, the watch app and both extensions share the one number. Set Xcode Cloud's next build number once in App Store Connect
+(Xcode Cloud › Settings) above every number already uploaded.
+
 ## App icons
 
 `scripts/icongen` (`cargo run --release` in that folder) writes `Keycove/Resources/Assets.xcassets`: the primary icon `AppIcon`
