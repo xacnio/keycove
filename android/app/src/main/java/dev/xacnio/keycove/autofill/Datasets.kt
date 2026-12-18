@@ -43,7 +43,14 @@ object Datasets {
 
     /** The chip shown in the keyboard (Android 11+), when the keyboard asked for them. */
     @RequiresApi(Build.VERSION_CODES.R)
-    private fun inline(context: Context, spec: InlinePresentationSpec, title: String, subtitle: String?, pinned: Boolean = false): InlinePresentation? {
+    private fun inline(
+        context: Context,
+        spec: InlinePresentationSpec,
+        title: String,
+        subtitle: String?,
+        pinned: Boolean = false,
+        iconOnly: Boolean = false,
+    ): InlinePresentation? {
         if (!UiVersions.getVersions(spec.style).contains(UiVersions.INLINE_UI_VERSION_1)) return null
         // Opened on long press of the chip: Keycove itself.
         val attribution = PendingIntent.getActivity(
@@ -51,12 +58,18 @@ object Datasets {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val content = InlineSuggestionUi.newContentBuilder(attribution)
-            .setTitle(title)
             .setStartIcon(
                 // Keyboards tint chip icons; keep the logo's own colours.
                 Icon.createWithResource(context, R.drawable.ic_inline).setTintBlendMode(android.graphics.BlendMode.DST),
             )
-        if (!subtitle.isNullOrBlank()) content.setSubtitle(subtitle)
+        if (iconOnly) {
+            // A pinned chip is squeezed narrow, which clips a title to a meaningless slice ("ove'").
+            // Show only the logo and keep the words for screen readers.
+            content.setContentDescription(title)
+        } else {
+            content.setTitle(title).setContentDescription(title)
+            if (!subtitle.isNullOrBlank()) content.setSubtitle(subtitle)
+        }
         val slice: Slice = content.build().slice
         return InlinePresentation(slice, spec, pinned)
     }
@@ -142,7 +155,13 @@ object Datasets {
     @SuppressLint("NewApi")
     fun opener(context: Context, form: Form, title: String, subtitle: String?, sender: IntentSender, inline: Inline, pinned: Boolean = false): Dataset {
         val presentation = presentation(context, title, subtitle, R.drawable.ic_inline)
-        val chip = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) inline.next()?.let { inline(context, it, title, subtitle, pinned) } else null
+        // Pinned, so the keyboard shows it as a narrow icon chip: give it just the logo, not a
+        // title it would clip to garbage.
+        val chip = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            inline.next()?.let { inline(context, it, title, subtitle, pinned, iconOnly = pinned) }
+        } else {
+            null
+        }
         return Dataset.Builder().apply {
             put(form, { null }, presentation, chip)
             setAuthentication(sender)
