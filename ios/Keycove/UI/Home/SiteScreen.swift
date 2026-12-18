@@ -9,7 +9,7 @@ struct SiteScreen: View {
     let site: String
     @EnvironmentObject private var session: Session
     @EnvironmentObject private var router: Router
-    @Environment(\.look) private var look
+    @Environment(\.horizontalSizeClass) private var sizeClass
     /// The order while a card is being dragged; nil: the saved one.
     @State private var dragOrder: [Item]?
     @State private var dragging: String?
@@ -19,12 +19,17 @@ struct SiteScreen: View {
     private var name: String { HomeSiteEntry.name(of: site, logins: saved) }
     /// When one login of the site has a code, every card keeps room for one, so the cards stay the same height.
     private var codeSlot: Bool { saved.contains(where: \.hasTotp) }
+    /// One card per row on a phone: side by side the username and buttons are too cramped to read. An iPad, with
+    /// room to spare, keeps two or more.
+    private var columns: [GridItem] {
+        sizeClass == .regular ? [GridItem(.adaptive(minimum: 220), spacing: 12)] : [GridItem(.flexible(), spacing: 12)]
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 header
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 158), spacing: 12)], spacing: 12) {
+                LazyVGrid(columns: columns, spacing: 12) {
                     ForEach(logins, id: \.id) { item in
                         SiteCard(item: item, site: site, codeSlot: codeSlot, dimmed: dragging == item.id)
                             .onDrag {
@@ -34,7 +39,6 @@ struct SiteScreen: View {
                             }
                             .onDrop(of: [UTType.text], delegate: SiteDrop(target: item, order: $dragOrder, dragging: $dragging, save: save))
                     }
-                    addCard
                 }
                 .animation(.snappy(duration: 0.22), value: logins.map(\.id))
                 Text(L("site_drag_hint")).font(.kcCaption).foregroundStyle(Palette.onBackdropText).onBackdrop()
@@ -52,6 +56,13 @@ struct SiteScreen: View {
                 Text(name).font(.geist(17, .semibold)).foregroundStyle(Palette.text).lineLimit(1)
             }
             ToolbarItem(placement: .topBarTrailing) { sortMenu }
+            // At the top, within reach: a long list of accounts would bury it at the bottom.
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { router.push(.newForSite(site)) } label: {
+                    Image(systemName: "plus")
+                }
+                .accessibilityLabel(L("site_add_account"))
+            }
         }
         .onChangeCompat(of: saved.isEmpty) { _, empty in
             // The last login moved to the trash: nothing left to show.
@@ -84,23 +95,6 @@ struct SiteScreen: View {
             Label(L("site_sort"), systemImage: "arrow.up.arrow.down")
         }
         .accessibilityLabel(L("site_sort"))
-    }
-
-    private var addCard: some View {
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        return Button {
-            router.push(.newForSite(site))
-        } label: {
-            VStack(spacing: 8) {
-                Image(systemName: "plus").font(.system(size: 18, weight: .semibold))
-                Text(L("site_add_account")).font(.kcLabel)
-            }
-            .foregroundStyle(look.accentText)
-            .frame(maxWidth: .infinity, minHeight: 150, maxHeight: .infinity)
-            .overlay(shape.strokeBorder(look.accent.opacity(0.45), style: StrokeStyle(lineWidth: 1.2, dash: [5, 4])))
-            .contentShape(shape)
-        }
-        .buttonStyle(.plain)
     }
 
     enum Sort { case name, username, recent, favorites }

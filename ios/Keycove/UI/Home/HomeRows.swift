@@ -43,6 +43,20 @@ extension View {
     }
 }
 
+extension Router {
+    /// Opens an item: a login lands inside its site's grid, so Back shows the site's other accounts (as the desktop
+    /// does) instead of jumping out to the list it came from; anything else opens on its own.
+    func openItem(_ item: Item, inSidebar: Bool) {
+        let site = (item.kind == "login" ? item.site : nil).flatMap { $0.isEmpty ? nil : $0 }
+        if inSidebar {
+            if let site { open(.site(site)); push(.detail(item.id)) } else { open(.detail(item.id)) }
+        } else {
+            if let site, current != .site(site) { push(.site(site)) }
+            push(.detail(item.id))
+        }
+    }
+}
+
 /// The corner of a row's card of glass; rows stand apart by `homeRowGap`.
 let homeRowRadius: CGFloat = 14
 let homeRowGap: CGFloat = 6
@@ -169,7 +183,7 @@ struct HomeListRow: View {
     var body: some View {
         // From the iPad's sidebar an item opens in the detail column; from a list inside it, on top of that list.
         HomeItemRow(item: item, subtitle: subtitle, onOpen: { [inSidebar] in
-            if inSidebar { Router.shared?.open(.detail(item.id)) } else { Router.shared?.push(.detail(item.id)) }
+            Router.shared?.openItem(item, inSidebar: inSidebar)
         }) {
             if codes && item.hasTotp { HomeLiveCode(id: item.id) }
         }
@@ -919,7 +933,7 @@ struct HomeAutofillBanner: View {
 // MARK: Logins by site
 
 /// A list row once a site's logins are put together (`group_by_site` in keycove-core): an item on its own, or the
-/// logins of one site. A site's group sits where its first login was; a site with one login stays a plain row.
+/// logins of one site. A site's group sits where its first login was; even a site with one login opens its own screen.
 enum HomeSiteEntry: Identifiable {
     case one(Item)
     case site(String, [Item])
@@ -958,8 +972,8 @@ enum HomeSiteEntry: Identifiable {
         }
         return entries.map { entry in
             guard case .site(let site, _) = entry, let found = members[site] else { return entry }
-            let logins = ranked(found)
-            return logins.count == 1 ? .one(logins[0]) : .site(site, logins)
+            // A single login still becomes a site, so it opens the same grid (with "Add account") as one with many.
+            return .site(site, ranked(found))
         }
     }
 }
@@ -1156,7 +1170,7 @@ private struct HomeCodeCard: View {
     private var selected: Bool { selection == .detail(item.id) }
 
     private func open() {
-        if inSidebar { Router.shared?.open(.detail(item.id)) } else { Router.shared?.push(.detail(item.id)) }
+        Router.shared?.openItem(item, inSidebar: inSidebar)
     }
 
     private func copy() {
