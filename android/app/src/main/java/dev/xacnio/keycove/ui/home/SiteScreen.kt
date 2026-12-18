@@ -5,7 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -159,19 +158,20 @@ fun SiteScreen(site: String, onOpen: (Item) -> Unit, onAdd: () -> Unit, onBack: 
     var grab by remember { mutableStateOf(Offset.Zero) }
     var floatSize by remember { mutableStateOf(IntSize.Zero) }
 
-    fun slotOf(id: String): LazyGridItemInfo? = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "login:$id" }
-
     // The dragged card's centre, as the finger carries it (independent of where its slot scrolled to).
     fun anchor(): Offset = finger - grab
 
-    // Put the dragged card into the slot the finger is over.
+    // Put the dragged card into the slot the finger is over. Works by the item's place in the list, not
+    // its slot on screen: after an auto-scroll its own (invisible) gap may be off-screen, and it must
+    // still be re-placeable onto whatever row the finger is now over.
     fun reorder() {
         val id = dragging ?: return
-        val current = slotOf(id) ?: return
-        val target = itemAt(anchor())?.takeIf { it.key != current.key } ?: return
+        val target = itemAt(anchor()) ?: return
+        val targetId = (target.key as String).removePrefix("login:")
+        if (targetId == id) return
         val order = (dragOrder ?: latest).toMutableList()
         val from = order.indexOfFirst { it.id == id }
-        val to = order.indexOfFirst { "login:" + it.id == target.key }
+        val to = order.indexOfFirst { it.id == targetId }
         if (from >= 0 && to >= 0) {
             order.add(to, order.removeAt(from))
             dragOrder = order
@@ -180,12 +180,17 @@ fun SiteScreen(site: String, onOpen: (Item) -> Unit, onAdd: () -> Unit, onBack: 
 
     LaunchedEffect(dragging) {
         if (dragging == null) return@LaunchedEffect
-        while (dragging != null) {
-            // Only scroll here: the list glides smoothly under the floating card. The card drops into a
-            // new slot when the finger moves onto one (onDrag), not on every scrolled frame — otherwise
-            // its gap keeps jumping around and the scroll feels broken.
-            if (autoScroll != 0f) grid.scrollBy(autoScroll)
-            withFrameNanos { }
+        // One scroll session for the whole drag, so the list glides instead of starting a fresh scroll
+        // every frame. It only scrolls — the card drops into a slot when the finger moves onto one in
+        // the middle (onDrag), never while scrolling, so its gap doesn't keep jumping around.
+        grid.scroll {
+            while (dragging != null) {
+                if (autoScroll != 0f) {
+                    // Hit the end and nothing moved: stop, so reordering turns back on for the next move.
+                    if (scrollBy(autoScroll) == 0f) autoScroll = 0f
+                }
+                withFrameNanos { }
+            }
         }
     }
 
@@ -253,16 +258,20 @@ fun SiteScreen(site: String, onOpen: (Item) -> Unit, onAdd: () -> Unit, onBack: 
                                 if (dragging == null) return@detectDragGesturesAfterLongPress
                                 change.consume()
                                 finger = change.position
-                                // Near an edge, let the loop scroll; speed grows the deeper in you are.
+                                // Near an edge, let the loop scroll — but only while the list can still
+                                // move that way. At the very top (or bottom) there's nothing to scroll,
+                                // so reordering stays on there and you can drop onto the first rows.
                                 val edge = 110.dp.toPx()
                                 val viewport = grid.layoutInfo.viewportSize.height.toFloat()
                                 val y = anchor().y
                                 autoScroll = when {
-                                    y < edge -> -((edge - y) / edge) * 18f
-                                    viewport > 0f && y > viewport - edge -> ((y - (viewport - edge)) / edge) * 18f
+                                    y < edge && grid.canScrollBackward -> -((edge - y) / edge) * 18f
+                                    viewport > 0f && y > viewport - edge && grid.canScrollForward -> ((y - (viewport - edge)) / edge) * 18f
                                     else -> 0f
                                 }
-                                reorder()
+                                // Only reorder when not scrolling: reshuffling mid-scroll is what made the
+                                // gap jump and the scroll feel wrong.
+                                if (autoScroll == 0f) reorder()
                             },
                             onDragEnd = {
                                 dragOrder?.let(::save)
