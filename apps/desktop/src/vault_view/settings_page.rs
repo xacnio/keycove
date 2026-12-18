@@ -579,7 +579,7 @@ impl VaultView {
                 self.render_ssh_agent(cx),
                 Some(self.render_password(cx)),
                 self.render_strength(cx),
-                Some(self.render_secret_key(cx)),
+                self.vault.as_ref().map(|v| v.needs_secret_key()).unwrap_or(true).then(|| self.render_secret_key(cx)),
             ]
             .into_iter()
             .flatten()
@@ -1551,6 +1551,7 @@ pub(super) fn section(glyph: &str, title: &'static str, subtitle: &'static str, 
 
 impl VaultView {
     pub(super) fn render_about(&self, cx: &mut Context<Self>) -> AnyElement {
+        let needs_key = self.vault.as_ref().map(|v| v.needs_secret_key()).unwrap_or(true);
         let build = if cfg!(debug_assertions) { t("Debug build") } else { t("Release build") };
         let version = format!("Keycove {}", env!("CARGO_PKG_VERSION"));
         let built = format!("{build} · {} · {}", env!("KEYCOVE_COMMIT"), env!("KEYCOVE_BUILT"));
@@ -1630,8 +1631,9 @@ impl VaultView {
                 t("Windows never writes Keycove’s memory into a crash report, and other programs on this PC can’t read it."),
                 "",
             ));
-            // The TPM when this PC has one, else the Windows account (see `tpm.rs`).
-            cards.push(if crate::tpm::available() {
+            // The TPM when this PC has one, else the Windows account (see `tpm.rs`). Only a
+            // two-secret vault stores a Secret Key here.
+            if needs_key { cards.push(if crate::tpm::available() {
                 protection(
                     "Database",
                     t("Secret Key locked in this PC’s chip"),
@@ -1645,20 +1647,29 @@ impl VaultView {
                     t("Your Secret Key is saved in a file that only this Windows account can open. This PC has no usable security chip (TPM)."),
                     "DPAPI",
                 )
-            });
+            }); }
         } else if cfg!(target_os = "macos") {
-            cards.push(protection(
+            if needs_key { cards.push(protection(
                 "Database",
                 t("Secret Key sealed by your Keychain"),
                 t("Your Secret Key is saved in a file sealed with a key from this Mac’s login Keychain."),
                 "Keychain",
-            ));
+            )); }
         } else {
-            cards.push(protection(
+            if needs_key { cards.push(protection(
                 "Database",
                 t("Secret Key sealed by your keyring"),
                 t("Your Secret Key is saved in a file sealed with a key from your desktop’s keyring (GNOME Keyring or KWallet)."),
                 "Secret Service",
+            )); }
+        }
+        // A password-only vault has no Secret Key; say what protects it instead.
+        if !needs_key {
+            cards.push(protection(
+                "Key",
+                t("Protected by your master password"),
+                t("This vault has no Secret Key. Your master password alone opens it, stretched with a memory-hard function so guessing is slow and costly."),
+                "Argon2id",
             ));
         }
         // As many cards to a row as fit; the last row's cards grow to fill it.

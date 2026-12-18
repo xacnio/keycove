@@ -40,7 +40,9 @@ enum Phase {
     Kit {
         secret_key: AccountSecretKey,
         vault: Option<UnlockedVault>,
-        saved: bool,
+        /// The three things the person confirms before leaving this screen (copied it, stored it
+        /// safely, understands it can't be recovered). "Go to vault" waits for all three.
+        confirmed: [bool; 3],
     },
     /// Setting this device up from a vault synced through Google Drive or iCloud.
     Join(join::Stage),
@@ -69,6 +71,9 @@ pub struct Keycove {
     /// Whether Hello can open the vault on the lock screen: on, and the password opened the
     /// vault since Windows started. Read when the lock screen shows.
     hello_ready: bool,
+    /// On the setup screen: the new vault will be protected by the master password alone, with no
+    /// Secret Key. Off by default (the stronger two-secret vault).
+    setup_password_only: bool,
     quick_asks: Option<futures::channel::mpsc::UnboundedSender<crate::quick::QuickAsk>>,
     ssh: ssh::State,
     /// The notification-area icon; without one, closing the window quits.
@@ -114,6 +119,7 @@ impl Keycove {
             browser_unlock: browser::Attempts::default(),
             quick_window: None,
             hello_ready: false,
+            setup_password_only: false,
             quick_asks: None,
             ssh: ssh::State::default(),
             tray: None,
@@ -229,7 +235,10 @@ impl Keycove {
     fn show_unlock(&mut self, vault: Option<Vault>, window: &mut Window, cx: &mut Context<Self>) {
         self._subscriptions.clear();
         let password = self.password_field(t("Master password"), window, cx, Self::unlock);
-        let secret_key = store::load_secret_key().is_none().then(|| {
+        // A password-only vault never needs a Secret Key; a two-secret one asks for it only on a
+        // device that has not stored it yet.
+        let needs_key = vault.as_ref().map(|vault| vault.needs_secret_key()).unwrap_or(true);
+        let secret_key = (needs_key && store::load_secret_key().is_none()).then(|| {
             cx.new(|cx| {
                 InputState::new(window, cx).placeholder(t("Secret Key: K1-XXXX-XXXX-…"))
             })
@@ -243,18 +252,28 @@ impl Keycove {
         };
     }
 
-    fn create(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+    fn create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Phase::Setup { password, confirm } = &self.phase else {
             return;
         };
         if self.busy {
             return;
         }
+        let password_only = self.setup_password_only;
         let (first, second) = (password.read(cx), confirm.read(cx));
         if first.chars() < MIN_PASSWORD_CHARS {
             self.error = Some(tr!("Your master password must be at least {MIN_PASSWORD_CHARS} characters long.", MIN_PASSWORD_CHARS).into());
             cx.notify();
             return;
+        }
+        // With no Secret Key the master password is the only protection, so a weak one is refused.
+        if password_only {
+            let estimate = first.secret().expose_str().map(keycove_core::strength::estimate);
+            if estimate.map(|e| e.strength < keycove_core::strength::Strength::Fair).unwrap_or(true) {
+                self.error = Some(t("Without a Secret Key your password is all that protects the vault. Choose a longer, less guessable one — a few unrelated words work well.").into());
+                cx.notify();
+                return;
+            }
         }
         if first.secret() != second.secret() {
             self.error = Some(t("Passwords don’t match.").into());
@@ -270,22 +289,31 @@ impl Keycove {
         self.busy = true;
         self.error = None;
         cx.notify();
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let created = cx
                 .background_executor()
-                .spawn(async move { Vault::create(&store::vault_path(), &secret) })
+                .spawn(async move {
+                    if password_only {
+                        Vault::create_password_only(&store::vault_path(), &secret, keycove_crypto::KdfParams::RECOMMENDED)
+                            .map(|vault| (vault, None))
+                    } else {
+                        Vault::create(&store::vault_path(), &secret).map(|(vault, key)| (vault, Some(key)))
+                    }
+                })
                 .await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 this.busy = false;
                 match created {
-                    Ok((vault, secret_key)) => {
+                    // Password-only: nothing to save or show, straight into the vault.
+                    Ok((vault, None)) => this.open(vault, window, cx),
+                    Ok((vault, Some(secret_key))) => {
                         if let Err(error) = store::save_secret_key(&secret_key) {
                             this.error = Some(tr!("Couldn’t save your Secret Key: {error}", error).into());
                         }
                         this.phase = Phase::Kit {
                             secret_key,
                             vault: Some(vault),
-                            saved: false,
+                            confirmed: [false; 3],
                         };
                     }
                     Err(error) => this.error = Some(error.to_string().into()),
@@ -311,22 +339,28 @@ impl Keycove {
         if password.read(cx).is_empty() {
             return;
         }
+        // A password-only vault opens with the password alone.
+        let password_only = vault.as_ref().map(|vault| !vault.needs_secret_key()).unwrap_or(false);
         let typed_key = secret_key.as_ref().map(|field| field.read(cx).value());
-        let key = match typed_key {
-            Some(text) => match AccountSecretKey::parse(&text) {
-                Ok(key) => key,
-                Err(_) => {
-                    self.error = Some(t("Invalid Secret Key. Enter it exactly as shown in your Emergency Kit.").into());
-                    cx.notify();
-                    return;
-                }
-            },
-            None => match store::load_secret_key() {
-                Some(key) => key,
-                None => return,
-            },
+        let key = if password_only {
+            None
+        } else {
+            Some(match typed_key {
+                Some(text) => match AccountSecretKey::parse(&text) {
+                    Ok(key) => key,
+                    Err(_) => {
+                        self.error = Some(t("Invalid Secret Key. Enter it exactly as shown in your Emergency Kit.").into());
+                        cx.notify();
+                        return;
+                    }
+                },
+                None => match store::load_secret_key() {
+                    Some(key) => key,
+                    None => return,
+                },
+            })
         };
-        let remember_key = typed_key_is_new(secret_key.is_some());
+        let remember_key = !password_only && typed_key_is_new(secret_key.is_some());
         let Some(locked) = vault.take() else {
             return;
         };
@@ -338,7 +372,7 @@ impl Keycove {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let result = typed.unlock(locked, &key);
+                    let result = typed.unlock_opt(locked, key.as_ref());
                     (result, key)
                 })
                 .await;
@@ -346,8 +380,8 @@ impl Keycove {
                 this.busy = false;
                 match result {
                     (Ok(vault), key) => {
-                        if remember_key {
-                            let _ = store::save_secret_key(&key);
+                        if remember_key && let Some(key) = &key {
+                            let _ = store::save_secret_key(key);
                         }
                         this.open(vault, window, cx);
                     }
@@ -544,7 +578,7 @@ impl Render for Keycove {
                 secret_key,
                 ..
             } => self.render_unlock(password, secret_key.as_ref(), cx),
-            Phase::Kit { secret_key, saved, .. } => self.render_kit(secret_key, *saved, cx),
+            Phase::Kit { secret_key, confirmed, .. } => self.render_kit(secret_key, *confirmed, cx),
             Phase::Join(stage) => self.render_join(stage, cx),
             Phase::Reset { word, .. } => self.render_reset(word, cx),
             Phase::Open(view) => view.clone().into_any_element(),
@@ -631,6 +665,32 @@ impl Keycove {
     ) -> AnyElement {
         let chars = password.read(cx).chars();
         let strength = (chars as f32 / 20.).min(1.);
+        let password_only = self.setup_password_only;
+        let choice = |label: &'static str, hint: &'static str, on: bool, pw_only: bool| {
+            theme::tabbable(
+                div()
+                    .id(label)
+                    .w_full()
+                    .p(px(10.))
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(rgb(if on { theme::accent_text() } else { theme::LINE }))
+                    .when(on, |d| d.bg(theme::field()))
+                    .cursor_pointer()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(div().flex().items_center().gap(px(6.))
+                        .child(icon(if on { "CircleDot" } else { "Circle" }, if on { theme::accent_text() } else { DIM }, 14.))
+                        .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child(label)))
+                    .child(div().pl(px(20.)).text_size(px(11.)).text_color(rgb(MUTE)).child(hint)),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.setup_password_only = pw_only;
+                this.error = None;
+                cx.notify();
+            }))
+        };
         card(
             t("Create your vault"),
             t("Only you know your master password. Keycove never sends it anywhere and can’t recover it."),
@@ -639,6 +699,16 @@ impl Keycove {
                 .flex()
                 .flex_col()
                 .gap(px(10.))
+                .child(choice(
+                    t("Highest security — Secret Key + password"),
+                    t("A second secret kept on your devices. A stolen vault file can’t be opened even if your password is guessed."),
+                    !password_only, false,
+                ))
+                .child(choice(
+                    t("Simpler — password only"),
+                    t("Nothing extra to keep. Your master password is the only thing protecting the vault, so make it strong."),
+                    password_only, true,
+                ))
                 .child(div().w_full().flex().child(password.clone()))
                 .child(meter(strength, chars >= MIN_PASSWORD_CHARS))
                 .child(div().w_full().flex().child(confirm.clone()))
@@ -726,9 +796,36 @@ impl Keycove {
         ).into_any_element())
     }
 
-    fn render_kit(&self, secret_key: &AccountSecretKey, saved: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_kit(&self, secret_key: &AccountSecretKey, confirmed: [bool; 3], cx: &mut Context<Self>) -> AnyElement {
         let text = secret_key.to_display();
         let shown: SharedString = text.as_str().to_owned().into();
+        let all_confirmed = confirmed.iter().all(|&c| c);
+        // The three things the person must each confirm, because a lost Secret Key is unrecoverable.
+        let checks = [
+            t("I copied or wrote down my Secret Key"),
+            t("I’m keeping it somewhere safe, not only on this computer"),
+            t("I understand no one can recover my vault if I lose it"),
+        ];
+        let check_row = |index: usize, label: &'static str, on: bool| {
+            theme::tabbable(
+                div()
+                    .id(("kit-check", index))
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .cursor_pointer()
+                    .text_size(px(12.5))
+                    .child(icon(if on { "SquareCheck" } else { "Square" }, if on { theme::accent_text() } else { DIM }, 16.))
+                    .child(div().flex_1().whitespace_normal().child(label)),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let Phase::Kit { confirmed, .. } = &mut this.phase {
+                    confirmed[index] = !confirmed[index];
+                    cx.notify();
+                }
+            }))
+        };
         card(
             t("Emergency Kit"),
             t("You need this Secret Key and your master password to open your vault on a new device or if this computer fails. Print it or write it down and keep it safe. No one can recover it if you lose it."),
@@ -752,39 +849,32 @@ impl Keycove {
                         .child(shown),
                 )
                 .child(
+                    theme::secondary_button("copy-kit")
+                        .w_full()
+                        .child(icon("Copy", DIM, 13.))
+                        .child(t("Copy"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Phase::Kit { secret_key, .. } = &this.phase {
+                                let text = secret_key.to_display();
+                                crate::platform::copy_secret(&text, cx);
+                            }
+                        })),
+                )
+                .child(
                     div()
                         .flex()
+                        .flex_col()
                         .gap(px(8.))
-                        .child(
-                            theme::secondary_button("copy-kit")
-                                .child(icon("Copy", DIM, 13.))
-                                .child(t("Copy"))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    if let Phase::Kit { secret_key, .. } = &this.phase {
-                                        let text = secret_key.to_display();
-                                        crate::platform::copy_secret(&text, cx);
-                                    }
-                                })),
-                        )
-                        .child(
-                            theme::secondary_button("saved-kit")
-                                .child(icon(if saved { "Check" } else { "Square" }, if saved { theme::accent_text() } else { DIM }, 13.))
-                                .child(t("I’ve saved it somewhere safe"))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    if let Phase::Kit { saved, .. } = &mut this.phase {
-                                        *saved = !*saved;
-                                        cx.notify();
-                                    }
-                                })),
-                        ),
+                        .pt(px(2.))
+                        .children(checks.into_iter().enumerate().map(|(i, label)| check_row(i, label, confirmed[i]))),
                 )
                 .children(self.error_line())
                 .child(
                     primary_button("kit-done", t("Go to vault"))
                         .w_full()
-                        .when(!saved, |button| button.opacity(0.45))
+                        .when(!all_confirmed, |button| button.opacity(0.45))
                         .on_click(cx.listener(|this, _, window, cx| {
-                            let ready = matches!(this.phase, Phase::Kit { saved: true, .. });
+                            let ready = matches!(this.phase, Phase::Kit { confirmed, .. } if confirmed.iter().all(|&c| c));
                             if !ready {
                                 return;
                             }

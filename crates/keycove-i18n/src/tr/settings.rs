@@ -399,4 +399,6 @@ pub(crate) const ENTRIES: &[(&str, &str)] = &[
     ("Vault {id}", "Kasa {id}"),
     ("{email} already holds a different Keycove vault. Sync is paused until you choose which one this account keeps. Only one vault can sync through it.", "{email} hesabında başka bir Keycove kasası var. Bu hesapta hangisinin kalacağını seçene kadar eşitleme durdu. Bir hesapla yalnızca bir kasa eşitlenebilir."),
     ("Sign in with your Apple Account in the browser, then return here.", "Tarayıcıda Apple hesabınla giriş yap; sonra buraya dön."),
+    ("Protected by your master password", "Ana parolanla korunuyor"),
+    ("This vault has no Secret Key. Your master password alone opens it, stretched with a memory-hard function so guessing is slow and costly.", "Bu kasanın Gizli Anahtarı yok. Onu yalnızca ana parolan açar; parola, bellek yoğun bir fonksiyonla güçlendirilir; böylece tahmin etmek yavaş ve maliyetlidir."),
 ];

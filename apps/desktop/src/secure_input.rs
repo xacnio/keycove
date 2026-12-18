@@ -669,12 +669,21 @@ impl Typed {
         locked: keycove_core::Vault,
         secret_key: &keycove_crypto::AccountSecretKey,
     ) -> Result<keycove_core::UnlockedVault, keycove_core::vault::UnlockError> {
-        match locked.unlock(&self.text, secret_key) {
+        self.unlock_opt(locked, Some(secret_key))
+    }
+
+    /// As [`Self::unlock`], for a vault that may be password-only (`secret_key` is `None`).
+    pub fn unlock_opt(
+        &self,
+        locked: keycove_core::Vault,
+        secret_key: Option<&keycove_crypto::AccountSecretKey>,
+    ) -> Result<keycove_core::UnlockedVault, keycove_core::vault::UnlockError> {
+        match locked.unlock_opt(&self.text, secret_key) {
             Err(failed) if matches!(failed.error, keycove_core::Error::WrongCredentials) && self.legacy.is_some() => {
                 let legacy = self.legacy.as_ref().expect("checked");
-                let mut vault = failed.vault.unlock(legacy, secret_key)?;
+                let mut vault = failed.vault.unlock_opt(legacy, secret_key)?;
                 // Best effort: the old reading keeps working if this fails.
-                let _ = vault.change_password(&self.text, secret_key);
+                let _ = vault.change_password_opt(&self.text, secret_key);
                 Ok(vault)
             }
             other => other,

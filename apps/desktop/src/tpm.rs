@@ -23,7 +23,7 @@ use windows::Win32::Security::Cryptography::{
     BCRYPT_OAEP_PADDING_INFO, BCRYPT_RSA_ALGORITHM, BCRYPT_SHA256_ALGORITHM, MS_PLATFORM_CRYPTO_PROVIDER, NCRYPT_ALLOW_DECRYPT_FLAG,
     NCRYPT_FLAGS, NCRYPT_HANDLE, NCRYPT_KEY_HANDLE, NCRYPT_KEY_USAGE_PROPERTY, NCRYPT_LENGTH_PROPERTY, NCRYPT_PAD_OAEP_FLAG,
     NCRYPT_PROV_HANDLE, NCRYPT_SILENT_FLAG, NCryptCreatePersistedKey, NCryptDecrypt, NCryptEncrypt, NCryptFinalizeKey, NCryptFreeObject,
-    NCryptDeleteKey, NCryptOpenKey, NCryptOpenStorageProvider, NCryptSetProperty,
+    NCryptOpenKey, NCryptOpenStorageProvider, NCryptSetProperty,
 };
 use windows::Win32::Security::Cryptography::CERT_KEY_SPEC;
 use windows::core::{PCWSTR, w};
@@ -225,6 +225,7 @@ pub fn is_sealed(data: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::Security::Cryptography::NCryptDeleteKey;
 
     #[test]
     fn seals_and_opens_with_the_tpm_key_when_there_is_one() {
