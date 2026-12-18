@@ -128,6 +128,8 @@ pub fn round(
                 .max_by(|a, b| a.modified.cmp(&b.modified));
             if let Some(file) = newest {
                 if let Ok(bytes) = store.download(&file.id) {
+                    // The true encrypted size, since some providers (iCloud) don't report it on `list`.
+                    other.size = bytes.len() as u64;
                     if let Ok(needs) = keycove_core::vault::sync::snapshot_needs_secret_key(&bytes) {
                         other.needs_secret_key = needs;
                     }
