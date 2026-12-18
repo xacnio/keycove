@@ -50,7 +50,7 @@ fn agent() -> ureq::Agent {
     let tls = TlsConfig::builder()
         .provider(TlsProvider::Rustls)
         .root_certs(RootCerts::WebPki)
-        .unversioned_rustls_crypto_provider(std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+        .unversioned_rustls_crypto_provider(crate::crypto())
         .build();
     ureq::Agent::config_builder()
         .tls_config(tls)

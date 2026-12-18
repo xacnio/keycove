@@ -96,6 +96,28 @@ impl Overview {
         };
     }
 
+    /// A login's place among its site's logins, as the person put them in order (0 first). Kept in
+    /// the overview so it syncs; every list of a site's logins (the desktop, the browser
+    /// extension, autofill on the phones) shows them in it. Logins never put in order have none
+    /// and come after the others.
+    pub const SITE_RANK_KEY: &'static str = "site_rank";
+
+    pub fn site_rank(&self) -> Option<u32> {
+        self.extra.get(Self::SITE_RANK_KEY).and_then(serde_json::Value::as_u64).and_then(|rank| u32::try_from(rank).ok())
+    }
+
+    pub fn set_site_rank(&mut self, rank: Option<u32>) {
+        match rank {
+            Some(rank) => self.extra.insert(Self::SITE_RANK_KEY.to_owned(), serde_json::Value::from(rank)),
+            None => self.extra.remove(Self::SITE_RANK_KEY),
+        };
+    }
+
+    /// Sorts before another login of the same site: ranked ones first, by rank.
+    pub fn rank_key(&self) -> u32 {
+        self.site_rank().unwrap_or(u32::MAX)
+    }
+
     /// Set (to `false`) only on logins the browser must not fill by itself when a page opens.
     pub const AUTOFILL_KEY: &'static str = "autofill";
 
@@ -223,6 +245,52 @@ pub fn registrable_domain(url: &str) -> String {
         2
     };
     labels[count.saturating_sub(keep)..].join(".")
+}
+
+/// The site a login belongs to, for showing a site's logins together in a list: the registrable
+/// domain of its first address (`id.kick.com` and `kick.com` are both `kick.com`). Other kinds of
+/// items, and logins without an address, have none.
+pub fn site_of(overview: &Overview) -> Option<String> {
+    if overview.kind != ItemKind::Login {
+        return None;
+    }
+    overview.urls.iter().map(|url| registrable_domain(url).to_lowercase()).find(|site| !site.is_empty())
+}
+
+/// A list row once logins are put together by site: an item on its own, or the logins of one site.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SiteRow<T> {
+    One(T),
+    Site { site: String, members: Vec<T> },
+}
+
+/// Puts the items of one site together, keeping the list's order: a site's group sits where its
+/// first login was, with its logins in their order. A site with one login stays a plain row.
+pub fn group_by_site<T>(items: Vec<T>, site: impl Fn(&T) -> Option<String>) -> Vec<SiteRow<T>> {
+    let mut rows: Vec<SiteRow<T>> = Vec::new();
+    let mut at: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for item in items {
+        match site(&item) {
+            Some(key) => match at.get(&key) {
+                Some(&index) => {
+                    if let SiteRow::Site { members, .. } = &mut rows[index] {
+                        members.push(item);
+                    }
+                }
+                None => {
+                    at.insert(key.clone(), rows.len());
+                    rows.push(SiteRow::Site { site: key, members: vec![item] });
+                }
+            },
+            None => rows.push(SiteRow::One(item)),
+        }
+    }
+    rows.into_iter()
+        .map(|row| match row {
+            SiteRow::Site { mut members, .. } if members.len() == 1 => SiteRow::One(members.remove(0)),
+            row => row,
+        })
+        .collect()
 }
 
 /// Whether two URLs belong to the same site, for offering and filling logins.
@@ -739,5 +807,38 @@ mod site_name_tests {
         assert!(!same_site("https://a.s3.amazonaws.com", "https://b.s3.amazonaws.com"));
         // A name that only ends like a shared suffix is an ordinary site.
         assert_eq!(registrable_domain("https://login.notgithub.io"), "notgithub.io");
+    }
+}
+
+#[cfg(test)]
+mod site_group_tests {
+    use super::{ItemKind, Overview, SiteRow, group_by_site, site_of};
+
+    fn login(title: &str, url: &str) -> Overview {
+        let mut overview = Overview::new(ItemKind::Login, title);
+        overview.urls = vec![url.to_owned()];
+        overview
+    }
+
+    #[test]
+    fn subdomains_are_one_site() {
+        assert_eq!(site_of(&login("a", "https://id.kick.com/login")).as_deref(), Some("kick.com"));
+        assert_eq!(site_of(&login("a", "Kick.com")).as_deref(), Some("kick.com"));
+        assert_eq!(site_of(&Overview::new(ItemKind::Login, "no address")), None);
+        assert_eq!(site_of(&Overview::new(ItemKind::Note, "note")), None);
+    }
+
+    #[test]
+    fn groups_sit_where_their_first_login_was() {
+        let items = vec![("kick", Some("kick.com")), ("note", None), ("gh", Some("github.com")), ("kick2", Some("kick.com"))];
+        let rows = group_by_site(items, |item| item.1.map(str::to_owned));
+        assert_eq!(
+            rows,
+            vec![
+                SiteRow::Site { site: "kick.com".into(), members: vec![("kick", Some("kick.com")), ("kick2", Some("kick.com"))] },
+                SiteRow::One(("note", None)),
+                SiteRow::One(("gh", Some("github.com"))),
+            ]
+        );
     }
 }

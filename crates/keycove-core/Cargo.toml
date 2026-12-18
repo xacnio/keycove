@@ -25,6 +25,8 @@ cbc = "0.1"
 base64 = "0.22"
 # The offline card issuer table (data/cards.bin) is zlib-packed.
 flate2 = "1"
+# Passkeys: ES256 key pairs, made and used in the vault.
+p256 = { version = "0.13", features = ["ecdsa", "pkcs8", "pem"] }
 # The English word list and checksum of wallet recovery phrases.
 bip39 = { version = "2", default-features = false, features = ["std"] }
 

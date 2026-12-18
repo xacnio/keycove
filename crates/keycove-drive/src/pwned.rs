@@ -3,7 +3,8 @@
 //! not tell which range was asked for. The comparison of the remaining 35 digits happens here.
 
 use keycove_i18n::t;
-use crate::{Error, Result, agent, offline, read};
+use crate::{agent, offline, read};
+use keycove_sync::{Error, Provider, Result};
 use zeroize::Zeroizing;
 
 const RANGE: &str = "https://api.pwnedpasswords.com/range/";
@@ -24,7 +25,7 @@ pub fn counts(digests: &[[u8; 20]]) -> Result<Vec<u64>> {
             .call()
             .map_err(offline)?;
         let body = Zeroizing::new(read(response)?);
-        let text = std::str::from_utf8(&body).map_err(|_| Error::Api(200, t("unreadable answer").into()))?;
+        let text = std::str::from_utf8(&body).map_err(|_| Error::Api(Provider::Google, 200, t("unreadable answer").into()))?;
         for (index, digest) in hexes.iter().enumerate() {
             if &digest[..5] != prefix {
                 continue;

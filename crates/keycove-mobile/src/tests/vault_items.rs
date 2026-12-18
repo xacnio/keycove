@@ -330,6 +330,8 @@ fn dummy() -> ItemFull {
             card: None,
             cert_expires: None,
             expiry: None,
+            site: None,
+            site_rank: None,
         },
         revision: 0,
         input: new_item("note".into()).unwrap(),
@@ -525,5 +527,33 @@ fn the_protected_section_locks_technical_items() {
     assert_eq!(remove_section().unwrap(), 1);
     assert_eq!(section_state().unwrap(), "off");
     assert_eq!(items().unwrap().len(), 2);
+    done(dir);
+}
+
+#[test]
+fn a_sites_logins_come_in_the_order_put_in() {
+    let _serial = serial();
+    let (dir, _) = fresh_vault();
+    let login = |user: &str| {
+        save_login(LoginInput {
+            id: None,
+            title: "Kick".into(),
+            username: user.into(),
+            password: "pw".into(),
+            url: Some("https://kick.com/login".into()),
+            package_name: None,
+            app_name: None,
+            notes: None,
+            totp: None,
+        })
+        .unwrap()
+    };
+    let (first, second, third) = (login("ann"), login("bob"), login("cem"));
+    // Put in order (dragged here or on the desktop): cem, ann; bob never ranked, so last.
+    set_site_order(vec![third.clone(), first.clone()]).unwrap();
+    let found: Vec<String> = find_logins(Some("kick.com".into()), None).unwrap().into_iter().map(|item| item.id).collect();
+    assert_eq!(found, [third.clone(), first, second]);
+    let item = find_logins(Some("kick.com".into()), None).unwrap().into_iter().next().unwrap();
+    assert_eq!((item.id, item.site_rank), (third, Some(0)));
     done(dir);
 }

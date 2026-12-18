@@ -139,6 +139,17 @@ const CERTIFICATE: &[Spec] = &[
     spec("chain", "Intermediate certificates (chain)", Style::Block, "Intermediate certificates from your provider"),
 ];
 
+/// A passkey Keycove made or keeps (see [`crate::passkey`]): what the site and the account are,
+/// and the key it signs in with.
+const PASSKEY: &[Spec] = &[
+    spec(crate::passkey::RP_ID, "Relying party", Style::Mono, "example.com"),
+    spec(USERNAME, "Username", Style::Text, ""),
+    spec(crate::passkey::DISPLAY_NAME, "Display name", Style::Text, ""),
+    spec(crate::passkey::CREDENTIAL_ID, "Credential ID", Style::Mono, ""),
+    spec(crate::passkey::USER_HANDLE, "User handle", Style::Secret, ""),
+    spec(crate::passkey::PRIVATE_KEY, "Private key", Style::SecretBlock, ""),
+];
+
 /// Every kind a person can add, in the order the "new item" picker shows them.
 pub const ADDABLE: [ItemKind; 13] = [
     ItemKind::Login,
@@ -285,6 +296,7 @@ pub fn specs(kind: ItemKind) -> &'static [Spec] {
         ItemKind::License => LICENSE,
         ItemKind::Wifi => WIFI,
         ItemKind::Certificate => CERTIFICATE,
+        ItemKind::Passkey => PASSKEY,
         _ => &[],
     }
 }

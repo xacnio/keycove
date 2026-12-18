@@ -1,12 +1,20 @@
 [package]
 name = "keycove-drive"
-description = "Keycove networking: the Google Drive transport and the breach check"
+description = "Keycove networking: the sync providers (Google Drive, iCloud) and the breach check"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+default = ["aws-lc"]
+# aws-lc-rs: rustls' provider with the hybrid post-quantum key exchange (X25519MLKEM768).
+aws-lc = ["rustls/aws_lc_rs", "rustls/prefer-post-quantum"]
+# ring: no extra build tools, for the phones (Android NDK, iOS).
+ring = ["rustls/ring"]
+
 [dependencies]
+keycove-sync.workspace = true
 keycove-i18n.workspace = true
 keycove-crypto.workspace = true
 keycove-core.workspace = true
@@ -15,9 +23,9 @@ serde_json = "1"
 sha2 = "0.11"
 zeroize = "1.9"
 base64 = "0.22"
-# aws-lc-rs: rustls' provider with the hybrid post-quantum key exchange (X25519MLKEM768).
-ureq = { version = "3.6", default-features = false, features = ["rustls"] }
-rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12", "logging", "prefer-post-quantum"] }
+# The crypto provider comes from the features above.
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "logging"] }
 
 [dev-dependencies]
 webpki-roots = "1"

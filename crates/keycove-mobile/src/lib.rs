@@ -19,18 +19,22 @@ use zeroize::Zeroize;
 
 mod audit;
 mod catalog;
+mod cloud_sync;
 mod emails;
 mod files;
 mod items;
 mod matching;
+mod passkeys;
 mod pdf;
 mod section;
 mod tools;
 
 pub use audit::*;
 pub use catalog::*;
+pub use cloud_sync::*;
 pub use files::*;
 pub use items::*;
+pub use passkeys::*;
 pub use section::*;
 pub use tools::*;
 
@@ -341,6 +345,10 @@ pub struct Item {
     pub cert_expires: Option<i64>,
     /// A card's or certificate's expiry: `valid`, `soon`, `expired`.
     pub expiry: Option<String>,
+    /// The site a login belongs to (`kick.com` for `id.kick.com`): the lists show a site's logins together.
+    pub site: Option<String>,
+    /// The login's place among its site's logins, as put in order on the desktop; none comes last.
+    pub site_rank: Option<u32>,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -434,6 +442,8 @@ fn item_of(id: ItemId, overview: &Overview) -> Item {
         card,
         cert_expires,
         expiry: expiry.map(str::to_owned),
+        site: keycove_core::site_of(overview),
+        site_rank: overview.site_rank(),
     }
 }
 
@@ -555,6 +565,43 @@ pub fn totp_code(id: String) -> Result<Option<TotpCode>> {
     })
 }
 
+/// One authenticator for a watch: what it shows, and the `otpauth://` URI the watch makes its
+/// codes from by itself (the secret leaves the phone only to the paired watch).
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct WatchCode {
+    pub id: String,
+    pub title: String,
+    /// The account (username) under the title; may be empty.
+    pub account: String,
+    pub uri: String,
+    /// The site's icon, as on [`Item::icon`]: a small image, base64, when the item has one.
+    pub icon: Option<String>,
+}
+
+/// Every item with a one-time code, not trashed and not in a locked section, by title.
+#[uniffi::export]
+pub fn watch_codes() -> Result<Vec<WatchCode>> {
+    with_vault(|vault| {
+        let ids: Vec<(ItemId, String, String, Option<String>)> = vault
+            .entries()
+            .iter()
+            .filter(|entry| !entry.locked && !entry.overview.trashed && entry.overview.has_totp)
+            .map(|entry| {
+                let overview = &entry.overview;
+                (entry.id, overview.title.clone(), overview.subtitle.clone(), overview.icon().map(str::to_owned))
+            })
+            .collect();
+        let mut codes = Vec::with_capacity(ids.len());
+        for (id, title, account, icon) in ids {
+            if let Some(totp) = vault.details(id)?.totp {
+                codes.push(WatchCode { id: id.to_string(), title, account, uri: totp.to_uri().to_string(), icon });
+            }
+        }
+        codes.sort_by_key(|code| code.title.to_lowercase());
+        Ok(codes)
+    })
+}
+
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct Credentials {
     pub username: String,
@@ -587,17 +634,18 @@ pub fn find_logins(web_domain: Option<String>, package_name: Option<String>) -> 
     let web_domain = web_domain.filter(|domain| !domain.trim().is_empty());
     let package = package_name.filter(|package| !package.trim().is_empty());
     with_vault(|vault| {
-        let mut found: Vec<(u32, i64, Item)> = vault
+        let mut found: Vec<(u32, u32, i64, Item)> = vault
             .entries()
             .iter()
             .filter(|entry| !entry.locked && !entry.overview.trashed && entry.overview.kind == ItemKind::Login)
             .filter_map(|entry| {
                 let score = matching::score(&entry.overview, web_domain.as_deref(), package.as_deref())?;
-                Some((score, entry.overview.used_at.unwrap_or(0), item_of(entry.id, &entry.overview)))
+                Some((score, entry.overview.rank_key(), entry.overview.used_at.unwrap_or(0), item_of(entry.id, &entry.overview)))
             })
             .collect();
-        found.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
-        Ok(found.into_iter().map(|(_, _, item)| item).collect())
+        // Best match first; among equal matches, the order the person put the site's logins in.
+        found.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)).then(b.2.cmp(&a.2)));
+        Ok(found.into_iter().map(|(_, _, _, item)| item).collect())
     })
 }
 
@@ -712,10 +760,38 @@ pub fn trash_item(id: String) -> Result<()> {
     with_vault(|vault| Ok(vault.edit_overview(id, |overview| overview.trashed = true)?))
 }
 
+/// Moves these items to the trash at once (a whole category), saving the vault once.
+#[uniffi::export]
+pub fn trash_items(ids: Vec<String>) -> Result<()> {
+    let ids = ids.iter().map(|id| parse_id(id)).collect::<Result<Vec<_>>>()?;
+    with_vault(|vault| {
+        for id in ids {
+            vault.edit_overview(id, |overview| overview.trashed = true)?;
+        }
+        Ok(())
+    })
+}
+
 #[uniffi::export]
 pub fn set_favorite(id: String, favorite: bool) -> Result<()> {
     let id = parse_id(&id)?;
     with_vault(|vault| Ok(vault.edit_overview(id, |overview| overview.favorite = favorite)?))
+}
+
+/// Puts a site's logins in this order (a sort or a drag): the first is shown first, here, in the
+/// AutoFill list, the desktop app and the browser extension. Synced; the items' edit time stays.
+#[uniffi::export]
+pub fn set_site_order(ids: Vec<String>) -> Result<()> {
+    let ids = ids.iter().map(|id| parse_id(id)).collect::<Result<Vec<_>>>()?;
+    with_vault(|vault| {
+        for (rank, id) in ids.into_iter().enumerate() {
+            let rank = u32::try_from(rank).ok();
+            if vault.entry(id).is_some_and(|entry| entry.overview.site_rank() != rank) {
+                vault.edit_overview_quietly(id, |overview| overview.set_site_rank(rank))?;
+            }
+        }
+        Ok(())
+    })
 }
 
 /// Takes an item out of the trash.

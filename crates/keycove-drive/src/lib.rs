@@ -1,24 +1,36 @@
-//! Google Drive as a dumb mailbox for sealed vault snapshots.
+//! Keycove's networking: the sync providers behind [`keycove_sync::Store`] (Google Drive here,
+//! iCloud in [`cloudkit`]), and the breach checks and site icons.
 //!
-//! Only the hidden app folder is used (`drive.appdata` scope): Keycove cannot see the user's
-//! files, and the user does not see Keycove's in their Drive. Everything put there is already
-//! sealed by the vault key; Google holds ciphertext and a refresh token's worth of trust.
+//! Google Drive is used as a dumb mailbox for sealed vault snapshots. Only the hidden app folder
+//! is used (`drive.appdata` scope): Keycove cannot see the user's files, and the user does not see
+//! Keycove's in their Drive. Everything put there is already sealed by the vault key; Google holds
+//! ciphertext and a refresh token's worth of trust.
+//!
+//! TLS is rustls with one of two crypto providers, by feature: `aws-lc` (the default, with the
+//! hybrid post-quantum key exchange) or `ring` (builds for Android and iOS without extra tools).
 //!
 //! Every call blocks. Run them off the UI thread.
 
-use keycove_i18n::{t, tr};
+pub mod cloudkit;
 pub mod favicon;
+mod loopback;
 mod oauth;
 pub mod pwned;
+pub mod store;
 pub mod xposed;
 
 pub use oauth::{AuthError, authorize};
+pub use store::Connect;
 
 use keycove_core::SecretString;
+use keycove_sync::{Error, Provider, RemoteFile, Result, Store};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::time::Duration;
 use zeroize::Zeroizing;
+
+#[cfg(not(any(feature = "aws-lc", feature = "ring")))]
+compile_error!("keycove-drive needs a TLS crypto provider: the `aws-lc` or the `ring` feature");
 
 const API: &str = "https://www.googleapis.com/drive/v3";
 const UPLOAD: &str = "https://www.googleapis.com/upload/drive/v3";
@@ -51,36 +63,9 @@ pub(crate) fn client() -> Option<ClientId> {
 }
 
 /// Whether this build can talk to Google Drive at all.
-pub fn configured() -> bool {
+pub(crate) fn configured() -> bool {
     !CLIENT_ID_MASKED.is_empty()
 }
-
-#[derive(Debug)]
-pub enum Error {
-    /// This build has no Google OAuth client.
-    NotConfigured,
-    /// The account was disconnected or the access revoked; sign in again.
-    SignedOut,
-    /// No connection (or Google did not answer).
-    Offline(String),
-    /// Google answered with an error.
-    Api(u16, String),
-}
-
-impl std::fmt::Display for Error {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Error::NotConfigured => f.write_str(t("Google Drive isn’t available in this build")),
-            Error::SignedOut => f.write_str(t("Sign in to your Google account again")),
-            Error::Offline(reason) => f.write_str(&tr!("Couldn’t reach Google Drive ({reason})", reason)),
-            Error::Api(status, message) => f.write_str(&tr!("Google Drive error {status}: {message}", status, message)),
-        }
-    }
-}
-
-impl std::error::Error for Error {}
-
-pub type Result<T> = std::result::Result<T, Error>;
 
 /// What the app keeps between runs. Store it encrypted (DPAPI on Windows).
 #[derive(Serialize, Deserialize)]
@@ -108,16 +93,21 @@ impl Tokens {
     }
 }
 
-/// A file in the hidden app folder.
-#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
-pub struct RemoteFile {
-    pub id: String,
-    pub name: String,
-    /// RFC 3339; changes on every upload, so it tells whether a download is needed.
+/// A file as Drive's JSON describes it.
+#[derive(Deserialize)]
+struct DriveFile {
+    id: String,
+    name: String,
     #[serde(rename = "modifiedTime", default)]
-    pub modified: String,
+    modified: String,
     #[serde(default, deserialize_with = "number_string")]
-    pub size: u64,
+    size: u64,
+}
+
+impl From<DriveFile> for RemoteFile {
+    fn from(file: DriveFile) -> Self {
+        RemoteFile { id: file.id, name: file.name, modified: file.modified, size: file.size }
+    }
 }
 
 fn number_string<'de, D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<u64, D::Error> {
@@ -130,7 +120,7 @@ pub(crate) fn agent() -> ureq::Agent {
     let tls = TlsConfig::builder()
         .provider(TlsProvider::Rustls)
         .root_certs(RootCerts::WebPki)
-        .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+        .unversioned_rustls_crypto_provider(crypto())
         .build();
     ureq::Agent::config_builder()
         .tls_config(tls)
@@ -142,6 +132,17 @@ pub(crate) fn agent() -> ureq::Agent {
         .into()
 }
 
+/// The rustls crypto provider the build chose.
+pub(crate) fn crypto() -> Arc<rustls::crypto::CryptoProvider> {
+    #[cfg(feature = "aws-lc")]
+    return Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    // rustls marks ring as lacking the post-quantum key exchange; the phones take classic
+    // X25519 for a build without extra tools.
+    #[cfg(not(feature = "aws-lc"))]
+    #[allow(deprecated)]
+    return Arc::new(rustls::crypto::ring::default_provider());
+}
+
 pub(crate) fn now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -150,18 +151,19 @@ pub(crate) fn now() -> i64 {
 }
 
 pub(crate) fn offline(error: ureq::Error) -> Error {
-    Error::Offline(error.to_string())
+    Error::Offline(Provider::Google, error.to_string())
+}
+
+/// A response's status and body, at most [`MAX_DOWNLOAD`] of it.
+pub(crate) fn body(mut response: ureq::http::Response<ureq::Body>) -> std::result::Result<(u16, Vec<u8>), ureq::Error> {
+    let status = response.status().as_u16();
+    let body = response.body_mut().with_config().limit(MAX_DOWNLOAD).read_to_vec()?;
+    Ok((status, body))
 }
 
 /// Reads a response, turning Google's error JSON into [`Error::Api`].
-pub(crate) fn read(mut response: ureq::http::Response<ureq::Body>) -> Result<Vec<u8>> {
-    let status = response.status().as_u16();
-    let body = response
-        .body_mut()
-        .with_config()
-        .limit(MAX_DOWNLOAD)
-        .read_to_vec()
-        .map_err(offline)?;
+pub(crate) fn read(response: ureq::http::Response<ureq::Body>) -> Result<Vec<u8>> {
+    let (status, body) = body(response).map_err(offline)?;
     if (200..300).contains(&status) {
         return Ok(body);
     }
@@ -185,7 +187,7 @@ pub(crate) fn read(mut response: ureq::http::Response<ureq::Body>) -> Result<Vec
             })
         })
         .unwrap_or_else(|| String::from_utf8_lossy(&body).chars().take(200).collect());
-    Err(Error::Api(status, message))
+    Err(Error::Api(Provider::Google, status, message))
 }
 
 pub(crate) fn urlencode(text: &str) -> String {
@@ -199,94 +201,167 @@ pub(crate) fn urlencode(text: &str) -> String {
     out
 }
 
-/// A signed-in Drive account.
-pub struct Drive {
-    tokens: Tokens,
+/// Hands out Google access tokens where the system keeps the Google sign-in (the phones' Play
+/// services and Google Sign-In), so Keycove keeps no refresh token there.
+pub trait AccessTokens: Send {
+    /// A token for Drive. `refused` is one Google just turned down: hand out a fresh one.
+    /// [`Error::SignedOut`] when the person has to sign in again.
+    fn token(&mut self, refused: Option<&str>) -> Result<String>;
+}
+
+/// How a [`GoogleDrive`] gets its access tokens.
+enum Auth {
+    /// Keycove's own sign-in (the desktop): refreshed with the refresh token it keeps.
+    Refresh(Tokens),
+    /// From the system, the latest one kept.
+    Provided { source: Box<dyn AccessTokens>, current: Option<SecretString>, email: String },
+}
+
+/// A signed-in Google Drive account.
+pub struct GoogleDrive {
+    auth: Auth,
     agent: ureq::Agent,
     /// Set when the access token was refreshed, so the caller can store the new tokens.
     refreshed: bool,
 }
 
-impl Drive {
+impl GoogleDrive {
     pub fn new(tokens: Tokens) -> Self {
-        Self {
-            tokens,
-            agent: agent(),
-            refreshed: false,
+        Self { auth: Auth::Refresh(tokens), agent: agent(), refreshed: false }
+    }
+
+    /// An account the system signed in to, `email` as [`GoogleDrive::email`] found it.
+    pub fn with_access_tokens(source: Box<dyn AccessTokens>, email: String) -> Self {
+        Self { auth: Auth::Provided { source, current: None, email }, agent: agent(), refreshed: false }
+    }
+
+    /// Asks Google for the signed-in account's address.
+    pub fn email(&mut self) -> Result<String> {
+        #[derive(Deserialize)]
+        struct About {
+            user: Option<User>,
         }
-    }
-
-    pub fn email(&self) -> &str {
-        &self.tokens.email
-    }
-
-    pub fn tokens(&self) -> &Tokens {
-        &self.tokens
-    }
-
-    /// True once after the tokens changed and should be saved again.
-    pub fn take_refreshed(&mut self) -> bool {
-        std::mem::take(&mut self.refreshed)
+        #[derive(Deserialize)]
+        struct User {
+            #[serde(rename = "emailAddress")]
+            email: Option<String>,
+        }
+        let url = format!("{API}/about?fields={}", urlencode("user(emailAddress)"));
+        let body = self.call(|agent, bearer| agent.get(&url).header("Authorization", bearer).call())?;
+        let about: About = serde_json::from_slice(&body).map_err(|error| Error::Offline(Provider::Google, error.to_string()))?;
+        Ok(about.user.and_then(|user| user.email).unwrap_or_default())
     }
 
     fn bearer(&mut self) -> Result<String> {
-        if self.tokens.expires_at <= now() {
-            self.refresh()?;
-        }
-        Ok(format!("Bearer {}", self.tokens.access.expose()))
+        let token = match &mut self.auth {
+            Auth::Refresh(tokens) if tokens.expires_at > now() => tokens.access.expose().to_owned(),
+            Auth::Refresh(_) => {
+                self.renew()?;
+                return self.bearer();
+            }
+            Auth::Provided { source, current, .. } => match current {
+                Some(token) => token.expose().to_owned(),
+                None => {
+                    let token = source.token(None)?;
+                    *current = Some(SecretString::new(&token));
+                    token
+                }
+            },
+        };
+        Ok(format!("Bearer {token}"))
     }
 
-    fn refresh(&mut self) -> Result<()> {
-        let client = client().ok_or(Error::NotConfigured)?;
+    /// A new access token: refreshed, or a fresh one from the system for the one Google refused.
+    fn renew(&mut self) -> Result<()> {
+        let tokens = match &mut self.auth {
+            Auth::Refresh(tokens) => tokens,
+            Auth::Provided { source, current, .. } => {
+                let refused = current.take();
+                *current = Some(SecretString::new(&source.token(refused.as_ref().map(SecretString::expose))?));
+                return Ok(());
+            }
+        };
+        let client = client().ok_or(Error::NotConfigured(Provider::Google))?;
         let response = self
             .agent
             .post(TOKEN_URL)
             .send_form([
                 ("client_id", client.id.as_str()),
                 ("client_secret", client.secret.as_str()),
-                ("refresh_token", self.tokens.refresh.expose()),
+                ("refresh_token", tokens.refresh.expose()),
                 ("grant_type", "refresh_token"),
             ])
             .map_err(offline)?;
         let body = match read(response) {
             Ok(body) => zeroize::Zeroizing::new(body),
             // invalid_grant: revoked, expired or the password changed.
-            Err(Error::Api(400 | 401, _)) => return Err(Error::SignedOut),
+            Err(Error::Api(_, 400 | 401, _)) => return Err(Error::SignedOut(Provider::Google)),
             Err(error) => return Err(error),
         };
         let fresh: oauth::TokenResponse =
-            serde_json::from_slice(&body).map_err(|error| Error::Offline(error.to_string()))?;
-        self.tokens.access = fresh.access_token;
-        self.tokens.expires_at = now() + fresh.expires_in - 60;
+            serde_json::from_slice(&body).map_err(|error| Error::Offline(Provider::Google, error.to_string()))?;
+        tokens.access = fresh.access_token;
+        tokens.expires_at = now() + fresh.expires_in - 60;
         if let Some(refresh) = fresh.refresh_token {
-            self.tokens.refresh = refresh;
+            tokens.refresh = refresh;
         }
         self.refreshed = true;
         Ok(())
     }
 
-    /// Sends a request, refreshing the access token once if Google says it expired early.
+    /// Sends a request, renewing the access token once if Google says it expired early.
     fn call(
         &mut self,
         send: impl Fn(&ureq::Agent, &str) -> std::result::Result<ureq::http::Response<ureq::Body>, ureq::Error>,
     ) -> Result<Vec<u8>> {
         let bearer = self.bearer()?;
         match read(send(&self.agent, &bearer).map_err(offline)?) {
-            Err(Error::Api(401, _)) => {
-                self.refresh()?;
+            Err(Error::Api(_, 401, _)) => {
+                self.renew()?;
                 let bearer = self.bearer()?;
-                read(send(&self.agent, &bearer).map_err(offline)?)
+                match read(send(&self.agent, &bearer).map_err(offline)?) {
+                    // A fresh token from the system refused too: the grant is gone.
+                    Err(Error::Api(_, 401, _)) if matches!(self.auth, Auth::Provided { .. }) => {
+                        Err(Error::SignedOut(Provider::Google))
+                    }
+                    other => other,
+                }
             }
             other => other,
         }
     }
+}
+
+impl Store for GoogleDrive {
+    fn provider(&self) -> Provider {
+        Provider::Google
+    }
+
+    fn account(&self) -> String {
+        match &self.auth {
+            Auth::Refresh(tokens) => tokens.email.clone(),
+            Auth::Provided { email, .. } => email.clone(),
+        }
+    }
+
+    fn take_session_changed(&mut self) -> bool {
+        std::mem::take(&mut self.refreshed)
+    }
+
+    /// The tokens; nothing when the system keeps the sign-in.
+    fn session(&self) -> Zeroizing<Vec<u8>> {
+        match &self.auth {
+            Auth::Refresh(tokens) => tokens.to_json(),
+            Auth::Provided { .. } => Zeroizing::new(Vec::new()),
+        }
+    }
 
     /// Files in the app folder whose names start with `prefix`.
-    pub fn list(&mut self, prefix: &str) -> Result<Vec<RemoteFile>> {
+    fn list(&mut self, prefix: &str) -> Result<Vec<RemoteFile>> {
         #[derive(Deserialize)]
         struct Page {
             #[serde(default)]
-            files: Vec<RemoteFile>,
+            files: Vec<DriveFile>,
             #[serde(rename = "nextPageToken")]
             next: Option<String>,
         }
@@ -303,8 +378,8 @@ impl Drive {
                 url.push_str(&format!("&pageToken={}", urlencode(token)));
             }
             let body = self.call(|agent, bearer| agent.get(&url).header("Authorization", bearer).call())?;
-            let page: Page = serde_json::from_slice(&body).map_err(|error| Error::Offline(error.to_string()))?;
-            files.extend(page.files.into_iter().filter(|file| file.name.starts_with(prefix)));
+            let page: Page = serde_json::from_slice(&body).map_err(|error| Error::Offline(Provider::Google, error.to_string()))?;
+            files.extend(page.files.into_iter().filter(|file| file.name.starts_with(prefix)).map(RemoteFile::from));
             match page.next {
                 Some(next) => page_token = Some(next),
                 None => return Ok(files),
@@ -312,13 +387,13 @@ impl Drive {
         }
     }
 
-    pub fn download(&mut self, id: &str) -> Result<Vec<u8>> {
+    fn download(&mut self, id: &str) -> Result<Vec<u8>> {
         let url = format!("{API}/files/{}?alt=media", urlencode(id));
         self.call(|agent, bearer| agent.get(&url).header("Authorization", bearer).call())
     }
 
     /// Creates `name`, or overwrites the file `existing` in place.
-    pub fn upload(&mut self, name: &str, existing: Option<&str>, bytes: &[u8]) -> Result<RemoteFile> {
+    fn upload(&mut self, name: &str, existing: Option<&str>, bytes: &[u8]) -> Result<RemoteFile> {
         let fields = urlencode("id,name,modifiedTime,size");
         let body = match existing {
             Some(id) => {
@@ -333,7 +408,7 @@ impl Drive {
             }
             None => {
                 let url = format!("{UPLOAD}/files?uploadType=multipart&fields={fields}");
-                let boundary = format!("keycove-{:032x}", u128::from_le_bytes(keycove_crypto::random_array().map_err(|error| Error::Offline(error.to_string()))?));
+                let boundary = format!("keycove-{:032x}", u128::from_le_bytes(keycove_crypto::random_array().map_err(|error| Error::Offline(Provider::Google, error.to_string()))?));
                 let metadata = serde_json::json!({ "name": name, "parents": ["appDataFolder"] });
                 let mut multipart = Vec::with_capacity(bytes.len() + 512);
                 multipart.extend_from_slice(
@@ -351,23 +426,35 @@ impl Drive {
                 })?
             }
         };
-        serde_json::from_slice(&body).map_err(|error| Error::Offline(error.to_string()))
+        serde_json::from_slice::<DriveFile>(&body)
+            .map(RemoteFile::from)
+            .map_err(|error| Error::Offline(Provider::Google, error.to_string()))
     }
 
-    pub fn delete(&mut self, id: &str) -> Result<()> {
+    fn delete(&mut self, id: &str) -> Result<()> {
         let url = format!("{API}/files/{}", urlencode(id));
         match self.call(|agent, bearer| agent.delete(&url).header("Authorization", bearer).call()) {
-            Ok(_) | Err(Error::Api(404, _)) => Ok(()),
+            Ok(_) | Err(Error::Api(_, 404, _)) => Ok(()),
             Err(error) => Err(error),
         }
     }
 
-    /// Withdraws Keycove's access at Google. Best effort: the local tokens are dropped anyway.
-    pub fn revoke(self) {
-        let url = format!("{REVOKE_URL}?token={}", urlencode(self.tokens.refresh.expose()));
+    /// Withdraws Keycove's access at Google: revoking either token ends the whole grant.
+    fn disconnect(mut self: Box<Self>) {
+        let token = match &mut self.auth {
+            Auth::Refresh(tokens) => tokens.refresh.expose().to_owned(),
+            Auth::Provided { source, current, .. } => match current.take() {
+                Some(token) => token.expose().to_owned(),
+                None => match source.token(None) {
+                    Ok(token) => token,
+                    Err(_) => return,
+                },
+            },
+        };
+        let url = Zeroizing::new(format!("{REVOKE_URL}?token={}", urlencode(&token)));
         let _ = self
             .agent
-            .post(&url)
+            .post(url.as_str())
             .header("Content-Type", "application/x-www-form-urlencoded")
             .send_empty();
     }
@@ -388,11 +475,31 @@ mod tests {
         let json = br#"{"files":[{"id":"1","name":"kc-a","modifiedTime":"2026-01-01T00:00:00.000Z","size":"42"}]}"#;
         #[derive(Deserialize)]
         struct Page {
-            files: Vec<RemoteFile>,
+            files: Vec<DriveFile>,
         }
         let page: Page = serde_json::from_slice(json).unwrap();
-        assert_eq!(page.files[0].size, 42);
-        assert_eq!(page.files[0].modified, "2026-01-01T00:00:00.000Z");
+        let file = RemoteFile::from(page.files.into_iter().next().unwrap());
+        assert_eq!(file.size, 42);
+        assert_eq!(file.modified, "2026-01-01T00:00:00.000Z");
+    }
+
+    #[test]
+    fn system_tokens_keep_no_session() {
+        struct Fixed;
+        impl AccessTokens for Fixed {
+            fn token(&mut self, refused: Option<&str>) -> Result<String> {
+                match refused {
+                    None => Ok("ya29.first".into()),
+                    Some(_) => Err(Error::SignedOut(Provider::Google)),
+                }
+            }
+        }
+        let mut drive = GoogleDrive::with_access_tokens(Box::new(Fixed), "me@example.com".into());
+        assert_eq!(drive.account(), "me@example.com");
+        assert!(drive.session().is_empty());
+        assert_eq!(drive.bearer().unwrap(), "Bearer ya29.first");
+        assert!(matches!(drive.renew(), Err(Error::SignedOut(Provider::Google))));
+        assert!(!drive.take_session_changed());
     }
 
     #[test]
@@ -413,6 +520,7 @@ mod tests {
     /// Needs the network: `cargo test -p keycove-drive -- --ignored`.
     #[test]
     #[ignore]
+    #[cfg(feature = "aws-lc")]
     fn google_handshake_is_post_quantum() {
         use std::io::Write;
         let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());

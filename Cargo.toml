@@ -15,12 +15,16 @@ keycove-bridge = { path = "crates/keycove-bridge" }
 keycove-ssh = { path = "crates/keycove-ssh" }
 keycove-cert = { path = "crates/keycove-cert" }
 keycove-drive = { path = "crates/keycove-drive" }
+keycove-sync = { path = "crates/keycove-sync" }
 keycove-i18n = { path = "crates/keycove-i18n" }
 keycove-pdf = { path = "crates/keycove-pdf" }
 
 [patch.crates-io]
 # Shotcove's GPUI 0.2.2 with its startup, memory and window-control fixes.
 gpui = { path = "vendor/gpui" }
+# xattr 0.2.3 (under GPUI's tar support) with ENOATTR as ENODATA: newer libc dropped the alias on
+# Linux, which broke the Linux build.
+xattr = { path = "vendor/xattr" }
 
 [profile.dev]
 debug = 1

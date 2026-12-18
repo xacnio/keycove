@@ -1,7 +1,9 @@
 use super::*;
 use keycove_core::apps::AppLink;
 
+mod cloud_sync;
 mod kinds_and_tools;
+mod passkeys;
 mod vault_items;
 
 fn login(title: &str, urls: &[&str], packages: &[&str]) -> Overview {

@@ -14,6 +14,7 @@ mod id;
 pub mod import;
 pub mod kinds;
 pub mod model;
+pub mod passkey;
 pub mod strength;
 mod secret_string;
 pub mod totp;
@@ -21,7 +22,7 @@ pub mod vault;
 
 pub use error::{Error, Result};
 pub use id::{ItemId, VaultId};
-pub use model::{Details, ItemKind, Overview};
+pub use model::{Details, ItemKind, Overview, SiteRow, group_by_site, site_of};
 pub use secret_string::SecretString;
 pub use vault::{Entry, UnlockedVault, Vault};
 

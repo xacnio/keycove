@@ -1,12 +1,13 @@
 //! The browser bridge.
 //!
 //! ```text
-//! extension ⇄ (native messaging) ⇄ keycove-host.exe ⇄ (named pipe) ⇄ Keycove app
+//! extension ⇄ (native messaging) ⇄ keycove-host ⇄ (named pipe / Unix socket) ⇄ Keycove app
 //! ```
 //!
 //! The extension speaks JSON [`Envelope`]s. The host relays them unchanged to the app over a
-//! pipe only the current Windows user can open, after each end has checked that the other is
-//! the Keycove executable from the same folder. The app answers with a [`Reply`].
+//! channel only the current user can open (a named pipe on Windows, a Unix socket on macOS and
+//! Linux), after each end has checked that the other is the Keycove executable from the same
+//! folder. The app answers with a [`Reply`].
 //!
 //! An extension must be paired first: it asks with [`Request::Pair`], the app shows the code
 //! the extension displays, and if the user approves, the extension receives a random token.
@@ -110,6 +111,9 @@ pub enum Request {
     /// Backup codes the person copied on a two-factor setup page, for the key from the same
     /// site: filled into its open offer, or offered for the item that just got it.
     BackupCodes { url: String, codes: SecretString },
+    /// The icon the browser shows for a page the person opened (base64). The page's logins that
+    /// have no icon yet take it; a login with one keeps its own. Nothing is shown.
+    SiteIcon { url: String, icon: String },
     /// Open Keycove's editor on a new login for `url`; the person types and saves it there.
     NewLogin {
         url: String,
@@ -124,6 +128,42 @@ pub enum Request {
     /// Puts text on the clipboard through the app, which keeps it out of clipboard history and
     /// clears it after the user's timeout.
     Copy { text: SecretString },
+    /// The passkeys saved for a site (the relying party, `example.com`), without secrets. Only
+    /// from the system's AutoFill, which has checked the page belongs to that site.
+    PasskeyList { rp_id: String },
+    /// Signs in with a passkey: the one with `item` (from `PasskeyList`) or with `credential_id`
+    /// (what the site asked for). Binary values are standard base64.
+    PasskeyAssert {
+        rp_id: String,
+        #[serde(default)]
+        item: Option<String>,
+        #[serde(default)]
+        credential_id: Option<String>,
+        client_data_hash: String,
+    },
+    /// Makes a new passkey for an account on a site and saves it in the vault.
+    PasskeyCreate {
+        rp_id: String,
+        user_name: String,
+        #[serde(default)]
+        display_name: String,
+        user_handle: String,
+        client_data_hash: String,
+    },
+    /// The logins with an authenticator for a page, for one-time code AutoFill.
+    CodeList { url: String },
+}
+
+/// A saved passkey, as the AutoFill list shows it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PasskeySummary {
+    pub id: String,
+    pub title: String,
+    pub user_name: String,
+    /// Standard base64.
+    pub credential_id: String,
+    /// Standard base64.
+    pub user_handle: String,
 }
 
 /// The generator options the extension's popup offers.
@@ -173,6 +213,19 @@ pub enum Response {
         totp: Option<SecretString>,
     },
     Code { code: SecretString, remaining: u32 },
+    Passkeys { items: Vec<PasskeySummary> },
+    /// A passkey sign-in; binary values in standard base64.
+    PasskeyAssertion {
+        credential_id: String,
+        user_handle: String,
+        authenticator_data: String,
+        signature: String,
+    },
+    /// A new passkey, made and saved; binary values in standard base64.
+    PasskeyRegistration {
+        credential_id: String,
+        attestation_object: String,
+    },
     /// `bits`: the strength of the rules used, in bits of entropy.
     Generated {
         password: SecretString,
@@ -399,6 +452,9 @@ mod tests {
         let added: Envelope =
             serde_json::from_str(r#"{"id":5,"type":"new_login","url":"https://x.com","icon":"iVBORw0KGgo="}"#).unwrap();
         assert!(matches!(added.request, Request::NewLogin { icon: Some(ref icon), .. } if icon == "iVBORw0KGgo="));
+        let icon: Envelope =
+            serde_json::from_str(r#"{"id":6,"type":"site_icon","url":"https://x.com","icon":"iVBORw0KGgo="}"#).unwrap();
+        assert!(matches!(icon.request, Request::SiteIcon { ref url, ref icon } if url == "https://x.com" && icon == "iVBORw0KGgo="));
 
         let auto: Envelope = serde_json::from_str(r#"{"id":6,"type":"auto_fill","url":"https://x.com/login"}"#).unwrap();
         assert!(matches!(auto.request, Request::AutoFill { ref url } if url == "https://x.com/login"));
