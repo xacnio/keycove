@@ -31,6 +31,7 @@ pub(crate) const ENTRIES: &[(&str, &str)] = &[
     ("Plaintext CSV", "Düz metin CSV"),
     ("Your passwords will be saved as plain text. Use this only when switching to another password manager.", "Parolaların açık metin olarak yazılır. Yalnızca başka bir yöneticiye geçerken kullan."),
     ("Export…", "Dışa aktar…"),
+    ("Export", "Dışa Aktar"),
     ("Backup and export", "Yedekleme ve dışa aktarma"),
     ("Keep your vault safe even if you don’t use sync.", "Eşitleme kullanmasan da kasanı kaybetme."),
     ("Your master password changed on another device. Use the new one next time you unlock.", "Ana parola başka bir cihazda değiştirildi; bir sonraki açılışta yenisini kullan"),

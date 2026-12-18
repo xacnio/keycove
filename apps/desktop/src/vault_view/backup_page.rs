@@ -233,7 +233,7 @@ impl VaultView {
             }));
         section(
             "Upload",
-            t("Backup and export"),
+            t("Export"),
             t("Keep your vault safe even if you don’t use sync."),
             body.into_any_element(),
         )

@@ -50,7 +50,7 @@ impl Section {
             Self::Security => t("Security"),
             Self::Sync => t("Sync"),
             Self::Import => t("Import"),
-            Self::Backup => t("Backup and export"),
+            Self::Backup => t("Export"),
             Self::Browser => t("Browser"),
             Self::Appearance => t("Appearance"),
             Self::App => t("App"),
