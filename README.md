@@ -3,10 +3,12 @@
 A local-first password manager and authenticator, written in Rust.
 
 * Passwords, TOTP codes, passkeys, cards, identities, notes and files in one vault
-* Free sync with no Keycove server: Google Drive (hidden app folder), iCloud, or directly with
-  your own phone on your own network
-* Post-quantum: hybrid X25519 + ML-KEM-768 wherever devices exchange keys, 256-bit symmetric
-  encryption everywhere else
+* Free sync with no Keycove server: Google Drive (hidden app folder) or iCloud; directly with
+  your own phone on your own network is planned
+* Post-quantum: everything stored (the vault file and its synced copies) is sealed with 256-bit
+  symmetric keys, which a quantum computer cannot meaningfully weaken; the desktop's connection to
+  Google Drive uses the hybrid X25519 + ML-KEM-768 key exchange; the hybrid X-Wing KEM for pairing
+  devices is written but not used by any feature yet
 * Master password + Secret Key, so a stolen vault file cannot be brute-forced
 * Desktop app in GPUI, browser extension through native messaging, mobile later
 
