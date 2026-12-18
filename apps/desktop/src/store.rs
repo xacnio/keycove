@@ -32,7 +32,7 @@ pub fn vault_exists() -> bool {
     vault_path().exists()
 }
 
-/// The Secret Key, sealed so only this user on this computer can read it: with DPAPI on Windows,
+/// The Secret Key, sealed so only this user on this computer can read it: in the TPM (or with DPAPI without one) on Windows,
 /// with a key in the login keychain on macOS.
 pub fn save_secret_key(key: &AccountSecretKey) -> Result<(), String> {
     let protected = crate::platform::protect(key.as_bytes())?;

@@ -1578,12 +1578,22 @@ impl VaultView {
                 t("Windows never writes Keycove’s memory into a crash report, and other programs on this PC can’t read it."),
                 "",
             ));
-            cards.push(protection(
-                "Database",
-                t("Secret Key sealed to this PC"),
-                t("Your Secret Key is saved in a file that only this Windows account can open."),
-                "DPAPI",
-            ));
+            // The TPM when this PC has one, else the Windows account (see `tpm.rs`).
+            cards.push(if crate::tpm::available() {
+                protection(
+                    "Database",
+                    t("Secret Key locked in this PC’s chip"),
+                    t("Your Secret Key is saved in a file that only this PC’s security chip (TPM) can open. Copying the file to another computer gets nobody anywhere."),
+                    "TPM 2.0 · RSA-2048 OAEP",
+                )
+            } else {
+                protection(
+                    "Database",
+                    t("Secret Key sealed to this PC"),
+                    t("Your Secret Key is saved in a file that only this Windows account can open. This PC has no usable security chip (TPM)."),
+                    "DPAPI",
+                )
+            });
         } else if cfg!(target_os = "macos") {
             cards.push(protection(
                 "Database",

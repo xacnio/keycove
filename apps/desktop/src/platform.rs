@@ -947,9 +947,31 @@ fn restrict_process_access() -> Result<(), String> {
 
 const DPAPI_ENTROPY: &[u8] = b"keycove/v1/device-secret-key";
 
-/// Encrypts `data` so only this Windows user on this machine can decrypt it.
+/// Seals `data` so only this computer opens it: with a key kept in the TPM when there is one
+/// (`tpm.rs`), else with DPAPI, which any program of this Windows user can ask to open it.
 #[cfg(windows)]
 pub fn protect(data: &[u8]) -> Result<Vec<u8>, String> {
+    if crate::tpm::available() {
+        match crate::tpm::protect(data) {
+            Ok(sealed) => return Ok(sealed),
+            Err(reason) => eprintln!("keycove: sealing with the TPM failed, using DPAPI ({reason})"),
+        }
+    }
+    dpapi_protect(data)
+}
+
+/// Opens what [`protect`] sealed, whichever way it was sealed.
+#[cfg(windows)]
+pub fn unprotect(data: &[u8]) -> Result<keycove_crypto::SecretBytes, String> {
+    if crate::tpm::is_sealed(data) {
+        crate::tpm::unprotect(data)
+    } else {
+        dpapi_unprotect(data)
+    }
+}
+
+#[cfg(windows)]
+fn dpapi_protect(data: &[u8]) -> Result<Vec<u8>, String> {
     use windows::Win32::Security::Cryptography::{
         CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData,
     };
@@ -982,7 +1004,7 @@ pub fn protect(data: &[u8]) -> Result<Vec<u8>, String> {
 
 /// Decrypts straight into protected memory.
 #[cfg(windows)]
-pub fn unprotect(data: &[u8]) -> Result<keycove_crypto::SecretBytes, String> {
+fn dpapi_unprotect(data: &[u8]) -> Result<keycove_crypto::SecretBytes, String> {
     use windows::Win32::Security::Cryptography::{
         CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptUnprotectData,
     };
@@ -1040,7 +1062,10 @@ pub fn unprotect(data: &[u8]) -> Result<keycove_crypto::SecretBytes, String> {
 pub fn is_unprotected(data: &[u8]) -> bool {
     #[cfg(unix)]
     return crate::keychain::is_plain(data) && crate::keychain::available();
-    #[cfg(not(unix))]
+    // Sealed by DPAPI before this computer's TPM key was made (or while it was out of reach).
+    #[cfg(windows)]
+    return !crate::tpm::is_sealed(data) && crate::tpm::available();
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = data;
         false

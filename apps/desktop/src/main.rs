@@ -27,6 +27,8 @@ mod store;
 mod symbols;
 mod theme;
 mod titlebar;
+#[cfg(windows)]
+mod tpm;
 mod tray_art;
 mod vault_view;
 
