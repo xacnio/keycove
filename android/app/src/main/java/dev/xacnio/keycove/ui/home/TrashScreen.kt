@@ -34,6 +34,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -48,7 +49,11 @@ import dev.xacnio.keycove.Session
 import dev.xacnio.keycove.ui.Backdrop
 import dev.xacnio.keycove.ui.GeistMono
 import dev.xacnio.keycove.ui.ItemRow
+import dev.xacnio.keycove.ui.FastScroller
 import dev.xacnio.keycove.ui.Palette
+import dev.xacnio.keycove.ui.navigationBarRoom
+import dev.xacnio.keycove.ui.TextLift
+import dev.xacnio.keycove.ui.glass
 import dev.xacnio.keycove.ui.QuietButton
 import dev.xacnio.keycove.ui.rememberToast
 import uniffi.keycove_mobile.Item
@@ -59,6 +64,9 @@ import uniffi.keycove_mobile.restoreItem
 import uniffi.keycove_mobile.trashedItems
 
 /** The trash: restore items, delete them for good, or empty it. */
+/** The trash as read last, for the screen's first frame. */
+private var lastTrash: List<Item> = emptyList()
+
 @Composable
 fun TrashScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
     BackHandler(onBack = onBack)
@@ -67,13 +75,19 @@ fun TrashScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
     val live by Session.itemList.collectAsState()
     var version by remember { mutableIntStateOf(0) }
     // The live list changes whenever an item is trashed or restored anywhere; read the trash again then.
-    val trashed = remember(live, version) {
-        try {
-            trashedItems().sortedByDescending { it.updatedAt }
-        } catch (_: KeycoveException) {
-            emptyList()
+    // Off the main thread; what was read last shows meanwhile.
+    val trashed by produceState(lastTrash, live, version) {
+        value = Session.work {
+            try {
+                trashedItems().sortedByDescending { it.updatedAt }
+            } catch (_: KeycoveException) {
+                emptyList()
+            }
         }
+        lastTrash = value
     }
+    // Item titles stay in memory only while the screen is open (not after a lock).
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { lastTrash = emptyList() } }
     var deleting by remember { mutableStateOf<Item?>(null) }
     var emptying by remember { mutableStateOf(false) }
     val restored = stringResource(R.string.home_restored)
@@ -112,40 +126,48 @@ fun TrashScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
                         Icon(Icons.Outlined.Delete, null, tint = Palette.AccentText)
                     }
                     Spacer(Modifier.height(14.dp))
-                    Text(stringResource(R.string.home_trash_empty), style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(R.string.home_trash_empty), style = MaterialTheme.typography.titleMedium.copy(shadow = TextLift))
                     Spacer(Modifier.height(4.dp))
-                    Text(stringResource(R.string.home_trash_empty_text), color = Palette.Mute, style = MaterialTheme.typography.bodyMedium)
+                    Text(stringResource(R.string.home_trash_empty_text), color = Palette.Dim, style = MaterialTheme.typography.bodyMedium.copy(shadow = TextLift))
                 }
             } else {
+                val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+                Box(Modifier.fillMaxSize()) {
                 LazyColumn(
                     Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 24.dp),
+                    state = listState,
+                    contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 24.dp),
                 ) {
                     item {
                         Text(
                             stringResource(R.string.home_trash_hint),
-                            color = Palette.Mute,
-                            style = MaterialTheme.typography.bodySmall,
+                            color = Palette.Dim,
+                            style = MaterialTheme.typography.bodySmall.copy(shadow = TextLift),
                             modifier = Modifier.padding(start = 10.dp, end = 10.dp, bottom = 8.dp),
                         )
                     }
                     items(trashed, key = { it.id }) { item ->
-                        ItemRow(
-                            item,
-                            trailing = {
-                                Row(horizontalArrangement = Arrangement.spacedBy(0.dp)) {
-                                    IconButton(onClick = { act({ restoreItem(item.id) }, restored) }) {
-                                        Icon(Icons.Outlined.RestoreFromTrash, stringResource(R.string.home_restore), tint = Palette.AccentText)
+                        // Each on its own pane of glass, as home's rows are.
+                        Box(Modifier.padding(vertical = 3.dp).glass(RoundedCornerShape(14.dp))) {
+                            ItemRow(
+                                item,
+                                trailing = {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(0.dp)) {
+                                        IconButton(onClick = { act({ restoreItem(item.id) }, restored) }) {
+                                            Icon(Icons.Outlined.RestoreFromTrash, stringResource(R.string.home_restore), tint = Palette.AccentText)
+                                        }
+                                        IconButton(onClick = { deleting = item }) {
+                                            Icon(Icons.Outlined.DeleteForever, stringResource(R.string.home_delete_forever), tint = Palette.Danger)
+                                        }
                                     }
-                                    IconButton(onClick = { deleting = item }) {
-                                        Icon(Icons.Outlined.DeleteForever, stringResource(R.string.home_delete_forever), tint = Palette.Danger)
-                                    }
-                                }
-                            },
-                            subtitle = stringResource(R.string.home_trashed_ago, ago(item.updatedAt)),
-                        ) { onOpen(item.id) }
+                                },
+                                subtitle = stringResource(R.string.home_trashed_ago, ago(item.updatedAt)),
+                            ) { onOpen(item.id) }
+                        }
                     }
                     item { Spacer(Modifier.navigationBarsPadding()) }
+                }
+                FastScroller(listState, bottomPadding = navigationBarRoom())
                 }
             }
         }

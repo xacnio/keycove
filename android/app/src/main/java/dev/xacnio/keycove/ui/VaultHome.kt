@@ -8,7 +8,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -16,7 +15,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -28,7 +26,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Sort
-import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Email
@@ -38,18 +35,14 @@ import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
@@ -61,12 +54,18 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -75,6 +74,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
 import dev.xacnio.keycove.R
 import dev.xacnio.keycove.Session
 import dev.xacnio.keycove.ui.home.AddItemSheet
@@ -83,14 +84,15 @@ import dev.xacnio.keycove.ui.home.Category
 import dev.xacnio.keycove.ui.home.CategoryGrid
 import dev.xacnio.keycove.ui.home.ExpiryTag
 import dev.xacnio.keycove.ui.home.FavoriteColor
-import dev.xacnio.keycove.ui.home.GeneratorColor
 import dev.xacnio.keycove.ui.home.HomeRow
+import dev.xacnio.keycove.ui.home.siteRows
 import dev.xacnio.keycove.ui.home.ItemBadge
 import dev.xacnio.keycove.ui.home.Kinds
 import dev.xacnio.keycove.ui.home.RowActions
 import dev.xacnio.keycove.ui.home.SectionInfo
 import dev.xacnio.keycove.ui.home.cardWidth
 import dev.xacnio.keycove.ui.home.glyphIcon
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import uniffi.keycove_mobile.Item
 import uniffi.keycove_mobile.KeycoveException
@@ -141,6 +143,9 @@ internal fun sorted(items: List<Item>, sort: String): List<Item> = when (sort) {
 }
 
 /** The protected section and the trash as home shows them; read again on resume and whenever items change. */
+/** What [rememberPlaces] read last, shown at once on the next screen. */
+private var lastPlaces = SectionInfo("off", 0) to 0
+
 @Composable
 internal fun rememberPlaces(all: List<Item>): Pair<SectionInfo, Int> {
     var resumed by remember { mutableIntStateOf(0) }
@@ -148,19 +153,26 @@ internal fun rememberPlaces(all: List<Item>): Pair<SectionInfo, Int> {
         resumed++
         onPauseOrDispose { }
     }
-    val section = remember(all, resumed) {
-        try {
-            SectionInfo(sectionState(), lockedCount().toInt())
-        } catch (_: KeycoveException) {
-            SectionInfo("off", 0)
+    // Read off the main thread (they ask the vault); the last values show meanwhile.
+    val section by produceState(lastPlaces.first, all, resumed) {
+        value = Session.work {
+            try {
+                SectionInfo(sectionState(), lockedCount().toInt())
+            } catch (_: KeycoveException) {
+                SectionInfo("off", 0)
+            }
         }
+        lastPlaces = value to lastPlaces.second
     }
-    val trashCount = remember(all, resumed) {
-        try {
-            trashedItems().size
-        } catch (_: KeycoveException) {
-            0
+    val trashCount by produceState(lastPlaces.second, all, resumed) {
+        value = Session.work {
+            try {
+                trashedItems().size
+            } catch (_: KeycoveException) {
+                0
+            }
         }
+        lastPlaces = lastPlaces.first to value
     }
     return section to trashCount
 }
@@ -207,32 +219,6 @@ internal fun rememberRowActions(onOpen: (Item) -> Unit, snackbar: SnackbarHostSt
     )
 }
 
-/** The Undo bar and the "New item" button, over the bottom of a list. */
-@Composable
-internal fun BoxScope.ListOverlay(snackbar: SnackbarHostState, onAdd: () -> Unit) {
-    SnackbarHost(
-        snackbar,
-        Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 84.dp),
-    ) { data ->
-        Snackbar(
-            data,
-            shape = RoundedCornerShape(14.dp),
-            containerColor = Palette.Raised,
-            contentColor = Palette.Text,
-            actionColor = Palette.AccentText,
-        )
-    }
-    FloatingActionButton(
-        onClick = onAdd,
-        containerColor = Palette.Accent,
-        contentColor = Color.White,
-        shape = RoundedCornerShape(18.dp),
-        modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(20.dp),
-    ) {
-        Icon(Icons.Outlined.Add, contentDescription = stringResource(R.string.home_new_item))
-    }
-}
-
 /**
  * Keeps [state] where it was when coming back to the screen, and goes to the top only when
  * [key] (what the list shows) changes.
@@ -259,6 +245,8 @@ fun VaultHome(
     onAdd: (kind: String) -> Unit,
     onSettings: () -> Unit,
     onNavigate: (String) -> Unit = {},
+    searchPending: Boolean = false,
+    onSearchShown: () -> Unit = {},
 ) {
     val snackbar = remember { SnackbarHostState() }
     val all by Session.itemList.collectAsState()
@@ -272,9 +260,24 @@ fun VaultHome(
     val results = remember(all, query, sort) { if (searching) sorted(all.filter { it.fits(query) }, sort) else emptyList() }
     val recent = remember(all) { sorted(all, Category.SORT_USED).take(5) }
     val listState = rememberLazyListState()
+    val haze = remember { HazeState() }
     ScrollToTopOn("$searching|$sort", listState)
+    val scope = rememberCoroutineScope()
+    // The floating bar's Search puts the cursor in the search field.
+    val searchFocus = remember { FocusRequester() }
+    var searchFocused by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
     // Back leaves the search first.
     BackHandler(enabled = searching) { query = "" }
+    // The floating bar's Search from another screen: once back here, the cursor goes in the search field.
+    LaunchedEffect(searchPending) {
+        if (!searchPending) return@LaunchedEffect
+        delay(350)
+        runCatching { searchFocus.requestFocus() }
+        keyboard?.show()
+        onSearchShown()
+    }
 
     Backdrop {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
@@ -284,12 +287,10 @@ fun VaultHome(
             ) {
                 Logo(30)
                 Spacer(Modifier.size(10.dp))
-                Text("Keycove", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                Text("Keycove", style = MaterialTheme.typography.titleLarge.copy(shadow = TextLift), modifier = Modifier.weight(1f))
+                SyncButton(onSettings = { onNavigate("settings:sync") })
                 IconButton(onClick = { Session.lock() }) {
                     Icon(Icons.Outlined.Lock, contentDescription = stringResource(R.string.lock), tint = Palette.Dim)
-                }
-                IconButton(onClick = onSettings) {
-                    Icon(Icons.Outlined.Settings, contentDescription = stringResource(R.string.settings), tint = Palette.Dim)
                 }
                 Box {
                     IconButton(onClick = { menu = true }) {
@@ -298,7 +299,14 @@ fun VaultHome(
                     OverflowMenu(menu, { menu = false }, section, trashCount, onNavigate)
                 }
             }
-            SearchBar(query, { query = it }, Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+            SearchBar(
+                query,
+                { query = it },
+                Modifier
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .focusRequester(searchFocus)
+                    .onFocusChanged { searchFocused = it.isFocused },
+            )
             if (searching) {
                 ListHeader(stringResource(R.string.home_results), results.size, sort) {
                     sort = it
@@ -306,36 +314,54 @@ fun VaultHome(
                 }
             }
             Box(Modifier.weight(1f)) {
-                LazyColumn(
-                    Modifier.fillMaxSize(),
-                    state = listState,
-                    contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 104.dp),
-                ) {
-                    if (searching) {
-                        items(results, key = { it.id }) { item -> HomeRow(item, actions, false) }
-                        if (results.isEmpty()) {
-                            item(key = "empty") { EmptyList(all.isEmpty(), true) }
-                        }
-                    } else {
-                        if (!autofillOn) {
-                            item(key = "banner") { AutofillBanner(onSettings) }
-                        }
-                        item(key = "grid") {
-                            Column(Modifier.padding(horizontal = 8.dp)) {
-                                CategoryGrid(all, section, trashCount, onPick = { onNavigate("list:$it") }, onNavigate = onNavigate)
+                Box(Modifier.fillMaxSize().hazeSource(haze)) {
+                    LazyColumn(
+                        Modifier.fillMaxSize(),
+                        state = listState,
+                        contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 4.dp, bottom = listBottomRoom()),
+                    ) {
+                        if (searching) {
+                            siteRows(results, openAll = true, actions, codes = false) { }
+                            if (results.isEmpty()) {
+                                item(key = "empty") { EmptyList(all.isEmpty(), true) }
                             }
-                        }
-                        if (all.isEmpty()) {
-                            item(key = "empty") { EmptyList(vaultEmpty = true, searching = false) }
                         } else {
-                            item(key = "recent") {
-                                SectionLabel(stringResource(R.string.home_recent), Modifier.padding(start = 8.dp, top = 22.dp))
+                            if (!autofillOn) {
+                                item(key = "banner") { AutofillBanner(onSettings) }
                             }
-                            items(recent, key = { it.id }) { item -> HomeRow(item, actions, false) }
+                            item(key = "grid") {
+                                Column(Modifier.padding(horizontal = 8.dp)) {
+                                    CategoryGrid(all, section, trashCount, onPick = { onNavigate("list:$it") }, onNavigate = onNavigate)
+                                }
+                            }
+                            if (all.isEmpty()) {
+                                item(key = "empty") { EmptyList(vaultEmpty = true, searching = false) }
+                            } else {
+                                item(key = "recent") {
+                                    SectionLabel(stringResource(R.string.home_recent), Modifier.padding(start = 8.dp, top = 22.dp))
+                                }
+                                items(recent, key = { it.id }) { item -> HomeRow(item, actions, false) }
+                            }
                         }
                     }
                 }
-                ListOverlay(snackbar) { adding = true }
+                FastScroller(listState, bottomPadding = listBottomRoom(), label = if (searching && sort == Category.SORT_NAME) letterOf(results) else null)
+                ListOverlay(
+                    snackbar,
+                    haze,
+                    selected = if (searching || searchFocused) NavTab.Search else NavTab.Vault,
+                    onVault = {
+                        query = ""
+                        focusManager.clearFocus()
+                        scope.launch { listState.animateScrollToItem(0) }
+                    },
+                    onSearch = {
+                        runCatching { searchFocus.requestFocus() }
+                        keyboard?.show()
+                    },
+                    onAdd = { adding = true },
+                    onNavigate = { route -> if (route == "settings") onSettings() else onNavigate(route) },
+                )
             }
         }
         if (adding) {
@@ -420,7 +446,7 @@ internal fun OverflowMenu(expanded: Boolean, onDismiss: () -> Unit, section: Sec
                 },
             )
         }
-        entry(glyphIcon("Sparkle"), GeneratorColor, stringResource(R.string.home_generator), "generator")
+        // The generator is on the floating bar.
         entry(glyphIcon("ShieldCheck"), Palette.Success, stringResource(R.string.home_audit), "audit")
         entry(Icons.Outlined.Email, Palette.AccentText, stringResource(R.string.home_emails), "emails")
         entry(
@@ -470,9 +496,10 @@ internal fun SearchBar(query: String, onChange: (String) -> Unit, modifier: Modi
     TextField(
         value = query,
         onValueChange = onChange,
-        modifier = modifier.fillMaxWidth().border(1.dp, Palette.Line, FieldShape),
-        placeholder = { Text(hint ?: stringResource(R.string.search_hint), color = Palette.Mute, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        leadingIcon = { Icon(Icons.Outlined.Search, null, tint = Palette.Mute) },
+        // The same glass as the cards around it.
+        modifier = modifier.fillMaxWidth().glass(FieldShape),
+        placeholder = { Text(hint ?: stringResource(R.string.search_hint), color = Palette.Dim, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        leadingIcon = { Icon(Icons.Outlined.Search, null, tint = Palette.Dim) },
         trailingIcon = if (query.isNotEmpty()) {
             { IconButton(onClick = { onChange("") }) { Icon(Icons.Outlined.Close, stringResource(R.string.clear), tint = Palette.Dim) } }
         } else {
@@ -481,8 +508,8 @@ internal fun SearchBar(query: String, onChange: (String) -> Unit, modifier: Modi
         singleLine = true,
         shape = FieldShape,
         colors = TextFieldDefaults.colors(
-            focusedContainerColor = Palette.Field,
-            unfocusedContainerColor = Palette.Field,
+            focusedContainerColor = Color.Transparent,
+            unfocusedContainerColor = Color.Transparent,
             focusedIndicatorColor = Color.Transparent,
             unfocusedIndicatorColor = Color.Transparent,
             cursorColor = Palette.Accent,

@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import dev.xacnio.keycove.ui.FieldShape
 import dev.xacnio.keycove.ui.GeistMono
 import dev.xacnio.keycove.ui.Palette
+import dev.xacnio.keycove.ui.glass
 
 /** The meter colour for a 0 – 4 strength score, as the desktop draws it. */
 internal fun scoreColor(score: Int): Color = when {
@@ -62,9 +63,8 @@ internal fun Meter(fraction: Float, color: Color, modifier: Modifier = Modifier)
 internal fun Choice(text: String, selected: Boolean, onClick: () -> Unit, mono: Boolean = false) {
     Box(
         Modifier
-            .clip(CircleShape)
-            .background(if (selected) Palette.Accent.copy(alpha = 0.22f) else Palette.Field)
-            .border(1.dp, if (selected) Palette.Accent.copy(alpha = 0.6f) else Palette.Line, CircleShape)
+            .glass(CircleShape, tint = if (selected) Palette.Accent else null)
+            .then(if (selected) Modifier.border(1.dp, Palette.Accent.copy(alpha = 0.6f), CircleShape) else Modifier)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
@@ -144,9 +144,7 @@ internal fun SecondaryButton(
     Row(
         modifier
             .height(48.dp)
-            .clip(FieldShape)
-            .background(Palette.Field)
-            .border(1.dp, Palette.Line, FieldShape)
+            .glass(FieldShape)
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,

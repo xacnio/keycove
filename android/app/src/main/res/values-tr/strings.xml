@@ -6,7 +6,7 @@
 
     <string name="welcome_tagline">Parolaların, kodların ve kartların bu telefonda şifreli. Keycove hesabı yok, Keycove sunucusu yok.</string>
     <string name="create_vault">Yeni kasa oluştur</string>
-    <string name="have_keycove">Keycove’u bilgisayarımda zaten kullanıyorum</string>
+    <string name="have_keycove">Zaten bir kasam var</string>
     <string name="create_intro">Bir ana parola seç. Kasanı, Keycove’un şimdi oluşturacağı Gizli Anahtar ile birlikte açar. Kimse onu senin için sıfırlayamaz.</string>
     <string name="master_password">Ana parola</string>
     <string name="master_password_again">Ana parola (tekrar)</string>
@@ -19,11 +19,16 @@
     <string name="secret_key_note">Ana parolandan ayrı, güvenli bir yerde sakla; Ayarlar › Güvenlik onu yeniden gösterir. Hem bu telefonu hem anahtarı kaybedersen kasa açılamaz.</string>
     <string name="saved_it">Gizli Anahtar’ımı kaydettim</string>
     <string name="restore_title">Kasanı getir</string>
-    <string name="restore_intro">Bilgisayarındaki Keycove’da Ayarlar → Yedekleme ve dışa aktarma’dan şifreli bir yedek kaydet. Dosyayı bu telefona kopyalayıp burada seç, sonra aynı ana parolayı ve Gizli Anahtar’ı gir.</string>
+    <string name="restore_intro">Kasan nerede? Google Drive’ında ya da iCloud’unda bul veya başka bir cihazdaki Keycove’dan kaydedilmiş şifreli bir yedek dosyası (.kcbackup) seç.</string>
     <string name="choose_backup">Yedek dosyasını seç</string>
-    <string name="choose_backup_hint">.kcbackup, bilgisayarındaki Keycove’dan</string>
+    <string name="choose_backup_hint">.kcbackup, başka bir cihazdaki Keycove’dan</string>
     <string name="not_a_backup">Bu bir Keycove yedek dosyası değil.</string>
     <string name="bad_secret_key">Bu bir Gizli Anahtar değil. K1- ile başlar ve Acil Durum Kiti’nde yazar.</string>
+    <string name="setup_step">Adım %1$d / %2$d</string>
+    <string name="setup_continue">Devam</string>
+    <string name="create_again_intro">Ana parolanı bir kez daha yaz; doğru yazdığından emin olalım.</string>
+    <string name="restore_creds_intro">Bu kasanın ana parolasını ve Gizli Anahtar’ını gir.</string>
+    <string name="restore_found">Kasa bulundu</string>
     <string name="restore">Kasayı aç</string>
 
     <string name="welcome_back">Tekrar hoş geldin</string>
@@ -157,6 +162,8 @@
     <string name="drive_connect_text">Kasan, mühürlü olarak Drive’ındaki gizli bir Keycove klasörüne ve oradan diğer cihazlarına gider.</string>
     <string name="drive_sync_now">Şimdi eşitle</string>
     <string name="drive_allow_again">Erişime yeniden izin ver</string>
+    <string name="drive_change_account">Hesabı değiştir</string>
+    <string name="drive_change_account_text">Başka bir Google hesabıyla eşitle</string>
     <string name="drive_disconnect">Bağlantıyı kes</string>
     <string name="drive_syncing">Eşitleniyor…</string>
     <string name="drive_last_sync">Son eşitleme: %1$s</string>
@@ -198,7 +205,7 @@
     <string name="photo_aurora">Kuzey ışıkları</string>
     <string name="your_picture">Senin resmin</string>
     <string name="look_sync">Görünümü cihazlar arasında eşitle</string>
-    <string name="look_sync_text">Vurgu rengi ve arka plan, resmin de dahil, Google Drive üzerinden diğer cihazlarına gider.</string>
+    <string name="look_sync_text">Vurgu rengi ve arka plan, resmin de dahil, kasanın eşitlemesiyle diğer cihazlarına gider.</string>
     <string name="picture_too_large">Bu resim çok büyük. 25 MB’den küçük bir resim seç.</string>
     <string name="picture_unreadable">Resim okunamadı.</string>
     <string name="picture_unknown">Bu dosya Keycove’un gösterebileceği bir resim değil. PNG, JPEG, WebP, BMP ya da GIF seç.</string>
@@ -210,32 +217,32 @@
         <item quantity="one">%d cihazdan kasa</item>
         <item quantity="other">%d cihazdan kasa</item>
     </plurals>
-    <!-- Another vault in the Google account -->
-    <string name="conflict_title">Bu Google hesabında başka bir kasa var</string>
-    <string name="conflict_text">Google Drive’da farklı bir kasa var; %1$s eşitledi, %2$s. Bir hesap tek bir kasayı eşitler: hangisini istiyorsun?</string>
+    <!-- Another vault in the sync account -->
+    <string name="conflict_title">Bu hesapta başka bir kasa var</string>
+    <string name="conflict_text">Eşitleme hesabında farklı bir kasa var; %1$s eşitledi, %2$s. Bir hesap tek bir kasayı eşitler: hangisini istiyorsun?</string>
     <plurals name="conflict_devices">
         <item quantity="one">%d cihaz</item>
         <item quantity="other">%d cihaz</item>
     </plurals>
     <string name="conflict_keep">Bu kasayı tut</string>
-    <string name="conflict_keep_text">Diğer kasa Drive’dan silinir.</string>
+    <string name="conflict_keep_text">Diğer kasa hesaptan silinir.</string>
     <string name="conflict_take">Diğer kasayı kullan</string>
     <string name="conflict_take_text">Bu telefondaki kasanın yerine geçer. Onun ana parolası ve Gizli Anahtar’ı gerekir.</string>
     <string name="conflict_stop">Eşitlemeyi durdur</string>
-    <string name="conflict_stop_text">Google Drive bağlantısı kesilir; hiçbir şey silinmez.</string>
-    <string name="conflict_keep_q">Diğer kasa Drive’dan silinsin mi?</string>
-    <string name="conflict_keep_warning">Google Drive’daki kopyaları kalıcı olarak silinir. Onu kullanan cihazlar bu hesapla eşitlemeyi bırakır. İçinde gereken bir şey kalmadığından emin ol.</string>
+    <string name="conflict_stop_text">Eşitleme durur; hiçbir şey silinmez.</string>
+    <string name="conflict_keep_q">Diğer kasa hesaptan silinsin mi?</string>
+    <string name="conflict_keep_warning">Hesaptaki kopyaları kalıcı olarak silinir. Onu kullanan cihazlar bu hesapla eşitlemeyi bırakır. İçinde gereken bir şey kalmadığından emin ol.</string>
     <string name="conflict_keep_confirm">Sil ve bunu tut</string>
     <string name="conflict_take_title">Diğer kasayı kullan</string>
-    <string name="conflict_take_warning">Bu telefondaki kasa hem burada hem Drive’da silinir ve yerine diğer kasa gelir. Diğer kasanın Gizli Anahtar’ını ve ana parolasını gir.</string>
+    <string name="conflict_take_warning">Bu telefondaki kasa hem burada hem hesapta silinir ve yerine diğer kasa gelir. Diğer kasanın Gizli Anahtar’ını ve ana parolasını gir.</string>
     <string name="conflict_take_confirm">Diğer kasayı kullan</string>
-    <string name="conflict_gone">Diğer kasa artık Drive’da yok.</string>
+    <string name="conflict_gone">Diğer kasa artık hesapta yok.</string>
     <string name="vault_replaced">Artık bu telefonda diğer kasa açık.</string>
 
     <!-- Reset -->
     <string name="reset_link">Ana parolanı veya Gizli Anahtar’ını mı unuttun? Keycove’u sıfırla</string>
     <string name="reset_q">Keycove sıfırlansın mı?</string>
-    <string name="reset_warning">Bu telefondaki kasa silinir ve Google Drive bağlantısı kesilir. Diğer cihazların ve Drive kopyalarını korur; bu telefonu onlardan yeniden kurabilirsin.</string>
+    <string name="reset_warning">Bu telefondaki kasa silinir ve eşitleme kapanır. Diğer cihazların ve eşitleme hesabın kopyalarını korur; bu telefonu onlardan yeniden kurabilirsin.</string>
     <string name="reset_type">Onaylamak için %s yaz.</string>
     <string name="reset_word">SIFIRLA</string>
     <string name="reset">Sıfırla</string>

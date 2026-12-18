@@ -17,3 +17,4 @@ dependencyResolutionManagement {
 rootProject.name = "Keycove"
 include(":app")
 include(":formtest")
+include(":wear")

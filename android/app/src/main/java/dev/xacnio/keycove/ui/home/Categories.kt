@@ -21,6 +21,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.xacnio.keycove.R
+import dev.xacnio.keycove.ui.TextLift
 import dev.xacnio.keycove.Session
 import dev.xacnio.keycove.ui.GeistMono
 import dev.xacnio.keycove.ui.Palette
@@ -147,7 +148,7 @@ fun ListHeading(name: String, count: Int) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text(name, color = Palette.Mute, style = MaterialTheme.typography.labelMedium)
-        Text(count.toString(), color = Palette.Mute.copy(alpha = 0.6f), fontFamily = GeistMono, style = MaterialTheme.typography.labelSmall)
+        Text(name, color = Palette.Dim, style = MaterialTheme.typography.labelMedium.copy(shadow = TextLift))
+        Text(count.toString(), color = Palette.Dim.copy(alpha = 0.7f), fontFamily = GeistMono, style = MaterialTheme.typography.labelSmall.copy(shadow = TextLift))
     }
 }

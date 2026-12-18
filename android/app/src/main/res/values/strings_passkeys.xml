@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Passkeys and one-time codes through the system's AutoFill / Credential Manager (also read by scripts/ios_strings.py). -->
+<resources>
+    <string name="passkey_sign_in_title">Sign in with a passkey</string>
+    <string name="passkey_unlock_to_sign_in">Unlock to sign in to %1$s</string>
+    <string name="passkey_unlock_to_save">Unlock to save a passkey for %1$s</string>
+    <string name="passkey_section">Passkeys</string>
+    <string name="passkey_passwords_section">Passwords</string>
+    <string name="passkey_none">No passkey saved for %1$s.</string>
+    <string name="passkey_entry_subtitle">Passkey · %1$s</string>
+    <string name="passkey_create_description">A new passkey for %1$s, kept in your Keycove vault</string>
+    <string name="passkey_exists">Keycove already has a passkey for this account.</string>
+    <string name="passkey_failed">Couldn’t use the passkey.</string>
+    <string name="passkey_saved">Passkey saved for %1$s</string>
+    <string name="otp_fill_title">Fill a one-time code</string>
+    <string name="otp_unlock_to_fill">Unlock to fill a code for %1$s</string>
+    <string name="otp_none">No one-time code saved for %1$s yet.</string>
+</resources>

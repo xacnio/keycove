@@ -298,7 +298,8 @@ private fun DetailBody(id: String, full: ItemFull, actions: RowActions, files: F
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            ItemBadge(item, 52.dp)
+            // The site's icon when it has one, as the list shows it.
+            dev.xacnio.keycove.ui.home.ItemBadge(item, 52.dp)
             Column(Modifier.weight(1f)) {
                 Text(item.title.ifBlank { stringResource(R.string.untitled) }, style = MaterialTheme.typography.headlineSmall)
                 val line = if (item.kind == "authenticator" && item.subtitle.isNotBlank()) "${kind?.name.orEmpty()} · ${item.subtitle}" else kind?.name.orEmpty()
@@ -690,7 +691,8 @@ private fun TotpRow(id: String, actions: RowActions) {
             } catch (_: KeycoveException) {
                 null
             }
-            delay(1000)
+            // On the second's edge, so the number and the smooth ring turn over together.
+            delay(1000 - System.currentTimeMillis() % 1000)
         }
     }
     val now = code ?: return
@@ -700,7 +702,7 @@ private fun TotpRow(id: String, actions: RowActions) {
     RowShell(label, copy, buttons = { CopyButton(copy) }) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(contentAlignment = Alignment.Center) {
-                CountdownRing(now.remaining.toFloat() / now.period.toFloat().coerceAtLeast(1f), low, 30.dp)
+                CountdownRing(now.period.toInt(), low, 30.dp)
                 Text("${now.remaining}", color = Palette.Mute, fontSize = 10.sp)
             }
             val half = now.code.length / 2

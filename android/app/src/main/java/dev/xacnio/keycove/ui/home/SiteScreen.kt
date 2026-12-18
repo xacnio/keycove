@@ -1,0 +1,399 @@
+package dev.xacnio.keycove.ui.home
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridItemInfo
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Sort
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Star
+import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.outlined.TextFields
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import dev.xacnio.keycove.R
+import dev.xacnio.keycove.ui.glass
+import dev.xacnio.keycove.Session
+import dev.xacnio.keycove.ui.Backdrop
+import dev.xacnio.keycove.ui.GeistMono
+import dev.xacnio.keycove.ui.FastScroller
+import dev.xacnio.keycove.ui.Palette
+import dev.xacnio.keycove.ui.navigationBarRoom
+import dev.xacnio.keycove.ui.hostOf
+import dev.xacnio.keycove.ui.rememberToast
+import uniffi.keycove_mobile.Item
+import uniffi.keycove_mobile.KeycoveException
+import uniffi.keycove_mobile.setFavorite
+import uniffi.keycove_mobile.setSiteOrder
+
+private enum class SiteSort { Name, Username, Recent, Favorites }
+
+/**
+ * One site's logins as a grid of cards, as the desktop shows a site: each card copies its username
+ * and password in a tap, shows its live one-time code, and stars on its own. The order (sorted from
+ * the menu, or a card held and dragged onto another) is the site's everywhere: here, the autofill
+ * bubble, the desktop and the browser extension. (iOS's `SiteScreen`.)
+ */
+@Composable
+fun SiteScreen(site: String, onOpen: (Item) -> Unit, onAdd: () -> Unit, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val toast = rememberToast(context)
+    val all by Session.itemList.collectAsState()
+    val saved = remember(all, site) { rankedLogins(all.filter { it.site == site && !it.trashed }) }
+    // The drag handler lives across recompositions: it reads the order through this.
+    val latest by rememberUpdatedState(saved)
+    // The order while a card is dragged; null: the saved one.
+    var dragOrder by remember { mutableStateOf<List<Item>?>(null) }
+    var dragging by remember { mutableStateOf<String?>(null) }
+    var dragOffset by remember { mutableStateOf(Offset.Zero) }
+    var sorting by remember { mutableStateOf(false) }
+    val logins = dragOrder ?: saved
+    val name = siteName(site, saved)
+    val grid = rememberLazyGridState()
+
+    // The last login moved to the trash: nothing left to show.
+    LaunchedEffect(saved.isEmpty()) { if (saved.isEmpty() && all.isNotEmpty()) onBack() }
+
+    fun save(order: List<Item>) {
+        try {
+            setSiteOrder(order.map { it.id })
+            Session.reload(quiet = true)
+        } catch (failed: KeycoveException) {
+            toast(failed.message.orEmpty())
+        }
+    }
+
+    fun sort(by: SiteSort) {
+        sorting = false
+        val recent = { item: Item -> if (item.usedAt != 0L) item.usedAt else item.updatedAt }
+        save(
+            when (by) {
+                SiteSort.Name -> saved.sortedWith(compareBy({ it.title.lowercase() }, { it.subtitle.lowercase() }))
+                SiteSort.Username -> saved.sortedBy { it.subtitle.lowercase() }
+                SiteSort.Recent -> saved.sortedByDescending(recent)
+                // Stable: the favorites first, each part as it was.
+                SiteSort.Favorites -> saved.filter { it.favorite } + saved.filterNot { it.favorite }
+            },
+        )
+    }
+
+    fun favorite(item: Item) {
+        try {
+            setFavorite(item.id, !item.favorite)
+            Session.reload()
+        } catch (failed: KeycoveException) {
+            toast(failed.message.orEmpty())
+        }
+    }
+
+    fun itemAt(position: Offset): LazyGridItemInfo? = grid.layoutInfo.visibleItemsInfo.firstOrNull { info ->
+        info.key is String && (info.key as String).startsWith("login:") &&
+            position.x >= info.offset.x && position.x <= info.offset.x + info.size.width &&
+            position.y >= info.offset.y && position.y <= info.offset.y + info.size.height
+    }
+
+    Backdrop {
+        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+            Row(Modifier.fillMaxWidth().height(60.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = stringResource(R.string.back))
+                }
+                Text(name, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 6.dp))
+                Box {
+                    Row(
+                        Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { sorting = true }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(Icons.AutoMirrored.Outlined.Sort, null, tint = Palette.Dim, modifier = Modifier.size(18.dp))
+                        Text(stringResource(R.string.site_sort), color = Palette.Dim, style = MaterialTheme.typography.labelLarge)
+                    }
+                    DropdownMenu(expanded = sorting, onDismissRequest = { sorting = false }) {
+                        SortRow(Icons.Outlined.TextFields, stringResource(R.string.site_sort_name)) { sort(SiteSort.Name) }
+                        SortRow(Icons.Outlined.Person, stringResource(R.string.site_sort_username)) { sort(SiteSort.Username) }
+                        SortRow(Icons.Outlined.Schedule, stringResource(R.string.site_sort_recent)) { sort(SiteSort.Recent) }
+                        SortRow(Icons.Outlined.Star, stringResource(R.string.site_sort_favorites)) { sort(SiteSort.Favorites) }
+                    }
+                }
+            }
+            Box(Modifier.weight(1f)) {
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(158.dp),
+                state = grid,
+                modifier = Modifier
+                    .fillMaxSize()
+                    // Hold a card, then drag it over another to take that one's place.
+                    .pointerInput(Unit) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { at ->
+                                itemAt(at)?.let { info ->
+                                    dragging = (info.key as String).removePrefix("login:")
+                                    dragOrder = latest
+                                    dragOffset = Offset.Zero
+                                }
+                            },
+                            onDrag = { change, amount ->
+                                val id = dragging ?: return@detectDragGesturesAfterLongPress
+                                change.consume()
+                                dragOffset += amount
+                                val current = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "login:$id" } ?: return@detectDragGesturesAfterLongPress
+                                val center = Offset(
+                                    current.offset.x + current.size.width / 2f + dragOffset.x,
+                                    current.offset.y + current.size.height / 2f + dragOffset.y,
+                                )
+                                val target = itemAt(center)?.takeIf { it.key != current.key } ?: return@detectDragGesturesAfterLongPress
+                                val order = (dragOrder ?: latest).toMutableList()
+                                val from = order.indexOfFirst { it.id == id }
+                                val to = order.indexOfFirst { "login:" + it.id == target.key }
+                                if (from >= 0 && to >= 0) {
+                                    order.add(to, order.removeAt(from))
+                                    dragOrder = order
+                                    // The card moved to the target's slot: keep it under the finger.
+                                    dragOffset += Offset(
+                                        (current.offset.x - target.offset.x).toFloat(),
+                                        (current.offset.y - target.offset.y).toFloat(),
+                                    )
+                                }
+                            },
+                            onDragEnd = {
+                                dragOrder?.let(::save)
+                                dragOrder = null
+                                dragging = null
+                                dragOffset = Offset.Zero
+                            },
+                            onDragCancel = {
+                                dragOrder = null
+                                dragging = null
+                                dragOffset = Offset.Zero
+                            },
+                        )
+                    },
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item(key = "header", span = { GridItemSpan(maxLineSpan) }) { SiteHeader(site, name, saved) }
+                items(logins, key = { "login:" + it.id }) { item ->
+                    val held = dragging == item.id
+                    SiteCard(
+                        item,
+                        site,
+                        codeSlot = logins.any { it.hasTotp },
+                        onOpen = { onOpen(item) },
+                        onFavorite = { favorite(item) },
+                        toast = toast,
+                        modifier = if (held) {
+                            Modifier
+                                .zIndex(1f)
+                                .graphicsLayer {
+                                    translationX = dragOffset.x
+                                    translationY = dragOffset.y
+                                    scaleX = 1.04f
+                                    scaleY = 1.04f
+                                }
+                        } else {
+                            Modifier.animateItem()
+                        },
+                    )
+                }
+                item(key = "add") { AddCard(onAdd) }
+                item(key = "hint", span = { GridItemSpan(maxLineSpan) }) {
+                    Text(stringResource(R.string.site_drag_hint), color = Palette.Mute, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 4.dp))
+                }
+            }
+            FastScroller(grid, bottomPadding = navigationBarRoom())
+            }
+        }
+    }
+}
+
+@Composable
+private fun SortRow(icon: ImageVector, label: String, onClick: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text(label, color = Palette.Text, style = MaterialTheme.typography.bodyLarge) },
+        leadingIcon = { Icon(icon, null, tint = Palette.Dim) },
+        onClick = onClick,
+    )
+}
+
+@Composable
+private fun SiteHeader(site: String, name: String, logins: List<Item>) {
+    val count = pluralStringResource(R.plurals.home_site_accounts, logins.size, logins.size)
+    Row(Modifier.padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        logins.firstOrNull()?.let { ItemBadge(it, 44.dp) }
+        Column(Modifier.weight(1f)) {
+            Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(if (name == site) count else "$site · $count", color = Palette.Mute, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** One login of a site: who it is, a star, the username and password a tap away, and the live code when it has one. */
+@Composable
+private fun SiteCard(
+    item: Item,
+    site: String,
+    codeSlot: Boolean,
+    onOpen: () -> Unit,
+    onFavorite: () -> Unit,
+    toast: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val shape = RoundedCornerShape(16.dp)
+    val host = item.urls.firstOrNull()?.let(::hostOf).orEmpty().lowercase().takeIf { it.isNotEmpty() && it != site }
+    val nothing = stringResource(R.string.home_nothing_to_copy)
+    val usernameLabel = stringResource(R.string.site_copy_username)
+    val passwordLabel = stringResource(R.string.site_copy_password)
+    Column(
+        modifier
+            .fillMaxWidth()
+            .heightIn(min = 150.dp)
+            .glass(shape)
+            .clickable(onClick = onOpen)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            ItemBadge(item, 32.dp)
+            // Room for the host line, so a card with one is no taller than one without.
+            Column(Modifier.weight(1f).heightIn(min = 34.dp)) {
+                Text(item.title.ifBlank { stringResource(R.string.untitled) }, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (host != null) Text(host, color = Palette.Mute, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Icon(
+                if (item.favorite) Icons.Outlined.Star else Icons.Outlined.StarOutline,
+                stringResource(if (item.favorite) R.string.home_unfavorite else R.string.home_add_favorite),
+                tint = if (item.favorite) FavoriteColor else Palette.Mute,
+                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onFavorite).padding(4.dp).size(20.dp),
+            )
+        }
+        // The whole username, on two lines when it is long: the reason to tell the cards apart.
+        Text(item.subtitle.ifBlank { "—" }, fontWeight = FontWeight.Medium, fontSize = 15.sp, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CopyPill(Icons.Filled.Person, usernameLabel, Modifier.weight(1f)) {
+                copyCredential(context, item, usernameLabel, nothing, toast) { it.username to false }
+            }
+            CopyPill(Icons.Filled.Key, passwordLabel, Modifier.weight(1f)) {
+                copyCredential(context, item, passwordLabel, nothing, toast) { it.password to true }
+            }
+        }
+        // When one login of the site has a code, every card keeps room for one: the cards stay the same height.
+        if (item.hasTotp || codeSlot) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (item.hasTotp) Palette.Line.copy(alpha = 0.5f) else Color.Transparent),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                // The code's height, held before the first code arrives and on cards without one.
+                Text("000 000", fontFamily = GeistMono, fontSize = 17.sp, modifier = Modifier.padding(vertical = 6.dp).alpha(0f))
+                if (item.hasTotp) LiveCode(item.id)
+            }
+        }
+    }
+}
+
+/** A copy button with only its glyph, big enough to hit without looking; [label] is what TalkBack and the clipboard say. */
+@Composable
+private fun CopyPill(icon: ImageVector, label: String, modifier: Modifier, onClick: () -> Unit) {
+    Box(
+        modifier
+            .height(44.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Palette.Accent.copy(alpha = 0.14f))
+            .clickable(onClickLabel = label, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, label, tint = Palette.AccentText, modifier = Modifier.size(20.dp))
+    }
+}
+
+/** "+ Add account": a new login for this site, its name and address filled in. */
+@Composable
+private fun AddCard(onAdd: () -> Unit) {
+    val accent = Palette.Accent
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 150.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .drawBehind {
+                drawRoundRect(
+                    accent.copy(alpha = 0.45f),
+                    cornerRadius = CornerRadius(16.dp.toPx()),
+                    style = Stroke(width = 1.2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f))),
+                )
+            }
+            .clickable(onClick = onAdd),
+        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(Icons.Outlined.Add, null, tint = Palette.AccentText)
+        Text(stringResource(R.string.site_add_account), color = Palette.AccentText, style = MaterialTheme.typography.labelLarge)
+    }
+}

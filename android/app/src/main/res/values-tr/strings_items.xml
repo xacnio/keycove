@@ -162,4 +162,10 @@
     <string name="itm_avoid_ambiguous_text">l, 1, I, O, 0 gibi karakterler olmadan</string>
     <string name="itm_symbol_set">Kullanılacak semboller</string>
     <string name="itm_bits">%1$s · %2$d bit</string>
+    <!-- A server's protocol menu, by group. -->
+    <string name="choice_group_cli">Komut satırı</string>
+    <string name="choice_group_files">Dosya aktarımı</string>
+    <string name="choice_group_desktop">Uzak masaüstü</string>
+    <string name="choice_group_database">Veritabanı</string>
+    <string name="choice_group_other">Diğer</string>
 </resources>

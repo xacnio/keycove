@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Accessibility
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Fingerprint
@@ -27,6 +26,7 @@ import androidx.compose.material.icons.outlined.ScreenLockPortrait
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.Watch
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
@@ -36,6 +36,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -51,14 +52,15 @@ import dev.xacnio.keycove.Biometric
 import dev.xacnio.keycove.Features
 import dev.xacnio.keycove.R
 import dev.xacnio.keycove.Session
+import dev.xacnio.keycove.WatchSync
 import dev.xacnio.keycove.ui.AccentPanel
 import dev.xacnio.keycove.ui.AppIconPanel
 import dev.xacnio.keycove.ui.BackgroundPanel
-import dev.xacnio.keycove.ui.DrivePanel
 import dev.xacnio.keycove.ui.FieldShape
 import dev.xacnio.keycove.ui.LookSyncPanel
 import dev.xacnio.keycove.ui.Palette
 import dev.xacnio.keycove.ui.SectionLabel
+import dev.xacnio.keycove.ui.SyncPanel
 import kotlinx.coroutines.launch
 import uniffi.keycove_mobile.KeycoveException
 import uniffi.keycove_mobile.exportBackup
@@ -73,22 +75,29 @@ import java.util.Locale
 /** The protected section (`off`, `locked`, `open`, with how many items it holds) and the trash. */
 internal data class ToolsState(val section: String, val locked: Int, val trash: Int)
 
+/** The last one read, shown at once the next time while it is read again (off the main thread). */
+private var lastTools = ToolsState("off", 0, 0)
+
 @Composable
 internal fun rememberToolsState(refresh: Int): ToolsState {
     val all by Session.itemList.collectAsState()
-    return remember(all, refresh) {
-        val (section, locked) = try {
-            sectionState() to lockedCount().toInt()
-        } catch (_: KeycoveException) {
-            "off" to 0
+    val state by produceState(lastTools, all, refresh) {
+        value = Session.work {
+            val (section, locked) = try {
+                sectionState() to lockedCount().toInt()
+            } catch (_: KeycoveException) {
+                "off" to 0
+            }
+            val trash = try {
+                trashedItems().size
+            } catch (_: KeycoveException) {
+                0
+            }
+            ToolsState(section, locked, trash)
         }
-        val trash = try {
-            trashedItems().size
-        } catch (_: KeycoveException) {
-            0
-        }
-        ToolsState(section, locked, trash)
+        lastTools = value
     }
+    return state
 }
 
 @Composable
@@ -305,8 +314,8 @@ internal fun SyncPage(toast: (String) -> Unit) {
 
     PageIntro(stringResource(R.string.settings_sync_intro))
     Column(Modifier.fillMaxWidth()) {
-        SectionLabel(stringResource(R.string.google_drive))
-        DrivePanel(toast)
+        SectionLabel(stringResource(R.string.cloud_choose_title))
+        SyncPanel(toast)
         Note(stringResource(R.string.settings_sync_note))
     }
     SettingsGroup(stringResource(R.string.settings_backup_files), note = stringResource(R.string.settings_backup_note)) {
@@ -328,6 +337,13 @@ internal fun SyncPage(toast: (String) -> Unit) {
             Hue.Sync,
             onClick = { merge.launch(arrayOf("*/*")) },
         ) { Chevron() }
+    }
+    var watch by remember { mutableStateOf(WatchSync.enabled) }
+    SettingsGroup(stringResource(R.string.settings_watch), note = stringResource(R.string.settings_watch_note)) {
+        SwitchSettingRow(stringResource(R.string.settings_watch_codes), watch, Icons.Outlined.Watch, Hue.Sync) {
+            watch = it
+            WatchSync.enabled = it
+        }
     }
 }
 
@@ -356,21 +372,13 @@ internal fun AppearancePage(toast: (String) -> Unit) {
 
 /* ---------- Tools ---------- */
 
-private val GeneratorHue = Color(0xFFF59E0B)
 private val TrashHue = Color(0xFFF97316)
 
 @Composable
 internal fun ToolsPage(tools: ToolsState, onOpen: (String) -> Unit) {
     PageIntro(stringResource(R.string.settings_tools_intro))
+    // The generator is on the floating bar.
     SettingsGroup(null) {
-        SettingRow(
-            stringResource(R.string.home_generator),
-            stringResource(R.string.home_generator_text),
-            Icons.Outlined.AutoAwesome,
-            GeneratorHue,
-            onClick = { onOpen("generator") },
-        ) { Chevron() }
-        RowDivider()
         SettingRow(
             stringResource(R.string.home_audit),
             stringResource(R.string.home_audit_text),

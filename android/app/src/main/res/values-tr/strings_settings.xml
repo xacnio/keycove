@@ -50,7 +50,7 @@
     <string name="settings_master_note">Ana parolan her zaman çalışır; parmak iziyle açma kullanılamadığında da.</string>
 
     <!-- Eşitleme ve yedek -->
-    <string name="settings_sync_intro">Bu telefonu ve diğer cihazlarını Google Drive üzerinden eşit tut ya da kasayı bir yedek dosyasıyla elle taşı.</string>
+    <string name="settings_sync_intro">Bu telefonu ve diğer cihazlarını Google Drive veya iCloud üzerinden eşit tut ya da kasayı bir yedek dosyasıyla elle taşı.</string>
     <string name="settings_sync_note">Keycove her değişiklikten kısa süre sonra kendiliğinden eşitler.</string>
     <string name="settings_drive_disconnect_text">Eşitlemeyi durdurur. Bu telefondakiler ve Drive’ındakiler yerinde kalır.</string>
     <string name="settings_backup_files">Yedek dosyaları</string>
@@ -70,4 +70,84 @@
 
     <!-- Araçlar -->
     <string name="settings_tools_intro">Tüm kasan üzerinde çalışan yardımcı araçlar.</string>
+
+    <!-- Hakkında -->
+    <string name="settings_about">Keycove hakkında</string>
+    <string name="about_tagline">Yerel öncelikli parola yöneticisi ve doğrulayıcı.</string>
+    <string name="about_privacy">Keycove hesabı da Keycove sunucusu da yok: kasan bu cihazda şifrelenir ve yalnızca senin seçtiğin yere eşitlenir.</string>
+    <string name="about_developer">Geliştirici</string>
+    <string name="about_links">Bağlantılar</string>
+    <string name="about_source">Kaynak kodu</string>
+    <string name="about_website">Web sitesi</string>
+    <string name="about_contact">İletişim</string>
+    <string name="about_licenses">Açık kaynak lisansları</string>
+    <string name="about_app_info">Uygulama bilgisi</string>
+    <string name="about_version">Sürüm</string>
+    <string name="about_build">Derleme</string>
+    <string name="about_system">Sistem</string>
+    <string name="oss_intro">Keycove bu açık kaynak projelerin üzerine kurulu. Kaynak kodunu ve lisansın tamamını görmek için birine dokun.</string>
+    <string name="oss_group_vault">Kasa motoru (Rust)</string>
+    <string name="oss_group_android">Android</string>
+    <string name="oss_group_assets">Yazı tipleri ve veriler</string>
+    <!-- Sync providers (docs/sync.md). -->
+    <string name="cloud_provider_google">Google Drive</string>
+    <string name="cloud_provider_icloud">iCloud</string>
+    <string name="cloud_choose_title">Nerede eşitlensin</string>
+    <string name="cloud_choose_text">Bu kasanın tüm cihazları birbirini görmek için aynı yeri kullanmalı.</string>
+    <string name="cloud_sum_off">Eşitleme kapalı</string>
+    <string name="cloud_sum_synced">%1$s · %2$s eşitlendi</string>
+    <string name="cloud_sum_never">%1$s · henüz eşitlenmedi</string>
+    <string name="cloud_sum_syncing">%1$s · eşitleniyor…</string>
+    <string name="cloud_sum_problem">%1$s · ilgilenmen gerekiyor</string>
+    <string name="cloud_disconnect_text">Eşitleme durur. Bu telefonda ve %1$s içinde olanlar kalır.</string>
+    <string name="cloud_switch_q">%1$s kullanılsın mı?</string>
+    <string name="cloud_switch_text">Bu telefon %1$s ile eşitlemeyi bırakır. Diğer cihazların da bunu görmeye devam etmesi için geçiş yapmalı.</string>
+    <string name="cloud_switch">Geçiş yap</string>
+    <string name="icloud_connect">iCloud’a bağlan</string>
+    <string name="icloud_connect_text">Kasan şifreli olarak iCloud’undaki Keycove’a özel alana, oradan diğer cihazlarına gider. Apple onu okuyamaz.</string>
+    <string name="icloud_connect_web_text">Tarayıcıda Apple hesabınla giriş yap. Kasan şifreli olarak iCloud’undaki Keycove’a özel alana gider. Apple onu okuyamaz.</string>
+    <string name="icloud_needs_sign_in">Apple yeniden giriş yapmanı istiyor.</string>
+    <string name="icloud_sign_in_failed">Apple’a giriş yapılamadı (%1$s).</string>
+    <string name="icloud_no_account">iCloud ile eşitlemek için Ayarlar uygulamasında iCloud’a giriş yap.</string>
+    <string name="icloud_no_vault">Bu iCloud hesabında Keycove kasası bulunamadı.</string>
+    <string name="icloud_waiting_browser">Girişi tarayıcıda tamamla…</string>
+    <string name="icloud_sign_in_again">Yeniden giriş yap</string>
+    <string name="icloud_sign_in_timeout">Giriş çok uzun sürdü. Yeniden dene.</string>
+    <string name="icloud_unavailable">Bu sürümde kullanılamıyor.</string>
+    <string name="cloud_offline">%1$s ile bağlantı kurulamadı. Keycove daha sonra yeniden dener.</string>
+    <string name="cloud_api_error">%1$s bir hatayla yanıt verdi (%2$s).</string>
+    <string name="cloud_locked">Eşitlemek için kasanın kilidini aç.</string>
+    <string name="cloud_wrong_credentials">Ana parola ya da Gizli Anahtar o kasayı açmıyor.</string>
+    <string name="cloud_inconsistent">%1$s içindeki bir kopya adının söylediği şey değil.</string>
+    <string name="join_icloud">iCloud’dan</string>
+    <!-- Ayarlar › Veri yönetimi -->
+    <string name="manage_title">Veri yönetimi</string>
+    <string name="manage_items">Öğeler</string>
+    <string name="manage_trash_category">Bir kategoriyi çöpe at</string>
+    <string name="manage_trash_category_text">Seçtiğin türdeki tüm öğeler çöp kutusuna gider; oradan geri alabilirsin.</string>
+    <string name="manage_pick_category">Hangi kategori?</string>
+    <string name="manage_trash_category_q">%1$s çöpe atılsın mı?</string>
+    <plurals name="manage_trash_category_count">
+        <item quantity="one">%1$d öğe çöp kutusuna taşınacak.</item>
+        <item quantity="other">%1$d öğe çöp kutusuna taşınacak.</item>
+    </plurals>
+    <string name="manage_move">Taşı</string>
+    <string name="manage_trashed">Çöp kutusuna taşındı</string>
+    <string name="manage_empty_trash">Çöp kutusunu boşalt</string>
+    <string name="manage_sync">Eşitleme</string>
+    <string name="manage_stop_sync">Eşitlemeyi kapat</string>
+    <string name="manage_stop_sync_q">Eşitleme kapatılsın mı?</string>
+    <string name="manage_stop_sync_text">Bu telefon %1$s ile eşitlemeyi bırakır. Oradaki kopyalar kalır, diğer cihazların eşitlemeye devam eder.</string>
+    <string name="manage_stop">Kapat</string>
+    <string name="manage_delete_cloud">%1$s kopyasını sil</string>
+    <string name="manage_delete_cloud_q">%1$s kopyası silinsin mi?</string>
+    <string name="manage_delete_cloud_text">Bu kasanın %1$s içindeki tüm kopyaları silinir ve bu telefon eşitlemeyi bırakır. Hiçbir cihaz kasayı artık oradan geri yükleyemez ya da ona katılamaz; her cihaz kendi kopyasını korur.</string>
+    <string name="manage_cloud_deleted">%1$s kopyası silindi</string>
+    <string name="manage_this_phone">Bu telefon</string>
+    <string name="manage_delete">Sil</string>
+
+    <!-- Watch (Wear OS) -->
+    <string name="settings_watch">Saat</string>
+    <string name="settings_watch_codes">Kodları saatte göster</string>
+    <string name="settings_watch_note">Eşlenmiş bir Wear OS saatte Keycove varsa tek kullanımlık kodlarınız orada da görünür. Kasa burada her açıldığında telefonla saat arasındaki şifreli bağlantı üzerinden gider. Kapatınca saatten silinir.</string>
 </resources>

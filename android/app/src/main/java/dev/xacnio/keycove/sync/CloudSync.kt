@@ -1,81 +1,131 @@
 package dev.xacnio.keycove.sync
 
+import android.app.Activity
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
+import androidx.browser.customtabs.CustomTabsIntent
 import dev.xacnio.keycove.Keys
 import dev.xacnio.keycove.Look
 import dev.xacnio.keycove.R
 import dev.xacnio.keycove.Session
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import org.json.JSONObject
-import uniffi.keycove_mobile.deviceId
-import uniffi.keycove_mobile.cancelVaultReplacement
-import uniffi.keycove_mobile.exportBackup
+import kotlinx.coroutines.withContext
+import uniffi.keycove_mobile.CloudKitSignIn
+import uniffi.keycove_mobile.LegacySyncPrefs
+import uniffi.keycove_mobile.LookHost
+import uniffi.keycove_mobile.PendingUpload
+import uniffi.keycove_mobile.RemoteStore
+import uniffi.keycove_mobile.RoundOutcome
+import uniffi.keycove_mobile.SyncEngine
+import uniffi.keycove_mobile.SyncException
+import uniffi.keycove_mobile.SyncLook
+import uniffi.keycove_mobile.SyncProvider
 import uniffi.keycove_mobile.finishVaultReplacement
+import uniffi.keycove_mobile.googleDriveStore
+import uniffi.keycove_mobile.icloudConfigured
+import uniffi.keycove_mobile.icloudSessionFromToken
+import uniffi.keycove_mobile.icloudStore
 import uniffi.keycove_mobile.isUnlocked
-import uniffi.keycove_mobile.stageVaultReplacement
-import uniffi.keycove_mobile.mergeBackup
-import uniffi.keycove_mobile.openShared
-import uniffi.keycove_mobile.sealShared
-import uniffi.keycove_mobile.syncFingerprint
-import uniffi.keycove_mobile.vaultId
+import uniffi.keycove_mobile.migrateSyncState
+import java.util.concurrent.Callable
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import uniffi.keycove_mobile.findVaults as findVaultsIn
 
 /**
- * Google Drive sync, the same files as the desktop: each device keeps its sealed snapshot as
- * `kc-<vault id>-<device id>.kcsnap` in the hidden app folder, and a round trip merges the other
- * devices' newer snapshots and uploads this one's when it changed. The look travels next to them
- * (`kc-<vault id>-look.kclook` and `-picture.kcpic`), newest change wins.
+ * Sync through one provider (Google Drive or iCloud, docs/sync.md) with the shared Rust engine
+ * (`SyncEngine` in keycove-mobile): it lists, merges, uploads, shares the look and spots another
+ * vault in the account; this object schedules rounds, keeps the engine's state and the store's
+ * session, and tells the screens how it went.
  *
  * Rounds run only while the vault is open (a snapshot needs the vault key): when it opens, a
  * few seconds after a change, every few minutes while open, and right before it locks.
+ *
+ * Every engine and store call blocks (the store calls back into [PlayTokens] and [LookBridge]):
+ * they all run on [worker], one background thread, never the main one.
  */
 object CloudSync {
     data class Status(
-        val connected: Boolean = false,
-        val email: String = "",
+        /** Where the vault syncs; null when it does not. */
+        val provider: Provider? = null,
+        /** The account, when the provider tells it (the Google address). */
+        val account: String = "",
         val busy: Boolean = false,
         val lastSync: Long = 0,
         val error: String? = null,
-        /** Google wants the person to allow access again (from the settings). */
+        /** The provider wants the person to sign in again (from the settings). */
         val needsSignIn: Boolean = false,
         /** Other vaults in the account: rounds stop until the person picks which one stays. */
         val conflict: List<OtherVault> = emptyList(),
-    )
+    ) {
+        val connected: Boolean get() = provider != null
+    }
 
     /** A different vault synced into the same account; the newest comes first in a list. */
     data class OtherVault(val id: String, val devices: Int, val modified: String)
 
-    private const val SNAPSHOT = ".kcsnap"
-    private const val LOOK = "look"
-    private const val PICTURE = "picture"
     private const val SOON_MS = 4_000L
     private const val EVERY_MS = 3 * 60_000L
+    /** How long the lock waits for this phone's last snapshot to be ready (not sent). */
+    private const val FLUSH_WAIT_MS = 1_500L
+
+    // Prefs. The engine's state is no secret (file ids and times); the session is sealed by Keys.
+    private const val PROVIDER = "cloud_provider"
+    private const val ACCOUNT = "cloud_account"
+    private const val STATE = "cloud_state"
+
+    /** What the phones kept before the engine (migrated once, then removed). */
+    private val LEGACY = listOf(
+        "drive_connected", "sync_provider", "drive_email", "drive_seen", "drive_uploaded", "drive_last_sync",
+        "look_seen", "look_remote", "look_remote_changed_at", "look_remote_sha",
+    )
 
     private lateinit var app: Context
     private val handler = Handler(Looper.getMainLooper())
-    private val worker = Executors.newSingleThreadExecutor()
+
+    /** The one thread every engine and store call runs on. */
+    private val worker = Executors.newSingleThreadExecutor { work -> Thread(work, "keycove-sync").apply { isDaemon = true } }
+    private val dispatcher = worker.asCoroutineDispatcher()
+
+    /** Apple's browser sign-in waits here (up to five minutes), not in the way of rounds. */
+    private val signer = Executors.newSingleThreadExecutor { work -> Thread(work, "keycove-icloud-sign-in").apply { isDaemon = true } }
+
     private val roundLater = Runnable { start() }
 
-    /** A round looked at the account since it was connected and found no other vault, so a
-     *  copy may go up on its own (before the lock). */
-    @Volatile private var checked = false
+    // Only touched on [worker].
+    private var engine: SyncEngine? = null
+    private var tokens: PlayTokens? = null
 
     private val _status = MutableStateFlow(Status())
     val status: StateFlow<Status> = _status
+
+    /** Whether this build can sync with iCloud (it carries the CloudKit API token). */
+    val icloudAvailable: Boolean by lazy { runCatching { icloudConfigured() }.getOrDefault(false) }
 
     private fun prefs() = Session.prefs()
 
     fun init(context: Context) {
         app = context.applicationContext
-        _status.value = Status(
-            connected = prefs().getBoolean("drive_connected", false),
-            email = prefs().getString("drive_email", null).orEmpty(),
-            lastSync = prefs().getLong("drive_last_sync", 0),
-        )
+        migrate()
+        val provider = Provider.of(prefs().getString(PROVIDER, null))
+        _status.value = Status(provider = provider, account = prefs().getString(ACCOUNT, null).orEmpty())
+        if (provider != null) {
+            worker.execute {
+                val engine = engine()
+                resume(engine, provider)
+                val last = engine.lastSync() ?: 0L
+                _status.value = _status.value.copy(lastSync = last)
+            }
+        }
     }
 
     val connected: Boolean get() = _status.value.connected
@@ -94,26 +144,43 @@ object CloudSync {
     }
 
     private fun start() {
-        if (!connected || !isUnlocked() || _status.value.busy || _status.value.conflict.isNotEmpty()) return
+        val provider = _status.value.provider ?: return
+        if (!isUnlocked() || _status.value.busy || _status.value.conflict.isNotEmpty()) return
         _status.value = _status.value.copy(busy = true)
         worker.execute {
-            val error = try {
-                round(null)
-                null
-            } catch (failed: NeedsSignIn) {
-                _status.value = _status.value.copy(needsSignIn = true)
-                app.getString(R.string.drive_needs_sign_in)
+            var outcome: RoundOutcome? = null
+            var signedOut = false
+            var last: Long? = null
+            val error: String? = try {
+                val engine = engine()
+                resume(engine, provider)
+                if (!engine.isConnected()) {
+                    signedOut = true
+                    app.getString(provider.needsSignIn)
+                } else {
+                    val round = engine.round()
+                    outcome = round
+                    round.mergeProblem
+                }
             } catch (failed: Exception) {
-                failed.message ?: failed.javaClass.simpleName
+                signedOut = failed is SyncException.SignedOut
+                describe(failed)
+            } finally {
+                engine?.let {
+                    persist(it)
+                    last = it.lastSync()
+                }
             }
             handler.post {
-                val now = System.currentTimeMillis()
-                if (error == null) prefs().edit().putLong("drive_last_sync", now).apply()
+                if (_status.value.provider != provider) return@post
+                val round = outcome
+                if (round != null && (round.changed || round.passwordChanged)) Session.reload(quiet = true)
                 _status.value = _status.value.copy(
                     busy = false,
                     error = error,
-                    lastSync = if (error == null) now else _status.value.lastSync,
-                    needsSignIn = _status.value.needsSignIn && error != null,
+                    lastSync = last ?: _status.value.lastSync,
+                    needsSignIn = signedOut,
+                    conflict = round?.others?.map { OtherVault(it.vaultId, it.devices.toInt(), it.modified) } ?: _status.value.conflict,
                 )
                 handler.removeCallbacks(roundLater)
                 if (isUnlocked()) handler.postDelayed(roundLater, EVERY_MS)
@@ -121,208 +188,306 @@ object CloudSync {
         }
     }
 
-    /** Uploads this phone's snapshot before the vault locks, if it changed since the last one. */
+    /**
+     * Uploads this phone's snapshot before the vault locks, if it changed since the last one and
+     * a round checked the account in this run. The snapshot is made (on the sync thread) while
+     * the vault is still open, briefly waited for, and sent after the lock.
+     */
     fun beforeLock() {
         handler.removeCallbacks(roundLater)
-        if (!connected || !isUnlocked() || !checked || _status.value.conflict.isNotEmpty()) return
-        val snapshot = try {
-            val fingerprint = Base64.encodeToString(syncFingerprint(), Base64.NO_WRAP)
-            if (fingerprint == prefs().getString("drive_uploaded", null)) return
-            Triple(exportBackup(), fingerprint, ownName())
+        if (!connected || !isUnlocked() || _status.value.busy || _status.value.conflict.isNotEmpty()) return
+        val prepared: Future<PendingUpload?> = worker.submit(Callable { engine?.prepareFlush() })
+        val pending: PendingUpload? = try {
+            prepared.get(FLUSH_WAIT_MS, TimeUnit.MILLISECONDS)
         } catch (_: Exception) {
+            // Busy, or it failed: the next round uploads it.
+            prepared.cancel(false)
             return
         }
+        if (pending == null) return
         worker.execute {
             try {
-                val drive = Drive(GoogleAuth.token(app) ?: return@execute)
-                val (bytes, fingerprint, name) = snapshot
-                val existing = drive.list(name).firstOrNull { it.name == name }
-                val file = drive.upload(name, existing?.id, bytes)
-                remember(file)
-                prefs().edit().putString("drive_uploaded", fingerprint).apply()
+                pending.send()
             } catch (_: Exception) {
                 // The next round uploads it.
+            } finally {
+                pending.close()
+                engine?.let { persist(it) }
             }
         }
     }
 
-    private class NeedsSignIn : Exception()
+    // ---- The engine (on [worker] only) ----
 
-    private fun ownName() = "kc-${vaultId()}-${deviceId()}$SNAPSHOT"
+    private object LookBridge : LookHost {
+        override fun current(): SyncLook? {
+            if (!Look.sync) return null
+            val choice = Look.choice
+            return SyncLook(
+                accent = choice.accent,
+                wallpaper = choice.wallpaper,
+                changedAt = choice.changedAt,
+                pictureSha256 = null,
+                pictureBlur = choice.blur.coerceIn(0, 100).toUByte(),
+                pictureDim = choice.dim.coerceIn(0, 100).toUByte(),
+            )
+        }
+
+        override fun picture(name: String): ByteArray? =
+            try {
+                Look.pictureFile(name)?.takeIf { it.isFile }?.readBytes()
+            } catch (_: Exception) {
+                null
+            }
+
+        override fun savePicture(name: String, bytes: ByteArray): Boolean = Look.savePicture(name, bytes)
+
+        override fun adopt(look: SyncLook, pictureReady: Boolean) {
+            val remote = Look.Remote(look.accent, look.wallpaper, look.changedAt, look.pictureBlur?.toInt(), look.pictureDim?.toInt())
+            val seen = Look.choice.changedAt
+            // Not over a change made here meanwhile: the next round decides again.
+            handler.post { if (Look.choice.changedAt == seen) Look.adopt(remote, pictureReady) }
+        }
+
+        override fun markChanged(changedAt: Long) {
+            handler.post { if (Look.choice.changedAt == 0L) Look.markChanged(changedAt) }
+        }
+    }
+
+    private fun engine(): SyncEngine = engine ?: SyncEngine(keptState(), LookBridge).also { engine = it }
+
+    private fun keptState(): ByteArray? =
+        prefs().getString(STATE, null)?.let { runCatching { Base64.decode(it, Base64.NO_WRAP) }.getOrNull() }
+
+    /** After a start: the store again, from what was kept. Leaves the engine unconnected when it can't. */
+    private fun resume(engine: SyncEngine, provider: Provider) {
+        if (engine.isConnected()) return
+        val store: RemoteStore? = try {
+            when (provider) {
+                Provider.Google -> {
+                    val source = PlayTokens(app, null)
+                    tokens = source
+                    googleDriveStore(source, prefs().getString(ACCOUNT, null))
+                }
+                Provider.ICloud -> Keys.syncSession(provider.id)?.let { icloudStore(it) }
+            }
+        } catch (_: Exception) {
+            null
+        }
+        if (store != null) engine.resume(store)
+    }
+
+    /** Keeps the engine's state and a session the store renewed, unless sync was turned off meanwhile. */
+    private fun persist(engine: SyncEngine) {
+        val provider = _status.value.provider ?: return
+        try {
+            prefs().edit().putString(STATE, Base64.encodeToString(engine.state(), Base64.NO_WRAP)).apply()
+            engine.takeSession()?.let { Keys.saveSyncSession(provider.id, it) }
+        } catch (_: Exception) {
+        }
+    }
 
     // ---- Connecting ----
 
-    /** After the person allowed access: remembers the account and syncs at once. */
-    fun connected(token: String, onDone: (String?) -> Unit) {
+    /**
+     * Blocking: Google Drive with the access token the sign-in just gave; asks Google for the
+     * account's address. Call it off the main thread ([findVaults] and [connectGoogle] do).
+     */
+    private fun googleAccount(token: String): Account {
+        val source = PlayTokens(app, token)
+        return Account(googleDriveStore(source, null), Provider.Google, source)
+    }
+
+    /** Google Drive, for setting up this phone from it ([findVaults], then [joined]). */
+    suspend fun google(token: String): Account = withContext(dispatcher) { googleAccount(token) }
+
+    /** After the person allowed Drive access: connects it, [onDone] gets an error or null. */
+    fun connectGoogle(token: String, onDone: (String?) -> Unit) {
         worker.execute {
-            val result = try {
-                val email = Drive(token).email()
-                prefs().edit()
-                    .putBoolean("drive_connected", true)
-                    .putString("drive_email", email)
-                    .remove("drive_seen").remove("drive_uploaded")
-                    .remove("look_seen").remove("look_remote_changed_at").remove("look_remote_sha")
-                    .apply()
-                checked = false
-                handler.post {
-                    _status.value = Status(connected = true, email = email)
-                    now()
-                }
-                null
+            val account = try {
+                googleAccount(token)
             } catch (failed: Exception) {
-                failed.message ?: failed.javaClass.simpleName
+                val message = describe(failed)
+                handler.post { onDone(message) }
+                return@execute
             }
-            handler.post { onDone(result) }
+            connectNow(account, onDone)
         }
+    }
+
+    /**
+     * Signs in to iCloud in a browser tab (Apple's page; the session comes back to a one-shot
+     * server on this phone). [onSignedIn] gets the account, [onError] a message; both on the
+     * main thread, and neither after the returned function cancelled the sign-in.
+     */
+    fun signInApple(context: Context, onSignedIn: (Account) -> Unit, onError: (String) -> Unit): () -> Unit {
+        val cancelled = AtomicBoolean(false)
+        val running = AtomicReference<CloudKitSignIn?>(null)
+        signer.execute {
+            if (cancelled.get()) return@execute
+            var account: Account? = null
+            var error: String? = null
+            try {
+                CloudKitSignIn().use { signIn ->
+                    running.set(signIn)
+                    if (cancelled.get()) return@use
+                    val page = signIn.page()
+                    handler.post { if (!cancelled.get()) open(context, page) }
+                    account = Account(signIn.finish(), Provider.ICloud)
+                    running.set(null)
+                }
+            } catch (_: SyncException.Cancelled) {
+            } catch (failed: SyncException.Failed) {
+                error = app.getString(R.string.icloud_sign_in_failed, failed.detail)
+            } catch (failed: Exception) {
+                error = describe(failed)
+            } finally {
+                running.set(null)
+            }
+            handler.post {
+                if (cancelled.get()) return@post
+                val done = account
+                if (done != null) onSignedIn(done) else onError(error ?: app.getString(R.string.icloud_sign_in_failed, "?"))
+            }
+        }
+        return {
+            cancelled.set(true)
+            try {
+                running.get()?.cancel()
+            } catch (_: Exception) {
+                // Already over.
+            }
+        }
+    }
+
+    private fun open(context: Context, url: String) {
+        val intent = CustomTabsIntent.Builder().build()
+        if (context !is Activity) intent.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        intent.launchUrl(context, Uri.parse(url))
+    }
+
+    /**
+     * After the person signed in to [account]'s provider: remembers it (and its session) and
+     * syncs at once. Another provider this phone synced with is disconnected first: one at a time.
+     */
+    fun connect(account: Account, onDone: (String?) -> Unit) {
+        worker.execute { connectNow(account, onDone) }
+    }
+
+    /** On [worker]. */
+    private fun connectNow(account: Account, onDone: (String?) -> Unit) {
+        val result = try {
+            val engine = engine()
+            val previous = _status.value.provider
+            if (previous != null && previous != account.provider) {
+                // Withdraws the other provider's access where it can.
+                engine.disconnect()
+                tokens?.forgetLast()
+            }
+            val email = account.store.account()
+            Keys.clearSyncSession()
+            account.store.session()?.let { Keys.saveSyncSession(account.provider.id, it) }
+            engine.connect(account.store)
+            tokens = account.tokens
+            prefs().edit()
+                .putString(PROVIDER, account.provider.id)
+                .putString(ACCOUNT, email)
+                .putString(STATE, Base64.encodeToString(engine.state(), Base64.NO_WRAP))
+                .apply()
+            // At once, so a round already queued behind this one uses the new provider.
+            _status.value = Status(provider = account.provider, account = email)
+            handler.post { now() }
+            null
+        } catch (failed: Exception) {
+            describe(failed)
+        }
+        handler.post { onDone(result) }
     }
 
     fun disconnect() {
         handler.removeCallbacks(roundLater)
-        checked = false
-        prefs().edit()
-            .remove("drive_connected").remove("drive_email").remove("drive_seen").remove("drive_uploaded")
-            .remove("drive_last_sync").remove("look_seen").remove("look_remote_changed_at").remove("look_remote_sha")
-            .apply()
         _status.value = Status()
+        forget()
         worker.execute {
             try {
-                GoogleAuth.token(app)?.let {
-                    Drive(it).revoke()
-                    // Otherwise Play services hands this dead token out again on the next connect.
-                    GoogleAuth.forget(app, it)
-                }
+                engine?.disconnect()
             } catch (_: Exception) {
             }
+            tokens?.forgetLast()
+            tokens = null
+            // A round that ended meanwhile may have kept its state again.
+            forget()
         }
+    }
+
+    /** Drops the connection: the provider, the account, the session and how far the rounds got. */
+    private fun forget() {
+        prefs().edit().remove(PROVIDER).remove(ACCOUNT).remove(STATE).apply()
+        Keys.clearSyncSession()
     }
 
     /** A vault found in the account, for setting up this phone from it: its newest snapshot. */
     class Found(val snapshot: ByteArray, val devices: Int, val modified: String)
 
     /**
-     * Blocking: every vault in the account, the most recently synced first. An account can hold
-     * more than one (a vault made again after a reset): setting up tries each with the
-     * credentials given, so the one they open is taken.
+     * Every vault in the account, the most recently synced first. An account can hold more than
+     * one (a vault made again after a reset): setting up tries each with the credentials given,
+     * so the one they open is taken.
      */
-    fun findVaults(token: String): List<Found> {
-        val drive = Drive(token)
-        return drive.list("kc-").filter { it.name.endsWith(SNAPSHOT) }
-            .mapNotNull { file -> vaultOf(file.name)?.let { it to file } }
-            .groupBy({ it.first }, { it.second })
-            .values
-            .map { copies -> copies.maxBy { it.modified } to copies.size }
-            .sortedByDescending { it.first.modified }
-            .map { (newest, devices) ->
-                if (dev.xacnio.keycove.BuildConfig.DEBUG) {
-                    android.util.Log.d("Keycove", "drive vault ${vaultOf(newest.name)} devices=$devices modified=${newest.modified}")
-                }
-                Found(drive.download(newest.id), devices, newest.modified)
-            }
+    suspend fun findVaults(account: Account): List<Found> = withContext(dispatcher) {
+        findVaultsIn(account.store).map { Found(it.snapshot, it.devices.toInt(), it.modified) }
     }
 
-    /** After joining a vault found on Drive: keep syncing with it. */
-    fun joined(token: String) {
-        connected(token) { }
+    /** After joining a vault found in [account]: keep syncing with it. */
+    fun joined(account: Account) {
+        connect(account) { }
     }
-
-    // ---- A round trip ----
-
-    private fun seen(): MutableMap<String, String> {
-        val json = runCatching { JSONObject(prefs().getString("drive_seen", "{}")!!) }.getOrDefault(JSONObject())
-        return json.keys().asSequence().associateWith { json.getString(it) }.toMutableMap()
-    }
-
-    private fun remember(file: Drive.RemoteFile) {
-        val seen = seen()
-        seen[file.id] = file.modified
-        prefs().edit().putString("drive_seen", JSONObject(seen as Map<*, *>).toString()).apply()
-    }
-
-    private fun round(retryToken: String?) {
-        val token = retryToken ?: GoogleAuth.token(app) ?: throw NeedsSignIn()
-        try {
-            roundWith(Drive(token))
-        } catch (failed: Drive.ApiError) {
-            // An access token can die early; Play services hands out a new one.
-            if (failed.status == 401 && retryToken == null) round(GoogleAuth.renewed(app, token) ?: throw NeedsSignIn()) else throw failed
-        }
-    }
-
-    private fun roundWith(drive: Drive) {
-        val vault = vaultId() ?: return
-        val own = ownName()
-        // The whole account, so another vault synced into it shows up.
-        val everything = drive.list("kc-")
-        val others = otherVaults(everything, vault)
-        if (others.isNotEmpty()) {
-            handler.post { _status.value = _status.value.copy(conflict = others) }
-            return
-        }
-        checked = true
-        val files = everything.filter { it.name.startsWith("kc-$vault-") }
-        val seen = seen()
-
-        // Theirs first, so ours carries the merge.
-        var changed = false
-        var failure: String? = null
-        for (file in files) {
-            if (!file.name.endsWith(SNAPSHOT) || file.name == own || seen[file.id] == file.modified) continue
-            try {
-                val report = mergeBackup(drive.download(file.id))
-                if (report.added + report.updated + report.removed > 0u || report.passwordChanged) changed = true
-                seen[file.id] = file.modified
-            } catch (failed: Exception) {
-                failure = failed.message
-            }
-        }
-        prefs().edit().putString("drive_seen", JSONObject(seen as Map<*, *>).toString()).apply()
-        if (changed) handler.post { Session.reload(quiet = true) }
-
-        val fingerprint = Base64.encodeToString(syncFingerprint(), Base64.NO_WRAP)
-        val existing = files.firstOrNull { it.name == own }
-        if (existing == null || fingerprint != prefs().getString("drive_uploaded", null)) {
-            val file = drive.upload(own, existing?.id, exportBackup())
-            remember(file)
-            prefs().edit().putString("drive_uploaded", fingerprint).apply()
-        }
-
-        if (Look.sync) syncLook(drive, vault, files)
-        failure?.let { throw Exception(it) }
-    }
-
-    /** The vault id in a snapshot's name: `kc-<32 hex>-<device>.kcsnap`. */
-    private fun vaultOf(name: String): String? {
-        if (!name.startsWith("kc-") || !name.endsWith(SNAPSHOT)) return null
-        val id = name.removePrefix("kc-").substringBefore('-')
-        return id.takeIf { it.length == 32 && it.all { c -> c in '0'..'9' || c in 'a'..'f' } }
-    }
-
-    private fun otherVaults(files: List<Drive.RemoteFile>, vault: String): List<OtherVault> =
-        files.mapNotNull { file -> vaultOf(file.name)?.takeIf { it != vault }?.let { it to file } }
-            .groupBy({ it.first }, { it.second })
-            .map { (id, copies) -> OtherVault(id, copies.size, copies.maxOf { it.modified }) }
-            .sortedByDescending { it.modified }
 
     // ---- Another vault in the account ----
 
-    /** Debug builds: a made-up other vault, to see the choice without Drive. */
+    /** Debug builds: a made-up other vault, to see the choice without a provider. */
     fun demoConflict() {
         val modified = java.time.Instant.now().minusSeconds(3 * 3600).toString()
         _status.value = _status.value.copy(conflict = listOf(OtherVault("0123456789abcdef0123456789abcdef", 2, modified)))
     }
 
-    /** Keeps this vault: the other vaults' files leave Drive, then sync goes on. */
+    /**
+     * Deletes this vault's copies from the account (every device's, the look and the picture),
+     * then stops syncing here, as the next round would put this phone's copy back.
+     */
+    fun removeCloudCopy(onDone: (String?) -> Unit) {
+        val provider = _status.value.provider ?: return
+        handler.removeCallbacks(roundLater)
+        worker.execute {
+            val engine = engine()
+            val error = try {
+                resume(engine, provider)
+                engine.removeCloudCopy()
+                null
+            } catch (failed: Exception) {
+                describe(failed)
+            }
+            handler.post {
+                if (error == null) disconnect() else now()
+                onDone(error)
+            }
+        }
+    }
+
+    /** Keeps this vault: the other vaults' files leave the account, then sync goes on. */
     fun keepThisVault(onDone: (String?) -> Unit) {
         val others = _status.value.conflict.map { it.id }
+        val provider = _status.value.provider ?: return
         worker.execute {
+            val engine = engine()
             val error = try {
-                val drive = Drive(GoogleAuth.token(app) ?: throw NeedsSignIn())
-                for (other in others) removeVault(drive, other)
+                resume(engine, provider)
+                engine.keepThisVault(others)
                 null
-            } catch (failed: NeedsSignIn) {
-                app.getString(R.string.drive_needs_sign_in)
             } catch (failed: Exception) {
-                failed.message ?: failed.javaClass.simpleName
+                describe(failed)
+            } finally {
+                persist(engine)
             }
             handler.post {
                 if (error == null) {
@@ -336,31 +501,23 @@ object CloudSync {
 
     /**
      * Takes the newest other vault in this one's place: opens it with its master password and
-     * Secret Key first, then removes this vault's files from Drive and swaps the vaults.
+     * Secret Key first, then removes this vault's files from the account and swaps the vaults.
      * [onDone] gets an error, or null once the other vault is open here.
      */
     fun useOtherVault(password: ByteArray, secretKey: String, onDone: (String?) -> Unit) {
         val other = _status.value.conflict.firstOrNull()?.id ?: return
-        val own = vaultId() ?: return
+        val provider = _status.value.provider ?: return
         worker.execute {
+            val engine = engine()
             val error = try {
-                val drive = Drive(GoogleAuth.token(app) ?: throw NeedsSignIn())
-                val newest = drive.list("kc-$other-").filter { it.name.endsWith(SNAPSHOT) }.maxByOrNull { it.modified }
-                    ?: throw Exception(app.getString(R.string.conflict_gone))
-                stageVaultReplacement(drive.download(newest.id), password, secretKey)
-                try {
-                    removeVault(drive, own)
-                } catch (failed: Exception) {
-                    cancelVaultReplacement()
-                    throw failed
-                }
+                resume(engine, provider)
+                engine.useOtherVault(other, password, secretKey)
                 null
-            } catch (failed: NeedsSignIn) {
-                app.getString(R.string.drive_needs_sign_in)
             } catch (failed: Exception) {
-                failed.message ?: failed.javaClass.simpleName
+                describe(failed)
             } finally {
                 password.fill(0)
+                persist(engine)
             }
             handler.post {
                 if (error != null) {
@@ -370,17 +527,12 @@ object CloudSync {
                 try {
                     finishVaultReplacement()
                 } catch (failed: Exception) {
-                    onDone(failed.message)
+                    onDone(describe(failed))
                     return@post
                 }
                 // The other vault's Secret Key opens it from now on; the fingerprint was for this one.
                 Keys.saveSecretKey(secretKey)
                 Keys.clearBiometric()
-                prefs().edit()
-                    .remove("drive_seen").remove("drive_uploaded")
-                    .remove("look_seen").remove("look_remote_changed_at").remove("look_remote_sha")
-                    .apply()
-                checked = false
                 _status.value = _status.value.copy(conflict = emptyList())
                 onDone(null)
                 Session.refresh()
@@ -388,57 +540,73 @@ object CloudSync {
         }
     }
 
-    private fun removeVault(drive: Drive, vault: String) {
-        for (file in drive.list("kc-$vault-")) drive.delete(file.id)
+    // ---- Words ----
+
+    private fun label(provider: SyncProvider): String = app.getString(Provider.from(provider).label)
+
+    /** What went wrong, for the person. */
+    fun describe(error: Throwable): String = when (error) {
+        is SyncException.NotConfigured -> app.getString(R.string.icloud_unavailable)
+        is SyncException.SignedOut -> app.getString(Provider.from(error.provider).needsSignIn)
+        is SyncException.Offline -> app.getString(R.string.cloud_offline, label(error.provider))
+        is SyncException.Api -> app.getString(
+            R.string.cloud_api_error,
+            label(error.provider),
+            if (error.detail.isEmpty()) "${error.status}" else "${error.status}: ${error.detail}",
+        )
+        is SyncException.Locked -> app.getString(R.string.cloud_locked)
+        is SyncException.WrongCredentials -> app.getString(R.string.cloud_wrong_credentials)
+        is SyncException.Gone -> app.getString(R.string.conflict_gone)
+        is SyncException.Inconsistent -> app.getString(R.string.cloud_inconsistent, label(error.provider))
+        is SyncException.NotConnected -> app.getString(R.string.cloud_sum_off)
+        is SyncException.Cancelled -> app.getString(R.string.icloud_sign_in_failed, "—")
+        is SyncException.TimedOut -> app.getString(R.string.icloud_sign_in_timeout)
+        is SyncException.Failed -> error.detail
+        else -> error.message ?: error.javaClass.simpleName
     }
 
-    private fun syncLook(drive: Drive, vault: String, files: List<Drive.RemoteFile>) {
-        val lookName = "kc-$vault-look.kclook"
-        val pictureName = "kc-$vault-picture.kcpic"
-        val lookFile = files.firstOrNull { it.name == lookName }
-        val pictureFile = files.firstOrNull { it.name == pictureName }
+    // ---- From before the engine ----
+
+    /**
+     * Once: the prefs the phone kept before the engine become its state, and a kept iCloud
+     * token becomes a session; then the old keys go. A phone that synced goes on as it did.
+     */
+    private fun migrate() {
         val prefs = prefs()
-
-        if (lookFile != null && lookFile.modified != prefs.getString("look_seen", null)) {
-            val remote = Look.parse(openShared(LOOK, drive.download(lookFile.id)))
-            if (remote != null) {
-                prefs.edit()
-                    .putString("look_seen", lookFile.modified)
-                    .putLong("look_remote_changed_at", remote.changedAt)
-                    .putString("look_remote_sha", remote.pictureSha)
-                    .putString("look_remote", String(Look.toRemoteJson(remote)))
-                    .apply()
+        val hadSession = Keys.legacySyncSession()
+        if (LEGACY.none { prefs.contains(it) } && hadSession == null) return
+        if (prefs.getBoolean("drive_connected", false) && !prefs.contains(PROVIDER)) {
+            val provider = Provider.of(prefs.getString("sync_provider", null)) ?: Provider.Google
+            val legacy = LegacySyncPrefs(
+                provider = provider.id,
+                seen = prefs.getString("drive_seen", null),
+                uploaded = prefs.getString("drive_uploaded", null),
+                lastSync = if (prefs.contains("drive_last_sync")) prefs.getLong("drive_last_sync", 0) else null,
+                lookSeen = prefs.getString("look_seen", null),
+                lookRemote = prefs.getString("look_remote", null),
+                lookRemoteChangedAt = if (prefs.contains("look_remote_changed_at")) prefs.getLong("look_remote_changed_at", -1) else null,
+                lookRemoteSha = prefs.getString("look_remote_sha", null),
+            )
+            val state = try {
+                migrateSyncState(legacy)
+            } catch (_: Exception) {
+                null
+            }
+            val edit = prefs.edit()
+                .putString(PROVIDER, provider.id)
+                .putString(ACCOUNT, prefs.getString("drive_email", null).orEmpty())
+            if (state != null) edit.putString(STATE, Base64.encodeToString(state, Base64.NO_WRAP))
+            edit.apply()
+            if (provider == Provider.ICloud && hadSession?.first == Provider.ICloud.id) {
+                try {
+                    icloudSessionFromToken(hadSession.second)?.let { Keys.saveSyncSession(Provider.ICloud.id, it) }
+                } catch (_: Exception) {
+                }
             }
         }
-        val remoteChangedAt = if (lookFile == null) -1L else prefs.getLong("look_remote_changed_at", -1L)
-        val local = Look.choice
-
-        if (lookFile != null && remoteChangedAt > local.changedAt) {
-            val remote = prefs.getString("look_remote", null)?.let { Look.parse(it.toByteArray()) } ?: return
-            if (!Look.hasPicture(remote)) {
-                val custom = Look.wallpaperOf(remote.wallpaper) as? Look.Wallpaper.Custom
-                val bytes = pictureFile?.let { openShared(PICTURE, drive.download(it.id)) }
-                if (custom == null || bytes == null) return
-                if (remote.pictureSha != null && Look.sha256(bytes) != remote.pictureSha) return
-                if (!Look.savePicture(custom.name, bytes)) return
-            }
-            handler.post { Look.adopt(remote) }
-            return
-        }
-
-        if (lookFile == null || local.changedAt > remoteChangedAt) {
-            val sha = Look.pictureSha()
-            if (sha != null && sha != prefs.getString("look_remote_sha", null)) {
-                val custom = Look.wallpaper as Look.Wallpaper.Custom
-                val bytes = Look.pictureFile(custom.name)!!.readBytes()
-                drive.upload(pictureName, pictureFile?.id, sealShared(PICTURE, bytes))
-            }
-            val uploaded = drive.upload(lookName, lookFile?.id, sealShared(LOOK, Look.toJson()))
-            prefs.edit()
-                .putString("look_seen", uploaded.modified)
-                .putLong("look_remote_changed_at", local.changedAt)
-                .putString("look_remote_sha", sha)
-                .apply()
-        }
+        val cleanup = prefs.edit()
+        LEGACY.forEach { cleanup.remove(it) }
+        cleanup.apply()
+        Keys.clearLegacySyncSession()
     }
 }

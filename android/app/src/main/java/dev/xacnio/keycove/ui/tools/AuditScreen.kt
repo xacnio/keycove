@@ -1,14 +1,19 @@
 package dev.xacnio.keycove.ui.tools
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.style.TextAlign
+import dev.xacnio.keycove.ui.LazyFormScreen
+import dev.xacnio.keycove.ui.TextLift
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -43,7 +48,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -58,9 +62,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.xacnio.keycove.R
+import dev.xacnio.keycove.ui.glass
 import dev.xacnio.keycove.Session
 import dev.xacnio.keycove.ui.CardShape
-import dev.xacnio.keycove.ui.FormScreen
 import dev.xacnio.keycove.ui.GeistMono
 import dev.xacnio.keycove.ui.ItemTile
 import dev.xacnio.keycove.ui.Palette
@@ -158,7 +162,6 @@ private fun scoreColor(level: String): Color = when (level) {
 }
 
 /** The security check: weak, reused, old, breached passwords; logins without 2FA. */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AuditScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
     val context = LocalContext.current
@@ -241,78 +244,87 @@ fun AuditScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
         )
     }
 
-    FormScreen(stringResource(R.string.tools_audit_title), onBack) {
-        Text(stringResource(R.string.tools_audit_local), color = Palette.Mute, style = MaterialTheme.typography.bodySmall)
-        val shown = report
-        if (shown != null) ScoreCard(shown)
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            SecondaryButton(
-                if (checking) {
-                    if (total > 0) stringResource(R.string.tools_audit_checking_count, progress, total) else stringResource(R.string.tools_audit_checking)
-                } else {
-                    stringResource(R.string.tools_audit_breach_button)
-                },
-                onClick = { asking = true },
-                modifier = Modifier.weight(1f),
-                icon = Icons.Outlined.Public,
-                enabled = !checking && !scanning,
-            )
-            SecondaryButton(
-                stringResource(R.string.tools_audit_rescan),
-                onClick = { scope.launch { scan() } },
-                icon = Icons.Outlined.Refresh,
-                enabled = !checking && !scanning,
-            )
-        }
-        Text(
-            stringResource(if (shown?.breachChecked == true) R.string.tools_audit_breach_done else R.string.tools_audit_breach_note),
-            color = Palette.Mute,
-            style = MaterialTheme.typography.bodySmall,
-        )
-        error?.let { Note(it, Palette.Danger) }
-
-        if (shown == null) {
-            if (scanning) {
-                Box(Modifier.fillMaxWidth().padding(top = 40.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = Palette.Accent)
+    val shown = report
+    val rows = remember(shown, filter) { shown?.items?.filter(filter::keeps).orEmpty() }
+    LazyFormScreen(stringResource(R.string.tools_audit_title), onBack, spacing = 8.dp) {
+        item(key = "score") {
+            if (shown != null) {
+                ScoreCard(shown)
+            } else {
+                Panel {
+                    Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = Palette.Accent)
+                    }
                 }
             }
-        } else {
-            Results(shown, filter, { next -> filterName = (if (filter == next) Filter.All else next).name }, onOpen)
+        }
+        item(key = "actions") {
+            Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SecondaryButton(
+                        if (checking) {
+                            if (total > 0) stringResource(R.string.tools_audit_checking_count, progress, total) else stringResource(R.string.tools_audit_checking)
+                        } else {
+                            stringResource(R.string.tools_audit_breach_button)
+                        },
+                        onClick = { asking = true },
+                        modifier = Modifier.weight(1f),
+                        icon = Icons.Outlined.Public,
+                        enabled = !checking && !scanning,
+                    )
+                    SecondaryButton(
+                        stringResource(R.string.tools_audit_rescan),
+                        onClick = { scope.launch { scan() } },
+                        icon = Icons.Outlined.Refresh,
+                        enabled = !checking && !scanning,
+                    )
+                }
+                Text(
+                    stringResource(if (shown?.breachChecked == true) R.string.tools_audit_breach_done else R.string.tools_audit_breach_note) +
+                        " " + stringResource(R.string.tools_audit_local),
+                    color = Palette.Dim,
+                    style = MaterialTheme.typography.bodySmall.copy(shadow = TextLift),
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+                error?.let { Note(it, Palette.Danger) }
+            }
+        }
+        if (shown != null) {
+            item(key = "tiles") {
+                Box(Modifier.padding(vertical = 6.dp)) {
+                    Tiles(shown, filter) { next -> filterName = (if (filter == next) Filter.All else next).name }
+                }
+            }
+            if (rows.isEmpty()) {
+                item(key = "clean") { Clean(shown) }
+            } else {
+                items(rows, key = { it.item.id }, contentType = { "issue" }) { issue ->
+                    IssueRow(issue) { onOpen(issue.item.id) }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun Results(shown: AuditReport, filter: Filter, onPick: (Filter) -> Unit, onOpen: (String) -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Tiles(shown, filter, onPick)
-
-        val rows = shown.items.filter(filter::keeps)
-        Panel {
-            if (rows.isEmpty()) {
-                Column(
-                    Modifier.fillMaxWidth().padding(vertical = 32.dp, horizontal = 16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Icon(Icons.Outlined.GppGood, null, tint = Palette.Success, modifier = Modifier.size(30.dp))
-                    Text(
-                        stringResource(if (shown.checked == 0u) R.string.tools_audit_nothing_title else R.string.tools_audit_clean_title),
-                        style = MaterialTheme.typography.titleSmall,
-                    )
-                    Text(
-                        stringResource(if (shown.checked == 0u) R.string.tools_audit_nothing_text else R.string.tools_audit_clean_text),
-                        color = Palette.Mute,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-            } else {
-                rows.forEachIndexed { index, issue ->
-                    if (index > 0) Rule()
-                    IssueRow(issue) { onOpen(issue.item.id) }
-                }
-            }
+private fun Clean(shown: AuditReport) {
+    Panel {
+        Column(
+            Modifier.fillMaxWidth().padding(vertical = 32.dp, horizontal = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(Icons.Outlined.GppGood, null, tint = Palette.Success, modifier = Modifier.size(30.dp))
+            Text(
+                stringResource(if (shown.checked == 0u) R.string.tools_audit_nothing_title else R.string.tools_audit_clean_title),
+                style = MaterialTheme.typography.titleSmall,
+            )
+            Text(
+                stringResource(if (shown.checked == 0u) R.string.tools_audit_nothing_text else R.string.tools_audit_clean_text),
+                color = Palette.Dim,
+                style = MaterialTheme.typography.bodySmall,
+                textAlign = TextAlign.Center,
+            )
         }
     }
 }
@@ -328,12 +340,12 @@ private fun ScoreCard(report: AuditReport) {
                     val stroke = 6.dp.toPx()
                     val inset = stroke / 2
                     val arc = Size(size.width - stroke, size.height - stroke)
-                    drawArc(Palette.Line, 0f, 360f, false, Offset(inset, inset), arc, style = Stroke(stroke))
+                    drawArc(Color.White.copy(alpha = 0.14f), 0f, 360f, false, Offset(inset, inset), arc, style = Stroke(stroke))
                     drawArc(color, -90f, 360f * report.score.toInt() / 100f, false, Offset(inset, inset), arc, style = Stroke(stroke, cap = StrokeCap.Round))
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(report.score.toString(), fontFamily = GeistMono, fontWeight = FontWeight.Bold, fontSize = 26.sp)
-                    Text("/ 100", color = Palette.Mute, fontSize = 10.sp)
+                    Text("/ 100", color = Palette.Dim, fontSize = 10.sp)
                 }
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -349,23 +361,21 @@ private fun ScoreCard(report: AuditReport) {
     }
 }
 
-private class TileSpec(val filter: Filter, val icon: ImageVector, val color: Color, val count: Int, val label: Int, val hint: Int)
+private class TileSpec(val filter: Filter, val icon: ImageVector, val count: Int, val label: Int)
 
-/** The issue kinds as tiles, two to a row; a tap filters the list to one kind. */
+/** The issue kinds as compact tiles, two to a row; a tap filters the list to one kind. */
 @Composable
 private fun Tiles(report: AuditReport, selected: Filter, onPick: (Filter) -> Unit) {
     val tiles = buildList {
-        if (report.breachChecked) {
-            add(TileSpec(Filter.Breached, Icons.Outlined.Public, Palette.Danger, report.breached.toInt(), R.string.tools_audit_breached, R.string.tools_audit_breached_hint))
-        }
-        add(TileSpec(Filter.Weak, Icons.Outlined.Shield, Palette.Danger, report.weak.toInt(), R.string.tools_audit_weak, R.string.tools_audit_weak_hint))
-        add(TileSpec(Filter.Reused, Icons.Outlined.ContentCopy, Palette.Warn, report.reused.toInt(), R.string.tools_audit_reused, R.string.tools_audit_reused_hint))
-        add(TileSpec(Filter.Missing2fa, Icons.Outlined.Timer, Palette.AccentText, report.missing2fa.toInt(), R.string.tools_audit_2fa, R.string.tools_audit_2fa_hint))
-        add(TileSpec(Filter.Old, Icons.Outlined.History, Palette.Dim, report.old.toInt(), R.string.tools_audit_old, R.string.tools_audit_old_hint))
+        if (report.breachChecked) add(TileSpec(Filter.Breached, Icons.Outlined.Public, report.breached.toInt(), R.string.tools_audit_breached))
+        add(TileSpec(Filter.Weak, Icons.Outlined.Shield, report.weak.toInt(), R.string.tools_audit_weak))
+        add(TileSpec(Filter.Reused, Icons.Outlined.ContentCopy, report.reused.toInt(), R.string.tools_audit_reused))
+        add(TileSpec(Filter.Missing2fa, Icons.Outlined.Timer, report.missing2fa.toInt(), R.string.tools_audit_2fa))
+        add(TileSpec(Filter.Old, Icons.Outlined.History, report.old.toInt(), R.string.tools_audit_old))
     }
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         for (pair in tiles.chunked(2)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (tile in pair) Tile(tile, selected == tile.filter, Modifier.weight(1f)) { onPick(tile.filter) }
                 if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
@@ -375,88 +385,82 @@ private fun Tiles(report: AuditReport, selected: Filter, onPick: (Filter) -> Uni
 
 @Composable
 private fun Tile(tile: TileSpec, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val active = if (tile.count == 0) Palette.Mute else tile.color
-    Column(
+    val shape = RoundedCornerShape(16.dp)
+    Row(
         modifier
-            .clip(CardShape)
-            .background(if (on) Palette.Field else Palette.Surface.copy(alpha = 0.85f))
-            .border(if (on) 1.5.dp else 1.dp, if (on) tile.color.copy(alpha = 0.7f) else Palette.Line, CardShape)
+            .heightIn(min = 56.dp)
+            .glass(shape, tint = if (on) Palette.Accent else null)
+            .then(if (on) Modifier.border(1.dp, Palette.Accent.copy(alpha = 0.55f), shape) else Modifier)
             .clickable(onClick = onClick)
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(tile.icon, null, tint = active, modifier = Modifier.size(16.dp))
-            Text(stringResource(tile.label), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
+        Icon(tile.icon, null, tint = if (on) Palette.AccentText else Palette.Dim, modifier = Modifier.size(24.dp))
+        Text(
+            stringResource(tile.label),
+            style = MaterialTheme.typography.labelLarge.copy(shadow = TextLift),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
         Text(
             tile.count.toString(),
             fontFamily = GeistMono,
             fontWeight = FontWeight.SemiBold,
-            fontSize = 24.sp,
-            color = if (tile.count == 0) Palette.Mute else Palette.Text,
+            style = MaterialTheme.typography.titleMedium,
+            color = when {
+                on -> Palette.AccentText
+                tile.count == 0 -> Palette.Dim
+                else -> Palette.Text
+            },
         )
-        Text(stringResource(tile.hint), color = Palette.Mute, style = MaterialTheme.typography.bodySmall, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun IssueRow(issue: AuditIssue, onClick: () -> Unit) {
     val item = issue.item
+    val shape = RoundedCornerShape(14.dp)
+    // The findings on one line, the serious ones tinted, no badges.
+    val breached = issue.breached?.let { stringResource(R.string.tools_audit_chip_breached, NumberFormat.getIntegerInstance().format(it.toLong())) }
+    val weak = issue.weak?.let { stringResource(if (it.toInt() == 0) R.string.strength_very_weak else R.string.strength_weak) }
+    val reused = issue.reusedWith.toInt().takeIf { it > 0 }?.let { pluralStringResource(R.plurals.tools_audit_chip_reused, it, it) }
+    val twoFa = if (issue.missing2fa) stringResource(R.string.tools_audit_chip_2fa) else null
+    val old = issue.oldDays?.let { days ->
+        val years = (days / 365).toInt().coerceAtLeast(1)
+        pluralStringResource(R.plurals.tools_audit_chip_years, years, years)
+    }
+    val findings = buildAnnotatedString {
+        listOf(breached to Palette.Danger, weak to Palette.Danger, reused to Palette.Warn, twoFa to Palette.Dim, old to Palette.Dim)
+            .filter { it.first != null }
+            .forEachIndexed { index, (text, color) ->
+                if (index > 0) withStyle(SpanStyle(color = Palette.Dim)) { append("  ·  ") }
+                withStyle(SpanStyle(color = color)) { append(text!!) }
+            }
+    }
     Row(
         Modifier
             .fillMaxWidth()
+            .glass(shape)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         ItemTile(item.title, item.kind, size = 38.dp)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Column {
-                Text(
-                    item.title.ifBlank { stringResource(R.string.untitled) },
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (item.subtitle.isNotBlank()) {
-                    Text(item.subtitle, color = Palette.Mute, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                item.title.ifBlank { stringResource(R.string.untitled) },
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (item.subtitle.isNotBlank()) {
+                Text(item.subtitle, color = Palette.Dim, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                issue.breached?.let { count ->
-                    IssueChip(stringResource(R.string.tools_audit_chip_breached, NumberFormat.getIntegerInstance().format(count.toLong())), Palette.Danger)
-                }
-                issue.weak?.let { level ->
-                    IssueChip(stringResource(if (level.toInt() == 0) R.string.strength_very_weak else R.string.strength_weak), Palette.Danger)
-                }
-                if (issue.reusedWith > 0u) {
-                    val count = issue.reusedWith.toInt()
-                    IssueChip(pluralStringResource(R.plurals.tools_audit_chip_reused, count, count), Palette.Warn)
-                }
-                if (issue.missing2fa) IssueChip(stringResource(R.string.tools_audit_chip_2fa), Palette.AccentText)
-                issue.oldDays?.let { days ->
-                    val years = (days / 365).toInt().coerceAtLeast(1)
-                    IssueChip(pluralStringResource(R.plurals.tools_audit_chip_years, years, years), Palette.Dim)
-                }
-            }
+            Text(findings, style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
-        Icon(Icons.Outlined.ChevronRight, stringResource(R.string.tools_audit_fix), tint = Palette.AccentText)
-    }
-}
-
-@Composable
-private fun IssueChip(text: String, color: Color) {
-    val shape = RoundedCornerShape(6.dp)
-    Box(
-        Modifier
-            .clip(shape)
-            .background(color.copy(alpha = 0.1f))
-            .border(1.dp, color.copy(alpha = 0.3f), shape)
-            .padding(horizontal = 7.dp, vertical = 3.dp),
-    ) {
-        Text(text, color = color, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+        Icon(Icons.Outlined.ChevronRight, stringResource(R.string.tools_audit_fix), tint = Palette.Dim)
     }
 }

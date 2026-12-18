@@ -39,6 +39,7 @@ import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material.icons.outlined.WorkspacePremium
 import androidx.compose.material3.Icon
+import androidx.compose.runtime.getValue
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -153,7 +154,15 @@ private enum class Look { Inset, Light, Full }
 
 private object SiteIcons {
     private val cache = LruCache<String, SiteIcon>(96)
-    private val failed = HashSet<String>()
+    private val failed = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    fun cached(base64: String): SiteIcon? = cache.get(base64)
+
+    fun broken(base64: String): Boolean = base64 in failed
+
+    /** Decodes off the main thread (and once): a list's first screen would wait for every icon. */
+    suspend fun loadAsync(base64: String): SiteIcon? =
+        cached(base64) ?: kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { load(base64) }
 
     fun load(base64: String): SiteIcon? {
         cache.get(base64)?.let { return it }
@@ -204,7 +213,17 @@ private object SiteIcons {
 /** The site's icon in a tile, or false when it can't be read. */
 @Composable
 private fun SiteTile(base64: String, size: Dp): Boolean {
-    val icon = remember(base64) { SiteIcons.load(base64) } ?: return false
+    if (SiteIcons.broken(base64)) return false
+    val loaded by androidx.compose.runtime.produceState(SiteIcons.cached(base64), base64) {
+        if (value == null) value = SiteIcons.loadAsync(base64)
+    }
+    val icon = loaded
+    if (icon == null) {
+        // Still decoding: an empty tile in its place, so the row doesn't change once it comes.
+        if (SiteIcons.broken(base64)) return false
+        Box(Modifier.plainTile(size))
+        return true
+    }
     val shape = RoundedCornerShape(size * 0.25f)
     if (icon.look == Look.Full) {
         Image(icon.image, null, Modifier.size(size).clip(shape), contentScale = ContentScale.Crop)

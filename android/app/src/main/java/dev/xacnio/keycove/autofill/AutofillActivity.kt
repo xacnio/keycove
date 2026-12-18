@@ -23,6 +23,7 @@ import dev.xacnio.keycove.ui.PickerScreen
 import dev.xacnio.keycove.ui.UnlockedOr
 import uniffi.keycove_mobile.Item
 import uniffi.keycove_mobile.findLogins
+import uniffi.keycove_mobile.findOneTimeCodes
 
 /**
  * Opened from an autofill suggestion: unlocks when needed, then fills the login the person
@@ -40,14 +41,19 @@ class AutofillActivity : FragmentActivity() {
         setContent {
             KeycoveTheme {
                 BottomSheet(onClosed = ::finish) { close ->
-                    UnlockedOr(this, getString(R.string.unlock_to_fill, place), compact = true) {
+                    val unlockText = if (form.isCodeOnly) R.string.otp_unlock_to_fill else R.string.unlock_to_fill
+                    UnlockedOr(this, getString(unlockText, place), compact = true) {
                         val state by Session.state.collectAsState()
                         val matches = remember(state) { matches() }
                         LaunchedEffect(matches) {
                             if (auto && matches.size == 1) pick(matches[0])
                         }
                         if (!(auto && matches.size == 1)) {
-                            PickerScreen(getString(R.string.fill_with_keycove), place, matches, ::pick, close)
+                            if (form.isCodeOnly) {
+                                PickerScreen(getString(R.string.otp_fill_title), place, matches, ::pick, close, pickable = { it.hasTotp && !it.trashed })
+                            } else {
+                                PickerScreen(getString(R.string.fill_with_keycove), place, matches, ::pick, close)
+                            }
                         }
                     }
                 }
@@ -58,7 +64,10 @@ class AutofillActivity : FragmentActivity() {
     private fun matches(): List<Item> = if (Session.state.value != VaultState.Unlocked) {
         emptyList()
     } else {
-        runCatching { findLogins(form.webDomain, form.packageName.takeIf { form.webDomain == null }) }.getOrDefault(emptyList())
+        runCatching {
+            val packageName = form.packageName.takeIf { form.webDomain == null }
+            if (form.isCodeOnly) findOneTimeCodes(form.webDomain, packageName) else findLogins(form.webDomain, packageName)
+        }.getOrDefault(emptyList())
     }
 
     private fun pick(item: Item) {
@@ -72,6 +81,7 @@ class AutofillActivity : FragmentActivity() {
         private const val EXTRA_DOMAIN = "domain"
         private const val EXTRA_USERNAMES = "usernames"
         private const val EXTRA_PASSWORDS = "passwords"
+        private const val EXTRA_CODES = "codes"
         private const val EXTRA_AUTO = "auto"
 
         fun intent(context: Context, form: Form, autoFill: Boolean): Intent =
@@ -80,6 +90,7 @@ class AutofillActivity : FragmentActivity() {
                 .putExtra(EXTRA_DOMAIN, form.webDomain)
                 .putParcelableArrayListExtra(EXTRA_USERNAMES, ArrayList(form.usernameIds))
                 .putParcelableArrayListExtra(EXTRA_PASSWORDS, ArrayList(form.passwordIds))
+                .putParcelableArrayListExtra(EXTRA_CODES, ArrayList(form.codeIds))
                 .putExtra(EXTRA_AUTO, autoFill)
 
         @Suppress("DEPRECATION")
@@ -97,6 +108,7 @@ class AutofillActivity : FragmentActivity() {
             passwordIds = ids(intent, EXTRA_PASSWORDS),
             username = null,
             password = null,
+            codeIds = ids(intent, EXTRA_CODES),
         )
     }
 }

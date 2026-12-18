@@ -112,7 +112,7 @@ private fun generate(options: PasswordOptions): String = try {
 /** The password generator on its own, like the desktop's. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun GeneratorScreen(onBack: () -> Unit) {
+fun GeneratorScreen(onBack: (() -> Unit)?) {
     val context = LocalContext.current
     var options by remember { mutableStateOf(GeneratorPrefs.load()) }
     var password by remember { mutableStateOf(generate(options)) }

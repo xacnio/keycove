@@ -38,11 +38,13 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -81,8 +83,8 @@ fun PrimaryButton(
     Box(
         modifier
             .height(52.dp)
-            .clip(FieldShape)
-            .background(if (active) AccentBrush else Brush.linearGradient(listOf(Palette.Raised, Palette.Raised)))
+            // Not ready yet: a pane of glass like the fields around it.
+            .then(if (active) Modifier.clip(FieldShape).background(AccentBrush) else Modifier.glass(FieldShape))
             .clickable(enabled = active, onClick = onClick)
             .padding(horizontal = 20.dp),
         contentAlignment = Alignment.Center,
@@ -90,7 +92,7 @@ fun PrimaryButton(
         if (busy) {
             CircularProgressIndicator(Modifier.size(22.dp), color = Color.White, strokeWidth = 2.5.dp)
         } else {
-            Text(text, color = if (active) Color.White else Palette.Mute, style = MaterialTheme.typography.labelLarge, fontSize = 16.sp)
+            Text(text, color = if (active) Color.White else Palette.Dim, style = MaterialTheme.typography.labelLarge, fontSize = 16.sp)
         }
     }
 }
@@ -113,6 +115,19 @@ fun fieldColors() = OutlinedTextFieldDefaults.colors(
     cursorColor = Palette.Accent,
 )
 
+/** A [KcField]'s colours: see-through, over the glass pane drawn behind it, with its edge. */
+@Composable
+private fun glassFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedContainerColor = Color.Transparent,
+    unfocusedContainerColor = Color.Transparent,
+    errorContainerColor = Color.Transparent,
+    focusedBorderColor = Palette.Accent,
+    unfocusedBorderColor = Color.Transparent,
+    focusedLabelColor = Palette.AccentText,
+    unfocusedLabelColor = Palette.Dim,
+    cursorColor = Palette.Accent,
+)
+
 @Composable
 fun KcField(
     value: String,
@@ -130,17 +145,21 @@ fun KcField(
     error: String? = null,
 ) {
     var shown by rememberSaveable { mutableStateOf(false) }
+    // A pane of glass like the cards behind the outline, which sits below the floating label's
+    // room; the error goes under the field, outside the pane.
+    Column(modifier.fillMaxWidth()) {
+    Box(Modifier.fillMaxWidth()) {
+    Box(Modifier.matchParentSize().padding(top = 8.dp).glass(FieldShape))
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
         label = { Text(label) },
-        modifier = modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth(),
         singleLine = singleLine,
         minLines = minLines,
         shape = FieldShape,
-        colors = fieldColors(),
+        colors = glassFieldColors(),
         isError = error != null,
-        supportingText = error?.let { { Text(it, color = Palette.Danger) } },
         textStyle = if (mono) TextStyle(fontFamily = GeistMono, fontSize = 16.sp) else MaterialTheme.typography.bodyLarge,
         visualTransformation = if (secret && !shown) PasswordVisualTransformation() else VisualTransformation.None,
         keyboardOptions = KeyboardOptions(
@@ -165,6 +184,11 @@ fun KcField(
             else -> null
         },
     )
+    }
+    if (error != null) {
+        Text(error, color = Palette.Danger, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 16.dp, top = 4.dp))
+    }
+    }
 }
 
 /** A rounded panel holding related rows. */
@@ -173,9 +197,7 @@ fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> 
     Column(
         modifier
             .fillMaxWidth()
-            .clip(CardShape)
-            .background(Palette.Surface.copy(alpha = 0.85f))
-            .border(1.dp, Palette.Line, CardShape),
+            .glass(CardShape),
         content = content,
     )
 }
@@ -185,8 +207,8 @@ fun SectionLabel(text: String, modifier: Modifier = Modifier) {
     Text(
         text.uppercase(java.util.Locale.getDefault()),
         modifier = modifier.padding(start = 4.dp, bottom = 8.dp, top = 4.dp),
-        color = Palette.Mute,
-        style = MaterialTheme.typography.labelSmall,
+        color = Palette.Dim,
+        style = MaterialTheme.typography.labelSmall.copy(shadow = TextLift),
         letterSpacing = 1.sp,
     )
 }
@@ -229,20 +251,35 @@ fun tileHue(kind: String, title: String): Color = when (kind) {
     else -> hues[(title.lowercase().hashCode() and 0x7fffffff) % hues.size]
 }
 
-/** The countdown around a one-time code. */
+/**
+ * The countdown around a one-time code. It drains smoothly with the clock: the share of the
+ * [period] (seconds) left is worked out from the wall-clock time on every frame, and only the
+ * drawing reads it, so the ring redraws without recomposing what is around it.
+ */
 @Composable
-fun CountdownRing(fraction: Float, low: Boolean, size: Dp = 22.dp) {
+fun CountdownRing(period: Int, low: Boolean, size: Dp = 22.dp) {
     val color = if (low) Palette.Danger else Palette.Accent
+    val length = period.coerceAtLeast(1) * 1000L
+    val fraction = remember(length) { mutableStateOf(countdownFraction(length)) }
+    LaunchedEffect(length) {
+        while (true) {
+            withFrameMillis { fraction.value = countdownFraction(length) }
+        }
+    }
     Canvas(Modifier.size(size)) {
         val stroke = 2.5.dp.toPx()
         val inset = stroke / 2
         drawArc(Palette.Line, 0f, 360f, false, Offset(inset, inset), Size(this.size.width - stroke, this.size.height - stroke), style = Stroke(stroke))
         drawArc(
-            color, -90f, 360f * fraction, false, Offset(inset, inset),
+            color, -90f, 360f * fraction.value, false, Offset(inset, inset),
             Size(this.size.width - stroke, this.size.height - stroke), style = Stroke(stroke, cap = StrokeCap.Round),
         )
     }
 }
+
+/** The share of a code's period of [length] milliseconds still left now, 1 → 0. */
+private fun countdownFraction(length: Long): Float =
+    (length - System.currentTimeMillis() % length).toFloat() / length
 
 /** 0 – 4, as the vault rates passwords. */
 @Composable

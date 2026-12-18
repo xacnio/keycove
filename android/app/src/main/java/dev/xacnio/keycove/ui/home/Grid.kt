@@ -43,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -50,6 +51,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.xacnio.keycove.R
+import dev.xacnio.keycove.ui.glass
 import dev.xacnio.keycove.ui.GeistMono
 import dev.xacnio.keycove.ui.Palette
 import dev.xacnio.keycove.ui.SectionLabel
@@ -80,9 +82,8 @@ fun GridTile(tile: Tile, modifier: Modifier = Modifier) {
     Column(
         modifier
             .heightIn(min = 88.dp)
-            .clip(TileShape)
-            .background(if (tile.selected) Palette.Accent.copy(alpha = 0.14f) else Palette.Surface.copy(alpha = 0.8f))
-            .border(1.dp, if (tile.selected) Palette.Accent.copy(alpha = 0.55f) else Palette.Line, TileShape)
+            .glass(TileShape, tint = if (tile.selected) Palette.Accent else null)
+            .then(if (tile.selected) Modifier.border(1.dp, Palette.Accent.copy(alpha = 0.55f), TileShape) else Modifier)
             .clickable(onClick = tile.onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -158,6 +159,52 @@ fun TileGrid(tiles: List<Tile>, modifier: Modifier = Modifier, columns: Int = ti
     }
 }
 
+/** Compact tiles two a row (three on a wide screen); every tile in a row is as tall as the tallest. */
+@Composable
+fun CompactGrid(tiles: List<Tile>, modifier: Modifier = Modifier) {
+    val columns = if (LocalConfiguration.current.screenWidthDp >= 600) 3 else 2
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        tiles.chunked(columns).forEach { row ->
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { tile -> CompactTile(tile, Modifier.weight(1f).fillMaxHeight()) }
+                repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+/**
+ * A place in the vault as one short glass line: its icon, its name (two lines at most,
+ * for a long name under a large system font) and its count.
+ */
+@Composable
+fun CompactTile(tile: Tile, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(16.dp)
+    Row(
+        modifier
+            .heightIn(min = 56.dp)
+            .glass(shape, tint = if (tile.selected) Palette.Accent else null)
+            .then(if (tile.selected) Modifier.border(1.dp, Palette.Accent.copy(alpha = 0.55f), shape) else Modifier)
+            .clickable(onClick = tile.onClick)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(tile.icon, null, tint = if (tile.selected) Palette.AccentText else Palette.Dim, modifier = Modifier.size(26.dp))
+        // Never broken inside a word: a word too long for the tile steps the text down instead.
+        Box(Modifier.weight(1f)) { TileLabel(tile.label) }
+        if (tile.locked) Icon(glyphIcon("Lock"), stringResource(R.string.home_locked), tint = Palette.Dim, modifier = Modifier.size(13.dp))
+        if (tile.count != null) {
+            Text(
+                tile.count.toString(),
+                color = if (tile.selected) Palette.AccentText else Palette.Dim,
+                fontFamily = GeistMono,
+                style = MaterialTheme.typography.labelMedium,
+            )
+        }
+    }
+}
+
 /**
  * Every kind a new item can be, everyday ones first, then a "Technical" group. [first] leads
  * its group (the list being looked at), [selected] is marked (the editor's current kind).
@@ -221,7 +268,7 @@ fun CategoryGrid(
         },
         if (trashCount > 0) Tile("trash", glyphIcon("Trash"), stringResource(R.string.home_trash), trashCount) { onNavigate("trash") } else null,
     )
-    TileGrid(tiles)
+    CompactGrid(tiles)
     if (tags.isNotEmpty()) {
         SectionLabel(stringResource(R.string.home_tags), Modifier.padding(top = 18.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -239,9 +286,8 @@ private fun TagTile(tag: String, count: Int, selected: Boolean, onClick: () -> U
     Row(
         Modifier
             .heightIn(min = 40.dp)
-            .clip(CircleShape)
-            .background(if (selected) Palette.Accent.copy(alpha = 0.2f) else Palette.Surface.copy(alpha = 0.85f))
-            .border(1.dp, if (selected) Palette.Accent.copy(alpha = 0.6f) else Palette.Line, CircleShape)
+            .glass(CircleShape, tint = if (selected) Palette.Accent else null)
+            .then(if (selected) Modifier.border(1.dp, Palette.Accent.copy(alpha = 0.6f), CircleShape) else Modifier)
             .clickable(onClick = onClick)
             .padding(start = 12.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,

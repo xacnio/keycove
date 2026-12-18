@@ -162,4 +162,10 @@
     <string name="itm_avoid_ambiguous_text">No l, 1, I, O, 0 and the like</string>
     <string name="itm_symbol_set">Symbols to use</string>
     <string name="itm_bits">%1$s · %2$d bits</string>
+    <!-- A server's protocol menu, by group. -->
+    <string name="choice_group_cli">Command line</string>
+    <string name="choice_group_files">File transfer</string>
+    <string name="choice_group_desktop">Remote desktop</string>
+    <string name="choice_group_database">Database</string>
+    <string name="choice_group_other">Other</string>
 </resources>

@@ -22,6 +22,8 @@ import androidx.autofill.inline.v1.InlineSuggestionUi
 import dev.xacnio.keycove.R
 import uniffi.keycove_mobile.Item
 import uniffi.keycove_mobile.credentials
+import uniffi.keycove_mobile.fillOneTimeCode
+import uniffi.keycove_mobile.totpCode
 import java.util.concurrent.atomic.AtomicInteger
 
 /** Builds what the autofill service offers: logins to fill, "unlock", "search the vault". */
@@ -73,19 +75,35 @@ object Datasets {
         }
     }
 
+    /** Which field of a form a value goes in. */
+    enum class Slot { Username, Password, Code }
+
     @SuppressLint("NewApi")
     @Suppress("DEPRECATION")
     private fun Dataset.Builder.put(
         form: Form,
-        values: (Boolean) -> AutofillValue?,
+        values: (Slot) -> AutofillValue?,
         presentation: RemoteViews,
         inline: InlinePresentation?,
     ) {
-        form.usernameIds.forEach { id ->
-            if (inline != null) setValue(id, values(false), presentation, inline) else setValue(id, values(false), presentation)
+        val slots = form.usernameIds.map { it to Slot.Username } + form.passwordIds.map { it to Slot.Password } +
+            form.codeIds.map { it to Slot.Code }
+        val filled = slots.map { (id, slot) -> id to values(slot) }
+        // An entry that opens Keycove fills nothing yet and names every field; one that fills
+        // leaves out what it has no value for (a code field, for a login without a code).
+        val opener = filled.all { it.second == null }
+        filled.forEach { (id, value) ->
+            if (value == null && !opener) return@forEach
+            if (inline != null) setValue(id, value, presentation, inline) else setValue(id, value, presentation)
         }
-        form.passwordIds.forEach { id ->
-            if (inline != null) setValue(id, values(true), presentation, inline) else setValue(id, values(true), presentation)
+    }
+
+    /** What a login fills: the username and password, and its current code where the form asks for one. */
+    private fun loginValues(filled: uniffi.keycove_mobile.Credentials): (Slot) -> AutofillValue? = { slot ->
+        when (slot) {
+            Slot.Username -> AutofillValue.forText(filled.username)
+            Slot.Password -> AutofillValue.forText(filled.password)
+            Slot.Code -> filled.totp?.let(AutofillValue::forText)
         }
     }
 
@@ -97,7 +115,22 @@ object Datasets {
         val presentation = presentation(context, item.title, subtitle, R.drawable.ic_inline)
         val chip = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) inline.next()?.let { inline(context, it, item.title, subtitle) } else null
         return Dataset.Builder().apply {
-            put(form, { password -> AutofillValue.forText(if (password) filled.password else filled.username) }, presentation, chip)
+            put(form, loginValues(filled), presentation, chip)
+        }.build()
+    }
+
+    /**
+     * A login's or authenticator's one-time code for a code field: the code as it is now (the
+     * framework asks again when the field is focused again).
+     */
+    @SuppressLint("NewApi")
+    fun code(context: Context, form: Form, item: Item, inline: Inline): Dataset? {
+        val code = totpCode(item.id)?.code ?: return null
+        val subtitle = listOf(context.getString(R.string.one_time_code), item.subtitle).filter(String::isNotBlank).joinToString(" · ")
+        val presentation = presentation(context, item.title, subtitle, R.drawable.ic_inline)
+        val chip = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) inline.next()?.let { inline(context, it, item.title, subtitle) } else null
+        return Dataset.Builder().apply {
+            put(form, { slot -> if (slot == Slot.Code) AutofillValue.forText(code) else null }, presentation, chip)
         }.build()
     }
 
@@ -127,12 +160,18 @@ object Datasets {
             .build()
     }
 
-    /** What a picked login fills, returned from [AutofillActivity]. */
+    /** What a picked login fills, returned from [AutofillActivity]. For a code field, its one-time code. */
     fun picked(context: Context, form: Form, item: Item): Dataset {
-        val filled = credentials(item.id, true)
         val presentation = presentation(context, item.title, item.subtitle, R.drawable.ic_inline)
+        if (form.isCodeOnly) {
+            val code = fillOneTimeCode(item.id)
+            return Dataset.Builder().apply {
+                put(form, { slot -> if (slot == Slot.Code) code?.let(AutofillValue::forText) else null }, presentation, null)
+            }.build()
+        }
+        val filled = credentials(item.id, true)
         return Dataset.Builder().apply {
-            put(form, { password -> AutofillValue.forText(if (password) filled.password else filled.username) }, presentation, null)
+            put(form, loginValues(filled), presentation, null)
         }.build()
     }
 
@@ -140,7 +179,11 @@ object Datasets {
     fun response(context: Context, form: Form, matches: List<Item>, inlineRequest: InlineSuggestionsRequest?): FillResponse {
         val inline = Inline(inlineRequest)
         val builder = FillResponse.Builder()
-        matches.take(6).forEach { builder.addDataset(login(context, form, it, inline)) }
+        if (form.isCodeOnly) {
+            matches.take(6).forEach { item -> code(context, form, item, inline)?.let(builder::addDataset) }
+        } else {
+            matches.take(6).forEach { builder.addDataset(login(context, form, it, inline)) }
+        }
         builder.addDataset(
             opener(
                 context, form, context.getString(R.string.autofill_search), null,

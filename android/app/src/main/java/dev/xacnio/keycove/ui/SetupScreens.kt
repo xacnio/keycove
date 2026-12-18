@@ -12,6 +12,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -45,12 +47,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.Dispatchers
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.CloudSync
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.graphics.vector.ImageVector
+import dev.xacnio.keycove.sync.Account
 import dev.xacnio.keycove.sync.GoogleAuth
 import dev.xacnio.keycove.sync.CloudSync
+import dev.xacnio.keycove.sync.Provider
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.FocusRequester
@@ -83,6 +89,48 @@ fun Logo(size: Int = 64) {
     Image(painterResource(icon.preview), contentDescription = null, modifier = Modifier.size(size.dp))
 }
 
+/** Like [FormScreen], but its content is a lazy list: for long lists, composed as they scroll in. */
+@Composable
+fun LazyFormScreen(
+    title: String,
+    onBack: (() -> Unit)?,
+    spacing: androidx.compose.ui.unit.Dp = 14.dp,
+    state: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
+    content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
+) {
+    onBack?.let { BackHandler(onBack = it) }
+    Backdrop {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding(),
+        ) {
+            Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (onBack != null) {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = stringResource(R.string.back))
+                    }
+                } else {
+                    Spacer(Modifier.size(16.dp))
+                }
+                Text(title, style = MaterialTheme.typography.titleLarge.copy(shadow = TextLift))
+            }
+            val room = LocalBarRoom.current
+            Box(Modifier.fillMaxWidth().weight(1f)) {
+                androidx.compose.foundation.lazy.LazyColumn(
+                    Modifier.fillMaxSize(),
+                    state = state,
+                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp + room),
+                    verticalArrangement = Arrangement.spacedBy(spacing),
+                    content = content,
+                )
+                FastScroller(state, bottomPadding = room)
+            }
+        }
+    }
+}
+
 /** A screen with a title, scrolling content, above the keyboard. */
 @Composable
 fun FormScreen(title: String, onBack: (() -> Unit)?, content: @Composable () -> Unit) {
@@ -103,7 +151,7 @@ fun FormScreen(title: String, onBack: (() -> Unit)?, content: @Composable () -> 
                 } else {
                     Spacer(Modifier.size(16.dp))
                 }
-                Text(title, style = MaterialTheme.typography.titleLarge)
+                Text(title, style = MaterialTheme.typography.titleLarge.copy(shadow = TextLift))
             }
             Column(
                 Modifier
@@ -113,7 +161,7 @@ fun FormScreen(title: String, onBack: (() -> Unit)?, content: @Composable () -> 
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 content()
-                Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.height(24.dp + LocalBarRoom.current))
             }
         }
     }
@@ -151,7 +199,7 @@ private fun WelcomeScreen(onCreate: () -> Unit, onRestore: () -> Unit) {
             Spacer(Modifier.weight(1f))
             Logo(84)
             Spacer(Modifier.height(24.dp))
-            Text("Keycove", style = MaterialTheme.typography.headlineLarge)
+            Text("Keycove", style = MaterialTheme.typography.headlineLarge.copy(shadow = TextLift))
             Spacer(Modifier.height(8.dp))
             Text(
                 stringResource(R.string.welcome_tagline),
@@ -192,22 +240,58 @@ private fun CreateScreen(onBack: () -> Unit, onCreated: (String) -> Unit) {
             }
         }
     }
-    FormScreen(stringResource(R.string.create_vault), onBack) {
-        Text(stringResource(R.string.create_intro), color = Palette.Dim, style = MaterialTheme.typography.bodyMedium)
-        KcField(password, { password = it; error = null }, stringResource(R.string.master_password), secret = true)
-        if (password.isNotEmpty()) StrengthBar(passwordStrength(password).toInt())
-        KcField(
-            again, { again = it }, stringResource(R.string.master_password_again), secret = true,
-            imeAction = ImeAction.Done, onDone = create,
-            error = if (mismatch) stringResource(R.string.passwords_differ) else error,
-        )
+    var stage by rememberSaveable { mutableStateOf(1) }
+    FormScreen(stringResource(R.string.create_vault), if (stage == 2) ({ stage = 1; again = "" }) else onBack) {
+        StepDots(stage, 3)
+        if (stage == 1) {
+            val next = { if (!tooShort) stage = 2 }
+            Text(stringResource(R.string.create_intro), color = Palette.Dim, style = MaterialTheme.typography.bodyMedium.copy(shadow = TextLift))
+            KcField(
+                password, { password = it; error = null }, stringResource(R.string.master_password), secret = true,
+                imeAction = ImeAction.Done, onDone = next,
+            )
+            if (password.isNotEmpty()) StrengthBar(passwordStrength(password).toInt())
+            Text(
+                stringResource(if (tooShort) R.string.password_min else R.string.password_note),
+                color = Palette.Dim, style = MaterialTheme.typography.bodySmall.copy(shadow = TextLift),
+            )
+            PrimaryButton(stringResource(R.string.setup_continue), next, Modifier.fillMaxWidth(), enabled = !tooShort)
+        } else {
+            Text(stringResource(R.string.create_again_intro), color = Palette.Dim, style = MaterialTheme.typography.bodyMedium.copy(shadow = TextLift))
+            val focus = remember { FocusRequester() }
+            LaunchedEffect(Unit) { focus.requestFocus() }
+            KcField(
+                again, { again = it }, stringResource(R.string.master_password_again), Modifier.focusRequester(focus), secret = true,
+                imeAction = ImeAction.Done, onDone = create,
+                error = if (mismatch) stringResource(R.string.passwords_differ) else error,
+            )
+            PrimaryButton(
+                stringResource(R.string.create), create, Modifier.fillMaxWidth(),
+                enabled = !tooShort && again == password, busy = busy,
+            )
+        }
+    }
+}
+
+/** Where the person is in a setup: a bar per step, the ones done lit, and "Step 2 of 3". */
+@Composable
+private fun StepDots(step: Int, total: Int) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (index in 1..total) {
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(if (index <= step) Palette.Accent else Color.White.copy(alpha = 0.18f)),
+                )
+            }
+        }
         Text(
-            stringResource(if (tooShort) R.string.password_min else R.string.password_note),
-            color = Palette.Mute, style = MaterialTheme.typography.bodySmall,
-        )
-        PrimaryButton(
-            stringResource(R.string.create), create, Modifier.fillMaxWidth(),
-            enabled = !tooShort && again == password, busy = busy,
+            stringResource(R.string.setup_step, step, total),
+            color = Palette.Dim,
+            style = MaterialTheme.typography.labelMedium.copy(shadow = TextLift),
         )
     }
 }
@@ -216,7 +300,8 @@ private fun CreateScreen(onBack: () -> Unit, onCreated: (String) -> Unit) {
 private fun SecretKeyScreen(secretKey: String, onDone: () -> Unit) {
     val context = LocalContext.current
     FormScreen(stringResource(R.string.secret_key), null) {
-        Text(stringResource(R.string.secret_key_intro), color = Palette.Dim, style = MaterialTheme.typography.bodyMedium)
+        StepDots(3, 3)
+        Text(stringResource(R.string.secret_key_intro), color = Palette.Dim, style = MaterialTheme.typography.bodyMedium.copy(shadow = TextLift))
         Panel {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(secretKey, fontFamily = GeistMono, fontSize = 17.sp, lineHeight = 26.sp, color = Palette.Text)
@@ -229,11 +314,11 @@ private fun SecretKeyScreen(secretKey: String, onDone: () -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Icon(Icons.Outlined.ContentCopy, null, tint = Palette.AccentText, modifier = Modifier.size(18.dp))
-                    Text(stringResource(R.string.copy), color = Palette.AccentText, style = MaterialTheme.typography.labelLarge)
+                    Text(stringResource(R.string.copy), color = Palette.AccentText, style = MaterialTheme.typography.labelLarge.copy(shadow = TextLift))
                 }
             }
         }
-        Text(stringResource(R.string.secret_key_note), color = Palette.Mute, style = MaterialTheme.typography.bodySmall)
+        Text(stringResource(R.string.secret_key_note), color = Palette.Dim, style = MaterialTheme.typography.bodySmall.copy(shadow = TextLift))
         PrimaryButton(stringResource(R.string.saved_it), onDone, Modifier.fillMaxWidth())
     }
 }
@@ -241,8 +326,10 @@ private fun SecretKeyScreen(secretKey: String, onDone: () -> Unit) {
 @Composable
 private fun RestoreScreen(onBack: () -> Unit) {
     val context = LocalContext.current
+    // 1: where the vault is; 2: the password and Secret Key that open it.
+    var stage by rememberSaveable { mutableStateOf(1) }
     var file by remember { mutableStateOf<ByteArray?>(null) }
-    // From Drive: every vault in the account, newest first (file is the first one's).
+    // From a sync provider: every vault in the account, newest first (file is the first one's).
     var vaults by remember { mutableStateOf<List<CloudSync.Found>>(emptyList()) }
     var fileName by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -261,48 +348,82 @@ private fun RestoreScreen(onBack: () -> Unit) {
         if (bytes != null && isBackup(bytes)) {
             file = bytes
             error = null
+            stage = 2
         } else {
             file = null
             error = notBackup
         }
     }
-    var driveToken by remember { mutableStateOf<String?>(null) }
-    var finding by remember { mutableStateOf(false) }
+    // The account the vault was found in, to keep syncing with once joined.
+    var source by remember { mutableStateOf<Account?>(null) }
+    var finding by remember { mutableStateOf<Provider?>(null) }
+    var cancelApple by remember { mutableStateOf<(() -> Unit)?>(null) }
+    DisposableEffect(Unit) {
+        onDispose { cancelApple?.invoke() }
+    }
     val noVault = stringResource(R.string.drive_no_vault)
-    val signIn = GoogleAuth.rememberSignIn(
-        onToken = { token ->
-            finding = true
-            scope.launch {
-                try {
-                    val found = withContext(Dispatchers.IO) { CloudSync.findVaults(token) }
-                    val newest = found.firstOrNull()
-                    if (newest == null) {
-                        error = noVault
+    val noAppleVault = stringResource(R.string.icloud_no_vault)
+    // [open] signs in (off the main thread); the account is searched on the sync thread.
+    val look: (Provider, suspend () -> Account) -> Unit = { provider, open ->
+        finding = provider
+        scope.launch {
+            try {
+                val account = open()
+                val found = CloudSync.findVaults(account)
+                val newest = found.firstOrNull()
+                if (newest == null) {
+                    error = if (provider == Provider.ICloud) noAppleVault else noVault
+                } else {
+                    vaults = found
+                    file = newest.snapshot
+                    val synced = runCatching {
+                        android.text.format.DateUtils.getRelativeTimeSpanString(
+                            java.time.Instant.parse(newest.modified).toEpochMilli(), System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS,
+                        ).toString()
+                    }.getOrDefault("")
+                    fileName = if (found.size > 1) {
+                        context.resources.getQuantityString(R.plurals.drive_found_many, found.size, found.size)
                     } else {
-                        vaults = found
-                        file = newest.snapshot
-                        val synced = runCatching {
-                            android.text.format.DateUtils.getRelativeTimeSpanString(
-                                java.time.Instant.parse(newest.modified).toEpochMilli(), System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS,
-                            ).toString()
-                        }.getOrDefault("")
-                        fileName = if (found.size > 1) {
-                            context.resources.getQuantityString(R.plurals.drive_found_many, found.size, found.size)
-                        } else {
-                            context.resources.getQuantityString(R.plurals.drive_found, newest.devices, newest.devices) +
-                                if (synced.isEmpty()) "" else " · $synced"
-                        }
-                        driveToken = token
-                        error = null
+                        context.resources.getQuantityString(R.plurals.drive_found, newest.devices, newest.devices) +
+                            if (synced.isEmpty()) "" else " · $synced"
                     }
-                } catch (failed: Exception) {
-                    error = failed.message
+                    source = account
+                    error = null
+                    stage = 2
                 }
-                finding = false
+            } catch (failed: Exception) {
+                error = CloudSync.describe(failed)
             }
-        },
+            finding = null
+        }
+    }
+    val googleSignIn = GoogleAuth.rememberSignIn(
+        onToken = { token -> look(Provider.Google) { CloudSync.google(token) } },
         onError = { message -> if (message != null) error = message },
     )
+
+    // Tapped again while the browser waits: stop waiting.
+    fun fromApple() {
+        if (cancelApple != null) {
+            cancelApple?.invoke()
+            cancelApple = null
+            finding = null
+            return
+        }
+        finding = Provider.ICloud
+        cancelApple = CloudSync.signInApple(
+            context,
+            onSignedIn = { account ->
+                cancelApple = null
+                look(Provider.ICloud) { account }
+            },
+            onError = { message ->
+                cancelApple = null
+                finding = null
+                error = message
+            },
+        )
+    }
     val restore = restore@{
         val bytes = file ?: return@restore
         val key = normalizeSecretKey(secretKey)
@@ -313,7 +434,7 @@ private fun RestoreScreen(onBack: () -> Unit) {
         busy = true
         scope.launch {
             try {
-                val candidates = if (driveToken != null && vaults.isNotEmpty()) vaults.map { it.snapshot } else listOf(bytes)
+                val candidates = if (source != null && vaults.isNotEmpty()) vaults.map { it.snapshot } else listOf(bytes)
                 Session.work {
                     // The first vault these credentials open; wrong for all of them: the last error.
                     var failure: KeycoveException? = null
@@ -329,7 +450,7 @@ private fun RestoreScreen(onBack: () -> Unit) {
                     failure?.let { throw it }
                 }
                 Keys.saveSecretKey(key)
-                driveToken?.let { CloudSync.joined(it) }
+                source?.let { CloudSync.joined(it) }
                 Session.refresh()
             } catch (failed: KeycoveException) {
                 error = failed.message
@@ -337,59 +458,108 @@ private fun RestoreScreen(onBack: () -> Unit) {
             }
         }
     }
-    FormScreen(stringResource(R.string.restore_title), onBack) {
-        Text(stringResource(R.string.restore_intro), color = Palette.Dim, style = MaterialTheme.typography.bodyMedium)
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clip(FieldShape)
-                .background(Palette.Field)
-                .border(1.dp, if (driveToken != null) Palette.Accent else Palette.Line, FieldShape)
-                .clickable(enabled = !finding) { signIn() }
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Icon(Icons.Outlined.CloudSync, null, tint = if (driveToken != null) Palette.AccentText else Palette.Dim)
-            Column(Modifier.weight(1f)) {
-                Text(
-                    if (driveToken != null) fileName else stringResource(R.string.join_drive),
-                    style = MaterialTheme.typography.titleSmall,
-                )
-                if (driveToken == null) Text(stringResource(R.string.join_drive_hint), color = Palette.Mute, style = MaterialTheme.typography.bodySmall)
+    FormScreen(stringResource(R.string.restore_title), if (stage == 2) ({ stage = 1; error = null }) else onBack) {
+        StepDots(stage, 2)
+        if (stage == 1) {
+            Text(stringResource(R.string.restore_intro), color = Palette.Dim, style = MaterialTheme.typography.bodyMedium.copy(shadow = TextLift))
+            CloudSourceRow(
+                Icons.Outlined.CloudSync,
+                if (source?.provider == Provider.Google) fileName else stringResource(R.string.join_drive),
+                if (source?.provider == Provider.Google) null else stringResource(R.string.join_drive_hint),
+                chosen = source?.provider == Provider.Google,
+                busy = finding == Provider.Google,
+                enabled = finding == null,
+            ) { googleSignIn(true) }
+            if (CloudSync.icloudAvailable) {
+                CloudSourceRow(
+                    Icons.Outlined.Cloud,
+                    if (source?.provider == Provider.ICloud) fileName else stringResource(R.string.join_icloud),
+                    when {
+                        source?.provider == Provider.ICloud -> null
+                        cancelApple != null -> stringResource(R.string.icloud_waiting_browser)
+                        else -> stringResource(R.string.join_drive_hint)
+                    },
+                    chosen = source?.provider == Provider.ICloud,
+                    busy = finding == Provider.ICloud,
+                    enabled = finding == null || cancelApple != null,
+                ) { fromApple() }
             }
-            if (finding) CircularProgressIndicator(Modifier.size(20.dp), color = Palette.AccentText, strokeWidth = 2.dp)
-        }
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clip(FieldShape)
-                .background(Palette.Field)
-                .border(1.dp, if (file != null && driveToken == null) Palette.Accent else Palette.Line, FieldShape)
-                .clickable { driveToken = null; vaults = emptyList(); pick.launch(arrayOf("*/*")) }
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            val fromFile = file != null && driveToken == null
-            Icon(Icons.Outlined.Description, null, tint = if (fromFile) Palette.AccentText else Palette.Dim)
-            Column(Modifier.weight(1f)) {
-                Text(
-                    if (fromFile) fileName else stringResource(R.string.choose_backup),
-                    style = MaterialTheme.typography.titleSmall,
-                )
-                if (!fromFile) Text(stringResource(R.string.choose_backup_hint), color = Palette.Mute, style = MaterialTheme.typography.bodySmall)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .glass(FieldShape)
+                    .border(1.dp, if (file != null && source == null) Palette.Accent else Color.Transparent, FieldShape)
+                    .clickable { source = null; vaults = emptyList(); pick.launch(arrayOf("*/*")) }
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                val fromFile = file != null && source == null
+                Icon(Icons.Outlined.Description, null, tint = if (fromFile) Palette.AccentText else Palette.Dim)
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        if (fromFile) fileName else stringResource(R.string.choose_backup),
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    if (!fromFile) Text(stringResource(R.string.choose_backup_hint), color = Palette.Dim, style = MaterialTheme.typography.bodySmall.copy(shadow = TextLift))
+                }
             }
+            error?.let { Text(it, color = Palette.Danger, style = MaterialTheme.typography.bodySmall) }
+        } else {
+            Text(stringResource(R.string.restore_creds_intro), color = Palette.Dim, style = MaterialTheme.typography.bodyMedium.copy(shadow = TextLift))
+            // What was found, a tap goes back to choose again.
+            CloudSourceRow(
+                when (source?.provider) {
+                    Provider.Google -> Icons.Outlined.CloudSync
+                    Provider.ICloud -> Icons.Outlined.Cloud
+                    else -> Icons.Outlined.Description
+                },
+                stringResource(R.string.restore_found),
+                fileName,
+                chosen = true,
+                busy = false,
+                enabled = !busy,
+            ) { stage = 1; error = null }
+            KcField(password, { password = it; error = null }, stringResource(R.string.master_password), secret = true)
+            KcField(
+                secretKey, { secretKey = it; error = null }, stringResource(R.string.secret_key), mono = true,
+                imeAction = ImeAction.Done, onDone = restore, error = error,
+            )
+            PrimaryButton(
+                stringResource(R.string.restore), restore, Modifier.fillMaxWidth(),
+                enabled = file != null && password.isNotEmpty() && secretKey.isNotBlank(), busy = busy,
+            )
         }
-        KcField(password, { password = it; error = null }, stringResource(R.string.master_password), secret = true)
-        KcField(
-            secretKey, { secretKey = it; error = null }, stringResource(R.string.secret_key), mono = true,
-            imeAction = ImeAction.Done, onDone = restore, error = error,
-        )
-        PrimaryButton(
-            stringResource(R.string.restore), restore, Modifier.fillMaxWidth(),
-            enabled = file != null && password.isNotEmpty() && secretKey.isNotBlank(), busy = busy,
-        )
+    }
+}
+
+/** A sync provider to set up from: its name and a hint, or what was found there once [chosen]. */
+@Composable
+private fun CloudSourceRow(
+    icon: ImageVector,
+    title: String,
+    hint: String?,
+    chosen: Boolean,
+    busy: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .glass(FieldShape)
+            .border(1.dp, if (chosen) Palette.Accent else Color.Transparent, FieldShape)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(icon, null, tint = if (chosen) Palette.AccentText else Palette.Dim)
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall.copy(shadow = TextLift))
+            if (hint != null) Text(hint, color = Palette.Dim, style = MaterialTheme.typography.bodySmall.copy(shadow = TextLift))
+        }
+        if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = Palette.AccentText, strokeWidth = 2.dp)
     }
 }
 
@@ -457,9 +627,9 @@ fun UnlockScreen(
             Spacer(Modifier.height(if (compact) 8.dp else 72.dp))
             Logo(if (compact) 54 else 68)
             Spacer(Modifier.height(if (compact) 14.dp else 20.dp))
-            Text(stringResource(R.string.welcome_back), style = MaterialTheme.typography.headlineSmall)
+            Text(stringResource(R.string.welcome_back), style = MaterialTheme.typography.headlineSmall.copy(shadow = TextLift))
             Spacer(Modifier.height(6.dp))
-            Text(subtitle ?: stringResource(R.string.unlock_hint), color = Palette.Dim, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+            Text(subtitle ?: stringResource(R.string.unlock_hint), color = Palette.Dim, style = MaterialTheme.typography.bodyMedium.copy(shadow = TextLift), textAlign = TextAlign.Center)
             Spacer(Modifier.height(32.dp))
             KcField(
                 password, { password = it; error = null }, stringResource(R.string.master_password),
@@ -471,7 +641,7 @@ fun UnlockScreen(
                 Spacer(Modifier.height(20.dp))
                 Row(
                     Modifier
-                        .clip(FieldShape)
+                        .glass(FieldShape)
                         .clickable { error = null; onBiometric(fallback) }
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -485,7 +655,7 @@ fun UnlockScreen(
                 Spacer(Modifier.height(28.dp))
                 Text(
                     stringResource(R.string.reset_link),
-                    color = Palette.Mute,
+                    color = Palette.Dim,
                     style = MaterialTheme.typography.bodySmall,
                     textAlign = TextAlign.Center,
                     modifier = Modifier

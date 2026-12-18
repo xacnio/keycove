@@ -50,7 +50,7 @@
     <string name="settings_master_note">Your master password always works, also when fingerprint unlock can’t be used.</string>
 
     <!-- Sync and backup -->
-    <string name="settings_sync_intro">Keep this phone and your other devices in step through Google Drive, or move the vault by hand with a backup file.</string>
+    <string name="settings_sync_intro">Keep this phone and your other devices in step through Google Drive or iCloud, or move the vault by hand with a backup file.</string>
     <string name="settings_sync_note">Keycove syncs by itself shortly after each change.</string>
     <string name="settings_drive_disconnect_text">Stops syncing. What’s on this phone and in your Drive stays.</string>
     <string name="settings_backup_files">Backup files</string>
@@ -70,4 +70,85 @@
 
     <!-- Tools -->
     <string name="settings_tools_intro">Helpers that work on your whole vault.</string>
+
+    <!-- About -->
+    <string name="settings_about">About Keycove</string>
+    <string name="about_tagline">A local-first password manager and authenticator.</string>
+    <string name="about_privacy">No Keycove account and no Keycove server: your vault is encrypted on this device and syncs only where you choose.</string>
+    <string name="about_developer">Developer</string>
+    <string name="about_links">Links</string>
+    <string name="about_source">Source code</string>
+    <string name="about_website">Website</string>
+    <string name="about_contact">Contact</string>
+    <string name="about_licenses">Open-source licenses</string>
+    <string name="about_app_info">App info</string>
+    <string name="about_version">Version</string>
+    <string name="about_build">Build</string>
+    <string name="about_system">System</string>
+    <string name="oss_intro">Keycove is built on these open-source projects. Tap one to see its source code and full license.</string>
+    <string name="oss_group_vault">Vault engine (Rust)</string>
+    <string name="oss_group_android">Android</string>
+    <string name="oss_group_assets">Fonts and data</string>
+    <!-- Sync providers (docs/sync.md). -->
+    <string name="cloud_provider_google">Google Drive</string>
+    <string name="cloud_provider_icloud">iCloud</string>
+    <string name="cloud_choose_title">Where to sync</string>
+    <string name="cloud_choose_text">Every device of this vault has to use the same place to see the others.</string>
+    <string name="cloud_sum_off">Sync is off</string>
+    <string name="cloud_sum_synced">%1$s · synced %2$s</string>
+    <string name="cloud_sum_never">%1$s · not synced yet</string>
+    <string name="cloud_sum_syncing">%1$s · syncing…</string>
+    <string name="cloud_sum_problem">%1$s · needs your attention</string>
+    <string name="cloud_disconnect_text">Stops syncing. What’s on this phone and in %1$s stays.</string>
+    <string name="cloud_switch_q">Switch to %1$s?</string>
+    <string name="cloud_switch_text">This phone stops syncing with %1$s. Your other devices have to switch too to keep seeing this one.</string>
+    <string name="cloud_switch">Switch</string>
+    <string name="icloud_connect">Connect iCloud</string>
+    <string name="icloud_connect_text">Your vault, sealed, goes to Keycove’s private space in your iCloud and on to your other devices. Apple can’t read it.</string>
+    <string name="icloud_connect_web_text">Sign in with your Apple Account in the browser. Your vault, sealed, goes to Keycove’s private space in your iCloud. Apple can’t read it.</string>
+    <string name="icloud_needs_sign_in">Apple wants you to sign in again.</string>
+    <string name="icloud_sign_in_failed">Couldn’t sign in to Apple (%1$s).</string>
+    <string name="icloud_no_account">Sign in to iCloud in the Settings app to sync with iCloud.</string>
+    <string name="icloud_no_vault">No Keycove vault was found in this iCloud account.</string>
+    <string name="icloud_waiting_browser">Finish signing in in the browser…</string>
+    <string name="icloud_sign_in_again">Sign in again</string>
+    <string name="icloud_sign_in_timeout">Signing in took too long. Try again.</string>
+    <string name="icloud_unavailable">Not available in this build.</string>
+    <!-- Sync errors (SyncError kinds from keycove-mobile). -->
+    <string name="cloud_offline">Couldn’t reach %1$s. Keycove tries again later.</string>
+    <string name="cloud_api_error">%1$s answered with an error (%2$s).</string>
+    <string name="cloud_locked">Unlock the vault to sync.</string>
+    <string name="cloud_wrong_credentials">The master password or Secret Key doesn’t open that vault.</string>
+    <string name="cloud_inconsistent">A copy in %1$s isn’t what its name says.</string>
+    <string name="join_icloud">From iCloud</string>
+    <!-- Settings › Manage data -->
+    <string name="manage_title">Manage data</string>
+    <string name="manage_items">Items</string>
+    <string name="manage_trash_category">Move a category to the trash</string>
+    <string name="manage_trash_category_text">Every item of the kind you pick goes to the trash; you can restore them from there.</string>
+    <string name="manage_pick_category">Which category?</string>
+    <string name="manage_trash_category_q">Move %1$s to the trash?</string>
+    <plurals name="manage_trash_category_count">
+        <item quantity="one">%1$d item goes to the trash.</item>
+        <item quantity="other">%1$d items go to the trash.</item>
+    </plurals>
+    <string name="manage_move">Move</string>
+    <string name="manage_trashed">Moved to the trash</string>
+    <string name="manage_empty_trash">Empty the trash</string>
+    <string name="manage_sync">Sync</string>
+    <string name="manage_stop_sync">Stop syncing</string>
+    <string name="manage_stop_sync_q">Stop syncing?</string>
+    <string name="manage_stop_sync_text">This phone stops syncing with %1$s. The copies there stay, and your other devices keep syncing.</string>
+    <string name="manage_stop">Stop</string>
+    <string name="manage_delete_cloud">Delete the copy in %1$s</string>
+    <string name="manage_delete_cloud_q">Delete the copy in %1$s?</string>
+    <string name="manage_delete_cloud_text">Every copy of this vault in %1$s goes, and this phone stops syncing. No device can restore or join the vault from there any more; each keeps its own copy.</string>
+    <string name="manage_cloud_deleted">The copy in %1$s is deleted</string>
+    <string name="manage_this_phone">This phone</string>
+    <string name="manage_delete">Delete</string>
+
+    <!-- Watch (Wear OS) -->
+    <string name="settings_watch">Watch</string>
+    <string name="settings_watch_codes">Show codes on the watch</string>
+    <string name="settings_watch_note">With Keycove on a paired Wear OS watch, your one-time codes show there too. They go over the encrypted link between the phone and the watch each time the vault is unlocked here. Off removes them from the watch.</string>
 </resources>

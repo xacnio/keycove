@@ -14,23 +14,27 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudSync
 import dev.xacnio.keycove.sync.CloudSync
-import androidx.compose.material.icons.outlined.DeleteForever
+import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Handyman
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Password
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Translate
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
+import androidx.compose.ui.Modifier
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
@@ -40,15 +44,14 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import dev.xacnio.keycove.BuildConfig
 import dev.xacnio.keycove.Features
-import dev.xacnio.keycove.Keys
 import dev.xacnio.keycove.R
-import dev.xacnio.keycove.Session
+import dev.xacnio.keycove.ui.settings.AboutPage
+import dev.xacnio.keycove.ui.settings.ManagePage
+import dev.xacnio.keycove.ui.settings.OpenSourcePage
 import dev.xacnio.keycove.ui.settings.AppearancePage
 import dev.xacnio.keycove.ui.settings.AutofillPage
 import dev.xacnio.keycove.ui.settings.Chevron
-import dev.xacnio.keycove.ui.settings.DangerGroup
 import dev.xacnio.keycove.ui.settings.Hue
-import dev.xacnio.keycove.ui.settings.PageIntro
 import dev.xacnio.keycove.ui.settings.RowDivider
 import dev.xacnio.keycove.ui.settings.SecurityPage
 import dev.xacnio.keycove.ui.settings.SettingRow
@@ -61,7 +64,6 @@ import dev.xacnio.keycove.ui.settings.autofillSummary
 import dev.xacnio.keycove.ui.settings.rememberToolsState
 import dev.xacnio.keycove.ui.settings.securitySummary
 import dev.xacnio.keycove.ui.settings.toolsSummary
-import uniffi.keycove_mobile.deleteVault
 
 /**
  * Settings: a home of categories, each opening its own page (`autofill`, `security`, `sync`,
@@ -69,9 +71,16 @@ import uniffi.keycove_mobile.deleteVault
  * [onOpen] opens a tool by its route: `generator`, `audit`, `section`, `trash`.
  */
 @Composable
-fun SettingsScreen(onBack: () -> Unit, onOpen: (String) -> Unit = {}) {
-    var page by rememberSaveable { mutableStateOf<String?>(null) }
-    val up: () -> Unit = { if (page != null) page = null else onBack() }
+fun SettingsScreen(onBack: () -> Unit, onOpen: (String) -> Unit = {}, start: String? = null, tabBar: Boolean = false) {
+    var page by rememberSaveable { mutableStateOf(start) }
+    val up: () -> Unit = {
+        when (page) {
+            // Opened straight on a page (the home screen's sync button): back goes where it came from.
+            null, start -> onBack()
+            "open_source" -> page = "about"
+            else -> page = null
+        }
+    }
     BackHandler(onBack = up)
 
     val context = LocalContext.current
@@ -87,32 +96,45 @@ fun SettingsScreen(onBack: () -> Unit, onOpen: (String) -> Unit = {}) {
     // Each page keeps its scroll while another is open.
     val pages = rememberSaveableStateHolder()
 
-    Backdrop {
-        AnimatedContent(
-            page,
-            transitionSpec = {
-                if (targetState != null) {
-                    (slideInHorizontally { it / 5 } + fadeIn()) togetherWith (slideOutHorizontally { -it / 5 } + fadeOut())
-                } else {
-                    (slideInHorizontally { -it / 5 } + fadeIn()) togetherWith (slideOutHorizontally { it / 5 } + fadeOut())
-                }
-            },
-            label = "settings page",
-        ) { shown ->
-            pages.SaveableStateProvider(shown ?: "home") {
-                SettingsPage(pageTitle(shown), onBack = up) {
-                    when (shown) {
-                        "autofill" -> AutofillPage(autofill, accessibility)
-                        "security" -> SecurityPage(tools, onOpen)
-                        "sync" -> SyncPage(toast)
-                        "appearance" -> AppearancePage(toast)
-                        "tools" -> ToolsPage(tools, onOpen)
-                        else -> SettingsHome(autofill, accessibility, tools) { page = it }
+    // Opened from the floating bar, its first page keeps the bar.
+    TabScreen(NavTab.Settings, onOpen, showBar = tabBar && page == null) {
+        Backdrop {
+            AnimatedContent(
+                page,
+                transitionSpec = {
+                    if (pageDepth(targetState) > pageDepth(initialState)) {
+                        (slideInHorizontally { it / 5 } + fadeIn()) togetherWith (slideOutHorizontally { -it / 5 } + fadeOut())
+                    } else {
+                        (slideInHorizontally { -it / 5 } + fadeIn()) togetherWith (slideOutHorizontally { it / 5 } + fadeOut())
+                    }
+                },
+                label = "settings page",
+            ) { shown ->
+                pages.SaveableStateProvider(shown ?: "home") {
+                    SettingsPage(pageTitle(shown), onBack = if (tabBar && shown == null) null else up) {
+                        when (shown) {
+                            "autofill" -> AutofillPage(autofill, accessibility)
+                            "security" -> SecurityPage(tools, onOpen)
+                            "sync" -> SyncPage(toast)
+                            "appearance" -> AppearancePage(toast)
+                            "tools" -> ToolsPage(tools, onOpen)
+                            "about" -> AboutPage(onOpenSource = { page = "open_source" })
+                            "open_source" -> OpenSourcePage()
+                            "manage" -> ManagePage(toast)
+                            else -> SettingsHome(autofill, accessibility, tools) { page = it }
+                        }
                     }
                 }
             }
         }
     }
+}
+
+/** How deep a page sits: the home 0, its pages 1, the open-source list under About 2. */
+private fun pageDepth(page: String?): Int = when (page) {
+    null -> 0
+    "open_source" -> 2
+    else -> 1
 }
 
 @Composable
@@ -123,6 +145,9 @@ private fun pageTitle(page: String?): String = stringResource(
         "sync" -> R.string.settings_sync_backup
         "appearance" -> R.string.section_appearance
         "tools" -> R.string.home_tools
+        "about" -> R.string.settings_about
+        "open_source" -> R.string.about_licenses
+        "manage" -> R.string.manage_title
         else -> R.string.settings
     },
 )
@@ -130,9 +155,7 @@ private fun pageTitle(page: String?): String = stringResource(
 @Composable
 private fun SettingsHome(autofill: Boolean, accessibility: Boolean, tools: ToolsState, onPage: (String) -> Unit) {
     val context = LocalContext.current
-    var confirmRemove by remember { mutableStateOf(false) }
 
-    PageIntro(stringResource(R.string.settings_home_intro))
     SettingsGroup(null) {
         CategoryRow(Icons.Outlined.Password, Hue.Autofill, stringResource(R.string.settings_autofill), autofillSummary(autofill, accessibility)) {
             onPage("autofill")
@@ -164,7 +187,7 @@ private fun SettingsHome(autofill: Boolean, accessibility: Boolean, tools: Tools
             Icons.Outlined.Translate,
             Hue.Language,
             stringResource(R.string.settings_language),
-            if (perApp) language else stringResource(R.string.settings_language_system, language),
+            value = if (perApp) language else stringResource(R.string.settings_language_system, language),
         ) {
             val intent = if (perApp) {
                 Intent(Settings.ACTION_APP_LOCALE_SETTINGS, Uri.parse("package:${context.packageName}"))
@@ -174,47 +197,36 @@ private fun SettingsHome(autofill: Boolean, accessibility: Boolean, tools: Tools
             runCatching { context.startActivity(intent) }
         }
         RowDivider()
-        SettingRow(
-            "Keycove",
-            stringResource(R.string.settings_version, BuildConfig.VERSION_NAME),
+        CategoryRow(
             Icons.Outlined.Info,
             Hue.About,
-        )
+            stringResource(R.string.settings_about),
+            value = BuildConfig.VERSION_NAME,
+        ) { onPage("about") }
     }
 
-    DangerGroup(stringResource(R.string.settings_danger)) {
-        SettingRow(
-            stringResource(R.string.remove_vault),
-            stringResource(R.string.remove_vault_text),
-            Icons.Outlined.DeleteForever,
-            Palette.Danger,
-            titleColor = Palette.Danger,
-            onClick = { confirmRemove = true },
-        ) { Chevron() }
-    }
-
-    if (confirmRemove) {
-        AlertDialog(
-            onDismissRequest = { confirmRemove = false },
-            containerColor = Palette.Surface,
-            title = { Text(stringResource(R.string.remove_vault_q)) },
-            text = { Text(stringResource(R.string.remove_vault_warning)) },
-            confirmButton = {
-                QuietButton(stringResource(R.string.remove), {
-                    CloudSync.disconnect()
-                    deleteVault()
-                    Keys.clearAll()
-                    confirmRemove = false
-                    Session.refresh()
-                }, color = Palette.Danger)
-            },
-            dismissButton = { QuietButton(stringResource(R.string.cancel), { confirmRemove = false }, color = Palette.Dim) },
-        )
+    SettingsGroup(null) {
+        CategoryRow(Icons.Outlined.DeleteSweep, Palette.Danger, stringResource(R.string.manage_title)) { onPage("manage") }
     }
 }
 
-/** A category on the settings home: a coloured badge, its name, and where it stands now. */
+/**
+ * A category on the settings home: a coloured badge, its name, and where it stands now on one
+ * line under it ([summary]) or as a short [value] at the right.
+ */
 @Composable
-private fun CategoryRow(icon: ImageVector, color: Color, title: String, summary: String, onClick: () -> Unit) {
-    SettingRow(title, summary, icon, color, solid = true, onClick = onClick) { Chevron() }
+private fun CategoryRow(icon: ImageVector, color: Color, title: String, summary: String? = null, value: String? = null, onClick: () -> Unit) {
+    SettingRow(title, summary, icon, color, solid = true, subtitleLines = 1, onClick = onClick) {
+        if (value != null) {
+            Text(
+                value,
+                color = Palette.Dim,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 140.dp).padding(end = 2.dp),
+            )
+        }
+        Chevron()
+    }
 }

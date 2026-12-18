@@ -1,9 +1,25 @@
 import org.gradle.internal.os.OperatingSystem
+import java.util.Properties
 
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+}
+
+/**
+ * A build setting kept out of git: the environment, then `local.properties`, then the workspace's
+ * `.env` (`KEY=value` lines); empty when none has it.
+ */
+fun buildSetting(name: String): String {
+    System.getenv(name)?.takeIf { it.isNotBlank() }?.let { return it.trim() }
+    for (file in listOf(rootDir.resolve("local.properties"), rootDir.parentFile.resolve(".env"))) {
+        if (!file.isFile) continue
+        val properties = Properties()
+        file.reader().use { properties.load(it) }
+        properties.getProperty(name)?.trim()?.removeSurrounding("\"")?.takeIf { it.isNotEmpty() }?.let { return it }
+    }
+    return ""
 }
 
 android {
@@ -25,6 +41,9 @@ android {
 
     buildTypes {
         release {
+            // Signed with the debug key unless a release key is set up: a release build to try on
+            // a phone (debug builds of Compose are much slower) installs over the debug one.
+            signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -64,7 +83,15 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-process:2.8.7")
     implementation("androidx.biometric:biometric:1.1.0")
     implementation("androidx.autofill:autofill:1.1.0")
+    // Keycove as a passkey provider (Credential Manager, Android 14+).
+    implementation("androidx.credentials:credentials:1.5.0")
     implementation("com.google.android.gms:play-services-auth:21.3.0")
+    // The one-time codes on a paired Wear OS watch (WatchSync, the wear module).
+    implementation("com.google.android.gms:play-services-wearable:18.2.0")
+    // The Apple sign-in page for iCloud sync, in a Custom Tab.
+    implementation("androidx.browser:browser:1.8.0")
+    // Blurs what scrolls under the floating bar (Android 12+); 1.5.x still builds on Compose 1.7.
+    implementation("dev.chrisbanes.haze:haze:1.5.4")
     implementation("net.java.dev.jna:jna:5.15.0@aar")
     implementation("com.google.zxing:core:3.5.3")
 }
@@ -84,10 +111,18 @@ val cargoAndroid by tasks.registering(Exec::class) {
     description = "Builds libkeycove_mobile.so for the phone ABIs"
     workingDir = repoRoot
     inputs.files(rustSources)
+    // keycove-drive's build.rs embeds the CloudKit API token (iCloud sync, docs/sync.md) from the
+    // workspace `.env` or the environment; without one iCloud is not offered.
+    inputs.files(listOf(repoRoot.resolve(".env")).filter { it.isFile })
+    inputs.property("cloudKit", listOf("KEYCOVE_CLOUDKIT_API_TOKEN", "KEYCOVE_CLOUDKIT_ENV").joinToString("\n") { buildSetting(it) })
     outputs.dir("src/main/jniLibs")
     doFirst {
         environment("ANDROID_HOME", android.sdkDirectory.path)
         environment("ANDROID_NDK_HOME", android.ndkDirectory.path)
+        // Also from local.properties, which build.rs doesn't read.
+        for (name in listOf("KEYCOVE_CLOUDKIT_API_TOKEN", "KEYCOVE_CLOUDKIT_ENV")) {
+            buildSetting(name).takeIf { it.isNotEmpty() }?.let { environment(name, it) }
+        }
     }
     commandLine(
         cargo, "ndk", "-t", "arm64-v8a", "-t", "x86_64", "--platform", "26",

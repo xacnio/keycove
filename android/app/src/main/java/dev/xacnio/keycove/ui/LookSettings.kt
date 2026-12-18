@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.aspectRatio
@@ -28,16 +29,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material.icons.outlined.SwitchAccount
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,8 +69,10 @@ import androidx.compose.ui.res.painterResource
 import dev.xacnio.keycove.R
 import dev.xacnio.keycove.sync.CloudSync
 import dev.xacnio.keycove.sync.GoogleAuth
+import dev.xacnio.keycove.sync.Provider
 import dev.xacnio.keycove.ui.settings.Chevron
 import dev.xacnio.keycove.ui.settings.Hue
+import dev.xacnio.keycove.ui.settings.Note
 import dev.xacnio.keycove.ui.settings.RowDivider
 import dev.xacnio.keycove.ui.settings.SettingRow
 import dev.xacnio.keycove.ui.settings.Spinner
@@ -74,38 +81,76 @@ import kotlinx.coroutines.Dispatchers
 import kotlin.math.roundToInt
 import kotlinx.coroutines.withContext
 
-/** Google Drive: connect, see when it last synced, sync now, disconnect. */
+/**
+ * Where the vault syncs: Google Drive or iCloud to pick from, and once one is connected, its
+ * account, when it last synced, sync now and disconnect. Picking the other one asks first: a
+ * phone syncs through one provider at a time.
+ */
 @Composable
-fun DrivePanel(toast: (String) -> Unit) {
+fun SyncPanel(toast: (String) -> Unit) {
+    val context = LocalContext.current
     val status by CloudSync.status.collectAsState()
-    var connecting by remember { mutableStateOf(false) }
-    val signIn = GoogleAuth.rememberSignIn(
-        onToken = { token ->
-            CloudSync.connected(token) { error ->
-                connecting = false
-                if (error != null) toast(error)
-            }
-        },
-        onError = { message ->
-            connecting = false
-            if (message != null) toast(message)
-        },
+    var connecting by remember { mutableStateOf<Provider?>(null) }
+    var switching by remember { mutableStateOf<Provider?>(null) }
+    var cancelApple by remember { mutableStateOf<(() -> Unit)?>(null) }
+    DisposableEffect(Unit) {
+        onDispose { cancelApple?.invoke() }
+    }
+    val done: (String?) -> Unit = { error ->
+        connecting = null
+        if (error != null) toast(error)
+    }
+    val googleSignIn = GoogleAuth.rememberSignIn(
+        onToken = { token -> CloudSync.connectGoogle(token, done) },
+        onError = { message -> done(message) },
     )
-    Panel {
-        if (!status.connected) {
-            SettingRow(
-                stringResource(R.string.drive_connect),
-                stringResource(R.string.drive_connect_text),
-                Icons.Outlined.CloudSync,
-                Hue.Sync,
-                enabled = !connecting,
-                onClick = {
-                    connecting = true
-                    signIn()
-                },
-            ) { if (connecting) Spinner() else Chevron() }
-            return@Panel
+    // [pick]: the person chooses the Google account (a new connection, or another account).
+    fun signIn(provider: Provider, pick: Boolean = true) {
+        connecting = provider
+        if (provider == Provider.Google) {
+            googleSignIn(pick)
+            return
         }
+        cancelApple = CloudSync.signInApple(
+            context,
+            onSignedIn = { account ->
+                cancelApple = null
+                CloudSync.connect(account, done)
+            },
+            onError = { message ->
+                cancelApple = null
+                done(message)
+            },
+        )
+    }
+
+    // Tapped again while the browser waits: stop waiting. Google's own sheet cannot be.
+    fun stopApple() {
+        cancelApple?.invoke()
+        cancelApple = null
+        connecting = null
+    }
+
+    fun canTap(provider: Provider) = connecting == null || (connecting == provider && provider == Provider.ICloud)
+
+    fun tap(provider: Provider) {
+        when {
+            connecting == provider -> stopApple()
+            status.connected -> switching = provider
+            else -> signIn(provider)
+        }
+    }
+
+    val current = status.provider
+    if (current == null) {
+        Panel {
+            ConnectRow(Provider.Google, connecting == Provider.Google, canTap(Provider.Google)) { tap(Provider.Google) }
+            RowDivider()
+            ConnectRow(Provider.ICloud, connecting == Provider.ICloud, canTap(Provider.ICloud)) { tap(Provider.ICloud) }
+        }
+        Note(stringResource(R.string.cloud_choose_text))
+    } else {
+        val name = stringResource(current.label)
         val problem = status.error != null && !status.busy
         val line = when {
             status.busy -> stringResource(R.string.drive_syncing)
@@ -113,45 +158,114 @@ fun DrivePanel(toast: (String) -> Unit) {
             status.lastSync > 0 -> stringResource(R.string.drive_last_sync, relativeTime(status.lastSync))
             else -> stringResource(R.string.drive_never)
         }
-        SettingRow(
-            stringResource(R.string.google_drive),
-            status.email.ifEmpty { null },
-            Icons.Outlined.CloudDone,
-            if (problem) Palette.Warn else Palette.Success,
-            detail = line,
-            detailColor = if (problem) Palette.Warn else Palette.Mute,
-        )
-        RowDivider()
-        val again = status.needsSignIn
-        SettingRow(
-            stringResource(if (again) R.string.drive_allow_again else R.string.drive_sync_now),
-            icon = if (again) Icons.Outlined.Key else Icons.Outlined.Sync,
-            tint = Palette.AccentText,
-            enabled = !status.busy,
-            onClick = { if (again) signIn() else CloudSync.now() },
-        ) { if (status.busy) Spinner() }
-        RowDivider()
-        SettingRow(
-            stringResource(R.string.drive_disconnect),
-            stringResource(R.string.settings_drive_disconnect_text),
-            Icons.Outlined.LinkOff,
-            Palette.Danger,
-            titleColor = Palette.Danger,
-            onClick = { CloudSync.disconnect() },
+        Panel {
+            SettingRow(
+                name,
+                status.account.ifEmpty { null },
+                Icons.Outlined.CloudDone,
+                if (problem) Palette.Warn else Palette.Success,
+                detail = line,
+                detailColor = if (problem) Palette.Warn else Palette.Mute,
+            )
+            RowDivider()
+            val again = status.needsSignIn
+            val waiting = connecting == current
+            SettingRow(
+                stringResource(
+                    when {
+                        !again -> R.string.drive_sync_now
+                        current == Provider.ICloud -> R.string.icloud_sign_in_again
+                        else -> R.string.drive_allow_again
+                    },
+                ),
+                if (waiting && current == Provider.ICloud) stringResource(R.string.icloud_waiting_browser) else null,
+                icon = if (again) Icons.Outlined.Key else Icons.Outlined.Sync,
+                tint = Palette.AccentText,
+                enabled = !status.busy && canTap(current),
+                onClick = {
+                    when {
+                        waiting -> stopApple()
+                        again -> signIn(current, pick = false)
+                        else -> CloudSync.now()
+                    }
+                },
+            ) { if (status.busy || waiting) Spinner() }
+            if (current == Provider.Google) {
+                RowDivider()
+                SettingRow(
+                    stringResource(R.string.drive_change_account),
+                    stringResource(R.string.drive_change_account_text),
+                    icon = Icons.Outlined.SwitchAccount,
+                    tint = Palette.AccentText,
+                    enabled = !status.busy && connecting == null,
+                    onClick = { signIn(Provider.Google) },
+                ) { if (connecting == Provider.Google) Spinner() else Chevron() }
+            }
+            RowDivider()
+            SettingRow(
+                stringResource(R.string.drive_disconnect),
+                stringResource(R.string.cloud_disconnect_text, name),
+                Icons.Outlined.LinkOff,
+                Palette.Danger,
+                titleColor = Palette.Danger,
+                onClick = { CloudSync.disconnect() },
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        val other = if (current == Provider.Google) Provider.ICloud else Provider.Google
+        Panel {
+            ConnectRow(other, connecting == other, canTap(other)) { tap(other) }
+        }
+    }
+
+    switching?.let { target ->
+        AlertDialog(
+            onDismissRequest = { switching = null },
+            containerColor = Palette.Surface,
+            title = { Text(stringResource(R.string.cloud_switch_q, stringResource(target.label))) },
+            text = { Text(stringResource(R.string.cloud_switch_text, stringResource(current?.label ?: target.label))) },
+            confirmButton = {
+                QuietButton(stringResource(R.string.cloud_switch), {
+                    switching = null
+                    signIn(target)
+                })
+            },
+            dismissButton = { QuietButton(stringResource(R.string.cancel), { switching = null }, color = Palette.Dim) },
         )
     }
 }
 
-/** One line for the settings home: where the vault syncs and when it last did. */
+/** A provider to connect, and what happens to the vault there; [waiting] while its sign-in runs. */
+@Composable
+private fun ConnectRow(provider: Provider, waiting: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    val apple = provider == Provider.ICloud
+    val available = !apple || CloudSync.icloudAvailable
+    SettingRow(
+        stringResource(if (apple) R.string.icloud_connect else R.string.drive_connect),
+        when {
+            !available -> stringResource(R.string.icloud_unavailable)
+            apple && waiting -> stringResource(R.string.icloud_waiting_browser)
+            apple -> stringResource(R.string.icloud_connect_web_text)
+            else -> stringResource(R.string.drive_connect_text)
+        },
+        if (apple) Icons.Outlined.Cloud else Icons.Outlined.CloudSync,
+        Hue.Sync,
+        enabled = available && enabled,
+        onClick = onClick,
+    ) { if (waiting) Spinner() else Chevron() }
+}
+
+/** One line for the settings home and the sync button: where the vault syncs and when it last did. */
 @Composable
 fun syncSummary(): String {
     val status by CloudSync.status.collectAsState()
+    val name = status.provider?.let { stringResource(it.label) }
     return when {
-        !status.connected -> stringResource(R.string.settings_sum_drive_off)
-        status.busy -> stringResource(R.string.settings_sum_drive_syncing)
-        status.error != null -> stringResource(R.string.settings_sum_drive_problem)
-        status.lastSync > 0 -> stringResource(R.string.settings_sum_drive_synced, relativeTime(status.lastSync))
-        else -> stringResource(R.string.settings_sum_drive_never)
+        name == null -> stringResource(R.string.cloud_sum_off)
+        status.busy -> stringResource(R.string.cloud_sum_syncing, name)
+        status.error != null -> stringResource(R.string.cloud_sum_problem, name)
+        status.lastSync > 0 -> stringResource(R.string.cloud_sum_synced, name, relativeTime(status.lastSync))
+        else -> stringResource(R.string.cloud_sum_never, name)
     }
 }
 
@@ -197,8 +311,8 @@ fun AppIconPanel() {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 for (icon in AppIcons.ALL) {
                     val selected = icon.id == current.id
-                    Image(
-                        painterResource(icon.preview),
+                    IconPreview(
+                        icon.preview,
                         contentDescription = stringResource(icon.label),
                         modifier = Modifier
                             .size(52.dp)
@@ -388,11 +502,39 @@ private fun CloudsPreview(backdrop: String) {
     )
 }
 
+/** Decoded previews, kept while the app runs so the page opens at once the next time. */
+private object Previews {
+    private val pictures = android.util.LruCache<String, ImageBitmap>(16)
+
+    fun cached(key: String): ImageBitmap? = pictures.get(key)
+
+    suspend fun load(key: String, decode: () -> ImageBitmap?): ImageBitmap? =
+        pictures.get(key) ?: withContext(Dispatchers.IO) { decode() }?.also { pictures.put(key, it) }
+}
+
+/** A drawable picture decoded off the main thread; blank for the moment it takes. */
+@Composable
+private fun IconPreview(@androidx.annotation.DrawableRes id: Int, contentDescription: String, modifier: Modifier) {
+    val context = LocalContext.current
+    val key = "res:$id"
+    val picture by produceState(Previews.cached(key), id) {
+        value = Previews.load(key) { android.graphics.BitmapFactory.decodeResource(context.resources, id)?.asImageBitmap() }
+    }
+    Box(modifier) {
+        picture?.let { Image(it, contentDescription, Modifier.fillMaxSize()) }
+    }
+}
+
 @Composable
 private fun PicturePreview(wallpaper: Look.Wallpaper) {
     val version = Look.pictureVersion
-    val picture by produceState<ImageBitmap?>(null, wallpaper, version) {
-        value = withContext(Dispatchers.IO) { Look.loadBitmap(wallpaper, 360)?.asImageBitmap() }
+    val key = when (wallpaper) {
+        is Look.Wallpaper.Photo -> "photo:${wallpaper.id}"
+        is Look.Wallpaper.Custom -> "custom:${wallpaper.name}:$version"
+        is Look.Wallpaper.Clouds -> "clouds"
+    }
+    val picture by produceState(Previews.cached(key), key) {
+        value = Previews.load(key) { Look.loadBitmap(wallpaper, 360)?.asImageBitmap() }
     }
     Box(Modifier.fillMaxSize().background(Palette.Raised)) {
         picture?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }

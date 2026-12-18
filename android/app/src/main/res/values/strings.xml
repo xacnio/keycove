@@ -8,7 +8,7 @@
     <!-- Setup -->
     <string name="welcome_tagline">Your passwords, codes and cards, encrypted on this phone. No Keycove account, no Keycove server.</string>
     <string name="create_vault">Create a new vault</string>
-    <string name="have_keycove">I already use Keycove on my computer</string>
+    <string name="have_keycove">I already have a vault</string>
     <string name="create_intro">Choose a master password. It opens your vault together with a Secret Key that Keycove makes now. Nobody can reset it for you.</string>
     <string name="master_password">Master password</string>
     <string name="master_password_again">Master password again</string>
@@ -21,11 +21,16 @@
     <string name="secret_key_note">Keep it somewhere safe, apart from your master password; Settings › Security shows it again. If you lose both this phone and the key, the vault cannot be opened.</string>
     <string name="saved_it">I saved my Secret Key</string>
     <string name="restore_title">Bring your vault</string>
-    <string name="restore_intro">In Keycove on your computer, open Settings → Backup and export and save an encrypted backup. Copy it to this phone and choose it here, then enter the same master password and Secret Key.</string>
+    <string name="restore_intro">Where is your vault? Find it in your Google Drive or iCloud, or choose an encrypted backup file (.kcbackup) saved from Keycove on another device.</string>
     <string name="choose_backup">Choose the backup file</string>
-    <string name="choose_backup_hint">.kcbackup, from Keycove on your computer</string>
+    <string name="choose_backup_hint">.kcbackup, from Keycove on another device</string>
     <string name="not_a_backup">This isn’t a Keycove backup file.</string>
     <string name="bad_secret_key">This isn’t a Secret Key. It starts with K1- and is on your Emergency Kit.</string>
+    <string name="setup_step">Step %1$d of %2$d</string>
+    <string name="setup_continue">Continue</string>
+    <string name="create_again_intro">Type your master password once more, to be sure it is the one you meant.</string>
+    <string name="restore_creds_intro">Enter the master password and Secret Key of this vault.</string>
+    <string name="restore_found">Vault found</string>
     <string name="restore">Open vault</string>
 
     <!-- Unlock -->
@@ -163,6 +168,8 @@
     <string name="drive_connect_text">Your vault, sealed, goes to a hidden Keycove folder in your Drive and on to your other devices.</string>
     <string name="drive_sync_now">Sync now</string>
     <string name="drive_allow_again">Allow access again</string>
+    <string name="drive_change_account">Change account</string>
+    <string name="drive_change_account_text">Sync through another Google account</string>
     <string name="drive_disconnect">Disconnect</string>
     <string name="drive_syncing">Syncing…</string>
     <string name="drive_last_sync">Last synced %1$s</string>
@@ -204,7 +211,7 @@
     <string name="photo_aurora">Northern lights</string>
     <string name="your_picture">Your picture</string>
     <string name="look_sync">Sync the look across devices</string>
-    <string name="look_sync_text">Accent and background, your picture too, go to your other devices through Google Drive.</string>
+    <string name="look_sync_text">Accent and background, your picture too, go to your other devices with the vault’s sync.</string>
     <string name="picture_too_large">That picture is too large. Choose one under 25 MB.</string>
     <string name="picture_unreadable">Couldn’t read the picture.</string>
     <string name="picture_unknown">That file isn’t a picture Keycove can show. Choose a PNG, JPEG, WebP, BMP, or GIF.</string>
@@ -216,32 +223,32 @@
         <item quantity="one">Vault from %d device</item>
         <item quantity="other">Vault from %d devices</item>
     </plurals>
-    <!-- Another vault in the Google account -->
-    <string name="conflict_title">Another vault is in this Google account</string>
-    <string name="conflict_text">Google Drive has a different vault, synced by %1$s %2$s. One account syncs one vault: which one do you want?</string>
+    <!-- Another vault in the sync account -->
+    <string name="conflict_title">Another vault is in this account</string>
+    <string name="conflict_text">Your sync account has a different vault, synced by %1$s %2$s. One account syncs one vault: which one do you want?</string>
     <plurals name="conflict_devices">
         <item quantity="one">%d device</item>
         <item quantity="other">%d devices</item>
     </plurals>
     <string name="conflict_keep">Keep this vault</string>
-    <string name="conflict_keep_text">The other vault is deleted from Drive.</string>
+    <string name="conflict_keep_text">The other vault is deleted from the account.</string>
     <string name="conflict_take">Use the other vault</string>
     <string name="conflict_take_text">It replaces this phone’s vault. Needs its master password and Secret Key.</string>
     <string name="conflict_stop">Stop syncing</string>
-    <string name="conflict_stop_text">Disconnects Google Drive; nothing is deleted.</string>
-    <string name="conflict_keep_q">Delete the other vault from Drive?</string>
-    <string name="conflict_keep_warning">Its copies on Google Drive are deleted for good. Devices that use it stop syncing with this account. Make sure nothing in it is still needed.</string>
+    <string name="conflict_stop_text">Stops syncing; nothing is deleted.</string>
+    <string name="conflict_keep_q">Delete the other vault from the account?</string>
+    <string name="conflict_keep_warning">Its copies in the account are deleted for good. Devices that use it stop syncing with this account. Make sure nothing in it is still needed.</string>
     <string name="conflict_keep_confirm">Delete and keep this</string>
     <string name="conflict_take_title">Use the other vault</string>
-    <string name="conflict_take_warning">This phone’s vault is deleted, here and on Drive, and the other vault takes its place. Enter the other vault’s Secret Key and master password.</string>
+    <string name="conflict_take_warning">This phone’s vault is deleted, here and in the account, and the other vault takes its place. Enter the other vault’s Secret Key and master password.</string>
     <string name="conflict_take_confirm">Use the other vault</string>
-    <string name="conflict_gone">The other vault is no longer on Drive.</string>
+    <string name="conflict_gone">The other vault is no longer in the account.</string>
     <string name="vault_replaced">The other vault is open on this phone now.</string>
 
     <!-- Reset -->
     <string name="reset_link">Forgot your master password or Secret Key? Reset Keycove</string>
     <string name="reset_q">Reset Keycove?</string>
-    <string name="reset_warning">The vault on this phone is deleted and Google Drive is disconnected. Your other devices and Drive keep their copies, so you can set this phone up from them again.</string>
+    <string name="reset_warning">The vault on this phone is deleted and sync is turned off. Your other devices and your sync account keep their copies, so you can set this phone up from them again.</string>
     <string name="reset_type">Type %s to confirm.</string>
     <string name="reset_word">RESET</string>
     <string name="reset">Reset</string>

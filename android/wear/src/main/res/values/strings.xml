@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">Keycove</string>
+    <string name="empty_title">No codes yet</string>
+    <string name="empty_text">Open Keycove on your phone and unlock it. Your one-time codes show up here.</string>
+</resources>

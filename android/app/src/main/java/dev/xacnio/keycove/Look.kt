@@ -10,15 +10,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.core.graphics.ColorUtils
 import dev.xacnio.keycove.sync.CloudSync
-import org.json.JSONObject
 import java.io.File
-import java.security.MessageDigest
 
 /**
  * The look, the same choices as on the desktop: an accent colour and what lies behind the
  * screens (colour clouds, a picture that comes with Keycove, or one of the person's own).
  *
- * It travels to the vault's other devices through Drive unless [sync] is off (see `CloudSync`):
+ * It travels to the vault's other devices with the vault's sync unless [sync] is off (see `CloudSync`):
  * the newest change wins, by [Choice.changedAt].
  */
 object Look {
@@ -232,16 +230,6 @@ object Look {
         }
     }
 
-    fun sha256(bytes: ByteArray): String =
-        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-
-    /** The custom picture's SHA-256, if the look shows one and it is here. */
-    fun pictureSha(): String? {
-        val custom = wallpaper as? Wallpaper.Custom ?: return null
-        val file = pictureFile(custom.name)?.takeIf { it.isFile } ?: return null
-        return sha256(file.readBytes())
-    }
-
     /** The picture to draw, scaled down to about [maxSide] pixels. */
     fun loadBitmap(wallpaper: Wallpaper, maxSide: Int): Bitmap? = try {
         val bytes = when (wallpaper) {
@@ -274,60 +262,26 @@ object Look {
 
     // ---- Sync ----
 
-    /** The look as the Drive file carries it. */
-    fun toJson(): ByteArray = JSONObject()
-        .put("accent", choice.accent)
-        .put("wallpaper", choice.wallpaper)
-        .put("changed_at", choice.changedAt)
-        .put("picture_sha256", pictureSha() ?: JSONObject.NULL)
-        .put("picture_blur", choice.blur)
-        .put("picture_dim", choice.dim)
-        .toString().toByteArray()
-
-    /** [blur] and [dim] are null in files from before they synced: this device keeps its own. */
+    /** The vault's look as another device chose it; [blur] and [dim] are null in files from before they synced. */
     data class Remote(
         val accent: String,
         val wallpaper: String,
         val changedAt: Long,
-        val pictureSha: String?,
         val blur: Int? = null,
         val dim: Int? = null,
     )
 
-    fun parse(bytes: ByteArray): Remote? = try {
-        val json = JSONObject(String(bytes))
-        Remote(
-            json.getString("accent"),
-            json.getString("wallpaper"),
-            json.getLong("changed_at"),
-            json.optString("picture_sha256").takeIf { !json.isNull("picture_sha256") && it.isNotEmpty() },
-            json.optInt("picture_blur", -1).takeIf { it >= 0 }?.coerceAtMost(100),
-            json.optInt("picture_dim", -1).takeIf { it >= 0 }?.coerceAtMost(100),
-        )
-    } catch (_: Exception) {
-        null
+    /**
+     * Takes another device's look (its picture already saved, if it has one). Without its
+     * picture ([pictureReady] false) this device's background stays; the rest comes over.
+     */
+    fun adopt(remote: Remote, pictureReady: Boolean) {
+        val wallpaper = if (pictureReady) remote.wallpaper else choice.wallpaper
+        store(Choice(remote.accent, wallpaper, remote.changedAt, remote.blur ?: choice.blur, remote.dim ?: choice.dim))
     }
 
-    fun toRemoteJson(remote: Remote): ByteArray = JSONObject()
-        .put("accent", remote.accent)
-        .put("wallpaper", remote.wallpaper)
-        .put("changed_at", remote.changedAt)
-        .put("picture_sha256", remote.pictureSha ?: JSONObject.NULL)
-        .apply {
-            remote.blur?.let { put("picture_blur", it) }
-            remote.dim?.let { put("picture_dim", it) }
-        }
-        .toString().toByteArray()
-
-    /** Takes another device's newer look (its picture already saved, if it has one). */
-    fun adopt(remote: Remote) {
-        store(Choice(remote.accent, remote.wallpaper, remote.changedAt, remote.blur ?: choice.blur, remote.dim ?: choice.dim))
-    }
-
-    /** Whether the picture [remote] names is already here with the same bytes. */
-    fun hasPicture(remote: Remote): Boolean {
-        val custom = wallpaperOf(remote.wallpaper) as? Wallpaper.Custom ?: return true
-        val file = pictureFile(custom.name)?.takeIf { it.isFile } ?: return false
-        return remote.pictureSha == null || sha256(file.readBytes()) == remote.pictureSha
+    /** The look here counts as changed at [at]: one chosen before the look synced. */
+    fun markChanged(at: Long) {
+        store(choice.copy(changedAt = at))
     }
 }

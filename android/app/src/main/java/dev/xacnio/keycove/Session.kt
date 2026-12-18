@@ -60,6 +60,7 @@ object Session {
         }
         Look.init(context)
         CloudSync.init(context)
+        WatchSync.init(context)
         ContextCompat.registerReceiver(context, screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED)
         refresh()
     }
@@ -80,6 +81,8 @@ object Session {
             CloudSync.soon()
         } else {
             _items.value = emptyList()
+            // The vault removed from this phone: off the watch too.
+            if (_state.value == VaultState.None) WatchSync.clear()
         }
     }
 
@@ -91,6 +94,7 @@ object Session {
         } catch (_: KeycoveException) {
             emptyList()
         }
+        WatchSync.changed()
     }
 
     /** Counts as use: the idle lock starts again. */

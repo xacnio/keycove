@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Vault home: categories, list, sorting -->
-    <string name="home_all_items">All items</string>
+    <string name="home_all_items">All</string>
     <string name="home_favorites">Favorites</string>
     <string name="home_authenticator">Authenticator</string>
     <string name="home_trash">Trash</string>
@@ -67,7 +67,7 @@
     <string name="home_delete_forever_q">Delete forever?</string>
     <string name="home_delete_forever_text">“%1$s” is deleted from the vault on all your devices. This can’t be undone.</string>
     <string name="home_deleted_forever">Permanently deleted</string>
-    <string name="home_empty_trash">Empty trash</string>
+    <string name="home_empty_trash">Empty</string>
     <string name="home_empty_trash_q">Empty the trash?</string>
     <plurals name="home_empty_trash_text">
         <item quantity="one">%1$d item is deleted from the vault on all your devices. This can’t be undone.</item>
@@ -94,4 +94,27 @@
     <string name="home_trash_empty_short">Empty</string>
     <string name="home_emails">Email addresses</string>
     <string name="home_emails_text">Kullandığın bütün adresler ve sızıp sızmadıkları</string>
+    <plurals name="home_site_accounts">
+        <item quantity="one">%1$d account</item>
+        <item quantity="other">%1$d accounts</item>
+    </plurals>
+    <string name="home_site_expand">Show accounts</string>
+    <!-- A site's own screen: its logins as cards. -->
+    <string name="site_sort">Sort</string>
+    <string name="site_sort_name">By name</string>
+    <string name="site_sort_username">By username</string>
+    <string name="site_sort_recent">Recently used first</string>
+    <string name="site_sort_favorites">Favorites first</string>
+    <string name="site_add_account">Add account</string>
+    <string name="site_copy_username">Username</string>
+    <string name="site_copy_password">Password</string>
+    <string name="site_drag_hint">Hold a card and drag it to reorder. The order is the same in autofill, on the desktop and in the browser extension.</string>
+    <string name="codes_view_grid">Show as cards</string>
+    <string name="codes_view_list">Show as list</string>
+    <string name="codes_open_details">Details</string>
+    <string name="codes_tap_to_copy">Tap to copy</string>
+    <!-- The floating bar at the bottom of home and the lists. -->
+    <string name="nav_home">Vault</string>
+    <string name="nav_search">Search</string>
+    <string name="nav_generator">Generator</string>
 </resources>

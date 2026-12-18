@@ -59,22 +59,66 @@ object Keys {
 
     // ---- Secret Key ----
 
-    fun saveSecretKey(text: String) {
+    /** [plain] sealed by the device key, for the prefs. */
+    private fun sealBytes(plain: ByteArray): String {
         val cipher = Cipher.getInstance(TRANSFORM)
         cipher.init(Cipher.ENCRYPT_MODE, deviceKey())
-        prefs().edit().putString("secret_key", seal(cipher, text.toByteArray())).apply()
+        return seal(cipher, plain)
     }
 
-    fun secretKey(): String? {
-        val stored = prefs().getString("secret_key", null) ?: return null
+    /** [text] sealed by the device key, for the prefs. */
+    private fun sealText(text: String): String = sealBytes(text.toByteArray())
+
+    /** The bytes sealed under [pref], or null when there are none or they no longer open. */
+    private fun openBytes(pref: String): ByteArray? {
+        val stored = prefs().getString(pref, null) ?: return null
         return try {
             val bytes = Base64.decode(stored, Base64.NO_WRAP)
             val cipher = Cipher.getInstance(TRANSFORM)
             cipher.init(Cipher.DECRYPT_MODE, deviceKey(), GCMParameterSpec(128, bytes, 0, 12))
-            String(cipher.doFinal(bytes, 12, bytes.size - 12))
+            cipher.doFinal(bytes, 12, bytes.size - 12)
         } catch (_: Exception) {
             null
         }
+    }
+
+    /** The text sealed under [pref], or null when there is none or it no longer opens. */
+    private fun openText(pref: String): String? = openBytes(pref)?.let { String(it) }
+
+    fun saveSecretKey(text: String) {
+        prefs().edit().putString("secret_key", sealText(text)).apply()
+    }
+
+    fun secretKey(): String? = openText("secret_key")
+
+    // ---- Sync session ----
+
+    /** Keeps a sync store's session (opaque bytes from `RemoteStore.session()`) with the provider's id next to it. */
+    fun saveSyncSession(provider: String, session: ByteArray) {
+        prefs().edit().putString("sync_store_session", sealBytes(session)).putString("sync_store_provider", provider).apply()
+    }
+
+    /** The session kept for [provider], if any. */
+    fun syncSession(provider: String): ByteArray? =
+        if (prefs().getString("sync_store_provider", null) == provider) openBytes("sync_store_session") else null
+
+    /**
+     * The bare session token kept before the sync engine (iCloud's `ckWebAuthToken`, under
+     * `sync_session`) and its provider's id, for moving it over once; null when there is none.
+     */
+    fun legacySyncSession(): Pair<String, String>? {
+        val provider = prefs().getString("sync_session_provider", null) ?: return null
+        val token = openText("sync_session") ?: return null
+        return provider to token
+    }
+
+    fun clearLegacySyncSession() {
+        prefs().edit().remove("sync_session").remove("sync_session_provider").apply()
+    }
+
+    fun clearSyncSession() {
+        clearLegacySyncSession()
+        prefs().edit().remove("sync_store_session").remove("sync_store_provider").apply()
     }
 
     // ---- Biometric unlock ----
@@ -159,6 +203,7 @@ object Keys {
     /** Everything, when the vault is removed from the phone. */
     fun clearAll() {
         clearBiometric()
+        clearSyncSession()
         prefs().edit().remove("secret_key").apply()
         try {
             keyStore().deleteEntry(DEVICE_KEY)

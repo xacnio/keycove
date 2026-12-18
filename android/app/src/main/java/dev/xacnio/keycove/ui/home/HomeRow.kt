@@ -20,18 +20,13 @@ import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -47,6 +42,7 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.xacnio.keycove.R
+import dev.xacnio.keycove.ui.glass
 import dev.xacnio.keycove.Session
 import dev.xacnio.keycove.ui.Clipboard
 import dev.xacnio.keycove.ui.CountdownRing
@@ -68,63 +64,31 @@ class RowActions(
 )
 
 /**
- * A list row on home: tap opens it, swipe right toggles the star, swipe left moves it to the
- * trash, a long press offers copying and the same actions. [codes] shows the live one-time
- * code at the end, as the desktop's Authenticator page does.
+ * A list row on home: tap opens it, a long press offers copying, the star and the trash.
+ * (No swipe actions: scrolling a long list set them off by mistake.) [codes] shows the live
+ * one-time code at the end, as the desktop's Authenticator page does.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeRow(item: Item, actions: RowActions, codes: Boolean) {
+fun HomeRow(item: Item, actions: RowActions, codes: Boolean, subtitle: String? = null, nested: Boolean = false) {
     var menu by remember { mutableStateOf(false) }
-    // A swipe can be confirmed more than once while it settles; act once.
-    var acted by remember { mutableLongStateOf(0L) }
-    val state = rememberSwipeToDismissBoxState(
-        confirmValueChange = { value ->
-            val now = System.currentTimeMillis()
-            if (value != SwipeToDismissBoxValue.Settled && now - acted > 600) {
-                acted = now
-                when (value) {
-                    SwipeToDismissBoxValue.StartToEnd -> actions.favorite(item)
-                    SwipeToDismissBoxValue.EndToStart -> actions.trash(item)
-                    else -> {}
-                }
-            }
-            false
-        },
-        positionalThreshold = { distance -> distance * 0.35f },
-    )
-    SwipeToDismissBox(
-        state = state,
-        backgroundContent = { SwipeBackground(state.dismissDirection, item.favorite) },
-        modifier = Modifier.clip(RoundedCornerShape(14.dp)),
-    ) {
-        Box {
-            ItemRow(
-                item,
-                trailing = if (codes && item.hasTotp) {
-                    { LiveCode(item.id) }
-                } else {
-                    null
-                },
-                onLongClick = { menu = true },
-            ) { actions.open(item) }
-            RowMenu(item, menu, { menu = false }, actions)
-        }
-    }
-}
-
-@Composable
-private fun SwipeBackground(direction: SwipeToDismissBoxValue, favorite: Boolean) {
-    val (color, icon, alignment) = when (direction) {
-        SwipeToDismissBoxValue.StartToEnd -> Triple(FavoriteColor, if (favorite) Icons.Outlined.StarOutline else Icons.Outlined.Star, Alignment.CenterStart)
-        SwipeToDismissBoxValue.EndToStart -> Triple(Palette.Danger, Icons.Outlined.Delete, Alignment.CenterEnd)
-        SwipeToDismissBoxValue.Settled -> return
-    }
+    // One of a site's logins sits a step in, under its site's row; its own pane of glass, so the
+    // row reads on any background.
     Box(
-        Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp)).background(color.copy(alpha = 0.22f)).padding(horizontal = 24.dp),
-        contentAlignment = alignment,
+        Modifier
+            .padding(start = if (nested) 22.dp else 0.dp, top = 3.dp, bottom = 3.dp)
+            .glass(RoundedCornerShape(14.dp)),
     ) {
-        Icon(icon, null, tint = color)
+        ItemRow(
+            item,
+            subtitle = subtitle,
+            trailing = if (codes && item.hasTotp) {
+                { LiveCode(item.id) }
+            } else {
+                null
+            },
+            onLongClick = { menu = true },
+        ) { actions.open(item) }
+        RowMenu(item, menu, { menu = false }, actions)
     }
 }
 
@@ -191,7 +155,7 @@ private fun MenuRow(icon: ImageVector, label: String, tint: Color = Palette.Dim,
 }
 
 /** Copies one of the item's secrets; using it counts as use, so it rises in "Recently used". */
-private fun copyCredential(
+internal fun copyCredential(
     context: Context,
     item: Item,
     label: String,
@@ -214,7 +178,7 @@ private fun copyCredential(
 
 /** The current one-time code with its countdown; tap to copy. */
 @Composable
-private fun LiveCode(id: String) {
+internal fun LiveCode(id: String) {
     val context = LocalContext.current
     var code by remember(id) { mutableStateOf<uniffi.keycove_mobile.TotpCode?>(null) }
     LaunchedEffect(id) {
@@ -245,7 +209,7 @@ private fun LiveCode(id: String) {
             fontSize = 17.sp,
             color = if (low) Palette.Danger else Palette.Text,
         )
-        CountdownRing(current.remaining.toInt().toFloat() / current.period.toInt().coerceAtLeast(1), low, size = 18.dp)
+        CountdownRing(current.period.toInt(), low, size = 18.dp)
         Icon(Icons.Outlined.ContentCopy, null, tint = Palette.Mute, modifier = Modifier.size(14.dp))
     }
 }

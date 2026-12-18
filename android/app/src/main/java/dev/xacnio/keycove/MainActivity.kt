@@ -28,11 +28,15 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import dev.xacnio.keycove.ui.CategoryListScreen
 import dev.xacnio.keycove.ui.EditItemScreen
+import dev.xacnio.keycove.ui.NewSiteLoginScreen
+import dev.xacnio.keycove.ui.home.SiteScreen
 import dev.xacnio.keycove.ui.item.NewFilesScreen
 import dev.xacnio.keycove.ui.ItemDetailScreen
 import dev.xacnio.keycove.ui.KeycoveTheme
+import dev.xacnio.keycove.ui.NavTab
 import dev.xacnio.keycove.ui.SettingsScreen
 import dev.xacnio.keycove.ui.SetupFlow
+import dev.xacnio.keycove.ui.TabScreen
 import dev.xacnio.keycove.ui.UnlockScreen
 import dev.xacnio.keycove.ui.VaultConflictDialog
 import dev.xacnio.keycove.ui.VaultHome
@@ -90,7 +94,7 @@ private fun Root(activity: FragmentActivity) {
 /**
  * The open vault: a small stack of screens, kept across rotation. Routes: `home`,
  * `list:<category>`, `detail:<id>`, `edit:<id>`, `new:<kind>`, `trash`, `settings`, `audit`, `section`, `generator`.
- * System back pops.
+ * `tab:<home|search|generator|settings>` swaps the root (the floating bar). System back pops.
  */
 @Composable
 private fun Vault() {
@@ -104,13 +108,30 @@ private fun Vault() {
         onPauseOrDispose { }
     }
     val autofillOn = remember(resumed) { Features.autofillOn(context) || Features.accessibilityOn(context) }
-    // Which way the last move went: a new screen slides in from the right, back slides it away.
-    var forward by remember { mutableStateOf(true) }
+    // Which way the last move went: a new screen slides in from the right, back slides it away, and a
+    // tab of the floating bar swaps in place (null).
+    var forward by remember { mutableStateOf<Boolean?>(true) }
+    // Set by the floating bar's Search away from home; home puts the cursor in its search field and clears it.
+    var searchPending by rememberSaveable { mutableStateOf(false) }
+    // The floating bar's own screens (home, the generator, the settings) are tabs: each is the root of
+    // the stack, swapped in place with no back arrow, and what opens from it goes over it.
+    fun tab(name: String) {
+        val next = listOf(if (name == "search") "home" else name)
+        if (name == "search") searchPending = true
+        if (next == stack) return
+        forward = null
+        val gone = stack.filter { it !in next }
+        stack = next
+        gone.forEach { screens.removeState(it) }
+    }
     fun push(screen: String) {
+        if (screen.startsWith("tab:")) return tab(screen.removePrefix("tab:"))
         forward = true
         stack = stack + screen
     }
     fun pop() {
+        // Back from another tab's own screen goes home.
+        if (stack.size == 1) return tab("home")
         forward = false
         val left = stack.last()
         stack = stack.dropLast(1).ifEmpty { listOf("home") }
@@ -118,32 +139,41 @@ private fun Vault() {
         if (left !in stack) screens.removeState(left)
     }
     // Composed before the screen, so a screen's own back handling (a sheet, a dialog) comes first.
-    BackHandler(enabled = stack.size > 1) { pop() }
+    BackHandler(enabled = stack != listOf("home")) { pop() }
     val top = stack.last()
     AnimatedContent(
         targetState = top,
         transitionSpec = {
             val move = tween<androidx.compose.ui.unit.IntOffset>(320, easing = FastOutSlowInEasing)
-            val fade = tween<Float>(220)
-            if (forward) {
-                (slideInHorizontally(move) { it } + fadeIn(fade, initialAlpha = 0.6f))
-                    .togetherWith(slideOutHorizontally(move) { -it / 4 } + fadeOut(fade, targetAlpha = 0.6f))
+            if (forward == null) {
+                fadeIn(tween(180)).togetherWith(fadeOut(tween(180)))
+            } else if (forward == true) {
+                // Slides only: fading a whole screen draws it offscreen in every frame.
+                slideInHorizontally(move) { it }.togetherWith(slideOutHorizontally(move) { -it / 4 })
             } else {
                 // Going back, the leaving screen stays on top and slides away to the right.
-                (slideInHorizontally(move) { -it / 4 } + fadeIn(fade, initialAlpha = 0.6f))
-                    .togetherWith(slideOutHorizontally(move) { it } + fadeOut(fade, targetAlpha = 0.6f))
+                slideInHorizontally(move) { -it / 4 }.togetherWith(slideOutHorizontally(move) { it })
                     .apply { targetContentZIndex = -1f }
             }
         },
         label = "screens",
     ) { route ->
-        screens.SaveableStateProvider(route) { Screen(route, autofillOn, ::push, ::pop) }
+        screens.SaveableStateProvider(route) {
+            Screen(route, autofillOn, ::push, ::pop, searchPending) { searchPending = false }
+        }
     }
     VaultConflictDialog()
 }
 
 @Composable
-private fun Screen(top: String, autofillOn: Boolean, push: (String) -> Unit, pop: () -> Unit) {
+private fun Screen(
+    top: String,
+    autofillOn: Boolean,
+    push: (String) -> Unit,
+    pop: () -> Unit,
+    searchPending: Boolean,
+    onSearchShown: () -> Unit,
+) {
     val open = { id: String -> push("detail:$id") }
     when {
         top.startsWith("detail:") -> {
@@ -160,6 +190,14 @@ private fun Screen(top: String, autofillOn: Boolean, push: (String) -> Unit, pop
             // A new item opens on its own page, as the desktop selects it.
             if (saved != null) open(saved)
         }
+        top.startsWith("site:") -> {
+            val site = top.removePrefix("site:")
+            SiteScreen(site, onOpen = { open(it.id) }, onAdd = { push("newsite:$site") }, onBack = pop)
+        }
+        top.startsWith("newsite:") -> NewSiteLoginScreen(top.removePrefix("newsite:")) { saved ->
+            pop()
+            if (saved != null) open(saved)
+        }
         top.startsWith("list:") -> CategoryListScreen(
             top.removePrefix("list:"),
             onOpen = { open(it.id) },
@@ -168,17 +206,20 @@ private fun Screen(top: String, autofillOn: Boolean, push: (String) -> Unit, pop
             onNavigate = push,
         )
         top == "trash" -> TrashScreen(onBack = pop, onOpen = open)
-        top == "settings" -> SettingsScreen(onBack = pop, onOpen = push)
+        top == "settings" -> SettingsScreen(onBack = pop, onOpen = push, tabBar = true)
+        top.startsWith("settings:") -> SettingsScreen(onBack = pop, onOpen = push, start = top.removePrefix("settings:"))
         top == "audit" -> AuditScreen(onBack = pop, onOpen = open)
         top == "emails" -> EmailsScreen(onBack = pop, onOpen = open)
         top == "section" -> SectionScreen(onBack = pop, onOpen = open)
-        top == "generator" -> GeneratorScreen(onBack = pop)
+        top == "generator" -> TabScreen(NavTab.Generator, push) { GeneratorScreen(onBack = null) }
         else -> VaultHome(
             autofillOn = autofillOn,
             onOpen = { open(it.id) },
             onAdd = { kind -> push("new:$kind") },
             onSettings = { push("settings") },
             onNavigate = push,
+            searchPending = searchPending,
+            onSearchShown = onSearchShown,
         )
     }
 }

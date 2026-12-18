@@ -66,6 +66,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.xacnio.keycove.R
+import dev.xacnio.keycove.ui.glass
 import dev.xacnio.keycove.Session
 import dev.xacnio.keycove.ui.Backdrop
 import dev.xacnio.keycove.ui.BottomSheet
@@ -171,7 +172,7 @@ private fun readPicked(context: Context, uri: Uri): Pair<String, ByteArray?> {
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun ItemEditor(id: String?, kind: String?, onDone: (String?) -> Unit) {
+internal fun ItemEditor(id: String?, kind: String?, onDone: (String?) -> Unit, site: String? = null) {
     val context = LocalContext.current
     val toast = rememberToast(context)
     val scope = rememberCoroutineScope()
@@ -187,7 +188,15 @@ internal fun ItemEditor(id: String?, kind: String?, onDone: (String?) -> Unit) {
     var working by remember { mutableStateOf(false) }
     LaunchedEffect(id, kind) {
         try {
-            val start = Session.work { if (id != null) itemFull(id).input else newItem(kind ?: "login") }.tidy()
+            var start = Session.work { if (id != null) itemFull(id).input else newItem(kind ?: "login") }.tidy()
+            // Another account for a site: its name and the address its logins use.
+            if (id == null && site != null) {
+                val logins = Session.itemList.value.filter { it.site == site }
+                start = start.copy(
+                    title = dev.xacnio.keycove.ui.home.siteName(site, logins),
+                    urls = listOf(logins.firstNotNullOfOrNull { it.urls.firstOrNull() } ?: "https://$site"),
+                )
+            }
             form = start
             original = start
         } catch (failed: KeycoveException) {
@@ -387,9 +396,7 @@ private fun KindButton(info: KindInfo, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(Palette.Surface.copy(alpha = 0.85f))
-            .border(1.dp, Palette.Line, shape)
+            .glass(shape)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -459,6 +466,11 @@ private fun FormRow(
             CustomFieldsEditor(form.customFields, fieldKinds, { onForm(form.copy(customFields = it)) }, { onSheet("field") })
             ValueField(field, form, onForm, null, onGenerate, onLoadFile)
             TagsEditor(form.tags, knownTags) { onForm(form.copy(tags = it)) }
+        }
+        // A long list (a server's protocol) is a menu, grouped, rather than a wall of chips.
+        field.style == "choice" && field.options.size > 4 -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SectionLabel(field.label, Modifier.padding(top = 4.dp))
+            ChoiceMenu(field, form.read(field.key)) { onForm(form.write(field.key, it)) }
         }
         field.style == "choice" -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SectionLabel(field.label, Modifier.padding(top = 4.dp))

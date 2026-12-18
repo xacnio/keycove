@@ -34,6 +34,10 @@ fun ItemDetailScreen(id: String, onBack: () -> Unit, onEdit: () -> Unit) = ItemD
 @Composable
 fun EditItemScreen(id: String?, kind: String?, onDone: (String?) -> Unit) = ItemEditor(id, kind, onDone)
 
+/** A new login for [site], its name and address filled in: another account of a site already kept. */
+@Composable
+fun NewSiteLoginScreen(site: String, onDone: (String?) -> Unit) = ItemEditor(null, "login", onDone, site)
+
 /** Adds a login (id null) or edits an item: the general editor. */
 @Composable
 fun EditLoginScreen(id: String?, onDone: (String?) -> Unit) = ItemEditor(id, if (id == null) "login" else null, onDone)

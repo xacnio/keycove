@@ -3,6 +3,7 @@ package dev.xacnio.keycove.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -59,14 +60,22 @@ fun UnlockedOr(activity: FragmentActivity, subtitle: String?, compact: Boolean =
 
 /**
  * Choosing a login to fill: the ones for this site or app first, then a search through all.
- * Shown inside a [BottomSheet].
+ * Shown inside a [BottomSheet]. [pickable] says which items are offered besides the matches
+ * (logins; for a one-time code field, the items with a code).
  */
 @Composable
-fun PickerScreen(title: String, subtitle: String?, matches: List<Item>, onPick: (Item) -> Unit, onClose: () -> Unit) {
+fun PickerScreen(
+    title: String,
+    subtitle: String?,
+    matches: List<Item>,
+    onPick: (Item) -> Unit,
+    onClose: () -> Unit,
+    pickable: (Item) -> Boolean = { it.kind == "login" },
+) {
     BackHandler(onBack = onClose)
     val all by Session.itemList.collectAsState()
     var query by remember { mutableStateOf("") }
-    val logins = remember(all) { all.filter { it.kind == "login" } }
+    val logins = remember(all) { all.filter(pickable) }
     val found = remember(logins, query) { if (query.isBlank()) emptyList() else logins.filter { it.fits(query) } }
     Column(Modifier.fillMaxSize().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -93,7 +102,9 @@ fun PickerScreen(title: String, subtitle: String?, matches: List<Item>, onPick: 
                 cursorColor = Palette.Accent,
             ),
         )
-        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
+        val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+        Box(Modifier.weight(1f)) {
+        LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
             if (query.isBlank()) {
                 if (matches.isNotEmpty()) {
                     item { SectionLabel(stringResource(R.string.suggested), Modifier.padding(start = 8.dp)) }
@@ -123,6 +134,8 @@ fun PickerScreen(title: String, subtitle: String?, matches: List<Item>, onPick: 
                     }
                 }
             }
+        }
+        FastScroller(listState)
         }
     }
 }

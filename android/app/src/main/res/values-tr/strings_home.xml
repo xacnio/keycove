@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="home_all_items">Tüm öğeler</string>
+    <string name="home_all_items">Tümü</string>
     <string name="home_favorites">Favoriler</string>
     <string name="home_authenticator">Doğrulayıcı</string>
     <string name="home_trash">Çöp kutusu</string>
@@ -63,7 +63,7 @@
     <string name="home_delete_forever_q">Kalıcı olarak silinsin mi?</string>
     <string name="home_delete_forever_text">“%1$s” tüm cihazlarındaki kasadan silinir. Bu geri alınamaz.</string>
     <string name="home_deleted_forever">Kalıcı olarak silindi</string>
-    <string name="home_empty_trash">Çöp kutusunu boşalt</string>
+    <string name="home_empty_trash">Boşalt</string>
     <string name="home_empty_trash_q">Çöp kutusu boşaltılsın mı?</string>
     <plurals name="home_empty_trash_text">
         <item quantity="one">%1$d öğe tüm cihazlarındaki kasadan silinir. Bu geri alınamaz.</item>
@@ -89,4 +89,27 @@
     <string name="home_trash_empty_short">Boş</string>
     <string name="home_emails">E-posta adresleri</string>
     <string name="home_emails_text">Kullandığın bütün adresler ve sızıp sızmadıkları</string>
+    <plurals name="home_site_accounts">
+        <item quantity="one">%1$d hesap</item>
+        <item quantity="other">%1$d hesap</item>
+    </plurals>
+    <string name="home_site_expand">Hesapları göster</string>
+    <!-- A site's own screen: its logins as cards. -->
+    <string name="site_sort">Sırala</string>
+    <string name="site_sort_name">Ada göre</string>
+    <string name="site_sort_username">Kullanıcı adına göre</string>
+    <string name="site_sort_recent">Son kullanılan önce</string>
+    <string name="site_sort_favorites">Favoriler önce</string>
+    <string name="site_add_account">Hesap ekle</string>
+    <string name="site_copy_username">Kullanıcı adı</string>
+    <string name="site_copy_password">Parola</string>
+    <string name="site_drag_hint">Sıralamak için bir kartı basılı tutup sürükle. Bu sıra otomatik doldurmada, masaüstünde ve tarayıcı eklentisinde de aynı.</string>
+    <string name="codes_view_grid">Kart olarak göster</string>
+    <string name="codes_view_list">Liste olarak göster</string>
+    <string name="codes_open_details">Ayrıntılar</string>
+    <string name="codes_tap_to_copy">Kopyalamak için dokun</string>
+    <!-- The floating bar at the bottom of home and the lists. -->
+    <string name="nav_home">Kasa</string>
+    <string name="nav_search">Ara</string>
+    <string name="nav_generator">Üretici</string>
 </resources>

@@ -13,6 +13,7 @@ import android.util.Log
 import dev.xacnio.keycove.R
 import dev.xacnio.keycove.Session
 import uniffi.keycove_mobile.findLogins
+import uniffi.keycove_mobile.findOneTimeCodes
 import uniffi.keycove_mobile.isUnlocked
 
 /**
@@ -43,7 +44,11 @@ class KeycoveAutofillService : AutofillService() {
                 return
             }
             Session.touch()
-            val matches = findLogins(form.webDomain, form.packageName.takeIf { form.webDomain == null })
+            val matches = if (form.isCodeOnly) {
+                findOneTimeCodes(form.webDomain, form.packageName.takeIf { form.webDomain == null })
+            } else {
+                findLogins(form.webDomain, form.packageName.takeIf { form.webDomain == null })
+            }
             callback.onSuccess(Datasets.response(this, form, matches, inlineRequest))
         } catch (failed: Exception) {
             Log.w("Keycove", "fill request failed", failed)

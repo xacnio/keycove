@@ -41,7 +41,15 @@ object AppIcons {
     private fun byId(id: String?): Icon = ALL.firstOrNull { it.id == id } ?: ALL.first()
 
     /** The enabled launcher entry's icon: what the home screen shows. */
-    fun current(context: Context): Icon {
+    fun current(context: Context): Icon = chosen ?: lookUp(context).also { chosen = it }
+
+    /** The last known choice: asking the package manager is slow, and every logo wants it. */
+    @Volatile private var chosen: Icon? = null
+
+    /** One at a time, in order, off the main thread: each switch is a slow package manager call. */
+    private val switcher = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    private fun lookUp(context: Context): Icon {
         val packages = context.packageManager
         return ALL.firstOrNull { icon ->
             when (packages.getComponentEnabledSetting(ComponentName(context, icon.alias))) {
@@ -59,6 +67,12 @@ object AppIcons {
      */
     fun set(context: Context, id: String) {
         val chosen = byId(id)
+        this.chosen = chosen
+        val app = context.applicationContext
+        switcher.execute { apply(app, chosen) }
+    }
+
+    private fun apply(context: Context, chosen: Icon) {
         val packages = context.packageManager
         fun state(icon: Icon, on: Boolean) = packages.setComponentEnabledSetting(
             ComponentName(context, icon.alias),
