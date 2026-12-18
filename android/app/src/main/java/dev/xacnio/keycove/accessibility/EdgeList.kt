@@ -140,14 +140,7 @@ class EdgeList(private val context: Context) {
         background = ripple()
         setOnClickListener { onClick() }
         contentDescription = listOf(row.item.title, row.item.subtitle).filter { it.isNotBlank() }.joinToString(", ")
-        val hue = tileHue(row.item.kind, row.item.title).toArgb()
-        addView(text(row.item.title.trim().firstOrNull()?.toString()?.uppercase(Locale.getDefault()) ?: "?", 14f, 0xFFFFFFFF.toInt(), semibold).apply {
-            gravity = Gravity.CENTER
-            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(hue, (hue and 0x00FFFFFF) or 0xA6000000.toInt())).apply {
-                cornerRadius = dp(9).toFloat()
-            }
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, LinearLayout.LayoutParams(dp(30), dp(30)))
+        addView(avatar(row.item), LinearLayout.LayoutParams(dp(30), dp(30)))
         addView(LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             addView(LinearLayout(context).apply {
@@ -166,6 +159,92 @@ class EdgeList(private val context: Context) {
             })
             if (row.detail.isNotBlank()) addView(text(row.detail, 13f, 0xFF8E8EA6.toInt(), regular))
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(12) })
+    }
+
+    /**
+     * The picture before a row's title: the site's own icon when it has one (as the rest of the app
+     * draws it), otherwise a letter on the title's hue. Keeps every row from looking like a plain "A".
+     */
+    private fun avatar(item: Item): View {
+        val radius = dp(9).toFloat()
+        val bitmap = item.icon?.let(::decode)
+        if (bitmap != null) {
+            val look = lookOf(bitmap)
+            return android.widget.ImageView(context).apply {
+                setImageBitmap(bitmap)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                clipToOutline = true
+                outlineProvider = object : android.view.ViewOutlineProvider() {
+                    override fun getOutline(view: View, outline: android.graphics.Outline) {
+                        outline.setRoundRect(0, 0, view.width, view.height, radius)
+                    }
+                }
+                if (look == Look.Full) {
+                    // An opaque square logo fills the tile, like a favicon.
+                    scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+                } else {
+                    // A see-through logo sits inset on a backing — light for dark marks so they show.
+                    scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                    setBackgroundColor(if (look == Look.Light) 0xFFE4E4E7.toInt() else 0xFF24243A.toInt())
+                    val pad = dp(5)
+                    setPadding(pad, pad, pad, pad)
+                }
+            }
+        }
+        val hue = tileHue(item.kind, item.title).toArgb()
+        return text(item.title.trim().firstOrNull()?.toString()?.uppercase(Locale.getDefault()) ?: "?", 14f, 0xFFFFFFFF.toInt(), semibold).apply {
+            gravity = Gravity.CENTER
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(hue, (hue and 0x00FFFFFF) or 0xA6000000.toInt())).apply {
+                cornerRadius = radius
+            }
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+    }
+
+    private fun decode(base64: String): android.graphics.Bitmap? {
+        icons.get(base64)?.let { return it }
+        if (base64 in brokenIcons) return null
+        val bitmap = try {
+            val bytes = android.util.Base64.decode(base64.trim(), android.util.Base64.DEFAULT)
+            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+        if (bitmap == null) {
+            brokenIcons += base64
+            return null
+        }
+        icons.put(base64, bitmap)
+        return bitmap
+    }
+
+    private enum class Look { Full, Light, Inset }
+
+    /** As the desktop decides: opaque squares fill the tile, dark see-through logos get a light one. */
+    private fun lookOf(bitmap: android.graphics.Bitmap): Look {
+        val width = bitmap.width
+        val height = bitmap.height
+        val pixels = IntArray(width * height)
+        bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+        var weight = 0f
+        var luminance = 0f
+        var clear = 0
+        for (pixel in pixels) {
+            val alpha = (pixel ushr 24) / 255f
+            if (alpha < 0.5f) clear++
+            val r = ((pixel shr 16) and 0xFF) / 255f
+            val g = ((pixel shr 8) and 0xFF) / 255f
+            val b = (pixel and 0xFF) / 255f
+            luminance += alpha * (0.2126f * r + 0.7152f * g + 0.0722f * b)
+            weight += alpha
+        }
+        fun solid(x: Int, y: Int) = (pixels[y * width + x] ushr 24) >= 0xF0
+        val count = pixels.size
+        if (width == height && clear * 50 < count && solid(0, 0) && solid(width - 1, 0) && solid(0, height - 1) && solid(width - 1, height - 1)) {
+            return Look.Full
+        }
+        val seeThrough = clear * 10 > count
+        return if (seeThrough && weight > 0f && luminance / weight < 0.32f) Look.Light else Look.Inset
     }
 
     private fun text(value: String, size: Float, color: Int, face: Typeface?) = TextView(context).apply {
@@ -199,5 +278,9 @@ class EdgeList(private val context: Context) {
     companion object {
         /** Tag of the panel's list part, faded in once the panel has grown. */
         const val BODY = "body"
+
+        /** Decoded site icons, shared across the panel's short life. */
+        private val icons = android.util.LruCache<String, android.graphics.Bitmap>(64)
+        private val brokenIcons = java.util.Collections.synchronizedSet(HashSet<String>())
     }
 }
