@@ -19,6 +19,8 @@ use std::path::PathBuf;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Section {
     Security,
+    Credentials,
+    Protected,
     Sync,
     Import,
     Backup,
@@ -29,12 +31,24 @@ pub(super) enum Section {
 }
 
 impl Section {
-    const ALL: [Section; 8] =
-        [Self::Security, Self::Sync, Self::Import, Self::Backup, Self::Browser, Self::Appearance, Self::App, Self::About];
+    const ALL: [Section; 10] = [
+        Self::Security,
+        Self::Credentials,
+        Self::Protected,
+        Self::Sync,
+        Self::Import,
+        Self::Backup,
+        Self::Browser,
+        Self::Appearance,
+        Self::App,
+        Self::About,
+    ];
 
     fn glyph(self) -> &'static str {
         match self {
             Self::Security => "Shield",
+            Self::Credentials => "Key",
+            Self::Protected => "Lock",
             Self::Sync => "Cloud",
             Self::Import => "Download",
             Self::Backup => "Upload",
@@ -48,6 +62,8 @@ impl Section {
     fn label(self) -> &'static str {
         match self {
             Self::Security => t("Security"),
+            Self::Credentials => t("Master password"),
+            Self::Protected => t("Protected and technical"),
             Self::Sync => t("Sync"),
             Self::Import => t("Import"),
             Self::Backup => t("Export"),
@@ -61,6 +77,8 @@ impl Section {
     fn id(self) -> &'static str {
         match self {
             Self::Security => "security",
+            Self::Credentials => "credentials",
+            Self::Protected => "protected",
             Self::Sync => "sync",
             Self::Import => "import",
             Self::Backup => "backup",
@@ -577,20 +595,26 @@ impl VaultView {
         let current = self.settings_page.section;
         let sections: Vec<AnyElement> = match current {
             Section::Security => [
-                // A warning first when it applies, then: unlocking, the vault's credentials, and
-                // finally the protected section and the SSH agent.
+                // Unlocking: a warning first when it applies, then locking and biometrics.
                 self.render_older_vault(cx),
                 Some(self.render_security(cx)),
                 self.render_hello(cx),
-                Some(self.render_password(cx)),
-                self.render_strength(cx),
-                self.vault.as_ref().map(|v| v.needs_secret_key()).unwrap_or(true).then(|| self.render_secret_key(cx)),
-                Some(self.render_section_settings(cx)),
-                self.render_ssh_agent(cx),
             ]
             .into_iter()
             .flatten()
             .collect(),
+            Section::Credentials => [
+                Some(self.render_password(cx)),
+                self.render_strength(cx),
+                self.vault.as_ref().map(|v| v.needs_secret_key()).unwrap_or(true).then(|| self.render_secret_key(cx)),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
+            Section::Protected => [Some(self.render_section_settings(cx)), self.render_ssh_agent(cx)]
+                .into_iter()
+                .flatten()
+                .collect(),
             Section::Sync => vec![self.render_sync(cx)],
             Section::Import => vec![self.render_import(cx)],
             Section::Backup => vec![self.render_backup(cx)],

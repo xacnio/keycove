@@ -55,6 +55,7 @@ pub(crate) const ENTRIES: &[(&str, &str)] = &[
     ("Connect to {provider}", "{provider}'a bağlan"),
     ("Only a copy encrypted with your vault key leaves this device; Google and Apple can’t read it. Keycove keeps its files apart from yours: a hidden app folder on Google Drive, its own container on iCloud. Your devices sync through one of them at a time.", "Cihazdan yalnızca kasa anahtarınla mühürlenmiş kopya çıkar; Google da Apple da içeriği okuyamaz. Keycove dosyalarını seninkilerden ayrı tutar: Google Drive'da gizli bir uygulama klasöründe, iCloud'da kendi kapsayıcısında. Cihazların bunlardan yalnızca biri üzerinden eşitlenir."),
     ("Sync", "Eşitleme"),
+    ("Protected and technical", "Korumalı ve teknik"),
     ("Sync your vault across devices for free with Google Drive or iCloud.", "Kasanı diğer cihazlarınla Google Drive ya da iCloud üzerinden ücretsiz eşitle."),
     ("Section password", "Bölüm parolası"),
     ("Section password (at least 8 characters)", "Bölüm parolası (en az 8 karakter)"),
