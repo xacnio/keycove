@@ -19,6 +19,7 @@ mod keychain;
 mod motion;
 mod platform;
 mod quick;
+mod rollback;
 mod secure_input;
 mod shell;
 mod site_icon;

@@ -180,6 +180,9 @@ pub struct VaultView {
     toast: Option<(SharedString, Instant)>,
     /// Counts toasts, so each new one plays its entrance.
     toast_serial: usize,
+    /// The vault file has fewer changes than this device last saw: (then, now). Shown in the
+    /// security settings until dismissed.
+    older_vault: Option<(u64, u64)>,
     /// Bumped when the page changes, so the new page's rows play their entrance.
     view_epoch: usize,
     /// When `view_epoch` last changed: rows play their entrance only just after it, not as they
@@ -247,6 +250,7 @@ impl VaultView {
             generator,
             toast: None,
             toast_serial: 0,
+            older_vault: None,
             view_epoch: 0,
             epoch_at: Instant::now(),
             settings_page,
@@ -769,6 +773,13 @@ impl VaultView {
                 ))
             })
             .collect();
+    }
+
+    /// This vault file is older than the one this device last opened (see `rollback.rs`).
+    pub fn warn_older_vault(&mut self, was: u64, now: u64, cx: &mut Context<Self>) {
+        self.older_vault = Some((was, now));
+        self.settings_page.section = settings_page::Section::Security;
+        self.notify_toast(t("This vault is older than the last time you opened it here. See Settings › Security."), cx);
     }
 
     pub fn notify_toast(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {

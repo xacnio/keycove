@@ -40,6 +40,16 @@ const SCHEMA: &str = "
     );
     CREATE TABLE IF NOT EXISTS tombstones (id BLOB PRIMARY KEY, deleted_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS sync_peers (device BLOB PRIMARY KEY, counter INTEGER NOT NULL);
+    -- Counts every change to this file, and never goes down by itself: a device that remembers it
+    -- can tell when the file it opens is an older copy than the one it last saw.
+    CREATE TABLE IF NOT EXISTS writes (only INTEGER PRIMARY KEY CHECK (only = 1), count INTEGER NOT NULL);
+    INSERT OR IGNORE INTO writes (only, count) VALUES (1, 0);
+    CREATE TRIGGER IF NOT EXISTS writes_items_insert AFTER INSERT ON items BEGIN UPDATE writes SET count = count + 1; END;
+    CREATE TRIGGER IF NOT EXISTS writes_items_update AFTER UPDATE ON items BEGIN UPDATE writes SET count = count + 1; END;
+    CREATE TRIGGER IF NOT EXISTS writes_items_delete AFTER DELETE ON items BEGIN UPDATE writes SET count = count + 1; END;
+    CREATE TRIGGER IF NOT EXISTS writes_tombstones AFTER INSERT ON tombstones BEGIN UPDATE writes SET count = count + 1; END;
+    CREATE TRIGGER IF NOT EXISTS writes_meta_insert AFTER INSERT ON meta BEGIN UPDATE writes SET count = count + 1; END;
+    CREATE TRIGGER IF NOT EXISTS writes_meta_update AFTER UPDATE ON meta BEGIN UPDATE writes SET count = count + 1; END;
 ";
 
 #[derive(Debug, Clone)]
@@ -156,6 +166,11 @@ impl Vault {
         &self.header
     }
 
+    /// How many changes this file has had (see `writes` in the schema).
+    pub fn writes(&self) -> Result<u64> {
+        read_writes(&self.conn)
+    }
+
     /// Derives the unlock key (about a second; run it off the UI thread) and opens the vault.
     pub fn unlock(
         self,
@@ -237,6 +252,11 @@ impl std::fmt::Debug for UnlockedVault {
 }
 
 impl UnlockedVault {
+    /// How many changes this file has had (see `writes` in the schema).
+    pub fn writes(&self) -> Result<u64> {
+        read_writes(&self.conn)
+    }
+
     pub fn header(&self) -> &Header {
         &self.header
     }
@@ -540,6 +560,11 @@ fn connect(path: &Path, create: bool) -> Result<Connection> {
     Ok(conn)
 }
 
+fn read_writes(conn: &Connection) -> Result<u64> {
+    let count: i64 = conn.query_row("SELECT count FROM writes", [], |row| row.get(0))?;
+    Ok(count.max(0) as u64)
+}
+
 fn write_header(conn: &Connection, header: &Header) -> Result<()> {
     let mut put = conn.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)")?;
     put.execute(params!["format", &header.format.to_le_bytes()[..]])?;
@@ -779,6 +804,29 @@ mod tests {
         let vault = vault.lock().unlock(&password("pw"), &secret_key).unwrap();
         assert_eq!(vault.entry(id).unwrap().overview.icon(), Some("iVBOR"));
         assert_eq!(vault.details(id).unwrap().password.unwrap().expose(), "x");
+    }
+
+    #[test]
+    fn counts_every_change_and_older_copies_count_less() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vault.kcvault");
+        let (mut vault, secret_key) = Vault::create_with(&path, &password("pw"), FAST).unwrap();
+        let first = vault.writes().unwrap();
+        let (overview, details) = login("Discord", "x");
+        let id = vault.add(overview, &details).unwrap();
+        let added = vault.writes().unwrap();
+        assert!(added > first);
+        vault.edit_overview(id, |overview| overview.used_at = Some(1)).unwrap();
+        let edited = vault.writes().unwrap();
+        assert!(edited > added);
+        vault.delete(id).unwrap();
+        assert!(vault.writes().unwrap() > edited);
+        // Locking and unlocking change nothing, and the count is the same when read locked.
+        let now = vault.writes().unwrap();
+        let locked = vault.lock();
+        assert_eq!(locked.writes().unwrap(), now);
+        let vault = locked.unlock(&password("pw"), &secret_key).unwrap();
+        assert_eq!(vault.writes().unwrap(), now);
     }
 
     #[test]

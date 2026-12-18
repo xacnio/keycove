@@ -441,7 +441,15 @@ impl Keycove {
         // Opened with the password: Hello works again until Windows restarts.
         crate::hello::arm(crate::hello::Slot::Vault, &vault.export_vault_key(), vault.header().vault_id);
         let settings = self.settings.clone();
+        // A file with fewer changes than this device last saw is an older copy put back.
+        let older = match vault.writes().map(|writes| crate::rollback::check(vault.header().vault_id, writes)) {
+            Ok(crate::rollback::Verdict::Older { was, now }) => Some((was, now)),
+            _ => None,
+        };
         let view = cx.new(|cx| VaultView::new(vault, settings, window, cx));
+        if let Some((was, now)) = older {
+            view.update(cx, |view, cx| view.warn_older_vault(was, now, cx));
+        }
         self.watch_vault(&view, window, cx);
         // The title bar shows the vault's sync state: it draws again when the vault does.
         // The system's AutoFill suggestions follow the vault too (macOS).
@@ -471,6 +479,11 @@ impl Keycove {
                 return;
             }
         };
+        if let Some(vault) = &vault
+            && let Ok(writes) = vault.writes()
+        {
+            crate::rollback::remember(vault.header().vault_id, writes);
+        }
         self.show_unlock(vault, window, cx);
         self.sync_tray();
         cx.notify();

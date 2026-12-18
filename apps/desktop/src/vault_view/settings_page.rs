@@ -572,6 +572,7 @@ impl VaultView {
         let current = self.settings_page.section;
         let sections: Vec<AnyElement> = match current {
             Section::Security => [
+                self.render_older_vault(cx),
                 Some(self.render_security(cx)),
                 self.render_hello(cx),
                 Some(self.render_section_settings(cx)),
@@ -1444,6 +1445,37 @@ impl VaultView {
                     ),
             )
             .into_any_element()
+    }
+
+    /// The vault file is an older copy than this device last saw (see `rollback.rs`).
+    fn render_older_vault(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (was, now) = self.older_vault?;
+        Some(section(
+            "Alert",
+            t("This vault is older than before"),
+            t("The vault file on this device has fewer changes than the last time you opened it here. That happens when a backup is put back, or when a sync folder goes back in time. It also happens if someone swapped the file for an old copy, which can bring back a password you deleted or an old master password."),
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .max_w(px(480.))
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(rgb(DIM))
+                        .child(tr!("Changes now: {now}. Changes last seen on this device: {was}.", now, was)),
+                )
+                .child(div().text_size(px(12.)).child(t("If you didn’t put an older copy back, change your master password and check your accounts for changes you didn’t make.")))
+                .child(
+                    div().flex().child(
+                        theme::secondary_button("older-vault-ok").child(t("I know, dismiss")).on_click(cx.listener(|this, _, _, cx| {
+                            this.older_vault = None;
+                            cx.notify();
+                        })),
+                    ),
+                )
+                .into_any_element(),
+        ))
     }
 
     fn render_password(&self, cx: &mut Context<Self>) -> AnyElement {

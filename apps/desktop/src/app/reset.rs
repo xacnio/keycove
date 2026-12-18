@@ -145,6 +145,8 @@ impl Keycove {
                 if let Err(error) = store::save_secret_key(&secret_key) {
                     self.error = Some(keycove_i18n::tr!("Couldn’t save your Secret Key: {error}", error).into());
                 }
+                // The replacement is a different file, with its own count of changes.
+                crate::rollback::forget();
                 // Hello held the old vault's key.
                 crate::hello::disable(crate::hello::Slot::Vault);
                 crate::hello::disable(crate::hello::Slot::Section);
@@ -176,4 +178,5 @@ fn forget_device_material() {
     crate::hello::disable(crate::hello::Slot::Vault);
     crate::hello::disable(crate::hello::Slot::Section);
     cloud::forget();
+    crate::rollback::forget();
 }
