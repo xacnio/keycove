@@ -179,27 +179,36 @@ private struct SiteCard: View {
         .accessibilityAddTraits(.isButton)
     }
 
-    /// The compact row: picture and who it is on the left, the copy buttons on the right. No reserved
-    /// lines or extra height — the username sits right under the title.
+    /// Full width: the title, the username and the sub-host each get their own line so none is clipped,
+    /// and the copy buttons sit under them. No reserved lines or a fixed height — as tall as its content.
     private var compactContent: some View {
-        HStack(spacing: 12) {
-            HomeItemBadge(item: item, size: 40).frame(width: 40)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 12) {
+                HomeItemBadge(item: item, size: 40).frame(width: 40)
+                VStack(alignment: .leading, spacing: 1) {
                     Text(item.title.isEmpty ? L("untitled") : item.title)
                         .font(.geist(15, .semibold)).foregroundStyle(Palette.text).lineLimit(1)
-                    if item.favorite {
-                        Image(systemName: "star.fill").font(.system(size: 12)).foregroundStyle(homeFavoriteColor)
+                    Text(item.subtitle.isEmpty ? "—" : item.subtitle)
+                        .font(.geist(14)).foregroundStyle(Palette.dim).lineLimit(1).truncationMode(.middle)
+                    if !host.isEmpty {
+                        Text(host).font(.kcCaption).foregroundStyle(Palette.dim).lineLimit(1)
                     }
                 }
-                Text(subtitleLine)
-                    .font(.kcCaption).foregroundStyle(Palette.dim).lineLimit(1).truncationMode(.middle)
-                if item.hasTotp { HomeLiveCode(id: item.id) }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                favoriteButton
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            favoriteButton
-            copyButton(symbol: "person.fill", what: .username)
-            copyButton(symbol: "key.fill", what: .password)
+            HStack(spacing: 8) {
+                copyButton(symbol: "person.fill", what: .username)
+                copyButton(symbol: "key.fill", what: .password)
+            }
+            if item.hasTotp {
+                ZStack(alignment: .leading) {
+                    Text("000 000").font(.geistMono(17)).padding(.vertical, 4).hidden()
+                    HomeLiveCode(id: item.id)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.04)))
+            }
         }
     }
 
@@ -243,12 +252,6 @@ private struct SiteCard: View {
 
     private var selected: Bool { router.regular && router.current == .detail(item.id) }
 
-    /// The login's username and its own host (when that isn't the site itself) on one line.
-    private var subtitleLine: String {
-        let parts = [item.subtitle.isEmpty ? nil : item.subtitle, host.isEmpty ? nil : host].compactMap { $0 }
-        return parts.isEmpty ? "—" : parts.joined(separator: "  ·  ")
-    }
-
     /// The login's own host, when it isn't the site itself.
     private var host: String {
         let own = item.homeHost.lowercased()
@@ -273,7 +276,7 @@ private struct SiteCard: View {
         return Button { HomeActions.copy(what, of: item) } label: {
             Image(systemName: symbol).font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(look.accentText)
-                .frame(maxWidth: compact ? 44 : .infinity, minHeight: 44)
+                .frame(maxWidth: .infinity, minHeight: 44)
             .background(shape.fill(look.accent.opacity(0.14)))
             .contentShape(shape)
         }
