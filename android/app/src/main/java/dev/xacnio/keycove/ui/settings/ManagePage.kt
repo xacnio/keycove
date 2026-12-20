@@ -11,7 +11,7 @@ import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.FolderDelete
 import androidx.compose.material.icons.outlined.SyncDisabled
-import androidx.compose.material3.AlertDialog
+import dev.xacnio.keycove.ui.GlassAlertDialog as AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable

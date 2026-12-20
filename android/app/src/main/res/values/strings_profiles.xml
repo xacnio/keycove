@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Profiles: separate vaults on one device (all platforms share these). -->
+<resources>
+    <string name="profiles">Profiles</string>
+    <string name="profile">Profile</string>
+    <string name="profiles_text">Separate vaults on this device, each with its own master password, items, sync and look. Nothing of one shows in another.</string>
+    <string name="profile_add">Add profile</string>
+    <string name="profile_new_name">Profile name</string>
+    <string name="profile_rename">Rename profile</string>
+    <string name="profile_color">Color</string>
+    <string name="profile_remove">Remove profile</string>
+    <string name="profile_remove_text">The vault of “%1$s” and everything of it on this device are deleted. Its copies in the sync account stay.</string>
+    <string name="profile_remove_blocked">Switch to another profile first. The first profile can’t be removed, but it can be reset from its settings.</string>
+    <string name="profile_switch">Switch profile</string>
+    <string name="profile_switch_to">Switch to %1$s</string>
+    <string name="profile_active">In use</string>
+    <string name="profile_cancel_setup">Back to %1$s</string>
+    <string name="profile_shortcut_removed">This profile was removed</string>
+    <string name="sync_keep_both">Keep both</string>
+    <string name="sync_keep_both_text">Choose this when the other vault is another profile of yours: both keep syncing in this account.</string>
+</resources>

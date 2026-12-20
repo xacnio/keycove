@@ -1,7 +1,5 @@
 package dev.xacnio.keycove.ui.home
 
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -34,6 +32,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -55,7 +55,8 @@ import dev.xacnio.keycove.ui.glass
 import dev.xacnio.keycove.ui.GeistMono
 import dev.xacnio.keycove.ui.Palette
 import dev.xacnio.keycove.ui.SectionLabel
-import uniffi.keycove_mobile.Item
+import uniffi.keycove_mobile.TagNode
+import uniffi.keycove_mobile.categoryOrder
 
 /** One box in a grid: a plain icon, a label and, when it has one, a count. */
 class Tile(
@@ -206,55 +207,39 @@ fun CompactTile(tile: Tile, modifier: Modifier = Modifier) {
 }
 
 /**
- * Every kind a new item can be, everyday ones first, then a "Technical" group. [first] leads
- * its group (the list being looked at), [selected] is marked (the editor's current kind).
- */
-@Composable
-fun KindGrid(onPick: (String) -> Unit, first: String? = null, selected: String? = null, withFiles: Boolean = false, hideTechnical: Boolean = false) {
-    val addable = Kinds.all.filter { it.addable }
-    // A file item is picked from storage, not typed: offered when adding, never as an editor's kind.
-    val file = Kinds.of("document").takeIf { withFiles }
-    val everyday = (addable.filter { !it.technical } + listOfNotNull(file)).sortedBy { if (it.kind == first) 0 else 1 }
-    val technical = if (hideTechnical) emptyList() else addable.filter { it.technical }.sortedBy { if (it.kind == first) 0 else 1 }
-    fun tiles(kinds: List<uniffi.keycove_mobile.KindInfo>) = kinds.map { kind ->
-        Tile(kind.kind, glyphIcon(kind.glyph), kind.short.ifBlank { kind.name }, selected = kind.kind == selected) { onPick(kind.kind) }
-    }
-    TileGrid(tiles(everyday))
-    if (technical.isNotEmpty()) {
-        SectionLabel(stringResource(R.string.home_technical), Modifier.padding(top = 18.dp))
-        TileGrid(tiles(technical))
-    }
-}
-
-/**
  * The places in the vault as tiles, in the desktop's sidebar order: All, Favorites,
- * Authenticator, every kind with items, the protected section, the trash; then the tags as
- * small pills. [onPick] gets a category; the section and the trash go to [onNavigate].
+ * Authenticator, every kind with items, the protected section, the archive, the trash; then the
+ * tags as a tree. [onPick] gets a category; the section, the archive and the trash go to [onNavigate].
+ * [onOpenMoved] gets the category to show when the [selected] tag was renamed or deleted (by default [onPick]).
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CategoryGrid(
-    all: List<Item>,
     section: SectionInfo,
     trashCount: Int,
     onPick: (String) -> Unit,
     onNavigate: (String) -> Unit,
     selected: String? = null,
+    onOpenMoved: ((String) -> Unit)? = null,
 ) {
-    val (everyday, allTechnical) = Category.groups(all)
-    // The technical kinds hide from the list when the person chose to (synced with the look).
-    val technical = if (dev.xacnio.keycove.Look.hideTechnical) emptyList() else allTechnical
-    val tags = Category.tags(all)
-    fun count(category: String) = all.count { Category.accepts(category, it) }
+    // The places that have items, in the order every device lists them, and their counts.
+    val counts = rememberCounts()
+    fun count(category: String) = counts.of(category)
+    // The kinds the person hid (synced with the look) are left out, each on its own.
+    fun shown(category: String) = Category.kindOf(category)?.let { !dev.xacnio.keycove.Look.kindHidden(it) } ?: true
+    // "Hide empty categories" off: every kind in its place, with items or not.
+    val hideEmpty = dev.xacnio.keycove.Look.hideEmptyKinds
+    val every = remember { runCatching { categoryOrder() }.getOrNull() }
+    val everyday = if (hideEmpty || every == null) counts?.everyday.orEmpty() else every.everyday
+    val technical = if (hideEmpty || every == null) counts?.technical.orEmpty() else every.technical
+    val archived = count(Category.ARCHIVE)
     val categories = buildList {
         add(Category.ALL)
         add(Category.FAVORITES)
-        if (Category.CODES in everyday) add(Category.CODES)
-        addAll(everyday.filter { it != Category.CODES })
-        addAll(technical)
+        addAll(everyday.filter(::shown))
+        addAll(technical.filter(::shown))
     }
     val tiles = categories.map { category ->
-        Tile(category, categoryIcon(category), categoryLabel(category), count(category), category == selected) { onPick(category) }
+        Tile(category, categoryIcon(category, counts), categoryLabel(category), count(category), category == selected) { onPick(category) }
     } + listOfNotNull(
         if (section.state == "off") {
             null
@@ -268,36 +253,59 @@ fun CategoryGrid(
                 locked = locked,
             ) { onNavigate("section") }
         },
+        if (archived > 0) Tile("archive", Icons.Outlined.Archive, stringResource(R.string.archive), archived) { onNavigate("archive") } else null,
         if (trashCount > 0) Tile("trash", glyphIcon("Trash"), stringResource(R.string.home_trash), trashCount) { onNavigate("trash") } else null,
     )
     CompactGrid(tiles)
-    if (tags.isNotEmpty()) {
-        SectionLabel(stringResource(R.string.home_tags), Modifier.padding(top = 18.dp))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            tags.forEach { tag ->
-                val category = Category.tag(tag)
-                TagTile(tag, count(category), category.equals(selected, ignoreCase = true)) { onPick(category) }
-            }
-        }
-    }
+    // The tags section shows with no tags too, so the first one can be made here ("New tag").
+    if (counts != null) TagsSection(counts.tags, selected, onPick, onOpenMoved ?: onPick)
 }
 
-/** A tag as a small pill, under the category tiles. */
+/** The tags heading (with "New tag") and the tree under it; with no tags, a line to make the first. */
 @Composable
-private fun TagTile(tag: String, count: Int, selected: Boolean, onClick: () -> Unit) {
+private fun TagsSection(tags: List<TagNode>, selected: String?, onPick: (String) -> Unit, onOpenMoved: (String) -> Unit) {
+    var making by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().padding(top = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+        SectionLabel(stringResource(R.string.tags_section), Modifier.weight(1f))
+        if (tags.isNotEmpty()) {
+            Icon(
+                Icons.Outlined.Add,
+                stringResource(R.string.tag_new),
+                tint = Palette.Dim,
+                modifier = Modifier
+                    .padding(bottom = 4.dp)
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .clickable { making = true }
+                    .padding(6.dp),
+            )
+        }
+    }
+    if (tags.isNotEmpty()) {
+        TagTree(tags, selected, onPick, onOpenMoved)
+    } else {
+        NewTagRow { making = true }
+    }
+    // Made: its (empty) list opens, as a tap on it would.
+    if (making) NewTagSheet(onClose = { making = false }) { path -> onPick(Category.tag(path)) }
+}
+
+/** The tags section with no tags yet: one quiet line to make the first. */
+@Composable
+private fun NewTagRow(onClick: () -> Unit) {
+    val shape = RoundedCornerShape(16.dp)
     Row(
         Modifier
-            .heightIn(min = 40.dp)
-            .glass(CircleShape, tint = if (selected) Palette.Accent else null)
-            .then(if (selected) Modifier.border(1.dp, Palette.Accent.copy(alpha = 0.6f), CircleShape) else Modifier)
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .glass(shape)
             .clickable(onClick = onClick)
-            .padding(start = 12.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
+            .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Icon(glyphIcon("Tag"), null, tint = Palette.Dim, modifier = Modifier.size(15.dp))
-        Text(tag, color = Palette.Text, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(count.toString(), color = if (selected) Palette.AccentText else Palette.Mute, fontFamily = GeistMono, style = MaterialTheme.typography.labelMedium)
+        Icon(Icons.Outlined.Add, null, tint = Palette.Dim, modifier = Modifier.size(18.dp))
+        Text(stringResource(R.string.tag_new), color = Palette.Dim, style = MaterialTheme.typography.labelLarge)
     }
 }
 

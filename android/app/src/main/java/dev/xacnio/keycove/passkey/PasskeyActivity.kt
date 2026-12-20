@@ -37,9 +37,9 @@ import dev.xacnio.keycove.keycoveWindow
 import dev.xacnio.keycove.ui.BottomSheet
 import dev.xacnio.keycove.ui.KeycoveTheme
 import dev.xacnio.keycove.ui.UnlockedOr
+import uniffi.keycove_mobile.PasskeyRequest
 import uniffi.keycove_mobile.passkeyAssert
-import uniffi.keycove_mobile.passkeyCreate
-import uniffi.keycove_mobile.passkeyExists
+import uniffi.keycove_mobile.passkeyRegister
 
 /**
  * What a Credential Manager entry of Keycove opens: unlocks the vault when needed, then signs in
@@ -117,16 +117,29 @@ class PasskeyActivity : FragmentActivity() {
             val request = PendingIntentHandler.retrieveProviderCreateCredentialRequest(intent) ?: error("no request")
             val asked = request.callingRequest as? CreatePublicKeyCredentialRequest ?: error("not a passkey")
             val wanted = WebAuthn.createOptions(asked.requestJson) ?: error("unreadable request")
+            val clientData = WebAuthn.clientData("webauthn.create", wanted.challenge, request.callingAppInfo, asked.clientDataHash)
+            // The core checks the algorithms and the excluded credentials, then makes and saves it.
+            val outcome = passkeyRegister(
+                PasskeyRequest(
+                    rpId = wanted.rpId,
+                    userName = wanted.userName,
+                    displayName = wanted.displayName,
+                    userHandle = wanted.userId,
+                    clientDataHash = clientData.hash,
+                    algorithms = wanted.algorithms,
+                    excluded = wanted.excluded,
+                ),
+            )
+            val made = outcome.registration
             when {
-                !wanted.takesEs256 -> PendingIntentHandler.setCreateCredentialException(
-                    result, CreatePublicKeyCredentialDomException(NotSupportedError(), getString(R.string.passkey_failed)),
+                outcome.outcome == "unsupported" -> PendingIntentHandler.setCreateCredentialException(
+                    result, CreatePublicKeyCredentialDomException(NotSupportedError(), outcome.message.ifBlank { getString(R.string.passkey_failed) }),
                 )
-                wanted.excluded.isNotEmpty() && passkeyExists(wanted.rpId, wanted.excluded) -> PendingIntentHandler.setCreateCredentialException(
-                    result, CreatePublicKeyCredentialDomException(InvalidStateError(), getString(R.string.passkey_exists)),
+                outcome.outcome == "excluded" -> PendingIntentHandler.setCreateCredentialException(
+                    result, CreatePublicKeyCredentialDomException(InvalidStateError(), outcome.message.ifBlank { getString(R.string.passkey_exists) }),
                 )
+                made == null -> error("no passkey made: ${outcome.outcome}")
                 else -> {
-                    val clientData = WebAuthn.clientData("webauthn.create", wanted.challenge, request.callingAppInfo, asked.clientDataHash)
-                    val made = passkeyCreate(wanted.rpId, wanted.userName, wanted.displayName, wanted.userId, clientData.hash)
                     Session.reload()
                     Session.touch()
                     PendingIntentHandler.setCreateCredentialResponse(

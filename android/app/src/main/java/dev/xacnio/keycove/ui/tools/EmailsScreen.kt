@@ -23,7 +23,7 @@ import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material3.AlertDialog
+import dev.xacnio.keycove.ui.GlassAlertDialog as AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -35,7 +35,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -60,71 +59,27 @@ import dev.xacnio.keycove.ui.Palette
 import dev.xacnio.keycove.ui.Panel
 import dev.xacnio.keycove.ui.rememberToast
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.keycove_mobile.BreachInfo
 import uniffi.keycove_mobile.EmailEntry
+import uniffi.keycove_mobile.EmailProgress
 import uniffi.keycove_mobile.KeycoveException
 import uniffi.keycove_mobile.emailAddresses
-import uniffi.keycove_mobile.parseEmailBreaches
-import uniffi.keycove_mobile.vaultId
-import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
-import java.net.URLEncoder
+import uniffi.keycove_mobile.emailCheckRun
+import uniffi.keycove_mobile.emailRemaining
+import uniffi.keycove_mobile.emailResults
 import java.text.NumberFormat
 
 /** What the breach check found for one address. `null` breaches: it couldn't be checked. */
 private class Outcome(val breaches: List<BreachInfo>?)
 
-/** XposedOrNot said to slow down; [seconds] until it takes questions again, when it said. */
-private class Limited(val seconds: Long?) : IOException("limited")
-
 /**
- * The answers of the checks so far, kept while the app runs and the same vault is open, so a
- * check stopped by the hourly limit goes on later from where it stopped.
+ * The library's answers so far for the open vault (it keeps them while the app runs, so a check
+ * stopped by the hourly limit goes on later from where it stopped).
  */
-private object EmailMemory {
-    var vault: String? = null
-    val results = mutableStateMapOf<String, Outcome>()
-
-    fun ensure() {
-        val current = vaultId()
-        if (vault != current) {
-            results.clear()
-            vault = current
-        }
-    }
-}
-
-/** Two requests a second at most, as XposedOrNot's free tier asks. */
-private const val PAUSE_MS = 700L
-
-/** One address's breaches from XposedOrNot. The address itself is sent: it has no hashed lookup. */
-private fun fetchBreaches(address: String): List<BreachInfo> {
-    val query = URLEncoder.encode(address.trim(), "UTF-8").replace("+", "%20")
-    val connection = URL("https://api.xposedornot.com/v1/breach-analytics?email=$query").openConnection() as HttpURLConnection
-    return try {
-        connection.connectTimeout = 15_000
-        connection.readTimeout = 20_000
-        connection.useCaches = false
-        connection.setRequestProperty("Accept", "application/json")
-        connection.setRequestProperty("User-Agent", "Keycove-Android")
-        when (val code = connection.responseCode) {
-            429 -> throw Limited(connection.getHeaderField("Retry-After")?.trim()?.toLongOrNull())
-            // How it says "no data found".
-            404 -> emptyList()
-            in 200..299 -> {
-                val body = connection.inputStream.bufferedReader().use { it.readText() }
-                parseEmailBreaches(body) ?: throw IOException("unreadable answer")
-            }
-            else -> throw IOException("HTTP $code")
-        }
-    } finally {
-        connection.disconnect()
-    }
-}
+private fun keptResults(): Map<String, Outcome> =
+    runCatching { emailResults() }.getOrDefault(emptyList()).associate { it.address to Outcome(it.breaches) }
 
 /** Every email address in the vault, the items using each, and (when asked) their breaches. */
 @Composable
@@ -140,13 +95,9 @@ fun EmailsScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
     var progress by remember { mutableStateOf(0 to 0) }
     var asking by remember { mutableStateOf<List<String>?>(null) }
     val expanded = remember { mutableStateListOf<String>() }
-    remember { EmailMemory.ensure() }
-    val results = EmailMemory.results
+    var results by remember { mutableStateOf(keptResults()) }
 
     val loadFailed = stringResource(R.string.tools_emails_load_failed)
-    val checkFailed = stringResource(R.string.tools_emails_check_failed)
-    val limitedLater = stringResource(R.string.tools_emails_limited)
-    val noneFound = stringResource(R.string.tools_emails_none_found)
     val copied = stringResource(R.string.copied)
 
     suspend fun load() {
@@ -167,28 +118,28 @@ fun EmailsScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
         error = null
         progress = 0 to addresses.size
         scope.launch {
-            var foundAny = false
             try {
-                for ((index, address) in addresses.withIndex()) {
-                    if (index > 0) delay(PAUSE_MS)
-                    try {
-                        val breaches = withContext(Dispatchers.IO) { fetchBreaches(address) }
-                        foundAny = foundAny || breaches.isNotEmpty()
-                        results[address] = Outcome(breaches)
-                    } catch (limited: Limited) {
-                        // Every later address would hit the same limit.
-                        val minutes = limited.seconds?.let { ((it + 59) / 60).coerceAtLeast(1) }
-                        error = if (minutes != null) context.resources.getQuantityString(R.plurals.tools_emails_limited_in, minutes.toInt(), minutes.toInt()) else limitedLater
-                        break
-                    } catch (failed: kotlinx.coroutines.CancellationException) {
-                        throw failed
-                    } catch (failed: Exception) {
-                        results[address] = Outcome(null)
-                        error = checkFailed.format(failed.message ?: failed.javaClass.simpleName)
-                    }
-                    progress = (index + 1) to addresses.size
+                // The library asks XposedOrNot one address at a time, paced to its free tier, and
+                // stops at its limit; each answer is kept there. Leaving the screen stops it.
+                val job = coroutineContext[kotlinx.coroutines.Job]
+                val run = withContext(Dispatchers.IO) {
+                    emailCheckRun(
+                        addresses,
+                        object : EmailProgress {
+                            override fun checked(address: String, done: UInt, total: UInt): Boolean {
+                                scope.launch {
+                                    progress = done.toInt() to total.toInt()
+                                    results = keptResults()
+                                }
+                                return job?.isActive != false
+                            }
+                        },
+                    )
                 }
-                if (!foundAny && error == null && addresses.size > 1) toast(noneFound)
+                results = keptResults()
+                // The library's whole text, translated (the limit with its minutes, a failure, none found).
+                error = run.message.takeIf { run.problem }
+                if (!run.problem && run.noneFound) run.message?.let(toast)
             } finally {
                 checking = false
             }
@@ -218,7 +169,8 @@ fun EmailsScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
 
     FormScreen(stringResource(R.string.tools_emails_title), onBack) {
         val shown = list.orEmpty()
-        val unchecked = shown.map { it.address }.filter { results[it]?.breaches == null }
+        // "Check the rest" (never asked, or couldn't be checked), else "Check again" with all.
+        val unchecked = remember(shown, results) { runCatching { emailRemaining(shown.map { it.address }) }.getOrDefault(emptyList()) }
         val checked = shown.size - unchecked.size
         val breached = shown.count { results[it.address]?.breaches?.isNotEmpty() == true }
         Text(stringResource(R.string.tools_emails_intro), color = Palette.Mute, style = MaterialTheme.typography.bodySmall)
@@ -375,7 +327,7 @@ private fun EmailRow(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        ItemTile(used.item.title, used.item.kind, size = 30.dp)
+                        ItemTile(used.item, size = 30.dp)
                         Text(
                             used.item.title.ifBlank { stringResource(R.string.untitled) },
                             modifier = Modifier.weight(1f),

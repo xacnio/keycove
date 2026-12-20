@@ -12,6 +12,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -63,7 +64,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -82,7 +86,8 @@ import uniffi.keycove_mobile.isBackup
 import uniffi.keycove_mobile.joinFromBackup
 import uniffi.keycove_mobile.joinFromBackupPasswordOnly
 import uniffi.keycove_mobile.normalizeSecretKey
-import uniffi.keycove_mobile.passwordStrength
+import uniffi.keycove_mobile.checkNewMasterPassword
+import uniffi.keycove_mobile.newPasswordRules
 import uniffi.keycove_mobile.unlockPasswordOnly
 import uniffi.keycove_mobile.vaultNeedsSecretKey
 import android.graphics.Bitmap
@@ -96,6 +101,7 @@ import androidx.compose.material.icons.outlined.CheckBoxOutlineBlank
 import androidx.compose.material.icons.outlined.RadioButtonChecked
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import java.io.ByteArrayOutputStream
+import uniffi.keycove_mobile.passwordRating
 
 /** The app icon chosen in the settings, as the home screen shows it. */
 @Composable
@@ -149,7 +155,7 @@ fun LazyFormScreen(
 
 /** A screen with a title, scrolling content, above the keyboard. */
 @Composable
-fun FormScreen(title: String, onBack: (() -> Unit)?, content: @Composable () -> Unit) {
+fun FormScreen(title: String, onBack: (() -> Unit)?, scrollable: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
     onBack?.let { BackHandler(onBack = it) }
     Backdrop {
         Column(
@@ -169,15 +175,26 @@ fun FormScreen(title: String, onBack: (() -> Unit)?, content: @Composable () -> 
                 }
                 Text(title, style = MaterialTheme.typography.titleLarge.copy(shadow = TextLift))
             }
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                content()
-                Spacer(Modifier.height(24.dp + LocalBarRoom.current))
+            if (scrollable) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    content()
+                    Spacer(Modifier.height(24.dp + LocalBarRoom.current))
+                }
+            } else {
+                // Fills the screen down to the floating bar; the content lays itself out in it.
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 16.dp + LocalBarRoom.current),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    content = content,
+                )
             }
         }
     }
@@ -191,6 +208,7 @@ fun SetupFlow() {
         "create" -> CreateScreen(onBack = { step = "welcome" }, onCreated = { key ->
             // A password-only vault has no Secret Key to show: straight into the vault.
             if (key == null) {
+                Onboarding.setupFinished()
                 Session.refresh()
             } else {
                 secretKey = key
@@ -199,6 +217,7 @@ fun SetupFlow() {
         })
         "key" -> SecretKeyScreen(secretKey) {
             secretKey = ""
+            Onboarding.setupFinished()
             Session.refresh()
         }
         "restore" -> RestoreScreen(onBack = { step = "welcome" })
@@ -233,6 +252,8 @@ private fun WelcomeScreen(onCreate: () -> Unit, onRestore: () -> Unit) {
             PrimaryButton(stringResource(R.string.create_vault), onCreate, Modifier.fillMaxWidth())
             Spacer(Modifier.height(10.dp))
             QuietButton(stringResource(R.string.have_keycove), onRestore, Modifier.fillMaxWidth())
+            // A new profile's setup can be given up, back to the profile it was added from.
+            CancelSetupButton(Modifier.fillMaxWidth().padding(top = 4.dp))
         }
     }
 }
@@ -246,11 +267,14 @@ private fun CreateScreen(onBack: () -> Unit, onCreated: (String?) -> Unit) {
     // Default to the strongest: a Secret Key plus the password. "Password only" is the opt-in.
     var passwordOnly by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val tooShort = password.length < 8
-    // With no Secret Key, the password is the whole defence: demand at least a fair one (2 of 4).
-    val tooWeak = passwordOnly && passwordStrength(password).toInt() < 2
-    val blocked = tooShort || tooWeak
+    // The library's rules for a new master password (at least 10 characters; with no Secret Key
+    // also at least a fair one) and its words for what is wrong; creating checks them again.
+    val problem = remember(password, passwordOnly) { checkNewMasterPassword(password.toByteArray(), password.toByteArray(), passwordOnly) }
+    val blocked = problem != null
     val mismatch = again.isNotEmpty() && again != password
+    val mismatchText = remember(password, again, passwordOnly) {
+        checkNewMasterPassword(password.toByteArray(), again.toByteArray(), passwordOnly)?.takeIf { it.key == "mismatch" }?.message
+    }
     val create = {
         if (!blocked && !mismatch && again == password && !busy) {
             busy = true
@@ -294,15 +318,14 @@ private fun CreateScreen(onBack: () -> Unit, onCreated: (String?) -> Unit) {
                 password, { password = it; error = null }, stringResource(R.string.master_password), secret = true,
                 imeAction = ImeAction.Done, onDone = next,
             )
-            if (password.isNotEmpty()) StrengthBar(passwordStrength(password).toInt())
+            if (password.isNotEmpty()) StrengthBar(remember(password) { passwordRating(password) })
+            val minChars = remember { newPasswordRules().masterMinChars.toInt() }
             Text(
-                stringResource(
-                    when {
-                        tooShort -> R.string.password_min
-                        tooWeak -> R.string.password_weak_only
-                        else -> R.string.password_note
-                    },
-                ),
+                when {
+                    password.isEmpty() -> stringResource(R.string.password_min_chars, minChars)
+                    problem != null -> problem.message
+                    else -> stringResource(R.string.password_note)
+                },
                 color = Palette.Dim, style = MaterialTheme.typography.bodySmall.copy(shadow = TextLift),
             )
             PrimaryButton(stringResource(R.string.setup_continue), next, Modifier.fillMaxWidth(), enabled = !blocked)
@@ -313,7 +336,7 @@ private fun CreateScreen(onBack: () -> Unit, onCreated: (String?) -> Unit) {
             KcField(
                 again, { again = it }, stringResource(R.string.master_password_again), Modifier.focusRequester(focus), secret = true,
                 imeAction = ImeAction.Done, onDone = create,
-                error = if (mismatch) stringResource(R.string.passwords_differ) else error,
+                error = if (mismatch) mismatchText ?: stringResource(R.string.passwords_differ) else error,
             )
             PrimaryButton(
                 stringResource(R.string.create), create, Modifier.fillMaxWidth(),
@@ -424,7 +447,7 @@ private fun StepDots(step: Int, total: Int) {
                         .weight(1f)
                         .height(4.dp)
                         .clip(CircleShape)
-                        .background(if (index <= step) Palette.Accent else Color.White.copy(alpha = 0.18f)),
+                        .background(if (index <= step) Palette.Accent else Palette.ink(0.18f)),
                 )
             }
         }
@@ -509,6 +532,8 @@ private fun RestoreScreen(onBack: () -> Unit) {
     var file by remember { mutableStateOf<ByteArray?>(null) }
     // From a sync provider: every vault in the account, newest first (file is the first one's).
     var vaults by remember { mutableStateOf<List<CloudSync.Found>>(emptyList()) }
+    // The one picked among them (the newest at first): tried first, the others after it.
+    var chosen by remember { mutableStateOf(0) }
     var fileName by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var secretKey by remember { mutableStateOf("") }
@@ -553,12 +578,9 @@ private fun RestoreScreen(onBack: () -> Unit) {
                     error = if (provider == Provider.ICloud) noAppleVault else noVault
                 } else {
                     vaults = found
+                    chosen = 0
                     file = newest.snapshot
-                    val synced = runCatching {
-                        android.text.format.DateUtils.getRelativeTimeSpanString(
-                            java.time.Instant.parse(newest.modified).toEpochMilli(), System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS,
-                        ).toString()
-                    }.getOrDefault("")
+                    val synced = syncedAgo(newest.modified)
                     fileName = if (found.size > 1) {
                         context.resources.getQuantityString(R.plurals.drive_found_many, found.size, found.size)
                     } else {
@@ -570,7 +592,7 @@ private fun RestoreScreen(onBack: () -> Unit) {
                     stage = 2
                 }
             } catch (failed: Exception) {
-                error = CloudSync.describe(failed)
+                error = CloudSync.errorText(failed)
             }
             finding = null
         }
@@ -602,37 +624,58 @@ private fun RestoreScreen(onBack: () -> Unit) {
             },
         )
     }
-    // Whether the found vault is protected by a Secret Key, so we know whether to ask for one.
-    val needsKey = remember(file) { file?.let { backupNeedsSecretKey(it) } ?: true }
+    // Several vaults in the account: the person picks one (masked names), the others stay a fallback.
+    val picking = source != null && vaults.size > 1
+    // The vaults to try, the chosen one first, each with whether a Secret Key protects it.
+    val tries: List<Pair<ByteArray, Boolean>> = remember(file, vaults, chosen, source) {
+        if (source != null && vaults.isNotEmpty()) {
+            val first = vaults.getOrElse(chosen) { vaults.first() }
+            (listOf(first) + vaults.filter { it !== first }).map { it.snapshot to it.needsSecretKey }
+        } else {
+            listOfNotNull(file?.let { it to backupNeedsSecretKey(it) })
+        }
+    }
+    // The key field shows when the chosen vault needs one (without a picker: when any of them does);
+    // it may stay empty while some vault opens with the password alone.
+    val needsKey = if (picking) tries.first().second else tries.isEmpty() || tries.any { it.second }
+    val keyRequired = tries.isEmpty() || tries.all { it.second }
     val restore = restore@{
-        val bytes = file ?: return@restore
-        // A two-secret vault needs its key; a password-only one is opened by the password alone.
-        val key = if (needsKey) normalizeSecretKey(secretKey) else null
-        if (needsKey && key == null) {
+        if (file == null || busy) return@restore
+        val typed = secretKey.takeIf { needsKey && it.isNotBlank() }
+        val key = typed?.let { normalizeSecretKey(it) }
+        if ((typed != null && key == null) || (key == null && keyRequired)) {
             error = badKey
             return@restore
         }
+        val candidates = tries
+        val secret = password
         busy = true
         scope.launch {
             try {
-                val candidates = if (source != null && vaults.isNotEmpty()) vaults.map { it.snapshot } else listOf(bytes)
-                Session.work {
+                // A two-secret vault needs its key; a password-only one is opened by the password alone.
+                var failure: KeycoveException? = null
+                val usedKey: Boolean? = Session.work {
                     // The first vault these credentials open; wrong for all of them: the last error.
-                    var failure: KeycoveException? = null
-                    for (candidate in candidates) {
+                    for ((candidate, needs) in candidates) {
+                        if (needs && key == null) continue
                         try {
-                            if (key != null) joinFromBackup(candidate, password.toByteArray(), key)
-                            else joinFromBackupPasswordOnly(candidate, password.toByteArray())
-                            failure = null
-                            break
+                            if (needs) joinFromBackup(candidate, secret.toByteArray(), key!!)
+                            else joinFromBackupPasswordOnly(candidate, secret.toByteArray())
+                            return@work needs
                         } catch (wrong: KeycoveException.WrongCredentials) {
                             failure = wrong
                         }
                     }
-                    failure?.let { throw it }
+                    null
                 }
-                key?.let { Keys.saveSecretKey(it) }
+                if (usedKey == null) {
+                    error = failure?.message ?: badKey
+                    busy = false
+                    return@launch
+                }
+                if (usedKey) key?.let { Keys.saveSecretKey(it) }
                 source?.let { CloudSync.joined(it) }
+                Onboarding.setupFinished()
                 Session.refresh()
             } catch (failed: KeycoveException) {
                 error = failed.message
@@ -705,6 +748,17 @@ private fun RestoreScreen(onBack: () -> Unit) {
                 busy = false,
                 enabled = !busy,
             ) { stage = 1; error = null }
+            if (picking) {
+                Text(stringResource(R.string.join_pick_title), style = MaterialTheme.typography.titleMedium.copy(shadow = TextLift))
+                Text(stringResource(R.string.join_pick_text), color = Palette.Dim, style = MaterialTheme.typography.bodySmall.copy(shadow = TextLift))
+                vaults.forEachIndexed { index, vault ->
+                    VaultPickRow(vault, selected = index == chosen, enabled = !busy) {
+                        chosen = index
+                        file = vault.snapshot
+                        error = null
+                    }
+                }
+            }
             KcField(
                 password, { password = it; error = null }, stringResource(R.string.master_password), secret = true,
                 imeAction = if (needsKey) ImeAction.Next else ImeAction.Done, onDone = if (needsKey) null else restore,
@@ -718,9 +772,70 @@ private fun RestoreScreen(onBack: () -> Unit) {
             }
             PrimaryButton(
                 stringResource(R.string.restore), restore, Modifier.fillMaxWidth(),
-                enabled = file != null && password.isNotEmpty() && (!needsKey || secretKey.isNotBlank()), busy = busy,
+                enabled = file != null && password.isNotEmpty() && (!keyRequired || secretKey.isNotBlank()), busy = busy,
             )
         }
+    }
+}
+
+/** "3 hours ago" for an RFC 3339 time; empty when it can't be read. */
+private fun syncedAgo(modified: String): String = runCatching {
+    android.text.format.DateUtils.getRelativeTimeSpanString(
+        java.time.Instant.parse(modified).toEpochMilli(), System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS,
+    ).toString()
+}.getOrDefault("")
+
+/**
+ * One vault found in the account, to pick when there are several: its profile's colour, its
+ * masked name ("Unnamed vault" when no device wrote one), when it last synced and on how many
+ * devices, and whether it needs a Secret Key.
+ */
+@Composable
+private fun VaultPickRow(vault: CloudSync.Found, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .glass(FieldShape)
+            .border(1.dp, if (selected) Palette.Accent else Color.Transparent, FieldShape)
+            .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
+            .padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        val dot = vault.color?.let { Color(0xFF000000.toInt() or it.toInt()) }
+        Box(
+            Modifier
+                .size(12.dp)
+                .clip(CircleShape)
+                .background(dot ?: Palette.Dim.copy(alpha = 0.3f)),
+        )
+        Column(Modifier.weight(1f)) {
+            val label = vault.label?.takeIf { it.isNotBlank() }
+            Text(
+                label ?: stringResource(R.string.join_unnamed_vault),
+                color = if (label != null) Color.Unspecified else Palette.Dim,
+                style = MaterialTheme.typography.titleSmall.copy(shadow = TextLift),
+            )
+            Text(
+                pluralStringResource(R.plurals.join_vault_detail, vault.devices, syncedAgo(vault.modified), vault.devices),
+                color = Palette.Dim, style = MaterialTheme.typography.bodySmall.copy(shadow = TextLift),
+            )
+        }
+        if (vault.needsSecretKey) {
+            Text(
+                stringResource(R.string.secret_key),
+                color = Palette.AccentText,
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(Palette.Accent.copy(alpha = 0.15f))
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+            )
+        }
+        Icon(
+            if (selected) Icons.Outlined.RadioButtonChecked else Icons.Outlined.RadioButtonUnchecked,
+            null, tint = if (selected) Palette.AccentText else Palette.Dim,
+        )
     }
 }
 
@@ -821,6 +936,8 @@ fun UnlockScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Spacer(Modifier.height(if (compact) 8.dp else 72.dp))
+            // With more than one profile: which vault this is, and the way to another.
+            if (!compact) ProfileSwitcher(Modifier.padding(bottom = 20.dp))
             Logo(if (compact) 54 else 68)
             Spacer(Modifier.height(if (compact) 14.dp else 20.dp))
             Text(stringResource(R.string.welcome_back), style = MaterialTheme.typography.headlineSmall.copy(shadow = TextLift))

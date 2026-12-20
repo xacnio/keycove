@@ -26,6 +26,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Sort
+import androidx.compose.material.icons.outlined.Alarm
+import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Email
@@ -36,7 +38,7 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Star
-import androidx.compose.material3.DropdownMenu
+import dev.xacnio.keycove.ui.GlassDropdownMenu as DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -86,11 +88,19 @@ import dev.xacnio.keycove.ui.home.ExpiryTag
 import dev.xacnio.keycove.ui.home.FavoriteColor
 import dev.xacnio.keycove.ui.home.HomeRow
 import dev.xacnio.keycove.ui.home.siteRows
+import dev.xacnio.keycove.ui.home.rememberSiteGroups
+import dev.xacnio.keycove.Look
 import dev.xacnio.keycove.ui.home.ItemBadge
 import dev.xacnio.keycove.ui.home.Kinds
 import dev.xacnio.keycove.ui.home.RowActions
 import dev.xacnio.keycove.ui.home.SectionInfo
-import dev.xacnio.keycove.ui.home.cardWidth
+import dev.xacnio.keycove.ui.home.of
+import dev.xacnio.keycove.ui.home.rememberCounts
+import dev.xacnio.keycove.ui.home.rememberListed
+import uniffi.keycove_mobile.ListFilter
+import dev.xacnio.keycove.ui.home.Selection
+import dev.xacnio.keycove.ui.home.SelectionTopBarSwap
+import dev.xacnio.keycove.ui.home.rememberSelection
 import dev.xacnio.keycove.ui.home.glyphIcon
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -101,45 +111,17 @@ import uniffi.keycove_mobile.lockedCount
 import uniffi.keycove_mobile.restoreItem
 import uniffi.keycove_mobile.sectionState
 import uniffi.keycove_mobile.setFavorite
+import uniffi.keycove_mobile.setItemsArchived
 import uniffi.keycove_mobile.trashItem
 import uniffi.keycove_mobile.trashedItems
+import uniffi.keycove_mobile.hostOf
 
-/** Whether the item fits a search: title, subtitle, sites, apps and tags. */
-fun Item.fits(query: String): Boolean {
-    val words = query.trim().lowercase().split(' ').filter { it.isNotEmpty() }
-    if (words.isEmpty()) return true
-    val haystack = buildString {
-        append(title.lowercase()).append(' ').append(subtitle.lowercase())
-        urls.forEach { append(' ').append(it.lowercase()) }
-        packages.forEach { append(' ').append(it.lowercase()) }
-        tags.forEach { append(' ').append(it.lowercase()) }
-    }
-    return words.all { it in haystack }
-}
-
-/** Which cards the card list shows, as on desktop. */
-internal enum class CardFilter(val label: Int) {
-    All(R.string.home_card_all),
-    Credit(R.string.home_card_credit),
-    Debit(R.string.home_card_debit),
-    Virtual(R.string.home_card_virtual),
-    ;
-
-    fun keeps(item: Item): Boolean {
-        val card = item.card ?: return this == All
-        return when (this) {
-            All -> true
-            Credit -> card.kind == "credit" || card.kind == "charge"
-            Debit -> card.kind == "debit" || card.kind == "prepaid"
-            Virtual -> card.virtualCard == true
-        }
-    }
-}
-
-internal fun sorted(items: List<Item>, sort: String): List<Item> = when (sort) {
-    Category.SORT_NAME -> items.sortedBy { it.title.lowercase() }
-    Category.SORT_CHANGED -> items.sortedByDescending { it.updatedAt }
-    else -> items.sortedByDescending { if (it.usedAt > 0) it.usedAt else it.updatedAt }
+/** Which cards the card list shows, by the library's keys (it decides which cards each takes). */
+internal enum class CardFilter(val key: String, val label: Int) {
+    All("all", R.string.home_card_all),
+    Credit("credit", R.string.home_card_credit),
+    Debit("debit", R.string.home_card_debit),
+    Virtual("virtual", R.string.home_card_virtual),
 }
 
 /** The protected section and the trash as home shows them; read again on resume and whenever items change. */
@@ -177,14 +159,19 @@ internal fun rememberPlaces(all: List<Item>): Pair<SectionInfo, Int> {
     return section to trashCount
 }
 
-/** What a list's rows do: open, star, and move to the trash with Undo in [snackbar]. */
+/**
+ * What a list's rows do: open, star, archive, and move to the trash with Undo in [snackbar];
+ * with a [selection], the rows can be chosen for the actions on many.
+ */
 @Composable
-internal fun rememberRowActions(onOpen: (Item) -> Unit, snackbar: SnackbarHostState): RowActions {
+internal fun rememberRowActions(onOpen: (Item) -> Unit, snackbar: SnackbarHostState, selection: Selection? = null): RowActions {
     val context = LocalContext.current
     val toast = rememberToast(context)
     val scope = rememberCoroutineScope()
     val movedText = stringResource(R.string.home_moved_to_trash)
     val undoText = stringResource(R.string.home_undo)
+    val archivedText = stringResource(R.string.archived_toast)
+    val unarchivedText = stringResource(R.string.unarchived_toast)
     return RowActions(
         open = onOpen,
         favorite = { item ->
@@ -216,6 +203,16 @@ internal fun rememberRowActions(onOpen: (Item) -> Unit, snackbar: SnackbarHostSt
             }
         },
         toast = toast,
+        archive = { item ->
+            try {
+                setItemsArchived(listOf(item.id), !item.archived)
+                Session.reload()
+                toast(if (item.archived) unarchivedText else archivedText)
+            } catch (failed: KeycoveException) {
+                toast(failed.message.orEmpty())
+            }
+        },
+        selection = selection,
     )
 }
 
@@ -255,10 +252,14 @@ fun VaultHome(
     var adding by rememberSaveable { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     val (section, trashCount) = rememberPlaces(all)
-    val actions = rememberRowActions(onOpen, snackbar)
+    val selection = rememberSelection()
+    val actions = rememberRowActions(onOpen, snackbar, selection)
     val searching = query.isNotBlank()
-    val results = remember(all, query, sort) { if (searching) sorted(all.filter { it.fits(query) }, sort) else emptyList() }
-    val recent = remember(all) { sorted(all, Category.SORT_USED).take(5) }
+    // Everything the search finds, and the few used last: both from the library, off the main thread.
+    val results = rememberListed(if (searching) ListFilter(Category.ALL, query, sort, CardFilter.All.key, null) else null)
+    val recent = rememberListed(ListFilter(Category.ALL, "", Category.SORT_USED, CardFilter.All.key, 5u))
+    // The search's site groups: open while it searches, as the lists' own searches.
+    val siteGroups = rememberSiteGroups("search", query)
     val listState = rememberLazyListState()
     val haze = remember { HazeState() }
     ScrollToTopOn("$searching|$sort", listState)
@@ -281,13 +282,21 @@ fun VaultHome(
 
     Backdrop {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            Row(
+            SelectionTopBarSwap(selection, if (searching) results else recent) { Row(
                 Modifier.fillMaxWidth().padding(start = 20.dp, end = 4.dp, top = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Logo(30)
                 Spacer(Modifier.size(10.dp))
-                Text("Keycove", style = MaterialTheme.typography.titleLarge.copy(shadow = TextLift), modifier = Modifier.weight(1f))
+                // With more than one profile, the open one (and the way to another) in the name's place.
+                val profiles by dev.xacnio.keycove.Profiles.list.collectAsState()
+                Box(Modifier.weight(1f)) {
+                    if (profiles.size > 1) {
+                        ProfileSwitcher()
+                    } else {
+                        Text("Keycove", style = MaterialTheme.typography.titleLarge.copy(shadow = TextLift))
+                    }
+                }
                 SyncButton(onSettings = { onNavigate("settings:sync") })
                 IconButton(onClick = { Session.lock() }) {
                     Icon(Icons.Outlined.Lock, contentDescription = stringResource(R.string.lock), tint = Palette.Dim)
@@ -298,7 +307,7 @@ fun VaultHome(
                     }
                     OverflowMenu(menu, { menu = false }, section, trashCount, onNavigate)
                 }
-            }
+            } }
             SearchBar(
                 query,
                 { query = it },
@@ -321,7 +330,7 @@ fun VaultHome(
                         contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 4.dp, bottom = listBottomRoom()),
                     ) {
                         if (searching) {
-                            siteRows(results, openAll = true, actions, codes = false) { }
+                            siteRows(results, Look.groupSites, siteGroups, searching = true, actions, codes = false) { site -> onNavigate("site:$site") }
                             if (results.isEmpty()) {
                                 item(key = "empty") { EmptyList(all.isEmpty(), true) }
                             }
@@ -331,7 +340,7 @@ fun VaultHome(
                             }
                             item(key = "grid") {
                                 Column(Modifier.padding(horizontal = 8.dp)) {
-                                    CategoryGrid(all, section, trashCount, onPick = { onNavigate("list:$it") }, onNavigate = onNavigate)
+                                    CategoryGrid(section, trashCount, onPick = { onNavigate("list:$it") }, onNavigate = onNavigate)
                                 }
                             }
                             if (all.isEmpty()) {
@@ -346,6 +355,7 @@ fun VaultHome(
                     }
                 }
                 FastScroller(listState, bottomPadding = listBottomRoom(), label = if (searching && sort == Category.SORT_NAME) letterOf(results) else null)
+                // While choosing many, the floating bar slides away (the actions are in the top bar).
                 ListOverlay(
                     snackbar,
                     haze,
@@ -361,6 +371,7 @@ fun VaultHome(
                     },
                     onAdd = { adding = true },
                     onNavigate = { route -> if (route == "settings") onSettings() else onNavigate(route) },
+                    showBar = !selection.active,
                 )
             }
         }
@@ -377,9 +388,9 @@ fun VaultHome(
     }
 }
 
-/** What the list shows and how many, and how it is sorted. */
+/** What the list shows and how many, and how it is sorted; Favorites and a tag's list also offer their own order ([custom]). */
 @Composable
-internal fun ListHeader(label: String, count: Int, sort: String, onSort: (String) -> Unit) {
+internal fun ListHeader(label: String, count: Int, sort: String, custom: Boolean = false, onSort: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp),
@@ -399,7 +410,8 @@ internal fun ListHeader(label: String, count: Int, sort: String, onSort: (String
                 Text(sortLabel(sort), color = Palette.Dim, style = MaterialTheme.typography.labelMedium)
             }
             DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = Palette.Raised, shape = RoundedCornerShape(14.dp)) {
-                listOf(Category.SORT_USED, Category.SORT_CHANGED, Category.SORT_NAME).forEach { option ->
+                val options = listOf(Category.SORT_USED, Category.SORT_CHANGED, Category.SORT_NAME)
+                (if (custom) options + Category.SORT_CUSTOM else options).forEach { option ->
                     DropdownMenuItem(
                         text = { Text(sortLabel(option), color = Palette.Text) },
                         trailingIcon = { if (option == sort) Icon(Icons.Outlined.Check, null, tint = Palette.AccentText) },
@@ -419,11 +431,12 @@ private fun sortLabel(sort: String): String = stringResource(
     when (sort) {
         Category.SORT_NAME -> R.string.home_sort_name
         Category.SORT_CHANGED -> R.string.home_sort_changed
+        Category.SORT_CUSTOM -> R.string.home_sort_custom
         else -> R.string.home_sort_used
     },
 )
 
-/** The tools behind ⋮: the generator, the security check, the protected section, the trash. */
+/** The tools behind ⋮: the generator, the security check, the protected section, the archive, the trash. */
 @Composable
 internal fun OverflowMenu(expanded: Boolean, onDismiss: () -> Unit, section: SectionInfo, trashCount: Int, onNavigate: (String) -> Unit) {
     val context = LocalContext.current
@@ -472,6 +485,8 @@ internal fun OverflowMenu(expanded: Boolean, onDismiss: () -> Unit, section: Sec
             )
         }
         HorizontalDivider(color = Palette.Line)
+        val archived = rememberCounts().of(Category.ARCHIVE)
+        entry(Icons.Outlined.Archive, Palette.Dim, stringResource(R.string.archive), "archive", archived.takeIf { it > 0 }?.toString())
         entry(glyphIcon("Trash"), Palette.Dim, stringResource(R.string.home_trash), "trash", trashCount.takeIf { it > 0 }?.toString())
     }
 }
@@ -530,6 +545,8 @@ fun ItemRow(
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
+    // A reminder due (or due within a week) shows as a small clock in the danger (or warn) colour.
+    val renewal = Session.renewalStates.collectAsState().value[item.id]
     Row(
         Modifier
             .fillMaxWidth()
@@ -539,8 +556,8 @@ fun ItemRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        // Cards are wider than the square tiles; every row keeps the same slot so titles line up.
-        Box(Modifier.width(if (item.kind == "card" && item.card != null) cardWidth(40.dp) else 40.dp), contentAlignment = Alignment.Center) {
+        // Every badge, cards included, is the same square, so titles line up.
+        Box(Modifier.width(40.dp), contentAlignment = Alignment.Center) {
             ItemBadge(item, 40.dp)
         }
         Column(Modifier.weight(1f)) {
@@ -554,6 +571,9 @@ fun ItemRow(
                 )
                 if (item.favorite) Icon(Icons.Outlined.Star, stringResource(R.string.favorite), tint = FavoriteColor, modifier = Modifier.size(14.dp))
                 if (item.hasTotp) Icon(Icons.Outlined.Schedule, stringResource(R.string.one_time_code), tint = Palette.AccentText, modifier = Modifier.size(14.dp))
+                if (renewal == "due" || renewal == "soon") {
+                    Icon(Icons.Outlined.Alarm, stringResource(R.string.renewal), tint = if (renewal == "due") Palette.Danger else Palette.Warn, modifier = Modifier.size(14.dp))
+                }
                 ExpiryTag(item.expiry)
             }
             val card = item.card
@@ -576,9 +596,6 @@ fun ItemRow(
         trailing?.invoke()
     }
 }
-
-fun hostOf(url: String): String =
-    url.substringAfter("://").substringBefore('/').substringBefore('?').removePrefix("www.")
 
 @Composable
 internal fun AutofillBanner(onSettings: () -> Unit) {

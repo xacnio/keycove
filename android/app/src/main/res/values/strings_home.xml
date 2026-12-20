@@ -7,13 +7,11 @@
     <string name="home_trash">Trash</string>
     <string name="home_categories">Categories</string>
     <string name="home_technical">Technical</string>
-    <string name="home_tags">Tags</string>
     <string name="home_tools">Tools</string>
     <string name="home_more">More</string>
     <string name="home_protected">Protected</string>
     <string name="home_protected_section">Protected section</string>
     <string name="home_locked">Locked</string>
-    <string name="home_unlocked">Unlocked</string>
     <string name="home_unlock">Unlock</string>
     <string name="home_lock_section">Lock the protected section</string>
     <string name="home_section_locked">Protected section locked</string>
@@ -26,6 +24,7 @@
     <string name="home_sort_used">Recently used</string>
     <string name="home_sort_changed">Recently changed</string>
     <string name="home_sort_name">A–Z</string>
+    <string name="home_sort_custom">Custom order</string>
     <string name="home_card_all">All</string>
     <string name="home_card_credit">Credit</string>
     <string name="home_card_debit">Debit</string>
@@ -54,7 +53,23 @@
 
     <!-- New item -->
     <string name="home_new_item">New item</string>
-    <string name="home_new_item_hint">What do you want to keep?</string>
+    <string name="home_new_item_hint">What are you saving?</string>
+    <string name="home_everyday">Everyday</string>
+    <!-- What each kind is for, under its name on the new item cards (the desktop's blurbs). -->
+    <string name="kind_blurb_login">A website or app account</string>
+    <string name="kind_blurb_authenticator">2FA codes for an account</string>
+    <string name="kind_blurb_card">Credit or debit card</string>
+    <string name="kind_blurb_identity">Name, address and ID numbers</string>
+    <string name="kind_blurb_note">Private text</string>
+    <string name="kind_blurb_other">Anything with a username and password</string>
+    <string name="kind_blurb_document">A file you pick from your phone</string>
+    <string name="kind_blurb_server">Address, port and sign-in</string>
+    <string name="kind_blurb_ssh_key">A key pair for SSH</string>
+    <string name="kind_blurb_wallet">Recovery phrase and keys</string>
+    <string name="kind_blurb_api_key">A service’s access token</string>
+    <string name="kind_blurb_license">A software license key</string>
+    <string name="kind_blurb_wifi">Network name and password</string>
+    <string name="kind_blurb_certificate">Certificate and private key</string>
 
     <!-- Trash -->
     <string name="home_trash_hint">Items stay here until you delete them. Restore puts them back where they were.</string>

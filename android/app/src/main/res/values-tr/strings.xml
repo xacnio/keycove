@@ -16,14 +16,12 @@
     <string name="master_password">Ana parola</string>
     <string name="master_password_again">Ana parola (tekrar)</string>
     <string name="passwords_differ">Parolalar aynı değil</string>
-    <string name="password_min">En az 8 karakter. Birkaç rastgele kelime güçlü bir parola olur.</string>
+    <string name="password_min_chars">En az %1$d karakter. Birkaç rastgele kelime güçlü bir parola olur.</string>
     <string name="password_note">Uzun ve akılda kalan, kısa ve karmaşıktan iyidir.</string>
-    <string name="password_weak_only">Tahmin etmesi çok kolay. Gizli Anahtar olmadığından tek koruma bu parola — daha güçlü yap.</string>
     <string name="create">Kasayı oluştur</string>
     <string name="secret_key">Gizli Anahtar</string>
     <string name="secret_key_intro">Kasan yalnızca ana parolan ve bu Gizli Anahtar ile açılır. Anahtar bu telefonda saklanır; bir yere yaz ya da güvenli bir yerde sakla, kasayı başka bir cihazda açmak için gerekecek.</string>
-    <string name="secret_key_note">Ana parolandan ayrı, güvenli bir yerde sakla; Ayarlar › Güvenlik onu yeniden gösterir. Hem bu telefonu hem anahtarı kaybedersen kasa açılamaz.</string>
-    <string name="saved_it">Gizli Anahtar’ımı kaydettim</string>
+    <string name="secret_key_note">Ana parolandan ayrı, güvenli bir yerde sakla; Ayarlar › Ana parola onu yeniden gösterir. Hem bu telefonu hem anahtarı kaybedersen kasa açılamaz.</string>
     <string name="save_image">Resim olarak kaydet</string>
     <string name="key_image_name">keycove-gizli-anahtar.png</string>
     <string name="key_image_saved">Gizli Anahtar resim olarak kaydedildi</string>
@@ -43,7 +41,7 @@
     <string name="create_again_intro">Ana parolanı bir kez daha yaz; doğru yazdığından emin olalım.</string>
     <string name="restore_creds_intro">Bu kasanın ana parolasını ve Gizli Anahtar’ını gir.</string>
     <string name="restore_creds_intro_simple">Bu kasanın ana parolasını gir.</string>
-    <string name="restore_found">Kasa bulundu</string>
+    <string name="restore_found">Kasan bulundu</string>
     <string name="restore">Kasayı aç</string>
 
     <string name="welcome_back">Tekrar hoş geldin</string>
@@ -63,19 +61,10 @@
     <string name="settings">Ayarlar</string>
     <string name="search_hint">Kasanda ara</string>
     <string name="clear">Temizle</string>
-    <string name="filter_all">Tümü</string>
-    <string name="filter_favorites">Favoriler</string>
-    <string name="filter_logins">Girişler</string>
-    <string name="filter_codes">2FA kodları</string>
-    <string name="filter_cards">Kartlar ve kimlikler</string>
-    <string name="filter_notes">Notlar</string>
-    <string name="filter_other">Diğer</string>
     <string name="new_login">Yeni giriş</string>
-    <string name="edit_login">Girişi düzenle</string>
     <string name="untitled">Adsız</string>
     <string name="no_items">Henüz öğe yok</string>
     <string name="nothing_here">Burada bir şey yok</string>
-    <string name="add_with_plus">+ ile bir giriş ekle.</string>
     <string name="no_results">Sonuç yok</string>
     <string name="try_another_word">Başka bir kelime dene.</string>
     <string name="banner_autofill_title">Uygulamalarda ve tarayıcılarda parolaları doldur</string>
@@ -90,6 +79,8 @@
     <string name="one_time_code">Tek kullanımlık kod</string>
     <string name="copy">Kopyala</string>
     <string name="copied">Kopyalandı</string>
+    <string name="clipboard_cleared">Pano temizlendi</string>
+    <string name="copied_clears_in">Kopyalandı · %d sn sonra temizlenecek</string>
     <string name="show">Göster</string>
     <string name="hide">Gizle</string>
     <string name="open">Aç</string>
@@ -98,8 +89,6 @@
     <string name="password">Parola</string>
     <string name="website">Web sitesi</string>
     <string name="notes">Notlar</string>
-    <string name="totp_secret">2FA gizli anahtarı (isteğe bağlı)</string>
-    <string name="totp_secret_keep">Yeni 2FA gizli anahtarı (boş bırakılırsa mevcut kalır)</string>
     <string name="save">Kaydet</string>
     <string name="update">Güncelle</string>
     <string name="generate">Parola üret</string>
@@ -111,9 +100,6 @@
     <string name="use_password_this">Bunu kullan</string>
     <string name="strength_very_weak">Çok zayıf</string>
     <string name="strength_weak">Zayıf</string>
-    <string name="strength_fair">Orta</string>
-    <string name="strength_strong">Güçlü</string>
-    <string name="strength_very_strong">Çok güçlü</string>
 
     <string name="autofill_unlock">Keycove kilidini aç</string>
     <string name="autofill_search">Keycove’da ara…</string>
@@ -131,14 +117,12 @@
     <string name="could_not_fill">Keycove bu forma yazamadı. Parolayı Keycove’dan kopyala.</string>
     <string name="save_login_q">Bu giriş kaydedilsin mi?</string>
     <string name="save_login_text">Keycove onu %1$s için saklar ve bir dahaki sefere doldurur.</string>
+    <string name="save_username_missing">Bu sayfada kullanıcı adı görülemedi. Girişi tamamlamak için yazabilir ya da boş bırakabilirsin.</string>
     <string name="update_password_q">Parola güncellensin mi?</string>
     <string name="update_password_text">%1$s sitesine yeni bir parolayla girdin. Keycove eskisini geçmişinde saklar.</string>
     <string name="not_now">Şimdi değil</string>
 
-    <string name="section_autofill">Doldurma</string>
     <string name="section_security">Güvenlik</string>
-    <string name="section_backup">Yedek</string>
-    <string name="section_phone">Bu telefon</string>
     <string name="on">Açık</string>
     <string name="off">Kapalı</string>
     <string name="autofill_service">Otomatik doldurma hizmeti</string>
@@ -152,7 +136,6 @@
     <string name="only_sign_in_forms_text">Ekranda bir parola alanı varken.</string>
     <string name="chrome_hint">Chrome, Edge ve Brave: tarayıcının Ayarlar → Otomatik doldurma hizmetleri bölümünde “Başka bir hizmet kullanarak otomatik doldur”u seç.</string>
     <string name="lock_with_screen">Ekran kapanınca kilitle</string>
-    <string name="auto_lock">Kilitleme</string>
     <string name="lock_minutes">%1$d dakika kullanılmayınca</string>
     <string name="lock_hour">Bir saat kullanılmayınca</string>
     <string name="lock_never">Yalnızca elle</string>
@@ -175,8 +158,12 @@
     <string name="edge_all">Tüm girişler…</string>
     <string name="edge_none">Henüz kayıtlı giriş yok.</string>
     <string name="edge_no_username">Bu girişte kullanıcı adı yok.</string>
-    <string name="section_sync">Eşitleme</string>
-    <string name="google_drive">Google Drive</string>
+    <string name="edge_add_login">%1$s için giriş ekle</string>
+    <string name="edge_tab_add">Giriş ekle</string>
+    <plurals name="edge_tab_logins">
+        <item quantity="one">Keycove, %d giriş</item>
+        <item quantity="other">Keycove, %d giriş</item>
+    </plurals>
     <string name="drive_connect">Google Drive’a bağlan</string>
     <string name="drive_connect_text">Kasan, mühürlü olarak Drive’ındaki gizli bir Keycove klasörüne ve oradan diğer cihazlarına gider.</string>
     <string name="drive_sync_now">Şimdi eşitle</string>
@@ -187,7 +174,6 @@
     <string name="drive_syncing">Eşitleniyor…</string>
     <string name="drive_last_sync">Son eşitleme: %1$s</string>
     <string name="drive_never">Henüz eşitlenmedi</string>
-    <string name="drive_needs_sign_in">Google erişime yeniden izin vermeni istiyor.</string>
     <string name="drive_sign_in_failed">Google’a giriş yapılamadı (%1$s).</string>
     <string name="drive_no_vault">Bu Google hesabında Keycove kasası bulunamadı.</string>
     <string name="join_drive">Google Drive’dan</string>
@@ -232,6 +218,13 @@
         <item quantity="one">Bu hesapta %d kasa</item>
         <item quantity="other">Bu hesapta %d kasa var; parolanın açtığı kullanılır</item>
     </plurals>
+    <string name="join_pick_title">Hangi kasa?</string>
+    <string name="join_pick_text">Bu hesapta birden fazla kasa var. Adlar maskeli gösterilir.</string>
+    <string name="join_unnamed_vault">Adsız kasa</string>
+    <plurals name="join_vault_detail">
+        <item quantity="one">%1$s eşitlendi · %2$d cihaz</item>
+        <item quantity="other">%1$s eşitlendi · %2$d cihaz</item>
+    </plurals>
     <plurals name="drive_found">
         <item quantity="one">%d cihazdan kasa</item>
         <item quantity="other">%d cihazdan kasa</item>
@@ -264,7 +257,7 @@
     <string name="vault_replaced">Artık bu telefonda diğer kasa açık.</string>
 
     <!-- Reset -->
-    <string name="reset_link">Ana parolanı veya Gizli Anahtar’ını mı unuttun? Keycove’u sıfırla</string>
+    <string name="reset_link">Ana parolanı ya da Gizli Anahtar’ını mı unuttun? Keycove’u sıfırla</string>
     <string name="reset_q">Keycove sıfırlansın mı?</string>
     <string name="reset_warning">Bu telefondaki kasa silinir ve eşitleme kapanır. Diğer cihazların ve eşitleme hesabın kopyalarını korur; bu telefonu onlardan yeniden kurabilirsin.</string>
     <string name="reset_type">Onaylamak için %s yaz.</string>
@@ -279,12 +272,12 @@
     <string name="wrong_master_password">Ana parola yanlış.</string>
     <string name="picture_blur">Bulanıklık</string>
     <string name="picture_dim">Karartma</string>
+    <string name="picture_lighten">Aydınlatma</string>
     <string name="change_master_password">Ana parolayı değiştir</string>
     <string name="change_master_password_text">Bu kasa için yeni bir parola belirle. Diğer cihazların bir sonraki eşitlemede güncellenir.</string>
     <string name="current_password">Mevcut parola</string>
     <string name="new_password">Yeni parola</string>
-    <string name="confirm_password">Yeni parolayı doğrula</string>
-    <string name="passwords_dont_match">Yeni parolalar eşleşmiyor.</string>
+    <string name="confirm_password">Yeni parolayı tekrar yaz</string>
     <string name="master_password_changed">Ana parola değiştirildi.</string>
     <string name="change">Değiştir</string>
     <string name="hide_technical">Teknik öğeleri gizle</string>

@@ -37,6 +37,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.Alarm
+import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.CheckBoxOutlineBlank
@@ -59,9 +61,10 @@ import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Unarchive
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material3.AlertDialog
+import dev.xacnio.keycove.ui.GlassAlertDialog as AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -109,6 +112,9 @@ import uniffi.keycove_mobile.CertificateInfo
 import uniffi.keycove_mobile.Field
 import uniffi.keycove_mobile.ItemFull
 import uniffi.keycove_mobile.KeycoveException
+import uniffi.keycove_mobile.RenewalInfo
+import uniffi.keycove_mobile.markRenewed
+import uniffi.keycove_mobile.setItemsArchived
 import uniffi.keycove_mobile.TotpCode
 import uniffi.keycove_mobile.deleteItem
 import uniffi.keycove_mobile.kindInfo
@@ -118,9 +124,8 @@ import uniffi.keycove_mobile.setBackupCodeUsed
 import uniffi.keycove_mobile.setFavorite
 import uniffi.keycove_mobile.totpCode
 import uniffi.keycove_mobile.trashItem
-
-/** Kinds that can be looked at but not changed here. */
-private val VIEW_ONLY = setOf("passkey", "document")
+import uniffi.keycove_mobile.groupCode
+import uniffi.keycove_mobile.passwordRating
 
 /** What the rows share: what is shown, copying, saving to a file. */
 private class RowActions(
@@ -132,7 +137,7 @@ private class RowActions(
 )
 
 @Composable
-internal fun ItemDetail(id: String, onBack: () -> Unit, onEdit: () -> Unit) {
+internal fun ItemDetail(id: String, onBack: () -> Unit, onEdit: () -> Unit, onTag: (String) -> Unit = {}) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
     val toast = rememberToast(context)
@@ -143,6 +148,13 @@ internal fun ItemDetail(id: String, onBack: () -> Unit, onEdit: () -> Unit) {
     var confirmTrash by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     val revealed = remember(id) { mutableStateListOf<String>() }
+    // A revealed value hides itself again after the set time, counted from the last reveal.
+    LaunchedEffect(revealed.size, revealed.lastOrNull()) {
+        if (revealed.isNotEmpty()) {
+            kotlinx.coroutines.delay(Session.revealSeconds * 1000L)
+            revealed.clear()
+        }
+    }
     LaunchedEffect(id, version) {
         try {
             full = Session.work { uniffi.keycove_mobile.itemFull(id) }
@@ -169,7 +181,11 @@ internal fun ItemDetail(id: String, onBack: () -> Unit, onEdit: () -> Unit) {
     val actions = RowActions(
         revealed = { it in revealed },
         toggle = { key -> if (key in revealed) revealed.remove(key) else revealed.add(key) },
-        copy = { label, value, secret -> Clipboard.copy(context, label, value, secret) },
+        // Every copy of a value counts as use; only secrets leave the clipboard again by themselves.
+        copy = { label, value, secret ->
+            Clipboard.copy(context, label, value, secret)
+            Session.recordUse(id)
+        },
         saveFile = { name, text ->
             pendingFile = text
             saver.launch(name)
@@ -178,6 +194,19 @@ internal fun ItemDetail(id: String, onBack: () -> Unit, onEdit: () -> Unit) {
     )
     val files = rememberFileActions(id) { version++ }
     val current = full
+    val archivedText = stringResource(R.string.archived_toast)
+    val unarchivedText = stringResource(R.string.unarchived_toast)
+    // In or out of the archive, staying on the item (an archived one shows its banner).
+    fun archive(on: Boolean) {
+        try {
+            setItemsArchived(listOf(id), on)
+            Session.reload()
+            version++
+            toast(if (on) archivedText else unarchivedText)
+        } catch (error: KeycoveException) {
+            toast(error.message.orEmpty())
+        }
+    }
     Backdrop {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             ItemTopBar(onBack) {
@@ -197,10 +226,19 @@ internal fun ItemDetail(id: String, onBack: () -> Unit, onEdit: () -> Unit) {
                             tint = if (favorite) Palette.Warn else Palette.Dim,
                         )
                     }
+                    val archived = current.item.archived
+                    IconButton(onClick = { archive(!archived) }) {
+                        Icon(
+                            if (archived) Icons.Outlined.Unarchive else Icons.Outlined.Archive,
+                            stringResource(if (archived) R.string.unarchive_action else R.string.archive_action),
+                            tint = Palette.Dim,
+                        )
+                    }
                     IconButton(onClick = { confirmTrash = true }) {
                         Icon(Icons.Outlined.Delete, stringResource(R.string.move_to_trash), tint = Palette.Dim)
                     }
-                    if (current.item.kind !in VIEW_ONLY) {
+                    // Passkeys and documents can be looked at but not changed here (the library's `editable`).
+                    if (kindInfo(current.item.kind)?.editable != false) {
                         IconButton(onClick = onEdit) { Icon(Icons.Outlined.Edit, stringResource(R.string.edit), tint = Palette.AccentText) }
                     }
                 }
@@ -216,7 +254,13 @@ internal fun ItemDetail(id: String, onBack: () -> Unit, onEdit: () -> Unit) {
                 }
             }
             when {
-                current != null -> DetailBody(id, current, actions, files, onChanged = { version++ })
+                current != null -> DetailBody(
+                    id, current, actions, files,
+                    onChanged = { version++ },
+                    onLinked = { trashed -> if (trashed) onBack() else version++ },
+                    onTag = onTag,
+                    onUnarchive = { archive(false) },
+                )
                 failure != null -> Column(
                     Modifier.fillMaxSize().padding(32.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -278,17 +322,26 @@ internal fun ItemDetail(id: String, onBack: () -> Unit, onEdit: () -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DetailBody(id: String, full: ItemFull, actions: RowActions, files: FileActions, onChanged: () -> Unit) {
+private fun DetailBody(
+    id: String,
+    full: ItemFull,
+    actions: RowActions,
+    files: FileActions,
+    onChanged: () -> Unit,
+    onLinked: (trashed: Boolean) -> Unit,
+    onTag: (String) -> Unit,
+    onUnarchive: () -> Unit,
+) {
     val item = full.item
     val kind = remember(item.kind) { kindInfo(item.kind) }
     val showsCard = item.kind == "card"
     val rows = full.rows.filterNot { showsCard && it.key.startsWith("card.") }
-    val first = rows.filter { it.group.toInt() != 2 }
-    val values = first.filterNot { it.key.startsWith("field.") }
-    val custom = first.filter { it.key.startsWith("field.") }
-    val second = rows.filter { it.group.toInt() == 2 }
-    val urls = second.filter { it.key.startsWith("url.") }
-    val notes = second.filterNot { it.key.startsWith("url.") }
+    // The library's panels, in view order: values (then the code, backup codes, history) and own
+    // fields share the first, addresses (then app links) and notes the second.
+    val values = rows.filter { it.panel == "values" }
+    val custom = rows.filter { it.panel == "fields" }
+    val urls = rows.filter { it.panel == "addresses" }
+    val notes = rows.filter { it.panel == "notes" }
     Column(
         Modifier
             .fillMaxSize()
@@ -306,9 +359,15 @@ private fun DetailBody(id: String, full: ItemFull, actions: RowActions, files: F
                 Text(line, color = Palette.Mute, style = MaterialTheme.typography.bodyMedium)
             }
         }
+        if (item.archived && !item.trashed) ArchivedBanner(onUnarchive)
         if (item.tags.isNotEmpty()) {
+            // A tap on a tag opens its list (the tags under it included); the lists leave archived items out.
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                item.tags.forEach { tag -> StatusChip("#$tag", Palette.Dim) }
+                item.tags.forEach { tag ->
+                    Box(Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = !item.trashed && !item.archived) { onTag(tag) }) {
+                        StatusChip("#$tag", Palette.Dim)
+                    }
+                }
             }
         }
         if (showsCard) CardSection(full, actions)
@@ -321,8 +380,8 @@ private fun DetailBody(id: String, full: ItemFull, actions: RowActions, files: F
             values.forEach { field -> parts += { DetailRow(field, full, actions) } }
             if (item.hasTotp) parts += { TotpRow(id, actions) }
             if (full.backupCodes.isNotEmpty()) parts += { BackupCodesRow(id, full.backupCodes, actions, onChanged) }
-            custom.forEach { field -> parts += { DetailRow(field, full, actions) } }
             if (full.passwordHistory.isNotEmpty()) parts += { PasswordHistoryRow(full, actions) }
+            custom.forEach { field -> parts += { DetailRow(field, full, actions) } }
             RowsPanel(parts)
         }
         val apps = full.input.apps
@@ -333,6 +392,8 @@ private fun DetailBody(id: String, full: ItemFull, actions: RowActions, files: F
             notes.forEach { field -> parts += { DetailRow(field, full, actions) } }
             RowsPanel(parts)
         }
+        full.renewal?.takeIf { !item.trashed }?.let { renewal -> RenewalPanel(id, renewal, onChanged) }
+        LinkPanel(item, onLinked)
         if (full.files.isNotEmpty()) FilesPanel(full.files, item.trashed, files, itemId = id, previewOf = id.takeIf { item.kind == "document" })
         Row(
             Modifier.padding(horizontal = 4.dp),
@@ -345,6 +406,72 @@ private fun DetailBody(id: String, full: ItemFull, actions: RowActions, files: F
             Text(line, color = Palette.Mute, style = MaterialTheme.typography.labelMedium)
         }
         Spacer(Modifier.height(24.dp))
+    }
+}
+
+/** Over an archived item: why it is out of sight, and the way back. */
+@Composable
+private fun ArchivedBanner(onUnarchive: () -> Unit) {
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(Palette.Accent.copy(alpha = 0.10f))
+            .border(1.dp, Palette.Accent.copy(alpha = 0.35f), shape)
+            .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(Icons.Outlined.Archive, null, tint = Palette.AccentText, modifier = Modifier.size(18.dp))
+        Text(stringResource(R.string.archive_banner), color = Palette.Text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        QuietButton(stringResource(R.string.unarchive_action), onUnarchive)
+    }
+}
+
+/**
+ * The renewal reminder: when it is due (in the warn colour within a week, the danger colour once
+ * due), how often it asks, and Mark renewed, which starts the count again from today.
+ */
+@Composable
+private fun RenewalPanel(id: String, renewal: RenewalInfo, onChanged: () -> Unit) {
+    val context = LocalContext.current
+    val toast = rememberToast(context)
+    val marked = stringResource(R.string.renewal_marked)
+    val days = renewal.daysLeft.toInt()
+    val color = when (renewal.state) {
+        "due" -> Palette.Danger
+        "soon" -> Palette.Warn
+        else -> Palette.Text
+    }
+    val line = when {
+        days > 0 -> stringResource(R.string.renewal_in, days)
+        days == 0 -> stringResource(R.string.renewal_due)
+        else -> stringResource(R.string.renewal_late, -days)
+    }
+    Panel {
+        RowShell(
+            stringResource(R.string.renewal),
+            null,
+            buttons = {
+                QuietButton(stringResource(R.string.renewal_mark), {
+                    try {
+                        markRenewed(id)
+                        Session.reload()
+                        onChanged()
+                        toast(marked)
+                    } catch (error: KeycoveException) {
+                        toast(error.message.orEmpty())
+                    }
+                })
+            },
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Outlined.Alarm, null, tint = if (renewal.state == "later") Palette.Dim else color, modifier = Modifier.size(16.dp))
+                Text(line, color = color, style = MaterialTheme.typography.bodyLarge)
+            }
+            Text(stringResource(R.string.renewal_every, renewal.everyDays.toInt()), color = Palette.Mute, style = MaterialTheme.typography.bodySmall)
+        }
     }
 }
 
@@ -411,8 +538,7 @@ private fun Dots(count: Int = 10) {
 private fun DetailRow(field: Field, full: ItemFull, actions: RowActions) {
     val key = field.key
     val shown = actions.revealed(key)
-    val secret = field.hidden || field.style == "password" || field.style == "secret_block"
-    val copy = { actions.copy(field.label, field.value, secret) }
+    val copy = { actions.copy(field.label, field.value, field.secret) }
     val copyClick = if (field.copyable) copy else null
     val mono = field.mono || field.style == "mono"
     when {
@@ -429,7 +555,8 @@ private fun DetailRow(field: Field, full: ItemFull, actions: RowActions) {
             val strength = full.passwordStrength
             if (key == "password" && strength != null) {
                 Spacer(Modifier.height(8.dp))
-                StrengthBar(strength.toInt(), Modifier.padding(end = 8.dp))
+                val rating = remember(field.value) { passwordRating(field.value) }
+                StrengthBar(rating, Modifier.padding(end = 8.dp))
             }
         }
         field.style == "lines" -> Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 6.dp)) {
@@ -438,21 +565,22 @@ private fun DetailRow(field: Field, full: ItemFull, actions: RowActions) {
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .clickable(enabled = field.copyable) { actions.copy(field.label, line, false) }
+                        .clickable(enabled = field.copyable) { actions.copy(field.label, line, field.secret) }
                         .heightIn(min = 44.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(line, fontFamily = GeistMono, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                    if (field.copyable) CopyButton { actions.copy(field.label, line, false) }
+                    if (field.copyable) CopyButton { actions.copy(field.label, line, field.secret) }
                 }
             }
         }
         field.style == "pem" -> RowShell(field.label, copyClick, buttons = {
-            if (key == "value.certificate") {
-                full.fullchain?.let { chain ->
-                    IconButton(onClick = { actions.saveFile("fullchain.pem", chain) }) {
-                        Icon(Icons.Outlined.Download, stringResource(R.string.itm_save_file), tint = Palette.Dim)
-                    }
+            // The certificate saves with its chain (`fullchain.pem`), as the library names the file.
+            val fileText = if (key == "value.certificate") full.fullchain else field.value
+            val saveAs = field.saveAs
+            if (saveAs != null && fileText != null) {
+                IconButton(onClick = { actions.saveFile(saveAs, fileText) }) {
+                    Icon(Icons.Outlined.Download, stringResource(R.string.itm_save_file), tint = Palette.Dim)
                 }
             }
             if (field.copyable) CopyButton(copy)
@@ -460,14 +588,16 @@ private fun DetailRow(field: Field, full: ItemFull, actions: RowActions) {
             Text(field.display, color = Palette.Dim, style = MaterialTheme.typography.bodyMedium)
             if (key == "value.certificate") {
                 full.fullchain?.let { chain ->
-                    QuietButton(stringResource(R.string.itm_full_chain), { actions.copy(field.label, chain, false) })
+                    QuietButton(stringResource(R.string.itm_full_chain), { actions.copy(field.label, chain, field.secret) })
                 }
             }
         }
         field.style == "qr" -> WifiQrRow(field, actions)
         field.style == "url" -> RowShell(field.label, copyClick, buttons = {
-            IconButton(onClick = { actions.open(Intent(Intent.ACTION_VIEW, Uri.parse(withScheme(field.value)))) }) {
-                Icon(Icons.AutoMirrored.Outlined.OpenInNew, stringResource(R.string.open), tint = Palette.Dim)
+            field.actionUri?.let { uri ->
+                IconButton(onClick = { actions.open(Intent(Intent.ACTION_VIEW, Uri.parse(uri))) }) {
+                    Icon(Icons.AutoMirrored.Outlined.OpenInNew, stringResource(R.string.open), tint = Palette.Dim)
+                }
             }
             if (field.copyable) CopyButton(copy)
         }) {
@@ -475,24 +605,24 @@ private fun DetailRow(field: Field, full: ItemFull, actions: RowActions) {
         }
         field.style == "email" || field.style == "phone" -> RowShell(field.label, copyClick, buttons = {
             val email = field.style == "email"
-            IconButton(onClick = {
-                val uri = Uri.parse((if (email) "mailto:" else "tel:") + field.value.trim())
-                actions.open(Intent(if (email) Intent.ACTION_SENDTO else Intent.ACTION_DIAL, uri))
-            }) {
-                Icon(
-                    if (email) Icons.Outlined.Mail else Icons.Outlined.Phone,
-                    stringResource(if (email) R.string.itm_send_email else R.string.itm_call),
-                    tint = Palette.Dim,
-                )
+            // `mailto:` / `tel:` as the library writes them.
+            field.actionUri?.let { uri ->
+                IconButton(onClick = { actions.open(Intent(if (email) Intent.ACTION_SENDTO else Intent.ACTION_DIAL, Uri.parse(uri))) }) {
+                    Icon(
+                        if (email) Icons.Outlined.Mail else Icons.Outlined.Phone,
+                        stringResource(if (email) R.string.itm_send_email else R.string.itm_call),
+                        tint = Palette.Dim,
+                    )
+                }
             }
             if (field.copyable) CopyButton(copy)
         }) {
             Text(field.display, style = MaterialTheme.typography.bodyLarge)
         }
         key == "connection" -> RowShell(field.label, copyClick, buttons = {
-            val protocol = full.input.values.firstOrNull { it.key == "protocol" }?.value.orEmpty()
-            if (protocol in setOf("ssh", "sftp", "telnet")) {
-                IconButton(onClick = { actions.open(Intent(Intent.ACTION_VIEW, Uri.parse(connectionUri(full, protocol)))) }) {
+            // `ssh://user@host:port` for an SSH app (Termius, JuiceSSH and the like), when the protocol has one.
+            field.actionUri?.let { uri ->
+                IconButton(onClick = { actions.open(Intent(Intent.ACTION_VIEW, Uri.parse(uri))) }) {
                     Icon(Icons.AutoMirrored.Outlined.OpenInNew, stringResource(R.string.itm_connect), tint = Palette.Dim)
                 }
             }
@@ -526,39 +656,15 @@ private fun DetailRow(field: Field, full: ItemFull, actions: RowActions) {
     }
 }
 
-/** `ssh://user@host:port` for an SSH app (Termius, JuiceSSH and the like). */
-private fun connectionUri(full: ItemFull, protocol: String): String {
-    val values = full.input.values.associate { it.key to it.value }
-    val host = values["host"].orEmpty().trim()
-    val port = values["port"].orEmpty().trim()
-    val user = full.input.username.trim()
-    return buildString {
-        append(protocol).append("://")
-        if (user.isNotEmpty()) append(Uri.encode(user)).append('@')
-        append(host)
-        if (port.isNotEmpty()) append(':').append(port)
-    }
-}
-
 /** A private key, licence key, recovery phrase or JSON key: hidden, then whole when asked for. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SecretBlockRow(field: Field, full: ItemFull, actions: RowActions) {
     val shown = actions.revealed(field.key)
     val seed = field.key == "value.seed"
-    val copy = { actions.copy(field.label, field.value, true) }
-    // What a tool reads from a file can be saved as one.
-    val fileName = when {
-        field.key == "value.json" -> full.jsonKey?.let { key ->
-            when {
-                key.project.isEmpty() -> "key.json"
-                key.keyId.isEmpty() -> "${key.project}.json"
-                else -> "${key.project}-${key.keyId.take(12)}.json"
-            }
-        } ?: "key.json"
-        field.key == "value.private_key" && full.item.kind == "certificate" -> "privkey.pem"
-        else -> null
-    }
+    val copy = { actions.copy(field.label, field.value, field.secret) }
+    // What a tool reads from a file can be saved as one, under the name the library gives it.
+    val fileName = field.saveAs
     Column(Modifier.fillMaxWidth().animateContentSize().clickable(onClick = copy).padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -705,9 +811,8 @@ private fun TotpRow(id: String, actions: RowActions) {
                 CountdownRing(now.period.toInt(), low, 30.dp)
                 Text("${now.remaining}", color = Palette.Mute, fontSize = 10.sp)
             }
-            val half = now.code.length / 2
             Text(
-                now.code.substring(0, half) + " " + now.code.substring(half),
+                groupCode(now.code),
                 fontFamily = GeistMono,
                 fontSize = 28.sp,
                 letterSpacing = 2.sp,
@@ -852,7 +957,7 @@ private fun CardSection(full: ItemFull, actions: RowActions) {
     val info = full.card ?: return
     val card = full.input.card
     val digits = card.number.filter { it.isDigit() }
-    val look = CardLook(info.colors, info.issuer, info.productLine, info.network)
+    val look = CardLook(info.colors, info.issuer, info.productLine, info.network, info.networkKey)
     // The card's turn in degrees: a multiple of 180 at rest, anything between while dragged.
     val spin = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()

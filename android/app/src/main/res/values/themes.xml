@@ -2,6 +2,8 @@
 <resources>
     <style name="Theme.Keycove" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/background</item>
+        <!-- The colour Recents fills a hidden preview with (the task's background), dark instead of grey. -->
+        <item name="android:colorBackground">@color/background</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">false</item>

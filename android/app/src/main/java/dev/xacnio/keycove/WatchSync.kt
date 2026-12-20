@@ -1,11 +1,7 @@
 package dev.xacnio.keycove
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
-import android.os.Build
-import android.util.Base64
 import android.os.Handler
 import android.os.Looper
 import com.google.android.gms.tasks.Tasks
@@ -14,21 +10,20 @@ import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.PutDataRequest
 import com.google.android.gms.wearable.Wearable
 import com.google.android.gms.wearable.WearableListenerService
-import org.json.JSONArray
-import org.json.JSONObject
-import uniffi.keycove_mobile.watchCodes
-import uniffi.keycove_mobile.WatchCode
-import java.io.ByteArrayOutputStream
-import java.security.MessageDigest
+import uniffi.keycove_mobile.WatchBundle
+import uniffi.keycove_mobile.watchBundle
 import java.util.concurrent.Executors
 
 /**
  * The one-time codes on a paired Wear OS watch (the `wear` module). While the vault is unlocked,
- * the items with a code go as a message (JSON: id, title, account, uri) to the watches that have
+ * the items with a code go as a message (the library's JSON: id, title, account, uri and the
+ * parsed secret, algorithm, digits, period) to the watches that have
  * Keycove (the `keycove_codes` capability). Messages travel encrypted between the paired devices
  * and, unlike data items, are not kept in Play services' storage; the watch keeps its own
  * encrypted copy. Turning it off or removing the vault tells the watch to clear its list.
- * The site icons go apart ([ICONS]), small and in parts under the message size limit.
+ * The site icons go apart ([ICONS]), small and in parts under the message size limit, with each
+ * code's icon look and the accent colour. What goes is the library's (`watchBundle`, one read of
+ * the vault), the same as the Apple Watch gets: each code's letter, tile colour and icon look.
  */
 object WatchSync {
     const val CODES = "/keycove/codes"
@@ -47,13 +42,13 @@ object WatchSync {
 
     /** What went to the watches last, not to send the same list again. */
     @Volatile private var sent: String? = null
-    /** The icon set's hash that went last. */
+    /** The icon set's hash (icons, looks and accent) that went last. */
     @Volatile private var sentIcons: String? = null
-    /** Icons already made small, by item id: (the original's hash, the small one in base64). */
-    private val small = HashMap<String, Pair<Int, String>>()
-    private const val ICON_SIZE = 48
+    private const val ICON_SIZE = 48u
     /** Each icons message stays under this, well below the Data Layer's 100 KB. */
-    private const val ICONS_PART = 80_000
+    private const val ICONS_PART = 80_000u
+    /** No cap on the icons in all: they go in as many parts as they need. */
+    private const val ICONS_BUDGET = 0u
 
     fun init(context: Context) {
         app = context.applicationContext
@@ -99,9 +94,9 @@ object WatchSync {
     internal fun answer(node: String) {
         when {
             Session.state.value == VaultState.Unlocked && enabled -> {
-                val codes = runCatching { watchCodes() }.getOrNull() ?: return
-                runCatching { send(listOf(node), CODES, codesJson(codes).toByteArray()) }
-                runCatching { iconParts(codes).second.forEach { send(listOf(node), ICONS, it) } }
+                val bundle = bundle() ?: return
+                runCatching { send(listOf(node), CODES, bundle.codesJson.toByteArray()) }
+                runCatching { bundle.parts.forEach { send(listOf(node), ICONS, it) } }
             }
             Session.state.value == VaultState.None || !enabled ->
                 runCatching { send(listOf(node), CLEAR, ByteArray(0)) }
@@ -111,90 +106,23 @@ object WatchSync {
     private fun push() {
         if (!enabled) return
         // Fails while locked: the watch keeps what it has.
-        val codes = runCatching { watchCodes() }.getOrNull() ?: return
-        val json = codesJson(codes)
-        val (iconsHash, parts) = runCatching { iconParts(codes) }.getOrElse { return }
-        if (json == sent && iconsHash == sentIcons) return
+        val bundle = bundle() ?: return
+        val json = bundle.codesJson
+        if (json == sent && bundle.set == sentIcons) return
         runCatching {
             val nodes = watches()
             if (json != sent && send(nodes, CODES, json.toByteArray()) > 0) sent = json
-            if (iconsHash != sentIcons && parts.all { send(nodes, ICONS, it) > 0 }) sentIcons = iconsHash
+            if (bundle.set != sentIcons && bundle.parts.all { send(nodes, ICONS, it) > 0 }) sentIcons = bundle.set
         }
     }
-
-    private fun codesJson(codes: List<WatchCode>): String =
-        JSONArray().apply {
-            codes.forEach { code ->
-                put(JSONObject().put("id", code.id).put("title", code.title).put("account", code.account).put("uri", code.uri))
-            }
-        }.toString()
 
     /**
-     * The icons at [ICON_SIZE] px, as messages of a JSON map id → base64 under [ICONS_PART]
-     * bytes each: `{"set": hash, "part": i, "parts": n, "icons": {...}}`. The watch takes a set
-     * once it has all its parts. Also the set's hash, to send it only when it changed.
+     * The codes and the icon messages in one read of the vault (null while locked): the codes'
+     * JSON, then `{"set", "part", "parts", "icons", "looks", "accent"}` parts of at most
+     * [ICONS_PART] bytes (always at least one, for the accent). The watch takes a set once it has
+     * all its parts; [WatchBundle.set] changes with the icons, the looks or the accent.
      */
-    private fun iconParts(codes: List<WatchCode>): Pair<String, List<ByteArray>> {
-        val icons = LinkedHashMap<String, String>()
-        synchronized(small) {
-            small.keys.retainAll(codes.map { it.id }.toSet())
-            for (code in codes) {
-                val original = code.icon ?: continue
-                val hash = original.hashCode()
-                val made = small[code.id]?.takeIf { it.first == hash }?.second
-                    ?: shrink(original)?.also { small[code.id] = hash to it }
-                    ?: continue
-                icons[code.id] = made
-            }
-        }
-        val digest = MessageDigest.getInstance("SHA-256")
-        icons.forEach { (id, icon) -> digest.update("$id=$icon;".toByteArray()) }
-        val set = digest.digest().joinToString("") { "%02x".format(it) }.take(16)
-
-        val maps = mutableListOf(JSONObject())
-        var size = 0
-        for ((id, icon) in icons) {
-            val entry = id.length + icon.length + 8
-            if (size + entry > ICONS_PART - 200 && maps.last().length() > 0) {
-                maps += JSONObject()
-                size = 0
-            }
-            maps.last().put(id, icon)
-            size += entry
-        }
-        val parts = maps.mapIndexed { index, map ->
-            JSONObject().put("set", set).put("part", index).put("parts", maps.size).put("icons", map).toString().toByteArray()
-        }
-        return set to parts
-    }
-
-    /** An item's icon (base64) at [ICON_SIZE] px: WebP, or PNG when it has see-through parts. */
-    private fun shrink(base64: String): String? = runCatching {
-        val bytes = Base64.decode(base64.trim(), Base64.DEFAULT)
-        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
-        val scale = ICON_SIZE.toFloat() / maxOf(decoded.width, decoded.height)
-        val bitmap = if (scale < 1f) {
-            Bitmap.createScaledBitmap(decoded, maxOf(1, (decoded.width * scale).toInt()), maxOf(1, (decoded.height * scale).toInt()), true)
-        } else {
-            decoded
-        }
-        val out = ByteArrayOutputStream()
-        if (seeThrough(bitmap)) {
-            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
-        } else {
-            @Suppress("DEPRECATION")
-            val webp = if (Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSY else Bitmap.CompressFormat.WEBP
-            bitmap.compress(webp, 80, out)
-        }
-        Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
-    }.getOrNull()
-
-    private fun seeThrough(bitmap: Bitmap): Boolean {
-        if (!bitmap.hasAlpha()) return false
-        val pixels = IntArray(bitmap.width * bitmap.height)
-        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-        return pixels.any { (it ushr 24) != 0xff }
-    }
+    private fun bundle(): WatchBundle? = runCatching { watchBundle(Look.accentRgb, ICON_SIZE, ICONS_BUDGET, ICONS_PART) }.getOrNull()
 
     /** Blocking: the reachable watches with Keycove. */
     private fun watches(): List<String> =

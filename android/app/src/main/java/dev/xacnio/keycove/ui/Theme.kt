@@ -8,6 +8,11 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
@@ -49,23 +54,30 @@ import androidx.compose.ui.unit.dp
 import dev.xacnio.keycove.Look
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import uniffi.keycove_mobile.LookVeil
+import uniffi.keycove_mobile.lookVeil
 
 object Palette {
-    val Background = Color(0xFF0D0D14)
-    val Surface = Color(0xFF161621)
-    val Field = Color(0xFF1B1B27)
-    val Raised = Color(0xFF20202D)
-    val Line = Color(0xFF282838)
-    val Text = Color(0xFFF0F0F5)
-    val Dim = Color(0xFFACACC0)
-    val Mute = Color(0xFF77778E)
+    /** The light theme is in use ([Look.light]); reading any colour in a composable redraws on change. */
+    val light: Boolean get() = Look.light
+    val Background get() = if (light) Color(0xFFF1F1F6) else Color(0xFF0D0D14)
+    val Surface get() = if (light) Color(0xFFFBFBFD) else Color(0xFF161621)
+    val Field get() = if (light) Color(0xFFF4F4F8) else Color(0xFF1B1B27)
+    val Raised get() = if (light) Color(0xFFFFFFFF) else Color(0xFF20202D)
+    val Line get() = if (light) Color(0xFFDADAE4) else Color(0xFF282838)
+    val Text get() = if (light) Color(0xFF16161F) else Color(0xFFF0F0F5)
+    val Dim get() = if (light) Color(0xFF3C3C4F) else Color(0xFFACACC0)
+    val Mute get() = if (light) Color(0xFF5C5C70) else Color(0xFF77778E)
+
+    /** A tint that stands out from the surface: light on the dark theme, dark on the light one (edges, faint marks). */
+    fun ink(alpha: Float): Color = if (light) Color.Black.copy(alpha = alpha * 0.7f) else Color.White.copy(alpha = alpha)
     /** The chosen accent ([Look]); reading it in a composable redraws on change. */
     val Accent: Color get() = Look.accent
     val AccentEnd: Color get() = Look.accentEnd
     val AccentText: Color get() = Look.accentText
-    val Success = Color(0xFF3DD68C)
-    val Warn = Color(0xFFF5B83D)
-    val Danger = Color(0xFFF2555A)
+    val Success get() = if (light) Color(0xFF12915A) else Color(0xFF3DD68C)
+    val Warn get() = if (light) Color(0xFFB06A00) else Color(0xFFF5B83D)
+    val Danger get() = if (light) Color(0xFFD5353B) else Color(0xFFF2555A)
 }
 
 val Geist = FontFamily(
@@ -99,7 +111,7 @@ private val typography = Typography(
     labelSmall = base.labelSmall.geist(),
 )
 
-private fun colors() = darkColorScheme(
+private fun colors() = (if (Palette.light) lightColorScheme() else darkColorScheme()).copy(
     primary = Palette.Accent,
     onPrimary = Color.White,
     primaryContainer = Look.container,
@@ -127,6 +139,20 @@ private fun colors() = darkColorScheme(
 
 @Composable
 fun KeycoveTheme(content: @Composable () -> Unit) {
+    val systemDark = isSystemInDarkTheme()
+    if (Look.systemLight == systemDark) Look.systemLight = !systemDark
+    val light = Palette.light
+    // The status and navigation bars' icons: dark on the light theme.
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? android.app.Activity)?.window ?: return@SideEffect
+            WindowCompat.getInsetsController(window, view).apply {
+                isAppearanceLightStatusBars = light
+                isAppearanceLightNavigationBars = light
+            }
+        }
+    }
     MaterialTheme(colorScheme = colors(), typography = typography, content = content)
 }
 
@@ -143,15 +169,25 @@ fun Backdrop(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> 
     val side = with(density) { maxOf(configuration.screenWidthDp, configuration.screenHeightDp).dp.roundToPx() }
     // Every screen draws its own Backdrop: the decoded picture is kept, so a new screen shows it
     // on its first frame instead of a dark flash while it decodes again.
-    val key = BackdropKey(wallpaper, version, side)
-    val picture by produceState(BackdropCache.get(key), key) {
+    val key = BackdropKey(wallpaper, version, side, Palette.light)
+    // The picture with the key it was loaded for: while a new one loads the old one stays up, but
+    // the glass panes' blur must not be made from it (and kept as the new one's).
+    val loaded by produceState(BackdropCache.get(key)?.let { key to it }, key) {
         if (wallpaper is Look.Wallpaper.Clouds) {
             value = null
-        } else if (BackdropCache.get(key) == null) {
-            value = withContext(Dispatchers.IO) { Look.loadBitmap(wallpaper, side)?.asImageBitmap() }
-            BackdropCache.put(key, value)
+        } else {
+            val cached = BackdropCache.get(key)
+            if (cached != null) {
+                value = key to cached
+            } else {
+                val bitmap = withContext(Dispatchers.IO) { Look.loadBitmap(wallpaper, side)?.asImageBitmap() }
+                BackdropCache.put(key, bitmap)
+                value = bitmap?.let { key to it }
+            }
         }
     }
+    val picture = loaded?.second
+    val current = loaded?.takeIf { it.first == key }?.second
     // The glass panes' view of it: made small and blurred once, not blurred live behind each pane.
     val clouds = (wallpaper as? Look.Wallpaper.Clouds)?.let { Look.clouds(it.backdrop) }
     val glow = Look.glow
@@ -162,8 +198,8 @@ fun Backdrop(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> 
         with(density) { configuration.screenHeightDp.dp.roundToPx() } / FROST_SCALE,
         with(density) { 22.dp.toPx() } / FROST_SCALE,
     )
-    val frostImage = produceState(FrostCache.get(frostKey), frostKey, picture) {
-        val shown = picture
+    val frostImage = produceState(FrostCache.get(frostKey), frostKey, current) {
+        val shown = current
         if (FrostCache.get(frostKey) != null || (clouds == null && shown == null)) {
             value = FrostCache.get(frostKey)
             return@produceState
@@ -248,8 +284,7 @@ private fun renderFrost(key: FrostKey, picture: ImageBitmap?, background: Color)
                 dstSize = IntSize(width, height),
                 filterQuality = FilterQuality.Medium,
             )
-            val dim = key.dim / 100f
-            if (dim > 0f) drawVeil(dim)
+            lookVeil(key.dim.coerceIn(0, 100).toUByte(), key.backdrop.light, key.backdrop.wallpaper is Look.Wallpaper.Custom)?.let { drawVeil(it) }
         } else if (key.clouds != null) {
             drawClouds(key.glow, key.clouds)
         }
@@ -337,9 +372,13 @@ private fun blurPass(from: IntArray, to: IntArray, width: Int, height: Int, radi
     }
 }
 
-/** The veil over a picture: keeps text readable on a bright one; a little darker at the bottom. */
-private fun DrawScope.drawVeil(dim: Float) {
-    drawRect(Brush.verticalGradient(listOf(Color.Black.copy(alpha = dim * 0.84f), Color.Black.copy(alpha = (dim * 1.16f).coerceAtMost(1f)))))
+/**
+ * The veil over a picture (the library's: [lookVeil]): keeps text readable on a bright one; a
+ * little darker at the bottom. White on the light theme, thicker over one of the person's own.
+ */
+private fun DrawScope.drawVeil(veil: LookVeil) {
+    val shade = if (veil.shade >= 0.5) Color.White else Color.Black
+    drawRect(Brush.verticalGradient(listOf(shade.copy(alpha = veil.top.toFloat()), shade.copy(alpha = veil.bottom.toFloat()))))
 }
 
 /** The colour clouds over a dark glow from the top left. */
@@ -365,7 +404,7 @@ private fun BoxScope.BackdropLayers(picture: ImageBitmap?, wallpaper: Look.Wallp
     val shown = picture
     if (shown != null) {
         val blur = Look.choice.blur
-        val dim = Look.choice.dim / 100f
+        val dim = Look.choice.dim
         // The desktop blurs by blur × 0.45 px on a picture 960 px long; the same share of the
         // longer side here, as the radius Android's blur takes (σ ≈ 0.577 r + 0.5).
         val radius = blur * 0.45f / 960f * side / 0.577f
@@ -382,7 +421,10 @@ private fun BoxScope.BackdropLayers(picture: ImageBitmap?, wallpaper: Look.Wallp
             Modifier.matchParentSize(),
             contentScale = ContentScale.Crop,
         )
-        if (dim > 0f) Box(Modifier.matchParentSize().drawBehind { drawVeil(dim) })
+        val light = Palette.light
+        val own = wallpaper is Look.Wallpaper.Custom
+        val veil = remember(dim, light, own) { lookVeil(dim.coerceIn(0, 100).toUByte(), light, own) }
+        if (veil != null) Box(Modifier.matchParentSize().drawBehind { drawVeil(veil) })
     } else if (wallpaper is Look.Wallpaper.Clouds) {
         val glow = Look.glow
         val clouds = Look.clouds(wallpaper.backdrop)
@@ -390,7 +432,7 @@ private fun BoxScope.BackdropLayers(picture: ImageBitmap?, wallpaper: Look.Wallp
     }
 }
 
-private data class BackdropKey(val wallpaper: Look.Wallpaper, val version: Int, val side: Int)
+private data class BackdropKey(val wallpaper: Look.Wallpaper, val version: Int, val side: Int, val light: Boolean)
 
 /** The last decoded background picture; one at a time, as only one background is in use. */
 private object BackdropCache {

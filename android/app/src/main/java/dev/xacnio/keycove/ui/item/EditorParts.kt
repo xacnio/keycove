@@ -33,6 +33,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,6 +52,8 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.xacnio.keycove.R
+import dev.xacnio.keycove.Renewals
+import dev.xacnio.keycove.ui.settings.rememberNotificationAsk
 import dev.xacnio.keycove.ui.FieldShape
 import dev.xacnio.keycove.ui.GeistMono
 import dev.xacnio.keycove.ui.Palette
@@ -58,11 +61,14 @@ import dev.xacnio.keycove.ui.Panel
 import dev.xacnio.keycove.ui.PrimaryButton
 import dev.xacnio.keycove.ui.SectionLabel
 import dev.xacnio.keycove.ui.fieldColors
+import uniffi.keycove_mobile.cleanTag
+import uniffi.keycove_mobile.renewalChoices
 import uniffi.keycove_mobile.AppLinkInput
 import uniffi.keycove_mobile.CustomFieldInput
 import uniffi.keycove_mobile.FieldKindInfo
 import uniffi.keycove_mobile.PlatformInfo
-import uniffi.keycove_mobile.checkFieldValue
+import uniffi.keycove_mobile.checkCustomField
+import uniffi.keycove_mobile.queryMatches
 
 /**
  * The editor's text field: label and hint, an eye for secrets, mono text, several lines, and
@@ -206,8 +212,9 @@ internal fun CustomFieldsEditor(
                             field.name, { update(field.copy(name = it)) }, stringResource(R.string.itm_field_name),
                             capitalization = KeyboardCapitalization.Sentences,
                         )
-                        val problem = remember(field.kind, field.value) {
-                            if (field.value.isBlank()) null else checkFieldValue(field.kind, field.value)
+                        // The library's words, the same text saving would refuse the field with.
+                        val problem = remember(field.kind, field.name, field.value) {
+                            if (field.value.isBlank()) null else checkCustomField(field.kind, field.name, field.value)
                         }
                         EditField(
                             field.value, { update(field.copy(value = it)) }, valueHint(field.kind),
@@ -264,7 +271,8 @@ internal fun FieldKindPicker(kinds: List<FieldKindInfo>, onPick: (FieldKindInfo)
 internal fun TagsEditor(tags: List<String>, known: List<String>, onChange: (List<String>) -> Unit) {
     var typed by rememberSaveable { mutableStateOf("") }
     fun add(tag: String) {
-        val clean = tag.trim().removePrefix("#").trim()
+        // Cleaned as the library keeps it: `Work / Servers` becomes `Work/Servers`.
+        val clean = cleanTag(tag.trim().removePrefix("#"))
         if (clean.isNotEmpty() && tags.none { it.equals(clean, ignoreCase = true) }) onChange(tags + clean)
         typed = ""
     }
@@ -299,12 +307,41 @@ internal fun TagsEditor(tags: List<String>, known: List<String>, onChange: (List
                 }
             },
         )
-        val suggestions = known.filter { tag -> tags.none { it.equals(tag, ignoreCase = true) } && tag.contains(typed.trim(), ignoreCase = true) }.take(10)
+        Hint(stringResource(R.string.tag_hint))
+        val suggestions = known.filter { tag -> tags.none { it.equals(tag, ignoreCase = true) } && queryMatches(typed, listOf(tag)) }.take(10)
         if (suggestions.isNotEmpty()) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 suggestions.forEach { tag -> ChoiceChip("#$tag", false, { add(tag) }) }
             }
         }
+    }
+}
+
+/**
+ * The renewal reminder: off, or every so many days (the library's choices). Every kind has it;
+ * changing the password starts the count again.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun RenewalChoice(days: UInt?, onChange: (UInt?) -> Unit) {
+    val choices = remember { renewalChoices() }
+    val context = LocalContext.current
+    // The first reminder set while renewal notifications are on: Android 13+ asks to allow them.
+    val ask = rememberNotificationAsk()
+    fun choose(every: UInt?) {
+        onChange(every)
+        if (every != null && Renewals.shouldAskForItem(context)) ask()
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SectionLabel(stringResource(R.string.renewal), Modifier.padding(top = 4.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            ChoiceChip(stringResource(R.string.renewal_off), days == null, { choose(null) })
+            // A value set elsewhere that is not one of the choices still shows, chosen.
+            (choices + listOfNotNull(days?.takeIf { it !in choices })).forEach { every ->
+                ChoiceChip(stringResource(R.string.renewal_every, every.toInt()), days == every, { choose(every) })
+            }
+        }
+        Hint(stringResource(R.string.renewal_hint))
     }
 }
 

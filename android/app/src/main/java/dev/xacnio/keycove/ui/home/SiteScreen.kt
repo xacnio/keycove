@@ -36,7 +36,7 @@ import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.TextFields
-import androidx.compose.material3.DropdownMenu
+import dev.xacnio.keycove.ui.GlassDropdownMenu as DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -76,14 +76,14 @@ import dev.xacnio.keycove.ui.Backdrop
 import dev.xacnio.keycove.ui.FastScroller
 import dev.xacnio.keycove.ui.Palette
 import dev.xacnio.keycove.ui.navigationBarRoom
-import dev.xacnio.keycove.ui.hostOf
+import uniffi.keycove_mobile.hostOf
 import dev.xacnio.keycove.ui.rememberToast
 import uniffi.keycove_mobile.Item
 import uniffi.keycove_mobile.KeycoveException
 import uniffi.keycove_mobile.setFavorite
 import uniffi.keycove_mobile.setSiteOrder
+import uniffi.keycove_mobile.sortSiteItems
 
-private enum class SiteSort { Name, Username, Recent, Favorites }
 
 /**
  * One site's logins as a grid of cards, as the desktop shows a site: each card copies its username
@@ -96,7 +96,8 @@ fun SiteScreen(site: String, onOpen: (Item) -> Unit, onAdd: () -> Unit, onBack: 
     val context = LocalContext.current
     val toast = rememberToast(context)
     val all by Session.itemList.collectAsState()
-    val saved = remember(all, site) { rankedLogins(all.filter { it.site == site && !it.trashed }) }
+    val group = remember(all, site) { siteGroup(site, all.filter { !it.trashed }) }
+    val saved = group.logins
     // The drag handler lives across recompositions: it reads the order through this.
     val latest by rememberUpdatedState(saved)
     // The order while a card is dragged; null: the saved one.
@@ -104,7 +105,7 @@ fun SiteScreen(site: String, onOpen: (Item) -> Unit, onAdd: () -> Unit, onBack: 
     var dragging by remember { mutableStateOf<String?>(null) }
     var sorting by remember { mutableStateOf(false) }
     val logins = dragOrder ?: saved
-    val name = siteName(site, saved)
+    val name = group.name
     val grid = rememberLazyGridState()
 
     // The last login moved to the trash: nothing left to show.
@@ -119,18 +120,10 @@ fun SiteScreen(site: String, onOpen: (Item) -> Unit, onAdd: () -> Unit, onBack: 
         }
     }
 
-    fun sort(by: SiteSort) {
+    /** Sorts once by the library's rule (`name`, `username`, `recent`, `favorites`), then keeps that order. */
+    fun sort(by: String) {
         sorting = false
-        val recent = { item: Item -> if (item.usedAt != 0L) item.usedAt else item.updatedAt }
-        save(
-            when (by) {
-                SiteSort.Name -> saved.sortedWith(compareBy({ it.title.lowercase() }, { it.subtitle.lowercase() }))
-                SiteSort.Username -> saved.sortedBy { it.subtitle.lowercase() }
-                SiteSort.Recent -> saved.sortedByDescending(recent)
-                // Stable: the favorites first, each part as it was.
-                SiteSort.Favorites -> saved.filter { it.favorite } + saved.filterNot { it.favorite }
-            },
-        )
+        save(sortSiteItems(saved, by))
     }
 
     fun favorite(item: Item) {
@@ -214,10 +207,10 @@ fun SiteScreen(site: String, onOpen: (Item) -> Unit, onAdd: () -> Unit, onBack: 
                         Text(stringResource(R.string.site_sort), color = Palette.Dim, style = MaterialTheme.typography.labelLarge)
                     }
                     DropdownMenu(expanded = sorting, onDismissRequest = { sorting = false }) {
-                        SortRow(Icons.Outlined.TextFields, stringResource(R.string.site_sort_name)) { sort(SiteSort.Name) }
-                        SortRow(Icons.Outlined.Person, stringResource(R.string.site_sort_username)) { sort(SiteSort.Username) }
-                        SortRow(Icons.Outlined.Schedule, stringResource(R.string.site_sort_recent)) { sort(SiteSort.Recent) }
-                        SortRow(Icons.Outlined.Star, stringResource(R.string.site_sort_favorites)) { sort(SiteSort.Favorites) }
+                        SortRow(Icons.Outlined.TextFields, stringResource(R.string.site_sort_name)) { sort("name") }
+                        SortRow(Icons.Outlined.Person, stringResource(R.string.site_sort_username)) { sort("username") }
+                        SortRow(Icons.Outlined.Schedule, stringResource(R.string.site_sort_recent)) { sort("recent") }
+                        SortRow(Icons.Outlined.Star, stringResource(R.string.site_sort_favorites)) { sort("favorites") }
                     }
                 }
                 // At the top, within reach: a long list of accounts would bury it at the bottom.

@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Import and export -->
+    <string name="settings_transfer">Import and export</string>
+    <string name="settings_sum_transfer">From other password managers · CSV</string>
+    <string name="transfer_intro">Bring your passwords over from another app, or take a copy with you: encrypted, or as plaintext.</string>
+    <string name="import_title">Import</string>
+    <string name="import_from_file">Import from a file</string>
+    <string name="import_from_file_text">Bitwarden, 1Password, KeePass, Chrome, Firefox, Kaspersky, Aegis and more</string>
+    <string name="import_note">Export your passwords to a file in the other app, then choose that file here. Keycove only reads it; nothing leaves your phone.</string>
+    <string name="import_cant_read">Couldn’t read the file.</string>
+    <string name="import_password_title">The file is encrypted</string>
+    <string name="import_wrong_password">That password didn’t open the file.</string>
+    <string name="import_open">Open</string>
+    <string name="import_preview_title">Ready to import</string>
+    <string name="import_preview_from">From: %1$s</string>
+    <string name="import_total">Items</string>
+    <string name="import_logins">Logins</string>
+    <string name="import_notes">Notes</string>
+    <string name="import_cards">Cards</string>
+    <string name="import_identities">Identities</string>
+    <string name="import_authenticators">Authenticators</string>
+    <string name="import_passkeys">Passkeys</string>
+    <string name="import_documents">Files</string>
+    <string name="import_with_totp">With two-factor codes</string>
+    <string name="import_attachments">Attached files</string>
+    <string name="import_duplicates">Already in your vault</string>
+    <string name="import_skipped">Couldn’t be read</string>
+    <string name="import_lost_files">Files that can’t come along</string>
+    <string name="import_skip_duplicates">Skip the ones already in your vault</string>
+    <string name="import_button">Import</string>
+    <plurals name="import_done">
+        <item quantity="one">Imported %d item</item>
+        <item quantity="other">Imported %d items</item>
+    </plurals>
+    <plurals name="import_files_failed">
+        <item quantity="one">%d file couldn’t be added</item>
+        <item quantity="other">%d files couldn’t be added</item>
+    </plurals>
+    <string name="import_delete_title">Delete the export file?</string>
+    <string name="import_delete_text">The file you imported isn’t encrypted: anyone who opens it can read your passwords. Now that they’re in Keycove, delete it.</string>
+    <string name="import_delete">Delete</string>
+    <string name="import_keep">Keep</string>
+    <string name="import_deleted">Export file deleted</string>
+    <string name="import_delete_failed">Couldn’t delete the file. Delete it yourself in the Files app.</string>
+    <string name="export_title">Export</string>
+    <string name="export_csv">Export as CSV</string>
+    <string name="export_csv_text">A plaintext file other password managers can import</string>
+    <string name="backup_password_text">Enter your master password to save an encrypted copy of the whole vault.</string>
+    <string name="export_note">The encrypted backup opens only in Keycove, with your master password and Secret Key. The CSV isn’t encrypted: anyone who opens it can read your passwords.</string>
+    <string name="export_csv_note">The CSV isn’t encrypted: anyone who opens it can read your passwords. For a copy only Keycove can open, save an encrypted backup in Sync and backup.</string>
+    <string name="export_password_title">Export as CSV</string>
+    <string name="export_password_text">Enter your master password to export your items into an unencrypted file.</string>
+    <string name="export_next">Continue</string>
+    <plurals name="export_csv_done">
+        <item quantity="one">Exported %d item. The file is unencrypted. Delete it when you’re done.</item>
+        <item quantity="other">Exported %d items. The file is unencrypted. Delete it when you’re done.</item>
+    </plurals>
+    <!-- Security: timeouts and the cost of guessing -->
+    <string name="settings_clipboard">Clear clipboard</string>
+    <string name="settings_clipboard_text">Remove copied passwords from the clipboard after this long.</string>
+    <string name="settings_clipboard_history">Clear clipboard history</string>
+    <string name="settings_clipboard_history_text">Some keyboards, like Samsung’s, keep their own copy of what you copy. After clearing, Keycove pushes the password out of that history with this many blank entries; your other unpinned entries go with it.</string>
+    <string name="settings_clipboard_history_n">%d entries</string>
+    <string name="settings_reveal">Hide password</string>
+    <string name="settings_reveal_text">Hide revealed passwords again after this long.</string>
+    <string name="seconds_n">%1$d seconds</string>
+    <string name="one_minute">1 minute</string>
+    <string name="settings_unlock_cost">Password strength</string>
+    <string name="unlock_cost_intro">Makes every guess at your master password cost an attacker more, if they ever get a copy of your vault file. Your items aren’t re-encrypted.</string>
+    <string name="unlock_cost_custom">Set on a computer to a level this phone doesn’t offer.</string>
+    <string name="unlock_cost_apply">Apply</string>
+    <string name="unlock_cost_done">Done. Your other devices get the new setting when they sync.</string>
+    <string name="shortcut_new_login">New login</string>
+    <string name="shortcut_generator">Generator</string>
+    <string name="shortcut_search">Search</string>
+    <string name="shortcut_lock">Lock</string>
+    <string name="tile_lock">Lock Keycove</string>
+    <string name="tile_open">Unlocked</string>
+    <string name="tile_locked">Locked</string>
+    <!-- An older copy of the vault (the desktop's rollback warning) -->
+    <string name="older_vault_title">This vault is older than before</string>
+    <string name="older_vault_text">The vault file on this device has fewer changes than the last time you opened it here. That happens when a backup is put back, or when a sync folder goes back in time. It also happens if someone swapped the file for an old copy, which can bring back a password you deleted or an old master password.</string>
+    <string name="older_vault_counts">Changes now: %1$s. Changes last seen on this device: %2$s.</string>
+    <string name="older_vault_advice">If you didn’t put an older copy back, change your master password and check your accounts for changes you didn’t make.</string>
+    <string name="older_vault_dismiss">I know, dismiss</string>
+    <!-- Sites where autofill never offers to save (synced with the look) -->
+    <string name="never_save_here">Never ask on this site</string>
+    <string name="never_save_added">Keycove won’t ask to save logins for %1$s again</string>
+    <string name="never_save_title">Sites excluded from save prompts</string>
+    <string name="never_save_empty">Sites where you chose “Never ask on this site” when prompted to save a login appear here.</string>
+    <string name="never_save_note">Keycove won’t ask to save new logins on these sites. It will still ask to update saved passwords when they change.</string>
+    <string name="never_save_remove">Ask again</string>
+    <string name="save_done_added">Saved “%1$s” to Keycove</string>
+    <string name="save_done_updated">Updated the password of “%1$s”</string>
+    <string name="save_done_unchanged">“%1$s” already has this password</string>
+    <string name="site_icons">Site icons</string>
+    <string name="fetch_site_icons">Download missing icons from sites</string>
+    <string name="fetch_site_icons_text">Keycove requests icons directly from each site. The sites can see these requests.</string>
+</resources>

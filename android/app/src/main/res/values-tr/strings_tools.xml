@@ -44,6 +44,13 @@
         <item quantity="other">%1$d yıl</item>
     </plurals>
     <string name="tools_audit_fix">Düzelt</string>
+    <string name="tools_audit_ignore">Denetimde es geç</string>
+    <string name="tools_audit_unignore">Denetimde yeniden kontrol et</string>
+    <string name="tools_audit_ignored_section">Es geçilenler</string>
+    <string name="tools_audit_ignored_text">Denetim bu girişleri es geçiyor. Uyarıları buradan yeniden açabilirsin.</string>
+    <string name="tools_audit_ignored_toast">Denetim bu girişi artık es geçecek</string>
+    <string name="tools_audit_unignored_toast">Bu giriş için uyarılar yeniden açık</string>
+    <string name="tools_audit_found_since">İlk tespit: %1$s</string>
     <string name="tools_audit_clean_title">Burada sorun yok</string>
     <string name="tools_audit_clean_text">Bu başlıkta düzeltilecek parola bulunmadı.</string>
     <string name="tools_audit_nothing_title">Henüz denetlenecek bir şey yok</string>
@@ -56,7 +63,6 @@
     <string name="tools_section_forget_warning">Bu parolayı unutursan bölümdeki öğeler kurtarılamaz: ana parola ve Gizli Anahtar onları tek başına açmaz. Ana paroladan farklı olmalı.</string>
     <string name="tools_section_new_password">Bölüm parolası (en az 8 karakter)</string>
     <string name="tools_section_confirm_password">Parolayı tekrar yaz</string>
-    <string name="tools_section_too_short">Bölüm parolası en az 8 karakter olmalı.</string>
     <string name="tools_section_mismatch">Parolalar eşleşmiyor.</string>
     <string name="tools_section_create">Korumalı bölümü oluştur</string>
     <string name="tools_section_creating">Hazırlanıyor…</string>
@@ -142,17 +148,31 @@
     <string name="tools_gen_check_title">Parola dene</string>
     <string name="tools_gen_check_text">Ne kadar güçlü olduğunu görmek için bir parola yaz. Bu telefonda kalır, kaydedilmez.</string>
     <string name="tools_gen_check_field">Denenecek parola</string>
+    <string name="tools_gen_crack_title">Kırılma süresi</string>
+    <string name="tools_gen_crack_online">Çevrim içi saldırı (saniyede 10 deneme)</string>
+    <string name="tools_gen_crack_slow">Sızan veritabanı, yavaş özet</string>
+    <string name="tools_gen_crack_fast">Sızan veritabanı, hızlı özet</string>
+    <string name="tools_gen_crack_short">Kırılması: %1$s</string>
+    <string name="tools_gen_findings_title">İyileştirilecekler</string>
+    <string name="tools_gen_no_findings">Bilinen bir kalıp bulunmadı.</string>
+    <string name="tools_gen_risk_title">Risk kontrolü</string>
+    <string name="tools_gen_breach_check">Sızıntılarda ara</string>
+    <string name="tools_gen_breach_privacy">Parolanın SHA-1 özetinin yalnızca ilk 5 karakteri bu cihazdan çıkar.</string>
+    <plurals name="tools_gen_breach_found">
+        <item quantity="one">Bilinen veri sızıntılarında %1$d kez görüldü</item>
+        <item quantity="other">Bilinen veri sızıntılarında %1$d kez görüldü</item>
+    </plurals>
+    <string name="tools_gen_breach_clear">Bilinen veri sızıntılarında bulunmadı</string>
+    <string name="tools_gen_breach_failed">Kontrol edilemedi: %1$s</string>
+    <plurals name="tools_gen_reused">
+        <item quantity="one">Kasanda %1$d öğede kullanılıyor</item>
+        <item quantity="other">Kasanda %1$d öğede kullanılıyor</item>
+    </plurals>
+    <string name="tools_gen_not_reused">Kasanda kullanılmıyor</string>
     <string name="tools_emails_title">E-posta adresleri</string>
     <string name="tools_emails_intro">Kullanıcı adlarından, kimliklerden ve e-posta alanlarından toplanan adresler. Sızıntı kontrolü isteğe bağlıdır: sorgulamak için her adres XposedOrNot\'a gönderilir, başka hiçbir şey bu telefondan çıkmaz. XposedOrNot saatte 25, günde 100 sorguya izin verir.</string>
     <string name="tools_emails_credit">Sızıntı verisi:</string>
     <string name="tools_emails_load_failed">Adresler listelenemedi: %1$s</string>
-    <string name="tools_emails_check_failed">Kontrol edilemedi: %1$s</string>
-    <string name="tools_emails_limited">XposedOrNot sorgu sınırına ulaşıldı. Daha sonra yeniden dene.</string>
-    <plurals name="tools_emails_limited_in">
-        <item quantity="one">XposedOrNot sorgu sınırına ulaşıldı. %1$d dk sonra yeniden dene.</item>
-        <item quantity="other">XposedOrNot sorgu sınırına ulaşıldı. %1$d dk sonra yeniden dene.</item>
-    </plurals>
-    <string name="tools_emails_none_found">Adreslerinin hiçbiri bilinen sızıntılarda görünmüyor</string>
     <string name="tools_emails_breach_title">Adresler sızıntılarda aransın mı?</string>
     <string name="tools_emails_breach_explain">Sorgulamak için her adres tek tek XposedOrNot\'a gönderilir. Başka hiçbir şey gönderilmez.</string>
     <string name="tools_emails_check_rest">Kalan %1$d adresi kontrol et</string>
@@ -185,4 +205,25 @@
     </plurals>
     <string name="tools_emails_passwords_readable">Şifreler okunabilir</string>
     <string name="tools_emails_leaked">Sızanlar: %1$s</string>
+    <string name="tools_gen_history">Geçmiş</string>
+    <string name="tools_gen_history_empty">Üreticiden kopyaladığın ya da kullandığın parolalar burada görünür.</string>
+    <string name="tools_gen_history_keep">Saklama süresi</string>
+    <string name="tools_gen_history_keep_1h">1 saat</string>
+    <string name="tools_gen_history_keep_24h">24 saat</string>
+    <string name="tools_gen_history_keep_7d">7 gün</string>
+    <string name="tools_gen_history_keep_30d">30 gün</string>
+    <string name="tools_gen_history_keep_off">Kapalı</string>
+    <string name="tools_gen_history_clear">Geçmişi temizle</string>
+    <plurals name="tools_gen_history_count">
+        <item quantity="one">%d parola</item>
+        <item quantity="other">%d parola</item>
+    </plurals>
+    <string name="tools_gen_history_note">Kasanla eşitlenir; seçilen süre dolunca kendiliğinden silinir.</string>
+    <string name="tools_gen_templates">Şablonlar</string>
+    <string name="tools_gen_template_custom">Özel</string>
+    <string name="tools_gen_template_save">Şablon olarak kaydet</string>
+    <string name="tools_gen_template_name">Şablon adı</string>
+    <string name="tools_gen_template_delete">Şablonu sil</string>
+    <string name="tools_gen_templates_empty">Bir sitenin istediği ayarları şablon olarak kaydet, sonra tek dokunuşla geri getir.</string>
+    <string name="tools_gen_template_saved">Şablon kaydedildi</string>
 </resources>

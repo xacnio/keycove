@@ -4,6 +4,10 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- Renewal reminder notifications (asked for on Android 13+ when they are turned on), and
+         setting their alarm again after a restart (Renewals). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- To show the name of the app a login is saved for. -->
     <queries>
@@ -240,6 +244,15 @@
             android:theme="@style/Theme.Keycove.Overlay"
             android:windowSoftInputMode="adjustResize" />
 
+        <!-- The floating button's "Add login for <site>": the login editor, then back to the form. -->
+        <activity
+            android:name=".accessibility.AddLoginActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Keycove.Sheet"
+            android:windowSoftInputMode="adjustResize" />
+
         <!-- "Keycove" in any app's text-selection context menu: opens the password list. -->
         <activity
             android:name=".accessibility.ProcessTextActivity"
@@ -309,6 +322,36 @@
                 android:resource="@xml/accessibility_service" />
         </service>
 
+        <!-- Quick Settings: lock the vault from the notification shade. -->
+        <service
+            android:name=".LockTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_tile_lock"
+            android:label="@string/tile_lock"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <!-- Renewal reminders: the alarm for the next one, and setting it again after a restart,
+             a clock or time-zone change, or an update (Renewals). -->
+        <receiver
+            android:name=".RenewalAlarmReceiver"
+            android:exported="false" />
+        <receiver
+            android:name=".RenewalRestoreReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+        <!-- Clears a copied secret when the app's process was gone by then (Clipboard). -->
+        <receiver
+            android:name=".ui.ClipboardClearReceiver"
+            android:exported="false" />
         <!-- A paired watch asking for the one-time codes (WatchSync). -->
         <service
             android:name=".WatchListener"

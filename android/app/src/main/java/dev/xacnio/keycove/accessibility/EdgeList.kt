@@ -15,7 +15,7 @@ import android.widget.TextView
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.res.ResourcesCompat
 import dev.xacnio.keycove.R
-import dev.xacnio.keycove.ui.tileHue
+import dev.xacnio.keycove.ui.tileColor
 import uniffi.keycove_mobile.Item
 import java.util.Locale
 
@@ -52,6 +52,8 @@ class EdgeList(private val context: Context) {
         onPick: (Item) -> Unit,
         onAll: () -> Unit,
         onClose: () -> Unit,
+        addLabel: String? = null,
+        onAdd: (() -> Unit)? = null,
     ): View {
         val corner = dp(24).toFloat()
         val root = LinearLayout(context).apply {
@@ -125,6 +127,25 @@ class EdgeList(private val context: Context) {
             marginStart = dp(8)
             marginEnd = dp(8)
         })
+        // A new login for the site or app in front, with or without logins already there.
+        if (addLabel != null && onAdd != null) {
+            body.addView(LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(10), dp(8), dp(12), dp(8))
+                background = ripple()
+                setOnClickListener { onAdd() }
+                contentDescription = addLabel
+                addView(android.widget.ImageView(context).apply {
+                    setImageResource(R.drawable.ic_edge_add)
+                    imageTintList = ColorStateList.valueOf(0xFFB0A6FF.toInt())
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }, LinearLayout.LayoutParams(dp(20), dp(20)))
+                addView(text(addLabel, 14f, 0xFFB0A6FF.toInt(), medium).apply {
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(8) })
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
         body.addView(text(context.getString(R.string.edge_all), 14f, 0xFFB0A6FF.toInt(), medium).apply {
             setPadding(dp(12), dp(10), dp(12), dp(10))
             background = ripple()
@@ -191,8 +212,9 @@ class EdgeList(private val context: Context) {
                 }
             }
         }
-        val hue = tileHue(item.kind, item.title).toArgb()
-        return text(item.title.trim().firstOrNull()?.toString()?.uppercase(Locale.getDefault()) ?: "?", 14f, 0xFFFFFFFF.toInt(), semibold).apply {
+        // The library's tile colour and letter, the same as in the app's lists.
+        val hue = tileColor(item.tileColor).toArgb()
+        return text(item.initial ?: "?", 14f, 0xFFFFFFFF.toInt(), semibold).apply {
             gravity = Gravity.CENTER
             background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(hue, (hue and 0x00FFFFFF) or 0xA6000000.toInt())).apply {
                 cornerRadius = radius

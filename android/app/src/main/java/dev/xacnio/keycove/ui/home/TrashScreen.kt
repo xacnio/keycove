@@ -24,7 +24,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.RestoreFromTrash
-import androidx.compose.material3.AlertDialog
+import dev.xacnio.keycove.ui.GlassAlertDialog as AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -61,11 +61,15 @@ import uniffi.keycove_mobile.KeycoveException
 import uniffi.keycove_mobile.deleteItem
 import uniffi.keycove_mobile.emptyTrash
 import uniffi.keycove_mobile.restoreItem
-import uniffi.keycove_mobile.trashedItems
+import uniffi.keycove_mobile.ListFilter
+import uniffi.keycove_mobile.listItems
 
 /** The trash: restore items, delete them for good, or empty it. */
 /** The trash as read last, for the screen's first frame. */
 private var lastTrash: List<Item> = emptyList()
+
+/** The trash's category key in the library's lists. */
+private const val TRASH = "trash"
 
 @Composable
 fun TrashScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
@@ -79,7 +83,8 @@ fun TrashScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
     val trashed by produceState(lastTrash, live, version) {
         value = Session.work {
             try {
-                trashedItems().sortedByDescending { it.updatedAt }
+                // The library's trash list and order (recently changed first), as every device lists it.
+                listItems(ListFilter(TRASH, "", Category.SORT_CHANGED, "all", null))
             } catch (_: KeycoveException) {
                 emptyList()
             }
@@ -96,7 +101,7 @@ fun TrashScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
     fun act(block: () -> Unit, done: String) {
         try {
             block()
-            toast(done)
+            if (done.isNotEmpty()) toast(done)
         } catch (failed: KeycoveException) {
             toast(failed.message.orEmpty())
         }
@@ -190,7 +195,6 @@ fun TrashScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
     }
     if (emptying) {
         val count = trashed.size
-        val emptied = pluralStringResource(R.plurals.home_trash_emptied, count, count)
         AlertDialog(
             onDismissRequest = { emptying = false },
             containerColor = Palette.Surface,
@@ -199,7 +203,10 @@ fun TrashScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
             confirmButton = {
                 QuietButton(stringResource(R.string.home_empty_trash), {
                     emptying = false
-                    act({ emptyTrash() }, emptied)
+                    // The library says how many went (a locked section's items stay).
+                    var gone = 0
+                    act({ gone = emptyTrash().toInt() }, "")
+                    if (gone > 0) toast(context.resources.getQuantityString(R.plurals.home_trash_emptied, gone, gone))
                 }, color = Palette.Danger)
             },
             dismissButton = { QuietButton(stringResource(R.string.cancel), { emptying = false }, color = Palette.Dim) },

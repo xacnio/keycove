@@ -20,7 +20,6 @@
     <string name="itm_codes_hint">Check off each code after you use it.</string>
     <string name="itm_used_ago">used · %1$s</string>
     <string name="itm_mark_used">Mark as used</string>
-    <string name="itm_copy_all">Copy all</string>
     <string name="itm_password_history">Password history</string>
     <string name="itm_replaced">Replaced %1$s</string>
     <string name="itm_card_hint">Tap the number, name, or date on the card to copy it. Tap the card or drag it sideways to turn it over.</string>
@@ -86,7 +85,6 @@
     <string name="itm_self_signed">Self-signed</string>
     <string name="itm_send_email">Send email</string>
     <string name="itm_call">Call</string>
-    <string name="itm_code">Code</string>
     <string name="itm_cant_open">Couldn’t open this item.</string>
 
     <!-- Editor -->
@@ -94,7 +92,6 @@
     <string name="itm_edit_item">Edit item</string>
     <string name="itm_kind">Kind</string>
     <string name="itm_change_kind">Change</string>
-    <string name="itm_type">Type</string>
     <string name="itm_discard_q">Discard changes?</string>
     <string name="itm_discard_text">Your changes to this item haven’t been saved.</string>
     <string name="itm_discard">Discard</string>
@@ -149,7 +146,6 @@
     <string name="itm_value_multiline_hidden">Concealed, multiple lines</string>
     <string name="itm_value_email">name@example.com</string>
     <string name="itm_value_phone">+1 555 123 4567</string>
-    <string name="itm_field_error">%1$s: %2$s.</string>
     <string name="itm_add_tag">Add a tag</string>
     <string name="itm_connection">Connection</string>
     <string name="itm_working">Working…</string>

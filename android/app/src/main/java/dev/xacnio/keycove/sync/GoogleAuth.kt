@@ -30,7 +30,8 @@ import java.util.concurrent.TimeUnit
 object GoogleAuth {
     private const val DRIVE_APPDATA = "https://www.googleapis.com/auth/drive.appdata"
 
-    private const val PREFS = "google_auth"
+    /** Each profile keeps its own account (named by Profiles.scoped): its vault may sync with another one. */
+    const val PREFS = "google_auth"
     private const val ACCOUNT = "account"
 
     /** Access for [account] (a Google address), or for whichever account Play services last used. */
@@ -42,10 +43,10 @@ object GoogleAuth {
 
     /** The account the person picked last, so later tokens are for it and not another one on the phone. */
     private fun chosen(context: Context): String? =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(ACCOUNT, null)
+        context.getSharedPreferences(dev.xacnio.keycove.Profiles.scoped(PREFS), Context.MODE_PRIVATE).getString(ACCOUNT, null)
 
     private fun choose(context: Context, account: String) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(ACCOUNT, account).apply()
+        context.getSharedPreferences(dev.xacnio.keycove.Profiles.scoped(PREFS), Context.MODE_PRIVATE).edit().putString(ACCOUNT, account).apply()
     }
 
     private val worker = Executors.newSingleThreadExecutor()

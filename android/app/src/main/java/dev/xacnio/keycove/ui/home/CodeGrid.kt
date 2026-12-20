@@ -41,6 +41,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.xacnio.keycove.R
+import dev.xacnio.keycove.Session
 import dev.xacnio.keycove.ui.Clipboard
 import dev.xacnio.keycove.ui.CountdownRing
 import dev.xacnio.keycove.ui.GeistMono
@@ -51,6 +52,7 @@ import uniffi.keycove_mobile.Item
 import uniffi.keycove_mobile.KeycoveException
 import uniffi.keycove_mobile.TotpCode
 import uniffi.keycove_mobile.totpCode
+import uniffi.keycove_mobile.groupCode
 
 /**
  * One authenticator in the Authenticator category's grid: who it is, a star, the live code big
@@ -88,6 +90,7 @@ fun CodeCard(item: Item, actions: RowActions, modifier: Modifier = Modifier) {
         val value = code?.code
         if (!value.isNullOrEmpty()) {
             Clipboard.copy(context, label, value, true)
+            Session.recordUse(item.id)
             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             copiedAt = System.currentTimeMillis()
         }
@@ -154,7 +157,7 @@ fun CodeCard(item: Item, actions: RowActions, modifier: Modifier = Modifier) {
                 } else if (current != null) {
                     val eight = current.code.length > 6
                     Text(
-                        current.code.chunked(if (current.code.length == 8) 4 else 3).joinToString(" "),
+                        groupCode(current.code),
                         fontFamily = GeistMono,
                         fontWeight = FontWeight.Medium,
                         // Eight digits take a size down to keep to one line on a narrow card.

@@ -9,6 +9,9 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
+import kotlin.math.roundToInt
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -55,6 +58,8 @@ import androidx.compose.ui.unit.dp
 import dev.xacnio.keycove.R
 import dev.xacnio.keycove.ui.Geist
 import dev.xacnio.keycove.ui.GeistMono
+import uniffi.keycove_mobile.cardNetworkName
+import uniffi.keycove_mobile.printedCardNumber
 import uniffi.keycove_mobile.CardColors
 
 /** Width to height of a payment card. */
@@ -72,28 +77,16 @@ private class Scale(val k: Float, private val density: androidx.compose.ui.unit.
     fun sp(value: Float): TextUnit = with(density) { (value * k).dp.toSp() }
 }
 
-/** `•••• •••• •••• 4242`, or the whole number when [reveal]. [formatted] is the grouped number. */
-internal fun printedNumber(digits: String, formatted: String, reveal: Boolean): String {
-    if (digits.isEmpty()) return "•••• •••• •••• ••••"
-    if (reveal || digits.length <= 4) return formatted
-    val keep = digits.length - 4
-    var seen = 0
-    return formatted.map { c ->
-        if (c.isDigit()) {
-            seen++
-            if (seen <= keep) '•' else c
-        } else {
-            c
-        }
-    }.joinToString("")
-}
-
-/** What the card shows, from the number lookup. */
+/**
+ * What the card shows, from the number lookup. [network] is the network's name, [networkKey]
+ * the key its mark is drawn by (null for a network Keycove doesn't know).
+ */
 internal class CardLook(
     val colors: CardColors,
     val issuer: String?,
     val productLine: String,
     val network: String?,
+    val networkKey: String?,
 )
 
 /**
@@ -143,7 +136,7 @@ internal fun CardFront(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Printed("number", onCopy, s) {
                     Text(
-                        printedNumber(digits, formatted, reveal).replace(" ", "  "),
+                        printedCardNumber(digits, formatted, reveal).replace(" ", "  "),
                         fontFamily = GeistMono, fontWeight = FontWeight.Medium, fontSize = s.sp(18f), color = white(0.94f),
                         maxLines = 1, softWrap = false,
                     )
@@ -188,7 +181,7 @@ internal fun CardFront(
                     }
                 }
                 Box(Modifier.height(s.dp(30f)), contentAlignment = Alignment.BottomEnd) {
-                    look.network?.let { NetworkMark(it, s.k) }
+                    look.network?.let { NetworkMark(look.networkKey, it, s.k) }
                 }
             }
         }
@@ -222,7 +215,7 @@ internal fun CardBack(look: CardLook, values: List<BackValue>, modifier: Modifie
             Spacer(Modifier.weight(1f))
             Row(Modifier.fillMaxWidth().padding(horizontal = s.dp(20f)), verticalAlignment = Alignment.Bottom) {
                 Text(look.issuer.orEmpty(), fontFamily = Geist, fontSize = s.sp(10f), color = white(0.55f), modifier = Modifier.weight(1f))
-                look.network?.let { NetworkMark(it, s.k * 0.8f) }
+                look.network?.let { NetworkMark(look.networkKey, it, s.k * 0.8f) }
             }
         }
     }
@@ -344,15 +337,18 @@ private fun Chip(s: Scale) {
     }
 }
 
-/** The network's mark: a wordmark, or Mastercard's (and Maestro's) two circles. */
+/**
+ * The network's mark by its [key] (`CardInfo.networkKey`): a wordmark, or Mastercard's (and
+ * Maestro's) two circles; any other network as its [name].
+ */
 @Composable
-internal fun NetworkMark(network: String, k: Float) {
+internal fun NetworkMark(key: String?, name: String, k: Float) {
     val density = LocalDensity.current
     fun size(value: Float) = with(density) { (value * k).dp.toSp() }
-    when (network) {
+    when (key) {
         "mastercard", "maestro" -> {
             val circle = (26f * k).dp
-            val right = if (network == "mastercard") Color(0xFFF79E1B) else Color(0xFF00A2E5)
+            val right = if (key == "mastercard") Color(0xFFF79E1B) else Color(0xFF00A2E5)
             Box(Modifier.size(width = circle * 1.62f, height = circle)) {
                 Box(Modifier.size(circle).clip(CircleShape).background(Color(0xFFEB001B)).align(Alignment.CenterStart))
                 Box(Modifier.size(circle).clip(CircleShape).background(right.copy(alpha = 0.88f)).align(Alignment.CenterEnd))
@@ -368,25 +364,44 @@ internal fun NetworkMark(network: String, k: Float) {
         ) {
             Text("AMEX", fontFamily = Geist, fontWeight = FontWeight.Bold, fontSize = size(12f), color = white(0.95f))
         }
-        else -> Text(networkName(network), fontFamily = Geist, fontWeight = FontWeight.Bold, fontSize = size(13f), color = white(0.95f))
+        else -> Text(key?.let(::cardNetworkName) ?: name, fontFamily = Geist, fontWeight = FontWeight.Bold, fontSize = size(13f), color = white(0.95f))
     }
 }
 
-/** A small card for lists and headers: the bank's colour and the network mark. */
+/**
+ * A card's badge in lists and headers, as the desktop draws it: a square tile the size and
+ * corner of the other tiles, on the bank's colour, with the network's mark in the middle.
+ */
 @Composable
-internal fun CardThumbnail(colors: CardColors, network: String?, width: Dp) {
-    val k = width.value / 38f
-    val shape = RoundedCornerShape((4f * k).dp)
+fun CardTile(colors: CardColors, networkKey: String?, network: String?, size: Dp) {
+    val shape = RoundedCornerShape(size * 0.25f)
     Box(
         Modifier
-            .width(width)
-            .aspectRatio(CARD_RATIO)
+            .size(size)
             .clip(shape)
             .background(cardBrush(colors))
             .border(1.dp, white(0.1f), shape)
-            .padding((3f * k).dp),
-        contentAlignment = Alignment.BottomEnd,
+            .padding(size * 0.1f),
+        contentAlignment = Alignment.Center,
     ) {
-        network?.let { NetworkMark(it, 0.36f * k) }
+        network?.let { Box(Modifier.fitInside()) { NetworkMark(networkKey, it, size.value / 70f) } }
+    }
+}
+
+/** Lays the content out at its own size, then shrinks it (never grows it) to fit, centred. */
+private fun Modifier.fitInside(): Modifier = layout { measurable, constraints ->
+    val placeable = measurable.measure(Constraints())
+    val width = placeable.width.coerceAtLeast(1)
+    val height = placeable.height.coerceAtLeast(1)
+    var scale = 1f
+    if (constraints.hasBoundedWidth) scale = minOf(scale, constraints.maxWidth.toFloat() / width)
+    if (constraints.hasBoundedHeight) scale = minOf(scale, constraints.maxHeight.toFloat() / height)
+    val w = (width * scale).roundToInt()
+    val h = (height * scale).roundToInt()
+    layout(w, h) {
+        placeable.placeWithLayer((w - placeable.width) / 2, (h - placeable.height) / 2) {
+            scaleX = scale
+            scaleY = scale
+        }
     }
 }

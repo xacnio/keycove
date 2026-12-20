@@ -3,6 +3,7 @@ package dev.xacnio.keycove.ui.tools
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
@@ -16,6 +17,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import uniffi.keycove_mobile.KeycoveException
 import uniffi.keycove_mobile.lockSection
+import uniffi.keycove_mobile.sectionLockDue
 import uniffi.keycove_mobile.sectionState
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
@@ -35,7 +37,8 @@ import javax.crypto.spec.PSource
  */
 internal object SectionLock {
     private const val STORE = "AndroidKeyStore"
-    private const val ALIAS = "keycove.section.rsa"
+    /** The first profile's alias; the others' are named after it (Profiles.scoped). */
+    const val ALIAS = "keycove.section.rsa"
     private const val RSA = "RSA/ECB/OAEPWithSHA-256AndMGF1Padding"
     private val OAEP = OAEPParameterSpec("SHA-256", "MGF1", MGF1ParameterSpec.SHA1, PSource.PSpecified.DEFAULT)
 
@@ -44,7 +47,9 @@ internal object SectionLock {
     private const val VAULT = "section_biometric_vault"
     private const val MINUTES = "section_lock_minutes"
 
-    private fun prefs() = Session.prefs()
+    private fun prefs() = dev.xacnio.keycove.Profiles.vaultPrefs()
+
+    private val alias get() = dev.xacnio.keycove.Profiles.scoped(ALIAS)
 
     private fun keyStore(): KeyStore = KeyStore.getInstance(STORE).apply { load(null) }
 
@@ -61,14 +66,14 @@ internal object SectionLock {
     /** Whether a sealed section key for this vault is waiting behind the fingerprint. */
     fun ready(vaultId: String?): Boolean = try {
         wanted && vaultId != null && prefs().getString(VAULT, null) == vaultId &&
-            prefs().contains(SEALED) && keyStore().containsAlias(ALIAS)
+            prefs().contains(SEALED) && keyStore().containsAlias(alias)
     } catch (_: Exception) {
         false
     }
 
     private fun pair() {
-        if (keyStore().containsAlias(ALIAS)) return
-        val spec = KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+        if (keyStore().containsAlias(alias)) return
+        val spec = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
             .setKeySize(2048)
             .setDigests(KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_SHA1)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_RSA_OAEP)
@@ -83,7 +88,7 @@ internal object SectionLock {
     }
 
     private fun privateCipher(): Cipher? = try {
-        val private = keyStore().getKey(ALIAS, null) as PrivateKey
+        val private = keyStore().getKey(alias, null) as PrivateKey
         Cipher.getInstance(RSA).apply { init(Cipher.DECRYPT_MODE, private, OAEP) }
     } catch (_: KeyPermanentlyInvalidatedException) {
         null
@@ -92,9 +97,9 @@ internal object SectionLock {
     /** Seals [key] with the public half, without asking; wipes [key]. */
     fun seal(key: ByteArray, vaultId: String) {
         try {
-            if (keyStore().containsAlias(ALIAS) && privateCipher() == null) keyStore().deleteEntry(ALIAS)
+            if (keyStore().containsAlias(alias) && privateCipher() == null) keyStore().deleteEntry(alias)
             pair()
-            val stored = keyStore().getCertificate(ALIAS).publicKey
+            val stored = keyStore().getCertificate(alias).publicKey
             val public = KeyFactory.getInstance(stored.algorithm).generatePublic(X509EncodedKeySpec(stored.encoded))
             val cipher = Cipher.getInstance(RSA).apply { init(Cipher.ENCRYPT_MODE, public, OAEP) }
             val sealed = Base64.encodeToString(cipher.doFinal(key), Base64.NO_WRAP)
@@ -123,7 +128,7 @@ internal object SectionLock {
     fun clear() {
         prefs().edit().remove(SEALED).remove(VAULT).apply()
         try {
-            keyStore().deleteEntry(ALIAS)
+            keyStore().deleteEntry(alias)
         } catch (_: Exception) {
         }
     }
@@ -169,16 +174,19 @@ internal object SectionLock {
     // ---- Locking again ----
 
     private val handler = Handler(Looper.getMainLooper())
-    private val lockLater = Runnable { lockNow() }
+    private val lockLater = Runnable { check() }
+
+    /** When the open section was last used ([SystemClock.elapsedRealtime], deep sleep included). */
+    private var lastUse = SystemClock.elapsedRealtime()
 
     private val _changes = MutableStateFlow(0)
 
     /** Goes up whenever the section was locked here, for screens showing its state. */
     val changes: StateFlow<Int> = _changes
 
-    /** Minutes the open section stays open without use; 0 locks it only with the vault. */
+    /** Minutes the open section stays open without use; 0 locks it only with the vault. The default and choices are the library's. */
     var minutes: Int
-        get() = prefs().getInt(MINUTES, 5)
+        get() = prefs().getInt(MINUTES, Session.defaults.sectionLockMinutes.toInt())
         set(value) {
             prefs().edit().putInt(MINUTES, value).apply()
             touch()
@@ -186,9 +194,23 @@ internal object SectionLock {
 
     /** The section was used: its lock timer starts again. */
     fun touch() {
+        lastUse = SystemClock.elapsedRealtime()
         handler.removeCallbacks(lockLater)
         val minutes = minutes
         if (minutes > 0) handler.postDelayed(lockLater, minutes * 60_000L)
+    }
+
+    /** Locks once unused for the chosen time (the library's rule); a timer late after deep sleep still counts the real time. */
+    fun check() {
+        handler.removeCallbacks(lockLater)
+        val minutes = minutes
+        if (minutes <= 0) return
+        val unused = SystemClock.elapsedRealtime() - lastUse
+        if (sectionLockDue(minutes.toUInt(), (unused / 1000).toULong())) {
+            lockNow()
+        } else {
+            handler.postDelayed(lockLater, (minutes * 60_000L - unused).coerceAtLeast(1_000L))
+        }
     }
 
     fun lockNow() {

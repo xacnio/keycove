@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Renewal reminder notifications and their setting (all platforms share these). -->
+<resources>
+    <string name="notifications_group">Notifications</string>
+    <string name="renewal_notify_channel">Renewal reminders</string>
+    <string name="renewal_notifications">Renewal notifications</string>
+    <string name="renewal_notifications_text">A notification when renewal reminders fall due or come within a week. It says only how many items, never which.</string>
+    <string name="renewal_notify_time">Notification time</string>
+    <string name="renewal_notify_blocked">Notifications are off for Keycove. Tap to allow them.</string>
+</resources>

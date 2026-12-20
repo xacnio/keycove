@@ -44,6 +44,13 @@
         <item quantity="other">%1$d years</item>
     </plurals>
     <string name="tools_audit_fix">Fix</string>
+    <string name="tools_audit_ignore">Ignore in audit</string>
+    <string name="tools_audit_unignore">Check again in audit</string>
+    <string name="tools_audit_ignored_section">Ignored</string>
+    <string name="tools_audit_ignored_text">The audit leaves these logins alone. Turn the warnings back on from here.</string>
+    <string name="tools_audit_ignored_toast">The audit will leave this login alone</string>
+    <string name="tools_audit_unignored_toast">Warnings are back on for this login</string>
+    <string name="tools_audit_found_since">First found %1$s</string>
     <string name="tools_audit_clean_title">No issues here</string>
     <string name="tools_audit_clean_text">No passwords need attention in this category.</string>
     <string name="tools_audit_nothing_title">Nothing to check yet</string>
@@ -56,7 +63,6 @@
     <string name="tools_section_forget_warning">If you forget this password, you can’t recover the items in this section. Your master password and Secret Key alone can’t unlock them. Choose a different password from your master password.</string>
     <string name="tools_section_new_password">Section password (at least 8 characters)</string>
     <string name="tools_section_confirm_password">Confirm password</string>
-    <string name="tools_section_too_short">Your section password must be at least 8 characters long.</string>
     <string name="tools_section_mismatch">Passwords don’t match.</string>
     <string name="tools_section_create">Create protected section</string>
     <string name="tools_section_creating">Setting up…</string>
@@ -142,17 +148,31 @@
     <string name="tools_gen_check_title">Check a password</string>
     <string name="tools_gen_check_text">Type a password to see how strong it is. It stays on this phone and isn’t saved.</string>
     <string name="tools_gen_check_field">Password to check</string>
+    <string name="tools_gen_crack_title">Time to crack</string>
+    <string name="tools_gen_crack_online">Online attack (10 guesses/s)</string>
+    <string name="tools_gen_crack_slow">Leaked database, slow hash</string>
+    <string name="tools_gen_crack_fast">Leaked database, fast hash</string>
+    <string name="tools_gen_crack_short">Cracked in: %1$s</string>
+    <string name="tools_gen_findings_title">What to improve</string>
+    <string name="tools_gen_no_findings">No common patterns found.</string>
+    <string name="tools_gen_risk_title">Risk check</string>
+    <string name="tools_gen_breach_check">Check breaches</string>
+    <string name="tools_gen_breach_privacy">Only the first 5 characters of the password’s SHA-1 hash leave this device.</string>
+    <plurals name="tools_gen_breach_found">
+        <item quantity="one">Seen %1$d time in known data breaches</item>
+        <item quantity="other">Seen %1$d times in known data breaches</item>
+    </plurals>
+    <string name="tools_gen_breach_clear">Not found in known data breaches</string>
+    <string name="tools_gen_breach_failed">Couldn’t check: %1$s</string>
+    <plurals name="tools_gen_reused">
+        <item quantity="one">Used by %1$d item in your vault</item>
+        <item quantity="other">Used by %1$d items in your vault</item>
+    </plurals>
+    <string name="tools_gen_not_reused">Not used in your vault</string>
     <string name="tools_emails_title">Email addresses</string>
     <string name="tools_emails_intro">Addresses from usernames, identities and email fields. Breach checks are optional: each address is sent to XposedOrNot to look it up. Nothing else leaves this phone. XposedOrNot allows 25 checks an hour and 100 a day.</string>
     <string name="tools_emails_credit">Breach data:</string>
     <string name="tools_emails_load_failed">Couldn’t list the addresses: %1$s</string>
-    <string name="tools_emails_check_failed">Couldn’t check: %1$s</string>
-    <string name="tools_emails_limited">XposedOrNot’s limit was reached. Try again later.</string>
-    <plurals name="tools_emails_limited_in">
-        <item quantity="one">XposedOrNot’s limit was reached. Try again in %1$d minute.</item>
-        <item quantity="other">XposedOrNot’s limit was reached. Try again in %1$d minutes.</item>
-    </plurals>
-    <string name="tools_emails_none_found">None of your addresses appeared in known breaches</string>
     <string name="tools_emails_breach_title">Check addresses for breaches?</string>
     <string name="tools_emails_breach_explain">Each address is sent to XposedOrNot, one at a time, to look it up. Nothing else is sent.</string>
     <string name="tools_emails_check_rest">Check the other %1$d</string>
@@ -185,4 +205,25 @@
     </plurals>
     <string name="tools_emails_passwords_readable">Passwords readable</string>
     <string name="tools_emails_leaked">Leaked: %1$s</string>
+    <string name="tools_gen_history">History</string>
+    <string name="tools_gen_history_empty">Passwords you copy or use from the generator appear here.</string>
+    <string name="tools_gen_history_keep">Keep for</string>
+    <string name="tools_gen_history_keep_1h">1 hour</string>
+    <string name="tools_gen_history_keep_24h">24 hours</string>
+    <string name="tools_gen_history_keep_7d">7 days</string>
+    <string name="tools_gen_history_keep_30d">30 days</string>
+    <string name="tools_gen_history_keep_off">Off</string>
+    <string name="tools_gen_history_clear">Clear history</string>
+    <plurals name="tools_gen_history_count">
+        <item quantity="one">%d password</item>
+        <item quantity="other">%d passwords</item>
+    </plurals>
+    <string name="tools_gen_history_note">Synced with your vault; deleted automatically after the chosen time.</string>
+    <string name="tools_gen_templates">Templates</string>
+    <string name="tools_gen_template_custom">Custom</string>
+    <string name="tools_gen_template_save">Save as template</string>
+    <string name="tools_gen_template_name">Template name</string>
+    <string name="tools_gen_template_delete">Delete template</string>
+    <string name="tools_gen_templates_empty">Save the settings a site needs as a template, then bring them back in one tap.</string>
+    <string name="tools_gen_template_saved">Template saved</string>
 </resources>

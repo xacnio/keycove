@@ -77,7 +77,16 @@ fun PickerScreen(
     val all by Session.itemList.collectAsState()
     var query by remember { mutableStateOf(initialQuery) }
     val logins = remember(all) { all.filter(pickable) }
-    val found = remember(logins, query) { if (query.isBlank()) emptyList() else logins.filter { it.fits(query) } }
+    // The library's search over the offered items, in one call per keystroke, off the main thread.
+    val found by androidx.compose.runtime.produceState(emptyList<Item>(), logins, query) {
+        if (query.isBlank()) {
+            value = emptyList()
+            return@produceState
+        }
+        val ids = Session.work { runCatching { uniffi.keycove_mobile.filterItems(logins.map { it.id }, query) }.getOrDefault(emptyList()) }
+        val byId = logins.associateBy { it.id }
+        value = ids.mapNotNull { byId[it] }
+    }
     Column(Modifier.fillMaxSize().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Logo(30)

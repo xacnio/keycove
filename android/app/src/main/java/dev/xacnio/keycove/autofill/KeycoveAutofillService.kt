@@ -12,8 +12,8 @@ import android.service.autofill.SaveRequest
 import android.util.Log
 import dev.xacnio.keycove.R
 import dev.xacnio.keycove.Session
-import uniffi.keycove_mobile.findLogins
-import uniffi.keycove_mobile.findOneTimeCodes
+import uniffi.keycove_mobile.findLoginsOn
+import uniffi.keycove_mobile.findOneTimeCodesOn
 import uniffi.keycove_mobile.isUnlocked
 
 /**
@@ -29,8 +29,22 @@ class KeycoveAutofillService : AutofillService() {
                 callback.onSuccess(null)
                 return
             }
+            // An app the person excluded (Settings › Autofill › Excluded apps), by the hints kept
+            // for while locked: no suggestions there, no offer to save, or neither.
+            val noFill = ExcludedApps.isExcluded(form.packageName, ExcludedApps.Part.Fill)
+            if (noFill && ExcludedApps.isExcluded(form.packageName, ExcludedApps.Part.Save)) {
+                callback.onSuccess(null)
+                return
+            }
             val inlineRequest = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) request.inlineSuggestionsRequest else null
             if (!isUnlocked()) {
+                // Nothing saved here (by the hints kept while locked): no "Unlock Keycove" on every
+                // form of the web, only the offer to save, as unlocked. No hints yet: as before.
+                // Suggestions off for the app: only the offer to save too.
+                if (noFill || LoginHints.hinted(form.pages, form.packageName) == false) {
+                    callback.onSuccess(saveOnly(form, Datasets.neverAsk(form)))
+                    return
+                }
                 val inline = Datasets.Inline(inlineRequest)
                 val response = FillResponse.Builder()
                     .addDataset(
@@ -39,15 +53,22 @@ class KeycoveAutofillService : AutofillService() {
                             Datasets.sender(this, form, autoFill = true), inline,
                         ),
                     )
-                Datasets.saveInfo(form)?.let(response::setSaveInfo)
+                Datasets.setSave(response, form, neverAsk = Datasets.neverAsk(form))
                 callback.onSuccess(response.build())
                 return
             }
             Session.touch()
+            if (noFill) {
+                // Suggestions off for the app: only the offer to save, which a saved login's
+                // update still gets where new logins aren't offered.
+                val neverAsk = Datasets.neverAsk(form) && (form.isCodeOnly || findLoginsOn(form.pages, form.packageName).isEmpty())
+                callback.onSuccess(saveOnly(form, neverAsk))
+                return
+            }
             val matches = if (form.isCodeOnly) {
-                findOneTimeCodes(form.webDomain, form.packageName.takeIf { form.webDomain == null })
+                findOneTimeCodesOn(form.pages, form.packageName)
             } else {
-                findLogins(form.webDomain, form.packageName.takeIf { form.webDomain == null })
+                findLoginsOn(form.pages, form.packageName)
             }
             callback.onSuccess(Datasets.response(this, form, matches, inlineRequest))
         } catch (failed: Exception) {
@@ -57,8 +78,29 @@ class KeycoveAutofillService : AutofillService() {
     }
 
     override fun onSaveRequest(request: SaveRequest, callback: SaveCallback) {
-        val form = Form.parse(request.fillContexts.map { it.structure })
+        val form = savedForm(request.fillContexts.map { it.structure })
         if (form.password.isNullOrEmpty() || skipped(form.packageName)) {
+            callback.onSuccess()
+            return
+        }
+        if (isUnlocked()) {
+            // The library decides; nothing to ask (same password, a new login on a never-save
+            // site) skips the screen. The top page and the frame, as filling ranks them.
+            val offer = runCatching {
+                Capture(form.pages, form.packageName, appLabel(form.packageName)).offer(form.username.orEmpty(), form.password.orEmpty())
+            }.getOrNull()
+            if (offer != null && offer.action in Capture.NOTHING_TO_ASK) {
+                callback.onSuccess()
+                return
+            }
+            // A new login in a browser excluded from saving (an app's own is the library's call).
+            if (offer?.action == "add" && ExcludedApps.isExcluded(form.packageName, ExcludedApps.Part.Save)) {
+                callback.onSuccess()
+                return
+            }
+        } else if (Datasets.neverAsk(form)) {
+            // Locked, an update can't be told from a new login; a never-save site (or an app
+            // excluded from saving) doesn't ask to unlock for it.
             callback.onSuccess()
             return
         }
@@ -69,6 +111,25 @@ class KeycoveAutofillService : AutofillService() {
             startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             callback.onSuccess()
         }
+    }
+
+    /** Only the offer to save what gets typed (none with [neverAsk], or nothing to save): no suggestions. */
+    private fun saveOnly(form: Form, neverAsk: Boolean): FillResponse? {
+        if (Datasets.saveInfo(form, neverAsk) == null) return null
+        val response = FillResponse.Builder()
+        Datasets.setSave(response, form, neverAsk)
+        return response.build()
+    }
+
+    /**
+     * What was sent: the screen now (else every context as one, as before contexts were told
+     * apart). With no username typed there, the one typed on an earlier screen of the same site
+     * or app: a two-step sign-in whose username screen was held ([Datasets.HELD_USERNAME]).
+     */
+    private fun savedForm(structures: List<android.app.assist.AssistStructure>): Form {
+        val current = Form.parse(structures).takeUnless { it.password.isNullOrEmpty() } ?: Form.merged(structures)
+        if (!current.username.isNullOrBlank()) return current
+        return Form.earlierUsername(structures, current)?.let(current::withUsername) ?: current
     }
 
     private fun appLabel(packageName: String): String = appLabel(this, packageName)

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="lnk_link_authenticator">Doğrulayıcı bağla</string>
+    <string name="lnk_link_login">Bir girişe bağla</string>
+    <string name="lnk_hint_login">Bu girişin 2FA kodu ayrı bir doğrulayıcı olarak kayıtlıysa buraya taşı; kod parolanın yanında görünür.</string>
+    <string name="lnk_hint_authenticator">Bu kod bir hesabın 2FA\'sı ise o girişe taşı; kod parolanın yanında görünür, tarayıcı eklentisi de doldurabilir.</string>
+    <string name="lnk_match">eşleşiyor</string>
+    <string name="lnk_link">Bağla</string>
+    <string name="lnk_all_authenticators">Tüm doğrulayıcılar (%1$d daha)</string>
+    <string name="lnk_all_logins">Tüm girişler (%1$d daha)</string>
+    <string name="lnk_linked">Doğrulayıcı “%1$s” girişine bağlandı · eski kaydı çöp kutusunda</string>
+    <string name="lnk_failed">Bağlanamadı: %1$s</string>
+</resources>

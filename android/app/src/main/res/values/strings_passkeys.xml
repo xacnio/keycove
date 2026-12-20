@@ -6,7 +6,6 @@
     <string name="passkey_unlock_to_save">Unlock to save a passkey for %1$s</string>
     <string name="passkey_section">Passkeys</string>
     <string name="passkey_passwords_section">Passwords</string>
-    <string name="passkey_none">No passkey saved for %1$s.</string>
     <string name="passkey_entry_subtitle">Passkey · %1$s</string>
     <string name="passkey_create_description">A new passkey for %1$s, kept in your Keycove vault</string>
     <string name="passkey_exists">Keycove already has a passkey for this account.</string>

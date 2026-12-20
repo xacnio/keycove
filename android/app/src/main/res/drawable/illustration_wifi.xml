@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The wifi kind's illustration, from apps/desktop/assets/illustrations/wifi.svg: white, tinted where drawn. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <path
+        android:pathData="M8 18.5a23 23 0 0 1 32 0"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.3"
+        android:strokeAlpha="0.2"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M13.5 25a15 15 0 0 1 21 0"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.3"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M18.5 31a8 8 0 0 1 11 0"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.3"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M21.8,37a2.2,2.2 0,1 0,4.4,0a2.2,2.2 0,1 0,-4.4,0Z"
+        android:fillColor="#FFFFFFFF" />
+</vector>

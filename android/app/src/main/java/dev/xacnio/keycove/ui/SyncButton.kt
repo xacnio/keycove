@@ -15,7 +15,7 @@ import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.SyncProblem
-import androidx.compose.material3.DropdownMenu
+import dev.xacnio.keycove.ui.GlassDropdownMenu as DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -42,6 +42,7 @@ import dev.xacnio.keycove.sync.CloudSync
 @Composable
 fun SyncButton(onSettings: () -> Unit) {
     val status by CloudSync.status.collectAsState()
+    val progress by CloudSync.progress.collectAsState()
     val summary = syncSummary()
     var open by remember { mutableStateOf(false) }
     val trouble = status.error != null || status.needsSignIn || status.conflict.isNotEmpty()
@@ -64,9 +65,11 @@ fun SyncButton(onSettings: () -> Unit) {
             }
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = Palette.Raised, shape = RoundedCornerShape(14.dp)) {
+            // Attachments moving: how far (the summary's), not an earlier round's error.
+            val moving = progress != null
             Text(
-                status.error ?: summary,
-                color = if (trouble) Palette.Warn else Palette.Mute,
+                if (moving) summary else status.error ?: summary,
+                color = if (trouble && !moving) Palette.Warn else Palette.Mute,
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             )

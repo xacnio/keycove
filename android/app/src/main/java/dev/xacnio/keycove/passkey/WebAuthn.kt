@@ -13,13 +13,10 @@ import java.security.MessageDigest
 /**
  * The WebAuthn JSON that Android's Credential Manager speaks: what a site or app asks for
  * (`PublicKeyCredentialRequestOptionsJSON`, `…CreationOptionsJSON`) and what Keycove answers.
- * The keys and the signing are in the Rust vault (`passkey_assert`, `passkey_create`).
+ * The keys, the signing and the checks are in the Rust vault (`passkey_assert`, `passkey_register`).
  */
 object WebAuthn {
     private const val FLAGS = Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP
-
-    /** COSE ES256, the only algorithm Keycove makes keys for. */
-    const val ES256 = -7L
 
     fun encode(bytes: ByteArray): String = Base64.encodeToString(bytes, FLAGS)
 
@@ -52,12 +49,10 @@ object WebAuthn {
         val userId: ByteArray,
         val userName: String,
         val displayName: String,
-        /** The COSE algorithms the site takes; empty when it did not say (then ES256 and RS256 by WebAuthn's default). */
+        /** The COSE algorithms the site takes; empty when it did not say (the core checks for ES256). */
         val algorithms: List<Long>,
         val excluded: List<ByteArray>,
-    ) {
-        val takesEs256: Boolean get() = algorithms.isEmpty() || ES256 in algorithms
-    }
+    )
 
     fun createOptions(requestJson: String): CreateOptions? {
         val json = runCatching { JSONObject(requestJson) }.getOrNull() ?: return null

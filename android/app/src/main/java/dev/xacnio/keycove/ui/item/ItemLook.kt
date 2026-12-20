@@ -2,7 +2,6 @@ package dev.xacnio.keycove.ui.item
 
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.text.format.DateUtils
 import android.widget.Toast
 import androidx.compose.foundation.background
@@ -48,6 +47,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.xacnio.keycove.R
 import dev.xacnio.keycove.ui.Palette
+import uniffi.keycove_mobile.cardExpiryState
 import uniffi.keycove_mobile.Item
 import uniffi.keycove_mobile.kindInfo
 
@@ -121,18 +122,20 @@ internal fun fieldKindIcon(key: String): ImageVector = when (key) {
 /** One quiet square for every item without a picture, as on the desktop: no colour per kind. */
 private fun Modifier.plainTile(size: Dp): Modifier {
     val shape = RoundedCornerShape(size * 0.28f)
-    return size(size).clip(shape).background(Color.White.copy(alpha = 0.05f)).border(1.dp, Palette.Line, shape)
+    return size(size).clip(shape).background(Palette.ink(0.05f)).border(1.dp, Palette.Line, shape)
 }
 
 /** The desktop's monogram: the title's first letter on a plain tile. */
 @Composable
-internal fun Monogram(title: String, size: Dp) {
+internal fun Monogram(initial: String?, size: Dp) {
     Box(
         Modifier.plainTile(size),
         contentAlignment = Alignment.Center,
     ) {
+        // The library's letter ([Item.initial]: the first letter or digit, uppercase), the same on every device.
+        val letter = initial ?: "?"
         Text(
-            title.trim().firstOrNull()?.uppercase() ?: "?",
+            letter,
             color = Palette.Dim,
             fontWeight = FontWeight.SemiBold,
             fontSize = (size.value * 0.42f).sp,
@@ -151,21 +154,21 @@ internal fun GlyphTile(glyph: String, size: Dp) {
     }
 }
 
-/** The item's picture, as on the desktop: a card's thumbnail, a kind tile, or a monogram. */
+/** The item's picture, as on the desktop, always a square: a card's tile, a kind tile, or a monogram. */
 @Composable
 internal fun ItemBadge(item: Item, size: Dp) {
     val card = item.card
     val info = androidx.compose.runtime.remember(item.kind) { kindInfo(item.kind) }
     when {
-        item.kind == "card" && card != null -> CardThumbnail(card.colors, card.network, size * 1.55f)
+        item.kind == "card" && card != null -> CardTile(card.colors, card.networkKey, card.network, size)
         info != null && (info.hasValues || item.kind == "document") -> GlyphTile(info.glyph, size)
-        else -> Monogram(item.title, size)
+        else -> Monogram(item.initial, size)
     }
 }
 
 /** A selectable chip (choices, card type, kind picker). */
 @Composable
-internal fun ChoiceChip(text: String, selected: Boolean, onClick: () -> Unit, icon: ImageVector? = null) {
+internal fun ChoiceChip(text: String, selected: Boolean, onClick: () -> Unit, icon: ImageVector? = null, iconTint: Color? = null) {
     val shape = RoundedCornerShape(10.dp)
     Row(
         Modifier
@@ -178,7 +181,7 @@ internal fun ChoiceChip(text: String, selected: Boolean, onClick: () -> Unit, ic
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        if (icon != null) Icon(icon, null, tint = if (selected) Palette.AccentText else Palette.Mute, modifier = Modifier.size(16.dp))
+        if (icon != null) Icon(icon, null, tint = iconTint ?: if (selected) Palette.AccentText else Palette.Mute, modifier = Modifier.size(16.dp))
         Text(text, color = if (selected) Palette.Text else Palette.Dim, style = MaterialTheme.typography.labelLarge)
     }
 }
@@ -224,11 +227,6 @@ internal fun Banner(text: String, color: Color, icon: ImageVector? = null, modif
 internal fun relativeTime(ms: Long): String =
     DateUtils.getRelativeTimeSpanString(ms, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString()
 
-internal fun withScheme(url: String): String = if ("://" in url) url else "https://$url"
-
-/** The host of an address typed with or without its scheme. */
-internal fun hostOf(url: String): String = runCatching { Uri.parse(withScheme(url.trim())).host.orEmpty() }.getOrDefault("")
-
 /** Opens [intent], or says that nothing on the phone can. */
 internal fun Context.launch(intent: Intent) {
     try {
@@ -238,31 +236,8 @@ internal fun Context.launch(intent: Intent) {
     }
 }
 
-/** "Mastercard" for "mastercard": the network's name when it has no drawn mark. */
-internal fun networkName(key: String): String = when (key) {
-    "amex" -> "American Express"
-    "unionpay" -> "UnionPay"
-    "jcb" -> "JCB"
-    "diners" -> "Diners Club"
-    "mir" -> "MIR"
-    else -> key.replaceFirstChar { it.uppercase() }
-}
-
-/** `(year, month)` of an "MM/YY" or "MM/YYYY" expiry, or null. */
-internal fun parseExpiry(text: String): Pair<Int, Int>? {
-    val parts = text.trim().split('/', '-', '.', ' ').filter { it.isNotEmpty() }
-    if (parts.size != 2) return null
-    val month = parts[0].toIntOrNull() ?: return null
-    var year = parts[1].toIntOrNull() ?: return null
-    if (month !in 1..12) return null
-    if (year < 100) year += 2000
-    return year to month
-}
-
-internal fun isExpired(text: String): Boolean {
-    val (year, month) = parseExpiry(text) ?: return false
-    val now = java.util.Calendar.getInstance()
-    val thisYear = now.get(java.util.Calendar.YEAR)
-    val thisMonth = now.get(java.util.Calendar.MONTH) + 1
-    return year < thisYear || (year == thisYear && month < thisMonth)
-}
+/**
+ * Whether a card's expiry ("MM/YY", "MM-YYYY", "MM.YY", …) has passed, as the library reads it
+ * (the same on every device): from the expiry itself, so cards saved before it was kept work too.
+ */
+internal fun isExpired(text: String): Boolean = cardExpiryState(text) == "expired"

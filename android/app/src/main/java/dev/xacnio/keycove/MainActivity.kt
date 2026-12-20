@@ -14,8 +14,18 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import dev.xacnio.keycove.ui.Backdrop
+import dev.xacnio.keycove.ui.Palette
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
+import android.content.Intent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -34,6 +44,9 @@ import dev.xacnio.keycove.ui.item.NewFilesScreen
 import dev.xacnio.keycove.ui.ItemDetailScreen
 import dev.xacnio.keycove.ui.KeycoveTheme
 import dev.xacnio.keycove.ui.NavTab
+import dev.xacnio.keycove.ui.OlderVaultDialog
+import dev.xacnio.keycove.ui.OnboardScreen
+import dev.xacnio.keycove.ui.Onboarding
 import dev.xacnio.keycove.ui.SettingsScreen
 import dev.xacnio.keycove.ui.SetupFlow
 import dev.xacnio.keycove.ui.TabScreen
@@ -41,6 +54,7 @@ import dev.xacnio.keycove.ui.UnlockScreen
 import dev.xacnio.keycove.ui.VaultConflictDialog
 import dev.xacnio.keycove.ui.VaultHome
 import dev.xacnio.keycove.ui.home.TrashScreen
+import dev.xacnio.keycove.ui.home.ArchiveScreen
 import dev.xacnio.keycove.ui.tools.AuditScreen
 import dev.xacnio.keycove.ui.tools.EmailsScreen
 import dev.xacnio.keycove.ui.tools.GeneratorScreen
@@ -48,7 +62,8 @@ import dev.xacnio.keycove.ui.tools.SectionScreen
 
 /**
  * Dark edge-to-edge window, kept out of screenshots and the recent-apps preview (debug builds
- * excepted, for testing). Call before super.onCreate.
+ * excepted, for testing); screenshots are let through only while the person turned the
+ * protection off ([ScreenCapture]), the preview stays hidden. Call before super.onCreate.
  */
 fun FragmentActivity.keycoveWindow() {
     enableEdgeToEdge(
@@ -56,6 +71,7 @@ fun FragmentActivity.keycoveWindow() {
         navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
     )
     if (!BuildConfig.DEBUG) window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+    ScreenCapture.attach(this)
 }
 
 class MainActivity : FragmentActivity() {
@@ -64,7 +80,34 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         // Debug builds: `--es demo conflict` shows the vault conflict without Drive (for testing).
         if (BuildConfig.DEBUG && intent?.getStringExtra("demo") == "conflict") dev.xacnio.keycove.sync.CloudSync.demoConflict()
-        setContent { KeycoveTheme { Root(this) } }
+        Shortcuts.handle(this, intent)
+        setContent {
+            KeycoveTheme {
+                dev.xacnio.keycove.ui.OverlayHost { Root(this@MainActivity) }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        Shortcuts.handle(this, intent)
+    }
+
+    // A screen opened for a result (a file picker, a sign-in) is not leaving Keycove: the leave lock waits for the way back.
+    @Deprecated("Called by the activity result launchers")
+    override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) {
+        if (requestCode >= 0) Session.awaitingResult = true
+        @Suppress("DEPRECATION")
+        super.startActivityForResult(intent, requestCode, options)
+    }
+
+    @Deprecated("Called by the activity result launchers")
+    override fun startIntentSenderForResult(
+        intent: android.content.IntentSender, requestCode: Int, fillInIntent: Intent?, flagsMask: Int, flagsValues: Int, extraFlags: Int, options: Bundle?,
+    ) {
+        if (requestCode >= 0) Session.awaitingResult = true
+        @Suppress("DEPRECATION")
+        super.startIntentSenderForResult(intent, requestCode, fillInIntent, flagsMask, flagsValues, extraFlags, options)
     }
 
     override fun onUserInteraction() {
@@ -76,30 +119,51 @@ class MainActivity : FragmentActivity() {
         super.onResume()
         Session.refresh()
     }
+
+    override fun onDestroy() {
+        // Closed (swiped away from Recents, or Back on the last screen): the vault locks now instead of
+        // after the "lock after leaving" wait, even when autofill keeps the app alive. Rotating isn't closing.
+        if (isFinishing && !isChangingConfigurations && Session.state.value == VaultState.Unlocked) Session.lock()
+        super.onDestroy()
+    }
 }
 
 @Composable
 private fun Root(activity: FragmentActivity) {
     val state by Session.state.collectAsState()
-    when (state) {
-        VaultState.None -> SetupFlow()
-        VaultState.Locked -> UnlockScreen(
-            biometricAvailable = remember(state) { Biometric.canUnlock(activity) },
-            onBiometric = { onFallback -> Biometric.unlock(activity, onUnlocked = {}, onFallback = onFallback) },
-        )
-        VaultState.Unlocked -> Vault()
+    val profile by Profiles.active.collectAsState()
+    val switching by Profiles.switching.collectAsState()
+    // While a switch waits for the vault being left, nothing of it (not its fingerprint prompt).
+    if (switching) {
+        Backdrop {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Palette.Accent) }
+        }
+        return
+    }
+    // Each profile starts its screens afresh.
+    key(profile?.id) {
+        when (state) {
+            VaultState.None -> SetupFlow()
+            VaultState.Locked -> UnlockScreen(
+                biometricAvailable = remember(state) { Biometric.canUnlock(activity) },
+                onBiometric = { onFallback -> Biometric.unlock(activity, onUnlocked = {}, onFallback = onFallback) },
+            )
+            VaultState.Unlocked -> Vault()
+        }
     }
 }
 
 /**
  * The open vault: a small stack of screens, kept across rotation. Routes: `home`,
- * `list:<category>`, `detail:<id>`, `edit:<id>`, `new:<kind>`, `trash`, `settings`, `audit`, `section`, `generator`.
+ * `list:<category>`, `detail:<id>`, `edit:<id>`, `new:<kind>`, `newfav:<kind>`, `trash`, `archive`, `settings`, `audit`, `section`, `generator`,
+ * `onboard` (the "get ready" screen).
  * `tab:<home|search|generator|settings>` swaps the root (the floating bar). System back pops.
  */
 @Composable
 private fun Vault() {
     val context = LocalContext.current
-    var stack by rememberSaveable { mutableStateOf(listOf("home")) }
+    // Just set up on this phone: the "get ready" screen over home, until it is closed.
+    var stack by rememberSaveable { mutableStateOf(if (Onboarding.pending) listOf("home", "onboard") else listOf("home")) }
     // Screens under the top keep their state (search, category, scroll) while another is open.
     val screens = rememberSaveableStateHolder()
     var resumed by remember { mutableIntStateOf(0) }
@@ -150,6 +214,13 @@ private fun Vault() {
         // A screen that is gone for good starts fresh next time.
         if (left !in stack) screens.removeState(left)
     }
+    // A shortcut of the app icon (New login, Generator, Search), also one used while the vault was locked.
+    val shortcut by Shortcuts.pending.collectAsState()
+    LaunchedEffect(shortcut) {
+        val route = shortcut ?: return@LaunchedEffect
+        Shortcuts.consume()
+        push(route)
+    }
     // Composed before the screen, so a screen's own back handling (a sheet, a dialog) comes first.
     BackHandler(enabled = stack != listOf("home")) { pop() }
     val top = stack.last()
@@ -175,6 +246,7 @@ private fun Vault() {
         }
     }
     VaultConflictDialog()
+    OlderVaultDialog()
 }
 
 @Composable
@@ -190,17 +262,27 @@ private fun Screen(
     when {
         top.startsWith("detail:") -> {
             val id = top.removePrefix("detail:")
-            ItemDetailScreen(id, onBack = pop, onEdit = { push("edit:$id") })
+            ItemDetailScreen(id, onBack = pop, onEdit = { push("edit:$id") }, onTag = { tag -> push("list:tag:$tag") })
         }
         top.startsWith("edit:") -> EditItemScreen(top.removePrefix("edit:").ifEmpty { null }, null) { pop() }
-        top == "new:document" -> NewFilesScreen { added ->
-            pop()
-            if (added != null) open(added)
-        }
-        top.startsWith("new:") -> EditItemScreen(null, top.removePrefix("new:").ifEmpty { "login" }) { saved ->
-            pop()
-            // A new item opens on its own page, as the desktop selects it.
-            if (saved != null) open(saved)
+        // `new:<kind>`, or `new:<kind>|<tag>` from a tag's list: the new item carries the tag.
+        // `newfav:<kind>` from Favorites: the new item starts as a favorite.
+        top.startsWith("new:") || top.startsWith("newfav:") -> {
+            val favorite = top.startsWith("newfav:")
+            val kind = top.substringAfter(':').substringBefore('|').ifEmpty { "login" }
+            val tag = top.substringAfter('|', "").ifEmpty { null }
+            if (kind == "document") {
+                NewFilesScreen(tag, favorite) { added ->
+                    pop()
+                    if (added != null) open(added)
+                }
+            } else {
+                EditItemScreen(null, kind, tag, favorite) { saved ->
+                    pop()
+                    // A new item opens on its own page, as the desktop selects it.
+                    if (saved != null) open(saved)
+                }
+            }
         }
         top.startsWith("site:") -> {
             val site = top.removePrefix("site:")
@@ -213,16 +295,19 @@ private fun Screen(
         top.startsWith("list:") -> CategoryListScreen(
             top.removePrefix("list:"),
             onOpen = { open(it.id) },
-            onAdd = { kind -> push("new:$kind") },
+            onAdd = { kind, tag, favorite -> push((if (favorite) "newfav:" else "new:") + kind + tag?.let { "|$it" }.orEmpty()) },
             onBack = pop,
             onNavigate = push,
         )
         top == "trash" -> TrashScreen(onBack = pop, onOpen = open)
+        top == "archive" -> ArchiveScreen(onBack = pop, onOpen = { open(it.id) })
         top == "settings" -> SettingsScreen(onBack = pop, onOpen = push, tabBar = true)
         top.startsWith("settings:") -> SettingsScreen(onBack = pop, onOpen = push, start = top.removePrefix("settings:"))
         top == "audit" -> AuditScreen(onBack = pop, onOpen = open)
+        top == Shortcuts.RENEWALS -> AuditScreen(onBack = pop, onOpen = open, startOnRenewals = true)
         top == "emails" -> EmailsScreen(onBack = pop, onOpen = open)
         top == "section" -> SectionScreen(onBack = pop, onOpen = open)
+        top == "onboard" -> OnboardScreen(onClose = pop)
         top == "generator" -> TabScreen(NavTab.Generator, push) { GeneratorScreen(onBack = null) }
         else -> VaultHome(
             autofillOn = autofillOn,

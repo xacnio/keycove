@@ -17,6 +17,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
@@ -31,33 +32,44 @@ import kotlin.math.roundToInt
 @Composable
 fun Modifier.glass(shape: Shape, tint: Color? = null): Modifier {
     val frost = LocalFrost.current
+    // On the light theme the pane is milky white with a faint dark edge.
+    val light = Palette.light
     val pane = if (frost != null) {
         // Where the pane is in the window, to draw the part of the blurred backdrop under it.
         // Relative to the backdrop: unchanged while a whole screen slides in (the backdrop moves
         // with it), so only a scroll redraws the pane.
-        var at by remember { mutableStateOf(Offset.Zero) }
+        // None in a dialog: it is a window of its own, so the backdrop is not behind it (and
+        // asking where the pane is relative to it throws).
+        var at by remember { mutableStateOf<Offset?>(null) }
         Modifier
             .onGloballyPositioned { pane ->
                 val backdrop = frost.coordinates
-                if (backdrop != null && backdrop.isAttached && pane.isAttached) at = backdrop.localPositionOf(pane, Offset.Zero)
+                at = if (backdrop != null && backdrop.isAttached && pane.isAttached &&
+                    backdrop.findRootCoordinates() == pane.findRootCoordinates()
+                ) {
+                    backdrop.localPositionOf(pane, Offset.Zero)
+                } else {
+                    null
+                }
             }
             .drawBehind {
                 val image = frost.image
                 val backdrop = frost.size
-                if (image != null && backdrop.width > 0 && backdrop.height > 0) {
+                val offset = at
+                if (image != null && offset != null && backdrop.width > 0 && backdrop.height > 0) {
                     drawImage(
                         image,
-                        dstOffset = IntOffset(-at.x.roundToInt(), -at.y.roundToInt()),
+                        dstOffset = IntOffset(-offset.x.roundToInt(), -offset.y.roundToInt()),
                         dstSize = backdrop,
                         filterQuality = FilterQuality.Low,
                     )
-                    drawRect(Color.Black.copy(alpha = 0.34f))
+                    drawRect(if (light) Color.White.copy(alpha = 0.55f) else Color.Black.copy(alpha = 0.34f))
                 } else {
-                    drawRect(Color.Black.copy(alpha = 0.22f))
+                    drawRect(if (light) Color.White.copy(alpha = 0.6f) else Color.Black.copy(alpha = 0.22f))
                 }
             }
     } else {
-        Modifier.background(Color.Black.copy(alpha = 0.22f))
+        Modifier.background(if (light) Color.White.copy(alpha = 0.6f) else Color.Black.copy(alpha = 0.22f))
     }
     return this
         .clip(shape)
@@ -65,17 +77,22 @@ fun Modifier.glass(shape: Shape, tint: Color? = null): Modifier {
         .background(
             Brush.verticalGradient(
                 listOf(
-                    (tint ?: Color.White).copy(alpha = if (tint != null) 0.20f else 0.085f),
-                    (tint ?: Color.White).copy(alpha = if (tint != null) 0.10f else 0.03f),
+                    (tint ?: Color.White).copy(alpha = if (tint != null) 0.20f else if (light) 0.45f else 0.085f),
+                    (tint ?: Color.White).copy(alpha = if (tint != null) 0.10f else if (light) 0.25f else 0.03f),
                 ),
             ),
         )
         .border(
             1.dp,
-            Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.18f), Color.White.copy(alpha = 0.05f))),
+            if (light) {
+                Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.07f), Color.Black.copy(alpha = 0.10f)))
+            } else {
+                Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.18f), Color.White.copy(alpha = 0.05f)))
+            },
             shape,
         )
 }
 
 /** A soft dark shadow under text that sits right on the background, so it reads on a bright picture too. */
-val TextLift = Shadow(Color.Black.copy(alpha = 0.55f), blurRadius = 8f)
+/** None on the light theme, where the text is dark. */
+val TextLift: Shadow get() = if (Palette.light) Shadow.None else Shadow(Color.Black.copy(alpha = 0.55f), blurRadius = 8f)

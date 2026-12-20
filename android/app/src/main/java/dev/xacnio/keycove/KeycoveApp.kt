@@ -1,13 +1,15 @@
 package dev.xacnio.keycove
 
 import android.app.Application
-import java.io.File
 import java.util.Locale
 
 class KeycoveApp : Application() {
     override fun onCreate() {
         super.onCreate()
-        uniffi.keycove_mobile.start(File(filesDir, "vault").path, Locale.getDefault().language)
+        // The active profile's folder (the data folder itself for the first one).
+        uniffi.keycove_mobile.start(Profiles.init(this), Locale.getDefault().language)
         Session.init(this)
+        Renewals.init(this)
+        Shortcuts.publish(this)
     }
 }

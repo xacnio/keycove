@@ -27,7 +27,7 @@ import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material3.AlertDialog
+import dev.xacnio.keycove.ui.GlassAlertDialog as AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -62,17 +62,18 @@ import kotlinx.coroutines.launch
 import uniffi.keycove_mobile.FileInfo
 import uniffi.keycove_mobile.KeycoveException
 import uniffi.keycove_mobile.addFileItem
+import uniffi.keycove_mobile.bulkApply
 import uniffi.keycove_mobile.attachFile
 import uniffi.keycove_mobile.maxFileSize
 import uniffi.keycove_mobile.readFile
 import uniffi.keycove_mobile.removeFile
 
 /**
- * "New file": the system's picker opens at once; each picked file becomes a file item. [onDone]
- * gets the last one made, or null when nothing was picked.
+ * "New file": the system's picker opens at once; each picked file becomes a file item (carrying
+ * [tag] when started from a tag's list, a favorite when started from Favorites). [onDone] gets the last one made, or null when nothing was picked.
  */
 @Composable
-fun NewFilesScreen(onDone: (String?) -> Unit) {
+fun NewFilesScreen(tag: String? = null, favorite: Boolean = false, onDone: (String?) -> Unit) {
     val context = LocalContext.current
     val toast = rememberToast(context)
     val scope = rememberCoroutineScope()
@@ -91,11 +92,14 @@ fun NewFilesScreen(onDone: (String?) -> Unit) {
                 try {
                     last = Session.work {
                         val bytes = readPicked(context, uri)
-                        try {
+                        val id = try {
                             addFileItem(name, bytes)
                         } finally {
                             bytes.fill(0)
                         }
+                        if (tag != null) bulkApply(listOf(id), "add_tag", tag)
+                        if (favorite) bulkApply(listOf(id), "favorite", null)
+                        id
                     }
                     added++
                 } catch (error: Exception) {
@@ -230,7 +234,7 @@ internal fun FilesPanel(files: List<FileInfo>, trashed: Boolean, actions: FileAc
                 file,
                 trashed,
                 shown = showing == file.id,
-                onView = if (itemId != null && canShow(file.name)) ({ showing = if (showing == file.id) null else file.id }) else null,
+                onView = if (itemId != null && file.kind != "media") ({ showing = if (showing == file.id) null else file.id }) else null,
                 onSave = { actions.save(file) },
                 onRemove = { removing = file },
             )
@@ -285,7 +289,7 @@ private fun FileRow(file: FileInfo, trashed: Boolean, shown: Boolean, onView: ((
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                if (isImage(file.name)) Icons.Outlined.Image else Icons.Outlined.InsertDriveFile,
+                if (file.kind == "image") Icons.Outlined.Image else Icons.Outlined.InsertDriveFile,
                 null,
                 tint = Palette.Dim,
                 modifier = Modifier.size(20.dp),
@@ -312,21 +316,8 @@ private fun FileRow(file: FileInfo, trashed: Boolean, shown: Boolean, onView: ((
     }
 }
 
-/** Whether a file of this name may be shown here; videos and audio aren't. */
-private fun canShow(name: String): Boolean =
-    name.lowercase().substringAfterLast('.', "") !in setOf("mp4", "mov", "mkv", "avi", "webm", "m4v", "mp3", "wav", "m4a", "ogg", "flac")
-
-private fun isImage(name: String): Boolean {
-    val lower = name.lowercase()
-    return listOf(".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".heic", ".tif", ".tiff").any { lower.endsWith(it) }
-}
-
-/** 512 B, 12,3 KB, 4,1 MB. */
-internal fun sizeText(bytes: Long): String = when {
-    bytes < 1024 -> "$bytes B"
-    bytes < 1024 * 1024 -> String.format(java.util.Locale.ROOT, "%.1f KB", bytes / 1024.0).replace('.', ',')
-    else -> String.format(java.util.Locale.ROOT, "%.1f MB", bytes / (1024.0 * 1024.0)).replace('.', ',')
-}
+/** 512 B, 12,3 KB, 4,1 MB: the library's, as the synced subtitles have it. */
+internal fun sizeText(bytes: Long): String = uniffi.keycove_mobile.sizeText(bytes.coerceAtLeast(0).toULong())
 
 private fun displayName(context: Context, uri: Uri): String {
     context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->

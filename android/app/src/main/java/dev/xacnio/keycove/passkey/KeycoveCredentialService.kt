@@ -26,7 +26,7 @@ import androidx.credentials.provider.PublicKeyCredentialEntry
 import dev.xacnio.keycove.R
 import dev.xacnio.keycove.Session
 import uniffi.keycove_mobile.isUnlocked
-import uniffi.keycove_mobile.passkeysFor
+import uniffi.keycove_mobile.findPasskeys
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -115,10 +115,8 @@ object Passkeys {
         val response = BeginGetCredentialResponse.Builder()
         for (option in options) {
             val wanted = WebAuthn.getOptions(option.requestJson) ?: continue
-            val passkeys = passkeysFor(wanted.rpId).filter { passkey ->
-                wanted.allowed.isEmpty() || wanted.allowed.any { it.contentEquals(passkey.credentialId) }
-            }
-            for (passkey in passkeys) {
+            // The core keeps only the site's `allowCredentials` (any when empty) and sorts them.
+            for (passkey in findPasskeys(wanted.rpId, wanted.allowed)) {
                 val intent = PasskeyActivity.get(context, passkey.id, wanted.rpId)
                 val name = passkey.userName.ifBlank { passkey.displayName }.ifBlank { passkey.title }
                 val entry = PublicKeyCredentialEntry.Builder(context, name, pending(context, intent), option)

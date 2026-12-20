@@ -8,9 +8,25 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
-import androidx.core.graphics.ColorUtils
+import android.os.Build
 import dev.xacnio.keycove.sync.CloudSync
 import dev.xacnio.keycove.ui.home.Kinds
+import uniffi.keycove_mobile.LookChoices
+import uniffi.keycove_mobile.LookColor
+import uniffi.keycove_mobile.LookPalette
+import uniffi.keycove_mobile.SyncLook
+import uniffi.keycove_mobile.acceptRemoteLook
+import uniffi.keycove_mobile.defaultHiddenKinds
+import uniffi.keycove_mobile.isPlainFileName
+import uniffi.keycove_mobile.kindHidden as libraryKindHidden
+import uniffi.keycove_mobile.lookChoices
+import uniffi.keycove_mobile.lookClouds
+import uniffi.keycove_mobile.lookPalette
+import uniffi.keycove_mobile.lookPhotoFile
+import uniffi.keycove_mobile.lookWallpaper
+import uniffi.keycove_mobile.pictureExtension
+import uniffi.keycove_mobile.setTechnicalHidden
+import uniffi.keycove_mobile.technicalHidden
 import java.io.File
 
 /**
@@ -21,20 +37,20 @@ import java.io.File
  * the newest change wins, by [Choice.changedAt].
  */
 object Look {
-    /** (id kept in the settings, colour): the desktop's `theme::ACCENTS`, in the same order. */
-    val ACCENTS = listOf(
-        "indigo" to 0x7262ff, "blue" to 0x3b82f6, "cyan" to 0x06b6d4, "green" to 0x22c55e,
-        "amber" to 0xf59e0b, "orange" to 0xf97316, "pink" to 0xec4899, "red" to 0xef4444,
-    )
+    /** The choices and defaults, the library's (the same on every device). */
+    private val choices: LookChoices by lazy { lookChoices() }
 
-    /** The colour clouds: the desktop's `theme::Backdrop`. */
-    val BACKDROPS = listOf("violet", "aurora", "ocean", "sunset", "forest", "plain")
+    /** (id kept in the settings, colour 0xRRGGBB), in the settings' order. */
+    val ACCENTS: List<Pair<String, Int>> by lazy { choices.accents.map { it.id to it.color.rgb.toInt() } }
 
-    /** The pictures that come with Keycove (assets/backgrounds/<id>.jpg): `theme::PHOTOS`. */
-    val PHOTOS = listOf("nebula", "ocean", "dusk", "aurora")
+    /** The colour clouds' ids. */
+    val BACKDROPS: List<String> get() = choices.backdrops
 
-    private const val CUSTOM_PREFIX = "background-"
-    private const val MAX_PICTURE = 25L * 1024 * 1024
+    /** The pictures that come with Keycove (assets/backgrounds/<id>.jpg). */
+    val PHOTOS: List<String> get() = choices.photos
+
+    private val CUSTOM_PREFIX: String get() = choices.customPrefix
+    private val MAX_PICTURE: Long get() = choices.maxPicture.toLong()
 
     /** [blur] and [dim]: how much a picture is blurred and darkened, in percent (the desktop's). */
     data class Choice(
@@ -49,31 +65,89 @@ object Look {
     )
 
     /** The veil a picture always had before it could be set. */
-    const val DEFAULT_DIM = 50
+    val DEFAULT_DIM: Int get() = choices.defaultDim.toInt()
 
     private lateinit var app: Context
 
-    var choice by mutableStateOf(Choice("indigo", "violet", 0))
+    var choice by mutableStateOf(Choice(choices.defaultAccent, choices.defaultBackdrop, 0))
         private set
 
     /** Bumped when a picture's bytes change under the same name, so it is drawn again. */
     var pictureVersion by mutableStateOf(0)
         private set
 
+    /** Dark (the default), light, or as the system's: this phone's own choice, not synced (as on the desktop). */
+    val THEMES = listOf("dark", "light", "system")
+
+    var theme by mutableStateOf("dark")
+        private set
+
+    /** Whether the system is in its light mode; [dev.xacnio.keycove.ui.KeycoveTheme] keeps it current. */
+    var systemLight by mutableStateOf(false)
+
+    /** Whether the light colours are in use. Reading it in a composable redraws on change. */
+    val light: Boolean get() = theme == "light" || (theme == "system" && systemLight)
+
+    fun chooseTheme(next: String) {
+        if (next !in THEMES) return
+        theme = next
+        Session.prefs().edit().putString("look_theme", next).apply()
+    }
+
+    /**
+     * "Group accounts of the same site": a site's logins sit under one row that opens in place in
+     * the lists (on by default). This phone's own choice, every profile's; not synced (the synced
+     * look carries no list choices).
+     */
+    var groupSites by mutableStateOf(true)
+        private set
+
+    fun chooseGroupSites(on: Boolean) {
+        groupSites = on
+        Session.prefs().edit().putBoolean(GROUP_SITES, on).apply()
+    }
+
+    private const val GROUP_SITES = "list_group_sites"
+
+    /**
+     * "Hide empty categories": kinds with no items stay out of the category list (on by default
+     * here). This phone's own choice, every profile's; not synced. The kinds hidden on purpose
+     * ([kindHidden]) stay out either way.
+     */
+    var hideEmptyKinds by mutableStateOf(true)
+        private set
+
+    fun chooseHideEmptyKinds(on: Boolean) {
+        hideEmptyKinds = on
+        Session.prefs().edit().putBoolean(HIDE_EMPTY_KINDS, on).apply()
+    }
+
+    private const val HIDE_EMPTY_KINDS = "list_hide_empty_kinds"
+
     /** Whether the look goes to (and comes from) the vault's other devices. */
     var sync: Boolean
-        get() = Session.prefs().getBoolean("look_sync", true)
+        get() = Profiles.vaultPrefs().getBoolean("look_sync", true)
         set(value) {
-            Session.prefs().edit().putBoolean("look_sync", value).apply()
+            Profiles.vaultPrefs().edit().putBoolean("look_sync", value).apply()
             if (value) CloudSync.soon()
         }
 
     fun init(context: Context) {
         app = context.applicationContext
-        val prefs = Session.prefs()
+        // The theme is the phone's (every profile's); the rest of the look is the vault's.
+        theme = Session.prefs().getString("look_theme", null)?.takeIf { it in THEMES } ?: "dark"
+        groupSites = Session.prefs().getBoolean(GROUP_SITES, true)
+        hideEmptyKinds = Session.prefs().getBoolean(HIDE_EMPTY_KINDS, true)
+        load()
+    }
+
+    /** The active profile's look, read again after switching profiles. */
+    fun load() {
+        val prefs = Profiles.vaultPrefs()
+        pictureVersion++
         choice = Choice(
-            prefs.getString("look_accent", null) ?: "indigo",
-            prefs.getString("look_wallpaper", null) ?: "violet",
+            prefs.getString("look_accent", null) ?: choices.defaultAccent,
+            prefs.getString("look_wallpaper", null) ?: choices.defaultBackdrop,
             prefs.getLong("look_changed_at", 0),
             prefs.getInt("look_blur", 0),
             prefs.getInt("look_dim", DEFAULT_DIM),
@@ -86,8 +160,10 @@ object Look {
     }
 
     private fun store(next: Choice) {
+        // The watch shows the accent too.
+        if (next.accent != choice.accent) WatchSync.changed()
         choice = next
-        val edit = Session.prefs().edit()
+        val edit = Profiles.vaultPrefs().edit()
             .putString("look_accent", next.accent)
             .putString("look_wallpaper", next.wallpaper)
             .putLong("look_changed_at", next.changedAt)
@@ -97,18 +173,35 @@ object Look {
         edit.apply()
     }
 
-    /** The technical kinds' ids, from the catalog (server, ssh_key, …). */
-    val technicalIds: List<String> get() = Kinds.technical.toList()
+    /** Whether the technical kinds are hidden (every one of them is: the settings switch). The
+     *  default (never set) hides them, so most people never see them. The library's rule. */
+    val hideTechnical: Boolean get() = technicalHidden(choice.hiddenKinds)
 
-    /** Whether the technical kinds are hidden from the category list and the add menu. The
-     *  default (never set) hides them, so most people never see them. */
-    val hideTechnical: Boolean get() = (choice.hiddenKinds ?: technicalIds).isNotEmpty()
-
+    /** The switch: hides or shows every technical kind, keeping the list's other entries. */
     fun setHideTechnical(on: Boolean) {
-        val next = if (on) technicalIds else emptyList()
-        if (next == (choice.hiddenKinds ?: technicalIds)) return
+        val current = choice.hiddenKinds
+        val next = setTechnicalHidden(current, on)
+        if (next == (current ?: defaultHiddenKinds())) return
         store(choice.copy(hiddenKinds = next, changedAt = System.currentTimeMillis()))
         CloudSync.soon()
+    }
+
+    private var hiddenOf: List<String>? = null
+    private var hiddenRead = false
+    private var hiddenSet: Set<String> = emptySet()
+
+    /** Whether the kind [kind] (`server`, `ssh_key`, …) is left out of the category list and the
+     *  add menu: per kind, as a synced list may hide only some. */
+    fun kindHidden(kind: String): Boolean {
+        val list = choice.hiddenKinds
+        synchronized(this) {
+            if (!hiddenRead || list != hiddenOf) {
+                hiddenSet = Kinds.all.map { it.kind }.filter { libraryKindHidden(list, it) }.toSet()
+                hiddenOf = list
+                hiddenRead = true
+            }
+            return kind in hiddenSet
+        }
     }
 
     fun setAccent(id: String) {
@@ -116,6 +209,9 @@ object Look {
         store(choice.copy(accent = id, changedAt = System.currentTimeMillis()))
         CloudSync.soon()
     }
+
+    /** The accent as 0xRRGGBB, for the watch (which draws it on its dark theme). */
+    val accentRgb: UInt get() = (ACCENTS.firstOrNull { it.first == choice.accent } ?: ACCENTS.firstOrNull())?.second?.toUInt() ?: 0u
 
     fun setWallpaper(id: String) {
         if (id == choice.wallpaper) return
@@ -156,62 +252,50 @@ object Look {
 
     // ---- Colours ----
 
-    private fun accentArgb(): Int {
-        val rgb = ACCENTS.firstOrNull { it.first == choice.accent }?.second ?: ACCENTS[0].second
-        return (0xFF shl 24) or rgb
+    private var paletteKey: Pair<String, Boolean>? = null
+    private var paletteCache: LookPalette? = null
+
+    /** The accent's colours on the theme in use, the library's (read again when either changes). */
+    private fun palette(): LookPalette {
+        // Read here, so a composable reading a colour redraws when the accent or the theme changes.
+        val key = choice.accent to light
+        synchronized(this) {
+            paletteCache?.takeIf { paletteKey == key }?.let { return it }
+            return lookPalette(key.first, key.second).also {
+                paletteCache = it
+                paletteKey = key
+            }
+        }
     }
 
-    /** The accent moved in hue, saturation and lightness, like the desktop's `shifted`. */
-    private fun shifted(hue: Float, saturation: Float, lightness: (Float) -> Float): Color {
-        val hsl = FloatArray(3)
-        ColorUtils.colorToHSL(accentArgb(), hsl)
-        hsl[0] = ((hsl[0] + hue * 360f) % 360f + 360f) % 360f
-        hsl[1] = (hsl[1] + saturation).coerceIn(0f, 1f)
-        hsl[2] = lightness(hsl[2]).coerceIn(0f, 1f)
-        return Color(ColorUtils.HSLToColor(hsl))
-    }
+    private fun LookColor.color() = Color((0xFF shl 24) or rgb.toInt())
 
-    val accent: Color get() = Color(accentArgb())
-    val accentEnd: Color get() = shifted(0.07f, 0f) { it }
-    val accentText: Color get() = shifted(0f, 0f) { maxOf(it, 0.8f) }
+    val accent: Color get() = palette().accent.color()
+    val accentEnd: Color get() = palette().accentEnd.color()
+    /** Light enough to read on the dark theme; dark enough on the light one. */
+    val accentText: Color get() = palette().accentText.color()
 
-    /** The base of the clouds, from the top left: the accent, greyed and dark. */
-    val glow: Color get() = shifted(0f, -0.4f) { 0.12f }
+    /** The base of the clouds, from the top left: the accent, greyed and dark (pale on the light theme). */
+    val glow: Color get() = palette().glow.color()
 
-    /** A darker accent for filled areas (containers). */
-    val container: Color get() = shifted(0f, -0.25f) { 0.2f }
+    /** A deeper (on the light theme paler) accent for filled areas (containers). */
+    val container: Color get() = palette().container.color()
+
+    /** By (backdrop, accent): the settings show every backdrop at once. */
+    private val cloudsCache = HashMap<Pair<String, String>, List<Cloud>>()
 
     /**
      * The clouds of a backdrop: (centre as a fraction of the screen, radius as a fraction of
-     * the longer side, colour, strength at the centre). The desktop's `Backdrop::clouds`, with its
-     * radii in pixels over a window about 1100 pixels wide.
+     * the longer side, colour, strength at the centre), as the library lays them out.
      */
     fun clouds(backdrop: String): List<Cloud> {
-        fun c(x: Float, y: Float, radius: Float, color: Color, strength: Float) = Cloud(x, y, radius / 1100f, color, strength)
-        fun hex(rgb: Int) = Color((0xFF shl 24) or rgb)
-        return when (backdrop) {
-            "ocean" -> listOf(
-                c(0.2f, 0f, 520f, hex(0x2563eb), 0.40f), c(0.75f, 0.3f, 440f, hex(0x06b6d4), 0.24f),
-                c(0.98f, 1f, 560f, hex(0x14b8a6), 0.22f), c(0f, 0.9f, 420f, hex(0x3b82f6), 0.22f),
-            )
-            "sunset" -> listOf(
-                c(0.2f, 0f, 520f, hex(0xf97316), 0.30f), c(0.75f, 0.25f, 440f, hex(0xec4899), 0.28f),
-                c(0.98f, 1f, 560f, hex(0xa855f7), 0.26f), c(0f, 0.9f, 420f, hex(0xf43f5e), 0.18f),
-            )
-            "forest" -> listOf(
-                c(0.2f, 0f, 520f, hex(0x10b981), 0.32f), c(0.75f, 0.3f, 440f, hex(0x84cc16), 0.16f),
-                c(0.98f, 1f, 560f, hex(0x0ea5e9), 0.20f), c(0f, 0.9f, 420f, hex(0x22c55e), 0.18f),
-            )
-            "plain" -> emptyList()
-            // The default: the accent and its violet end only, as the app icon has them.
-            "violet" -> listOf(
-                c(0.2f, 0f, 540f, accent, 0.40f), c(0.85f, 0.12f, 460f, accentEnd, 0.30f),
-                c(0.95f, 1f, 520f, shifted(0.04f, 0f) { it * 0.8f }, 0.16f), c(0f, 0.92f, 420f, shifted(-0.06f, 0f) { it * 0.85f }, 0.20f),
-            )
-            else -> listOf(
-                c(0.22f, 0f, 520f, accent, 0.42f), c(0.72f, 0.28f, 420f, accentEnd, 0.22f),
-                c(0.98f, 1f, 560f, hex(0x22c6e8), 0.18f), c(0f, 0.9f, 420f, shifted(-0.08f, 0f) { it }, 0.22f),
-            )
+        val key = backdrop to choice.accent
+        synchronized(this) {
+            cloudsCache[key]?.let { return it }
+            if (cloudsCache.size > 32) cloudsCache.clear()
+            return lookClouds(backdrop, key.second)
+                .map { Cloud(it.x.toFloat(), it.y.toFloat(), it.radius.toFloat(), it.color.color(), it.strength.toFloat()) }
+                .also { cloudsCache[key] = it }
         }
     }
 
@@ -225,20 +309,31 @@ object Look {
         data class Custom(val name: String) : Wallpaper
     }
 
-    /** "aurora", "photo:nebula", "custom:background-…jpg", as the desktop keeps it. */
-    fun wallpaperOf(id: String): Wallpaper {
-        id.removePrefix("photo:").takeIf { id.startsWith("photo:") && it in PHOTOS }?.let { return Wallpaper.Photo(it) }
-        id.removePrefix("custom:").takeIf { id.startsWith("custom:") && plainName(it) }?.let { return Wallpaper.Custom(it) }
-        return Wallpaper.Clouds(id.takeIf { it in BACKDROPS } ?: "violet")
+    private var wallpaperKey: String? = null
+    private var wallpaperCache: Wallpaper? = null
+
+    /** "aurora", "photo:nebula", "custom:background-…jpg", read as every device reads it (an
+     *  unknown one is the default clouds). */
+    fun wallpaperOf(id: String): Wallpaper = synchronized(this) {
+        wallpaperCache?.takeIf { wallpaperKey == id }?.let { return it }
+        val read = lookWallpaper(id)
+        when (read.kind) {
+            "photo" -> Wallpaper.Photo(read.name)
+            "custom" -> Wallpaper.Custom(read.name)
+            else -> Wallpaper.Clouds(read.name)
+        }.also {
+            wallpaperCache = it
+            wallpaperKey = id
+        }
     }
 
     val wallpaper: Wallpaper get() = wallpaperOf(choice.wallpaper)
 
     /** A file name with no folder in it, so a setting from elsewhere can't point outside. */
-    private fun plainName(name: String) =
-        name.isNotEmpty() && name != "." && name != ".." && name.none { it == '/' || it == '\\' || it == ':' }
+    private fun plainName(name: String) = isPlainFileName(name)
 
-    private fun folder() = File(app.filesDir, "backgrounds").apply { mkdirs() }
+    /** The active profile's own pictures. */
+    private fun folder() = Profiles.file("backgrounds").apply { mkdirs() }
 
     fun pictureFile(name: String): File? = if (plainName(name)) File(folder(), name) else null
 
@@ -263,7 +358,9 @@ object Look {
     /** The picture to draw, scaled down to about [maxSide] pixels. */
     fun loadBitmap(wallpaper: Wallpaper, maxSide: Int): Bitmap? = try {
         val bytes = when (wallpaper) {
-            is Wallpaper.Photo -> app.assets.open("backgrounds/${wallpaper.id}.jpg").use { it.readBytes() }
+            // Each has a light version for the light theme: a white veil over a dark picture
+            // only turns it grey.
+            is Wallpaper.Photo -> app.assets.open("backgrounds/${lookPhotoFile(wallpaper.id, light)}").use { it.readBytes() }
             is Wallpaper.Custom -> pictureFile(wallpaper.name)?.takeIf { it.isFile }?.readBytes()
             is Wallpaper.Clouds -> null
         }
@@ -278,37 +375,44 @@ object Look {
         null
     }
 
-    private fun extensionOf(bytes: ByteArray): String? {
-        fun starts(vararg magic: Int) = bytes.size >= magic.size && magic.indices.all { bytes[it].toInt() and 0xFF == magic[it] }
-        return when {
-            starts(0x89, 0x50, 0x4E, 0x47) -> "png"
-            starts(0xFF, 0xD8, 0xFF) -> "jpg"
-            starts(0x52, 0x49, 0x46, 0x46) && bytes.size > 12 && String(bytes, 8, 4) == "WEBP" -> "webp"
-            starts(0x42, 0x4D) -> "bmp"
-            starts(0x47, 0x49, 0x46, 0x38) -> "gif"
-            else -> null
-        }
-    }
+    /** The extension to keep a picture under, by its first bytes; null for one Keycove doesn't
+     *  take. HEIC only from Android 9, which can show it. */
+    private fun extensionOf(bytes: ByteArray): String? =
+        pictureExtension(bytes.copyOf(minOf(bytes.size, 64)))
+            ?.takeIf { it != "heic" || Build.VERSION.SDK_INT >= Build.VERSION_CODES.P }
 
     // ---- Sync ----
 
-    /** The vault's look as another device chose it; [blur] and [dim] are null in files from before they synced. */
-    data class Remote(
-        val accent: String,
-        val wallpaper: String,
-        val changedAt: Long,
-        val blur: Int? = null,
-        val dim: Int? = null,
-        val hiddenKinds: List<String>? = null,
-    )
+    /** This device's look as the sync carries it. */
+    fun syncLook(): SyncLook {
+        val choice = choice
+        return SyncLook(
+            accent = choice.accent,
+            wallpaper = choice.wallpaper,
+            changedAt = choice.changedAt,
+            pictureSha256 = null,
+            pictureBlur = choice.blur.coerceIn(0, 100).toUByte(),
+            pictureDim = choice.dim.coerceIn(0, 100).toUByte(),
+            hiddenKinds = choice.hiddenKinds,
+            // The never-save list is the vault's now (`autofill.NeverSave`), not the look's.
+            neverSave = null,
+        )
+    }
 
     /**
-     * Takes another device's look (its picture already saved, if it has one). Without its
-     * picture ([pictureReady] false) this device's background stays; the rest comes over.
+     * Takes another device's look (its picture already saved, if it has one), as the library
+     * accepts it: unknown ids fall back, and without its picture ([pictureReady] false) this
+     * device's background stays; fields from before they synced keep this device's.
      */
-    fun adopt(remote: Remote, pictureReady: Boolean) {
-        val wallpaper = if (pictureReady) remote.wallpaper else choice.wallpaper
-        store(Choice(remote.accent, wallpaper, remote.changedAt, remote.blur ?: choice.blur, remote.dim ?: choice.dim, remote.hiddenKinds ?: choice.hiddenKinds))
+    fun adopt(remote: SyncLook, pictureReady: Boolean) {
+        val taken = acceptRemoteLook(remote, syncLook(), pictureReady)
+        store(
+            Choice(
+                taken.accent, taken.wallpaper, taken.changedAt,
+                taken.pictureBlur?.toInt() ?: choice.blur, taken.pictureDim?.toInt() ?: choice.dim,
+                taken.hiddenKinds,
+            ),
+        )
     }
 
     /** The look here counts as changed at [at]: one chosen before the look synced. */

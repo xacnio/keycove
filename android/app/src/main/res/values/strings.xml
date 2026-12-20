@@ -18,14 +18,12 @@
     <string name="master_password">Master password</string>
     <string name="master_password_again">Master password again</string>
     <string name="passwords_differ">The passwords don’t match</string>
-    <string name="password_min">At least 8 characters. A few random words make a strong one.</string>
+    <string name="password_min_chars">At least %1$d characters. A few random words make a strong one.</string>
     <string name="password_note">Long and easy to remember beats short and complicated.</string>
-    <string name="password_weak_only">Too easy to guess. With no Secret Key, this password is the only protection — make it stronger.</string>
     <string name="create">Create vault</string>
     <string name="secret_key">Secret Key</string>
     <string name="secret_key_intro">Your vault opens only with your master password and this Secret Key. It is kept on this phone; write it down or save it somewhere safe, you need it to open the vault on another device.</string>
-    <string name="secret_key_note">Keep it somewhere safe, apart from your master password; Settings › Security shows it again. If you lose both this phone and the key, the vault cannot be opened.</string>
-    <string name="saved_it">I saved my Secret Key</string>
+    <string name="secret_key_note">Keep it somewhere safe, apart from your master password; Settings › Master password shows it again. If you lose both this phone and the key, the vault cannot be opened.</string>
     <string name="save_image">Save as image</string>
     <string name="key_image_name">keycove-secret-key.png</string>
     <string name="key_image_saved">Secret Key saved as an image</string>
@@ -67,19 +65,10 @@
     <string name="settings">Settings</string>
     <string name="search_hint">Search your vault</string>
     <string name="clear">Clear</string>
-    <string name="filter_all">All</string>
-    <string name="filter_favorites">Favorites</string>
-    <string name="filter_logins">Logins</string>
-    <string name="filter_codes">2FA codes</string>
-    <string name="filter_cards">Cards &amp; IDs</string>
-    <string name="filter_notes">Notes</string>
-    <string name="filter_other">Other</string>
     <string name="new_login">New login</string>
-    <string name="edit_login">Edit login</string>
     <string name="untitled">Untitled</string>
     <string name="no_items">No items yet</string>
     <string name="nothing_here">Nothing here</string>
-    <string name="add_with_plus">Add a login with +.</string>
     <string name="no_results">No results</string>
     <string name="try_another_word">Try another word.</string>
     <string name="banner_autofill_title">Fill passwords in apps and browsers</string>
@@ -94,6 +83,8 @@
     <string name="one_time_code">One-time code</string>
     <string name="copy">Copy</string>
     <string name="copied">Copied</string>
+    <string name="clipboard_cleared">Clipboard cleared</string>
+    <string name="copied_clears_in">Copied · clears in %d sec</string>
     <string name="show">Show</string>
     <string name="hide">Hide</string>
     <string name="open">Open</string>
@@ -102,8 +93,6 @@
     <string name="password">Password</string>
     <string name="website">Website</string>
     <string name="notes">Notes</string>
-    <string name="totp_secret">2FA secret key (optional)</string>
-    <string name="totp_secret_keep">New 2FA secret key (empty keeps the current one)</string>
     <string name="save">Save</string>
     <string name="update">Update</string>
     <string name="generate">Generate a password</string>
@@ -115,9 +104,6 @@
     <string name="use_password_this">Use this</string>
     <string name="strength_very_weak">Very weak</string>
     <string name="strength_weak">Weak</string>
-    <string name="strength_fair">Fair</string>
-    <string name="strength_strong">Strong</string>
-    <string name="strength_very_strong">Very strong</string>
 
     <!-- Filling -->
     <string name="autofill_unlock">Unlock Keycove</string>
@@ -136,15 +122,13 @@
     <string name="could_not_fill">Keycove couldn’t type into this form. Copy the password from Keycove instead.</string>
     <string name="save_login_q">Save this login?</string>
     <string name="save_login_text">Keycove keeps it for %1$s and fills it next time.</string>
+    <string name="save_username_missing">Keycove couldn’t see a username on this page. Type it to complete the login, or leave it empty.</string>
     <string name="update_password_q">Update the password?</string>
     <string name="update_password_text">You signed in to %1$s with a new password. Keycove keeps the old one in its history.</string>
     <string name="not_now">Not now</string>
 
     <!-- Settings -->
-    <string name="section_autofill">Filling</string>
     <string name="section_security">Security</string>
-    <string name="section_backup">Backup</string>
-    <string name="section_phone">This phone</string>
     <string name="on">On</string>
     <string name="off">Off</string>
     <string name="autofill_service">Autofill service</string>
@@ -158,7 +142,6 @@
     <string name="only_sign_in_forms_text">When the screen has a password field.</string>
     <string name="chrome_hint">Chrome, Edge and Brave: in the browser’s Settings → Autofill services, choose “Autofill using another service”.</string>
     <string name="lock_with_screen">Lock when the screen turns off</string>
-    <string name="auto_lock">Lock after</string>
     <string name="lock_minutes">%1$d minutes without use</string>
     <string name="lock_hour">An hour without use</string>
     <string name="lock_never">Only by hand</string>
@@ -181,8 +164,13 @@
     <string name="edge_all">All logins…</string>
     <string name="edge_none">No login saved yet.</string>
     <string name="edge_no_username">This login has no username.</string>
-    <string name="section_sync">Sync</string>
-    <string name="google_drive">Google Drive</string>
+    <string name="edge_add_login">Add login for %1$s</string>
+    <!-- The floating tab, for TalkBack: no login saved for the form, a tap adds one. -->
+    <string name="edge_tab_add">Add login</string>
+    <plurals name="edge_tab_logins">
+        <item quantity="one">Keycove, %d login</item>
+        <item quantity="other">Keycove, %d logins</item>
+    </plurals>
     <string name="drive_connect">Connect Google Drive</string>
     <string name="drive_connect_text">Your vault, sealed, goes to a hidden Keycove folder in your Drive and on to your other devices.</string>
     <string name="drive_sync_now">Sync now</string>
@@ -193,7 +181,6 @@
     <string name="drive_syncing">Syncing…</string>
     <string name="drive_last_sync">Last synced %1$s</string>
     <string name="drive_never">Not synced yet</string>
-    <string name="drive_needs_sign_in">Google wants you to allow access again.</string>
     <string name="drive_sign_in_failed">Couldn’t sign in to Google (%1$s).</string>
     <string name="drive_no_vault">No Keycove vault was found in this Google account.</string>
     <string name="join_drive">From Google Drive</string>
@@ -237,6 +224,13 @@
     <plurals name="drive_found_many">
         <item quantity="one">%d vault in this account</item>
         <item quantity="other">%d vaults in this account; the one your password opens is used</item>
+    </plurals>
+    <string name="join_pick_title">Which vault?</string>
+    <string name="join_pick_text">This account holds more than one vault. Names are shown masked.</string>
+    <string name="join_unnamed_vault">Unnamed vault</string>
+    <plurals name="join_vault_detail">
+        <item quantity="one">synced %1$s · %2$d device</item>
+        <item quantity="other">synced %1$s · %2$d devices</item>
     </plurals>
     <plurals name="drive_found">
         <item quantity="one">Vault from %d device</item>
@@ -285,12 +279,12 @@
     <string name="wrong_master_password">Wrong master password.</string>
     <string name="picture_blur">Blur</string>
     <string name="picture_dim">Darken</string>
+    <string name="picture_lighten">Lighten</string>
     <string name="change_master_password">Change master password</string>
     <string name="change_master_password_text">Set a new password for this vault. Your other devices update on the next sync.</string>
     <string name="current_password">Current password</string>
     <string name="new_password">New password</string>
     <string name="confirm_password">Confirm new password</string>
-    <string name="passwords_dont_match">The new passwords don’t match.</string>
     <string name="master_password_changed">Master password changed.</string>
     <string name="change">Change</string>
     <string name="hide_technical">Hide technical items</string>

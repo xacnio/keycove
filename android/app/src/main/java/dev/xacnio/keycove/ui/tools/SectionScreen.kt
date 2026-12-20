@@ -24,7 +24,7 @@ import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Shield
-import androidx.compose.material3.AlertDialog
+import dev.xacnio.keycove.ui.GlassAlertDialog as AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -67,6 +67,7 @@ import kotlinx.coroutines.launch
 import uniffi.keycove_mobile.Item
 import uniffi.keycove_mobile.KeycoveException
 import uniffi.keycove_mobile.changeSectionPassword
+import uniffi.keycove_mobile.checkNewSectionPassword
 import uniffi.keycove_mobile.createSection
 import uniffi.keycove_mobile.kinds
 import uniffi.keycove_mobile.lockedCount
@@ -76,9 +77,6 @@ import uniffi.keycove_mobile.sectionState
 import uniffi.keycove_mobile.unlockSection
 import uniffi.keycove_mobile.unlockSectionWithKey
 import uniffi.keycove_mobile.vaultId
-
-/** The shortest section password, as the vault requires. */
-private const val MIN_CHARS = 8
 
 private fun Context.fragmentActivity(): FragmentActivity? {
     var context: Context? = this
@@ -330,13 +328,13 @@ fun SectionScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
     }
 }
 
-/** Checks a new section password before the slow work; null when it can go ahead. */
-@Composable
-private fun passwordProblem(password: String, confirm: String): String? = when {
-    password.length < MIN_CHARS -> stringResource(R.string.tools_section_too_short)
-    password != confirm -> stringResource(R.string.tools_section_mismatch)
-    else -> null
-}
+/**
+ * Checks a new section password before the slow work, by the library's rule (at least 8
+ * characters, both entries the same) in its words; null when it can go ahead. "Not the master
+ * password" is checked when the section is made or changed.
+ */
+private fun passwordProblem(password: String, confirm: String): String? =
+    checkNewSectionPassword(password.toByteArray(), confirm.toByteArray())?.message
 
 /** The new password and its confirmation, for making the section or changing its password. */
 @Composable
@@ -349,7 +347,7 @@ private fun PasswordPair(
 ) {
     var password by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf("") }
-    val problem = passwordProblem(password, confirm)
+    val problem = remember(password, confirm) { passwordProblem(password, confirm) }
     val submit = {
         if (!busy) {
             if (problem != null) {
@@ -531,13 +529,16 @@ private fun OpenSection(
             Text(stringResource(R.string.tools_section_autolock), style = MaterialTheme.typography.bodyLarge)
             Text(stringResource(R.string.tools_section_autolock_hint), color = Palette.Mute, style = MaterialTheme.typography.bodySmall)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                for ((value, label) in listOf(
-                    0 to stringResource(R.string.tools_section_lock_with_vault),
-                    1 to stringResource(R.string.tools_section_lock_1),
-                    5 to stringResource(R.string.tools_section_lock_5),
-                    15 to stringResource(R.string.tools_section_lock_15),
-                    60 to stringResource(R.string.tools_section_lock_60),
-                )) {
+                // The library's choices (0: with the vault).
+                for (value in Session.defaults.sectionLockChoices.map { it.toInt() }) {
+                    val label = when (value) {
+                        0 -> stringResource(R.string.tools_section_lock_with_vault)
+                        1 -> stringResource(R.string.tools_section_lock_1)
+                        5 -> stringResource(R.string.tools_section_lock_5)
+                        15 -> stringResource(R.string.tools_section_lock_15)
+                        60 -> stringResource(R.string.tools_section_lock_60)
+                        else -> stringResource(R.string.lock_leave_minutes, value)
+                    }
                     Choice(label, minutes == value, {
                         minutes = value
                         SectionLock.minutes = value
@@ -584,7 +585,7 @@ private fun SectionItemRow(item: Item, kind: String, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        ItemTile(item.title, item.kind, size = 38.dp)
+        ItemTile(item, size = 38.dp)
         Column(Modifier.weight(1f)) {
             Text(
                 item.title.ifBlank { stringResource(R.string.untitled) },

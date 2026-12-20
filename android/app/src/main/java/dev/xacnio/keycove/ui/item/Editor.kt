@@ -36,7 +36,7 @@ import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Science
-import androidx.compose.material3.AlertDialog
+import dev.xacnio.keycove.ui.GlassAlertDialog as AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -84,6 +84,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import uniffi.keycove_mobile.CardInfo
 import uniffi.keycove_mobile.EditorField
+import uniffi.keycove_mobile.FormProblem
 import uniffi.keycove_mobile.ItemInput
 import uniffi.keycove_mobile.KeycoveException
 import uniffi.keycove_mobile.KindInfo
@@ -91,7 +92,6 @@ import uniffi.keycove_mobile.cardInfo
 import uniffi.keycove_mobile.cardInputOk
 import uniffi.keycove_mobile.cardKinds
 import uniffi.keycove_mobile.certificateInfo
-import uniffi.keycove_mobile.checkFieldValue
 import uniffi.keycove_mobile.checkRecoveryPhrase
 import uniffi.keycove_mobile.connectionCommand
 import uniffi.keycove_mobile.defaultPort
@@ -99,16 +99,22 @@ import uniffi.keycove_mobile.fieldKinds
 import uniffi.keycove_mobile.generateSshKey
 import uniffi.keycove_mobile.inspectSshKey
 import uniffi.keycove_mobile.itemFull
+import uniffi.keycove_mobile.itemProblem
 import uniffi.keycove_mobile.keyFileText
 import uniffi.keycove_mobile.kindInfo
 import uniffi.keycove_mobile.newItem
+import uniffi.keycove_mobile.newItemForSite
+import uniffi.keycove_mobile.switchItemKind
+import uniffi.keycove_mobile.tidyItem
 import uniffi.keycove_mobile.passwordRating
 import uniffi.keycove_mobile.platforms
 import uniffi.keycove_mobile.readJsonKey
 import uniffi.keycove_mobile.saveItem
 import uniffi.keycove_mobile.siteDomain
+import uniffi.keycove_mobile.tagTree
 import uniffi.keycove_mobile.tags
 import uniffi.keycove_mobile.tidyCardExpiry
+import uniffi.keycove_mobile.hostOf
 
 /** Key files bigger than this are refused, as in the library. */
 private const val MAX_FILE = 1024 * 1024
@@ -172,7 +178,15 @@ private fun readPicked(context: Context, uri: Uri): Pair<String, ByteArray?> {
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun ItemEditor(id: String?, kind: String?, onDone: (String?) -> Unit, site: String? = null) {
+internal fun ItemEditor(
+    id: String?,
+    kind: String?,
+    onDone: (String?) -> Unit,
+    site: String? = null,
+    preset: ItemInput? = null,
+    tag: String? = null,
+    favorite: Boolean = false,
+) {
     val context = LocalContext.current
     val toast = rememberToast(context)
     val scope = rememberCoroutineScope()
@@ -180,6 +194,8 @@ internal fun ItemEditor(id: String?, kind: String?, onDone: (String?) -> Unit, s
     var original by remember { mutableStateOf<ItemInput?>(null) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    // The field the library refused the form for (`FormProblem.key`), marked under it.
+    var problem by remember { mutableStateOf<FormProblem?>(null) }
     var busy by remember { mutableStateOf(false) }
     var generator by remember { mutableStateOf(false) }
     var sheet by remember { mutableStateOf<String?>(null) }
@@ -188,13 +204,18 @@ internal fun ItemEditor(id: String?, kind: String?, onDone: (String?) -> Unit, s
     var working by remember { mutableStateOf(false) }
     LaunchedEffect(id, kind) {
         try {
-            var start = Session.work { if (id != null) itemFull(id).input else newItem(kind ?: "login") }.tidy()
-            // Another account for a site: its name and the address its logins use.
-            if (id == null && site != null) {
-                val logins = Session.itemList.value.filter { it.site == site }
-                start = start.copy(
-                    title = dev.xacnio.keycove.ui.home.siteName(site, logins),
-                    urls = listOf(logins.firstNotNullOfOrNull { it.urls.firstOrNull() } ?: "https://$site"),
+            // Another account for a site: the library names it as the site's logins and gives it their address.
+            val start = Session.work {
+                tidyItem(
+                    when {
+                        id != null -> itemFull(id).input
+                        site != null -> newItemForSite(site)
+                        // A new item filled in by whoever opened the editor (the floating tab's "Add login").
+                        preset != null -> preset
+                        // From a tag's list: the new item carries that tag; from Favorites it starts as one.
+                        else -> newItem(kind ?: "login").let { item -> if (tag == null) item else item.copy(tags = item.tags + tag) }
+                            .let { item -> if (favorite) item.copy(favorite = true) else item }
+                    },
                 )
             }
             form = start
@@ -205,8 +226,15 @@ internal fun ItemEditor(id: String?, kind: String?, onDone: (String?) -> Unit, s
     }
     val fieldKinds = remember { fieldKinds() }
     val platforms = remember { platforms() }
-    val knownTags = remember { runCatching { tags() }.getOrDefault(emptyList()) }
-    val dirty = form != null && form?.tidy() != original?.tidy()
+    // Every tag path in use, the levels above them too (`Work` for `Work/Servers`), to suggest while typing.
+    val knownTags = remember {
+        val paths = runCatching { tagTree().map { it.path } }.getOrDefault(emptyList()) + runCatching { tags() }.getOrDefault(emptyList())
+        paths.distinctBy { it.lowercase() }
+    }
+    // Compared as saving would keep them (the library's tidying), so stray spaces aren't "changes".
+    val tidyForm = remember(form) { form?.let { runCatching { tidyItem(it) }.getOrDefault(it) } }
+    val tidyOriginal = remember(original) { original?.let { runCatching { tidyItem(it) }.getOrDefault(it) } }
+    val dirty = form != null && tidyForm != tidyOriginal
     val leave = {
         if (dirty) confirmDiscard = true else onDone(null)
     }
@@ -239,39 +267,34 @@ internal fun ItemEditor(id: String?, kind: String?, onDone: (String?) -> Unit, s
     fun switchKind(next: String) {
         val current = form ?: return
         if (current.kind == next) return
-        val clean = current.tidy() == original?.tidy()
-        val fresh = runCatching { newItem(next) }.getOrNull()?.tidy() ?: return
-        val info = kindInfo(next)
-        form = fresh.copy(
-            title = current.title,
-            notes = current.notes,
-            customFields = current.customFields,
-            tags = current.tags,
-            username = if (info?.usesUsername == true) current.username else "",
-            password = if (info?.usesPassword == true) current.password else "",
-            urls = if (info?.usesUrls == true) current.urls else emptyList(),
-        )
-        if (clean) original = fresh
+        val clean = tidyForm == tidyOriginal
+        // The library keeps what the new kind has a place for (title, notes, own fields, tags…).
+        val moved = runCatching { switchItemKind(current, next) }.getOrNull() ?: return
+        form = moved
+        if (clean) original = moved
         autoTitle = null
         error = null
+        problem = null
     }
 
+    // The library checks the form (own fields included) and says what is wrong, in its own words.
     fun save() {
         val current = form ?: return
-        val clean = current.tidy().copy(customFields = current.customFields.filter { it.name.isNotBlank() || it.value.isNotBlank() })
-        for (field in clean.customFields) {
-            val problem = if (field.value.isBlank()) null else checkFieldValue(field.kind, field.value)
-            if (problem != null) {
-                val name = field.name.ifBlank { fieldKinds.firstOrNull { it.key == field.kind }?.label.orEmpty() }
-                error = context.getString(R.string.itm_field_error, name, problem.trimEnd('.'))
-                return
-            }
-        }
         busy = true
         error = null
+        problem = null
         scope.launch {
             try {
-                val saved = Session.work { saveItem(clean) }
+                // Asked first, so the failing field is marked as well as named.
+                val refused = Session.work { itemProblem(current) }
+                if (refused != null) {
+                    problem = refused
+                    error = refused.message
+                    busy = false
+                    return@launch
+                }
+                // The library links a site icon another login has (no network) as it saves.
+                val saved = Session.work { saveItem(current) }
                 Session.reload()
                 onDone(saved)
             } catch (failed: KeycoveException) {
@@ -313,6 +336,7 @@ internal fun ItemEditor(id: String?, kind: String?, onDone: (String?) -> Unit, s
                             onForm = {
                                 form = it
                                 error = null
+                                problem = null
                             },
                             autoTitle = autoTitle,
                             onAutoTitle = { autoTitle = it },
@@ -326,6 +350,7 @@ internal fun ItemEditor(id: String?, kind: String?, onDone: (String?) -> Unit, s
                             platforms = platforms,
                             knownTags = knownTags,
                             working = working,
+                            problem = problem,
                             onSshKey = { type ->
                                 working = true
                                 scope.launch {
@@ -427,6 +452,7 @@ private fun EditorFields(
     platforms: List<uniffi.keycove_mobile.PlatformInfo>,
     knownTags: List<String>,
     working: Boolean,
+    problem: FormProblem?,
     onSshKey: (String) -> Unit,
 ) {
     val protocol = form.read("value.protocol")
@@ -435,7 +461,8 @@ private fun EditorFields(
     val kindOptions = remember { cardKinds() }
     for (field in info.fields) {
         if (field.protocols.isNotEmpty() && protocol !in field.protocols) continue
-        key(form.kind, field.key) { FormRow(field, form, info, onForm, autoTitle, onAutoTitle, onGenerate, onLoadFile, onSheet, fieldKinds, platforms, knownTags, working, onSshKey, found, kindOptions, protocol) }
+        val marked = problem?.takeIf { it.key == field.key }?.message
+        key(form.kind, field.key) { FormRow(field, form, info, onForm, autoTitle, onAutoTitle, onGenerate, onLoadFile, onSheet, fieldKinds, platforms, knownTags, working, onSshKey, found, kindOptions, protocol, marked) }
     }
 }
 
@@ -459,13 +486,16 @@ private fun FormRow(
     found: CardInfo?,
     kindOptions: List<uniffi.keycove_mobile.CardKindOption>,
     protocol: String,
+    /** What the library refused this field for, shown under it. */
+    marked: String?,
 ) {
     when {
         field.key == "notes" -> {
             if (form.kind == "server") ConnectionPreview(form)
             CustomFieldsEditor(form.customFields, fieldKinds, { onForm(form.copy(customFields = it)) }, { onSheet("field") })
-            ValueField(field, form, onForm, null, onGenerate, onLoadFile)
+            ValueField(field, form, onForm, null, onGenerate, onLoadFile, marked)
             TagsEditor(form.tags, knownTags) { onForm(form.copy(tags = it)) }
+            RenewalChoice(form.renewEveryDays) { onForm(form.copy(renewEveryDays = it)) }
         }
         // A long list (a server's protocol) is a menu, grouped, rather than a wall of chips.
         field.style == "choice" && field.options.size > 4 -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -482,6 +512,7 @@ private fun FormRow(
         }
         field.key == "url" -> {
             UrlsEditor(field, form, onForm)
+            marked?.let { Hint(it, Palette.Danger) }
             if (info.usesUrlMatch) UrlMatchChoice(form, onForm)
             if (info.usesAutofill) {
                 SwitchRow(
@@ -504,17 +535,17 @@ private fun FormRow(
                 } else {
                     onForm(next)
                 }
-            }, null, onGenerate, onLoadFile)
+            }, null, onGenerate, onLoadFile, marked)
             found.warning?.let { Hint(it, Palette.Warn) }
             CardTypeChoice(form, found, kindOptions, onForm)
         }
         field.key == "title" -> {
-            ValueField(field, form, onForm, null, onGenerate, onLoadFile)
+            ValueField(field, form, onForm, null, onGenerate, onLoadFile, marked)
             if (info.usesCard && autoTitle != null && form.title == autoTitle) Hint(stringResource(R.string.itm_title_from_card))
         }
         else -> {
             val hint = if (field.key == "value.port") defaultPort(protocol)?.toString() else null
-            ValueField(field, form, onForm, hint, onGenerate, onLoadFile)
+            ValueField(field, form, onForm, hint, onGenerate, onLoadFile, marked)
             FieldExtras(field, form, working, onSshKey)
         }
     }
@@ -529,6 +560,7 @@ private fun ValueField(
     hint: String?,
     onGenerate: () -> Unit,
     onLoadFile: (String) -> Unit,
+    error: String? = null,
 ) {
     val value = form.read(field.key)
     Column {
@@ -551,6 +583,7 @@ private fun ValueField(
             keyboard = keyboardFor(form.kind, field.key),
             capitalization = capitalizationFor(field.key),
             visual = if (field.input == "card_number") CardNumberGrouping else VisualTransformation.None,
+            error = error,
             actions = {
                 if (field.generate) {
                     IconButton(onClick = onGenerate) { Icon(Icons.Outlined.AutoAwesome, stringResource(R.string.generate), tint = Palette.AccentText) }
@@ -562,7 +595,7 @@ private fun ValueField(
         }
         if (field.key == "password" && value.isNotEmpty() && form.kind !in setOf("wallet", "certificate", "ssh_key")) {
             val rating = remember(value) { passwordRating(value) }
-            StrengthBar(rating.score.toInt(), Modifier.padding(top = 6.dp, start = 4.dp, end = 4.dp))
+            StrengthBar(rating, Modifier.padding(top = 6.dp, start = 4.dp, end = 4.dp))
         }
     }
 }
@@ -736,7 +769,7 @@ private fun CardPreview(form: ItemInput, found: CardInfo, kindOptions: List<unif
         if (found.business) stringResource(R.string.itm_business) else null,
         if (virtual) stringResource(R.string.itm_virtual) else null,
     )
-    val look = CardLook(found.colors, found.issuer, parts.joinToString(" · "), found.network)
+    val look = CardLook(found.colors, found.issuer, parts.joinToString(" · "), found.network, found.networkKey)
     CardFront(look, form.card.number, found.formatted, form.card.holder, form.card.expiry, reveal = true, modifier = Modifier.padding(bottom = 4.dp))
 }
 

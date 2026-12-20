@@ -12,10 +12,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudDone
+import androidx.compose.material.icons.automirrored.outlined.CallSplit
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.LinkOff
-import androidx.compose.material3.AlertDialog
+import dev.xacnio.keycove.ui.GlassAlertDialog as AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -48,8 +49,11 @@ import kotlinx.coroutines.launch
 import uniffi.keycove_mobile.KeycoveException
 import uniffi.keycove_mobile.changeMasterPassword
 import uniffi.keycove_mobile.checkMasterPassword
+import uniffi.keycove_mobile.checkNewMasterPassword
 import uniffi.keycove_mobile.deleteVault
 import uniffi.keycove_mobile.normalizeSecretKey
+import uniffi.keycove_mobile.sizeText
+import uniffi.keycove_mobile.vaultNeedsSecretKey
 
 private enum class ConflictStep { Choose, Keep, TakeOver }
 
@@ -131,7 +135,7 @@ fun VaultConflictDialog() {
                             style = MaterialTheme.typography.bodyMedium,
                         )
                         Text(
-                            stringResource(R.string.conflict_size, formatBytes(other.size)) + "\n" +
+                            stringResource(R.string.conflict_size, sizeText(other.size.coerceAtLeast(0).toULong())) + "\n" +
                                 stringResource(if (other.needsSecretKey) R.string.conflict_type_secret else R.string.conflict_type_password),
                             color = Palette.Dim,
                             style = MaterialTheme.typography.bodySmall,
@@ -144,6 +148,15 @@ fun VaultConflictDialog() {
                         ChoiceRow(Icons.Outlined.CloudDone, Palette.Success, stringResource(R.string.conflict_keep), stringResource(R.string.conflict_keep_text), !busy) {
                             step = ConflictStep.Keep
                             error = null
+                        }
+                        // The other vault may be another profile's (here or on another phone): both stay.
+                        ChoiceRow(Icons.AutoMirrored.Outlined.CallSplit, Palette.AccentText, stringResource(R.string.sync_keep_both), stringResource(R.string.sync_keep_both_text), !busy) {
+                            busy = true
+                            error = null
+                            CloudSync.keepBoth { failed ->
+                                busy = false
+                                error = failed
+                            }
                         }
                         ChoiceRow(Icons.Outlined.CloudDownload, Palette.AccentText, stringResource(R.string.conflict_take), stringResource(R.string.conflict_take_text), !busy) {
                             step = ConflictStep.TakeOver
@@ -185,13 +198,6 @@ fun VaultConflictDialog() {
             if (step != ConflictStep.Choose && !busy) QuietButton(stringResource(R.string.back), back, color = Palette.Dim)
         },
     )
-}
-
-/** A byte count as the person reads it: 48128 → "47 KB". */
-private fun formatBytes(bytes: Long): String = when {
-    bytes < 1024 -> "$bytes B"
-    bytes < 1024 * 1024 -> "${bytes / 1024} KB"
-    else -> String.format(java.util.Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
 }
 
 @Composable
@@ -337,13 +343,15 @@ fun ChangePasswordDialog(onDismiss: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val wrong = stringResource(R.string.wrong_master_password)
-    val mismatch = stringResource(R.string.passwords_dont_match)
     val done = stringResource(R.string.master_password_changed)
     val context = LocalContext.current
     val submit = submit@{
         if (current.isEmpty() || next.isEmpty() || busy) return@submit
-        if (next != confirm) {
-            error = mismatch
+        // The library's rules for a new master password (at least 10 characters, a fair one without
+        // a Secret Key, both entries the same) in its words; changing checks them again.
+        val problem = checkNewMasterPassword(next.toByteArray(), confirm.toByteArray(), !vaultNeedsSecretKey())
+        if (problem != null) {
+            error = problem.message
             return@submit
         }
         busy = true

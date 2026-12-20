@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="lnk_link_authenticator">Link Authenticator</string>
+    <string name="lnk_link_login">Link to a login</string>
+    <string name="lnk_hint_login">If this login’s 2FA code is saved as a separate Authenticator, move it here to see the code next to your password.</string>
+    <string name="lnk_hint_authenticator">Move this 2FA code to its login to see it next to your password and fill it with the browser extension.</string>
+    <string name="lnk_match">match</string>
+    <string name="lnk_link">Link</string>
+    <string name="lnk_all_authenticators">All authenticators (%1$d more)</string>
+    <string name="lnk_all_logins">All logins (%1$d more)</string>
+    <string name="lnk_linked">Authenticator linked to “%1$s” · Original item moved to Trash</string>
+    <string name="lnk_failed">Couldn’t link: %1$s</string>
+</resources>

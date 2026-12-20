@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The first-run "get ready" screen after setup, and its row in Settings › General (all platforms share these). -->
+<resources>
+    <string name="onboard_set_up">Kur</string>
+    <string name="onboard_on">Açık</string>
+    <string name="onboard_not_now">Şimdi değil</string>
+    <string name="onboard_done">Bitti</string>
+    <string name="onboard_reopen">Keycove’u hazırla</string>
+    <string name="onboard_autofill_title">Otomatik doldurma</string>
+    <string name="onboard_notify_title">Hatırlatmalar</string>
+    <string name="onboard_welcome_title">Keycove’u hazırlayalım</string>
+    <string name="onboard_welcome_text">Keycove’un parolalarını her yerde doldurabilmesi için birkaç kısa adım. Hepsi isteğe bağlı: istemediğini atla, sonra Ayarlar’dan değiştir.</string>
+    <string name="onboard_start">Başla</string>
+    <string name="onboard_next">Devam</string>
+    <string name="onboard_skip">Atla</string>
+    <string name="onboard_turn_on">Aç</string>
+    <string name="onboard_step">Adım %1$d / %2$d</string>
+    <string name="onboard_ready_title">Hazırsın</string>
+    <string name="onboard_ready_text">Bunları istediğin zaman Ayarlar’dan değiştirebilirsin.</string>
+    <string name="onboard_off">Kapalı</string>
+    <string name="onboard_notify_point_1">Bir parolanın ya da kartın yenileme zamanı geldiğinde haber</string>
+    <string name="onboard_notify_point_2">Başka hiçbir şey yok: reklam ya da tanıtım bildirimi gelmez</string>
+    <string name="onboard_demo_notify">example.com parolanı yenileme zamanı</string>
+    <string name="onboard_autofill_point_1">Uygulamalarda ve tarayıcılarda girişlerini klavyenin hemen üstünde önerir</string>
+    <string name="onboard_autofill_point_2">Tek dokunuşla kullanıcı adını ve parolayı doldurur</string>
+    <string name="onboard_autofill_point_3">Yeni girişlerini kasana kaydetmeyi önerir</string>
+    <string name="onboard_floating_point_1">Otomatik doldurmanın görünmediği uygulamalar için giriş alanlarının yanında küçük bir düğme</string>
+    <string name="onboard_floating_point_2">Ona dokun, bir hesap seç; gerisini Keycove doldurur</string>
+    <string name="onboard_floating_point_3">Erişilebilirlik iznini yalnızca giriş alanlarını bulmak için, yalnızca bu telefonda kullanır</string>
+    <string name="onboard_passkeys_point_1">Kasandaki geçiş anahtarlarıyla uygulamalarda ve tarayıcılarda oturum açarsın</string>
+    <string name="onboard_passkeys_point_2">Oluşturduğun yeni geçiş anahtarları Keycove kasana kaydedilir</string>
+    <string name="a11y_disclosure_title">Yüzen düğme için erişilebilirlik izni</string>
+    <string name="a11y_disclosure_text">Yüzen düğme Android’in erişilebilirlik hizmetini kullanır. Keycove bununla ekrandaki metin alanlarını ve kullandığın uygulamanın ya da web sitesinin adını yalnızca giriş alanlarını bulup parolalarını doldurmak için okur.\n\nOkuduğu hiçbir şey bu telefonun dışına gönderilmez; Keycove bunları toplamaz ve kimseyle paylaşmaz. Sen yüzen düğmeye dokunmadıkça hiçbir şey doldurmaz.\n\nBu izni istediğin zaman Android’in erişilebilirlik ayarlarından kapatabilirsin.</string>
+    <string name="a11y_disclosure_agree">Kabul et ve devam et</string>
+</resources>

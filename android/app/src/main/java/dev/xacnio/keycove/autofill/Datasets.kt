@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.IntentSender
 import android.graphics.drawable.Icon
 import android.os.Build
+import android.os.Bundle
 import android.service.autofill.Dataset
 import android.service.autofill.FillResponse
 import android.service.autofill.InlinePresentation
@@ -174,14 +175,55 @@ object Datasets {
         return activitySender(context, requestCodes.getAndIncrement(), intent, PendingIntent.FLAG_MUTABLE)
     }
 
-    /** Asks the system to offer saving what is typed into the password field. */
-    fun saveInfo(form: Form): SaveInfo? {
-        if (form.passwordIds.isEmpty()) return null
+    /**
+     * Asks the system to offer saving what is typed into the password field. The never-save list
+     * blocks only NEW logins, so an update is still offered there: [neverAsk] only when nothing
+     * could be updated (locked, where an update can't be told from a new login, or no login for
+     * the page) and the page is on the list ([NeverSave.hinted]); otherwise the save request
+     * decides with the library (`saveOfferOn`).
+     */
+    fun saveInfo(form: Form, neverAsk: Boolean = false): SaveInfo? {
+        if (neverAsk) return null
+        if (form.passwordIds.isEmpty()) return heldUsername(form)
         val type = SaveInfo.SAVE_DATA_TYPE_PASSWORD or (if (form.usernameIds.isEmpty()) 0 else SaveInfo.SAVE_DATA_TYPE_USERNAME)
         return SaveInfo.Builder(type, form.passwordIds.toTypedArray())
             .apply { if (form.usernameIds.isNotEmpty()) setOptionalIds(form.usernameIds.toTypedArray()) }
             .build()
     }
+
+    /**
+     * The first screen of a two-step sign-in (a username, no password): nothing to save yet, but
+     * the system keeps this screen (`FLAG_DELAY_SAVE`, Android 10+) and hands it to the password
+     * screen's save request with its own (`SaveRequest.fillContexts`), where the username is
+     * taken from it ([Form.earlierUsername]).
+     */
+    private fun heldUsername(form: Form): SaveInfo? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !form.isUsernameOnly) return null
+        return SaveInfo.Builder(SaveInfo.SAVE_DATA_TYPE_USERNAME, form.usernameIds.toTypedArray())
+            .setFlags(SaveInfo.FLAG_DELAY_SAVE)
+            .build()
+    }
+
+    /**
+     * Whether new logins here are not to be offered (an update still is): the page is on the
+     * never-save list ([NeverSave.hinted]) or the app is excluded from saving
+     * ([ExcludedApps.Part.Save]). By the hints, so it works while locked.
+     */
+    fun neverAsk(form: Form): Boolean =
+        NeverSave.hinted(form.pages) || ExcludedApps.isExcluded(form.packageName, ExcludedApps.Part.Save)
+
+    /**
+     * Sets what [saveInfo] gives on [response]; a held username screen is also marked in the
+     * response's client state ([HELD_USERNAME]), which the next screen's requests carry.
+     */
+    fun setSave(response: FillResponse.Builder, form: Form, neverAsk: Boolean) {
+        val info = saveInfo(form, neverAsk) ?: return
+        response.setSaveInfo(info)
+        if (form.passwordIds.isEmpty()) response.setClientState(Bundle().apply { putBoolean(HELD_USERNAME, true) })
+    }
+
+    /** Client state: the response's screen was a username held for the next screen's save. */
+    const val HELD_USERNAME = "keycove.held_username"
 
     /** What a picked login fills, returned from [AutofillActivity]. For a code field, its one-time code. */
     fun picked(context: Context, form: Form, item: Item): Dataset {
@@ -199,9 +241,17 @@ object Datasets {
     }
 
     /** The whole offer for an unlocked vault. */
-    fun response(context: Context, form: Form, matches: List<Item>, inlineRequest: InlineSuggestionsRequest?): FillResponse {
+    fun response(context: Context, form: Form, matches: List<Item>, inlineRequest: InlineSuggestionsRequest?): FillResponse? {
         val inline = Inline(inlineRequest)
         val builder = FillResponse.Builder()
+        // Nothing saved for this page: no "Search Keycove" in the keyboard or under the field on
+        // every form of the web; only the offer to save what gets typed.
+        if (matches.isEmpty()) {
+            val neverAsk = neverAsk(form)
+            if (saveInfo(form, neverAsk) == null) return null
+            setSave(builder, form, neverAsk)
+            return builder.build()
+        }
         // The keyboard shows only its own few inline chips (and reserves one for "search"), but the
         // dropdown can list many, so every matching account is here to pick from.
         if (form.isCodeOnly) {
@@ -215,7 +265,7 @@ object Datasets {
                 sender(context, form, autoFill = false), inline, pinned = matches.isNotEmpty(),
             ),
         )
-        saveInfo(form)?.let(builder::setSaveInfo)
+        setSave(builder, form, neverAsk = matches.isEmpty() && neverAsk(form))
         return builder.build()
     }
 }

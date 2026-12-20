@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The wallet kind's illustration, from apps/desktop/assets/illustrations/wallet.svg: white, tinted where drawn. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <path
+        android:pathData="M12,13h24a5,5 0,0 1,5,5v12a5,5 0,0 1,-5,5h-24a5,5 0,0 1,-5,-5v-12a5,5 0,0 1,5,-5Z"
+        android:fillColor="#FFFFFFFF"
+        android:fillAlpha="0.18" />
+    <path
+        android:pathData="M12,13h24a5,5 0,0 1,5,5v12a5,5 0,0 1,-5,5h-24a5,5 0,0 1,-5,-5v-12a5,5 0,0 1,5,-5Z"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.3"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M30 20h11v8H30a4 4 0 0 1 0-8Z"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.3"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M33.2,24a1.8,1.8 0,1 0,3.6,0a1.8,1.8 0,1 0,-3.6,0Z"
+        android:fillColor="#FFFFFFFF" />
+</vector>

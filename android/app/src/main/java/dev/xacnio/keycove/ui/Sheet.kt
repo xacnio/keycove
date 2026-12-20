@@ -40,12 +40,12 @@ import androidx.compose.ui.unit.min
 private val SheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
 
 /**
- * A window over the app the person was in: rises from the bottom to 70% of the screen, and
- * goes away with a tap on the dimmed part above it or the back gesture. [content] gets the
- * function that closes it (sliding down first, then [onClosed]).
+ * A window over the app the person was in: rises from the bottom to 70% of the screen ([height],
+ * a fraction of it), and goes away with a tap on the dimmed part above it or the back gesture.
+ * [content] gets the function that closes it (sliding down first, then [onClosed]).
  */
 @Composable
-fun BottomSheet(onClosed: () -> Unit, content: @Composable (close: () -> Unit) -> Unit) {
+fun BottomSheet(onClosed: () -> Unit, height: Float = 0.7f, content: @Composable (close: () -> Unit) -> Unit) {
     val shown = remember { MutableTransitionState(false).apply { targetState = true } }
     var closing by remember { mutableStateOf(false) }
     val close = { if (!closing) { closing = true; shown.targetState = false } }
@@ -59,12 +59,12 @@ fun BottomSheet(onClosed: () -> Unit, content: @Composable (close: () -> Unit) -
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.55f))
+                    .background(Color.Black.copy(alpha = if (Palette.light) 0.3f else 0.55f))
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = close),
             )
         }
         BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding().imePadding(), contentAlignment = Alignment.BottomCenter) {
-            val height = min(screen * 0.7f, maxHeight)
+            val tall = min(screen * height, maxHeight)
             AnimatedVisibility(
                 shown,
                 enter = slideInVertically(tween(260)) { it },
@@ -73,7 +73,7 @@ fun BottomSheet(onClosed: () -> Unit, content: @Composable (close: () -> Unit) -
                 Box(
                     Modifier
                         .fillMaxWidth()
-                        .height(height)
+                        .height(tall)
                         .clip(SheetShape)
                         .border(1.dp, Palette.Line, SheetShape)
                         // Taps inside the sheet must not reach the dimmed part behind it.

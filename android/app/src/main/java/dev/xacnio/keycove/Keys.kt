@@ -30,14 +30,24 @@ import javax.crypto.spec.PSource
  */
 object Keys {
     private const val STORE = "AndroidKeyStore"
-    private const val DEVICE_KEY = "keycove.device"
-    private const val OLD_BIOMETRIC_KEY = "keycove.biometric"
-    private const val BIOMETRIC_KEY = "keycove.biometric.rsa"
+
+    // The Keystore aliases of the first profile; the others' are named after them (Profiles.scoped).
+    private const val DEVICE = "keycove.device"
+    private const val OLD_BIOMETRIC = "keycove.biometric"
+    private const val BIOMETRIC = "keycove.biometric.rsa"
+
+    /** Every alias a profile has here, for forgetting a removed one. */
+    val ALIASES = listOf(DEVICE, OLD_BIOMETRIC, BIOMETRIC)
+
+    private val DEVICE_KEY get() = Profiles.scoped(DEVICE)
+    private val OLD_BIOMETRIC_KEY get() = Profiles.scoped(OLD_BIOMETRIC)
+    private val BIOMETRIC_KEY get() = Profiles.scoped(BIOMETRIC)
     private const val TRANSFORM = "AES/GCM/NoPadding"
     private const val RSA = "RSA/ECB/OAEPWithSHA-256AndMGF1Padding"
     private val OAEP = OAEPParameterSpec("SHA-256", "MGF1", MGF1ParameterSpec.SHA1, PSource.PSpecified.DEFAULT)
 
-    private fun prefs() = Session.prefs()
+    /** The active profile's: each vault keeps its own Secret Key, sync session and fingerprint seal. */
+    private fun prefs() = Profiles.vaultPrefs()
 
     private fun keyStore(): KeyStore = KeyStore.getInstance(STORE).apply { load(null) }
 

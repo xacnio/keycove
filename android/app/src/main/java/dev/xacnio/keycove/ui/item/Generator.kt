@@ -43,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.xacnio.keycove.R
+import dev.xacnio.keycove.Session
 import dev.xacnio.keycove.ui.Clipboard
 import dev.xacnio.keycove.ui.FieldShape
 import dev.xacnio.keycove.ui.GeistMono
@@ -52,9 +53,25 @@ import dev.xacnio.keycove.ui.QuietButton
 import dev.xacnio.keycove.ui.SwitchRow
 import uniffi.keycove_mobile.PasswordOptions
 import uniffi.keycove_mobile.generatePasswordWith
+import uniffi.keycove_mobile.generatorOptions
+import uniffi.keycove_mobile.setGeneratorOptions
+import java.util.concurrent.Executors
 import uniffi.keycove_mobile.optionsRating
 import uniffi.keycove_mobile.passwordOptions
 import uniffi.keycove_mobile.symbolPresets
+import uniffi.keycove_mobile.generatorLimits
+import uniffi.keycove_mobile.GeneratorTemplate
+import uniffi.keycove_mobile.generatorTemplateMatching
+import uniffi.keycove_mobile.generatorTemplates
+import uniffi.keycove_mobile.rememberGenerated
+import dev.xacnio.keycove.sync.CloudSync
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
 
 /** The colour of a `Rating.level`. */
 internal fun ratingColor(level: String): Color = when (level) {
@@ -71,8 +88,88 @@ internal fun Meter(fraction: Float, color: Color, modifier: Modifier = Modifier)
     }
 }
 
-/** The options last used, for this process: the generator opens as it was left. */
-private var lastOptions: PasswordOptions? = null
+/**
+ * The generator's choices, the same for the tools screen and the editor's sheet: kept per profile
+ * by the library (`generatorOptions`, a plain file: they hold no secret), normalized there (the
+ * length within range, a kind of character on, symbols to pick from).
+ */
+object GeneratorChoices {
+    /** Where the tools screen kept them before, for every profile (moved to the open one once). */
+    private val OLD_KEYS = listOf("gen_length", "gen_lower", "gen_upper", "gen_digits", "gen_symbols", "gen_symbol_chars", "gen_ambiguous")
+
+    /** Writes in order, off the main thread (a slider moves many times). */
+    private val writer = Executors.newSingleThreadExecutor()
+
+    fun load(): PasswordOptions {
+        migrate()
+        return runCatching { generatorOptions() }.getOrElse { passwordOptions() }
+    }
+
+    fun save(options: PasswordOptions) {
+        writer.execute { runCatching { setGeneratorOptions(options) } }
+    }
+
+    private val _revision = MutableStateFlow(0)
+
+    /**
+     * Goes up when the vault's generator history or templates changed: edited on this phone, or
+     * merged in from another device by a sync round. Open screens list them again on it.
+     */
+    val revision: StateFlow<Int> = _revision
+
+    /** The history or the templates changed: the open screens list them again. */
+    fun changed() {
+        _revision.update { it + 1 }
+    }
+
+    /**
+     * Keeps [password] in the vault's generator history: call it when a generated password is
+     * copied or used, not on every regenerate. Nothing happens while the history is off.
+     */
+    fun remember(password: String) {
+        if (password.isEmpty()) return
+        writer.execute {
+            if (runCatching { rememberGenerated(password) }.getOrDefault(false)) {
+                changed()
+                CloudSync.soon()
+            }
+        }
+    }
+
+    /** Runs a change to the history or the templates off the main thread, then syncs and refreshes. */
+    suspend fun <T> edit(change: () -> T): T {
+        val result = withContext(Dispatchers.IO) { change() }
+        changed()
+        CloudSync.soon()
+        return result
+    }
+
+    /** The vault's templates, by name; none while it is locked. */
+    suspend fun templates(): List<GeneratorTemplate> =
+        withContext(Dispatchers.IO) { runCatching { generatorTemplates() }.getOrDefault(emptyList()) }
+
+    /** The id of the template [options] are, if any (symbol order and unused symbols aside). */
+    suspend fun matching(options: PasswordOptions): String? =
+        withContext(Dispatchers.IO) { runCatching { generatorTemplateMatching(options) }.getOrNull() }
+
+    private fun migrate() {
+        val prefs = Session.prefs()
+        if (!prefs.contains("gen_length")) return
+        val defaults = passwordOptions()
+        val old = PasswordOptions(
+            length = prefs.getInt("gen_length", defaults.length.toInt()).coerceAtLeast(0).toUInt(),
+            lowercase = prefs.getBoolean("gen_lower", defaults.lowercase),
+            uppercase = prefs.getBoolean("gen_upper", defaults.uppercase),
+            digits = prefs.getBoolean("gen_digits", defaults.digits),
+            symbols = prefs.getBoolean("gen_symbols", defaults.symbols),
+            symbolChars = prefs.getString("gen_symbol_chars", null)?.takeIf { it.isNotEmpty() } ?: defaults.symbolChars,
+            avoidAmbiguous = prefs.getBoolean("gen_ambiguous", defaults.avoidAmbiguous),
+        )
+        runCatching { setGeneratorOptions(old) }.onSuccess {
+            prefs.edit().apply { OLD_KEYS.forEach(::remove) }.apply()
+        }
+    }
+}
 
 /**
  * The password generator as a bottom sheet: length, character sets, symbols and a strength
@@ -83,17 +180,24 @@ private var lastOptions: PasswordOptions? = null
 internal fun PasswordGeneratorSheet(onDismiss: () -> Unit, onUse: (String) -> Unit) {
     val context = LocalContext.current
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var options by remember { mutableStateOf(lastOptions ?: passwordOptions()) }
+    var options by remember { mutableStateOf(GeneratorChoices.load()) }
     var seed by remember { mutableIntStateOf(0) }
     val password = remember(options, seed) { runCatching { generatePasswordWith(options) }.getOrDefault("") }
     val rating = remember(options) { optionsRating(options) }
     val presets = remember { symbolPresets() }
+    val limits = remember { generatorLimits() }
     fun change(next: PasswordOptions) {
         // At least one kind of character stays on.
         if (!next.lowercase && !next.uppercase && !next.digits && !next.symbols) return
         options = next
-        lastOptions = next
+        GeneratorChoices.save(next)
     }
+    // The person's templates, to apply in one tap; the one the choices are now is marked.
+    val revision by GeneratorChoices.revision.collectAsState()
+    var templates by remember { mutableStateOf<List<GeneratorTemplate>>(emptyList()) }
+    var matching by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(revision) { templates = GeneratorChoices.templates() }
+    LaunchedEffect(options, templates) { matching = if (templates.isEmpty()) null else GeneratorChoices.matching(options) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheet,
@@ -120,14 +224,26 @@ internal fun PasswordGeneratorSheet(onDismiss: () -> Unit, onUse: (String) -> Un
             ) {
                 Text(password, fontFamily = GeistMono, fontSize = 17.sp, modifier = Modifier.weight(1f).padding(vertical = 8.dp))
                 IconButton(onClick = { seed++ }) { Icon(Icons.Outlined.Refresh, stringResource(R.string.regenerate), tint = Palette.Dim) }
-                IconButton(onClick = { Clipboard.copy(context, "Password", password, secret = true) }) {
+                IconButton(onClick = {
+                    Clipboard.copy(context, "Password", password, secret = true)
+                    GeneratorChoices.remember(password)
+                }) {
                     Icon(Icons.Outlined.ContentCopy, stringResource(R.string.copy), tint = Palette.AccentText)
+                }
+            }
+            if (templates.isNotEmpty()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ChoiceChip(stringResource(R.string.tools_gen_template_custom), matching == null, {})
+                    templates.forEach { template ->
+                        ChoiceChip(template.name, template.id == matching, { change(template.options) })
+                    }
                 }
             }
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Meter(rating.fraction, ratingColor(rating.level))
+                val strength = stringResource(R.string.itm_bits, rating.label, rating.bits.toInt())
                 Text(
-                    stringResource(R.string.itm_bits, rating.label, rating.bits.toInt()),
+                    if (rating.crackTime.isEmpty()) strength else strength + " · " + stringResource(R.string.tools_gen_crack_short, rating.crackTime),
                     color = ratingColor(rating.level),
                     style = MaterialTheme.typography.labelMedium,
                 )
@@ -139,7 +255,7 @@ internal fun PasswordGeneratorSheet(onDismiss: () -> Unit, onUse: (String) -> Un
             Slider(
                 value = options.length.toFloat(),
                 onValueChange = { change(options.copy(length = it.toInt().toUInt())) },
-                valueRange = 8f..64f,
+                valueRange = limits.min.toFloat()..limits.max.toFloat(),
                 colors = SliderDefaults.colors(thumbColor = Palette.Accent, activeTrackColor = Palette.Accent),
             )
             SwitchRow(stringResource(R.string.itm_lowercase), options.lowercase) { change(options.copy(lowercase = it)) }
@@ -160,7 +276,10 @@ internal fun PasswordGeneratorSheet(onDismiss: () -> Unit, onUse: (String) -> Un
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 QuietButton(stringResource(R.string.regenerate), { seed++ }, color = Palette.Dim)
-                PrimaryButton(stringResource(R.string.use_password_this), { onUse(password) }, Modifier.weight(1f), enabled = password.isNotEmpty())
+                PrimaryButton(stringResource(R.string.use_password_this), {
+                    GeneratorChoices.remember(password)
+                    onUse(password)
+                }, Modifier.weight(1f), enabled = password.isNotEmpty())
             }
         }
     }

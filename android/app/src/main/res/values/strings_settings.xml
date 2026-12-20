@@ -1,14 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Settings home -->
-    <string name="settings_home_intro">Everything Keycove does on this phone, sorted by topic. Tap one to see and change it.</string>
     <string name="settings_autofill">Autofill</string>
     <string name="settings_sync_backup">Sync and backup</string>
     <string name="settings_app">App</string>
     <string name="settings_language">Language</string>
     <string name="settings_language_system">%1$s, the phone’s language</string>
     <string name="settings_version">Version %1$s</string>
-    <string name="settings_danger">Danger zone</string>
+    <!-- The categories, in the desktop's order (settings_page.rs, Section) -->
+    <string name="settings_general">General</string>
+    <string name="settings_sync">Sync</string>
+    <string name="settings_protected">Protected and technical</string>
 
     <!-- One-line summaries on the home -->
     <string name="settings_state_on">on</string>
@@ -19,11 +21,6 @@
     <string name="settings_sum_lock_hour">Locks after an hour</string>
     <string name="settings_sum_lock_never">Locks only by hand</string>
     <string name="settings_sum_fingerprint">Fingerprint</string>
-    <string name="settings_sum_drive_off">Google Drive not connected</string>
-    <string name="settings_sum_drive_synced">Google Drive · synced %1$s</string>
-    <string name="settings_sum_drive_never">Google Drive · not synced yet</string>
-    <string name="settings_sum_drive_syncing">Google Drive · syncing…</string>
-    <string name="settings_sum_drive_problem">Google Drive · needs your attention</string>
     <string name="settings_sum_tools">Generator, security check</string>
     <string name="settings_sum_section_locked">Protected section locked</string>
     <string name="settings_sum_section_open">Protected section open</string>
@@ -42,17 +39,24 @@
     <string name="settings_security_intro">Keycove locks itself, so no one can open your vault on a phone left unlocked.</string>
     <string name="settings_locking">Locking</string>
     <string name="settings_auto_lock">Lock automatically</string>
+    <string name="lock_on_leave">Lock after leaving Keycove</string>
+    <string name="lock_on_leave_text">Counts from when you switch to another app or go to the home screen. A quick trip to copy a code asks nothing.</string>
+    <string name="lock_leave_now">Immediately</string>
+    <string name="lock_leave_seconds">After %1$d seconds</string>
+    <string name="lock_leave_minute">After 1 minute</string>
+    <string name="lock_leave_minutes">After %1$d minutes</string>
+    <string name="lock_leave_never">Never</string>
     <string name="settings_lock_with_screen_text">Also locks as soon as the phone goes to sleep.</string>
     <string name="settings_unlocking">Unlocking</string>
     <string name="settings_fingerprint">Fingerprint unlock</string>
-    <string name="settings_fingerprint_on_text">Set up by itself after you unlock with your master password. Nothing to switch on.</string>
+    <string name="settings_fingerprint_on_text">Open Keycove and autofill with your fingerprint or face. Set up by itself after you unlock with your master password.</string>
+    <string name="settings_fingerprint_switched_off_text">Off: only your master password opens Keycove and autofill.</string>
     <string name="settings_fingerprint_off_text">This phone has no fingerprint or face unlock yet. Add one in Android’s settings to use it here.</string>
     <string name="settings_master_note">Your master password always works, also when fingerprint unlock can’t be used.</string>
 
     <!-- Sync and backup -->
     <string name="settings_sync_intro">Keep this phone and your other devices in step through Google Drive or iCloud, or move the vault by hand with a backup file.</string>
     <string name="settings_sync_note">Keycove syncs by itself shortly after each change.</string>
-    <string name="settings_drive_disconnect_text">Stops syncing. What’s on this phone and in your Drive stays.</string>
     <string name="settings_backup_files">Backup files</string>
     <string name="settings_backup_note">Backup files also open in Keycove on your computer. Keep them somewhere safe.</string>
 
@@ -106,20 +110,12 @@
     <string name="icloud_connect">Connect iCloud</string>
     <string name="icloud_connect_text">Your vault, sealed, goes to Keycove’s private space in your iCloud and on to your other devices. Apple can’t read it.</string>
     <string name="icloud_connect_web_text">Sign in with your Apple Account in the browser. Your vault, sealed, goes to Keycove’s private space in your iCloud. Apple can’t read it.</string>
-    <string name="icloud_needs_sign_in">Apple wants you to sign in again.</string>
     <string name="icloud_sign_in_failed">Couldn’t sign in to Apple (%1$s).</string>
-    <string name="icloud_no_account">Sign in to iCloud in the Settings app to sync with iCloud.</string>
     <string name="icloud_no_vault">No Keycove vault was found in this iCloud account.</string>
     <string name="icloud_waiting_browser">Finish signing in in the browser…</string>
     <string name="icloud_sign_in_again">Sign in again</string>
-    <string name="icloud_sign_in_timeout">Signing in took too long. Try again.</string>
     <string name="icloud_unavailable">Not available in this build.</string>
     <!-- Sync errors (SyncError kinds from keycove-mobile). -->
-    <string name="cloud_offline">Couldn’t reach %1$s. Keycove tries again later.</string>
-    <string name="cloud_api_error">%1$s answered with an error (%2$s).</string>
-    <string name="cloud_locked">Unlock the vault to sync.</string>
-    <string name="cloud_wrong_credentials">The master password or Secret Key doesn’t open that vault.</string>
-    <string name="cloud_inconsistent">A copy in %1$s isn’t what its name says.</string>
     <string name="join_icloud">From iCloud</string>
     <!-- Settings › Manage data -->
     <string name="manage_title">Manage data</string>
@@ -151,4 +147,46 @@
     <string name="settings_watch">Watch</string>
     <string name="settings_watch_codes">Show codes on the watch</string>
     <string name="settings_watch_note">With Keycove on a paired Wear OS watch, your one-time codes show there too. They go over the encrypted link between the phone and the watch each time the vault is unlocked here. Off removes them from the watch.</string>
+    <string name="theme">Theme</string>
+    <string name="theme_dark">Dark</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_system">System</string>
+    <!-- Settings › Autofill › Excluded apps, and its quick adds (the floating button's long press, the save prompt). -->
+    <string name="excluded_apps">Excluded apps</string>
+    <string name="excluded_apps_intro">Keycove stays out of these apps</string>
+    <plurals name="excluded_apps_count">
+        <item quantity="one">%1$d app</item>
+        <item quantity="other">%1$d apps</item>
+    </plurals>
+    <string name="excluded_no_save">Don’t offer to save</string>
+    <string name="excluded_no_bubble">Don’t show the floating button</string>
+    <string name="excluded_no_fill">Don’t show suggestions</string>
+    <string name="excluded_no_save_text">Changed passwords of saved logins are still offered.</string>
+    <string name="excluded_part_save">Saving</string>
+    <string name="excluded_part_fill">Suggestions</string>
+    <string name="excluded_everything">Everything off</string>
+    <string name="excluded_nothing">Everything on</string>
+    <string name="excluded_page_intro">Tap an app to choose what Keycove stays out of in it</string>
+    <string name="excluded_search">Search apps</string>
+    <string name="excluded_hide_here">Don’t show in this app</string>
+    <string name="excluded_hidden_toast">The floating button won’t show in %1$s</string>
+    <string name="excluded_unlock_to_hide">Unlock to hide the button in %1$s</string>
+    <string name="excluded_never_for_app">Never for this app</string>
+    <string name="excluded_save_added">Keycove won’t ask to save logins in %1$s again</string>
+    <string name="capture_protection">Screenshot protection</string>
+    <string name="capture_protection_text">Keeps Keycove out of screenshots, screen recordings and screen sharing.</string>
+    <string name="capture_on">On</string>
+    <string name="capture_off_15m">Off for 15 minutes</string>
+    <string name="capture_off_1h">Off for 1 hour</string>
+    <string name="capture_off_lock">Off until the vault locks</string>
+    <string name="capture_off_always">Off</string>
+    <string name="capture_off_left">Off · %d min left</string>
+    <string name="capture_off_until_lock">Off until lock</string>
+    <string name="capture_off_warning">Screenshot protection is off</string>
+    <string name="capture_confirm_text">Enter your master password to turn screenshot protection off.</string>
+    <string name="capture_needs_android13">Needs Android 13 or later, which can keep Keycove hidden in recent apps while screenshots are allowed.</string>
+    <string name="ios_capture_protection">Screen recording protection</string>
+    <string name="ios_capture_protection_text">Hides Keycove while the screen is recorded or mirrored. Screenshots can’t be blocked on iPhone.</string>
+    <string name="settings_hide_empty_kinds">Hide empty categories</string>
+    <string name="settings_hide_empty_kinds_text">Categories with no items stay out of the list until you add one.</string>
 </resources>

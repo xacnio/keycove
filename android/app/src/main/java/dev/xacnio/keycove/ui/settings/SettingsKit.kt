@@ -63,9 +63,13 @@ object Hue {
     val About = Color(0xFF77778E)
 }
 
-/** A settings page: back, title, and its groups scrolling under them. */
+/**
+ * A settings page: back, title, and its groups scrolling under them. Without [scroll] the page
+ * fills the rest of the screen and scrolls its own list (a LazyColumn given `weight(1f)`), which
+ * also keeps clear of the floating bar ([LocalBarRoom]).
+ */
 @Composable
-internal fun SettingsPage(title: String, onBack: (() -> Unit)?, content: @Composable ColumnScope.() -> Unit) {
+internal fun SettingsPage(title: String, onBack: (() -> Unit)?, scroll: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             // A tab of the floating bar has no way back, only the bar.
@@ -77,6 +81,14 @@ internal fun SettingsPage(title: String, onBack: (() -> Unit)?, content: @Compos
                 Spacer(Modifier.width(16.dp))
             }
             Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (!scroll) {
+            Column(
+                Modifier.fillMaxWidth().weight(1f).padding(start = 20.dp, end = 20.dp, top = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                content = content,
+            )
+            return@Column
         }
         Column(
             Modifier

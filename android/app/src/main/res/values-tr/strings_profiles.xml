@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Profiles: separate vaults on one device (all platforms share these). -->
+<resources>
+    <string name="profiles">Profiller</string>
+    <string name="profile">Profil</string>
+    <string name="profiles_text">Bu cihazda ayrı kasalar: her birinin kendi ana parolası, kayıtları, eşitlemesi ve görünümü var. Birindeki hiçbir şey diğerinde görünmez.</string>
+    <string name="profile_add">Profil ekle</string>
+    <string name="profile_new_name">Profil adı</string>
+    <string name="profile_rename">Profili yeniden adlandır</string>
+    <string name="profile_color">Renk</string>
+    <string name="profile_remove">Profili kaldır</string>
+    <string name="profile_remove_text">“%1$s” profilinin bu cihazdaki kasası ve tüm verileri silinir. Eşitleme hesabındaki kopyaları kalır.</string>
+    <string name="profile_remove_blocked">Önce başka bir profile geç. İlk profil kaldırılamaz ama ayarlarından sıfırlanabilir.</string>
+    <string name="profile_switch">Profil değiştir</string>
+    <string name="profile_switch_to">%1$s profiline geç</string>
+    <string name="profile_active">Kullanımda</string>
+    <string name="profile_cancel_setup">%1$s profiline dön</string>
+    <string name="profile_shortcut_removed">Bu profil kaldırıldı</string>
+    <string name="sync_keep_both">İkisini de tut</string>
+    <string name="sync_keep_both_text">Diğer kasa senin başka bir profilinse bunu seç: ikisi de bu hesapta eşitlenmeye devam eder.</string>
+</resources>

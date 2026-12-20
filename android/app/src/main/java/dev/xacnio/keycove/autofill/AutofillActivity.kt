@@ -22,8 +22,8 @@ import dev.xacnio.keycove.ui.KeycoveTheme
 import dev.xacnio.keycove.ui.PickerScreen
 import dev.xacnio.keycove.ui.UnlockedOr
 import uniffi.keycove_mobile.Item
-import uniffi.keycove_mobile.findLogins
-import uniffi.keycove_mobile.findOneTimeCodes
+import uniffi.keycove_mobile.findLoginsOn
+import uniffi.keycove_mobile.findOneTimeCodesOn
 
 /**
  * Opened from an autofill suggestion: unlocks when needed, then fills the login the person
@@ -65,8 +65,9 @@ class AutofillActivity : FragmentActivity() {
         emptyList()
     } else {
         runCatching {
-            val packageName = form.packageName.takeIf { form.webDomain == null }
-            if (form.isCodeOnly) findOneTimeCodes(form.webDomain, packageName) else findLogins(form.webDomain, packageName)
+            // The top page and the sign-in frame, ranked together by the library (the app counts
+            // only without a page: the library's rule).
+            if (form.isCodeOnly) findOneTimeCodesOn(form.pages, form.packageName) else findLoginsOn(form.pages, form.packageName)
         }.getOrDefault(emptyList())
     }
 
@@ -79,6 +80,8 @@ class AutofillActivity : FragmentActivity() {
     companion object {
         private const val EXTRA_PACKAGE = "package"
         private const val EXTRA_DOMAIN = "domain"
+        private const val EXTRA_SCHEME = "scheme"
+        private const val EXTRA_FRAME = "frame"
         private const val EXTRA_USERNAMES = "usernames"
         private const val EXTRA_PASSWORDS = "passwords"
         private const val EXTRA_CODES = "codes"
@@ -88,6 +91,8 @@ class AutofillActivity : FragmentActivity() {
             Intent(context, AutofillActivity::class.java)
                 .putExtra(EXTRA_PACKAGE, form.packageName)
                 .putExtra(EXTRA_DOMAIN, form.webDomain)
+                .putExtra(EXTRA_SCHEME, form.webScheme)
+                .putExtra(EXTRA_FRAME, form.framePage)
                 .putParcelableArrayListExtra(EXTRA_USERNAMES, ArrayList(form.usernameIds))
                 .putParcelableArrayListExtra(EXTRA_PASSWORDS, ArrayList(form.passwordIds))
                 .putParcelableArrayListExtra(EXTRA_CODES, ArrayList(form.codeIds))
@@ -109,6 +114,8 @@ class AutofillActivity : FragmentActivity() {
             username = null,
             password = null,
             codeIds = ids(intent, EXTRA_CODES),
+            webScheme = intent.getStringExtra(EXTRA_SCHEME),
+            framePage = intent.getStringExtra(EXTRA_FRAME),
         )
     }
 }

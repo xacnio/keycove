@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tags as a tree, the archive, renewal reminders, choosing many items (all platforms share these). -->
+<resources>
+    <string name="tags_section">Tags</string>
+    <string name="tag_rename">Rename tag</string>
+    <string name="tag_rename_text">The tags under it move with it.</string>
+    <string name="tag_delete">Delete tag</string>
+    <string name="tag_delete_text">The tag and the tags under it are taken off every item. The items stay.</string>
+    <string name="tag_name">Tag name</string>
+    <string name="tag_hint">Use / to nest: Work/Servers</string>
+    <string name="tag_add">Add tag</string>
+    <string name="tag_remove">Remove tag</string>
+    <string name="tag_renamed">Tag renamed</string>
+    <string name="tag_deleted">Tag deleted</string>
+    <string name="tag_icon">Icon</string>
+    <string name="tag_icon_title">Choose an icon</string>
+    <string name="tag_icon_default">Default</string>
+    <string name="tag_color">Colour</string>
+    <string name="tag_color_default">Default</string>
+    <string name="tag_new">New tag</string>
+    <string name="tag_new_inside">New tag inside</string>
+    <string name="tag_new_hint">Name, or Parent/Name for a sub-tag</string>
+    <string name="tag_create">Create</string>
+    <string name="tag_exists">This tag already exists</string>
+    <string name="tag_empty">No items with this tag yet</string>
+    <string name="tag_empty_add">Add item</string>
+    <string name="bulk_pick_tag">Pick or type a tag</string>
+    <string name="archive">Archive</string>
+    <string name="archive_action">Archive</string>
+    <string name="unarchive_action">Unarchive</string>
+    <string name="archived_toast">Moved to the archive</string>
+    <string name="unarchived_toast">Back from the archive</string>
+    <string name="archive_banner">In the archive: left out of lists, search, autofill and the audit.</string>
+    <string name="archive_empty">Nothing archived</string>
+    <string name="archive_empty_text">Archive the items you no longer use but want to keep.</string>
+    <string name="renewal">Renewal reminder</string>
+    <string name="renewal_off">Off</string>
+    <string name="renewal_every">Every %1$d days</string>
+    <string name="renewal_in">Renew in %1$d days</string>
+    <string name="renewal_due">Renewal due</string>
+    <string name="renewal_late">Renewal %1$d days overdue</string>
+    <string name="renewal_mark">Mark renewed</string>
+    <string name="renewal_marked">Marked renewed</string>
+    <string name="renewal_section">Due for renewal</string>
+    <string name="renewal_section_text">Items whose reminder is due, or due within a week.</string>
+    <string name="renewal_none">No reminders due</string>
+    <string name="renewal_hint">Reminds you to change the password (or key) on a schedule. Changing the password starts it over.</string>
+    <string name="select">Select</string>
+    <string name="select_all">Select all</string>
+    <string name="selected_count">%1$d selected</string>
+    <string name="deselect_all">Deselect all</string>
+    <plurals name="selection_count">
+        <item quantity="one">%d selected</item>
+        <item quantity="other">%d selected</item>
+    </plurals>
+    <string name="bulk_favorite">Favorite</string>
+    <string name="bulk_unfavorite">Unfavorite</string>
+    <string name="bulk_trash">Move to trash</string>
+    <string name="bulk_done">%1$d items updated</string>
+    <string name="bulk_trash_confirm">Move %1$d items to the trash?</string>
+    <!-- A tag's "Add item": a new item carrying it, or items already in the vault. -->
+    <string name="tag_add_new_item">New item</string>
+    <string name="tag_add_choose_existing">Choose existing</string>
+    <string name="tag_pick_add">Add to tag (%1$d)</string>
+    <string name="tag_pick_already">Already tagged</string>
+    <plurals name="tag_pick_added">
+        <item quantity="one">Added to %1$d item</item>
+        <item quantity="other">Added to %1$d items</item>
+    </plurals>
+    <!-- An item's own menu. -->
+    <string name="item_add_tag">Add tag…</string>
+    <!-- A site's accounts under one row in the lists. -->
+    <plurals name="site_group_accounts">
+        <item quantity="one">%1$d account</item>
+        <item quantity="other">%1$d accounts</item>
+    </plurals>
+    <string name="site_group_collapse">Hide accounts</string>
+    <string name="site_group_open">Open site page</string>
+    <string name="list_settings">Lists</string>
+    <string name="list_group_sites">Group accounts of the same site</string>
+    <string name="list_group_sites_text">The accounts of one site sit under a single row that opens and closes.</string>
+</resources>

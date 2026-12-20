@@ -54,16 +54,17 @@ import dev.xacnio.keycove.Session
 import dev.xacnio.keycove.ui.Clipboard
 import dev.xacnio.keycove.ui.Palette
 import dev.xacnio.keycove.ui.QuietButton
-import dev.xacnio.keycove.ui.rememberToast
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import uniffi.keycove_mobile.FileInfo
 import uniffi.keycove_mobile.PdfChar
 import uniffi.keycove_mobile.PdfDocument
 import uniffi.keycove_mobile.readFile
-
-/** Text beyond this is cut, so a large log stays quick to show. */
-private const val MAX_TEXT = 256 * 1024
+import uniffi.keycove_mobile.fileKind
+import uniffi.keycove_mobile.fileLimits
+import uniffi.keycove_mobile.filePreviewText
+import uniffi.keycove_mobile.pictureFormat
+import android.os.Build
 
 /** What a file shows as, once read. */
 private sealed interface Shown {
@@ -134,41 +135,28 @@ private fun Note(text: String) {
     Text(text, color = Palette.Dim, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(16.dp))
 }
 
-/** Reads a file into what it shows as; runs off the main thread. */
+/**
+ * Reads a file into what it shows as; runs off the main thread. What kind of file it is, and the
+ * text it shows, are the library's (`fileKind`, `filePreviewText`, the same on every device);
+ * drawing it is the phone's: HEIC needs Android 9, TIFF it can't draw.
+ */
 private fun open(name: String, bytes: ByteArray): Shown {
-    val lower = name.lowercase()
-    val ext = lower.substringAfterLast('.', "")
-    return when {
-        ext in setOf("mp4", "mov", "mkv", "avi", "webm", "m4v", "mp3", "wav", "m4a", "ogg", "flac") -> Shown.Unsupported(R.string.itm_preview_media)
-        ext == "pdf" || bytes.startsWith("%PDF".toByteArray()) ->
-            runCatching { Shown.Pdf(PdfDocument(bytes)) }.getOrElse { Shown.Unsupported(R.string.itm_pdf_unreadable) }
-        ext in setOf("png", "jpg", "jpeg", "gif", "webp", "bmp", "heic") || isPictureBytes(bytes) ->
-            decodePicture(bytes)?.let { Shown.Picture(it) } ?: Shown.Unsupported(R.string.itm_preview_unsupported)
-        isText(bytes) -> {
-            val cut = bytes.size > MAX_TEXT
-            Shown.Text(String(bytes, 0, minOf(bytes.size, MAX_TEXT), Charsets.UTF_8), cut)
+    val head = bytes.copyOf(minOf(bytes.size, TEXT_SAMPLE))
+    return when (fileKind(name, head)) {
+        "media" -> Shown.Unsupported(R.string.itm_preview_media)
+        "pdf" -> runCatching { Shown.Pdf(PdfDocument(bytes)) }.getOrElse { Shown.Unsupported(R.string.itm_pdf_unreadable) }
+        "image" -> {
+            val format = pictureFormat(name, head)
+            val drawable = format != "tiff" && (format != "heic" || Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
+            (if (drawable) decodePicture(bytes) else null)?.let { Shown.Picture(it) } ?: Shown.Unsupported(R.string.itm_preview_unsupported)
         }
+        "text" -> filePreviewText(bytes).let { Shown.Text(it.text, it.cut) }
         else -> Shown.Unsupported(R.string.itm_preview_unsupported)
     }
 }
 
-private fun ByteArray.startsWith(prefix: ByteArray): Boolean =
-    size >= prefix.size && prefix.indices.all { this[it] == prefix[it] }
-
-private fun isPictureBytes(bytes: ByteArray): Boolean =
-    bytes.startsWith(byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte())) ||
-        bytes.startsWith(byteArrayOf(0xff.toByte(), 0xd8.toByte(), 0xff.toByte()))
-
-/** Valid UTF-8 without control bytes other than line breaks, tabs and form feeds. */
-private fun isText(bytes: ByteArray): Boolean {
-    if (bytes.isEmpty()) return false
-    val sample = bytes.copyOf(minOf(bytes.size, 64 * 1024))
-    if (sample.any { it in 0..31 && it.toInt() !in listOf(9, 10, 12, 13) }) return false
-    val decoder = Charsets.UTF_8.newDecoder()
-    return runCatching { decoder.decode(java.nio.ByteBuffer.wrap(sample)) }.isSuccess ||
-        // A character cut at the end of the sample.
-        (bytes.size > sample.size && runCatching { decoder.reset().decode(java.nio.ByteBuffer.wrap(sample, 0, sample.size - 3)) }.isSuccess)
-}
+/** How much of a file the library looks at to tell its kind. */
+private val TEXT_SAMPLE: Int by lazy { fileLimits().textSample.toInt() }
 
 /** A picture scaled down to about 1600 px on its long side, so a large photo stays light. */
 internal fun decodePicture(bytes: ByteArray): ImageBitmap? {
@@ -196,7 +184,6 @@ private var darkPages by mutableStateOf(true)
 @Composable
 private fun PdfPages(document: PdfDocument) {
     val context = LocalContext.current
-    val toast = rememberToast(context)
     val shown = remember(document) { document.shownPages().toInt() }
     val total = remember(document) { document.pageCount().toInt() }
     val pages = remember(document) { mutableStateListOf<DrawnPage>() }
@@ -227,15 +214,15 @@ private fun PdfPages(document: PdfDocument) {
                 if (current != null && current.start < current.end) {
                     QuietButton(stringResource(R.string.copy), {
                         val text = textBetween(pages[current.page].chars, current.start, current.end)
+                        // Clipboard says it was copied and when it clears.
                         Clipboard.copy(context, "Text", text, secret = true)
-                        toast(context.getString(R.string.itm_text_copied))
                     }, color = Palette.AccentText)
                 }
                 if (hasText) {
                     QuietButton(stringResource(R.string.itm_copy_all_text), {
                         val text = pages.joinToString("\n\n") { textBetween(it.chars, 0, it.chars.size) }
+                        // Clipboard says it was copied and when it clears.
                         Clipboard.copy(context, "Text", text, secret = true)
-                        toast(context.getString(R.string.itm_text_copied))
                     }, color = Palette.AccentText)
                 }
             }

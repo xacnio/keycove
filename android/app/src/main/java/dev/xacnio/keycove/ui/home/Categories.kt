@@ -12,6 +12,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -25,57 +26,25 @@ import dev.xacnio.keycove.ui.TextLift
 import dev.xacnio.keycove.Session
 import dev.xacnio.keycove.ui.GeistMono
 import dev.xacnio.keycove.ui.Palette
-import uniffi.keycove_mobile.Item
+import uniffi.keycove_mobile.HomeCounts
 
 /**
  * What the home list shows, kept as a string so it survives rotation and restarts:
  * `all`, `fav`, `otp` (everything with a one-time code, as the desktop's Authenticator),
- * `kind:<kind>`, `tag:<tag>`.
+ * `kind:<kind>`, `tag:<path>` (a tag path such as `Work/Servers`, which takes in the tags under it),
+ * `archive`. Which items each takes, their order and the counts are the library's (`listItems`,
+ * `homeCounts`), the same on every device.
  */
 object Category {
     const val ALL = "all"
     const val FAVORITES = "fav"
     const val CODES = "otp"
+    const val ARCHIVE = "archive"
     fun kind(kind: String) = "kind:$kind"
     fun tag(tag: String) = "tag:$tag"
 
     fun kindOf(category: String): String? = category.removePrefix("kind:").takeIf { category.startsWith("kind:") }
     fun tagOf(category: String): String? = category.removePrefix("tag:").takeIf { category.startsWith("tag:") }
-
-    fun accepts(category: String, item: Item): Boolean = when {
-        category == FAVORITES -> item.favorite
-        category == CODES -> item.hasTotp
-        category.startsWith("kind:") -> item.kind == kindOf(category)
-        category.startsWith("tag:") -> tagOf(category).let { tag -> item.tags.any { it.equals(tag, ignoreCase = true) } }
-        else -> true
-    }
-
-    /** The desktop's sidebar order: logins, codes, passkeys, cards, identities, notes, … */
-    private val everyday = listOf("login", CODES, "passkey", "card", "identity", "note", "document", "other")
-
-    /** Kinds and codes that have items, in sidebar order: everyday first, then the technical ones. */
-    fun groups(all: List<Item>): Pair<List<String>, List<String>> {
-        val present = all.map { it.kind }.toSet()
-        val anyCodes = all.any { it.hasTotp }
-        val first = everyday.filter { if (it == CODES) anyCodes else it in present && it != "authenticator" }
-            .map { if (it == CODES) it else kind(it) }
-        val technical = Kinds.all.filter { it.technical && it.kind in present }.map { kind(it.kind) }
-        return first to technical
-    }
-
-    /** Tags in use, sorted as the library sorts them (case-insensitive, first spelling kept). */
-    fun tags(all: List<Item>): List<String> {
-        val seen = LinkedHashMap<String, String>()
-        all.forEach { item -> item.tags.forEach { tag -> seen.putIfAbsent(tag.lowercase(), tag) } }
-        return seen.values.sortedBy { it.lowercase() }
-    }
-
-    /** Whether the category still has a place: a kind or tag with no items falls back to All. */
-    fun valid(category: String, all: List<Item>): Boolean = when {
-        category == ALL || category == FAVORITES -> true
-        category == CODES -> all.any { it.hasTotp }
-        else -> all.any { accepts(category, it) }
-    }
 
     /** The list order, remembered across launches. */
     var sort: String
@@ -85,6 +54,18 @@ object Category {
     const val SORT_USED = "used"
     const val SORT_CHANGED = "changed"
     const val SORT_NAME = "name"
+    /** A list's own order (the library's `custom`), offered only where one can be kept: Favorites and a tag. */
+    const val SORT_CUSTOM = "custom"
+
+    /**
+     * The sort chosen in a list that keeps an order of its own (Favorites, a tag), by [listKey],
+     * for this session (cleared when the vault locks). A list nobody chose for opens in its own
+     * order when it has one.
+     */
+    val listSorts = mutableStateMapOf<String, String>()
+
+    /** [category]'s key in [listSorts]: `fav`, or `tag:` and the tag in lower case. */
+    fun listKey(category: String): String = category.lowercase()
 }
 
 @Composable
@@ -94,6 +75,18 @@ fun categoryLabel(category: String): String = when {
     category.startsWith("kind:") -> Category.kindOf(category)!!.let { Kinds.of(it)?.plural ?: it }
     category.startsWith("tag:") -> "#" + Category.tagOf(category)
     else -> stringResource(R.string.home_all_items)
+}
+
+/** As [categoryIcon], with a tag's own icon (from [counts]' tag tree) when it has one. */
+fun categoryIcon(category: String, counts: HomeCounts?): ImageVector {
+    val tag = Category.tagOf(category) ?: return categoryIcon(category)
+    return tagGlyph(counts?.tags?.firstOrNull { it.path.equals(tag, ignoreCase = true) }?.icon)
+}
+
+/** A tag category's own icon colour (from [counts]' tag tree) for the theme in use; null for none and for other categories. */
+fun categoryTint(category: String, counts: HomeCounts?): Color? {
+    val tag = Category.tagOf(category) ?: return null
+    return tagTint(counts?.tags?.firstOrNull { it.path.equals(tag, ignoreCase = true) }?.color)
 }
 
 fun categoryIcon(category: String): ImageVector = when {

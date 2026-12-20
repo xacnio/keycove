@@ -273,7 +273,7 @@ private fun BoxScope.FastScroller(model: ScrollModel, topPadding: Dp, bottomPadd
                 .drawBehind {
                     val w = width.value.toPx()
                     val h = ThumbHeight.toPx()
-                    val color = if (dragging) accent else Color.White.copy(alpha = 0.5f)
+                    val color = if (dragging) accent else Palette.ink(0.5f)
                     drawRoundRect(
                         color,
                         topLeft = Offset(size.width - w - 4.dp.toPx(), (size.height - h) / 2),
@@ -293,8 +293,9 @@ private fun BoxScope.FastScroller(model: ScrollModel, topPadding: Dp, bottomPadd
 internal fun letterOf(items: List<Item>): (Any) -> String? = remember(items) {
     val byKey = HashMap<Any, String>(items.size * 2)
     for (item in items) {
-        val first = item.title.firstOrNull { it.isLetterOrDigit() }
-        val letter = if (first == null) "#" else first.uppercase()
+        // The library's letter (the first letter or digit, uppercase), as the tiles show it: worked
+        // out with the item, not a call per row.
+        val letter = item.initial ?: "#"
         byKey[item.id] = letter
         item.site?.let { byKey.putIfAbsent("site:$it", letter) }
     }

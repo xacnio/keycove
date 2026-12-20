@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tags as a tree, the archive, renewal reminders, choosing many items (all platforms share these). -->
+<resources>
+    <string name="tags_section">Etiketler</string>
+    <string name="tag_rename">Etiketi yeniden adlandır</string>
+    <string name="tag_rename_text">Altındaki etiketler de onunla taşınır.</string>
+    <string name="tag_delete">Etiketi sil</string>
+    <string name="tag_delete_text">Etiket ve altındaki etiketler tüm kayıtlardan kaldırılır. Kayıtlar silinmez.</string>
+    <string name="tag_name">Etiket adı</string>
+    <string name="tag_hint">İç içe için / kullan: İş/Sunucular</string>
+    <string name="tag_add">Etiket ekle</string>
+    <string name="tag_remove">Etiket kaldır</string>
+    <string name="tag_renamed">Etiket yeniden adlandırıldı</string>
+    <string name="tag_deleted">Etiket silindi</string>
+    <string name="tag_icon">Simge</string>
+    <string name="tag_icon_title">Simge seç</string>
+    <string name="tag_icon_default">Varsayılan</string>
+    <string name="tag_color">Renk</string>
+    <string name="tag_color_default">Varsayılan</string>
+    <string name="tag_new">Yeni etiket</string>
+    <string name="tag_new_inside">İçine yeni etiket</string>
+    <string name="tag_new_hint">Ad ya da alt etiket için Üst/Ad</string>
+    <string name="tag_create">Oluştur</string>
+    <string name="tag_exists">Bu etiket zaten var</string>
+    <string name="tag_empty">Bu etikette henüz öğe yok</string>
+    <string name="tag_empty_add">Öğe ekle</string>
+    <string name="bulk_pick_tag">Bir etiket seç ya da yaz</string>
+    <string name="archive">Arşiv</string>
+    <string name="archive_action">Arşivle</string>
+    <string name="unarchive_action">Arşivden çıkar</string>
+    <string name="archived_toast">Arşive taşındı</string>
+    <string name="unarchived_toast">Arşivden çıkarıldı</string>
+    <string name="archive_banner">Arşivde: listelerde, aramada, otomatik doldurmada ve denetimde görünmez.</string>
+    <string name="archive_empty">Arşiv boş</string>
+    <string name="archive_empty_text">Artık kullanmadığın ama saklamak istediğin kayıtları arşivle.</string>
+    <string name="renewal">Yenileme hatırlatıcısı</string>
+    <string name="renewal_off">Kapalı</string>
+    <string name="renewal_every">%1$d günde bir</string>
+    <string name="renewal_in">%1$d gün içinde yenile</string>
+    <string name="renewal_due">Yenileme zamanı geldi</string>
+    <string name="renewal_late">Yenileme %1$d gün gecikti</string>
+    <string name="renewal_mark">Yenilendi olarak işaretle</string>
+    <string name="renewal_marked">Yenilendi olarak işaretlendi</string>
+    <string name="renewal_section">Yenileme zamanı gelenler</string>
+    <string name="renewal_section_text">Hatırlatıcısı gelmiş ya da bir hafta içinde gelecek kayıtlar.</string>
+    <string name="renewal_none">Zamanı gelen hatırlatıcı yok</string>
+    <string name="renewal_hint">Parolayı (ya da anahtarı) düzenli aralıklarla değiştirmeni hatırlatır. Parola değişince baştan başlar.</string>
+    <string name="select">Seç</string>
+    <string name="select_all">Tümünü seç</string>
+    <string name="selected_count">%1$d seçildi</string>
+    <string name="deselect_all">Seçimi kaldır</string>
+    <plurals name="selection_count">
+        <item quantity="one">%d seçili</item>
+        <item quantity="other">%d seçili</item>
+    </plurals>
+    <string name="bulk_favorite">Favorile</string>
+    <string name="bulk_unfavorite">Favoriden çıkar</string>
+    <string name="bulk_trash">Çöp kutusuna taşı</string>
+    <string name="bulk_done">%1$d kayıt güncellendi</string>
+    <string name="bulk_trash_confirm">%1$d kayıt çöpe taşınsın mı?</string>
+    <!-- A tag's "Add item": a new item carrying it, or items already in the vault. -->
+    <string name="tag_add_new_item">Yeni öğe</string>
+    <string name="tag_add_choose_existing">Mevcut öğelerden seç</string>
+    <string name="tag_pick_add">Etikete ekle (%1$d)</string>
+    <string name="tag_pick_already">Zaten etiketli</string>
+    <plurals name="tag_pick_added">
+        <item quantity="one">%1$d öğeye eklendi</item>
+        <item quantity="other">%1$d öğeye eklendi</item>
+    </plurals>
+    <!-- An item's own menu. -->
+    <string name="item_add_tag">Etiket ekle…</string>
+    <!-- A site's accounts under one row in the lists. -->
+    <plurals name="site_group_accounts">
+        <item quantity="one">%1$d hesap</item>
+        <item quantity="other">%1$d hesap</item>
+    </plurals>
+    <string name="site_group_collapse">Hesapları gizle</string>
+    <string name="site_group_open">Site sayfasını aç</string>
+    <string name="list_settings">Listeler</string>
+    <string name="list_group_sites">Aynı sitenin hesaplarını grupla</string>
+    <string name="list_group_sites_text">Bir sitenin hesapları açılıp kapanan tek bir satırda durur.</string>
+</resources>

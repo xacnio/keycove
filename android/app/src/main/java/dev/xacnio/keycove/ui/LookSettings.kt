@@ -28,7 +28,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
+import androidx.compose.material.icons.outlined.BrightnessAuto
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudSync
@@ -38,9 +42,10 @@ import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.SwitchAccount
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.AlertDialog
+import dev.xacnio.keycove.ui.GlassAlertDialog as AlertDialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
@@ -90,6 +95,7 @@ import kotlinx.coroutines.withContext
 fun SyncPanel(toast: (String) -> Unit) {
     val context = LocalContext.current
     val status by CloudSync.status.collectAsState()
+    val progress by CloudSync.progress.collectAsState()
     var connecting by remember { mutableStateOf<Provider?>(null) }
     var switching by remember { mutableStateOf<Provider?>(null) }
     var cancelApple by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -152,7 +158,9 @@ fun SyncPanel(toast: (String) -> Unit) {
     } else {
         val name = stringResource(current.label)
         val problem = status.error != null && !status.busy
+        val moving = progress
         val line = when {
+            moving != null -> moving.text
             status.busy -> stringResource(R.string.drive_syncing)
             status.error != null -> status.error!!
             status.lastSync > 0 -> stringResource(R.string.drive_last_sync, relativeTime(status.lastSync))
@@ -167,6 +175,21 @@ fun SyncPanel(toast: (String) -> Unit) {
                 detail = line,
                 detailColor = if (problem) Palette.Warn else Palette.Mute,
             )
+            // Attachments going up or coming down: how far, under the line above.
+            if (moving != null) {
+                Column(
+                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    LinearProgressIndicator(
+                        progress = { moving.fraction.coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth(),
+                        color = Palette.Accent,
+                        trackColor = Palette.Line,
+                    )
+                    Text(moving.detail, color = Palette.Mute, style = MaterialTheme.typography.bodySmall)
+                }
+            }
             RowDivider()
             val again = status.needsSignIn
             val waiting = connecting == current
@@ -259,9 +282,13 @@ private fun ConnectRow(provider: Provider, waiting: Boolean, enabled: Boolean, o
 @Composable
 fun syncSummary(): String {
     val status by CloudSync.status.collectAsState()
+    val progress by CloudSync.progress.collectAsState()
     val name = status.provider?.let { stringResource(it.label) }
+    val moving = progress
     return when {
         name == null -> stringResource(R.string.cloud_sum_off)
+        // Attachments moving: the library's words, with how far.
+        moving != null -> moving.text
         status.busy -> stringResource(R.string.cloud_sum_syncing, name)
         status.error != null -> stringResource(R.string.cloud_sum_problem, name)
         status.lastSync > 0 -> stringResource(R.string.cloud_sum_synced, name, relativeTime(status.lastSync))
@@ -287,7 +314,7 @@ fun AccentPanel() {
                             .size(38.dp)
                             .clip(CircleShape)
                             .background(Color((0xFF shl 24) or rgb))
-                            .border(2.dp, if (selected) Color.White else Color.Transparent, CircleShape)
+                            .border(2.dp, if (selected) Palette.Text else Color.Transparent, CircleShape)
                             .clickable { Look.setAccent(id) },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -296,6 +323,42 @@ fun AccentPanel() {
                 }
             }
             Text(accentLabel(choice.accent), color = Palette.Dim, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+/** Dark (the default), light, or as the system: three choices side by side. */
+@Composable
+fun ThemePanel() {
+    val current = Look.theme
+    Panel {
+        Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (id in Look.THEMES) {
+                val selected = id == current
+                val (icon: ImageVector, label: String) = when (id) {
+                    "light" -> Icons.Outlined.LightMode to stringResource(R.string.theme_light)
+                    "system" -> Icons.Outlined.BrightnessAuto to stringResource(R.string.theme_system)
+                    else -> Icons.Outlined.DarkMode to stringResource(R.string.theme_dark)
+                }
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .clip(FieldShape)
+                        .background(if (selected) Palette.Accent.copy(alpha = 0.16f) else Palette.ink(0.04f))
+                        .border(1.dp, if (selected) Palette.Accent else Palette.Line, FieldShape)
+                        .clickable { Look.chooseTheme(id) }
+                        .padding(vertical = 14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(icon, null, tint = if (selected) Palette.AccentText else Palette.Dim, modifier = Modifier.size(22.dp))
+                    Text(
+                        label,
+                        color = if (selected) Palette.Text else Palette.Dim,
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+            }
         }
     }
 }
@@ -376,7 +439,7 @@ fun BackgroundPanel(toast: (String) -> Unit) {
         if (Look.wallpaper !is Look.Wallpaper.Clouds) {
             RowDivider()
             LevelRow(stringResource(R.string.picture_blur), choice.blur) { value, done -> Look.setPictureLook(value, Look.choice.dim, done) }
-            LevelRow(stringResource(R.string.picture_dim), choice.dim) { value, done -> Look.setPictureLook(Look.choice.blur, value, done) }
+            LevelRow(stringResource(if (Palette.light) R.string.picture_lighten else R.string.picture_dim), choice.dim) { value, done -> Look.setPictureLook(Look.choice.blur, value, done) }
         }
     }
 }
@@ -529,7 +592,7 @@ private fun IconPreview(@androidx.annotation.DrawableRes id: Int, contentDescrip
 private fun PicturePreview(wallpaper: Look.Wallpaper) {
     val version = Look.pictureVersion
     val key = when (wallpaper) {
-        is Look.Wallpaper.Photo -> "photo:${wallpaper.id}"
+        is Look.Wallpaper.Photo -> "photo:${wallpaper.id}:${Palette.light}"
         is Look.Wallpaper.Custom -> "custom:${wallpaper.name}:$version"
         is Look.Wallpaper.Clouds -> "clouds"
     }

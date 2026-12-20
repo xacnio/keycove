@@ -1,14 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Ayarlar ana sayfası -->
-    <string name="settings_home_intro">Keycove’un bu telefonda yaptığı her şey, konulara ayrılmış. Görmek ve değiştirmek için birine dokun.</string>
     <string name="settings_autofill">Otomatik doldurma</string>
     <string name="settings_sync_backup">Eşitleme ve yedek</string>
     <string name="settings_app">Uygulama</string>
     <string name="settings_language">Dil</string>
     <string name="settings_language_system">%1$s, telefonun dili</string>
     <string name="settings_version">Sürüm %1$s</string>
-    <string name="settings_danger">Tehlikeli bölge</string>
+    <!-- Kategoriler, masaüstündeki sırayla (settings_page.rs, Section) -->
+    <string name="settings_general">Genel</string>
+    <string name="settings_sync">Eşitleme</string>
+    <string name="settings_protected">Korumalı ve teknik</string>
 
     <!-- Ana sayfadaki tek satırlık özetler -->
     <string name="settings_state_on">açık</string>
@@ -19,11 +21,6 @@
     <string name="settings_sum_lock_hour">Bir saat sonra kilitlenir</string>
     <string name="settings_sum_lock_never">Yalnızca elle kilitlenir</string>
     <string name="settings_sum_fingerprint">Parmak izi</string>
-    <string name="settings_sum_drive_off">Google Drive bağlı değil</string>
-    <string name="settings_sum_drive_synced">Google Drive · %1$s eşitlendi</string>
-    <string name="settings_sum_drive_never">Google Drive · henüz eşitlenmedi</string>
-    <string name="settings_sum_drive_syncing">Google Drive · eşitleniyor…</string>
-    <string name="settings_sum_drive_problem">Google Drive · ilgilenmen gerekiyor</string>
     <string name="settings_sum_tools">Üretici, denetim</string>
     <string name="settings_sum_section_locked">Korumalı bölüm kilitli</string>
     <string name="settings_sum_section_open">Korumalı bölüm açık</string>
@@ -42,17 +39,24 @@
     <string name="settings_security_intro">Keycove kendini kilitler; böylece kilidi açık bırakılmış bir telefonda kimse kasanı açamaz.</string>
     <string name="settings_locking">Kilitleme</string>
     <string name="settings_auto_lock">Otomatik kilitle</string>
+    <string name="lock_on_leave">Keycove’dan çıkınca kilitle</string>
+    <string name="lock_on_leave_text">Başka bir uygulamaya ya da ana ekrana geçtiğin andan itibaren sayılır. Kod kopyalamak için kısa bir geçiş bir şey sormaz.</string>
+    <string name="lock_leave_now">Hemen</string>
+    <string name="lock_leave_seconds">%1$d saniye sonra</string>
+    <string name="lock_leave_minute">1 dakika sonra</string>
+    <string name="lock_leave_minutes">%1$d dakika sonra</string>
+    <string name="lock_leave_never">Hiçbir zaman</string>
     <string name="settings_lock_with_screen_text">Telefon uyku moduna geçer geçmez de kilitlenir.</string>
     <string name="settings_unlocking">Kilit açma</string>
     <string name="settings_fingerprint">Parmak iziyle açma</string>
-    <string name="settings_fingerprint_on_text">Ana parolanla kilidi açtıktan sonra kendiliğinden kurulur. Açman gereken bir şey yok.</string>
+    <string name="settings_fingerprint_on_text">Keycove’u ve otomatik doldurmayı parmak izin ya da yüzünle aç. Ana parolanla kilidi açtıktan sonra kendiliğinden kurulur.</string>
+    <string name="settings_fingerprint_switched_off_text">Kapalı: Keycove’u ve otomatik doldurmayı yalnızca ana parolan açar.</string>
     <string name="settings_fingerprint_off_text">Bu telefonda henüz parmak izi ya da yüz tanıma yok. Burada kullanmak için Android ayarlarından ekle.</string>
     <string name="settings_master_note">Ana parolan her zaman çalışır; parmak iziyle açma kullanılamadığında da.</string>
 
     <!-- Eşitleme ve yedek -->
     <string name="settings_sync_intro">Bu telefonu ve diğer cihazlarını Google Drive veya iCloud üzerinden eşit tut ya da kasayı bir yedek dosyasıyla elle taşı.</string>
     <string name="settings_sync_note">Keycove her değişiklikten kısa süre sonra kendiliğinden eşitler.</string>
-    <string name="settings_drive_disconnect_text">Eşitlemeyi durdurur. Bu telefondakiler ve Drive’ındakiler yerinde kalır.</string>
     <string name="settings_backup_files">Yedek dosyaları</string>
     <string name="settings_backup_note">Yedek dosyaları bilgisayarındaki Keycove’da da açılır. Güvenli bir yerde sakla.</string>
 
@@ -106,19 +110,11 @@
     <string name="icloud_connect">iCloud’a bağlan</string>
     <string name="icloud_connect_text">Kasan şifreli olarak iCloud’undaki Keycove’a özel alana, oradan diğer cihazlarına gider. Apple onu okuyamaz.</string>
     <string name="icloud_connect_web_text">Tarayıcıda Apple hesabınla giriş yap. Kasan şifreli olarak iCloud’undaki Keycove’a özel alana gider. Apple onu okuyamaz.</string>
-    <string name="icloud_needs_sign_in">Apple yeniden giriş yapmanı istiyor.</string>
     <string name="icloud_sign_in_failed">Apple’a giriş yapılamadı (%1$s).</string>
-    <string name="icloud_no_account">iCloud ile eşitlemek için Ayarlar uygulamasında iCloud’a giriş yap.</string>
     <string name="icloud_no_vault">Bu iCloud hesabında Keycove kasası bulunamadı.</string>
     <string name="icloud_waiting_browser">Girişi tarayıcıda tamamla…</string>
     <string name="icloud_sign_in_again">Yeniden giriş yap</string>
-    <string name="icloud_sign_in_timeout">Giriş çok uzun sürdü. Yeniden dene.</string>
     <string name="icloud_unavailable">Bu sürümde kullanılamıyor.</string>
-    <string name="cloud_offline">%1$s ile bağlantı kurulamadı. Keycove daha sonra yeniden dener.</string>
-    <string name="cloud_api_error">%1$s bir hatayla yanıt verdi (%2$s).</string>
-    <string name="cloud_locked">Eşitlemek için kasanın kilidini aç.</string>
-    <string name="cloud_wrong_credentials">Ana parola ya da Gizli Anahtar o kasayı açmıyor.</string>
-    <string name="cloud_inconsistent">%1$s içindeki bir kopya adının söylediği şey değil.</string>
     <string name="join_icloud">iCloud’dan</string>
     <!-- Ayarlar › Veri yönetimi -->
     <string name="manage_title">Veri yönetimi</string>
@@ -150,4 +146,46 @@
     <string name="settings_watch">Saat</string>
     <string name="settings_watch_codes">Kodları saatte göster</string>
     <string name="settings_watch_note">Eşlenmiş bir Wear OS saatte Keycove varsa tek kullanımlık kodlarınız orada da görünür. Kasa burada her açıldığında telefonla saat arasındaki şifreli bağlantı üzerinden gider. Kapatınca saatten silinir.</string>
+    <string name="theme">Tema</string>
+    <string name="theme_dark">Koyu</string>
+    <string name="theme_light">Açık</string>
+    <string name="theme_system">Sistem</string>
+    <!-- Ayarlar › Otomatik doldurma › Hariç tutulan uygulamalar, ve hızlı eklemeleri. -->
+    <string name="excluded_apps">Hariç tutulan uygulamalar</string>
+    <string name="excluded_apps_intro">Keycove bu uygulamalara karışmaz</string>
+    <plurals name="excluded_apps_count">
+        <item quantity="one">%1$d uygulama</item>
+        <item quantity="other">%1$d uygulama</item>
+    </plurals>
+    <string name="excluded_no_save">Kaydetmeyi sorma</string>
+    <string name="excluded_no_bubble">Yüzen düğmeyi gösterme</string>
+    <string name="excluded_no_fill">Önerileri gösterme</string>
+    <string name="excluded_no_save_text">Kayıtlı girişlerin değişen şifreleri yine de sorulur.</string>
+    <string name="excluded_part_save">Kaydetme</string>
+    <string name="excluded_part_fill">Öneriler</string>
+    <string name="excluded_everything">Hepsi kapalı</string>
+    <string name="excluded_nothing">Hepsi açık</string>
+    <string name="excluded_page_intro">Keycove’un bir uygulamada neye karışmayacağını seçmek için ona dokun</string>
+    <string name="excluded_search">Uygulama ara</string>
+    <string name="excluded_hide_here">Bu uygulamada gösterme</string>
+    <string name="excluded_hidden_toast">Yüzen düğme artık %1$s içinde görünmeyecek</string>
+    <string name="excluded_unlock_to_hide">%1$s içinde düğmeyi gizlemek için kilidi aç</string>
+    <string name="excluded_never_for_app">Bu uygulama için asla</string>
+    <string name="excluded_save_added">Keycove artık %1$s içinde giriş kaydetmeyi sormayacak</string>
+    <string name="capture_protection">Ekran görüntüsü koruması</string>
+    <string name="capture_protection_text">Keycove’u ekran görüntülerinin, ekran kayıtlarının ve ekran paylaşımının dışında tutar.</string>
+    <string name="capture_on">Açık</string>
+    <string name="capture_off_15m">15 dakika kapalı</string>
+    <string name="capture_off_1h">1 saat kapalı</string>
+    <string name="capture_off_lock">Kasa kilitlenene kadar kapalı</string>
+    <string name="capture_off_always">Kapalı</string>
+    <string name="capture_off_left">Kapalı · %d dk kaldı</string>
+    <string name="capture_off_until_lock">Kilitlenene kadar kapalı</string>
+    <string name="capture_off_warning">Ekran görüntüsü koruması kapalı</string>
+    <string name="capture_confirm_text">Ekran görüntüsü korumasını kapatmak için ana parolanı gir.</string>
+    <string name="capture_needs_android13">Ekran görüntülerine izin verilirken Keycove’u son uygulamalarda gizli tutabilen Android 13 veya üstü gerekir.</string>
+    <string name="ios_capture_protection">Ekran kaydı koruması</string>
+    <string name="ios_capture_protection_text">Ekran kaydedilirken veya yansıtılırken Keycove’u gizler. iPhone’da ekran görüntüsü engellenemez.</string>
+    <string name="settings_hide_empty_kinds">Boş türleri gizle</string>
+    <string name="settings_hide_empty_kinds_text">Öğesi olmayan türler, bir öğe ekleyene kadar listede görünmez.</string>
 </resources>

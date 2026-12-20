@@ -22,21 +22,32 @@ import dev.xacnio.keycove.ui.item.ItemDetail
 import dev.xacnio.keycove.ui.item.ItemEditor
 import dev.xacnio.keycove.ui.item.PasswordGeneratorSheet
 
-/** One item: its card, rows, codes and history, with favorite, trash and edit. Every kind. */
+/**
+ * One item: its card, rows, codes and history, with favorite, archive, trash and edit. Every
+ * kind. [onTag] opens the list of a tag tapped on it.
+ */
 @Composable
-fun ItemDetailScreen(id: String, onBack: () -> Unit, onEdit: () -> Unit) = ItemDetail(id, onBack, onEdit)
+fun ItemDetailScreen(id: String, onBack: () -> Unit, onEdit: () -> Unit, onTag: (String) -> Unit = {}) = ItemDetail(id, onBack, onEdit, onTag)
 
 /**
  * Adds ([id] null, a new item of [kind], a kind key like "card"; the kind can still be changed)
- * or edits any kind of item. Calls [onDone] with the saved item's id, or null when the person
- * backed out.
+ * or edits any kind of item. A new item started from a tag's list carries [tag]. Calls [onDone]
+ * with the saved item's id, or null when the person backed out.
  */
 @Composable
-fun EditItemScreen(id: String?, kind: String?, onDone: (String?) -> Unit) = ItemEditor(id, kind, onDone)
+fun EditItemScreen(id: String?, kind: String?, tag: String? = null, favorite: Boolean = false, onDone: (String?) -> Unit) =
+    ItemEditor(id, kind, onDone, tag = tag, favorite = favorite)
 
 /** A new login for [site], its name and address filled in: another account of a site already kept. */
 @Composable
 fun NewSiteLoginScreen(site: String, onDone: (String?) -> Unit) = ItemEditor(null, "login", onDone, site)
+
+/**
+ * A new login started from [preset] (its title, address, app and username already filled in):
+ * the floating tab's "Add login for <site>".
+ */
+@Composable
+fun NewLoginScreen(preset: uniffi.keycove_mobile.ItemInput, onDone: (String?) -> Unit) = ItemEditor(null, "login", onDone, preset = preset)
 
 /** Adds a login (id null) or edits an item: the general editor. */
 @Composable

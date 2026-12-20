@@ -81,5 +81,7 @@ object AppIcons {
         )
         state(chosen, true)
         ALL.filter { it !== chosen }.forEach { state(it, false) }
+        // The system drops the dynamic shortcuts of a launcher entry turned off: they go to the new one.
+        Shortcuts.publish(context)
     }
 }

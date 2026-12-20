@@ -6,6 +6,11 @@ import android.text.InputType
 import android.view.View
 import android.view.autofill.AutofillId
 import java.util.Locale
+import uniffi.keycove_mobile.autofillHintKind
+import uniffi.keycove_mobile.formFieldKind
+import uniffi.keycove_mobile.hostOf
+import uniffi.keycove_mobile.pageFromAddress
+import uniffi.keycove_mobile.siteDomain
 
 /**
  * A sign-in form as the autofill framework shows it: where to put the username, the password
@@ -21,15 +26,51 @@ class Form(
     val password: String?,
     /** Fields for a one-time (two-factor) code. */
     val codeIds: List<AutofillId> = emptyList(),
+    /** The page's scheme (`https`), when the framework gives it (Android 9 and later). */
+    val webScheme: String? = null,
+    /** The page of the frame holding the fields, when it is not the top page (a sign-in frame). */
+    val framePage: String? = null,
 ) {
+    /** The page as the library matches it: `scheme://host` when the scheme is known, so an http page isn't offered https logins. */
+    val site: String? get() = pageOf(webScheme, webDomain)
+
+    /** The top page and the frame the fields are in, which the library ranks together (`find_logins_on`). */
+    val pages: List<String> get() = listOfNotNull(site, framePage).distinct()
+
     val allIds: List<AutofillId> get() = usernameIds + passwordIds + codeIds
     val isEmpty: Boolean get() = usernameIds.isEmpty() && passwordIds.isEmpty() && codeIds.isEmpty()
 
     /** Only a one-time code to fill (the second step of a sign-in): offer codes, not logins. */
     val isCodeOnly: Boolean get() = codeIds.isNotEmpty() && usernameIds.isEmpty() && passwordIds.isEmpty()
 
+    /** This form with [name] as what was typed for the username (taken from an earlier screen). */
+    fun withUsername(name: String): Form =
+        Form(packageName, webDomain, usernameIds, passwordIds, name, password, codeIds, webScheme, framePage)
+
+    /**
+     * Only a username to type, no password (the first screen of a two-step sign-in): its screen
+     * is held for the password screen's save (`SaveInfo.FLAG_DELAY_SAVE`).
+     */
+    val isUsernameOnly: Boolean get() = usernameIds.isNotEmpty() && passwordIds.isEmpty() && codeIds.isEmpty()
+
+    /** The same sign-in as [other]: the same site (registrable domain) on the web, else the same app. */
+    fun sameSignIn(other: Form): Boolean {
+        val here = webDomain
+        val there = other.webDomain
+        if (here == null || there == null) return here == null && there == null && packageName == other.packageName
+        return siteOf(here) == siteOf(there)
+    }
+
     companion object {
-        fun parse(structures: List<AssistStructure>): Form {
+        /**
+         * The form on the screen now: the latest of a request's fill contexts. The earlier ones are
+         * screens before it (the same session, or one held with `FLAG_DELAY_SAVE` in another
+         * activity, whose field ids mean other views): only [earlierUsername] reads them.
+         */
+        fun parse(structures: List<AssistStructure>): Form = merged(listOfNotNull(structures.lastOrNull()))
+
+        /** Every context read as one form (what a save read before contexts were told apart). */
+        fun merged(structures: List<AssistStructure>): Form {
             val walker = Walker()
             structures.forEach { structure ->
                 walker.packageName = structure.activityComponent.packageName
@@ -39,28 +80,51 @@ class Form(
             }
             return walker.form()
         }
+
+        /**
+         * The username typed on an earlier screen of the same sign-in as [current] (a two-step
+         * sign-in: username, then password), the latest first; null when none.
+         */
+        fun earlierUsername(structures: List<AssistStructure>, current: Form): String? =
+            structures.dropLast(1).asReversed().asSequence()
+                .map { merged(listOf(it)) }
+                .firstOrNull { !it.username.isNullOrBlank() && it.sameSignIn(current) }
+                ?.username
+
+        private fun siteOf(host: String): String =
+            runCatching { siteDomain(host) }.getOrNull()?.takeIf { it.isNotEmpty() } ?: host.trim().lowercase(Locale.ROOT)
     }
 }
 
 private enum class Kind { Username, Password, Code, Text }
 
-private class Field(val id: AutofillId, val kind: Kind, val value: String?)
+private class Field(val id: AutofillId, val kind: Kind, val value: String?, val frame: String? = null)
 
 private class Walker {
     var packageName = ""
     private var webDomain: String? = null
+    private var webScheme: String? = null
     private val fields = mutableListOf<Field>()
 
-    fun visit(node: AssistStructure.ViewNode) {
-        node.webDomain?.takeIf { it.isNotBlank() && webDomain == null }?.let { webDomain = it }
+    /** [frame]: the page of the nearest web node above (the frame the node is in). */
+    fun visit(node: AssistStructure.ViewNode, frame: String? = null) {
+        var here = frame
+        node.webDomain?.takeIf { it.isNotBlank() }?.let { domain ->
+            val scheme = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) node.webScheme?.takeIf(String::isNotBlank) else null
+            if (webDomain == null) {
+                webDomain = domain
+                webScheme = scheme
+            }
+            here = pageOf(scheme, domain)
+        }
         val id = node.autofillId
         if (id != null && node.autofillType == View.AUTOFILL_TYPE_TEXT && node.visibility == View.VISIBLE && node.isEnabled) {
             kindOf(node)?.let { kind ->
                 val value = node.autofillValue?.takeIf { it.isText }?.textValue?.toString()
-                fields += Field(id, kind, value)
+                fields += Field(id, kind, value, here)
             }
         }
-        for (index in 0 until node.childCount) visit(node.getChildAt(index))
+        for (index in 0 until node.childCount) visit(node.getChildAt(index), here)
     }
 
     fun form(): Form {
@@ -79,18 +143,20 @@ private class Walker {
             username = usernames.firstNotNullOfOrNull { it.value?.takeIf(String::isNotBlank) },
             password = passwords.firstNotNullOfOrNull { it.value?.takeIf(String::isNotEmpty) },
             codeIds = fields.filter { it.kind == Kind.Code }.map { it.id }.distinct(),
+            webScheme = webScheme,
+            // The frame of the field filled first (password, else username, else code).
+            framePage = (passwords + usernames + fields.filter { it.kind == Kind.Code }).firstNotNullOfOrNull { it.frame },
         )
     }
 
     private fun kindOf(node: AssistStructure.ViewNode): Kind? {
+        // The app's own hints first, read as the library reads them (smsOTPCode, password, emailAddress…).
         node.autofillHints?.forEach { hint ->
-            val lower = hint.lowercase(Locale.ROOT)
-            when {
-                // smsOTPCode, 2faAppOTPCode, one-time-code (before "password": "otpPassword" is a code too).
-                "otp" in lower || "one-time-code" in lower || "onetimecode" in lower -> return Kind.Code
-                "password" in lower -> return Kind.Password
-                lower in USERNAME_HINTS || "username" in lower || "email" in lower -> return Kind.Username
-                lower in IGNORED_HINTS -> return null
+            when (autofillHintKind(hint)) {
+                "code" -> return Kind.Code
+                "password" -> return Kind.Password
+                "username" -> return Kind.Username
+                "other" -> return null
             }
         }
         node.htmlInfo?.let { html ->
@@ -125,39 +191,34 @@ private class Walker {
         return textKind(described)
     }
 
-    private fun textKind(described: String): Kind = when {
-        CODE_WORDS.any { it in described } -> Kind.Code
-        PASSWORD_WORDS.any { it in described } && SEARCH_WORDS.none { it in described } -> Kind.Password
-        USERNAME_WORDS.any { it in described } -> Kind.Username
+    /** A field by what it is called (name, id, hint, label): the library's word lists. */
+    private fun textKind(described: String): Kind = when (formFieldKind(described)) {
+        "code" -> Kind.Code
+        "password" -> Kind.Password
+        "username" -> Kind.Username
         else -> Kind.Text
     }
-
-    companion object {
-        val USERNAME_HINTS = setOf("username", "emailaddress", "email", "phone", "phonenumber", "login")
-        val IGNORED_HINTS = setOf("creditcardnumber", "creditcardsecuritycode", "postaladdress", "postalcode", "name")
-        val PASSWORD_WORDS = listOf("password", "passwd", "pass_", "pwd", "şifre", "sifre", "parola", "passwort", "contraseña", "mot de passe")
-        val SEARCH_WORDS = listOf("search", "arama", "query")
-        /** A two-factor code field, by its name, id or label. */
-        val CODE_WORDS = listOf(
-            "otp", "totp", "2fa", "mfa", "one-time", "onetime", "one_time", "authcode", "auth_code", "auth-code",
-            "verification_code", "verificationcode", "verification code", "tek kullanımlık", "doğrulama kodu",
-            "dogrulama kodu", "dogrulama_kodu",
-        )
-        val USERNAME_WORDS = listOf("user", "email", "e-mail", "e-posta", "eposta", "login", "account", "kullanıcı", "kullanici", "phone", "telefon", "mail")
-    }
 }
 
-/** The page's domain from a URL bar text: "m.example.com/login" → "m.example.com". */
-fun domainOf(text: String): String? {
-    val trimmed = text.trim()
-    if (trimmed.isEmpty() || ' ' in trimmed) return null
-    // The scheme only when it starts the address: one later on is part of it (a sign-in page's
-    // `continue=https://…` would otherwise pass for the site).
-    val scheme = trimmed.indexOf("://")
-    val separator = trimmed.indexOfFirst { it == '/' || it == '?' || it == '#' }
-    val rest = if (scheme >= 0 && (separator < 0 || scheme < separator)) trimmed.substring(scheme + 3) else trimmed
-    val host = rest.substringBefore('/').substringBefore('?').substringBefore('#').substringAfterLast('@').substringBefore(':')
-    return host.lowercase(Locale.ROOT).takeIf { '.' in it && it.length >= 4 }
+/**
+ * The page the library matches logins on, from what an address bar or label shows
+ * (`page_from_address`): `scheme://host` when the text starts with a scheme, else the bare host;
+ * null when it names no site (blank, spaces, no dot, too short). "m.example.com/login" →
+ * "m.example.com".
+ */
+fun pageOf(text: String): String? = runCatching { pageFromAddress(text) }.getOrNull()
+
+/**
+ * The page of a host the framework gave (with its scheme when known). A host it already read
+ * stays even without a dot (an intranet name).
+ */
+fun pageOf(scheme: String?, host: String?): String? {
+    if (host.isNullOrBlank()) return null
+    val address = scheme?.takeIf { it.isNotBlank() }?.let { "$it://$host" } ?: host
+    return pageOf(address) ?: host.trim().lowercase(Locale.ROOT)
 }
+
+/** A page as the person reads it: its host (`example.com`). */
+fun placeOf(page: String): String = runCatching { hostOf(page) }.getOrNull()?.takeIf { it.isNotEmpty() } ?: page
 
 fun isOlderThanR() = Build.VERSION.SDK_INT < Build.VERSION_CODES.R

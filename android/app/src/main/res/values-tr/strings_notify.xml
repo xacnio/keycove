@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Renewal reminder notifications and their setting (all platforms share these). -->
+<resources>
+    <string name="notifications_group">Bildirimler</string>
+    <string name="renewal_notify_channel">Yenileme hatırlatıcıları</string>
+    <string name="renewal_notifications">Yenileme bildirimleri</string>
+    <string name="renewal_notifications_text">Yenileme hatırlatıcılarının zamanı geldiğinde ya da bir hafta kaldığında bildirim gösterir. Bildirim yalnızca kaç kayıt olduğunu söyler, hangileri olduğunu asla.</string>
+    <string name="renewal_notify_time">Bildirim saati</string>
+    <string name="renewal_notify_blocked">Keycove için bildirimler kapalı. İzin vermek için dokun.</string>
+</resources>

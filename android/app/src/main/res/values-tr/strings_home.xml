@@ -6,13 +6,11 @@
     <string name="home_trash">Çöp kutusu</string>
     <string name="home_categories">Kategoriler</string>
     <string name="home_technical">Teknik</string>
-    <string name="home_tags">Etiketler</string>
     <string name="home_tools">Araçlar</string>
     <string name="home_more">Daha fazla</string>
     <string name="home_protected">Korumalı</string>
     <string name="home_protected_section">Korumalı bölüm</string>
     <string name="home_locked">Kilitli</string>
-    <string name="home_unlocked">Açık</string>
     <string name="home_unlock">Kilidi aç</string>
     <string name="home_lock_section">Korumalı bölümü kilitle</string>
     <string name="home_section_locked">Korumalı bölüm kilitlendi</string>
@@ -25,6 +23,7 @@
     <string name="home_sort_used">Son kullanılan</string>
     <string name="home_sort_changed">Son değiştirilen</string>
     <string name="home_sort_name">A–Z</string>
+    <string name="home_sort_custom">Özel sıralama</string>
     <string name="home_card_all">Tümü</string>
     <string name="home_card_credit">Kredi</string>
     <string name="home_card_debit">Banka</string>
@@ -51,7 +50,22 @@
     <string name="home_nothing_to_copy">Kopyalanacak bir şey yok</string>
 
     <string name="home_new_item">Yeni öğe</string>
-    <string name="home_new_item_hint">Neyi saklamak istersin?</string>
+    <string name="home_new_item_hint">Ne kaydediyorsun?</string>
+    <string name="home_everyday">Günlük</string>
+    <string name="kind_blurb_login">Bir site ya da uygulama hesabı</string>
+    <string name="kind_blurb_authenticator">Bir hesabın 2FA kodları</string>
+    <string name="kind_blurb_card">Kredi ya da banka kartı</string>
+    <string name="kind_blurb_identity">Ad, adres ve kimlik bilgileri</string>
+    <string name="kind_blurb_note">Gizli metin</string>
+    <string name="kind_blurb_other">Kullanıcı adı ve şifresi olan her şey</string>
+    <string name="kind_blurb_document">Telefonundan seçtiğin bir dosya</string>
+    <string name="kind_blurb_server">Adres, port ve giriş bilgileri</string>
+    <string name="kind_blurb_ssh_key">SSH için anahtar çifti</string>
+    <string name="kind_blurb_wallet">Kurtarma kelimeleri ve anahtarlar</string>
+    <string name="kind_blurb_api_key">Bir servisin erişim anahtarı</string>
+    <string name="kind_blurb_license">Yazılım lisans anahtarı</string>
+    <string name="kind_blurb_wifi">Ağ adı ve şifresi</string>
+    <string name="kind_blurb_certificate">Sertifika ve özel anahtar</string>
 
     <string name="home_trash_hint">Öğeler sen silene kadar burada kalır. Geri yükle, onları eski yerlerine koyar.</string>
     <string name="home_trash_empty">Çöp kutusu boş</string>
@@ -81,7 +95,7 @@
         <item quantity="one">Kilitli · %1$d öğe</item>
         <item quantity="other">Kilitli · %1$d öğe</item>
     </plurals>
-    <string name="home_section_open_text">Açık</string>
+    <string name="home_section_open_text">Kilidi açık</string>
     <plurals name="home_trash_text">
         <item quantity="one">%1$d öğe</item>
         <item quantity="other">%1$d öğe</item>
@@ -98,8 +112,8 @@
     <string name="site_sort">Sırala</string>
     <string name="site_sort_name">Ada göre</string>
     <string name="site_sort_username">Kullanıcı adına göre</string>
-    <string name="site_sort_recent">Son kullanılan önce</string>
-    <string name="site_sort_favorites">Favoriler önce</string>
+    <string name="site_sort_recent">Önce son kullanılanlar</string>
+    <string name="site_sort_favorites">Önce favoriler</string>
     <string name="site_add_account">Hesap ekle</string>
     <string name="site_copy_username">Kullanıcı adı</string>
     <string name="site_copy_password">Parola</string>

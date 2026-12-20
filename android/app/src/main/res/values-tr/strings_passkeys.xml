@@ -5,7 +5,6 @@
     <string name="passkey_unlock_to_save">%1$s için geçiş anahtarı kaydetmek üzere kilidi aç</string>
     <string name="passkey_section">Geçiş anahtarları</string>
     <string name="passkey_passwords_section">Şifreler</string>
-    <string name="passkey_none">%1$s için kayıtlı geçiş anahtarı yok.</string>
     <string name="passkey_entry_subtitle">Geçiş anahtarı · %1$s</string>
     <string name="passkey_create_description">%1$s için yeni bir geçiş anahtarı, Keycove kasanda saklanır</string>
     <string name="passkey_exists">Keycove’da bu hesap için zaten bir geçiş anahtarı var.</string>

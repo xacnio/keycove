@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The ssh_key kind's illustration, from apps/desktop/assets/illustrations/ssh_key.svg: white, tinted where drawn. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <path
+        android:pathData="M12,10h24a5,5 0,0 1,5,5v18a5,5 0,0 1,-5,5h-24a5,5 0,0 1,-5,-5v-18a5,5 0,0 1,5,-5Z"
+        android:fillColor="#FFFFFFFF"
+        android:fillAlpha="0.18" />
+    <path
+        android:pathData="M12,10h24a5,5 0,0 1,5,5v18a5,5 0,0 1,-5,5h-24a5,5 0,0 1,-5,-5v-18a5,5 0,0 1,5,-5Z"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.3"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M14 20l5 4-5 4"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.3"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M23 29h8"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.3"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

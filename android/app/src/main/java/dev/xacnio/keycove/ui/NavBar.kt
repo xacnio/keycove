@@ -90,7 +90,7 @@ internal fun listBottomRoom(): Dp = WindowInsets.navigationBars.asPaddingValues(
  * Over the bottom of home and the category lists: the Undo bar, and the floating bar — the vault,
  * search, a new item in the middle, the password generator and the settings. The bar hides while
  * the keyboard is up, and blurs what scrolls under it from [haze] (the list marks itself with
- * `hazeSource`).
+ * `hazeSource`). It slides away while [showBar] is off (while choosing many).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -102,21 +102,23 @@ internal fun BoxScope.ListOverlay(
     onSearch: () -> Unit,
     onAdd: () -> Unit,
     onNavigate: (String) -> Unit,
+    showBar: Boolean = true,
 ) {
     SnackbarHost(
         snackbar,
-        Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 84.dp),
+        Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = if (showBar) 84.dp else 16.dp),
     ) { data ->
-        Snackbar(
-            data,
-            shape = RoundedCornerShape(14.dp),
-            containerColor = Palette.Raised,
-            contentColor = Palette.Text,
-            actionColor = Palette.AccentText,
-        )
+        // The same glass pill as the toasts, its action (undo) at the end.
+        GlassPill(data.visuals.message, if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) haze else null) {
+            data.visuals.actionLabel?.let { label ->
+                androidx.compose.material3.TextButton(onClick = { data.performAction() }) {
+                    Text(label, color = Palette.AccentText, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
     }
     AnimatedVisibility(
-        visible = !WindowInsets.isImeVisible,
+        visible = showBar && !WindowInsets.isImeVisible,
         modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp),
         enter = fadeIn() + slideInVertically { it / 2 },
         exit = fadeOut() + slideOutVertically { it / 2 },
@@ -191,8 +193,8 @@ private fun NavBar(
                     Modifier.background(Palette.Raised.copy(alpha = 0.86f))
                 },
             )
-            .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.07f), Color.Transparent)))
-            .border(1.dp, Color.White.copy(alpha = 0.10f), shape)
+            .background(Brush.verticalGradient(listOf(if (Palette.light) Color.White.copy(alpha = 0.5f) else Color.White.copy(alpha = 0.07f), Color.Transparent)))
+            .border(1.dp, Palette.ink(0.10f), shape)
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -222,12 +224,7 @@ private fun NavBar(
 
 /** The bar's frosted glass: the page blurred, under a thin veil of the raised surface. */
 private val glass
-    @Composable get() = HazeStyle(
-        backgroundColor = Palette.Background,
-        tints = listOf(HazeTint(Palette.Raised.copy(alpha = 0.55f))),
-        blurRadius = 24.dp,
-        noiseFactor = 0.04f,
-    )
+    @Composable get() = floatingGlass
 
 @Composable
 private fun NavItem(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit) {
