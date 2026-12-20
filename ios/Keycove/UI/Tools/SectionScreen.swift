@@ -1,8 +1,17 @@
 import SwiftUI
 import KeycoveCore
 
-/// The shortest section password, as the vault requires.
-private let minChars = 8
+/// A choice of the section's lock (`SectionLock.choices`, from the core) in words.
+private func sectionLockLabel(_ minutes: Int) -> String {
+    switch minutes {
+    case 0: return L("tools_section_lock_with_vault")
+    case 1: return L("tools_section_lock_1")
+    case 5: return L("tools_section_lock_5")
+    case 15: return L("tools_section_lock_15")
+    case 60: return L("tools_section_lock_60")
+    default: return L("lock_minutes", minutes)
+    }
+}
 
 /// A result or an error under the form, and whether it is good news.
 private struct SectionMessage: Equatable {
@@ -329,14 +338,8 @@ struct SectionScreen: View {
                 Text(L("tools_section_autolock")).font(.kcBody)
                 Text(L("tools_section_autolock_hint")).font(.kcCaption).foregroundStyle(Palette.mute)
                 ToolsFlow(spacing: 6) {
-                    ForEach([
-                        (0, L("tools_section_lock_with_vault")),
-                        (1, L("tools_section_lock_1")),
-                        (5, L("tools_section_lock_5")),
-                        (15, L("tools_section_lock_15")),
-                        (60, L("tools_section_lock_60")),
-                    ], id: \.0) { value, label in
-                        ToolsChoice(text: label, selected: minutes == value) {
+                    ForEach(SectionLock.choices, id: \.self) { value in
+                        ToolsChoice(text: sectionLockLabel(value), selected: minutes == value) {
                             minutes = value
                             lock.minutes = value
                         }
@@ -375,10 +378,10 @@ private struct PasswordPair: View {
     @State private var password = ""
     @State private var confirm = ""
 
+    /// The core's rules for a new section password (at least 8 characters, the same twice), in its words. That it
+    /// differs from the master password is checked when the section is made or changed.
     private var problem: String? {
-        if password.count < minChars { return L("tools_section_too_short") }
-        if password != confirm { return L("tools_section_mismatch") }
-        return nil
+        KeycoveCore.checkNewSectionPassword(password: Data(password.utf8), confirm: Data(confirm.utf8))?.message
     }
 
     private func submit() {
@@ -450,7 +453,7 @@ private struct SectionItemRow: View {
         let second = [kind, item.subtitle].filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.joined(separator: " · ")
         Button(action: action) {
             HStack(spacing: 12) {
-                ItemTile(title: item.title, kind: item.kind, size: 38)
+                ItemTile(item: item, size: 38)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(item.title.isEmpty ? L("untitled") : item.title)
                         .font(.kcBodyMedium).foregroundStyle(Palette.text).lineLimit(1)

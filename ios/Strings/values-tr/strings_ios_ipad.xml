@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- iPad texts (scripts/ios_strings.py). -->
 <resources>
-    <string name="ios_select_item">Bir öğe seçin</string>
-    <string name="ios_select_item_text">Burada görmek için listeden bir öğe seçin.</string>
+    <string name="ios_select_item">Bir öğe seç</string>
+    <string name="ios_select_item_text">Burada görmek için listeden bir öğe seç.</string>
 </resources>

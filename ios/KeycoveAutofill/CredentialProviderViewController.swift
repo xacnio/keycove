@@ -24,7 +24,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
 
     override func prepareCredentialList(for serviceIdentifiers: [ASCredentialServiceIdentifier]) {
         Shared.startVault()
-        show(AutofillTarget.list(domains: Self.hosts(of: serviceIdentifiers)))
+        show(AutofillTarget.list(domains: Self.sites(of: serviceIdentifiers)))
     }
 
     /// A passkey sign-in where the person picks (iOS 17): the site's passkeys first, then its logins.
@@ -36,7 +36,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         Shared.startVault()
         let rpId = requestParameters.relyingPartyIdentifier
         let hash = requestParameters.clientDataHash
-        var domains = Self.hosts(of: serviceIdentifiers)
+        var domains = Self.sites(of: serviceIdentifiers)
         if domains.isEmpty { domains = [rpId] }
         show(
             .passkeys(rpId: rpId, domains: domains, allowed: requestParameters.allowedCredentials),
@@ -50,7 +50,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     @available(iOSApplicationExtension 18.0, *)
     override func prepareOneTimeCodeCredentialList(for serviceIdentifiers: [ASCredentialServiceIdentifier]) {
         Shared.startVault()
-        show(.codes(domains: Self.hosts(of: serviceIdentifiers)), pick: { [weak self] id in self?.completeCode(id) })
+        show(.codes(domains: Self.sites(of: serviceIdentifiers)), pick: { [weak self] id in self?.completeCode(id) })
     }
 
     // MARK: The system asks for one login, passkey or code (a suggestion above the keyboard)
@@ -96,12 +96,8 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
             fail(.failed)
             return
         }
-        // Keycove makes ES256 keys only; a site that takes none of them can't use it.
-        let es256 = ASCOSEAlgorithmIdentifier.ES256
-        if !request.supportedAlgorithms.isEmpty && !request.supportedAlgorithms.contains(es256) {
-            fail(.failed)
-            return
-        }
+        // What the site accepts and already has: the library refuses (ES256 keys only; one passkey per account).
+        let algorithms = request.supportedAlgorithms.map { Int64($0.rawValue) }
         var excluded: [Data] = []
         if #available(iOSApplicationExtension 18.0, *) {
             excluded = (request.excludedCredentials ?? []).map(\.credentialID)
@@ -112,13 +108,15 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
             .record(""),
             heading: L("passkey_unlock_to_save", rpId),
             pick: { [weak self] _ in
-                self?.register(
+                self?.register(PasskeyRequest(
                     rpId: rpId,
                     userName: identity.userName,
+                    displayName: identity.userName,
                     userHandle: identity.userHandle,
                     clientDataHash: request.clientDataHash,
+                    algorithms: algorithms,
                     excluded: excluded
-                )
+                ))
             }
         )
     }
@@ -233,11 +231,16 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         }
     }
 
-    /// Makes and saves a new passkey, tells the system's AutoFill about it, and hands the site its public part.
+    /// Makes and saves a new passkey, tells the system's AutoFill about it, and hands the site its public part. The
+    /// library checks the request (a key kind Keycove makes, an account it has no passkey for yet, the names).
     @available(iOSApplicationExtension 17.0, *)
-    private func register(rpId: String, userName: String, userHandle: Data, clientDataHash: Data, excluded: [Data]) {
+    private func register(_ request: PasskeyRequest) {
         do {
-            if !excluded.isEmpty, try KeycoveCore.passkeyExists(rpId: rpId, credentialIds: excluded) {
+            let result = try KeycoveCore.passkeyRegister(request: request)
+            guard let made = result.registration else {
+                // `excluded`: Keycove has a passkey for this account already; `unsupported`: the site takes no key kind
+                // Keycove makes.
+                guard result.outcome == "excluded" else { return fail(.failed) }
                 if #available(iOSApplicationExtension 18.0, *) {
                     fail(.matchedExcludedCredential)
                 } else {
@@ -245,24 +248,17 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
                 }
                 return
             }
-            let made = try KeycoveCore.passkeyCreate(
-                rpId: rpId,
-                userName: userName,
-                displayName: userName,
-                userHandle: userHandle,
-                clientDataHash: clientDataHash
-            )
             let identity = ASPasskeyCredentialIdentity(
                 relyingPartyIdentifier: made.rpId,
-                userName: userName,
+                userName: request.userName,
                 credentialID: made.credentialId,
-                userHandle: userHandle,
+                userHandle: request.userHandle,
                 recordIdentifier: made.id
             )
             ASCredentialIdentityStore.shared.saveCredentialIdentities([identity]) { _, _ in }
             let credential = ASPasskeyRegistrationCredential(
                 relyingParty: made.rpId,
-                clientDataHash: clientDataHash,
+                clientDataHash: request.clientDataHash,
                 credentialID: made.credentialId,
                 attestationObject: made.attestationObject
             )
@@ -352,19 +348,20 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         hosting = controller
     }
 
-    /// The sites the sign-in is for, as hosts.
-    private static func hosts(of identifiers: [ASCredentialServiceIdentifier]) -> [String] {
-        var hosts: [String] = []
+    /// The sites the sign-in is for: a host, or the page's whole address when the system gives one, so the library knows its
+    /// scheme (a login saved for an https address is never offered on an http page) and ranks the closest address first.
+    private static func sites(of identifiers: [ASCredentialServiceIdentifier]) -> [String] {
+        var sites: [String] = []
         for identifier in identifiers {
-            let host: String?
+            let site: String?
             switch identifier.type {
-            case .domain: host = identifier.identifier
-            case .URL: host = URL(string: identifier.identifier)?.host
-            @unknown default: host = nil
+            case .domain: site = identifier.identifier
+            case .URL: site = URL(string: identifier.identifier)?.host == nil ? nil : identifier.identifier
+            @unknown default: site = nil
             }
-            if let host, !host.isEmpty, !hosts.contains(host) { hosts.append(host) }
+            if let site, !site.isEmpty, !sites.contains(site) { sites.append(site) }
         }
-        return hosts
+        return sites
     }
 }
 

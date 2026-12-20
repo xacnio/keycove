@@ -213,10 +213,3 @@ struct ItemIconButton: View {
     }
 }
 
-/// 512 B, 12,3 KB, 4,1 MB.
-func fileSizeText(_ bytes: Int64) -> String {
-    func one(_ value: Double) -> String { String(format: "%.1f", value).replacingOccurrences(of: ".", with: ",") }
-    if bytes < 1024 { return "\(bytes) B" }
-    if bytes < 1024 * 1024 { return "\(one(Double(bytes) / 1024)) KB" }
-    return "\(one(Double(bytes) / (1024 * 1024))) MB"
-}

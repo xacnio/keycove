@@ -48,6 +48,7 @@ schemes:
         Keycove: all
         KeycoveAutofill: all
         KeycoveShare: all
+        KeycoveWidgets: all
         KeycoveTests: [test]
     run:
       config: Debug
@@ -76,6 +77,8 @@ targets:
       - path: ../android/app/src/main/assets/open_source.json
         buildPhase: resources
       - path: Shared
+      # The Control Center buttons' intent: in the app too, so the system can open the app for it.
+      - path: KeycoveWidgets/OpenPlaceIntent.swift
     dependencies:
       - package: KeycoveCore
       - sdk: Security.framework
@@ -85,6 +88,8 @@ targets:
       - target: KeycoveAutofill
         embed: true
       - target: KeycoveShare
+        embed: true
+      - target: KeycoveWidgets
         embed: true
     settings:
       base:
@@ -151,6 +156,10 @@ targets:
           - CFBundleURLName: com.google.oauth
             CFBundleURLSchemes:
               - com.googleusercontent.apps.$(GOOGLE_IOS_CLIENT_ID_PREFIX)
+          # keycove://generator, keycove://new, keycove://search: the widgets' ways in (App/QuickActions.swift).
+          - CFBundleURLName: dev.xacnio.keycove.open
+            CFBundleURLSchemes:
+              - keycove
         NSFaceIDUsageDescription: Unlock your Keycove vault with Face ID.
         NSCameraUsageDescription: Scan a QR code to add a one-time code.
         NSPhotoLibraryUsageDescription: Choose a picture for the background.
@@ -259,6 +268,45 @@ targets:
               SUBQUERY (extensionItems, $extensionItem, SUBQUERY ($extensionItem.attachments, $attachment,
               ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.url"
               || ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.plain-text").@count >= 1).@count >= 1
+
+  # Home Screen and Lock Screen widgets (iOS 16+) and Control Center buttons (iOS 18+): ways into the app, never vault
+  # contents. No Rust here; the texts are the app's string tables.
+  KeycoveWidgets:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: KeycoveWidgets
+        excludes:
+          - "Info.plist"
+          - "KeycoveWidgets.entitlements"
+      - path: Shared/Strings.swift
+      - path: Keycove/Resources
+        includes:
+          - "en.lproj/Localizable*"
+          - "tr.lproj/Localizable*"
+    dependencies:
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.xacnio.keycove.widgets
+        SKIP_INSTALL: YES
+        IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    entitlements:
+      path: KeycoveWidgets/KeycoveWidgets.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.dev.xacnio.keycove
+    info:
+      path: KeycoveWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Keycove
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleLocalizations: [en, tr]
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
 
   # Unit tests, run inside the app (`@testable import Keycove`): they use the real Rust vault in a temporary folder.
   KeycoveTests:

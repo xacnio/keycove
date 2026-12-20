@@ -10,28 +10,44 @@ func toolsScoreColor(_ score: Int) -> Color {
     return Palette.success
 }
 
-/// A screen with a title and scrolling content, the way Android's `FormScreen` lays it out.
+/// A screen with a title and scrolling content, the way Android's `FormScreen` lays it out. With `scrolls: false` the
+/// content fills the screen instead and lays itself out in it.
 struct ToolsForm<Content: View>: View {
     let title: String
+    private let scrolls: Bool
     private let content: Content
 
-    init(_ title: String, @ViewBuilder content: () -> Content) {
+    init(_ title: String, scrolls: Bool = true, @ViewBuilder content: () -> Content) {
         self.title = title
+        self.scrolls = scrolls
         self.content = content()
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                content
+        Group {
+            if scrolls {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        content
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8)
+                    .padding(.bottom, 32)
+                    .readableWidth()
+                }
+                .dismissesKeyboardOnScroll()
+            } else {
+                VStack(alignment: .leading, spacing: 14) {
+                    content
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .padding(.horizontal, 20)
+                .padding(.top, 8)
+                .padding(.bottom, 16)
+                .readableWidth()
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 20)
-            .padding(.top, 8)
-            .padding(.bottom, 32)
-            .readableWidth()
         }
-        .dismissesKeyboardOnScroll()
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .keycoveScreen()

@@ -14,30 +14,19 @@ final class ItemKitTests: XCTestCase {
 
     // MARK: Tile colours
 
-    func testTileHueFollowsTheKotlinHashCode() {
-        // Expected by hand: h = 31·h + utf16 unit over the lowercase title (32-bit, wrapping), then
-        // (h & 0x7fffffff) % 9 into the nine hues. "a" = 97 → 97 % 9 = 7 (red).
-        let cases: [(title: String, expected: UInt32)] = [
-            ("a", 0xEF4444),                                                   // 97 → 7
-            ("github", 0x14B8A6),                                              // -1245635613 → 2
-            ("GitHub", 0x14B8A6),                                              // lowercased first
-            ("google", 0x8B5CF6),                                              // -1240244679 → 8
-            ("Netflix", 0xF59E0B),                                             // 1842975634 → 4
-            ("Bank of Ada", 0xF59E0B),                                         // 264533305 → 4
-            ("The quick brown fox jumps over the lazy dog", 0x2E9BFF),         // -2082818701 → 1
-            ("", 0x7262FF),                                                    // 0 → 0
-        ]
-        for (title, expected) in cases {
-            XCTAssertEqual(rgb(tileHue(kind: "login", title: title)), expected, title)
-        }
+    func testTileColourIsTheCoresScheme() {
+        // The one scheme every app draws (`tint::tile_color`), pinned by the core's own test.
+        XCTAssertEqual(KeycoveCore.tileColor(kind: "login", title: "GitHub"), 0x512FDA)
+        // The tile draws exactly that colour.
+        XCTAssertEqual(rgb(Color(rgb: KeycoveCore.tileColor(kind: "login", title: "GitHub"))), 0x512FDA)
     }
 
-    func testTileHueByKind() {
-        XCTAssertEqual(rgb(tileHue(kind: "card", title: "x")), 0x2E9BFF)
-        XCTAssertEqual(rgb(tileHue(kind: "identity", title: "x")), 0x14B8A6)
-        XCTAssertEqual(rgb(tileHue(kind: "note", title: "x")), 0xF59E0B)
-        XCTAssertEqual(rgb(tileHue(kind: "authenticator", title: "x")), 0x22C55E)
-        XCTAssertEqual(rgb(tileHue(kind: "wifi", title: "x")), 0x06B6D4)
+    func testTileColourByKind() {
+        XCTAssertEqual(KeycoveCore.tileColor(kind: "card", title: "x"), 0x2E9BFF)
+        XCTAssertEqual(KeycoveCore.tileColor(kind: "identity", title: "x"), 0x14B8A6)
+        XCTAssertEqual(KeycoveCore.tileColor(kind: "note", title: "x"), 0xF59E0B)
+        XCTAssertEqual(KeycoveCore.tileColor(kind: "authenticator", title: "x"), 0x22C55E)
+        XCTAssertEqual(KeycoveCore.tileColor(kind: "wifi", title: "x"), 0x06B6D4)
     }
 
     func testEveryKindHasItsSymbols() {
@@ -52,65 +41,49 @@ final class ItemKitTests: XCTestCase {
         XCTAssertEqual(kindSymbol("nope"), "tag.fill")
     }
 
-    // MARK: Card expiry
+    // MARK: Card expiry (the library's, as every platform reads it)
 
-    func testParseExpiry() throws {
-        var expiry = try XCTUnwrap(parseExpiry("07/29"))
-        XCTAssertEqual(expiry.year, 2029)
-        XCTAssertEqual(expiry.month, 7)
-        expiry = try XCTUnwrap(parseExpiry("7/2031"))
-        XCTAssertEqual(expiry.year, 2031)
-        XCTAssertEqual(expiry.month, 7)
-        expiry = try XCTUnwrap(parseExpiry(" 12-30 "))
-        XCTAssertEqual(expiry.year, 2030)
-        XCTAssertEqual(expiry.month, 12)
-        expiry = try XCTUnwrap(parseExpiry("01 05"))
-        XCTAssertEqual(expiry.year, 2005)
-
-        for bad in ["", "0729", "13/29", "00/29", "07/29/30", "ab/cd", "07/"] {
-            XCTAssertNil(parseExpiry(bad), bad)
+    func testCardExpiryFormats() {
+        XCTAssertEqual(KeycoveCore.cardExpiryState(expiry: "12/2099"), "valid")
+        for text in ["01/2000", "12/20", "07-05", "07.2005", "01 05", " 7/2001 "] {
+            XCTAssertEqual(KeycoveCore.cardExpiryState(expiry: text), "expired", text)
+        }
+        for bad in ["", "0729", "13/29", "00/29", "ab/cd", "07/", "garbage"] {
+            XCTAssertNil(KeycoveCore.cardExpiryState(expiry: bad), bad)
         }
     }
 
-    func testIsExpired() {
-        XCTAssertTrue(isExpired("01/2000"))
-        XCTAssertTrue(isExpired("12/20"))
-        XCTAssertFalse(isExpired("12/2099"))
-        XCTAssertFalse(isExpired("garbage"))
-
-        // This month is still good; last month is not.
-        let calendar = Calendar.current
+    func testCardExpiryAroundThisMonth() {
+        // The library counts months in UTC: this month is still good (and soon over), last month is not.
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
         let now = calendar.dateComponents([.year, .month], from: Date())
-        XCTAssertFalse(isExpired(String(format: "%02d/%d", now.month!, now.year!)))
+        XCTAssertEqual(KeycoveCore.cardExpiryState(expiry: String(format: "%02d/%d", now.month!, now.year!)), "soon")
         let last = calendar.dateComponents([.year, .month], from: calendar.date(byAdding: .month, value: -1, to: Date())!)
-        XCTAssertTrue(isExpired(String(format: "%02d/%d", last.month!, last.year!)))
+        XCTAssertEqual(KeycoveCore.cardExpiryState(expiry: String(format: "%02d/%d", last.month!, last.year!)), "expired")
     }
 
     // MARK: Addresses and names
 
-    func testWithScheme() {
-        XCTAssertEqual(withScheme("example.com"), "https://example.com")
-        XCTAssertEqual(withScheme("http://example.com"), "http://example.com")
-        XCTAssertEqual(withScheme("ftp://files.example.com"), "ftp://files.example.com")
-    }
-
     func testHostOf() {
-        XCTAssertEqual(hostOf("example.com/path"), "example.com")
-        XCTAssertEqual(hostOf("https://a.b.c:8080/x?y=1"), "a.b.c")
-        XCTAssertEqual(hostOf("  www.example.org  "), "www.example.org")
-        XCTAssertEqual(hostOf("http://user:pw@host.test/"), "host.test")
-        XCTAssertEqual(hostOf(""), "")
+        XCTAssertEqual(KeycoveCore.hostOf(url: "example.com/path"), "example.com")
+        XCTAssertEqual(KeycoveCore.hostOf(url: "https://a.b.c:8080/x?y=1"), "a.b.c")
+        XCTAssertEqual(KeycoveCore.hostOf(url: "  www.Example.org  "), "example.org")
+        XCTAssertEqual(KeycoveCore.hostOf(url: "http://user:pw@host.test/"), "host.test")
+        XCTAssertEqual(KeycoveCore.hostOf(url: ""), "")
     }
 
-    func testNetworkName() {
-        XCTAssertEqual(networkName("amex"), "American Express")
-        XCTAssertEqual(networkName("unionpay"), "UnionPay")
-        XCTAssertEqual(networkName("jcb"), "JCB")
-        XCTAssertEqual(networkName("diners"), "Diners Club")
-        XCTAssertEqual(networkName("mir"), "MIR")
-        XCTAssertEqual(networkName("visa"), "Visa")
-        XCTAssertEqual(networkName("mastercard"), "Mastercard")
-        XCTAssertEqual(networkName(""), "")
+    func testCardNetworkNamesAndKeys() {
+        XCTAssertEqual(KeycoveCore.cardNetworkName(network: "amex"), "American Express")
+        XCTAssertEqual(KeycoveCore.cardNetworkName(network: "unionpay"), "UnionPay")
+        XCTAssertEqual(KeycoveCore.cardNetworkName(network: "jcb"), "JCB")
+        XCTAssertEqual(KeycoveCore.cardNetworkName(network: "diners"), "Diners Club")
+        XCTAssertEqual(KeycoveCore.cardNetworkName(network: "MIR"), "Mir")
+        XCTAssertEqual(KeycoveCore.cardNetworkName(network: "visa"), "Visa")
+        // The marks are drawn by key, whatever spelling the card was saved with.
+        XCTAssertEqual(KeycoveCore.cardNetworkKey(network: "Mastercard"), "mastercard")
+        XCTAssertEqual(KeycoveCore.cardNetworkKey(network: "American Express"), "amex")
+        XCTAssertNil(KeycoveCore.cardNetworkKey(network: "Nonesuch"))
     }
 
     func testRelativeTimeIsNeverEmpty() {

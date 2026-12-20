@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ios_renewal_group">Notifications</string>
+    <string name="ios_renewal_notifications">Renewal notifications</string>
+    <string name="ios_renewal_notifications_text">A notification when renewal reminders fall due or come within a week. It says only how many items, never which.</string>
+    <string name="ios_renewal_time">Notification time</string>
+    <string name="ios_renewal_allow">Allow notifications</string>
+    <string name="ios_renewal_denied">Notifications are off for Keycove</string>
+    <string name="ios_renewal_denied_text">Turn them on in iPhone Settings to hear when renewals fall due.</string>
+</resources>

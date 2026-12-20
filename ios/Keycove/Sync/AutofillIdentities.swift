@@ -5,72 +5,59 @@ import KeycoveCore
 /// (`ASCredentialIdentityStore`). Only the site, the username and a passkey's public ids go there, never a password, a key
 /// or a code; the extension asks for Face ID before it fills.
 ///
-/// Call `refresh(items:)` whenever the session's item list changes (`Session.reload`) and `clear()` when the vault is removed
+/// Call `refresh()` whenever the session's item list changes (`Session.reload`) and `clear()` when the vault is removed
 /// from the phone.
 @MainActor
 enum AutofillIdentities {
     private static var pending: Task<Void, Never>?
 
-    /// Replaces the identities by the logins with autofill on, the passkeys and (iOS 18) the one-time codes. Debounced: a
-    /// burst of changes writes once.
+    /// Replaces the identities by what the library lists (`autofillIdentities`: never a trashed or archived item, nor one
+    /// in a locked protected section; web addresses only, one per site and item). Debounced: a burst of changes writes once.
     ///
-    /// A locked vault reloads as an empty list: that must not wipe what is stored, so it is ignored. The identities stay
-    /// until the next unlocked change (or `clear()`).
-    static func refresh(items: [Item]) {
-        guard KeycoveCore.isUnlocked() else { return }
-        pending?.cancel()
-        let logins = items.filter { $0.kind == "login" && $0.autofill && !$0.trashed && !$0.urls.isEmpty }
-        let codes = items.filter { ($0.kind == "login" || $0.kind == "authenticator") && $0.hasTotp && !$0.trashed && !$0.urls.isEmpty }
+    /// A locked vault lists nothing (the library throws): that must not wipe what is stored, so it is ignored. The
+    /// identities stay until the next unlocked change (or `clear()`).
+    static func refresh() {
         // Read now, while the vault is open (it may lock before the write below).
-        let passkeys = (try? KeycoveCore.passkeysFor(rpId: nil)) ?? []
+        guard let found = try? KeycoveCore.autofillIdentities() else { return }
+        pending?.cancel()
         pending = Task {
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             guard !Task.isCancelled else { return }
             let store = ASCredentialIdentityStore.shared
             let state = await store.state()
             guard state.isEnabled else { return }
-            var passwords: [ASPasswordCredentialIdentity] = []
-            var seen = Set<String>()
-            for item in logins {
-                for url in item.urls {
-                    var domain = KeycoveCore.siteDomain(url: url)
-                    if domain.isEmpty { domain = hostOf(url) }
-                    guard !domain.isEmpty, seen.insert("\(item.id)|\(domain)").inserted else { continue }
-                    passwords.append(ASPasswordCredentialIdentity(
-                        serviceIdentifier: ASCredentialServiceIdentifier(identifier: domain, type: .domain),
-                        user: item.subtitle,
-                        recordIdentifier: item.id
-                    ))
-                }
-            }
             // Before iOS 17 the store holds passwords only.
             guard #available(iOS 17.0, *) else {
+                var passwords: [ASPasswordCredentialIdentity] = []
+                for identity in found {
+                    if case let .password(site, user, record) = identity {
+                        passwords.append(AutofillIdentities.passwordIdentity(site: site, user: user, record: record))
+                    }
+                }
                 await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
                     store.replaceCredentialIdentities(with: passwords) { _, _ in done.resume() }
                 }
                 return
             }
-            var identities: [ASCredentialIdentity] = passwords
-            for passkey in passkeys {
-                identities.append(ASPasskeyCredentialIdentity(
-                    relyingPartyIdentifier: passkey.rpId,
-                    userName: passkey.userName.isEmpty ? passkey.displayName : passkey.userName,
-                    credentialID: passkey.credentialId,
-                    userHandle: passkey.userHandle,
-                    recordIdentifier: passkey.id
-                ))
-            }
-            if #available(iOS 18.0, *) {
-                var seenCodes = Set<String>()
-                for item in codes {
-                    for url in item.urls {
-                        var domain = KeycoveCore.siteDomain(url: url)
-                        if domain.isEmpty { domain = hostOf(url) }
-                        guard !domain.isEmpty, seenCodes.insert("\(item.id)|\(domain)").inserted else { continue }
+            var identities: [ASCredentialIdentity] = []
+            for identity in found {
+                switch identity {
+                case let .password(site, user, record):
+                    identities.append(AutofillIdentities.passwordIdentity(site: site, user: user, record: record))
+                case let .passkey(rp, user, credentialId, userHandle, record):
+                    identities.append(ASPasskeyCredentialIdentity(
+                        relyingPartyIdentifier: rp,
+                        userName: user,
+                        credentialID: credentialId,
+                        userHandle: userHandle,
+                        recordIdentifier: record
+                    ))
+                case let .code(site, label, record):
+                    if #available(iOS 18.0, *) {
                         identities.append(ASOneTimeCodeCredentialIdentity(
-                            serviceIdentifier: ASCredentialServiceIdentifier(identifier: domain, type: .domain),
-                            label: item.subtitle.isEmpty ? item.title : "\(item.title) (\(item.subtitle))",
-                            recordIdentifier: item.id
+                            serviceIdentifier: ASCredentialServiceIdentifier(identifier: site, type: .domain),
+                            label: label,
+                            recordIdentifier: record
                         ))
                     }
                 }
@@ -79,9 +66,55 @@ enum AutofillIdentities {
         }
     }
 
+    private static func passwordIdentity(site: String, user: String, record: String) -> ASPasswordCredentialIdentity {
+        ASPasswordCredentialIdentity(
+            serviceIdentifier: ASCredentialServiceIdentifier(identifier: site, type: .domain),
+            user: user,
+            recordIdentifier: record
+        )
+    }
+
     /// Removes every suggestion (the vault was removed from this phone).
     static func clear() {
         pending?.cancel()
         Task { _ = try? await ASCredentialIdentityStore.shared.removeAllCredentialIdentities() }
+    }
+}
+
+/// "Set up" for AutoFill, the same from the first-run screen and the AutoFill settings page. iOS 18 asks in a system sheet
+/// right here (the app only, never an extension); when that is declined or fails, iOS 17 opens the Settings app at the
+/// AutoFill providers; before iOS 17 (or when that fails too) it opens Keycove's page there and the caller shows the steps.
+@MainActor
+enum AutofillSetup {
+    enum Outcome {
+        /// Keycove is now the (or an) AutoFill provider.
+        case on
+        /// The Settings app opened at the AutoFill providers.
+        case settingsOpened
+        /// Keycove's page in the Settings app opened: show the steps.
+        case steps
+    }
+
+    static func turnOn() async -> Outcome {
+        if #available(iOS 18.0, *) {
+            let accepted = await ASSettingsHelper.requestToTurnOnCredentialProviderExtension()
+            // Read back from the store; a yes counts even if the store has not caught up yet.
+            let enabled = await prefAutofillEnabled()
+            if accepted || enabled {
+                // The identities were never written while AutoFill was off.
+                AutofillIdentities.refresh()
+                return .on
+            }
+        }
+        if #available(iOS 17.0, *) {
+            do {
+                try await ASSettingsHelper.openCredentialProviderAppSettings()
+                return .settingsOpened
+            } catch {
+                // Falls through to Keycove's page.
+            }
+        }
+        prefOpenAppSettings()
+        return .steps
     }
 }

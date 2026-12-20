@@ -15,4 +15,5 @@
     <string name="ios_save_update_button">Parolayı güncelle</string>
     <string name="ios_save_exists">Keycove\'da %1$s için bu kullanıcı adıyla bir giriş zaten var. Kaydedersen parolası güncellenir.</string>
     <string name="ios_save_same">Keycove\'da %1$s için tam olarak bu giriş zaten var.</string>
+    <string name="ios_save_never">Keycove %1$s için yeni giriş kaydetmez: “Bu sitede hiç sorma” demiştin.</string>
 </resources>

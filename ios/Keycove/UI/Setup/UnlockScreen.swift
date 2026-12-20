@@ -11,6 +11,9 @@ func removeVaultFromDevice() {
     Keys.clearAll()
     // The protected section's Face ID key goes with the vault.
     SectionKeys.clear()
+    SpotlightIndex.clear()
+    // This profile holds no vault now: the other profiles' sync no longer keeps its old one alongside.
+    ProfileList.shared.forgetVault()
     Session.shared.refresh()
 }
 
@@ -20,8 +23,10 @@ struct UnlockScreen: View {
     var subtitle: String?
 
     @EnvironmentObject private var session: Session
+    @ObservedObject private var profiles = ProfileList.shared
     @Environment(\.scenePhase) private var phase
     @Environment(\.look) private var look
+    @State private var addingProfile = false
     @State private var password = ""
     @State private var secretKeyText = ""
     @State private var busy = false
@@ -54,6 +59,15 @@ struct UnlockScreen: View {
                     .multilineTextAlignment(.center)
                     .padding(.top, 6)
                 VStack(spacing: 14) {
+                    // Which vault this unlocks, with more than one profile; a tap switches or adds one.
+                    if profiles.several {
+                        ProfileMenu {
+                            Divider()
+                            Button { addingProfile = true } label: { Label(L("profile_add"), systemImage: "plus") }
+                        } face: {
+                            ProfileBadge(profile: profiles.active)
+                        }
+                    }
                     KcField(
                         label: L("master_password"),
                         text: $password,
@@ -109,6 +123,11 @@ struct UnlockScreen: View {
         .dismissesKeyboardOnScroll()
         .keycoveScreen()
         .sheet(isPresented: $resetting) { ResetSheet() }
+        .sheet(isPresented: $addingProfile) {
+            ProfileNameSheet(title: L("profile_add"), button: L("profile_add")) { name in
+                profiles.addAndOpen(name)
+            }
+        }
         .onAppear {
             storedKey = Keys.secretKey()
             vaultNeedsKey = KeycoveCore.vaultNeedsSecretKey()
@@ -138,12 +157,19 @@ struct UnlockScreen: View {
             return
         }
         prompting = true
+        // The profile this screen unlocks: one switched to meanwhile (the icon's menu can ask as the app comes back) shows
+        // its own lock screen, which asks for itself.
+        let profile = Shared.profileId
         Task { @MainActor in
             // A moment for the screen to be in the window before the system's prompt covers it.
             try? await Task.sleep(nanoseconds: 250_000_000)
             guard UIApplication.shared.applicationState != .background else {
                 prompting = false
                 wasInBackground = true
+                return
+            }
+            guard !ProfileList.shared.switching, Shared.profileId == profile else {
+                prompting = false
                 return
             }
             let outcome = await Biometric.unlock()
@@ -236,6 +262,6 @@ struct ResetSheet: View {
             .keycoveScreen()
         }
         .sheetLook([.medium, .large], background: Palette.background)
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(Palette.scheme)
     }
 }

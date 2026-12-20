@@ -151,6 +151,12 @@ final class GoogleAuth: NSObject {
         return try await accessToken()
     }
 
+    /// Another profile is in use, maybe with another Google account: the access token held for the last one is dropped (its
+    /// refresh token stays with that profile).
+    func forgetAccess() {
+        access = nil
+    }
+
     /// Withdraws Keycove's access at Google and forgets the tokens. Best effort.
     func revokeAndForget() async {
         let token = SyncKeys.refreshToken() ?? access?.token

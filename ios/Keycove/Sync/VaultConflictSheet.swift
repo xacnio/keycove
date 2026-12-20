@@ -54,7 +54,7 @@ struct VaultConflictSheet: View {
             Text(L("conflict_text", Lp("conflict_devices", Int(other.devices)), when))
                 .font(.kcCallout).foregroundStyle(Palette.dim)
             Text(
-                L("conflict_size", formatBytes(other.size)) + "\n" +
+                L("conflict_size", KeycoveCore.sizeText(bytes: other.size)) + "\n" +
                     L(other.needsSecretKey ? "conflict_type_secret" : "conflict_type_password")
             )
             .font(.kcCaption).foregroundStyle(Palette.dim)
@@ -66,6 +66,10 @@ struct VaultConflictSheet: View {
             ChoiceRow(symbol: "icloud.and.arrow.down", tint: look.accentText, title: L("conflict_take"), text: L("conflict_take_text"), enabled: !busy) {
                 step = .takeOver
                 error = nil
+            }
+            // Another profile's vault (here or on another device) shares the account: both stay and sync on.
+            ChoiceRow(symbol: "square.on.square", tint: look.accentText, title: L("sync_keep_both"), text: L("sync_keep_both_text"), enabled: !busy) {
+                sync.keepBoth()
             }
             ChoiceRow(symbol: "link.badge.plus", tint: Palette.danger, title: L("conflict_stop"), text: L("conflict_stop_text"), enabled: !busy, danger: true) {
                 sync.disconnect()
@@ -145,16 +149,6 @@ struct VaultConflictSheet: View {
             }
         }
     }
-}
-
-/// A byte count as the person reads it: 48128 → "47 KB".
-private func formatBytes(_ bytes: UInt64) -> String {
-    if bytes < 1024 {
-        return "\(bytes) B"
-    } else if bytes < 1024 * 1024 {
-        return "\(bytes / 1024) KB"
-    }
-    return String(format: "%.1f MB", Double(bytes) / (1024.0 * 1024.0))
 }
 
 private struct ChoiceRow: View {

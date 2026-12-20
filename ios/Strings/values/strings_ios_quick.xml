@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="intent_lock_title">Lock Keycove</string>
+    <string name="intent_lock_text">Locks the vault. Opening it again asks for your master password or Face ID.</string>
+    <string name="intent_locked">Keycove is locked.</string>
+    <string name="intent_generate_title">Generate a password</string>
+    <string name="intent_generate_text">Makes a strong random password without opening Keycove. Nothing is saved.</string>
+    <string name="intent_length">Length</string>
+    <string name="intent_symbols">Symbols</string>
+    <string name="intent_open_generator_title">Open the password generator</string>
+    <string name="intent_new_login_title">New login</string>
+    <string name="intent_search_title">Search Keycove</string>
+    <string name="widget_name">Keycove</string>
+    <string name="widget_text">Open the generator, a new login or search from your Home or Lock Screen.</string>
+    <string name="control_generator">Password generator</string>
+    <string name="control_new_login">New login</string>
+    <string name="control_search">Search Keycove</string>
+    <string name="settings_spotlight">Show in Spotlight</string>
+    <string name="settings_spotlight_text">Item names and sites appear in iPhone search; choosing one opens it in Keycove. Usernames and passwords never do.</string>
+</resources>

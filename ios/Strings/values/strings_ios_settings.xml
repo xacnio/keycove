@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Settings categories, as the desktop names them (the others reuse existing keys). -->
+    <string name="ios_settings_general">General</string>
+    <string name="ios_settings_protected">Protected and technical</string>
+    <string name="ios_settings_about">About</string>
+    <!-- Screen recording protection: the warning while it is off, and the master password ask. -->
+    <string name="ios_capture_off_warning">Screen recording protection is off</string>
+    <string name="ios_capture_password_text">Enter your master password to turn screen recording protection off.</string>
+</resources>

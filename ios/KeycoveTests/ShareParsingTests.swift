@@ -57,17 +57,4 @@ final class ShareParsingTests: XCTestCase {
         XCTAssertEqual(content.url, "https://example.com/login")
         XCTAssertEqual(content.text, "")
     }
-
-    func testHostDropsWwwAndLowercases() {
-        XCTAssertEqual(SharedParsing.host(of: "https://WWW.Example.com/path"), "example.com")
-        XCTAssertEqual(SharedParsing.host(of: "accounts.example.com"), "accounts.example.com")
-        XCTAssertEqual(SharedParsing.host(of: ""), "")
-    }
-
-    func testFallbackTitleIsTheSiteName() {
-        XCTAssertEqual(SharedParsing.fallbackTitle(for: "https://accounts.example.com/x"), "Example")
-        XCTAssertEqual(SharedParsing.fallbackTitle(for: "https://www.github.com"), "Github")
-        XCTAssertEqual(SharedParsing.fallbackTitle(for: "localhost"), "Localhost")
-        XCTAssertEqual(SharedParsing.fallbackTitle(for: ""), "")
-    }
 }

@@ -2,9 +2,6 @@ import SwiftUI
 import UniformTypeIdentifiers
 import KeycoveCore
 
-/// Kinds that can be looked at but not changed here.
-private let viewOnlyKinds: Set<String> = ["passkey", "document"]
-
 /// One item, everything about it: its rows by style, its card, code, files and history.
 @MainActor
 struct ItemDetailScreen: View {
@@ -24,7 +21,13 @@ struct ItemDetailScreen: View {
     var body: some View {
         Group {
             if let full {
-                ItemDetailBody(id: id, full: full, context: context, files: fileActions, onChanged: { Task { await reload() } })
+                ItemDetailBody(
+                    id: id, full: full, context: context, files: fileActions,
+                    onChanged: { Task { await reload() } },
+                    onLinked: { trashed in if trashed { router.pop() } else { Task { await reload() } } },
+                    onTag: { tag in router.push(.category(HomeCategory.tag(tag))) },
+                    onUnarchive: { setArchived(false) }
+                )
             } else if let failure {
                 Centered {
                     Image(systemName: "lock").font(.system(size: 34)).foregroundStyle(Palette.mute)
@@ -41,7 +44,10 @@ struct ItemDetailScreen: View {
         .keycoveScreen()
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbar }
-        .onAppear { Task { await reload() } }
+        .onAppear {
+            context.itemId = id
+            Task { await reload() }
+        }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result, !urls.isEmpty { Task { await attach(urls) } }
         }
@@ -82,8 +88,22 @@ struct ItemDetailScreen: View {
                         session.reload()
                         Task { await reload() }
                     }
-                    barButton("trash", label: L("move_to_trash"), color: Palette.dim) { confirmTrash = true }
-                    if !viewOnlyKinds.contains(item.kind) {
+                    // Archive and the trash: what puts the item out of the way, in one menu.
+                    Menu {
+                        Button {
+                            setArchived(!item.archived)
+                        } label: {
+                            Label(L(item.archived ? "unarchive_action" : "archive_action"), systemImage: item.archived ? "tray.and.arrow.up" : "archivebox")
+                        }
+                        Button(role: .destructive) { confirmTrash = true } label: {
+                            Label(L("move_to_trash"), systemImage: "trash")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle").foregroundStyle(Palette.dim)
+                    }
+                    .accessibilityLabel(L("home_more"))
+                    // Passkeys and documents are only shown (the core's `KindInfo.editable`).
+                    if KeycoveCore.kindInfo(kind: item.kind)?.editable ?? false {
                         barButton("pencil", label: L("edit"), color: look.accentText) { router.push(.edit(id)) }
                     }
                 } else {
@@ -118,6 +138,13 @@ struct ItemDetailScreen: View {
             failure = text.isEmpty ? L("itm_cant_open") : text
             locked = (try? KeycoveCore.sectionState()) == "locked"
         }
+    }
+
+    /// Into the archive or out of it; the page stays, with the archive's banner when it went in.
+    private func setArchived(_ archived: Bool) {
+        guard let item = full?.item else { return }
+        HomeActions.setArchived(item, archived)
+        Task { await reload() }
     }
 
     private func trash() {
@@ -215,29 +242,33 @@ private struct ItemDetailBody: View {
     @ObservedObject var context: DetailContext
     let files: FileActions
     let onChanged: () -> Void
+    let onLinked: (Bool) -> Void
+    /// A tag chip was tapped: that tag's list.
+    let onTag: (String) -> Void
+    let onUnarchive: () -> Void
 
-    /// The two panels of rows, in order.
+    /// The two panels of rows, in the order the core gives (`Field.panel`): values (then the one-time code, backup codes
+    /// and history) and the person's own fields; then addresses (then the app links) and notes.
     private func groups(item: Item) -> (one: [DetailPart], two: [DetailPart]) {
         let showsCard = item.kind == "card"
         let rows = full.rows.filter { !(showsCard && $0.key.hasPrefix("card.")) }
-        let first = rows.filter { $0.group != 2 }
-        let values = first.filter { !$0.key.hasPrefix("field.") }
-        let custom = first.filter { $0.key.hasPrefix("field.") }
-        let second = rows.filter { $0.group == 2 }
-        let urls = second.filter { $0.key.hasPrefix("url.") }
-        let notes = second.filter { !$0.key.hasPrefix("url.") }
+        let later: Set<String> = ["fields", "addresses", "notes"]
+        let values = rows.filter { !later.contains($0.panel) }.map { DetailPart.field($0) }
+        let custom = rows.filter { $0.panel == "fields" }.map { DetailPart.field($0) }
+        let addresses = rows.filter { $0.panel == "addresses" }.map { DetailPart.field($0) }
+        let notes = rows.filter { $0.panel == "notes" }.map { DetailPart.field($0) }
 
         var one: [DetailPart] = []
         if let certificate = full.certificate, certificate.error == nil { one.append(.certificate(certificate)) }
-        one += values.map { DetailPart.field($0) }
+        one += values
         if item.hasTotp { one.append(.totp) }
         if !full.backupCodes.isEmpty { one.append(.backupCodes) }
-        one += custom.map { DetailPart.field($0) }
         if !full.passwordHistory.isEmpty { one.append(.history) }
+        one += custom
 
-        var two: [DetailPart] = urls.map { DetailPart.field($0) }
+        var two: [DetailPart] = addresses
         if !full.input.apps.isEmpty { two.append(.apps) }
-        two += notes.map { DetailPart.field($0) }
+        two += notes
         return (one, two)
     }
 
@@ -252,14 +283,23 @@ private struct ItemDetailBody: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 header(item: item, kind: kind)
+                if item.archived && !item.trashed { archiveBanner }
                 if !item.tags.isEmpty {
                     ItemFlow(spacing: 6, lineSpacing: 6) {
-                        ForEach(item.tags, id: \.self) { tag in StatusChip(text: "#\(tag)", color: Palette.dim) }
+                        ForEach(item.tags, id: \.self) { tag in
+                            Button { onTag(tag) } label: { StatusChip(text: "#\(tag)", color: Palette.dim) }
+                                .buttonStyle(.plain)
+                                .disabled(item.trashed)
+                        }
                     }
+                }
+                if let renewal = full.renewal, !item.trashed, !item.archived {
+                    RenewalRow(id: id, renewal: renewal, onChanged: onChanged)
                 }
                 if showsCard { CardSection(full: full, context: context) }
                 if !groupOne.isEmpty { partsPanel(groupOne) }
                 if !groupTwo.isEmpty { partsPanel(groupTwo) }
+                LinkPanel(item: item, onLinked: onLinked)
                 if !full.files.isEmpty {
                     FilesPanel(
                         files: full.files, trashed: item.trashed, actions: files,
@@ -272,6 +312,20 @@ private struct ItemDetailBody: View {
             .padding(.bottom, 24)
             .readableWidth()
         }
+    }
+
+    /// "In the archive: …" with the way back out.
+    private var archiveBanner: some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        return HStack(alignment: .center, spacing: 10) {
+            Image(systemName: "archivebox").font(.system(size: 16)).foregroundStyle(Palette.dim)
+            Text(L("archive_banner")).font(.kcCallout).foregroundStyle(Palette.dim)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            QuietButton(L("unarchive_action"), action: onUnarchive)
+        }
+        .padding(.leading, 14).padding(.trailing, 6).padding(.vertical, 6)
+        .background(shape.fill(Palette.ink(0.04)))
+        .overlay(shape.stroke(Palette.line, lineWidth: 1))
     }
 
     private func header(item: Item, kind: KindInfo?) -> some View {

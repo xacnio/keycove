@@ -5,31 +5,34 @@ import KeycoveCore
 
 /// The protected section's own key on this device: sealed in the Keychain for Face ID / Touch ID unlock, a
 /// separate item from the vault's (`Keys`), with the same rules: sealing needs no prompt, opening asks for the
-/// current biometrics, and the system destroys it when the enrolled faces or fingers change.
+/// current biometrics, and the system destroys it when the enrolled faces or fingers change. Each profile has its own
+/// (`Shared.scoped`), as each has its own section.
 enum SectionKeys {
-    private static let account = "section_key.biometric"
+    private static var account: String { Shared.scoped("section_key.biometric") }
+    private static var wantedKey: String { Shared.scoped("section_biometric") }
+    private static var vaultKey: String { Shared.scoped("section_biometric_vault") }
     private static var defaults: UserDefaults { Shared.defaults }
 
-    private static func base() -> [String: Any] {
+    private static func base(_ account: String? = nil) -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: Shared.keychainService,
-            kSecAttrAccount as String: account,
+            kSecAttrAccount as String: account ?? Self.account,
         ]
     }
 
     /// Whether the person turned biometric unlock on for the section (kept across a stale key).
     static var wanted: Bool {
-        get { defaults.bool(forKey: "section_biometric") }
+        get { defaults.bool(forKey: wantedKey) }
         set {
-            defaults.set(newValue, forKey: "section_biometric")
+            defaults.set(newValue, forKey: wantedKey)
             if !newValue { clear() }
         }
     }
 
     /// Whether a sealed section key for this vault is waiting behind the biometric check (never prompts).
     static func ready(_ vaultId: String?) -> Bool {
-        guard wanted, let vaultId, defaults.string(forKey: "section_biometric_vault") == vaultId else { return false }
+        guard wanted, let vaultId, defaults.string(forKey: vaultKey) == vaultId else { return false }
         let context = LAContext()
         context.interactionNotAllowed = true
         var query = base()
@@ -55,7 +58,7 @@ enum SectionKeys {
         guard status == errSecSuccess else {
             throw BiometricFailure.other((SecCopyErrorMessageString(status, nil) as String?) ?? "Keychain error \(status)")
         }
-        defaults.set(vaultId, forKey: "section_biometric_vault")
+        defaults.set(vaultId, forKey: vaultKey)
     }
 
     /// Reads the section key behind the biometric check: shows the system prompt and blocks until it is
@@ -89,7 +92,14 @@ enum SectionKeys {
     /// Forgets the sealed key (the wish to use biometrics stays).
     static func clear() {
         SecItemDelete(base() as CFDictionary)
-        defaults.removeObject(forKey: "section_biometric_vault")
+        defaults.removeObject(forKey: vaultKey)
+    }
+
+    /// Everything of a profile being removed (never the one in use).
+    static func forget(profile id: String) {
+        SecItemDelete(base(Shared.scoped("section_key.biometric", profile: id)) as CFDictionary)
+        defaults.removeObject(forKey: Shared.scoped("section_biometric", profile: id))
+        defaults.removeObject(forKey: Shared.scoped("section_biometric_vault", profile: id))
     }
 
     /// Seals the open section's key for biometric unlock, when the person wants that and the device can.
@@ -107,12 +117,17 @@ final class SectionLock: ObservableObject {
     /// Goes up whenever the section was locked here, for screens showing its state.
     @Published private(set) var changes = 0
     private var task: Task<Void, Never>?
+    /// When the section was last used.
+    private var usedAt = Date()
 
     private init() {}
 
-    /// Minutes the open section stays open without use; 0 locks it only with the vault.
+    /// The choices offered, from the core (0, "with the vault", first).
+    nonisolated static let choices = Session.settingChoices.sectionLockChoices.map { Int($0) }
+
+    /// Minutes the open section stays open without use; 0 locks it only with the vault. The default is the core's.
     var minutes: Int {
-        get { Shared.defaults.object(forKey: "section_lock_minutes") as? Int ?? 5 }
+        get { Shared.defaults.object(forKey: "section_lock_minutes") as? Int ?? Int(Session.settingChoices.sectionLockMinutes) }
         set {
             Shared.defaults.set(newValue, forKey: "section_lock_minutes")
             objectWillChange.send()
@@ -123,11 +138,23 @@ final class SectionLock: ObservableObject {
     /// The section was used: its lock timer starts again.
     func touch() {
         task?.cancel()
+        usedAt = Date()
         let minutes = self.minutes
         guard minutes > 0 else { return }
+        let limit = UInt64(minutes) * 60
         task = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(minutes) * 60 * 1_000_000_000)
-            if !Task.isCancelled { self?.lockNow() }
+            var wait = limit
+            while true {
+                try? await Task.sleep(nanoseconds: wait * 1_000_000_000)
+                guard !Task.isCancelled, let self else { return }
+                // The core decides (the same rule on every app); a clock that moved waits for the rest.
+                let unused = UInt64(max(0, Date().timeIntervalSince(self.usedAt)))
+                if KeycoveCore.sectionLockDue(minutes: UInt32(clamping: minutes), unusedSeconds: unused) {
+                    self.lockNow()
+                    return
+                }
+                wait = max(1, limit - min(unused, limit))
+            }
         }
     }
 

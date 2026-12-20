@@ -10,6 +10,9 @@ final class EditorModel: ObservableObject {
     @Published private(set) var original: ItemInput?
     @Published var loadError: String?
     @Published var error: String?
+    /// The field `error` is about (`title`, `totp`, `card.expiry`, `field.<n>`…), marked on the form; nil when the
+    /// error is not one field's.
+    @Published private(set) var problemKey: String?
     @Published var busy = false
     /// A key is being generated.
     @Published var working = false
@@ -23,22 +26,40 @@ final class EditorModel: ObservableObject {
 
     var dirty: Bool {
         guard let form, let original else { return false }
-        return form.tidy() != original.tidy()
+        return Self.tidied(form) != Self.tidied(original)
     }
 
-    func load(id: String?, kind: String?, site: String? = nil, session: Session) async {
+    /// What saving keeps of the form (the core's rule: addresses split, tags cleaned, a card number's digits, empty own
+    /// fields dropped), to compare two forms.
+    private static func tidied(_ input: ItemInput) -> ItemInput {
+        (try? KeycoveCore.tidyItem(input: input)) ?? input
+    }
+
+    /// `tag`: a new item started from a tag's list carries it from the start (part of what it opened as, so leaving
+    /// untouched asks nothing). `favorite`: a new item started from Favorites starts as one, the same way.
+    func load(
+        id: String?, kind: String?, site: String? = nil, tag: String? = nil, favorite: Bool = false, session: Session
+    ) async {
         guard form == nil else { return }
-        knownTags = (try? KeycoveCore.tags()) ?? []
+        // Every tag in use with the levels above it (`Work` for `Work/Servers`), so a parent can be picked too.
+        knownTags = ((try? KeycoveCore.tagTree()) ?? []).map(\.path)
         do {
-            var start = try await session.work { () -> ItemInput in
-                if let id { return try KeycoveCore.itemFull(id: id).input }
-                return try KeycoveCore.newItem(kind: kind ?? "login")
-            }.tidy()
-            // Another account for a site: its name and the address its logins use.
-            if id == nil, let site {
-                let logins = session.all.filter { $0.site == site }
-                start.title = HomeSiteEntry.name(of: site, logins: logins)
-                start.urls = [logins.lazy.compactMap(\.urls.first).first ?? "https://" + site]
+            let start = try await session.work { () -> ItemInput in
+                var made: ItemInput
+                if let id {
+                    made = try KeycoveCore.itemFull(id: id).input
+                } else if let site {
+                    // Another account for a site: its name and the address its logins use.
+                    made = try KeycoveCore.newItemForSite(site: site)
+                } else {
+                    made = try KeycoveCore.newItem(kind: kind ?? "login")
+                }
+                if id == nil, let tag, !tag.isEmpty,
+                   !made.tags.contains(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) {
+                    made.tags.append(tag)
+                }
+                if id == nil, favorite { made.favorite = true }
+                return try KeycoveCore.tidyItem(input: made)
             }
             form = start
             original = start
@@ -51,53 +72,43 @@ final class EditorModel: ObservableObject {
     func set(_ next: ItemInput) {
         form = next
         error = nil
+        problemKey = nil
     }
 
-    /// Changes what a new item is, keeping what carries over.
+    /// Changes what a new item is, keeping what carries over (the core decides what does).
     func switchKind(_ next: String) {
         guard let current = form, current.kind != next else { return }
-        let clean = current.tidy() == original?.tidy()
-        guard let fresh = (try? KeycoveCore.newItem(kind: next))?.tidy() else { return }
-        let nextInfo = KeycoveCore.kindInfo(kind: next)
-        var made = fresh
-        made.title = current.title
-        made.notes = current.notes
-        made.customFields = current.customFields
-        made.tags = current.tags
-        made.username = nextInfo?.usesUsername == true ? current.username : ""
-        made.password = nextInfo?.usesPassword == true ? current.password : ""
-        made.urls = nextInfo?.usesUrls == true ? current.urls : []
+        let clean = original.map { Self.tidied($0) == Self.tidied(current) } ?? false
+        guard let made = try? KeycoveCore.switchItemKind(input: current, kind: next) else { return }
         form = made
-        info = nextInfo
-        if clean { original = fresh }
+        info = KeycoveCore.kindInfo(kind: made.kind)
+        if clean { original = Self.tidied(made) }
         autoTitle = nil
         error = nil
     }
 
-    /// Saves; returns the saved item's id, or nil with `error` set.
+    /// Saves; returns the saved item's id, or nil with `error` set. The core checks the whole form (the person's own
+    /// fields too) and fails with the words to show; the field it fails on is marked (`problemKey`). Saving also gives a
+    /// login without an icon the one another login on its site has (the core does it, no network).
     func save(session: Session) async -> String? {
-        guard let current = form else { return nil }
-        var clean = current.tidy()
-        clean.customFields = current.customFields.filter {
-            !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        }
-        for field in clean.customFields {
-            let problem = field.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                ? nil : KeycoveCore.checkFieldValue(kind: field.kind, value: field.value)
-            if let problem {
-                let name = field.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    ? (fieldKinds.first { $0.key == field.kind }?.label ?? "") : field.name
-                var text = problem
-                while text.hasSuffix(".") { text.removeLast() }
-                error = L("itm_field_error", name, text)
-                return nil
-            }
-        }
-        busy = true
+        guard let toSave = form else { return nil }
         error = nil
-        let toSave = clean
+        problemKey = nil
+        busy = true
+        // Off the main thread: checking an SSH key's passphrase derives a key, which takes a moment.
+        let problem = try? await session.work { () throws -> FormProblem? in
+            try KeycoveCore.itemProblem(input: toSave)
+        }
+        if let problem {
+            error = problem.message
+            problemKey = problem.key
+            busy = false
+            return nil
+        }
         do {
-            let saved = try await session.work { try KeycoveCore.saveItem(input: toSave) }
+            let saved = try await session.work { () throws -> String in
+                try KeycoveCore.saveItem(input: toSave)
+            }
             session.reload()
             busy = false
             return saved

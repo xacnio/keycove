@@ -79,6 +79,14 @@ private struct FormRow: View {
                     tags: Binding(get: { form.tags }, set: { value in var next = form; next.tags = value; model.set(next) }),
                     known: model.knownTags
                 )
+                // Every kind may ask to be renewed: a password, a key, a licence, a card's PIN.
+                RenewalChoice(days: form.renewEveryDays) { days in
+                    var next = form
+                    next.renewEveryDays = days
+                    model.set(next)
+                    // The first reminder is when the system is asked for notifications (never at launch).
+                    if days != nil { RenewalNotifications.shared.reminderSet() }
+                }
             }
         } else if field.style == "choice" && field.options.count > 4 {
             // A long list (a server's protocol) is a menu, grouped, rather than a wall of chips.
@@ -166,6 +174,8 @@ private struct FormRow: View {
                 secret: field.hidden, mono: field.mono, multiline: field.multiline,
                 keyboard: keyboardFor(kind: form.kind, key: field.key),
                 capitalization: capitalizationFor(field.key),
+                // Saving failed on this field: the core's words under it.
+                error: model.problemKey == field.key ? model.error : nil,
                 show: { isCardNumber ? groupedCardNumber($0) : $0 },
                 accept: { typed, previous in accept(typed, previous) },
                 actions: field.generate ? AnyView(
@@ -177,7 +187,7 @@ private struct FormRow: View {
                 ItemSmallAction(text: L("itm_load_file"), symbol: "folder", action: { onLoadFile(field.key) })
             }
             if field.key == "password", !value.isEmpty, !["wallet", "certificate", "ssh_key"].contains(form.kind) {
-                StrengthBar(level: Int(KeycoveCore.passwordRating(password: value).score))
+                StrengthBar(rating: KeycoveCore.passwordRating(password: value))
                     .padding(.top, 6).padding(.horizontal, 4)
             }
         }
@@ -435,7 +445,7 @@ private struct UrlMatchChoice: View {
     var body: some View {
         let first = form.urls.first { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? ""
         let domain = first.isEmpty ? "" : KeycoveCore.siteDomain(url: first)
-        let host = hostOf(first)
+        let host = KeycoveCore.hostOf(url: first)
         VStack(alignment: .leading, spacing: 8) {
             SectionLabel(L("itm_browser_matching")).padding(.top, 4)
             ItemFlow {
@@ -479,7 +489,7 @@ private struct CardPreview: View {
     }
 
     var body: some View {
-        let look = CardLook(colors: found.colors, issuer: found.issuer, productLine: productLine, network: found.network)
+        let look = CardLook(colors: found.colors, issuer: found.issuer, productLine: productLine, network: found.networkKey ?? found.network)
         CardFront(look: look, digits: form.card.number, formatted: found.formatted, holder: form.card.holder, expiry: form.card.expiry, reveal: true)
             .frame(maxWidth: 420)
             .frame(maxWidth: .infinity)

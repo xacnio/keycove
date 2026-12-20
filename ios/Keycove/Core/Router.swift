@@ -11,13 +11,21 @@ enum Route: Hashable {
     case edit(String)
     /// A new item of this kind.
     case new(String)
+    /// A new item of this kind carrying this tag (added from the tag's list).
+    case newTagged(kind: String, tag: String)
+    /// A new item of this kind that starts as a favorite (added from Favorites).
+    case newFavorite(String)
     /// A new login for this site, its name and address filled in.
     case newForSite(String)
     case trash
+    /// The archived items: kept, but out of the lists.
+    case archive
     case settings
     /// A page of the settings (`appearance`, `security`, `sync`, `about`, …).
     case settingsPage(String)
     case audit
+    /// The security check showing only the renewal reminders (a renewal notification's tap).
+    case renewals
     case emails
     case section
     case generator

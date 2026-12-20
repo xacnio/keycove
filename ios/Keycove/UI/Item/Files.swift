@@ -121,16 +121,6 @@ struct FileActions {
     let remove: (FileInfo) -> Void
 }
 
-/// Whether a file of this name may be shown here; videos and audio aren't.
-private func canShow(_ name: String) -> Bool {
-    !["mp4", "mov", "mkv", "avi", "webm", "m4v", "mp3", "wav", "m4a", "ogg", "flac"]
-        .contains((name as NSString).pathExtension.lowercased())
-}
-
-private func isImageName(_ name: String) -> Bool {
-    ["png", "jpg", "jpeg", "gif", "webp", "bmp", "heic", "tif", "tiff"].contains((name as NSString).pathExtension.lowercased())
-}
-
 /// The item's files, each to save or remove, and a row that adds more.
 struct FilesPanel: View {
     let files: [FileInfo]
@@ -163,7 +153,8 @@ struct FilesPanel: View {
                 if index > 0 { RowDivider() }
                 FileRow(
                     file: file, trashed: trashed, shown: showing == file.id,
-                    canView: itemId != nil && canShow(file.name),
+                    // What the core tells from the name: videos and audio aren't shown here.
+                    canView: itemId != nil && file.kind != "media",
                     onView: { showing = showing == file.id ? nil : file.id },
                     onSave: { actions.save(file) },
                     onRemove: { removing = file }
@@ -215,14 +206,15 @@ private struct FileRow: View {
         HStack(spacing: 4) {
             Button(action: canView ? onView : onSave) {
                 HStack(spacing: 12) {
-                    Image(systemName: isImageName(file.name) ? "photo" : "doc")
+                    Image(systemName: file.kind == "image" ? "photo" : "doc")
                         .font(.system(size: 17))
                         .foregroundStyle(Palette.dim)
                         .frame(width: 36, height: 36)
                         .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Palette.line))
                     VStack(alignment: .leading, spacing: 2) {
                         Text(file.name).font(.kcBody).foregroundStyle(Palette.text).lineLimit(1).truncationMode(.middle)
-                        Text(file.addedAt > 0 ? "\(fileSizeText(Int64(file.size))) · \(relativeTime(file.addedAt))" : fileSizeText(Int64(file.size)))
+                        let size = KeycoveCore.sizeText(bytes: UInt64(file.size))
+                        Text(file.addedAt > 0 ? "\(size) · \(relativeTime(file.addedAt))" : size)
                             .font(.kcLabel).foregroundStyle(Palette.mute)
                     }
                     Spacer(minLength: 4)
@@ -245,8 +237,9 @@ private struct FileRow: View {
 
 // MARK: - Showing a file
 
-/// Text beyond this is cut, so a large log stays quick to show.
-private let maxPreviewText = 256 * 1024
+/// How much the core needs to tell a file's kind, and how much text a preview shows (beyond it is cut, so a large log
+/// stays quick to show).
+private let previewLimits = KeycoveCore.fileLimits()
 
 /// What a file shows as, once read.
 private enum Shown {
@@ -322,46 +315,27 @@ struct FilePreview: View {
     }
 }
 
-/// Reads a file into what it shows as; runs off the main thread.
+/// Reads a file into what it shows as; runs off the main thread. The core tells what it is (by its name, then its
+/// first bytes); ImageIO draws every picture kind the core knows, HEIC and TIFF included.
 private func openFile(name: String, bytes: Data) -> Shown {
-    let ext = (name as NSString).pathExtension.lowercased()
-    if ["mp4", "mov", "mkv", "avi", "webm", "m4v", "mp3", "wav", "m4a", "ogg", "flac"].contains(ext) {
+    let head = Data(bytes.prefix(Int(clamping: previewLimits.textSample)))
+    switch KeycoveCore.fileKind(name: name, head: head) {
+    case "media":
         return .unsupported(L("itm_preview_media"))
-    }
-    if ext == "pdf" || bytes.starts(with: Array("%PDF".utf8)) {
+    case "pdf":
         if let document = PDFDocument(data: bytes) { return .pdf(document) }
         return .unsupported(L("itm_pdf_unreadable"))
-    }
-    if ["png", "jpg", "jpeg", "gif", "webp", "bmp", "heic", "tif", "tiff"].contains(ext) || isPictureBytes(bytes) {
+    case "image":
         if let image = decodePicture(bytes) { return .picture(image) }
         return .unsupported(L("itm_preview_unsupported"))
+    case "text":
+        // A little past the limit, so the core can tell it was cut (and drops a character cut in half).
+        let sample = Data(bytes.prefix(Int(clamping: previewLimits.maxPreviewText) + 4))
+        let preview = KeycoveCore.filePreviewText(bytes: sample)
+        return .text(preview.text, cut: preview.cut)
+    default:
+        return .unsupported(L("itm_preview_unsupported"))
     }
-    if isText(bytes) {
-        let cut = bytes.count > maxPreviewText
-        let slice = bytes.prefix(maxPreviewText)
-        // A character cut in half at the end is dropped, not shown as a hole.
-        var text = String(decoding: slice, as: UTF8.self)
-        if cut, text.hasSuffix("\u{FFFD}") { text.removeLast() }
-        return .text(text, cut: cut)
-    }
-    return .unsupported(L("itm_preview_unsupported"))
-}
-
-private func isPictureBytes(_ bytes: Data) -> Bool {
-    bytes.starts(with: [0x89, 0x50, 0x4E, 0x47]) || bytes.starts(with: [0xFF, 0xD8, 0xFF])
-}
-
-/// Valid UTF-8 without control bytes other than line breaks, tabs and form feeds.
-private func isText(_ bytes: Data) -> Bool {
-    if bytes.isEmpty { return false }
-    let sample = Array(bytes.prefix(64 * 1024))
-    if sample.contains(where: { $0 < 32 && ![9, 10, 12, 13].contains($0) }) { return false }
-    if String(bytes: sample, encoding: .utf8) != nil { return true }
-    // A character cut at the end of the sample.
-    if bytes.count > sample.count, sample.count > 3 {
-        return String(bytes: sample.dropLast(3), encoding: .utf8) != nil
-    }
-    return false
 }
 
 /// A picture scaled down to about 1600 px on its long side, so a large photo stays light.
@@ -388,8 +362,8 @@ private struct PdfPages: View {
                 .font(.kcLabel).foregroundStyle(Palette.mute)
             if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 QuietButton(L("itm_copy_all_text")) {
-                    Clipboard.copy(text, secret: true, toast: false)
-                    Toaster.shared.show(L("itm_text_copied"))
+                    // Says it was copied and when it clears.
+                    Clipboard.copy(text, secret: true)
                 }
             }
             PdfKitView(document: document)

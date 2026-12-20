@@ -28,7 +28,8 @@ enum LegacyAppearance {
 
 /// The search fields the system draws for `searchable` (home, the category lists): a pane of the cards' dark glass, a shade
 /// with a light edge, instead of the light grey field that turns pale on a bright picture. iOS 26 draws its search field
-/// in Liquid Glass, which keeps itself readable, so it is left as it is.
+/// in Liquid Glass, which keeps itself readable, so it is left as it is. Made again when the theme changes (`Look`): the
+/// light theme's is milky white.
 enum SearchFieldLook {
     static func apply() {
         guard #unavailable(iOS 26.0) else { return }
@@ -39,10 +40,10 @@ enum SearchFieldLook {
         let image = renderer.image { _ in
             let rect = CGRect(x: 0, y: 0, width: side, height: height)
             let pane = UIBezierPath(roundedRect: rect, cornerRadius: radius)
-            UIColor.black.withAlphaComponent(0.40).setFill()
+            (ThemeFlag.light ? UIColor.white.withAlphaComponent(0.6) : UIColor.black.withAlphaComponent(0.40)).setFill()
             pane.fill()
             let edge = UIBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerRadius: radius - 0.5)
-            UIColor.white.withAlphaComponent(0.14).setStroke()
+            (ThemeFlag.light ? UIColor.black.withAlphaComponent(0.08) : UIColor.white.withAlphaComponent(0.14)).setStroke()
             edge.lineWidth = 1
             edge.stroke()
         }
@@ -58,6 +59,8 @@ enum SheetHeight: Hashable {
     case medium
     case large
     case fraction(CGFloat)
+    /// A fixed height in points (a sheet as tall as its content).
+    case height(CGFloat)
 
     @available(iOS 16.0, *)
     fileprivate var detent: PresentationDetent {
@@ -65,6 +68,7 @@ enum SheetHeight: Hashable {
         case .medium: return .medium
         case .large: return .large
         case .fraction(let share): return .fraction(share)
+        case .height(let points): return .height(points)
         }
     }
 }

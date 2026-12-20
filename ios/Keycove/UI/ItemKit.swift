@@ -2,7 +2,7 @@ import SwiftUI
 import KeycoveCore
 
 // Small pieces the screens of every area share (Android's `ItemLook.kt`). Cards come from `CardArt.swift`:
-// `CardThumbnail(colors:network:width:)`.
+// `CardTile(colors:network:size:)`.
 
 /// The desktop's kind icons, by `KindInfo.glyph`.
 func glyphSymbol(_ glyph: String) -> String {
@@ -59,12 +59,13 @@ private struct PlainTile<Content: View>: View {
 
 /// The desktop's monogram: the title's first letter on a plain tile.
 struct Monogram: View {
-    let title: String
+    /// The title's first letter or digit, as every app picks it (`Item.initial`); nil when it has none.
+    let initial: String?
     let size: CGFloat
 
     var body: some View {
         PlainTile(size: size) {
-            Text(title.trimmingCharacters(in: .whitespaces).first.map { String($0).uppercased() } ?? "?")
+            Text(initial ?? "?")
                 .font(.geist(size * 0.42, .semibold))
                 .foregroundStyle(Palette.dim)
         }
@@ -105,11 +106,12 @@ struct ItemBadge: View {
 
     var body: some View {
         if item.kind == "card", let card = item.card {
-            CardThumbnail(colors: card.colors, network: card.network, width: size * 1.55)
+            // The mark by the network's key (the stored name only for a network the library doesn't know).
+            CardTile(colors: card.colors, network: card.networkKey ?? card.network, size: size)
         } else if let info = KindInfoCache.info(item.kind), info.hasValues || item.kind == "document" {
             GlyphTile(glyph: info.glyph, size: size)
         } else {
-            Monogram(title: item.title, size: size)
+            Monogram(initial: item.initial, size: size)
         }
     }
 }
@@ -184,46 +186,4 @@ func relativeTime(_ ms: Int64) -> String {
     let formatter = RelativeDateTimeFormatter()
     formatter.unitsStyle = .short
     return formatter.localizedString(for: Date(timeIntervalSince1970: Double(ms) / 1000), relativeTo: Date())
-}
-
-func withScheme(_ url: String) -> String { url.contains("://") ? url : "https://\(url)" }
-
-/// The host of an address typed with or without its scheme.
-func hostOf(_ url: String) -> String {
-    URLComponents(string: withScheme(url.trimmingCharacters(in: .whitespaces)))?.host ?? ""
-}
-
-/// "Mastercard" for "mastercard": the network's name when it has no drawn mark.
-func networkName(_ key: String) -> String {
-    switch key {
-    case "amex": return "American Express"
-    case "unionpay": return "UnionPay"
-    case "jcb": return "JCB"
-    case "diners": return "Diners Club"
-    case "mir": return "MIR"
-    default: return key.prefix(1).uppercased() + key.dropFirst()
-    }
-}
-
-/// `(year, month)` of an "MM/YY" or "MM/YYYY" expiry, or nil.
-func parseExpiry(_ text: String) -> (year: Int, month: Int)? {
-    let parts = text.trimmingCharacters(in: .whitespaces)
-        .split(whereSeparator: { "/-. ".contains($0) }).map(String.init)
-    guard parts.count == 2, let month = Int(parts[0]), var year = Int(parts[1]), (1...12).contains(month) else { return nil }
-    if year < 100 { year += 2000 }
-    return (year, month)
-}
-
-func isExpired(_ text: String) -> Bool {
-    guard let (year, month) = parseExpiry(text) else { return false }
-    let now = Calendar.current.dateComponents([.year, .month], from: Date())
-    guard let thisYear = now.year, let thisMonth = now.month else { return false }
-    return year < thisYear || (year == thisYear && month < thisMonth)
-}
-
-/// Opens an address in the browser (an item's website).
-@MainActor
-func openURL(_ text: String) {
-    guard let url = URL(string: withScheme(text.trimmingCharacters(in: .whitespaces))) else { return }
-    UIApplication.shared.open(url)
 }

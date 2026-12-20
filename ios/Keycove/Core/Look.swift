@@ -1,35 +1,35 @@
 import SwiftUI
 import UIKit
 import ImageIO
-import CryptoKit
 import KeycoveCore
 
 /// The look, the same choices as on the desktop and Android: an accent colour and what lies behind the
 /// screens (colour clouds, a picture that comes with Keycove, or one of the person's own).
 ///
 /// It travels to the vault's other devices through the cloud sync unless `sync` is off: the newest
-/// change wins, by `Choice.changedAt`.
+/// change wins, by `Choice.changedAt`. Each profile has its own (it is its vault's look), kept under its
+/// own keys (`Shared.scoped`) and its own pictures; the theme is this device's, for every profile.
 @MainActor
 final class Look: ObservableObject {
     static let shared = Look()
 
-    /// (id kept in the settings, colour): the desktop's `theme::ACCENTS`, in the same order.
-    nonisolated static let accents: [(id: String, rgb: UInt32)] = [
-        ("indigo", 0x7262ff), ("blue", 0x3b82f6), ("cyan", 0x06b6d4), ("green", 0x22c55e),
-        ("amber", 0xf59e0b), ("orange", 0xf97316), ("pink", 0xec4899), ("red", 0xef4444),
-    ]
+    /// The choices and their defaults, from the shared core: the same tables the desktop and Android read.
+    private nonisolated static let choices = KeycoveCore.lookChoices()
 
-    /// The colour clouds: the desktop's `theme::Backdrop`.
-    nonisolated static let backdrops = ["violet", "aurora", "ocean", "sunset", "forest", "plain"]
+    /// (id kept in the settings, colour), in the order the settings show them.
+    nonisolated static let accents: [(id: String, rgb: UInt32)] = choices.accents.map { (id: $0.id, rgb: $0.color.rgb) }
 
-    /// The pictures that come with Keycove (`backgrounds/<id>.jpg`): `theme::PHOTOS`.
-    nonisolated static let photos = ["nebula", "ocean", "dusk", "aurora"]
+    /// The colour clouds' ids.
+    nonisolated static var backdrops: [String] { choices.backdrops }
+
+    /// The pictures that come with Keycove, by id (their files: `lookPhotoFile`).
+    nonisolated static var photos: [String] { choices.photos }
 
     /// The veil a picture always had before it could be set.
-    nonisolated static let defaultDim = 50
+    nonisolated static let defaultDim = Int(choices.defaultDim)
 
-    private nonisolated static let customPrefix = "background-"
-    private nonisolated static let maxPicture = 25 * 1024 * 1024
+    private nonisolated static var customPrefix: String { choices.customPrefix }
+    private nonisolated static var maxPicture: UInt64 { choices.maxPicture }
 
     /// `blur` and `dim`: how much a picture is blurred and darkened, in percent (the desktop's).
     struct Choice: Equatable {
@@ -49,54 +49,140 @@ final class Look: ObservableObject {
 
     private var defaults: UserDefaults { Shared.defaults }
 
+    // MARK: Theme
+
+    /// Dark (the default), light, or as the system's: this device's own choice, not synced (as on the desktop).
+    static let themes = ["dark", "light", "system"]
+
+    @Published private(set) var theme: String
+    /// Whether the system is in its light mode; `SystemSchemeReader` keeps it current.
+    @Published private(set) var systemLight: Bool
+
+    /// Whether the light colours are in use.
+    var light: Bool { theme == "light" || (theme == "system" && systemLight) }
+
+    /// What the app asks of the system: nil follows it (so `SystemSchemeReader` sees the system's own).
+    var preferredScheme: ColorScheme? {
+        switch theme {
+        case "light": return .light
+        case "system": return nil
+        default: return .dark
+        }
+    }
+
+    func chooseTheme(_ id: String) {
+        guard Look.themes.contains(id), id != theme else { return }
+        theme = id
+        defaults.set(id, forKey: "look_theme")
+        themeChanged()
+    }
+
+    func setSystemLight(_ value: Bool) {
+        guard value != systemLight else { return }
+        systemLight = value
+        themeChanged()
+    }
+
+    /// The fixed colours and the system's search fields follow; the screens are drawn again (`KeycoveApp`).
+    private func themeChanged() {
+        guard ThemeFlag.light != light else { return }
+        ThemeFlag.light = light
+        SearchFieldLook.apply()
+    }
+
+    /// The background is one of the person's own pictures (it may be dark: on the light theme its veil starts thicker).
+    var isOwnPicture: Bool {
+        if case .custom = wallpaper { return true }
+        return false
+    }
+
     /// Whether the look goes to (and comes from) the vault's other devices.
     var sync: Bool {
-        get { defaults.object(forKey: "look_sync") as? Bool ?? true }
+        get { defaults.object(forKey: Look.key("look_sync")) as? Bool ?? true }
         set {
-            defaults.set(newValue, forKey: "look_sync")
+            defaults.set(newValue, forKey: Look.key("look_sync"))
             objectWillChange.send()
             if newValue { CloudSync.shared.soon() }
         }
     }
 
     private init() {
+        choice = Look.stored()
+        theme = Shared.defaults.string(forKey: "look_theme").flatMap { Look.themes.contains($0) ? $0 : nil } ?? "dark"
+        systemLight = UIScreen.main.traitCollection.userInterfaceStyle == .light
+        ThemeFlag.light = light
+    }
+
+    /// The key a look setting is kept under for the profile in use (the first profile's are the plain names).
+    private nonisolated static func key(_ name: String) -> String { Shared.scoped(name) }
+
+    /// What makes up the look, besides the theme: removed with a profile (`forget`). `look_never_save` is the never-save list
+    /// as it was kept before it moved into the vault (`Shared.moveNeverSaveIntoVault`): a profile removed before it was
+    /// opened again leaves nothing behind either.
+    private nonisolated static let keys = [
+        "look_sync", "look_accent", "look_wallpaper", "look_changed_at", "look_blur", "look_dim", "look_hidden", "look_never_save",
+    ]
+
+    /// The look of the profile in use, as it was kept.
+    private static func stored() -> Choice {
         let d = Shared.defaults
-        choice = Choice(
-            accent: d.string(forKey: "look_accent") ?? "indigo",
-            wallpaper: d.string(forKey: "look_wallpaper") ?? "violet",
-            changedAt: Int64(d.object(forKey: "look_changed_at") as? Int ?? 0),
-            blur: d.object(forKey: "look_blur") as? Int ?? 0,
-            dim: d.object(forKey: "look_dim") as? Int ?? Look.defaultDim,
-            hiddenKinds: d.object(forKey: "look_hidden") as? [String]
+        return Choice(
+            accent: d.string(forKey: key("look_accent")) ?? choices.defaultAccent,
+            wallpaper: d.string(forKey: key("look_wallpaper")) ?? choices.defaultBackdrop,
+            changedAt: Int64(d.object(forKey: key("look_changed_at")) as? Int ?? 0),
+            blur: d.object(forKey: key("look_blur")) as? Int ?? 0,
+            dim: d.object(forKey: key("look_dim")) as? Int ?? Look.defaultDim,
+            hiddenKinds: d.object(forKey: key("look_hidden")) as? [String]
         )
+    }
+
+    /// Another profile is in use: its own accent, background and the rest. (The theme stays: it is this device's.)
+    func profileChanged() {
+        choice = Look.stored()
+        imageCache = nil
+        lightnessCache = [:]
+        // Its picture may have the same name as the last profile's: drawn again either way.
+        pictureVersion += 1
+    }
+
+    /// Removes the look of a profile being removed (never the one in use). Its pictures go with its folder.
+    nonisolated static func forget(profile id: String) {
+        for name in keys {
+            Shared.defaults.removeObject(forKey: Shared.scoped(name, profile: id))
+        }
     }
 
     private func store(_ next: Choice) {
         choice = next
-        defaults.set(next.accent, forKey: "look_accent")
-        defaults.set(next.wallpaper, forKey: "look_wallpaper")
-        defaults.set(Int(next.changedAt), forKey: "look_changed_at")
-        defaults.set(next.blur, forKey: "look_blur")
-        defaults.set(next.dim, forKey: "look_dim")
+        defaults.set(next.accent, forKey: Look.key("look_accent"))
+        defaults.set(next.wallpaper, forKey: Look.key("look_wallpaper"))
+        defaults.set(Int(next.changedAt), forKey: Look.key("look_changed_at"))
+        defaults.set(next.blur, forKey: Look.key("look_blur"))
+        defaults.set(next.dim, forKey: Look.key("look_dim"))
         if let hidden = next.hiddenKinds {
-            defaults.set(hidden, forKey: "look_hidden")
+            defaults.set(hidden, forKey: Look.key("look_hidden"))
         } else {
-            defaults.removeObject(forKey: "look_hidden")
+            defaults.removeObject(forKey: Look.key("look_hidden"))
         }
     }
 
     private nonisolated static func now() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
 
-    /// The technical kinds' ids (server, ssh_key, …), from the shared catalog.
-    nonisolated static var technicalIds: [String] { KeycoveCore.kinds().filter { $0.technical }.map { $0.kind } }
+    /// Whether the technical kinds are hidden from the category list and the add menu: the settings' one switch, on
+    /// when every one of them is hidden (the shared rule). The default (never set) hides them, so most people never
+    /// see them.
+    var hideTechnical: Bool { KeycoveCore.technicalHidden(hidden: choice.hiddenKinds) }
 
-    /// Whether the technical kinds are hidden from the category list and the add menu. The default
-    /// (never set) hides them, so most people never see them.
-    var hideTechnical: Bool { !(choice.hiddenKinds ?? Look.technicalIds).isEmpty }
+    /// Whether one kind (`server`, `ssh_key`, …) is left out of the category list and the add menu. A list from another
+    /// device may hide only some of the technical kinds, so each is asked about on its own.
+    func hidesKind(_ kind: String) -> Bool {
+        KeycoveCore.kindHidden(hidden: choice.hiddenKinds, kind: kind)
+    }
 
+    /// Hides or shows every technical kind; other entries in the list (from the desktop or a newer app) stay.
     func setHideTechnical(_ on: Bool) {
-        let next = on ? Look.technicalIds : []
-        guard next != (choice.hiddenKinds ?? Look.technicalIds) else { return }
+        let next = KeycoveCore.setTechnicalHidden(hidden: choice.hiddenKinds, hide: on)
+        guard next != (choice.hiddenKinds ?? KeycoveCore.defaultHiddenKinds()) else { return }
         var updated = choice
         updated.hiddenKinds = next
         updated.changedAt = Look.now()
@@ -138,7 +224,7 @@ final class Look: ObservableObject {
 
     /// The colours that follow the accent, for views to read from the environment (`@Environment(\.look)`),
     /// so a change of accent redraws them.
-    var colors: LookColors { LookColors(accentId: choice.accent) }
+    var colors: LookColors { LookColors(accentId: choice.accent, light: light) }
 
     // MARK: Clouds
 
@@ -153,43 +239,11 @@ final class Look: ObservableObject {
         var strength: Double
     }
 
-    /// The clouds of a backdrop: the desktop's `Backdrop::clouds`, with its radii in pixels over a window
-    /// about 1100 pixels wide.
-    nonisolated static func clouds(_ backdrop: String, colors c: LookColors) -> [Cloud] {
-        func cloud(_ x: CGFloat, _ y: CGFloat, _ radius: CGFloat, _ color: Color, _ strength: Double) -> Cloud {
-            Cloud(x: x, y: y, radius: radius / 1100, color: color, strength: strength)
-        }
-        func hex(_ rgb: UInt32) -> Color { Color(rgb: rgb) }
-        switch backdrop {
-        case "ocean":
-            return [
-                cloud(0.2, 0, 520, hex(0x2563eb), 0.40), cloud(0.75, 0.3, 440, hex(0x06b6d4), 0.24),
-                cloud(0.98, 1, 560, hex(0x14b8a6), 0.22), cloud(0, 0.9, 420, hex(0x3b82f6), 0.22),
-            ]
-        case "sunset":
-            return [
-                cloud(0.2, 0, 520, hex(0xf97316), 0.30), cloud(0.75, 0.25, 440, hex(0xec4899), 0.28),
-                cloud(0.98, 1, 560, hex(0xa855f7), 0.26), cloud(0, 0.9, 420, hex(0xf43f5e), 0.18),
-            ]
-        case "forest":
-            return [
-                cloud(0.2, 0, 520, hex(0x10b981), 0.32), cloud(0.75, 0.3, 440, hex(0x84cc16), 0.16),
-                cloud(0.98, 1, 560, hex(0x0ea5e9), 0.20), cloud(0, 0.9, 420, hex(0x22c55e), 0.18),
-            ]
-        case "plain":
-            return []
-        case "violet":
-            // The default: the accent and its violet end only, as the app icon has them.
-            return [
-                cloud(0.2, 0, 540, c.accent, 0.40), cloud(0.85, 0.12, 460, c.accentEnd, 0.30),
-                cloud(0.95, 1, 520, c.shifted(hue: 0.04, saturation: 0) { $0 * 0.8 }, 0.16),
-                cloud(0, 0.92, 420, c.shifted(hue: -0.06, saturation: 0) { $0 * 0.85 }, 0.20),
-            ]
-        default:
-            return [
-                cloud(0.22, 0, 520, c.accent, 0.42), cloud(0.72, 0.28, 420, c.accentEnd, 0.22),
-                cloud(0.98, 1, 560, hex(0x22c6e8), 0.18), cloud(0, 0.9, 420, c.shifted(hue: -0.08, saturation: 0) { $0 }, 0.22),
-            ]
+    /// The clouds of a backdrop for the accent of `colors`, from the shared core (the desktop's and Android's too); none
+    /// for "plain".
+    nonisolated static func clouds(_ backdrop: String, colors: LookColors) -> [Cloud] {
+        KeycoveCore.lookClouds(backdrop: backdrop, accentId: colors.accentId).map { cloud in
+            Cloud(x: CGFloat(cloud.x), y: CGFloat(cloud.y), radius: CGFloat(cloud.radius), color: Color(look: cloud.color), strength: cloud.strength)
         }
     }
 
@@ -201,28 +255,31 @@ final class Look: ObservableObject {
         case custom(String)
     }
 
-    /// "aurora", "photo:nebula", "custom:background-…jpg", as the desktop keeps it.
+    /// "aurora", "photo:nebula", "custom:background-…jpg", as the desktop keeps it, read by the shared rule: an unknown
+    /// id, or a picture name with a folder in it, is the default clouds.
     nonisolated static func wallpaper(of id: String) -> Wallpaper {
-        if id.hasPrefix("photo:") {
-            let name = String(id.dropFirst("photo:".count))
-            if photos.contains(name) { return .photo(name) }
+        let read = KeycoveCore.lookWallpaper(id: id)
+        switch read.kind {
+        case "photo": return .photo(read.name)
+        case "custom": return .custom(read.name)
+        default: return .clouds(read.name)
         }
-        if id.hasPrefix("custom:") {
-            let name = String(id.dropFirst("custom:".count))
-            if plainName(name) { return .custom(name) }
-        }
-        return .clouds(backdrops.contains(id) ? id : "violet")
     }
 
     var wallpaper: Wallpaper { Look.wallpaper(of: choice.wallpaper) }
 
     /// A file name with no folder in it, so a setting from elsewhere can't point outside.
     private nonisolated static func plainName(_ name: String) -> Bool {
-        !name.isEmpty && name != "." && name != ".." && !name.contains(where: { $0 == "/" || $0 == "\\" || $0 == ":" })
+        KeycoveCore.isPlainFileName(name: name)
     }
 
+    /// The person's own pictures: the first profile's where they always were, another profile's in its own folder (so they
+    /// go when it is removed).
     private var folder: URL {
-        let url = Shared.container.appendingPathComponent("backgrounds", isDirectory: true)
+        let base = Shared.profileId == Shared.firstProfile
+            ? Shared.container
+            : URL(fileURLWithPath: Shared.profile.folder, isDirectory: true)
+        let url = base.appendingPathComponent("backgrounds", isDirectory: true)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }
@@ -251,8 +308,8 @@ final class Look: ObservableObject {
 
     /// Takes a picture the person picked and shows it. Returns an error to show, or nil.
     func choosePicture(_ bytes: Data) -> String? {
-        if bytes.count > Look.maxPicture { return L("picture_too_large") }
-        guard let ext = Look.extensionOf(bytes) else { return L("picture_unknown") }
+        if UInt64(bytes.count) > Look.maxPicture { return L("picture_too_large") }
+        guard let ext = KeycoveCore.pictureExtension(head: Data(bytes.prefix(64))) else { return L("picture_unknown") }
         guard UIImage(data: bytes) != nil else { return L("picture_unreadable") }
         let name = "\(Look.customPrefix)\(Look.now()).\(ext)"
         guard savePicture(name: name, bytes: bytes) else { return L("picture_unreadable") }
@@ -260,24 +317,14 @@ final class Look: ObservableObject {
         return nil
     }
 
-    private nonisolated static func extensionOf(_ bytes: Data) -> String? {
-        func starts(_ magic: [UInt8]) -> Bool { bytes.count >= magic.count && Array(bytes.prefix(magic.count)) == magic }
-        if starts([0x89, 0x50, 0x4E, 0x47]) { return "png" }
-        if starts([0xFF, 0xD8, 0xFF]) { return "jpg" }
-        if starts([0x52, 0x49, 0x46, 0x46]), bytes.count > 12, String(data: bytes[8..<12], encoding: .ascii) == "WEBP" { return "webp" }
-        if starts([0x42, 0x4D]) { return "bmp" }
-        if starts([0x47, 0x49, 0x46, 0x38]) { return "gif" }
-        if starts([0x00, 0x00, 0x00]), bytes.count > 12, String(data: bytes[4..<12], encoding: .ascii)?.hasPrefix("ftyphei") == true { return "heic" }
-        return nil
-    }
-
-    private var imageCache: (wallpaper: Wallpaper, side: Int, image: UIImage)?
+    private var imageCache: (wallpaper: Wallpaper, light: Bool, side: Int, image: UIImage)?
 
     /// Where a picture's file is; nil for the clouds.
     func pictureURL(_ wallpaper: Wallpaper) -> URL? {
         switch wallpaper {
         case .photo(let id):
-            return Bundle.main.url(forResource: id, withExtension: "jpg", subdirectory: "backgrounds")
+            // Each has a light version for the light theme: a white veil over a dark picture only turns it grey.
+            return Bundle.main.url(forResource: KeycoveCore.lookPhotoFile(id: id, light: light), withExtension: nil, subdirectory: "backgrounds")
         case .custom(let name):
             return pictureFile(name)
         case .clouds:
@@ -291,9 +338,9 @@ final class Look: ObservableObject {
 
     /// The picture to draw, scaled down to about `maxSide` pixels. Kept for the next screen's first frame.
     func image(for wallpaper: Wallpaper, maxSide: Int) -> UIImage? {
-        if let cache = imageCache, cache.wallpaper == wallpaper, cache.side == maxSide { return cache.image }
+        if let cache = imageCache, cache.wallpaper == wallpaper, cache.light == light, cache.side == maxSide { return cache.image }
         guard let data = pictureData(wallpaper), let image = Look.downscaled(data, maxSide: maxSide) else { return nil }
-        imageCache = (wallpaper, maxSide, image)
+        imageCache = (wallpaper, light, maxSide, image)
         return image
     }
 
@@ -316,6 +363,8 @@ final class Look: ObservableObject {
     /// veil). Glass darkens more and text on the backdrop takes a stronger shadow as it rises, so light text stays readable
     /// on a bright picture while the default keeps its see-through look.
     var backdropLight: Double {
+        // The light theme has dark text: nothing to make up for.
+        if light { return 0 }
         let picture: Double
         switch wallpaper {
         case .clouds:
@@ -359,32 +408,37 @@ final class Look: ObservableObject {
         return total / Double(side * side)
     }
 
-    nonisolated static func sha256(_ bytes: Data) -> String {
-        SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
-    }
-
     // MARK: Sync
 
     /// The look as the shared sync engine reads it, or nil when it doesn't sync. (The engine hashes the picture itself.)
     var syncLook: SyncLook? {
-        guard sync else { return nil }
-        return SyncLook(
+        sync ? current : nil
+    }
+
+    /// This device's look as a sync file has it, whether or not it syncs.
+    private var current: SyncLook {
+        SyncLook(
             accent: choice.accent, wallpaper: choice.wallpaper, changedAt: choice.changedAt, pictureSha256: nil,
             pictureBlur: UInt8(clamping: choice.blur), pictureDim: UInt8(clamping: choice.dim),
-            hiddenKinds: choice.hiddenKinds
+            hiddenKinds: choice.hiddenKinds,
+            // The never-save list lives in the vault now, synced with the items: the look carries none.
+            neverSave: nil
         )
     }
 
-    /// Takes the vault's look from another device, its `changedAt` too. Without its picture here (`pictureReady` false) this
-    /// device's background stays; blur and dim stay when the file doesn't carry them.
+    /// Takes the vault's look from another device, its `changedAt` too, by the shared rule: an accent or background this
+    /// build doesn't know becomes the default; without its own picture here (`pictureReady` false) this device's
+    /// background stays; blur, dim and the lists stay when the file doesn't carry them.
     func adopt(_ remote: SyncLook, pictureReady: Bool) {
+        let taken = KeycoveCore.acceptRemoteLook(remote: remote, current: current, pictureReady: pictureReady)
         store(Choice(
-            accent: remote.accent,
-            wallpaper: pictureReady ? remote.wallpaper : choice.wallpaper,
-            changedAt: remote.changedAt,
-            blur: remote.pictureBlur.map { min(Int($0), 100) } ?? choice.blur,
-            dim: remote.pictureDim.map { min(Int($0), 100) } ?? choice.dim,
-            hiddenKinds: remote.hiddenKinds ?? choice.hiddenKinds
+            accent: taken.accent,
+            wallpaper: taken.wallpaper,
+            changedAt: taken.changedAt,
+            blur: taken.pictureBlur.map { Int($0) } ?? choice.blur,
+            dim: taken.pictureDim.map { Int($0) } ?? choice.dim,
+            // An older device's never-save list in its look goes into the vault (the sync engine does it), not here.
+            hiddenKinds: taken.hiddenKinds
         ))
     }
 
@@ -401,33 +455,29 @@ final class Look: ObservableObject {
 /// The accent and the colours made from it, as a value in the environment: a view that reads
 /// `@Environment(\.look)` redraws when the accent changes.
 struct LookColors: Equatable {
-    var accentId: String
+    let accentId: String
+    /// The light theme: the colours made from the accent are deeper (text) or paler (fills).
+    let light: Bool
 
     static let `default` = LookColors(accentId: "indigo")
 
-    private var rgb: UInt32 {
-        (Look.accents.first { $0.id == accentId } ?? Look.accents[0]).rgb
+    /// The colours, worked out once by the shared core (an unknown accent: the first one's).
+    private let palette: LookPalette
+
+    init(accentId: String, light: Bool = false) {
+        self.accentId = accentId
+        self.light = light
+        palette = KeycoveCore.lookPalette(accentId: accentId, light: light)
     }
 
-    private var hsl: HSL { HSL(rgb: rgb) }
-
-    /// The accent moved in hue, saturation and lightness, like the desktop's `shifted`.
-    func shifted(hue: Double, saturation: Double, _ lightness: (Double) -> Double) -> Color {
-        var value = hsl
-        value.h = (value.h + hue * 360).truncatingRemainder(dividingBy: 360)
-        if value.h < 0 { value.h += 360 }
-        value.s = min(max(value.s + saturation, 0), 1)
-        value.l = min(max(lightness(value.l), 0), 1)
-        return value.color
-    }
-
-    var accent: Color { Color(rgb: rgb) }
-    var accentEnd: Color { shifted(hue: 0.07, saturation: 0) { $0 } }
-    var accentText: Color { shifted(hue: 0, saturation: 0) { max($0, 0.8) } }
-    /// The base of the clouds, from the top left: the accent, greyed and dark.
-    var glow: Color { shifted(hue: 0, saturation: -0.4) { _ in 0.12 } }
-    /// A darker accent for filled areas.
-    var container: Color { shifted(hue: 0, saturation: -0.25) { _ in 0.2 } }
+    var accent: Color { Color(look: palette.accent) }
+    var accentEnd: Color { Color(look: palette.accentEnd) }
+    /// Light enough to read on the dark theme; dark enough on the light one.
+    var accentText: Color { Color(look: palette.accentText) }
+    /// The base of the clouds, from the top left: the accent, greyed and dark (pale on the light theme).
+    var glow: Color { Color(look: palette.glow) }
+    /// A deeper (on the light theme paler) accent for filled areas.
+    var container: Color { Color(look: palette.container) }
 
     var gradient: LinearGradient {
         LinearGradient(colors: [accent, accentEnd], startPoint: .topLeading, endPoint: .bottomTrailing)
@@ -501,5 +551,10 @@ extension Color {
     init(rgb: UInt32, opacity: Double = 1) {
         self.init(.sRGB, red: Double((rgb >> 16) & 0xFF) / 255, green: Double((rgb >> 8) & 0xFF) / 255,
                   blue: Double(rgb & 0xFF) / 255, opacity: opacity)
+    }
+
+    /// A colour of the look as the core worked it out, unrounded (as the app always drew them).
+    init(look color: LookColor) {
+        self.init(.sRGB, red: color.red, green: color.green, blue: color.blue, opacity: 1)
     }
 }

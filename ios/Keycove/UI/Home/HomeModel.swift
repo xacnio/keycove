@@ -1,8 +1,9 @@
 import SwiftUI
 import KeycoveCore
 
-// What home and the category lists share: the kinds, the categories, searching, sorting, and what a
-// row can do. (Android's `VaultHome.kt`, `home/Categories.kt`, `home/Tiles.kt`.)
+// What home and the category lists share: the kinds, the categories, and what a row can do. Which items a category,
+// a search and a sort take, how many each place holds and in what order the kinds come are the library's
+// (`listItems`, `homeCounts`), the same on every platform. (Android's `VaultHome.kt`, `home/Categories.kt`.)
 
 /// The kinds, as the library names and draws them; read once.
 enum HomeKinds {
@@ -38,12 +39,15 @@ func homeHueColor(_ hue: Float) -> Color {
 let homeFavoriteColor = Color(rgb: 0xF5C04A)
 let homeGeneratorColor = Color(rgb: 0x5ED8F0)
 
-/// What the home list shows, kept as a string: `all`, `fav`, `otp` (everything with a one-time code, as the desktop's
-/// Authenticator), `kind:<kind>`, `tag:<tag>`.
+/// What the home list shows, kept as the library's category key: `all`, `fav`, `otp` (everything with a one-time code, as the
+/// desktop's Authenticator), `kind:<kind>`, `tag:<path>` (a tag and the tags under it: `tag:Work` takes in `Work/Servers`),
+/// `archive`, `trash`. A key from elsewhere is made one of these by `KeycoveCore.normalizeCategory`.
 enum HomeCategory {
     static let all = "all"
     static let favorites = "fav"
     static let codes = "otp"
+    static let archive = "archive"
+    static let trash = "trash"
 
     static func kind(_ kind: String) -> String { "kind:\(kind)" }
     static func tag(_ tag: String) -> String { "tag:\(tag)" }
@@ -56,52 +60,11 @@ enum HomeCategory {
         category.hasPrefix("tag:") ? String(category.dropFirst(4)) : nil
     }
 
-    /// Accepts a route's category as the other screens write it: Android's strings, `favorites`, or a bare kind key.
-    static func normalized(_ category: String) -> String {
-        switch category {
-        case "", "all": return all
-        case "fav", "favorites": return favorites
-        case "otp", "codes": return codes
-        default:
-            if category.hasPrefix("kind:") || category.hasPrefix("tag:") { return category }
-            return HomeKinds.of(category) != nil ? kind(category) : all
-        }
-    }
-
-    static func accepts(_ category: String, _ item: Item) -> Bool {
-        if category == favorites { return item.favorite }
-        if category == codes { return item.hasTotp }
-        if let kind = kindOf(category) { return item.kind == kind }
-        if let tag = tagOf(category) { return item.tags.contains { $0.caseInsensitiveCompare(tag) == .orderedSame } }
-        return true
-    }
-
-    /// The desktop's sidebar order: logins, codes, passkeys, cards, identities, notes, …
-    private static let everyday = ["login", codes, "passkey", "card", "identity", "note", "document", "other"]
-
-    /// Kinds and codes that have items, in sidebar order: everyday first, then the technical ones.
-    static func groups(_ items: [Item]) -> (everyday: [String], technical: [String]) {
-        let present = Set(items.map(\.kind))
-        let anyCodes = items.contains { $0.hasTotp }
-        let first = HomeCategory.everyday
-            .filter { $0 == codes ? anyCodes : (present.contains($0) && $0 != "authenticator") }
-            .map { $0 == codes ? $0 : kind($0) }
-        let technical = HomeKinds.all.filter { $0.technical && present.contains($0.kind) }.map { kind($0.kind) }
-        return (first, technical)
-    }
-
-    /// Tags in use, sorted as the library sorts them (case-insensitive, first spelling kept).
-    static func tags(_ items: [Item]) -> [String] {
-        var seen: [String: String] = [:]
-        for item in items {
-            for tag in item.tags where seen[tag.lowercased()] == nil { seen[tag.lowercased()] = tag }
-        }
-        return seen.values.sorted { $0.lowercased() < $1.lowercased() }
-    }
-
     static func label(_ category: String) -> String {
         if category == favorites { return L("home_favorites") }
         if category == codes { return L("home_authenticator") }
+        if category == archive { return L("archive") }
+        if category == trash { return L("home_trash") }
         if let kind = kindOf(category) { return HomeKinds.of(kind)?.plural ?? kind }
         if let tag = tagOf(category) { return "#" + tag }
         return L("home_all_items")
@@ -110,15 +73,34 @@ enum HomeCategory {
     static func symbol(_ category: String) -> String {
         if category == favorites { return homeGlyph("Star") }
         if category == codes { return homeGlyph("Clock") }
+        if category == archive { return "archivebox" }
+        if category == trash { return homeGlyph("Trash") }
         if let kind = kindOf(category) { return homeKindSymbol(kind) }
-        if category.hasPrefix("tag:") { return homeGlyph("Tag") }
+        if let tag = tagOf(category) { return tagIconSymbol(KeycoveCore.tagIcon(path: tag)) }
         return homeGlyph("Grid")
+    }
+
+    /// The colour a tag category's icon is drawn in (`TagTint`); nil for any other category, or a tag with none.
+    static func tint(_ category: String) -> Color? {
+        tagOf(category).flatMap { TagTint.of(path: $0) }
     }
 
     // The list order, remembered across launches.
     static let sortUsed = "used"
     static let sortChanged = "changed"
     static let sortName = "name"
+    /// A list's own order, set by dragging its items (the library's `custom`, synced with the vault's settings). Only in a
+    /// list that can have one (`KeycoveCore.listOrderable`: Favorites and a tag's list); never kept as `sort`.
+    static let sortCustom = "custom"
+
+    /// The sorts every list offers; an orderable list adds `sortCustom`.
+    static let sorts = [sortUsed, sortChanged, sortName]
+    static let orderableSorts = sorts + [sortCustom]
+
+    /// The sorts a category's list offers.
+    static func sortOptions(for category: String) -> [String] {
+        KeycoveCore.listOrderable(category: category) ? orderableSorts : sorts
+    }
 
     static var sort: String {
         get { Shared.defaults.string(forKey: "home_sort") ?? sortUsed }
@@ -130,57 +112,68 @@ func homeSortLabel(_ sort: String) -> String {
     switch sort {
     case HomeCategory.sortName: return L("home_sort_name")
     case HomeCategory.sortChanged: return L("home_sort_changed")
+    case HomeCategory.sortCustom: return L("home_sort_custom")
     default: return L("home_sort_used")
     }
 }
 
-func homeSorted(_ items: [Item], _ sort: String) -> [Item] {
-    switch sort {
-    case HomeCategory.sortName:
-        // Each title lowered once, not on every comparison.
-        return items.map { ($0.title.lowercased(), $0) }.sorted { $0.0 < $1.0 }.map(\.1)
-    case HomeCategory.sortChanged:
-        return items.sorted { $0.updatedAt > $1.updatedAt }
-    default:
-        return items.sorted { homeRecency($0) > homeRecency($1) }
+/// The order a category's list opens in. A list that can have its own order (Favorites, a tag's: `listOrderable`): the
+/// sort picked in it while the app runs (not kept), else "Custom order" when it has a saved order (`listOrder`, the
+/// library's: only ids still in the list), else the lists' sort. Any other list: the lists' sort. (Main thread only.)
+enum HomeListSort {
+    /// The sorts picked in orderable lists, by lowercase category key (`fav`, `tag:<path>`).
+    private static var picked: [String: String] = [:]
+
+    static func sort(for category: String) -> String {
+        guard KeycoveCore.listOrderable(category: category) else { return HomeCategory.sort }
+        if let sort = picked[category.lowercased()] { return sort }
+        return KeycoveCore.listOrder(category: category) != nil ? HomeCategory.sortCustom : HomeCategory.sort
+    }
+
+    static func pick(_ sort: String, for category: String) {
+        guard KeycoveCore.listOrderable(category: category) else { return }
+        picked[category.lowercased()] = sort
     }
 }
 
-private func homeRecency(_ item: Item) -> Int64 {
-    item.usedAt > 0 ? item.usedAt : item.updatedAt
+/// A list's saved order changed (dragged here, or another device's came with a sync): the lists are read again.
+@MainActor
+final class HomeListOrders: ObservableObject {
+    static let shared = HomeListOrders()
+    @Published private(set) var revision = 0
+
+    func changed() {
+        revision += 1
+    }
 }
 
-/// The `count` most recently used, in that order, without sorting the whole vault.
-func homeRecent(_ items: [Item], count: Int) -> [Item] {
-    var best: [Item] = []
-    for item in items {
-        let recency = homeRecency(item)
-        if best.count == count, let last = best.last, homeRecency(last) >= recency { continue }
-        let index = best.firstIndex { homeRecency($0) < recency } ?? best.count
-        best.insert(item, at: index)
-        if best.count > count { best.removeLast() }
-    }
-    return best
+/// A category's items as the library lists them: searched (every word somewhere; case, accents and Turkish i's folded),
+/// narrowed by the card filter, sorted. Empty while the vault is locked. One call for the whole list, never one per row.
+func homeList(category: String, query: String = "", sort: String, cardFilter: String = "all", limit: Int? = nil) -> [Item] {
+    let filter = ListFilter(category: category, query: query, sort: sort, cardFilter: cardFilter, limit: limit.map { UInt32($0) })
+    return (try? KeycoveCore.listItems(filter: filter)) ?? []
 }
 
 /// What a category list shows, worked out once for what it depends on and kept: the list's view is drawn again for many
-/// reasons (a push, the search bar, a sheet), and filtering, sorting and grouping a large vault each time made it stutter.
+/// reasons (a push, the search bar, a sheet), and asking the library and grouping a large vault each time made it stutter.
 @MainActor
 final class HomeListMemo: ObservableObject {
     enum Layout: Equatable { case sites, cards, grid }
 
     struct Input: Equatable {
+        /// The session's list the result was read for: not filtered here, but when it changes the vault did, and the
+        /// library is asked again.
         var items: [Item]
         var category: String
         var filter: String
         var sort: String
         var cardFilter: HomeCardFilter
         var layout: Layout
-    }
-
-    struct CardGroup {
-        let name: String
-        let items: [Item]
+        /// `sites`: the logins of a site with more than one in the list under one row (`HomeSiteGrouping`); off, every
+        /// item on its own row.
+        var groupSites = true
+        /// `HomeListOrders.revision`: a list's saved order changes no item, but the `custom` sort lists by it.
+        var orderRevision = 0
     }
 
     struct Output {
@@ -190,8 +183,8 @@ final class HomeListMemo: ObservableObject {
         var shown: [Item] = []
         /// `sites`: the rows with each site's logins together.
         var entries: [HomeSiteEntry] = []
-        /// `cards`: by bank.
-        var groups: [CardGroup] = []
+        /// `cards`: by bank (the library's grouping: names trimmed, any case, A–Z, the unnamed last).
+        var groups: [KeycoveCore.CardGroup] = []
     }
 
     private var last: (input: Input, output: Output)?
@@ -200,100 +193,105 @@ final class HomeListMemo: ObservableObject {
         // Comparing the item lists is quick when they are the same list, as they are unless the vault changed.
         if let last, last.input == input { return last.output }
         var output = Output()
-        let inCategory = input.category == HomeCategory.all ? input.items : input.items.filter { HomeCategory.accepts(input.category, $0) }
-        output.categoryEmpty = inCategory.isEmpty
-        let kept = inCategory.filter { input.cardFilter.keeps($0) && $0.homeMatches(input.filter) }
-        output.shown = homeSorted(kept, input.sort)
+        output.shown = homeList(category: input.category, query: input.filter, sort: input.sort, cardFilter: input.cardFilter.key)
+        if input.filter.trimmingCharacters(in: .whitespaces).isEmpty && input.cardFilter == .all {
+            output.categoryEmpty = output.shown.isEmpty
+        } else {
+            // Searching or filtering: whether the category holds anything at all, asked for one item only.
+            output.categoryEmpty = homeList(category: input.category, sort: input.sort, limit: 1).isEmpty
+        }
         switch input.layout {
-        case .sites: output.entries = HomeSiteEntry.group(output.shown)
-        case .cards: output.groups = Self.group(output.shown)
+        case .sites: output.entries = HomeSiteEntry.group(output.shown, bySite: input.groupSites)
+        case .cards: output.groups = KeycoveCore.groupCards(items: output.shown)
         case .grid: break
         }
         last = (input, output)
         return output
     }
-
-    /// Grouped by issuer, banks A–Z with the unnamed last; each group keeps the list's order.
-    private static func group(_ cards: [Item]) -> [CardGroup] {
-        var order: [String] = []
-        var byName: [String: [Item]] = [:]
-        for item in cards {
-            let name = item.card?.issuer?.trimmingCharacters(in: .whitespaces) ?? ""
-            if byName[name] == nil { order.append(name) }
-            byName[name, default: []].append(item)
-        }
-        let named = order.filter { !$0.isEmpty }.sorted { $0.lowercased() < $1.lowercased() }
-        let names = named + (order.contains("") ? [""] : [])
-        return names.map { CardGroup(name: $0, items: byName[$0] ?? []) }
-    }
 }
 
-/// How many items each place of home holds, and the tags and kinds in use: counted in one pass over the vault when it
-/// changes, not once per tile on every redraw.
+/// Whether the lists put the logins of one site under one row that opens in place ("Group accounts of the same site", on
+/// by default): this device's choice, kept with the app's other list choices (not synced with the look).
+enum HomeSiteGrouping {
+    static let key = "list_group_sites"
+}
+
+/// Whether the category grid leaves out the kinds with no items ("Hide empty categories", on by default on phones): this
+/// device's choice, not synced with the look. The kinds the person hid (`Look.hidesKind`) stay out either way.
+enum HomeEmptyKinds {
+    static let key = "home_hide_empty_kinds"
+
+    /// Every category in the order the apps list them, empty or not (the everyday ones with `otp`, then the technical).
+    static let order: (everyday: [String], technical: [String]) = {
+        let order = KeycoveCore.categoryOrder()
+        return (order.everyday, order.technical)
+    }()
+}
+
+/// How many items each place of home holds, the kinds in use in the order every app lists them, the tags, and what was
+/// used last: read from the library in one pass when the vault changes (the session's list is the sign), not once per tile
+/// on every redraw. `items` is that list.
 @MainActor
 enum HomeOverview {
     private static var items: [Item] = []
     private static var counted = false
-    private static var counts: [String: Int] = [:]
-    private static var tagList: [String] = []
-    private static var kindGroups: (everyday: [String], technical: [String]) = ([], [])
+    private static var counts = HomeCounts(counts: [:], everyday: [], technical: [], locked: 0, tags: [])
+    /// Each tag's count by its lowercase path.
+    private static var tagCounts: [String: Int] = [:]
+    private static var recentItems: [Item] = []
 
     private static func update(_ next: [Item]) {
         if counted && next == items { return }
         items = next
         counted = true
-        var counts: [String: Int] = [HomeCategory.all: next.count, HomeCategory.favorites: 0, HomeCategory.codes: 0]
-        for item in next {
-            if item.favorite { counts[HomeCategory.favorites, default: 0] += 1 }
-            if item.hasTotp { counts[HomeCategory.codes, default: 0] += 1 }
-            counts[HomeCategory.kind(item.kind), default: 0] += 1
-            for tag in Set(item.tags.map { $0.lowercased() }) { counts["tag:" + tag, default: 0] += 1 }
-        }
-        Self.counts = counts
-        tagList = HomeCategory.tags(next)
-        kindGroups = HomeCategory.groups(next)
+        counts = (try? KeycoveCore.homeCounts()) ?? HomeCounts(counts: [:], everyday: [], technical: [], locked: 0, tags: [])
+        tagCounts = Dictionary(counts.tags.map { ($0.path.lowercased(), Int($0.count)) }, uniquingKeysWith: { first, _ in first })
+        recentItems = homeList(category: HomeCategory.all, sort: HomeCategory.sortUsed, limit: 5)
+    }
+
+    /// Read again on the next ask though the items are the same: something it holds besides them changed (a tag's icon).
+    static func forget() {
+        counted = false
     }
 
     static func count(_ category: String, in items: [Item]) -> Int {
         update(items)
-        if let tag = HomeCategory.tagOf(category) { return counts["tag:" + tag.lowercased()] ?? 0 }
-        if let found = counts[category] { return found }
-        return items.filter { HomeCategory.accepts(category, $0) }.count
+        if let tag = HomeCategory.tagOf(category) { return tagCounts[tag.lowercased()] ?? 0 }
+        return Int(counts.counts[category] ?? 0)
     }
 
-    static func tags(_ items: [Item]) -> [String] {
+    /// The tags in use as a tree, depth first, each counting the items under it too.
+    static func tags(_ items: [Item]) -> [TagNode] {
         update(items)
-        return tagList
+        return counts.tags
     }
 
+    /// The categories with items: the everyday ones (`otp` among them), then the technical kinds.
     static func groups(_ items: [Item]) -> (everyday: [String], technical: [String]) {
         update(items)
-        return kindGroups
+        return (counts.everyday, counts.technical)
+    }
+
+    /// The five items used last (an item never used counts from its last change), most recent first.
+    static func recent(_ items: [Item]) -> [Item] {
+        update(items)
+        return recentItems
     }
 }
 
-extension Item {
-    /// Whether the item fits a search: title, subtitle, sites, apps and tags.
-    func homeMatches(_ query: String) -> Bool {
-        let words = query.lowercased().split(separator: " ").map(String.init).filter { !$0.isEmpty }
-        if words.isEmpty { return true }
-        let haystack = HomeSearchText.of(self)
-        return words.allSatisfy { haystack.contains($0) }
-    }
-
-    /// The site's name for the row's second line: the host without `www.`.
-    var homeHost: String {
-        guard let first = urls.first else { return "" }
-        var text = first.components(separatedBy: "://").last ?? first
-        text = text.components(separatedBy: "/").first ?? text
-        text = text.components(separatedBy: "?").first ?? text
-        return text.hasPrefix("www.") ? String(text.dropFirst(4)) : text
-    }
-}
-
-/// Which cards the card list shows, as on the desktop.
+/// Which cards the card list shows, as on the desktop; the library decides which cards each keeps.
 enum HomeCardFilter: CaseIterable {
     case all, credit, debit, virtual
+
+    /// The library's key (`ListFilter.cardFilter`).
+    var key: String {
+        switch self {
+        case .all: return "all"
+        case .credit: return "credit"
+        case .debit: return "debit"
+        case .virtual: return "virtual"
+        }
+    }
 
     var label: String {
         switch self {
@@ -301,16 +299,6 @@ enum HomeCardFilter: CaseIterable {
         case .credit: return L("home_card_credit")
         case .debit: return L("home_card_debit")
         case .virtual: return L("home_card_virtual")
-        }
-    }
-
-    func keeps(_ item: Item) -> Bool {
-        guard let card = item.card else { return self == .all }
-        switch self {
-        case .all: return true
-        case .credit: return card.kind == "credit" || card.kind == "charge"
-        case .debit: return card.kind == "debit" || card.kind == "prepaid"
-        case .virtual: return card.virtualCard == true
         }
     }
 }
@@ -337,6 +325,9 @@ final class HomePlaces: ObservableObject {
 
     @Published private(set) var section = HomeSectionInfo.off
     @Published private(set) var trashCount = 0
+    /// The items whose renewal reminder is `due` or `soon`, by id, for the rows' clock mark. Reading them opens the
+    /// items' secrets (when the password last changed), so it is done here, off the main thread.
+    @Published private(set) var renewals: [String: String] = [:]
 
     private var reading = false
     private var again = false
@@ -345,6 +336,15 @@ final class HomePlaces: ObservableObject {
     private init() {
         // `$all` tells before the list changes; the vault itself has changed by then.
         watch = Session.shared.$all.sink { [weak self] _ in self?.refresh() }
+    }
+
+    /// The `due` and `soon` reminders by item id. Any thread.
+    nonisolated static func renewalStates() -> [String: String] {
+        var states: [String: String] = [:]
+        for found in (try? KeycoveCore.renewals()) ?? [] where found.renewal.state != "later" {
+            states[found.item.id] = found.renewal.state
+        }
+        return states
     }
 
     func refresh() {
@@ -356,10 +356,12 @@ final class HomePlaces: ObservableObject {
         Task.detached(priority: .utility) {
             let section = HomeSectionInfo.read()
             let count = (try? KeycoveCore.trashedItems().count) ?? 0
+            let renewals = HomePlaces.renewalStates()
             await MainActor.run {
                 let places = HomePlaces.shared
                 if section != places.section { places.section = section }
                 if count != places.trashCount { places.trashCount = count }
+                if renewals != places.renewals { places.renewals = renewals }
                 places.reading = false
                 if places.again {
                     places.again = false
@@ -403,6 +405,30 @@ enum HomeActions {
         }
     }
 
+    /// Into the archive or back out of it, with a word to say so.
+    static func setArchived(_ item: Item, _ archived: Bool) {
+        do {
+            _ = try KeycoveCore.setItemsArchived(ids: [item.id], archived: archived)
+            Session.shared.reload()
+            Toaster.shared.show(L(archived ? "archived_toast" : "unarchived_toast"))
+        } catch {
+            Toaster.shared.show(describe(error))
+        }
+    }
+
+    /// Adds a tag to these items (the library's `bulkApply`, synced as every change is) and says to how many it was added
+    /// (one that had it already is not counted).
+    static func addTag(_ tag: String, to ids: [String]) {
+        guard !ids.isEmpty else { return }
+        do {
+            let changed = try KeycoveCore.bulkApply(ids: ids, action: "add_tag", tag: tag)
+            Session.shared.reload()
+            Toaster.shared.show(Lp("tag_pick_added", Int(changed)))
+        } catch {
+            Toaster.shared.show(describe(error))
+        }
+    }
+
     enum Copy { case username, password, code }
 
     /// Copies one of the item's secrets; using it counts as use, so it rises in "Recently used".
@@ -431,21 +457,5 @@ enum HomeActions {
         } catch {
             Toaster.shared.show(describe(error))
         }
-    }
-}
-
-/// Each item's search text, lowercased once and kept until the item changes: a search filters every item on each key.
-enum HomeSearchText {
-    private static let cache = NSCache<NSString, NSString>()
-
-    static func of(_ item: Item) -> String {
-        let key = "\(item.id)|\(item.updatedAt)" as NSString
-        if let text = cache.object(forKey: key) { return text as String }
-        var text = item.title.lowercased() + " " + item.subtitle.lowercased()
-        for url in item.urls { text += " " + url.lowercased() }
-        for package in item.packages { text += " " + package.lowercased() }
-        for tag in item.tags { text += " " + tag.lowercased() }
-        cache.setObject(text as NSString, forKey: key)
-        return text
     }
 }

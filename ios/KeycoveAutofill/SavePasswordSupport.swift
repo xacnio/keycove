@@ -24,21 +24,19 @@ enum SavePasswordSupport {
 
 /// What the system wants saved, as plain text.
 struct SavePasswordDraft {
+    /// What the page called the login; empty: the core names a new one (the site's name), once the vault is open.
     var title: String
     var username: String
     var password: String
     /// A web address (`https://example.com`); empty for a request that names no site.
     var website: String
 
-    /// The site's host, for finding the logins the vault already has for it.
+    /// The site's host as every screen shows it (the core's `hostOf`: no `www.`, port or path); nil for no site.
     var host: String? { Self.host(of: website) }
 
     static func host(of website: String) -> String? {
-        let text = website.trimmingCharacters(in: .whitespaces)
-        guard !text.isEmpty else { return nil }
-        let host = URLComponents(string: text)?.host ?? URLComponents(string: "https://" + text)?.host
-        guard let host, !host.isEmpty else { return nil }
-        return host
+        let host = KeycoveCore.hostOf(url: website.trimmingCharacters(in: .whitespaces))
+        return host.isEmpty ? nil : host
     }
 
     /// `title` is whatever the page called the login, if anything; `identifier` is the site the request names (a domain or an address).
@@ -46,54 +44,20 @@ struct SavePasswordDraft {
         let site = identifier.trimmingCharacters(in: .whitespaces)
         var website = site
         if isDomain, !site.isEmpty, !site.contains("://") { website = "https://" + site }
-        var name = (title ?? "").trimmingCharacters(in: .whitespaces)
-        if name.isEmpty, !website.isEmpty { name = KeycoveCore.siteName(url: website) }
+        let name = (title ?? "").trimmingCharacters(in: .whitespaces)
         return SavePasswordDraft(title: name, username: user, password: password, website: website)
     }
 }
 
-/// The vault side of a save: look for a login with the same site and username, then write.
-enum SavePasswordStore {
-    struct Existing {
-        var id: String
-        var password: String
-    }
-
-    /// The login for this site with this username, if the vault has one (so the new password updates it instead of making a twin).
-    static func existing(username: String, website: String) -> Existing? {
-        guard let host = SavePasswordDraft.host(of: website) else { return nil }
-        let wanted = username.trimmingCharacters(in: .whitespaces).lowercased()
-        let candidates = (try? KeycoveCore.findLogins(webDomain: host, packageName: nil)) ?? []
-        for item in candidates where item.kind == "login" && !item.trashed {
-            guard let full = try? KeycoveCore.itemFull(id: item.id) else { continue }
-            if full.input.username.trimmingCharacters(in: .whitespaces).lowercased() == wanted {
-                return Existing(id: item.id, password: full.input.password)
-            }
-        }
-        return nil
-    }
-
-    /// Adds a login, or sets the password of `id`. (The app's AutoFill list of logins follows the vault the next time the app opens
-    /// it: `AutofillIdentities` runs there, not in this process.)
-    static func save(title: String, username: String, password: String, website: String, updating id: String?) throws {
-        if let id {
-            var input = try KeycoveCore.itemFull(id: id).input
-            input.password = password
-            _ = try KeycoveCore.saveItem(input: input)
-        } else {
-            var input = try KeycoveCore.newItem(kind: "login")
-            input.title = title
-            input.username = username
-            input.password = password
-            if !website.isEmpty { input.urls = [website] }
-            _ = try KeycoveCore.saveItem(input: input)
-        }
-    }
-}
+// The vault side of a save is `SaveLogin` (Shared/SaveLogin.swift), the Share sheet's too: the core's rules, the same on
+// every app. A login for the site with the same username (trimmed, any case) gets the new password; a new login is offered
+// unless its site is on the vault's never-save list; a request with no site at all makes a login with only a name. (The
+// app's AutoFill list of logins follows the vault the next time the app opens it: `AutofillIdentities` runs there, not in
+// this process.)
 
 // MARK: - The sheet
 
-/// The form behind the sheet: the draft, editable, and the save.
+/// The form behind the sheet: the draft, editable, and the save. The vault is asked off the main thread.
 @MainActor
 final class SaveModel: ObservableObject {
     @Published var title: String
@@ -102,9 +66,14 @@ final class SaveModel: ObservableObject {
     @Published var website: String
     @Published var error: String?
     @Published private(set) var busy = false
-    @Published private(set) var existing: SavePasswordStore.Existing?
+    /// What the core offers for what the form holds now; nil until the vault is open.
+    @Published private(set) var offer: SaveOffer?
 
     private var ready = false
+    /// The website, username and password `offer` answers.
+    private var offered: [String] = []
+    /// The question about the form as it is now, while the person types (a burst of keys asks once).
+    private var asking: Task<Void, Never>?
     private let done: () -> Void
     private let cancel: () -> Void
 
@@ -117,36 +86,107 @@ final class SaveModel: ObservableObject {
         self.cancel = cancel
     }
 
-    /// The vault already holds this very password for this login: nothing to write.
-    var unchanged: Bool { existing.map { $0.password == password } ?? false }
+    /// A login for this site with this username exists: saving updates its password.
+    var updates: Bool { offer?.action == "update" }
 
-    /// The vault is open: from now on look for an existing login.
-    func opened() {
-        ready = true
-        refreshMatch()
+    /// The vault already holds this very password for this login: nothing to write.
+    var unchanged: Bool { offer?.action == "same" }
+
+    /// A new login on a site the person said never to save logins for: nothing is written.
+    var refused: Bool { offer?.action == "never" }
+
+    /// A new login for a site: "Never ask on this site" is offered with it.
+    var canNeverAsk: Bool { offer?.action == "add" && offer?.site != nil }
+
+    /// The username field is empty (none was caught, or it was cleared): the person may type it.
+    var noUsername: Bool { username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    /// The site the notice names: the never-save list's entry, else the address's host.
+    var site: String {
+        if refused, let site = offer?.site { return site }
+        return SavePasswordDraft.host(of: website) ?? website
     }
 
+    /// The vault is open: from now on ask the core what saving would do.
+    func opened() {
+        ready = true
+        Task {
+            // A never-save list from before it moved into the vault goes there first, so the offer counts it.
+            await Task.detached(priority: .userInitiated) { Shared.moveNeverSaveIntoVault() }.value
+            await ask()
+            // A new login's name, when the page gave none: the core's (the site's name, as its other logins are grouped).
+            if title.trimmingCharacters(in: .whitespaces).isEmpty, let first = offer, first.action == "add" {
+                title = first.title
+            }
+        }
+    }
+
+    /// The form changed: asks again in a moment.
     func refreshMatch() {
         guard ready else { return }
-        existing = SavePasswordStore.existing(username: username, website: website)
+        asking?.cancel()
+        asking = Task {
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled else { return }
+            await ask()
+        }
+    }
+
+    /// Asks the core, off the main thread, what saving what the form holds now would do.
+    private func ask() async {
+        let (site, user, secret) = (website, username, password)
+        let next = await Task.detached(priority: .userInitiated) {
+            SaveLogin.offer(address: site, username: user, password: secret)
+        }.value
+        // Typed on meanwhile: the newer question's answer is the one to show.
+        guard site == website, user == username, secret == password else { return }
+        offer = next
+        offered = [site, user, secret]
     }
 
     func dismiss() { cancel() }
 
     func save() async {
         guard !busy else { return }
-        if unchanged {
-            done()
-            return
+        // The button says Close for these, when the offer is about what the form holds (not typed over a moment ago).
+        if offered == [website, username, password] {
+            if unchanged {
+                done()
+                return
+            }
+            if refused {
+                cancel()
+                return
+            }
         }
         busy = true
         error = nil
-        let (name, user, secret, site, id) = (title, username, password, website, existing?.id)
+        let (name, user, secret, site) = (title, username, password, website)
         do {
-            try await Task.detached(priority: .userInitiated) {
-                try SavePasswordStore.save(title: name, username: user, password: secret, website: site, updating: id)
+            let result = try await Task.detached(priority: .userInitiated) {
+                try SaveLogin.save(address: site, title: name, username: user, password: secret)
             }.value
-            done()
+            if result.action == "refused" {
+                // Nothing was written (the site went on the never-save list meanwhile): the form, asked again, says so.
+                await ask()
+            } else {
+                done()
+            }
+        } catch {
+            self.error = describe(error)
+        }
+        busy = false
+    }
+
+    /// "Never ask on this site": the site goes on the vault's never-save list (every device's, once synced) and the sheet
+    /// closes with nothing saved.
+    func neverAsk() async {
+        guard !busy, canNeverAsk, let site = offer?.site else { return }
+        busy = true
+        error = nil
+        do {
+            try await Task.detached(priority: .userInitiated) { try SaveLogin.neverAsk(site: site) }.value
+            cancel()
         } catch {
             self.error = describe(error)
         }
@@ -206,15 +246,19 @@ struct SaveRoot: View {
 private struct SaveForm: View {
     @ObservedObject var model: SaveModel
     @State private var shown = false
+    @FocusState private var usernameFocused: Bool
 
     var body: some View {
         ScrollView {
             VStack(spacing: 14) {
-                if model.existing != nil {
-                    notice(L(model.unchanged ? "ios_save_same" : "ios_save_exists", SavePasswordDraft.host(of: model.website) ?? model.website))
+                if model.unchanged && model.noUsername {
+                    // No username, and a login for the page already has this password: nothing to save.
+                    notice(L("ios_save_unchanged"))
+                } else if model.updates || model.unchanged || model.refused {
+                    notice(L(model.refused ? "ios_save_never" : (model.unchanged ? "ios_save_same" : "ios_save_exists"), model.site))
                 }
                 field(L("ios_save_name"), text: $model.title)
-                field(L("ios_save_username"), text: $model.username, content: .username, keyboard: .emailAddress)
+                usernameField
                 passwordField
                 field(L("ios_save_website"), text: $model.website, content: .URL, keyboard: .URL)
 
@@ -238,19 +282,63 @@ private struct SaveForm: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!canSave)
+
+                if model.canNeverAsk {
+                    // Leaves this site out of save offers from now on (the vault's list, on every device); nothing is saved.
+                    Button {
+                        Task { await model.neverAsk() }
+                    } label: {
+                        Text(L("never_save_here"))
+                            .font(.callout)
+                            .foregroundStyle(SaveStyle.dim)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(model.busy)
+                }
             }
             .padding(20)
         }
         .onChangeCompat(of: model.username) { _, _ in model.refreshMatch() }
         .onChangeCompat(of: model.website) { _, _ in model.refreshMatch() }
         .onChangeCompat(of: model.password) { _, _ in model.refreshMatch() }
+        .task {
+            // No username was caught: the cursor waits in its field (a moment after the sheet appears, or focus is lost).
+            guard model.noUsername else { return }
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            if model.noUsername { usernameFocused = true }
+        }
+    }
+
+    /// The username, with a word under it while it is empty (unless there is nothing to save anyway).
+    private var usernameField: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            fieldBox(L("ios_save_username")) {
+                TextField("", text: $model.username)
+                    .font(Font.body)
+                    .foregroundStyle(SaveStyle.text)
+                    .keyboardType(.emailAddress)
+                    .textContentType(.username)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .focused($usernameFocused)
+            }
+            if model.noUsername && !model.unchanged {
+                Text(L("save_username_missing"))
+                    .font(.footnote)
+                    .foregroundStyle(SaveStyle.dim)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 4)
+            }
+        }
     }
 
     private var canSave: Bool { !model.password.isEmpty && !model.busy }
 
     private var buttonTitle: String {
-        if model.unchanged { return L("close") }
-        return L(model.existing == nil ? "ios_save_button" : "ios_save_update_button")
+        if model.unchanged || model.refused { return L("close") }
+        return L(model.updates ? "ios_save_update_button" : "ios_save_button")
     }
 
     private func notice(_ text: String) -> some View {
@@ -295,8 +383,7 @@ private struct SaveForm: View {
         content: UITextContentType? = nil,
         keyboard: UIKeyboardType = .default
     ) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(label).font(.caption).foregroundStyle(SaveStyle.mute)
+        fieldBox(label) {
             TextField("", text: text)
                 .font(Font.body)
                 .foregroundStyle(SaveStyle.text)
@@ -304,6 +391,14 @@ private struct SaveForm: View {
                 .textContentType(content)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
+        }
+    }
+
+    /// A labelled input in the sheet's look.
+    private func fieldBox<Input: View>(_ label: String, @ViewBuilder input: () -> Input) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(label).font(.caption).foregroundStyle(SaveStyle.mute)
+            input()
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(SaveStyle.field))
@@ -361,19 +456,36 @@ extension CredentialProviderViewController {
             fail(.userInteractionRequired)
             return
         }
+        let noUsername = draft.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         Task { @MainActor in
+            if noUsername {
+                // No username was caught: the sheet lets the person type one. Unless a login for the page already has this
+                // password, when there is nothing to save.
+                let offer = await Task.detached(priority: .userInitiated) { () -> SaveOffer? in
+                    SaveLogin.offer(address: draft.website, username: "", password: draft.password)
+                }.value
+                if offer?.action == "same" {
+                    finishSavePassword()
+                } else {
+                    fail(.userInteractionRequired)
+                }
+                return
+            }
             do {
-                let existing = SavePasswordStore.existing(username: draft.username, website: draft.website)
-                if existing?.password != draft.password {
-                    try await Task.detached(priority: .userInitiated) {
-                        try SavePasswordStore.save(
-                            title: draft.title,
-                            username: draft.username,
-                            password: draft.password,
-                            website: draft.website,
-                            updating: existing?.id
-                        )
-                    }.value
+                // One call by the shared path, off the main thread: it writes nothing when the login already has this
+                // password, or for a new login on a never-save site (or an empty password).
+                let result = try await Task.detached(priority: .userInitiated) { () throws -> SaveResult in
+                    Shared.moveNeverSaveIntoVault()
+                    return try SaveLogin.save(
+                        address: draft.website,
+                        title: draft.title,
+                        username: draft.username,
+                        password: draft.password
+                    )
+                }.value
+                if result.action == "refused" {
+                    fail(.userCanceled)
+                    return
                 }
                 finishSavePassword()
             } catch {

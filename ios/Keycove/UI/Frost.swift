@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import CoreImage
+import KeycoveCore
 
 // The backdrop drawn once into pictures, and the panes of glass that show it blurred without blurring anything live.
 //
@@ -29,6 +30,8 @@ final class BackdropArt: ObservableObject {
     nonisolated static let frostBlur: CGFloat = 26
     /// The grey the thin material lays over what it blurs, in its dark look (measured against it on screen).
     nonisolated static let frostTint = UIColor(white: 0.27, alpha: 0.40)
+    /// The light theme's: milky white.
+    nonisolated static let lightFrostTint = UIColor(white: 1, alpha: 0.45)
 
     private var ready: [String: BackdropPictures] = [:]
     /// The order the pictures were made in, to drop the oldest.
@@ -56,7 +59,7 @@ final class BackdropArt: ObservableObject {
     private func lookKey() -> String {
         let look = Look.shared
         let choice = look.choice
-        return "\(choice.wallpaper)|\(choice.accent)|\(choice.blur)|\(choice.dim)|\(look.pictureVersion)"
+        return "\(choice.wallpaper)|\(choice.accent)|\(choice.blur)|\(choice.dim)|\(look.pictureVersion)|\(look.light)"
     }
 
     /// The pictures for a screen of `size` in the current look, or nil while they are drawn (then they are asked for, and
@@ -134,7 +137,8 @@ final class BackdropArt: ObservableObject {
         var clouds: [Cloud] = []
         var picture: URL?
         var pictureBlur: Int = 0
-        var dim: Int = 0
+        var veil: LookVeil?
+        var light = false
 
         @MainActor
         init(size: CGSize, scale: CGFloat) {
@@ -142,6 +146,7 @@ final class BackdropArt: ObservableObject {
             self.size = size
             self.scale = scale
             background = UIColor(Palette.background).cgColor
+            light = look.light
             switch look.wallpaper {
             case .clouds(let id):
                 let colors = look.colors
@@ -158,7 +163,7 @@ final class BackdropArt: ObservableObject {
             case .photo, .custom:
                 picture = look.pictureURL(look.wallpaper)
                 pictureBlur = look.choice.blur
-                dim = look.choice.dim
+                veil = BackdropArt.veil(dim: look.choice.dim, light: look.light, own: look.isOwnPicture)
             }
         }
     }
@@ -197,7 +202,7 @@ final class BackdropArt: ObservableObject {
         guard let shrunkImage = shrunk.cgImage, let blurredSmall = blur(shrunkImage, radius: frostBlur * frostScale) else { return nil }
         let tinted = render(size: small, scale: 1) { context in
             UIImage(cgImage: blurredSmall).draw(in: CGRect(origin: .zero, size: small))
-            context.setFillColor(frostTint.cgColor)
+            context.setFillColor((recipe.light ? lightFrostTint : frostTint).cgColor)
             context.fill(CGRect(origin: .zero, size: small))
         }
         guard let frost = tinted.cgImage else { return nil }
@@ -253,12 +258,18 @@ final class BackdropArt: ObservableObject {
         return blur(placedImage, radius: radius * scale) ?? placedImage
     }
 
-    /// The dark veil over a picture, a little darker at the bottom.
+    /// The veil over a picture dimmed by `dim` percent, by the shared rule: a gradient a little darker at the bottom,
+    /// black (`shade` 0), or white on the light theme: Keycove's own pictures have light versions and need little of it;
+    /// one of the person's own (`own`) may be dark, so it starts thicker, as dark text needs a light ground. nil at 0.
+    nonisolated static func veil(dim: Int, light: Bool, own: Bool) -> LookVeil? {
+        KeycoveCore.lookVeil(dim: UInt8(clamping: dim), light: light, own: own)
+    }
+
     private nonisolated static func veil(_ recipe: Recipe, in context: CGContext, rect: CGRect) {
-        let dim = CGFloat(recipe.dim) / 100
-        guard dim > 0,
-              let top = CGColor(colorSpace: colorSpace, components: [0, 0, 0, dim * 0.84]),
-              let bottom = CGColor(colorSpace: colorSpace, components: [0, 0, 0, min(dim * 1.16, 1)]),
+        guard let shades = recipe.veil else { return }
+        let shade = CGFloat(shades.shade)
+        guard let top = CGColor(colorSpace: colorSpace, components: [shade, shade, shade, CGFloat(shades.top)]),
+              let bottom = CGColor(colorSpace: colorSpace, components: [shade, shade, shade, CGFloat(shades.bottom)]),
               let gradient = CGGradient(colorsSpace: colorSpace, colors: [top, bottom] as CFArray, locations: [0, 1]) else { return }
         context.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 0, y: rect.height), options: [])
     }

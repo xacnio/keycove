@@ -2,16 +2,25 @@ import SwiftUI
 import ImageIO
 import KeycoveCore
 
-/// Accent colour, app icon, background and whether the look follows the vault to other devices.
+/// Theme, accent colour, app icon, background and whether the look follows the vault to other devices.
 /// (Android's `LookSettings.kt`; the desktop has the same choices.)
 struct AppearanceSettingsPage: View {
     @ObservedObject private var lookModel = Look.shared
     @Environment(\.look) private var colors
     @State private var icon: AppIcons.Icon?
+    /// A site's logins under one row in the lists (`HomeSiteGrouping`).
+    @AppStorage(HomeSiteGrouping.key, store: Shared.defaults) private var groupSites = true
+    /// Kinds with no items out of the category grid (`HomeEmptyKinds`).
+    @AppStorage(HomeEmptyKinds.key, store: Shared.defaults) private var hideEmptyKinds = true
 
     var body: some View {
         PrefPage(title: L("section_appearance")) {
             PrefIntro(L("settings_appearance_intro"))
+
+            VStack(alignment: .leading, spacing: 6) {
+                SectionLabel(L("theme"))
+                themePanel
+            }
 
             VStack(alignment: .leading, spacing: 6) {
                 SectionLabel(L("accent_colour"))
@@ -28,6 +37,27 @@ struct AppearanceSettingsPage: View {
                 backgroundPanel
             }
 
+            // How the lists show items: this device's choice, not synced with the look.
+            VStack(alignment: .leading, spacing: 6) {
+                SectionLabel(L("home_items"))
+                Panel {
+                    PrefSwitchRow(
+                        title: L("list_group_sites"),
+                        symbol: "rectangle.stack",
+                        tint: PrefHue.appearance,
+                        isOn: $groupSites
+                    )
+                    PrefDivider()
+                    PrefSwitchRow(
+                        title: L("settings_hide_empty_kinds"),
+                        subtitle: L("settings_hide_empty_kinds_text"),
+                        symbol: "square.grid.2x2",
+                        tint: PrefHue.appearance,
+                        isOn: $hideEmptyKinds
+                    )
+                }
+            }
+
             VStack(alignment: .leading, spacing: 6) {
                 SectionLabel(L("settings_other_devices"))
                 Panel {
@@ -40,18 +70,49 @@ struct AppearanceSettingsPage: View {
                     )
                 }
             }
-
-            Panel {
-                PrefSwitchRow(
-                    title: L("hide_technical"),
-                    subtitle: L("hide_technical_text"),
-                    symbol: "server.rack",
-                    tint: PrefHue.security,
-                    isOn: Binding(get: { lookModel.hideTechnical }, set: { lookModel.setHideTechnical($0) })
-                )
-            }
+            // "Hide technical items" is under Protected and technical, as on the desktop.
         }
         .onAppear { icon = AppIcons.current() }
+    }
+
+    // MARK: Theme
+
+    /// Dark (the default), light, or as the system: three choices side by side.
+    private var themePanel: some View {
+        Panel {
+            HStack(spacing: 8) {
+                ForEach(Look.themes, id: \.self) { id in
+                    let selected = lookModel.theme == id
+                    Button {
+                        lookModel.chooseTheme(id)
+                    } label: {
+                        VStack(spacing: 6) {
+                            Image(systemName: id == "light" ? "sun.max" : id == "system" ? "circle.lefthalf.filled" : "moon")
+                                .font(.system(size: 20, weight: .medium))
+                                .foregroundStyle(selected ? colors.accentText : Palette.dim)
+                            Text(L(id == "light" ? "theme_light" : id == "system" ? "theme_system" : "theme_dark"))
+                                .font(.kcLabel)
+                                .foregroundStyle(selected ? Palette.text : Palette.dim)
+                                .lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                        .background(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(selected ? colors.accent.opacity(0.16) : Palette.ink(0.04))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(selected ? colors.accent : Palette.line, lineWidth: 1)
+                        )
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+            .padding(12)
+        }
     }
 
     // MARK: Accent
@@ -196,7 +257,7 @@ struct AppearanceSettingsPage: View {
                         PrefLevelRow(label: L("picture_blur"), value: lookModel.choice.blur) { value, done in
                             Look.shared.setPictureLook(blur: value, dim: Look.shared.choice.dim, done: done)
                         }
-                        PrefLevelRow(label: L("picture_dim"), value: lookModel.choice.dim) { value, done in
+                        PrefLevelRow(label: L(lookModel.light ? "picture_lighten" : "picture_dim"), value: lookModel.choice.dim) { value, done in
                             Look.shared.setPictureLook(blur: Look.shared.choice.blur, dim: value, done: done)
                         }
                     }

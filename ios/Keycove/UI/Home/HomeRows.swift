@@ -10,7 +10,7 @@ struct HomeRowButtonStyle: ButtonStyle {
         configuration.label
             .background(
                 RoundedRectangle(cornerRadius: homeRowRadius, style: .continuous)
-                    .fill(Color.white.opacity(configuration.isPressed ? 0.08 : 0))
+                    .fill(Palette.ink(configuration.isPressed ? 0.08 : 0))
             )
     }
 }
@@ -28,16 +28,32 @@ extension EnvironmentValues {
     }
 }
 
+private struct HomeRenewalsKey: EnvironmentKey {
+    static let defaultValue: [String: String] = [:]
+}
+
+extension EnvironmentValues {
+    /// The items whose renewal reminder is `due` or `soon`, by id (`HomePlaces.renewals`), for the rows' clock mark.
+    var homeRenewals: [String: String] {
+        get { self[HomeRenewalsKey.self] }
+        set { self[HomeRenewalsKey.self] = newValue }
+    }
+}
+
 private struct HomeSelection: ViewModifier {
     @EnvironmentObject private var router: Router
+    @ObservedObject private var places = HomePlaces.shared
 
     func body(content: Content) -> some View {
-        content.environment(\.homeSelected, router.regular ? router.current : nil)
+        content
+            .environment(\.homeSelected, router.regular ? router.current : nil)
+            .environment(\.homeRenewals, places.renewals)
     }
 }
 
 extension View {
-    /// Tells the rows inside which screen an iPad's detail column shows (`homeSelected`).
+    /// Tells the rows inside which screen an iPad's detail column shows (`homeSelected`), and which items are due for
+    /// renewal (`homeRenewals`).
     func homeSelection() -> some View {
         modifier(HomeSelection())
     }
@@ -45,9 +61,10 @@ extension View {
 
 extension Router {
     /// Opens an item: a login lands inside its site's grid, so Back shows the site's other accounts (as the desktop
-    /// does) instead of jumping out to the list it came from; anything else opens on its own.
+    /// does) instead of jumping out to the list it came from; anything else opens on its own. An archived login opens on its
+    /// own too: its site's grid leaves the archive out.
     func openItem(_ item: Item, inSidebar: Bool) {
-        let site = (item.kind == "login" ? item.site : nil).flatMap { $0.isEmpty ? nil : $0 }
+        let site = (item.kind == "login" && !item.archived ? item.site : nil).flatMap { $0.isEmpty ? nil : $0 }
         if inSidebar {
             if let site { open(.site(site)); push(.detail(item.id)) } else { open(.detail(item.id)) }
         } else {
@@ -82,6 +99,7 @@ struct HomeItemRow<Trailing: View>: View {
     let onOpen: () -> Void
     private let trailing: Trailing
     @Environment(\.homeSelected) private var selection
+    @Environment(\.homeRenewals) private var renewals
     @Environment(\.look) private var look
 
     init(item: Item, subtitle: String? = nil, onOpen: @escaping () -> Void, @ViewBuilder trailing: () -> Trailing) {
@@ -95,9 +113,9 @@ struct HomeItemRow<Trailing: View>: View {
         HStack(spacing: 4) {
             Button(action: onOpen) {
                 HStack(spacing: 14) {
-                    // Cards are wider than the square tiles; every row keeps the same slot so titles line up.
+                    // Every badge, cards included, is the same square, so titles line up.
                     HomeItemBadge(item: item, size: 40)
-                        .frame(width: item.kind == "card" && item.card != nil ? 40 * 1.55 : 40)
+                        .frame(width: 40)
                     VStack(alignment: .leading, spacing: 2) {
                         titleLine
                         secondLine
@@ -130,13 +148,16 @@ struct HomeItemRow<Trailing: View>: View {
             if item.hasTotp {
                 HomeTotpMark()
             }
+            if item.renewEveryDays != nil, let state = renewals[item.id] {
+                HomeRenewalMark(state: state)
+            }
             HomeExpiryTag(expiry: item.expiry)
             Spacer(minLength: 0)
         }
     }
 
     @ViewBuilder private var secondLine: some View {
-        let second = subtitle ?? (item.subtitle.isEmpty ? item.homeHost : item.subtitle)
+        let second = subtitle ?? (item.subtitle.isEmpty ? KeycoveCore.hostOf(url: item.urls.first ?? "") : item.subtitle)
         if let card = item.card, subtitle == nil {
             HStack(spacing: 6) {
                 if !second.isEmpty {
@@ -168,8 +189,21 @@ private struct HomeTotpMark: View {
     }
 }
 
-/// A row in a list on home: tap opens, swipe right stars, swipe left moves it to the trash, a long press offers copying and the
-/// same actions. `codes` shows the live one-time code at the end, as the desktop's Authenticator page does.
+/// A renewal reminder that is due (red) or soon (amber).
+private struct HomeRenewalMark: View {
+    let state: String
+
+    var body: some View {
+        Image(systemName: "clock.badge.exclamationmark")
+            .font(.system(size: 12))
+            .foregroundStyle(state == "due" ? Palette.danger : Palette.warn)
+            .accessibilityLabel(L(state == "due" ? "renewal_due" : "renewal"))
+    }
+}
+
+/// A row in a list on home: tap opens, a long press offers copying, starring, archiving, choosing many and the trash.
+/// `codes` shows the live one-time code at the end, as the desktop's Authenticator page does. While the list is choosing
+/// (`homeChoice`), a tap chooses instead.
 struct HomeListRow: View {
     let item: Item
     var codes = false
@@ -179,13 +213,21 @@ struct HomeListRow: View {
     var nested = false
     let onTrash: (Item) -> Void
     @Environment(\.inSidebar) private var inSidebar
+    @Environment(\.homeChoice) private var choice
+    /// The menu's Add tag: the tag's name asked for.
+    @State private var tagging = false
 
     var body: some View {
         // From the iPad's sidebar an item opens in the detail column; from a list inside it, on top of that list.
-        HomeItemRow(item: item, subtitle: subtitle, onOpen: { [inSidebar] in
-            Router.shared?.openItem(item, inSidebar: inSidebar)
+        HomeItemRow(item: item, subtitle: subtitle, onOpen: { [inSidebar, choice] in
+            if let choice, choice.active {
+                choice.toggle([item.id])
+            } else {
+                Router.shared?.openItem(item, inSidebar: inSidebar)
+            }
         }) {
             if codes && item.hasTotp { HomeLiveCode(id: item.id) }
+            if let choice { HomeChoiceCheck(choice: choice, ids: [item.id]) }
         }
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
@@ -207,10 +249,38 @@ struct HomeListRow: View {
             } label: {
                 Label(L(item.favorite ? "home_unfavorite" : "home_add_favorite"), systemImage: item.favorite ? "star.slash" : "star")
             }
+            Button {
+                tagging = true
+            } label: {
+                Label(L("item_add_tag"), systemImage: "tag")
+            }
+            Button {
+                HomeActions.setArchived(item, !item.archived)
+            } label: {
+                Label(L(item.archived ? "unarchive_action" : "archive_action"), systemImage: item.archived ? "tray.and.arrow.up" : "archivebox")
+            }
+            if let choice {
+                Button {
+                    choice.start(with: [item.id])
+                } label: {
+                    Label(L("select"), systemImage: "checkmark.circle")
+                }
+            }
             Button(role: .destructive) {
                 onTrash(item)
             } label: {
                 Label(L("move_to_trash"), systemImage: "trash")
+            }
+        }
+        // The tags in use to pick from, or a new one typed (the choosing bar's Add tag, for this one item).
+        .sheet(isPresented: $tagging) {
+            HomeTagNameSheet(
+                title: L("bulk_pick_tag"),
+                start: "",
+                button: L("tag_add"),
+                suggestions: HomeOverview.tags(Session.shared.all).map(\.path)
+            ) { tag in
+                HomeActions.addTag(tag, to: [item.id])
             }
         }
     }
@@ -228,13 +298,11 @@ struct HomeLiveCode: View {
 
     private func content(_ current: TotpCode) -> some View {
         let low = current.remaining <= 5
-        let digits = Array(current.code)
-        let size = digits.count == 8 ? 4 : 3
-        let spaced = stride(from: 0, to: digits.count, by: size)
-            .map { String(digits[$0..<min($0 + size, digits.count)]) }
-            .joined(separator: " ")
+        // In even groups, as every app shows codes: "482 913", "1234 5678".
+        let spaced = KeycoveCore.groupCode(code: current.code)
         return Button {
             Clipboard.copy(current.code, secret: true)
+            Session.shared.recordUse(id)
         } label: {
             HStack(spacing: 8) {
                 Text(spaced)
@@ -279,7 +347,8 @@ struct HomeCardChip: View {
     let card: CardSummary
 
     var body: some View {
-        let network = card.network.map { String($0.prefix(1)).uppercased() + String($0.dropFirst()) }
+        // The network as it spells itself ("American Express", "Mir"), whatever spelling was stored.
+        let network = card.network.map { KeycoveCore.cardNetworkName(network: $0) }
         let words = [card.issuer, network].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         if !words.isEmpty {
             let base = Color(rgb: card.colors.base)
@@ -296,7 +365,7 @@ struct HomeCardChip: View {
 
 // MARK: - The item's picture
 
-/// The picture before an item's title, as the desktop draws it: a small card for cards, the site's icon when there is one,
+/// The picture before an item's title, as the desktop draws it, always a square: the bank's tile for cards, the site's icon when there is one,
 /// the kind's glyph for technical kinds, a letter for the rest. A site icon not decoded yet is decoded off the main thread
 /// (the kind's tile shows meanwhile); `Session.reload` decodes them all ahead.
 struct HomeItemBadge: View {
@@ -334,7 +403,19 @@ struct HomeItemBadge: View {
     }
 }
 
-enum HomeSiteIconLook { case inset, light, full }
+enum HomeSiteIconLook {
+    case inset, light, full
+
+    /// The core's look for a stored icon (`siteIconLook`: one rule on every app): opaque squares fill the tile, dark
+    /// see-through logos get a light one, the rest sit inset.
+    init(key: String) {
+        switch key {
+        case "full": self = .full
+        case "light": self = .light
+        default: self = .inset
+        }
+    }
+}
 
 final class HomeSiteIcon {
     let key: String
@@ -409,7 +490,7 @@ enum HomeSiteIcons {
             lock.unlock()
             return nil
         }
-        let look = look(of: image)
+        let look = HomeSiteIconLook(key: KeycoveCore.siteIconLook(icon: trimmed))
         let icon = HomeSiteIcon(key: key, image: look == .full ? rounded(image) : UIImage(cgImage: image), look: look)
         cache.setObject(icon, forKey: key as NSString)
         return icon
@@ -446,40 +527,6 @@ enum HomeSiteIcons {
             UIImage(cgImage: image).draw(in: rect)
         }
     }
-
-    /// As the desktop decides: opaque squares fill the tile, dark see-through logos get a light one.
-    private static func look(of cg: CGImage) -> HomeSiteIconLook {
-        let side = 48
-        var pixels = [UInt8](repeating: 0, count: side * side * 4)
-        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
-            guard let context = CGContext(
-                data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
-                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-            ) else { return false }
-            context.draw(cg, in: CGRect(x: 0, y: 0, width: side, height: side))
-            return true
-        }
-        guard drawn else { return .inset }
-        var weight = 0.0, luminance = 0.0
-        var clear = 0
-        for index in 0..<(side * side) {
-            let r = Double(pixels[index * 4]) / 255
-            let g = Double(pixels[index * 4 + 1]) / 255
-            let b = Double(pixels[index * 4 + 2]) / 255
-            let a = Double(pixels[index * 4 + 3]) / 255
-            if a < 0.5 { clear += 1 }
-            // Premultiplied already: the colour is alpha × colour.
-            luminance += 0.2126 * r + 0.7152 * g + 0.0722 * b
-            weight += a
-        }
-        func solid(_ x: Int, _ y: Int) -> Bool { pixels[(y * side + x) * 4 + 3] >= 0xF0 }
-        let count = side * side
-        if cg.width == cg.height, clear * 50 < count, solid(0, 0), solid(side - 1, 0), solid(0, side - 1), solid(side - 1, side - 1) {
-            return .full
-        }
-        let seeThrough = clear * 10 > count
-        return (seeThrough && weight > 0 && luminance / weight < 0.32) ? .light : .inset
-    }
 }
 
 // MARK: - List pieces
@@ -489,6 +536,10 @@ struct HomeListHeader: View {
     let label: String
     let count: Int
     @Binding var sort: String
+    /// The sorts offered: an orderable list (Favorites, a tag's) adds "Custom order" (`HomeCategory.sortOptions(for:)`).
+    var options: [String] = HomeCategory.sorts
+    /// What a pick does besides setting `sort`; without one, it becomes the lists' sort (`HomeCategory.sort`).
+    var onPick: ((String) -> Void)?
 
     var body: some View {
         HStack(spacing: 8) {
@@ -496,10 +547,14 @@ struct HomeListHeader: View {
             Text("\(count)").font(.geistMono(13)).foregroundStyle(Palette.onBackdropText).onBackdrop()
             Spacer()
             Menu {
-                ForEach([HomeCategory.sortUsed, HomeCategory.sortChanged, HomeCategory.sortName], id: \.self) { option in
+                ForEach(options, id: \.self) { option in
                     Button {
                         sort = option
-                        HomeCategory.sort = option
+                        if let onPick {
+                            onPick(option)
+                        } else {
+                            HomeCategory.sort = option
+                        }
                     } label: {
                         if option == sort {
                             Label(homeSortLabel(option), systemImage: "checkmark")
@@ -932,134 +987,262 @@ struct HomeAutofillBanner: View {
 
 // MARK: Logins by site
 
-/// A list row once a site's logins are put together (`group_by_site` in keycove-core): an item on its own, or the
-/// logins of one site. A site's group sits where its first login was; even a site with one login opens its own screen.
+/// A list row once a site's logins are put together (`groupBySite`, as every app does): an item on its own, or the
+/// logins of one site that has more than one in the list. A site's group sits where its first login was.
 enum HomeSiteEntry: Identifiable {
     case one(Item)
-    case site(String, [Item])
+    /// The site, its name (its logins' title when they all share it, the domain otherwise) and its logins in the order put
+    /// in (here or on the desktop).
+    case site(String, String, [Item])
 
     var id: String {
         switch self {
         case .one(let item): return item.id
-        case .site(let site, _): return "site:" + site
+        case .site(let site, _, _): return "site:" + site
         }
     }
 
-    /// The logins' title when they all share it ("Kick"), the site's domain otherwise.
-    static func name(of site: String, logins: [Item]) -> String {
-        let titles = Set(logins.map { $0.title.trimmingCharacters(in: .whitespaces).lowercased() })
-        if titles.count == 1, let first = logins.first?.title.trimmingCharacters(in: .whitespaces), !first.isEmpty { return first }
-        return site
-    }
-
-    /// A site's logins in the order put in (here or on the desktop); unranked ones after, as they came.
-    static func ranked(_ logins: [Item]) -> [Item] {
-        logins.enumerated()
-            .sorted { ($0.element.siteRank ?? .max, $0.offset) < ($1.element.siteRank ?? .max, $1.offset) }
-            .map(\.element)
-    }
-
-    static func group(_ items: [Item]) -> [HomeSiteEntry] {
-        var entries: [HomeSiteEntry] = []
-        var members: [String: [Item]] = [:]
-        for item in items {
-            guard let site = item.site else {
-                entries.append(.one(item))
-                continue
-            }
-            if members[site] == nil { entries.append(.site(site, [])) }
-            members[site, default: []].append(item)
+    /// The rows of `items`: with `bySite` a site with two or more logins among them is one group (a site with one stays a
+    /// plain row); without, every item is a row of its own.
+    static func group(_ items: [Item], bySite: Bool = true) -> [HomeSiteEntry] {
+        guard bySite else { return items.map { HomeSiteEntry.one($0) } }
+        return KeycoveCore.groupBySite(items: items, keepSingle: false).compactMap { group -> HomeSiteEntry? in
+            if let site = group.site, group.items.count > 1 { return .site(site, group.name, group.items) }
+            return group.items.first.map { HomeSiteEntry.one($0) }
         }
-        return entries.map { entry in
-            guard case .site(let site, _) = entry, let found = members[site] else { return entry }
-            // A single login still becomes a site, so it opens the same grid (with "Add account") as one with many.
-            return .site(site, ranked(found))
+    }
+
+    /// One site's logins (`logins`, all of `site`) as a list's group of them has them: its name, and the logins in order.
+    static func of(site: String, logins: [Item]) -> (name: String, logins: [Item]) {
+        let group = KeycoveCore.groupBySite(items: logins, keepSingle: true).first { $0.site == site }
+        return (group?.name ?? site, group?.items ?? logins)
+    }
+}
+
+/// Which site groups are open, per list, for as long as the app runs (not kept, not synced). A group starts closed, or
+/// open in a search's results; a tap turns it the other way.
+@MainActor
+final class HomeSiteFolds: ObservableObject {
+    static let shared = HomeSiteFolds()
+
+    /// Per list: the sites turned from how they start.
+    @Published private var turned: [String: Set<String>] = [:]
+
+    func isOpen(_ site: String, in list: String, startsOpen: Bool) -> Bool {
+        (turned[list]?.contains(site) ?? false) != startsOpen
+    }
+
+    func toggle(_ site: String, in list: String) {
+        var sites = turned[list] ?? []
+        if sites.contains(site) { sites.remove(site) } else { sites.insert(site) }
+        turned[list] = sites
+    }
+}
+
+/// One row of `HomeSiteRows`: an item on its own, a site's row, or one of an open site's logins under it. One list row
+/// each, so a drag's indexes (`onMove`) are the rows'.
+private enum HomeSiteLine: Identifiable {
+    case one(Item)
+    case site(String, String, [Item])
+    case login(Item, site: String)
+
+    var id: String {
+        switch self {
+        case .one(let item), .login(let item, _): return item.id
+        case .site(let site, _, _): return "site:" + site
+        }
+    }
+
+    /// The items the row stands for: a site's row, all its logins.
+    var ids: [String] {
+        switch self {
+        case .one(let item), .login(let item, _): return [item.id]
+        case .site(_, _, let logins): return logins.map(\.id)
         }
     }
 }
 
-/// The rows of a list with each site's logins under one row, which opens the site's own screen: its logins as cards, to
-/// copy from, star and put in order (as on the desktop). `openAll` lists every login under its site instead, as a search
-/// does, so what was found is in sight.
+/// The rows of a list with each site's logins (two or more) under one row that opens in place: its logins then follow it,
+/// a step in. `openAll` (a search) starts every group open, so what was found is in sight. `list` names the list, for the
+/// groups it keeps open (`HomeSiteFolds`).
+///
+/// With `onReorder` (Favorites or a tag's list, no search) a row is held and dragged up or down (the list's own reordering; held and let
+/// go without moving, its menu opens as before). A site's row moves all its logins as one block; one login of an open site
+/// moves alone; while choosing, a chosen row moves every chosen item. `onReorder` gets the list's ids in screen order (a
+/// site's logins where its row is), the ids moving, and the gap they go to among those ids, counted before they are taken
+/// out (the library's `moveInOrder`).
 struct HomeSiteRows: View {
     /// The rows, put together by site (`HomeSiteEntry.group`): worked out once by the screen, not on every redraw.
     let entries: [HomeSiteEntry]
+    var list = ""
     var openAll = false
     var codes = false
+    var onReorder: ((_ visible: [String], _ moving: [String], _ toIndex: Int) -> Void)?
     let onTrash: (Item) -> Void
+    @ObservedObject private var folds = HomeSiteFolds.shared
     @Environment(\.inSidebar) private var inSidebar
+    @Environment(\.homeChoice) private var choice
 
     var body: some View {
-        ForEach(entries) { entry in
-            switch entry {
+        let lines = self.lines
+        ForEach(lines) { line in
+            switch line {
             case .one(let item):
                 HomeListRow(item: item, codes: codes, onTrash: onTrash)
-            case .site(let site, let logins):
-                HomeSiteRow(site: site, logins: logins, open: openAll) { [inSidebar] in
-                    if inSidebar { Router.shared?.open(.site(site)) } else { Router.shared?.push(.site(site)) }
-                }
-                .disabled(openAll)
-                if openAll {
-                    ForEach(logins, id: \.id) { item in
-                        HomeListRow(item: item, codes: codes, subtitle: Self.line(item, site: site), nested: true, onTrash: onTrash)
+            case .site(let site, let name, let logins):
+                // While choosing, a site's row chooses all its logins; its chevron still opens it.
+                HomeSiteRow(
+                    site: site, name: name, logins: logins, open: folds.isOpen(site, in: list, startsOpen: openAll), choice: choice,
+                    onTap: { [choice] in
+                        if let choice, choice.active {
+                            choice.toggle(logins.map(\.id))
+                        } else {
+                            fold(site)
+                        }
+                    },
+                    onFold: { fold(site) },
+                    onOpenSite: { [inSidebar] in
+                        if inSidebar {
+                            Router.shared?.open(.site(site))
+                        } else {
+                            Router.shared?.push(.site(site))
+                        }
                     }
+                )
+            case .login(let item, let site):
+                HomeListRow(item: item, codes: codes, subtitle: Self.line(item, site: site), nested: true, onTrash: onTrash)
+            }
+        }
+        .onMove(perform: onReorder == nil ? nil : { source, destination in
+            move(lines, from: source, to: destination)
+        })
+    }
+
+    /// The rows in order: each entry, and after an open site's row its logins.
+    @MainActor private var lines: [HomeSiteLine] {
+        var lines: [HomeSiteLine] = []
+        lines.reserveCapacity(entries.count)
+        for entry in entries {
+            switch entry {
+            case .one(let item):
+                lines.append(.one(item))
+            case .site(let site, let name, let logins):
+                lines.append(.site(site, name, logins))
+                if folds.isOpen(site, in: list, startsOpen: openAll) {
+                    lines.append(contentsOf: logins.map { HomeSiteLine.login($0, site: site) })
                 }
             }
         }
+        return lines
+    }
+
+    /// A row dropped (`onMove`: the rows `source`, put before the row at `destination`, counted before they are taken
+    /// out): told to `onReorder` in the list's ids.
+    @MainActor
+    private func move(_ lines: [HomeSiteLine], from source: IndexSet, to destination: Int) {
+        guard let onReorder else { return }
+        // The list's ids in screen order: a site's logins where its row is, open or not (its open rows add none).
+        var visible: [String] = []
+        for line in lines {
+            if case .login = line { continue }
+            visible.append(contentsOf: line.ids)
+        }
+        var position: [String: Int] = [:]
+        for (index, id) in visible.enumerated() where position[id] == nil { position[id] = index }
+        var moving = source.filter { lines.indices.contains($0) }.flatMap { lines[$0].ids }
+        guard !moving.isEmpty else { return }
+        // A chosen row carries every chosen item with it.
+        if let choice, choice.active, moving.allSatisfy(choice.ids.contains) {
+            moving = visible.filter(choice.ids.contains)
+        }
+        // The gap before a row is where its first id is.
+        let toIndex = destination < lines.count ? (lines[destination].ids.first.flatMap { position[$0] } ?? visible.count) : visible.count
+        onReorder(visible, moving, toIndex)
+    }
+
+    private func fold(_ site: String) {
+        withAnimation(.easeOut(duration: 0.2)) { folds.toggle(site, in: list) }
     }
 
     /// A login's second line under its site: who it is for, and its own host when that is not the site itself.
     static func line(_ item: Item, site: String) -> String? {
-        let host = item.homeHost.lowercased()
+        let host = KeycoveCore.hostOf(url: item.urls.first ?? "")
         let other = !host.isEmpty && host != site ? host : nil
         let parts = [item.subtitle.isEmpty ? nil : item.subtitle, other].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 }
 
-/// The row of a site with more than one login: its picture, its name, how many logins, and a chevron to its screen.
+/// The row of a site with more than one login in the list: its picture, its name, how many logins, and a chevron that
+/// turns down while its logins are shown under it. A tap opens or closes it (while choosing, chooses them all); its menu
+/// opens the site's own screen (its logins as cards, in their order).
 private struct HomeSiteRow: View {
     let site: String
+    let name: String
     let logins: [Item]
     let open: Bool
-    let onToggle: () -> Void
+    let choice: HomeChoice?
+    let onTap: () -> Void
+    let onFold: () -> Void
+    let onOpenSite: () -> Void
     @Environment(\.homeSelected) private var selection
     @Environment(\.look) private var look
 
-    private var name: String { HomeSiteEntry.name(of: site, logins: logins) }
     private var selected: Bool { selection == .site(site) }
 
     var body: some View {
-        Button(action: onToggle) {
-            HStack(spacing: 14) {
-                HomeItemBadge(item: logins[0], size: 40).frame(width: 40)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(name).font(.geist(16, .semibold)).foregroundStyle(Palette.text).lineLimit(1)
-                        if logins.contains(where: \.favorite) {
-                            Image(systemName: "star.fill").font(.system(size: 12)).foregroundStyle(homeFavoriteColor)
+        let count = Lp("site_group_accounts", logins.count)
+        HStack(spacing: 0) {
+            Button(action: onTap) {
+                HStack(spacing: 14) {
+                    HomeItemBadge(item: logins[0], size: 40).frame(width: 40)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(name).font(.geist(16, .semibold)).foregroundStyle(Palette.text).lineLimit(1)
+                            if logins.contains(where: \.favorite) {
+                                Image(systemName: "star.fill").font(.system(size: 12)).foregroundStyle(homeFavoriteColor)
+                            }
                         }
+                        Text(name == site ? count : "\(site) · \(count)")
+                            .font(.kcCallout).foregroundStyle(Palette.dim).lineLimit(1)
                     }
-                    Text(name == site ? Lp("home_site_accounts", logins.count) : "\(site) · \(Lp("home_site_accounts", logins.count))")
-                        .font(.kcCallout).foregroundStyle(Palette.dim).lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if let choice { HomeChoiceCheck(choice: choice, ids: logins.map(\.id)) }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, 10)
+                .padding(.vertical, 9)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(HomeRowButtonStyle())
+            .accessibilityHint(L("home_site_expand"))
+            Button(action: onFold) {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Palette.dim)
                     .rotationEffect(.degrees(open ? 90 : 0))
-                    .padding(.trailing, 6)
+                    .frame(width: 40, height: 44)
+                    .contentShape(Rectangle())
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 9)
-            .contentShape(Rectangle())
+            .buttonStyle(.borderless)
+            .accessibilityLabel(L("home_site_expand"))
+            .accessibilityAddTraits(open ? .isSelected : [])
         }
-        .buttonStyle(HomeRowButtonStyle())
         .homeRowCard(tint: selected ? look.accent : nil)
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
         .homeRowInsets()
-        .accessibilityHint(L("home_site_expand"))
+        .contextMenu {
+            Button(action: onOpenSite) {
+                Label(L("open"), systemImage: "rectangle.grid.1x2")
+            }
+            if let choice {
+                Button {
+                    choice.start(with: logins.map(\.id))
+                } label: {
+                    Label(L("select"), systemImage: "checkmark.circle")
+                }
+            }
+        }
     }
 }
 
@@ -1107,6 +1290,7 @@ private struct HomeCodeCard: View {
     @State private var copied = false
     @Environment(\.homeSelected) private var selection
     @Environment(\.inSidebar) private var inSidebar
+    @Environment(\.homeChoice) private var choice
     @Environment(\.look) private var look
 
     var body: some View {
@@ -1132,6 +1316,7 @@ private struct HomeCodeCard: View {
                 Text(item.subtitle.isEmpty ? " " : item.subtitle)
                     .font(.kcCaption).foregroundStyle(Palette.dim).lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                if let choice { HomeChoiceCheck(choice: choice, ids: [item.id], size: 18).frame(height: 24) }
                 Button(action: open) {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 12, weight: .semibold))
@@ -1151,7 +1336,7 @@ private struct HomeCodeCard: View {
         .glass(shape)
         .overlay(shape.stroke(selected ? look.accent.opacity(0.7) : Color.clear, lineWidth: 1))
         .contentShape(shape)
-        .onTapGesture(perform: copy)
+        .onTapGesture(perform: tap)
         .contextMenu {
             Button(action: open) { Label(L("codes_open_details"), systemImage: "info.circle") }
             Button(action: copy) { Label(L("home_copy_code"), systemImage: "doc.on.doc") }
@@ -1159,6 +1344,14 @@ private struct HomeCodeCard: View {
                 HomeActions.toggleFavorite(item)
             } label: {
                 Label(L(item.favorite ? "home_unfavorite" : "home_add_favorite"), systemImage: item.favorite ? "star.slash" : "star")
+            }
+            Button {
+                HomeActions.setArchived(item, true)
+            } label: {
+                Label(L("archive_action"), systemImage: "archivebox")
+            }
+            if let choice {
+                Button { choice.start(with: [item.id]) } label: { Label(L("select"), systemImage: "checkmark.circle") }
             }
             Button(role: .destructive) { onTrash(item) } label: { Label(L("move_to_trash"), systemImage: "trash") }
         }
@@ -1173,23 +1366,24 @@ private struct HomeCodeCard: View {
         Router.shared?.openItem(item, inSidebar: inSidebar)
     }
 
+    /// Copies the code; while the list is choosing, chooses the card instead.
+    private func tap() {
+        if let choice, choice.active {
+            choice.toggle([item.id])
+        } else {
+            copy()
+        }
+    }
+
     private func copy() {
         guard let value = TotpCache.code(item.id)?.code, !value.isEmpty else { return }
         Clipboard.copy(value, secret: true, toast: false)
+        Session.shared.recordUse(item.id)
         copied = true
         Task {
             try? await Task.sleep(nanoseconds: 1_200_000_000)
             copied = false
         }
-    }
-
-    /// "482913" → "482 913", "12345678" → "1234 5678".
-    static func spaced(_ code: String) -> String {
-        let digits = Array(code)
-        let size = digits.count == 8 ? 4 : 3
-        return stride(from: 0, to: digits.count, by: size)
-            .map { String(digits[$0..<min($0 + size, digits.count)]) }
-            .joined(separator: " ")
     }
 }
 
@@ -1216,7 +1410,7 @@ private struct HomeCodeLine: View {
                         .font(.geist(15, .semibold)).foregroundStyle(Palette.success).lineLimit(1)
                         .transition(.opacity)
                 } else if let code {
-                    Text(HomeCodeCard.spaced(code.code))
+                    Text(KeycoveCore.groupCode(code: code.code))
                         .font(.geistMono(24))
                         .foregroundStyle(low ? Palette.danger : Palette.text)
                         .lineLimit(1).minimumScaleFactor(0.6)

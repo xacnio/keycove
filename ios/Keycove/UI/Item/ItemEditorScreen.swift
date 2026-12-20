@@ -26,6 +26,10 @@ struct ItemEditorScreen: View {
     let kind: String?
     /// A new login joins this site's: its name and address come filled in.
     var site: String? = nil
+    /// A new item started from a tag's list: it carries the tag.
+    var tag: String? = nil
+    /// A new item started from Favorites: it starts as one.
+    var favorite = false
 
     @EnvironmentObject private var session: Session
     @EnvironmentObject private var router: Router
@@ -60,7 +64,7 @@ struct ItemEditorScreen: View {
                 Button(L("cancel")) { leave() }.tint(look.accentText)
             }
         }
-        .task { await model.load(id: id, kind: kind, site: site, session: session) }
+        .task { await model.load(id: id, kind: kind, site: site, tag: tag, favorite: favorite, session: session) }
         .sheet(item: $sheet) { which in
             Group {
                 switch which {
@@ -112,7 +116,25 @@ struct ItemEditorScreen: View {
         if model.dirty { confirmDiscard = true } else { router.pop() }
     }
 
+    /// Saving failed on a text field of the form: it shows the words itself, so the banner doesn't repeat them.
+    private func marksField(_ info: KindInfo) -> Bool {
+        guard let key = model.problemKey else { return false }
+        // The addresses and the choices have no text field of their own (`FormRow`).
+        return key != "url" && info.fields.contains { $0.key == key && $0.style != "choice" }
+    }
+
     private func editor(form: ItemInput, info: KindInfo) -> some View {
+        ScrollViewReader { proxy in
+            editorScroll(form: form, info: info)
+                .onChangeCompat(of: model.problemKey) { _, key in
+                    // The field saving failed on comes into view (its row's id, see `EditorFields`).
+                    guard let key, info.fields.contains(where: { $0.key == key }) else { return }
+                    withAnimation { proxy.scrollTo("\(form.kind).\(key)", anchor: .center) }
+                }
+        }
+    }
+
+    private func editorScroll(form: ItemInput, info: KindInfo) -> some View {
         ScrollView {
             VStack(spacing: 12) {
                 if id == nil { KindButton(info: info) { sheet = .kind } }
@@ -134,7 +156,7 @@ struct ItemEditorScreen: View {
         .dismissesKeyboardOnScroll()
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 8) {
-                if let error = model.error {
+                if let error = model.error, !marksField(info) {
                     Banner(text: error, color: Palette.danger, symbol: "exclamationmark.circle")
                 }
                 PrimaryButton(title: L("save"), busy: model.busy) {

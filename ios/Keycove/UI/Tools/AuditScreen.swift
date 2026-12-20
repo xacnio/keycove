@@ -1,81 +1,32 @@
 import SwiftUI
 import KeycoveCore
 
+/// The core's filters (`auditFilters()`), by their keys.
 private enum AuditFilter: String {
-    case all, breached, weak, reused, missing2fa, old
+    case all, breached, weak, reused, old
+    case missing2fa = "missing_2fa"
+    /// Only the renewal reminders due (or due soon), none of the issues.
+    case renewal
 
+    /// Whether the filter lists this issue: the core's rule, the same on every app.
     func keeps(_ issue: AuditIssue) -> Bool {
-        switch self {
-        case .all: return true
-        case .breached: return issue.breached != nil
-        case .weak: return issue.weak != nil
-        case .reused: return issue.reusedWith > 0
-        case .missing2fa: return issue.missing2fa
-        case .old: return issue.oldDays != nil
-        }
+        KeycoveCore.auditIssueMatches(filter: rawValue, issue: issue)
     }
 }
 
-/// The answers of the last breach check, kept while the app runs so a rescan (after fixing an item)
-/// does not lose them. They are the public range lists, not passwords.
-private enum BreachMemory {
-    private static var vault: String?
-    private static var ranges: [BreachRange]?
+/// Passes the breach check's progress to the screen. The core tells it from its own worker threads, so each count hops
+/// to the main thread; they may land out of order, so the screen keeps the highest.
+private final class BreachCounter: BreachProgress {
+    private let onProgress: @MainActor @Sendable (Int, Int) -> Void
 
-    static func current() -> [BreachRange]? {
-        guard let ranges, let vault, vault == KeycoveCore.vaultId() else { return nil }
-        return ranges
+    init(_ onProgress: @escaping @MainActor @Sendable (Int, Int) -> Void) {
+        self.onProgress = onProgress
     }
 
-    static func keep(_ list: [BreachRange]) {
-        vault = KeycoveCore.vaultId()
-        ranges = list
+    func progress(finished: UInt32, total: UInt32) {
+        let show = onProgress
+        Task { @MainActor in show(Int(finished), Int(total)) }
     }
-}
-
-private struct RangeFailure: LocalizedError {
-    let code: Int
-    var errorDescription: String? { "HTTP \(code)" }
-}
-
-private func validPrefix(_ prefix: String) -> Bool {
-    prefix.count == 5 && prefix.allSatisfy { $0.isHexDigit }
-}
-
-/// One range from Have I Been Pwned, padded so its size says nothing about the prefix. Only the five
-/// characters of the hash's start are sent.
-private func fetchRange(_ prefix: String) async throws -> String {
-    guard validPrefix(prefix), let url = URL(string: "https://api.pwnedpasswords.com/range/\(prefix)") else {
-        throw RangeFailure(code: 0)
-    }
-    var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
-    request.setValue("true", forHTTPHeaderField: "Add-Padding")
-    request.setValue("Keycove-iOS", forHTTPHeaderField: "User-Agent")
-    let (data, response) = try await URLSession(configuration: .ephemeral).data(for: request)
-    if let http = response as? HTTPURLResponse, http.statusCode != 200 { throw RangeFailure(code: http.statusCode) }
-    return String(decoding: data, as: UTF8.self)
-}
-
-/// Every prefix, a few at a time; `onDone` counts finished ones.
-private func fetchRanges(_ prefixes: [String], onDone: @MainActor @escaping (Int) -> Void) async throws -> [BreachRange] {
-    var results: [BreachRange] = []
-    var remaining = prefixes.makeIterator()
-    var done = 0
-    try await withThrowingTaskGroup(of: BreachRange.self) { group in
-        for _ in 0..<min(6, prefixes.count) {
-            guard let prefix = remaining.next() else { break }
-            group.addTask { BreachRange(prefix: prefix, body: try await fetchRange(prefix)) }
-        }
-        while let range = try await group.next() {
-            results.append(range)
-            done += 1
-            await onDone(done)
-            if let prefix = remaining.next() {
-                group.addTask { BreachRange(prefix: prefix, body: try await fetchRange(prefix)) }
-            }
-        }
-    }
-    return results
 }
 
 private func levelColor(_ level: String) -> Color {
@@ -94,25 +45,56 @@ struct AuditScreen: View {
     @Environment(\.look) private var look
 
     @State private var report: AuditReport?
+    /// The renewal reminders due or due within a week, soonest first.
+    @State private var renewals: [RenewalItem] = []
     @State private var error: String?
     @State private var scanning = false
     @State private var checking = false
     @State private var asking = false
     @State private var progress = 0
     @State private var total = 0
-    @State private var filter = AuditFilter.all
+    @State private var filter: AuditFilter
     @State private var breachTask: Task<Void, Never>?
+
+    /// `showingRenewals` opens it on the renewal reminders (a renewal notification's tap).
+    init(showingRenewals: Bool = false) {
+        _filter = State(initialValue: showingRenewals ? .renewal : .all)
+    }
 
     private func scan() async {
         scanning = true
         defer { scanning = false }
-        let ranges = BreachMemory.current()
+        // The last breach check's answers, which the library keeps for this vault while the app runs, so a rescan (after
+        // fixing an item) does not lose them. They are the public range lists, not passwords.
+        let ranges = KeycoveCore.auditBreaches()
         do {
             report = try await session.work { try KeycoveCore.securityAudit(breaches: ranges) }
             error = nil
         } catch {
             self.error = L("tools_audit_scan_failed", describe(error))
         }
+        // Read apart from the audit: it opens the items' secrets (when each password last changed).
+        let found = (try? await session.work { try KeycoveCore.renewals() }) ?? []
+        renewals = found.filter { $0.renewal.state != "later" }
+    }
+
+    private func renewed(_ id: String) {
+        guard markItemRenewed(id: id) else { return }
+        renewals.removeAll { $0.item.id == id }
+    }
+
+    /// Sets a login aside from the audit (its warnings go to the Ignored list), or brings its warnings back.
+    private func setIgnored(_ id: String, _ ignored: Bool) {
+        do {
+            try KeycoveCore.setAuditIgnored(id: id, ignored: ignored)
+        } catch {
+            Toaster.shared.show(describe(error))
+            return
+        }
+        Toaster.shared.show(L(ignored ? "tools_audit_ignored_toast" : "tools_audit_unignored_toast"))
+        // The login changed: the lists follow, and the audit again.
+        session.reload()
+        Task { await scan() }
     }
 
     private func checkBreaches() {
@@ -124,10 +106,15 @@ struct AuditScreen: View {
         breachTask = Task {
             defer { checking = false }
             do {
-                let prefixes = try await session.work { try KeycoveCore.breachPrefixes() }
-                total = prefixes.count
-                let ranges = try await fetchRanges(prefixes) { done in progress = done }
-                BreachMemory.keep(ranges)
+                let counter = BreachCounter { finished, all in
+                    progress = max(progress, finished)
+                    total = all
+                }
+                // The shared check (six ranges at a time, only each hash's first five characters sent) blocks while it
+                // waits on the network: off the main thread. Leaving the screen can't stop it; the library keeps its
+                // answer for the next audit (`auditBreaches`).
+                _ = try await session.work { try KeycoveCore.checkBreaches(progress: counter) }
+                try Task.checkCancellation()
                 await scan()
                 if (report?.breached ?? 0) == 0 {
                     Toaster.shared.show(L("tools_audit_none_breached"))
@@ -137,9 +124,9 @@ struct AuditScreen: View {
             } catch is CancellationError {
                 return
             } catch let failed as KeycoveError {
+                // No network, a refused request, or no permission to go online.
                 error = L("tools_audit_breach_failed", failed.text)
             } catch {
-                // No network, a refused request, or no permission to go online.
                 self.error = L("tools_audit_breach_failed", error.localizedDescription)
             }
         }
@@ -167,9 +154,9 @@ struct AuditScreen: View {
             if let error { Banner(text: error, color: Palette.danger) }
 
             if let report {
-                AuditResults(report: report, filter: filter, onPick: { next in
+                AuditResults(report: report, renewals: renewals, filter: filter, onPick: { next in
                     filter = filter == next ? .all : next
-                }, onOpen: { id in router.push(.detail(id)) })
+                }, onOpen: { id in router.push(.detail(id)) }, onRenewed: renewed, onIgnore: setIgnored)
             } else if scanning {
                 ProgressView().tint(look.accent).frame(maxWidth: .infinity).padding(.top, 40)
             }
@@ -189,15 +176,22 @@ struct AuditScreen: View {
 
 private struct AuditResults: View {
     let report: AuditReport
+    let renewals: [RenewalItem]
     let filter: AuditFilter
     let onPick: (AuditFilter) -> Void
     let onOpen: (String) -> Void
+    let onRenewed: (String) -> Void
+    /// A login set aside from the audit (true), or brought back (false).
+    let onIgnore: (String, Bool) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            AuditTiles(report: report, selected: filter, onPick: onPick)
+            AuditTiles(report: report, renewals: renewals.count, selected: filter, onPick: onPick)
             let rows = report.items.filter(filter.keeps)
-            if rows.isEmpty {
+            if filter == .renewal {
+                // Its tile's hint says what it is; "No reminders due" when there are none.
+                RenewalSection(renewals: renewals, explain: false, onOpen: onOpen, onRenewed: onRenewed)
+            } else if rows.isEmpty {
                 Panel {
                     VStack(spacing: 6) {
                         Image(systemName: "checkmark.shield").font(.system(size: 30)).foregroundStyle(Palette.success)
@@ -212,9 +206,59 @@ private struct AuditResults: View {
                 // Each issue on its own card, drawn as it scrolls in: a vault with many issues opens at once.
                 LazyVStack(spacing: homeRowGap) {
                     ForEach(rows, id: \.item.id) { issue in
-                        IssueRow(issue: issue) { onOpen(issue.item.id) }
+                        IssueRow(issue: issue, onIgnore: { onIgnore(issue.item.id, true) }) { onOpen(issue.item.id) }
                     }
                 }
+            }
+            // Under the issues while nothing is picked, when any reminder is near.
+            if filter == .all && !renewals.isEmpty {
+                RenewalSection(renewals: renewals, explain: true, onOpen: onOpen, onRenewed: onRenewed)
+                    .padding(.top, 6)
+            }
+            // The logins set aside, last, while nothing is picked.
+            if filter == .all && !report.ignored.isEmpty {
+                IgnoredSection(items: report.ignored, onOpen: onOpen, onUnignore: { onIgnore($0, false) })
+                    .padding(.top, 6)
+            }
+        }
+    }
+}
+
+/// "Ignored": the logins the audit leaves alone, each opening the item, with Check again.
+private struct IgnoredSection: View {
+    let items: [Item]
+    let onOpen: (String) -> Void
+    let onUnignore: (String) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: homeRowGap) {
+            SectionLabel(L("tools_audit_ignored_section"))
+            Text(L("tools_audit_ignored_text"))
+                .font(.kcCaption).foregroundStyle(Palette.onBackdropText).onBackdrop()
+                .padding(.horizontal, 4).padding(.bottom, 4)
+            ForEach(items, id: \.id) { item in
+                HStack(spacing: 4) {
+                    Button { onOpen(item.id) } label: {
+                        HStack(spacing: 12) {
+                            HomeItemBadge(item: item, size: 38)
+                                .frame(width: 38)
+                            VStack(alignment: .leading, spacing: 0) {
+                                Text(item.title.isEmpty ? L("untitled") : item.title)
+                                    .font(.kcBodyMedium).foregroundStyle(Palette.text).lineLimit(1)
+                                if !item.subtitle.trimmingCharacters(in: .whitespaces).isEmpty {
+                                    Text(item.subtitle).font(.kcCaption).foregroundStyle(Palette.dim).lineLimit(1)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .padding(.leading, 14).padding(.vertical, 12)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(HomeRowButtonStyle())
+                    QuietButton(L("tools_audit_unignore")) { onUnignore(item.id) }
+                        .padding(.trailing, 8)
+                }
+                .homeRowCard()
             }
         }
     }
@@ -264,6 +308,8 @@ private struct TileSpec: Identifiable {
 /// The issue kinds as tiles, two to a row; a tap filters the list to one kind.
 private struct AuditTiles: View {
     let report: AuditReport
+    /// Reminders due or due soon.
+    let renewals: Int
     let selected: AuditFilter
     let onPick: (AuditFilter) -> Void
     @Environment(\.look) private var look
@@ -282,6 +328,8 @@ private struct AuditTiles: View {
                              label: L("tools_audit_2fa"), hint: L("tools_audit_2fa_hint")))
         list.append(TileSpec(filter: .old, symbol: "clock.arrow.circlepath", color: Palette.dim, count: Int(report.old),
                              label: L("tools_audit_old"), hint: L("tools_audit_old_hint")))
+        list.append(TileSpec(filter: .renewal, symbol: "clock.badge.exclamationmark", color: Palette.warn, count: renewals,
+                             label: L("renewal_section"), hint: L("renewal_section_text")))
         return list
     }
 
@@ -345,15 +393,24 @@ private struct AuditTile: View {
 
 private struct IssueRow: View {
     let issue: AuditIssue
+    let onIgnore: () -> Void
     let action: () -> Void
     @Environment(\.look) private var look
+
+    /// When the oldest of its problems was first found (the audit stamps each), as a date.
+    private var since: String? {
+        let found = [issue.breachedSince, issue.weakSince, issue.reusedSince].compactMap { $0 }
+        guard let first = found.min() else { return nil }
+        let date = Date(timeIntervalSince1970: TimeInterval(first) / 1000)
+        return date.formatted(date: .abbreviated, time: .omitted)
+    }
 
     var body: some View {
         let item = issue.item
         Button(action: action) {
             HStack(spacing: 12) {
                 HomeItemBadge(item: item, size: 38)
-                    .frame(width: item.kind == "card" && item.card != nil ? 38 * 1.55 : 38)
+                    .frame(width: 38)
                 VStack(alignment: .leading, spacing: 6) {
                     VStack(alignment: .leading, spacing: 0) {
                         Text(item.title.isEmpty ? L("untitled") : item.title)
@@ -379,6 +436,9 @@ private struct IssueRow: View {
                             ToolsChip(text: Lp("tools_audit_chip_years", max(Int(days / 365), 1)), color: Palette.dim)
                         }
                     }
+                    if let since {
+                        Text(L("tools_audit_found_since", since)).font(.kcCaption).foregroundStyle(Palette.mute)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Image(systemName: "chevron.right")
@@ -389,6 +449,80 @@ private struct IssueRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(HomeRowButtonStyle())
+        .homeRowCard()
+        // Held: set the login aside (its warnings move to the Ignored list at the end).
+        .contextMenu {
+            Button(action: onIgnore) { Label(L("tools_audit_ignore"), systemImage: "eye.slash") }
+        }
+    }
+}
+
+/// "Due for renewal": the items whose reminder is due or due within a week, each opening the item, with Mark renewed.
+private struct RenewalSection: View {
+    let renewals: [RenewalItem]
+    /// With the line that says what the section is (not when its tile, which says it, is picked).
+    let explain: Bool
+    let onOpen: (String) -> Void
+    let onRenewed: (String) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: homeRowGap) {
+            if explain {
+                SectionLabel(L("renewal_section"))
+                Text(L("renewal_section_text"))
+                    .font(.kcCaption).foregroundStyle(Palette.onBackdropText).onBackdrop()
+                    .padding(.horizontal, 4).padding(.bottom, 4)
+            }
+            if renewals.isEmpty {
+                Panel {
+                    HStack(spacing: 10) {
+                        Image(systemName: "checkmark.circle").font(.system(size: 17)).foregroundStyle(Palette.success)
+                        Text(L("renewal_none")).font(.kcCallout).foregroundStyle(Palette.dim)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 14)
+                }
+            } else {
+                ForEach(renewals, id: \.item.id) { found in
+                    RenewalIssueRow(found: found, onOpen: { onOpen(found.item.id) }, onRenewed: { onRenewed(found.item.id) })
+                }
+            }
+        }
+    }
+}
+
+/// One item due for renewal, drawn as the issues are: its picture, its name, when it is due; Mark renewed at the end.
+private struct RenewalIssueRow: View {
+    let found: RenewalItem
+    let onOpen: () -> Void
+    let onRenewed: () -> Void
+
+    var body: some View {
+        let item = found.item
+        HStack(spacing: 4) {
+            Button(action: onOpen) {
+                HStack(spacing: 12) {
+                    HomeItemBadge(item: item, size: 38)
+                        .frame(width: 38)
+                    VStack(alignment: .leading, spacing: 6) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(item.title.isEmpty ? L("untitled") : item.title)
+                                .font(.kcBodyMedium).foregroundStyle(Palette.text).lineLimit(1)
+                            if !item.subtitle.trimmingCharacters(in: .whitespaces).isEmpty {
+                                Text(item.subtitle).font(.kcCaption).foregroundStyle(Palette.dim).lineLimit(1)
+                            }
+                        }
+                        ToolsChip(text: renewalText(found.renewal), color: renewalColor(found.renewal.state))
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.leading, 14).padding(.vertical, 12)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(HomeRowButtonStyle())
+            QuietButton(L("renewal_mark"), action: onRenewed)
+                .padding(.trailing, 8)
+        }
         .homeRowCard()
     }
 }

@@ -13,6 +13,7 @@ private enum Style {
     static let mute = Color(red: 0.467, green: 0.467, blue: 0.557)
     static let accent = Color(red: 0.447, green: 0.384, blue: 1.0)
     static let danger = Color(red: 0.949, green: 0.333, blue: 0.353)
+    static let warn = Color(red: 0.961, green: 0.722, blue: 0.239)
     static let success = Color(red: 0.239, green: 0.839, blue: 0.549)
 }
 
@@ -141,31 +142,60 @@ private struct ShareLocked: View {
 
 private struct ShareForm: View {
     @ObservedObject var model: ShareModel
+    @FocusState private var usernameFocused: Bool
 
     var body: some View {
         ScrollView {
             VStack(spacing: 14) {
-                if let found = model.existing {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(L("ios_share_exists", found.title))
-                            .font(.footnote)
-                            .foregroundStyle(Style.dim)
-                        Toggle(L("ios_share_update"), isOn: $model.updateExisting)
-                            .font(.body.weight(.medium))
-                            .foregroundStyle(Style.text)
-                    }
-                    .padding(14)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Style.surface))
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Style.line, lineWidth: 1))
+                if model.unchanged {
+                    // The login already has this password: nothing to save (but a note, if one is written).
+                    Text(L("ios_save_unchanged"))
+                        .font(.footnote)
+                        .foregroundStyle(Style.dim)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(14)
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Style.surface))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Style.line, lineWidth: 1))
+                } else if model.isUpdating, let found = model.existingTitle {
+                    // Saving gives this login the password (and the notes); nothing else of it changes.
+                    Text(L("ios_share_exists", found))
+                        .font(.footnote)
+                        .foregroundStyle(Style.dim)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(14)
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Style.surface))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Style.line, lineWidth: 1))
+                } else if model.refused {
+                    Text(L("ios_save_never", model.site))
+                        .font(.footnote)
+                        .foregroundStyle(Style.warn)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(14)
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Style.warn.opacity(0.10)))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Style.warn.opacity(0.35), lineWidth: 1))
                 }
 
                 if !model.isUpdating {
                     ShareField(label: L("title"), text: $model.title, capitalization: .words)
                 }
                 ShareField(label: L("website"), text: $model.website, keyboard: .URL)
-                    .onChangeCompat(of: model.website) { _, _ in model.refreshSameSite() }
-                ShareField(label: L("username_or_email"), text: $model.username, keyboard: .emailAddress, contentType: .username)
+                    .onChangeCompat(of: model.website) { _, _ in model.refreshOffer() }
+                VStack(alignment: .leading, spacing: 6) {
+                    ShareField(
+                        label: L("username_or_email"), text: $model.username, keyboard: .emailAddress, contentType: .username,
+                        focus: $usernameFocused
+                    )
+                    .onChangeCompat(of: model.username) { _, _ in model.refreshOffer() }
+                    if model.noUsername && !model.unchanged {
+                        Text(L("save_username_missing"))
+                            .font(.footnote)
+                            .foregroundStyle(Style.dim)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 4)
+                    }
+                }
                 SharePasswordField(model: model)
+                    .onChangeCompat(of: model.password) { _, _ in model.refreshOffer() }
                 ShareField(label: L("notes"), text: $model.notes, multiline: true, capitalization: .sentences)
 
                 if let error = model.error {
@@ -179,19 +209,59 @@ private struct ShareForm: View {
                         if model.busy {
                             ProgressView().tint(.white)
                         } else {
-                            Text(model.isUpdating ? L("ios_share_update_button") : L("save")).font(.body.weight(.semibold))
+                            Text(buttonTitle).font(.body.weight(.semibold))
                         }
                     }
                     .frame(maxWidth: .infinity, minHeight: 50)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(model.canSave ? Style.accent : Style.field))
-                    .foregroundStyle(model.canSave ? Color.white : Style.mute)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(enabled ? Style.accent : Style.field))
+                    .foregroundStyle(enabled ? Color.white : Style.mute)
                 }
                 .buttonStyle(.plain)
-                .disabled(!model.canSave)
+                .disabled(!enabled)
+
+                if model.canNeverAsk {
+                    // Leaves this site out of save offers from now on (the vault's list, on every device); nothing is saved.
+                    Button {
+                        model.neverAsk()
+                    } label: {
+                        Text(L("never_save_here"))
+                            .font(.callout)
+                            .foregroundStyle(Style.dim)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(model.busy)
+                }
             }
             .padding(20)
         }
         .dismissesKeyboardOnScroll()
+        .task {
+            // No username yet: the cursor waits in its field (a moment after the sheet appears, or focus is lost).
+            guard model.noUsername else { return }
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            if model.noUsername { usernameFocused = true }
+        }
+    }
+
+    /// Close when there is nothing to save; else Update for a saved login, Save for a new one.
+    private var buttonTitle: String {
+        if model.closes { return L("close") }
+        return model.isUpdating ? L("ios_share_update_button") : L("save")
+    }
+
+    private var enabled: Bool { model.closes ? !model.busy : model.canSave }
+}
+
+private extension View {
+    /// `focused(_:)` when there is a binding to follow.
+    @ViewBuilder func focusedIf(_ binding: FocusState<Bool>.Binding?) -> some View {
+        if let binding = binding {
+            self.focused(binding)
+        } else {
+            self
+        }
     }
 }
 
@@ -245,6 +315,8 @@ private struct ShareField: View {
     var contentType: UITextContentType?
     var capitalization: TextInputAutocapitalization = .never
     var submitLabel: SubmitLabel = .next
+    /// Follows this focus, when given.
+    var focus: FocusState<Bool>.Binding?
     var onSubmit: (() -> Void)?
 
     var body: some View {
@@ -259,6 +331,7 @@ private struct ShareField: View {
                 .autocorrectionDisabled()
                 .submitLabel(submitLabel)
                 .onSubmit { onSubmit?() }
+                .focusedIf(focus)
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Style.field))

@@ -10,7 +10,10 @@ struct VaultHomeScreen: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.inSidebar) private var inSidebar
     @ObservedObject private var places = HomePlaces.shared
+    @ObservedObject private var profiles = ProfileList.shared
     @StateObject private var memo = HomeListMemo()
+    /// The items chosen for one action on them all (a row's menu › Select).
+    @StateObject private var choice = HomeChoice()
     @State private var query = ""
     /// What the list is filtered by: the query, a moment after the typing stops.
     @State private var filter = ""
@@ -23,10 +26,25 @@ struct VaultHomeScreen: View {
     @State private var undo: Item?
     @State private var autofillOff = false
     @State private var bannerDismissed = Shared.defaults.bool(forKey: "autofill_banner_dismissed")
+    /// A site's logins under one row that opens in place (the appearance settings' switch).
+    @AppStorage(HomeSiteGrouping.key, store: Shared.defaults) private var groupSites = true
 
     private static let bannerKey = "autofill_banner_dismissed"
 
     private var searching: Bool { !filter.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    /// What the list shows of items: the results, or what was used last.
+    private var shownIDs: [String] {
+        if searching { return found.shown.map(\.id) }
+        return HomeOverview.recent(session.all).map(\.id)
+    }
+
+    private var found: HomeListMemo.Output {
+        memo.output(HomeListMemo.Input(
+            items: session.all, category: HomeCategory.all, filter: filter, sort: sort, cardFilter: .all, layout: .sites,
+            groupSites: groupSites
+        ))
+    }
 
     var body: some View {
         List {
@@ -42,6 +60,7 @@ struct VaultHomeScreen: View {
         .listStyle(.plain)
         .hidesScrollBackground()
         .homeSelection()
+        .environment(\.homeChoice, choice)
         .scrollThumb(searching)
         .dismissesKeyboardOnScroll()
         .safeAreaInset(edge: .bottom) { Color.clear.frame(height: router.regular ? 84 : HomeNavBar.inset) }
@@ -59,13 +78,16 @@ struct VaultHomeScreen: View {
         }
         .toolbar { toolbar }
         // Not while searching: on iOS 26 the field and its close button take the bar, and the items' hidden buttons
-        // would still catch the taps meant for the close button.
-        .toolbarItemGroup(.topBarTrailing, if: !searchActive) { trailingItems }
+        // would still catch the taps meant for the close button. Not while choosing either: Select all and the actions are there.
+        .toolbarItemGroup(.topBarTrailing, if: !searchActive && !choice.active) { trailingItems }
+        .toolbarItem(.principal, if: choice.active) { HomeChoiceTitle(choice: choice) }
+        .homeChoosing(choice, shown: choice.active ? shownIDs : [])
         .overlay(alignment: .bottomTrailing) {
-            if router.regular { HomeAddButton(shortcut: true) { adding = true } }
+            if router.regular && !choice.active { HomeAddButton(shortcut: true) { adding = true } }
         }
+        // While choosing, the actions are in the top bar (`homeChoosing`) and the floating bar stays away.
         .overlay(alignment: .bottom) {
-            if !router.regular {
+            if !choice.active && !router.regular {
                 HomeNavBar(
                     selected: searchActive || searching ? .search : .vault,
                     shortcuts: true,
@@ -117,6 +139,7 @@ struct VaultHomeScreen: View {
                 items: session.all,
                 section: places.section,
                 trashCount: places.trashCount,
+                archiveCount: session.archived.count,
                 onPick: { router.open(.category($0)) },
                 onNavigate: { router.open($0) }
             )
@@ -126,7 +149,7 @@ struct VaultHomeScreen: View {
             .listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets(top: 4, leading: 8, bottom: 8, trailing: 8))
 
-            let recent = homeRecent(session.all, count: 5)
+            let recent = HomeOverview.recent(session.all)
             if !recent.isEmpty {
                 SectionLabel(L("home_recent"))
                     .padding(.leading, 8).padding(.top, 8)
@@ -141,14 +164,12 @@ struct VaultHomeScreen: View {
     }
 
     @ViewBuilder private var results: some View {
-        let found = memo.output(HomeListMemo.Input(
-            items: session.all, category: HomeCategory.all, filter: filter, sort: sort, cardFilter: .all, layout: .sites
-        ))
+        let found = self.found
         HomeListHeader(label: L("home_results"), count: found.shown.count, sort: $sort)
         if found.shown.isEmpty {
             HomeEmptyList(vaultEmpty: session.all.isEmpty, searching: true)
         } else {
-            HomeSiteRows(entries: found.entries, openAll: true, onTrash: trash)
+            HomeSiteRows(entries: found.entries, list: "home?" + filter, openAll: true, onTrash: trash)
         }
     }
 
@@ -159,7 +180,27 @@ struct VaultHomeScreen: View {
     // MARK: Toolbar
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        // While choosing, Close takes this corner (`homeChoosing`).
         ToolbarItem(placement: .topBarLeading) {
+            if !choice.active { logo }
+        }
+    }
+
+    @ViewBuilder private var logo: some View {
+        if profiles.several {
+            // Which vault is open, always in sight with more than one profile; a tap switches. The logo stays out of the
+            // menu: a bar button would draw it as a template, in one colour.
+            HStack(spacing: 8) {
+                AppLogo(size: 24)
+                ProfileMenu {
+                    Divider()
+                    Button { router.open(.settingsPage("profiles")) } label: { Label(L("profiles"), systemImage: "person.2") }
+                } face: {
+                    ProfileBadge(profile: profiles.active)
+                }
+            }
+            .fixedSize()
+        } else {
             HStack(spacing: 8) {
                 AppLogo(size: 24)
                 Text("Keycove").font(.geist(18, .semibold)).foregroundStyle(Palette.text)
@@ -202,6 +243,11 @@ struct VaultHomeScreen: View {
             }
             if places.section.state == "open" {
                 Button { lockSection() } label: { Label(L("home_lock_section"), systemImage: "lock") }
+            }
+            if !session.archived.isEmpty {
+                Button { router.open(.archive) } label: {
+                    Label("\(L("archive")) · \(session.archived.count)", systemImage: "archivebox")
+                }
             }
             if places.trashCount > 0 {
                 Button { router.open(.trash) } label: { Label("\(L("home_trash")) · \(places.trashCount)", systemImage: "trash") }
@@ -287,6 +333,8 @@ struct HomeSyncButton: View {
 
     private func summary(_ status: CloudSync.Status) -> String {
         guard let name = status.provider?.name else { return L("cloud_sum_off") }
+        // While attachments move, the core's words for it ("Uploading attachments… 42%") in place of "syncing…".
+        if let progress = sync.progress { return "\(name) · \(progress.text)" }
         if status.busy { return L("cloud_sum_syncing", name) }
         if Self.trouble(status) { return status.error ?? L("cloud_sum_problem", name) }
         if status.lastSync > 0 { return L("cloud_sum_synced", name, relativeTime(status.lastSync)) }

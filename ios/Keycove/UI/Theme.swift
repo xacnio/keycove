@@ -1,19 +1,35 @@
 import SwiftUI
+import KeycoveCore
 
-/// The fixed colours of Keycove's dark look. The accent and what comes from it are in
+/// Whether the light colours are in use, for colours read anywhere (off the main thread too). `Look` keeps it current;
+/// the app's screens are drawn again when it changes (`KeycoveApp`).
+enum ThemeFlag {
+    static var light = false
+}
+
+/// The fixed colours of Keycove's dark and light looks. The accent and what comes from it are in
 /// `@Environment(\.look)` (see `LookColors`), so they follow the person's choice.
 enum Palette {
-    static let background = Color(rgb: 0x0D0D14)
-    static let surface = Color(rgb: 0x161621)
-    static let field = Color(rgb: 0x1B1B27)
-    static let raised = Color(rgb: 0x20202D)
-    static let line = Color(rgb: 0x282838)
-    static let text = Color(rgb: 0xF0F0F5)
-    static let dim = Color(rgb: 0xACACC0)
-    static let mute = Color(rgb: 0x77778E)
-    static let success = Color(rgb: 0x3DD68C)
-    static let warn = Color(rgb: 0xF5B83D)
-    static let danger = Color(rgb: 0xF2555A)
+    private static func pick(_ dark: UInt32, _ light: UInt32) -> Color { Color(rgb: ThemeFlag.light ? light : dark) }
+    static var background: Color { pick(0x0D0D14, 0xF1F1F6) }
+    static var surface: Color { pick(0x161621, 0xFBFBFD) }
+    static var field: Color { pick(0x1B1B27, 0xF4F4F8) }
+    static var raised: Color { pick(0x20202D, 0xFFFFFF) }
+    static var line: Color { pick(0x282838, 0xDADAE4) }
+    static var text: Color { pick(0xF0F0F5, 0x16161F) }
+    static var dim: Color { pick(0xACACC0, 0x3C3C4F) }
+    static var mute: Color { pick(0x77778E, 0x5C5C70) }
+    static var success: Color { pick(0x3DD68C, 0x12915A) }
+    static var warn: Color { pick(0xF5B83D, 0xB06A00) }
+    static var danger: Color { pick(0xF2555A, 0xD5353B) }
+
+    /// A tint that stands out from the surface: light on the dark theme, dark on the light one (edges, faint marks).
+    static func ink(_ alpha: Double) -> Color {
+        ThemeFlag.light ? Color.black.opacity(alpha * 0.7) : Color.white.opacity(alpha)
+    }
+
+    /// The colour scheme the system's own controls and bars take.
+    static var scheme: ColorScheme { ThemeFlag.light ? .light : .dark }
 }
 
 // MARK: - Type
@@ -123,7 +139,6 @@ private struct PictureLayer: View {
     var body: some View {
         let side = Int(max(size.width, size.height) * scale)
         let blur = look.choice.blur
-        let dim = Double(look.choice.dim) / 100
         // The desktop blurs by blur × 0.45 px on a picture 960 px long: the same share of the longer side.
         let radius = CGFloat(blur) * 0.45 / 960 * max(size.width, size.height)
         ZStack {
@@ -137,10 +152,12 @@ private struct PictureLayer: View {
                     .clipped()
                     .id(look.pictureVersion)
             }
-            // The veil keeps text readable on a bright picture; a little darker at the bottom.
-            if dim > 0 {
+            // The veil keeps text readable on a bright picture; a little darker at the bottom. White on the light theme
+            // (see `BackdropArt.veil`).
+            if let veil = BackdropArt.veil(dim: look.choice.dim, light: look.light, own: look.isOwnPicture) {
+                let shade = Color(white: veil.shade)
                 LinearGradient(
-                    colors: [Color.black.opacity(dim * 0.84), Color.black.opacity(min(dim * 1.16, 1))],
+                    colors: [shade.opacity(veil.top), shade.opacity(veil.bottom)],
                     startPoint: .top,
                     endPoint: .bottom
                 )
@@ -150,6 +167,24 @@ private struct PictureLayer: View {
 }
 
 // MARK: - Screens
+
+/// Tells `Look` whether the system is in its light mode, for the theme that follows it. While that theme is chosen the
+/// app asks nothing of the system (`Look.preferredScheme`), so the environment holds the system's own scheme.
+struct SystemSchemeReader: View {
+    @Environment(\.colorScheme) private var scheme
+    @ObservedObject private var look = Look.shared
+
+    var body: some View {
+        Color.clear
+            .onAppear(perform: update)
+            .onChangeCompat(of: scheme) { _, _ in update() }
+            .onChangeCompat(of: look.theme) { _, _ in update() }
+    }
+
+    private func update() {
+        if look.theme == "system" { look.setSystemLight(scheme == .light) }
+    }
+}
 
 extension View {
     /// Every screen of the open vault, and the setup and lock screens: the backdrop behind, the navigation bar
@@ -161,7 +196,7 @@ extension View {
             self
                 .background(Backdrop())
                 .toolbarBackground(.hidden, for: .navigationBar)
-                .toolbarColorScheme(.dark, for: .navigationBar)
+                .toolbarColorScheme(Palette.scheme, for: .navigationBar)
                 .scrollContentBackground(.hidden)
         } else {
             self.background(Backdrop())
@@ -171,24 +206,53 @@ extension View {
 
 /// Covers the app in the app switcher and while the system's prompts are up.
 struct PrivacyCover: View {
-    @Environment(\.look) private var look
+    @ObservedObject private var look = Look.shared
+    @ObservedObject private var art = BackdropArt.shared
 
     var body: some View {
-        ZStack {
-            Backdrop()
-            Image("Preview-violet")
-                .resizable()
-                .frame(width: 84, height: 84)
-                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        GeometryReader { proxy in
+            ZStack {
+                // Opaque underneath: a live blur thins out at the edges.
+                Palette.background
+                // The backdrop blurred: the frost the panes of glass show, stretched over the screen (drawn already,
+                // so the cover is there at once). Until it is drawn, the backdrop blurred live.
+                if let frost = art.frost(for: proxy.size) {
+                    Image(decorative: frost, scale: 1)
+                        .resizable()
+                        .interpolation(.medium)
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                } else {
+                    Backdrop().blur(radius: 30)
+                }
+                (look.light ? Color.white.opacity(0.25) : Color.black.opacity(0.30))
+                VStack(spacing: 14) {
+                    Image(AppIcons.current().preview)
+                        .resizable()
+                        .frame(width: 96, height: 96)
+                        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        .shadow(color: .black.opacity(0.30), radius: 18, y: 6)
+                    Text(verbatim: "Keycove")
+                        .font(.kcTitle)
+                        .foregroundStyle(Palette.text)
+                }
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+            .clipped()
         }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
 // MARK: - Glass
 
 /// How dark a pane of glass is under its content: enough that light text reads on a bright picture with no veil,
-/// light enough that the backdrop's colours still show through on the dark default.
+/// light enough that the backdrop's colours still show through on the dark default. On the light theme the pane is
+/// milky white instead (`lightPane`), under dark text.
 enum GlassLook {
+    static let lightPane = 0.55
+    static let lightSheen = 0.35
     static let shade = 0.30
     /// A tinted pane (a chosen tile) keeps some shade under its colour, or it would wash out on a light picture.
     static let tintedShade = 0.22
@@ -221,7 +285,9 @@ extension View {
                 .overlay(
                     shape.strokeBorder(
                         LinearGradient(
-                            colors: [Color.white.opacity(GlassLook.edgeTop), Color.white.opacity(GlassLook.edgeBottom)],
+                            colors: ThemeFlag.light
+                                ? [Color.black.opacity(0.07), Color.black.opacity(0.10)]
+                                : [Color.white.opacity(GlassLook.edgeTop), Color.white.opacity(GlassLook.edgeBottom)],
                             startPoint: .top,
                             endPoint: .bottom
                         ),
@@ -242,8 +308,17 @@ private struct BackdropText: ViewModifier {
     @ObservedObject private var look = Look.shared
 
     func body(content: Content) -> some View {
+        if look.light {
+            // Dark text on a light backdrop needs no shadow.
+            content
+        } else {
+            darkBody(content)
+        }
+    }
+
+    private func darkBody(_ content: Content) -> some View {
         let light = look.backdropLight
-        content
+        return content
             .shadow(color: Color.black.opacity(0.55 + 0.35 * light), radius: 3, x: 0, y: 1)
             // Drawn once into a picture of its own, shadow and all: a shadow left to Core Animation is worked out again on
             // every frame a list scrolls. The padding leaves the shadow room inside that picture.
@@ -272,7 +347,11 @@ private struct FloatingShade<S: Shape>: View {
     @ObservedObject private var look = Look.shared
 
     var body: some View {
-        shape.fill(Color.black.opacity(GlassLook.tintedShade + GlassLook.lightShade * look.backdropLight))
+        if look.light {
+            shape.fill(Color.white.opacity(GlassLook.lightPane))
+        } else {
+            shape.fill(Color.black.opacity(GlassLook.tintedShade + GlassLook.lightShade * look.backdropLight))
+        }
     }
 }
 
@@ -294,22 +373,26 @@ private struct GlassPane<S: Shape>: View {
             } else {
                 FrostPane(corner: .square).clipShape(shape)
             }
-            shape.fill(Color.black.opacity((tint == nil ? GlassLook.shade : GlassLook.tintedShade) + extra))
+            if look.light {
+                shape.fill(Color.white.opacity(GlassLook.lightPane))
+            } else {
+                shape.fill(Color.black.opacity((tint == nil ? GlassLook.shade : GlassLook.tintedShade) + extra))
+            }
             if let tint { shape.fill(tint.opacity(GlassLook.tint)) }
             shape.fill(
                 LinearGradient(
-                    colors: [Color.white.opacity(GlassLook.sheen), Color.white.opacity(0)],
+                    colors: [Color.white.opacity(look.light ? GlassLook.lightSheen : GlassLook.sheen), Color.white.opacity(0)],
                     startPoint: .top,
                     endPoint: UnitPoint(x: 0.5, y: 0.6)
                 )
             )
         }
-        // The material's dark look, whatever the screen around asks for.
-        .environment(\.colorScheme, .dark)
+        // The material's look follows the theme, whatever the screen around asks for.
+        .environment(\.colorScheme, Palette.scheme)
     }
 }
 
 /// Text colours for what lies right on the backdrop: a step brighter than inside a pane, as there is no glass under it.
 extension Palette {
-    static let onBackdropText = Color(rgb: 0xC8C8D8)
+    static var onBackdropText: Color { Color(rgb: ThemeFlag.light ? 0x2A2A3A : 0xC8C8D8) }
 }

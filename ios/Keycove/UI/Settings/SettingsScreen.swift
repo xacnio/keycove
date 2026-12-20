@@ -2,54 +2,82 @@ import SwiftUI
 import AuthenticationServices
 import KeycoveCore
 
-/// The settings: topics first, each opening its own page. (Android's `SettingsScreen`.)
+/// The settings: the categories in the desktop's order, each opening its own page. (Android's `SettingsScreen`, the
+/// desktop's `settings_page.rs` `Section`.) The desktop's Browser category is AutoFill here, at its place.
 struct SettingsScreen: View {
     @EnvironmentObject private var router: Router
     @EnvironmentObject private var session: Session
     @ObservedObject private var sync = CloudSync.shared
     @ObservedObject private var look = Look.shared
+    @ObservedObject private var profiles = ProfileList.shared
+    @ObservedObject private var capture = ScreenCapture.shared
     @State private var autofillOn: Bool?
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         PrefPage(title: L("settings")) {
-            PrefGroup {
-                topic("autofill", L("settings_autofill"), autofillValue, "key.viewfinder", PrefHue.autofill)
-                PrefDivider()
-                topic("security", L("section_security"), lockValue, "shield", PrefHue.security)
-                PrefDivider()
-                topic(
-                    "sync", L("settings_sync_backup"), syncValue, "arrow.triangle.2.circlepath.icloud", PrefHue.sync,
-                    valueColor: syncTrouble ? Palette.warn : Palette.dim
-                )
-                PrefDivider()
-                topic("appearance", L("section_appearance"), prefAccentName(look.choice.accent), "paintpalette", PrefHue.appearance)
-                PrefDivider()
-                topic("tools", L("home_tools"), nil, "wrench.and.screwdriver", PrefHue.tools)
+            // Which vault these settings are for, first: with more than one profile, a tap switches.
+            if profiles.several {
+                PrefGroup {
+                    ProfileSwitchRow()
+                }
             }
 
-            WatchSettingsGroup()
+            // While screen recording protection is off, a line says so (and how long is left); a tap goes to the setting.
+            if capture.allowance != .on {
+                PrefGroup {
+                    TimelineView(.periodic(from: Date(), by: 15)) { context in
+                        PrefRow(
+                            title: L("ios_capture_off_warning"),
+                            subtitle: captureStatus(capture.allowance, now: context.date),
+                            symbol: "exclamationmark.triangle",
+                            tint: Palette.warn,
+                            titleColor: Palette.warn,
+                            action: { router.push(.settingsPage("security")) }
+                        ) {
+                            PrefChevron()
+                        }
+                    }
+                }
+            }
 
-            PrefGroup(L("settings_app"), note: L("ios_settings_language_text")) {
-                PrefRow(
-                    title: L("settings_language"),
-                    value: languageName,
-                    symbol: "globe",
-                    tint: PrefHue.app,
-                    action: openAppSettings
-                ) {
-                    Image(systemName: "arrow.up.forward").font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.mute)
+            // In Groups of a few: a builder block takes at most ten views on older toolchains.
+            PrefGroup {
+                Group {
+                    topic("general", L("ios_settings_general"), prefLanguageName(), "gearshape", PrefHue.app)
+                    PrefDivider()
+                    topic("profiles", L("profiles"), profiles.several ? "\(profiles.all.count)" : nil, "person.2", PrefHue.app)
+                    PrefDivider()
+                    topic("security", L("section_security"), lockValue, "shield", PrefHue.security)
+                    PrefDivider()
+                    topic("master", L("master_password"), nil, "key", PrefHue.security)
                 }
                 PrefDivider()
-                PrefRow(
-                    title: L("settings_about"),
-                    value: L("settings_version", appVersion),
-                    symbol: "info.circle",
-                    tint: PrefHue.app,
-                    action: { router.push(.settingsPage("about")) }
-                ) {
-                    PrefChevron()
+                Group {
+                    topic("protected", L("ios_settings_protected"), nil, "lock.shield", PrefHue.security)
+                    PrefDivider()
+                    topic(
+                        "sync", L("manage_sync"), syncValue, "arrow.triangle.2.circlepath.icloud", PrefHue.sync,
+                        valueColor: syncTrouble ? Palette.warn : Palette.dim
+                    )
+                    PrefDivider()
+                    topic("import", L("import_title"), nil, "square.and.arrow.down", Color(rgb: 0x14B8A6))
+                    PrefDivider()
+                    topic("export", L("export_title"), nil, "square.and.arrow.up", Color(rgb: 0x22C55E))
                 }
+                PrefDivider()
+                Group {
+                    topic("autofill", L("settings_autofill"), autofillValue, "key.viewfinder", PrefHue.autofill)
+                    PrefDivider()
+                    topic("appearance", L("section_appearance"), prefAccentName(look.choice.accent), "paintpalette", PrefHue.appearance)
+                    PrefDivider()
+                    topic("about", L("ios_settings_about"), L("settings_version", appVersion), "info.circle", PrefHue.app)
+                }
+            }
+
+            // Not settings, but reached from here as before: the vault-wide helpers.
+            PrefGroup {
+                topic("tools", L("home_tools"), nil, "wrench.and.screwdriver", PrefHue.tools)
             }
 
             PrefGroup {
@@ -105,32 +133,34 @@ struct SettingsScreen: View {
 
     // MARK: The app
 
-    private var languageName: String {
-        let code = Bundle.main.preferredLocalizations.first ?? systemLanguageCode ?? "en"
-        let own = Locale(identifier: code).localizedString(forLanguageCode: code) ?? code
-        return prefSentence(own)
-    }
-
-    /// The device's language, as a code (`Locale.Language` is iOS 16's).
-    private var systemLanguageCode: String? {
-        if #available(iOS 16.0, *) {
-            return Locale.current.language.languageCode?.identifier
-        }
-        return Locale.current.languageCode
-    }
-
     private var appVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-    }
-
-    private func openAppSettings() {
-        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
-        UIApplication.shared.open(url)
     }
 
     private func checkAutofill() async {
         autofillOn = await prefAutofillEnabled()
     }
+}
+
+/// The language Keycove shows, in its own name ("Türkçe").
+func prefLanguageName() -> String {
+    let code = Bundle.main.preferredLocalizations.first ?? prefSystemLanguageCode() ?? "en"
+    let own = Locale(identifier: code).localizedString(forLanguageCode: code) ?? code
+    return prefSentence(own)
+}
+
+/// The device's language, as a code (`Locale.Language` is iOS 16's).
+private func prefSystemLanguageCode() -> String? {
+    if #available(iOS 16.0, *) {
+        return Locale.current.language.languageCode?.identifier
+    }
+    return Locale.current.languageCode
+}
+
+/// Keycove's page in the Settings app (its language, notifications, AutoFill).
+func prefOpenAppSettings() {
+    guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+    UIApplication.shared.open(url)
 }
 
 /// Whether Keycove is switched on as an AutoFill provider in the Settings app.
@@ -187,14 +217,20 @@ struct SettingsPageScreen: View {
 
     var body: some View {
         switch page {
-        case "autofill": AutofillSettingsPage()
+        case "general": GeneralSettingsPage()
+        case "profiles": ProfilesSettingsPage()
         case "security": SecuritySettingsPage()
-        case "sync", "backup": SyncSettingsPage()
+        case "master": MasterPasswordSettingsPage()
+        case "protected": ProtectedSettingsPage()
+        case "sync": SyncSettingsPage()
+        case "import", "transfer": ImportSettingsPage()
+        case "export", "backup": ExportSettingsPage()
+        case "autofill": AutofillSettingsPage()
         case "appearance": AppearanceSettingsPage()
-        case "tools": ToolsSettingsPage()
         case "about": AboutSettingsPage()
-        case "manage": ManageDataPage()
         case "open_source": OpenSourceSettingsPage()
+        case "tools": ToolsSettingsPage()
+        case "manage": ManageDataPage()
         default: SettingsScreen()
         }
     }

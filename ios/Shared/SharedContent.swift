@@ -65,22 +65,4 @@ enum SharedParsing {
         result.text = pieces.joined(separator: "\n")
         return result
     }
-
-    /// The host of an address without its `www.`, in lower case; empty when there is none.
-    static func host(of address: String) -> String {
-        let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return "" }
-        let withScheme = trimmed.contains("://") ? trimmed : "https://" + trimmed
-        guard var host = URLComponents(string: withScheme)?.host?.lowercased() else { return "" }
-        if host.hasPrefix("www.") { host.removeFirst(4) }
-        return host
-    }
-
-    /// A title to suggest when the page gave none: the host without `www.` and its last label's dot part,
-    /// capitalised (`accounts.example.com` → `Example`); empty when there is no host.
-    static func fallbackTitle(for address: String) -> String {
-        let labels = host(of: address).split(separator: ".").map(String.init)
-        guard let name = labels.count >= 2 ? labels[labels.count - 2] : labels.first, !name.isEmpty else { return "" }
-        return name.prefix(1).uppercased() + name.dropFirst()
-    }
 }

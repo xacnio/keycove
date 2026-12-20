@@ -60,17 +60,23 @@ final class LookTests: XCTestCase {
         }
     }
 
-    func testShiftedWithNoChangeIsTheAccent() {
-        let colors = LookColors(accentId: "indigo")
-        let plain = components(colors.shifted(hue: 0, saturation: 0) { $0 })
-        let accent = components(colors.accent)
-        XCTAssertEqual(plain.r, accent.r, accuracy: 0.005)
-        XCTAssertEqual(plain.g, accent.g, accuracy: 0.005)
-        XCTAssertEqual(plain.b, accent.b, accuracy: 0.005)
-        // A whole turn of the hue is no change either.
-        let turned = components(colors.shifted(hue: 1, saturation: 0) { $0 })
-        XCTAssertEqual(turned.r, accent.r, accuracy: 0.005)
-        XCTAssertEqual(turned.b, accent.b, accuracy: 0.005)
+    func testColoursAreTheCoresPalette() {
+        for light in [false, true] {
+            let colors = LookColors(accentId: "indigo", light: light)
+            let palette = KeycoveCore.lookPalette(accentId: "indigo", light: light)
+            let pairs: [(Color, LookColor)] = [
+                (colors.accent, palette.accent), (colors.accentEnd, palette.accentEnd), (colors.accentText, palette.accentText),
+                (colors.glow, palette.glow), (colors.container, palette.container),
+            ]
+            for (color, expected) in pairs {
+                let c = components(color)
+                XCTAssertEqual(c.r, expected.red, accuracy: 0.001)
+                XCTAssertEqual(c.g, expected.green, accuracy: 0.001)
+                XCTAssertEqual(c.b, expected.blue, accuracy: 0.001)
+            }
+        }
+        // Dark enough to read on the light theme.
+        XCTAssertLessThanOrEqual(HSL(rgb: rgb(LookColors(accentId: "amber", light: true).accentText)).l, 0.43)
     }
 
     func testUnknownAccentFallsBackToTheFirst() {
@@ -107,9 +113,9 @@ final class LookTests: XCTestCase {
         let before = look.choice
         defer {
             look.adopt(SyncLook(accent: before.accent, wallpaper: before.wallpaper, changedAt: before.changedAt, pictureSha256: nil,
-                                pictureBlur: UInt8(before.blur), pictureDim: UInt8(before.dim)), pictureReady: true)
+                                pictureBlur: UInt8(before.blur), pictureDim: UInt8(before.dim), hiddenKinds: nil), pictureReady: true)
         }
-        look.adopt(SyncLook(accent: "cyan", wallpaper: "photo:dusk", changedAt: 42, pictureSha256: nil, pictureBlur: 30, pictureDim: nil),
+        look.adopt(SyncLook(accent: "cyan", wallpaper: "photo:dusk", changedAt: 42, pictureSha256: nil, pictureBlur: 30, pictureDim: nil, hiddenKinds: nil),
                    pictureReady: true)
         XCTAssertEqual(look.choice.accent, "cyan")
         XCTAssertEqual(look.choice.wallpaper, "photo:dusk")
@@ -119,15 +125,17 @@ final class LookTests: XCTestCase {
 
         // Its picture isn't here: the background stays, the rest is taken.
         look.adopt(SyncLook(accent: "red", wallpaper: "custom:background-1.jpg", changedAt: 43, pictureSha256: "ab",
-                            pictureBlur: nil, pictureDim: nil), pictureReady: false)
+                            pictureBlur: nil, pictureDim: nil, hiddenKinds: nil), pictureReady: false)
         XCTAssertEqual(look.choice.accent, "red")
         XCTAssertEqual(look.choice.wallpaper, "photo:dusk")
+
+        // An accent or background this build doesn't know becomes the default.
+        look.adopt(SyncLook(accent: "nope", wallpaper: "photo:nope", changedAt: 44, pictureSha256: nil,
+                            pictureBlur: nil, pictureDim: nil, hiddenKinds: nil), pictureReady: true)
+        XCTAssertEqual(look.choice.accent, "indigo")
+        XCTAssertEqual(look.choice.wallpaper, "violet")
         look.markChanged(50)
         XCTAssertEqual(look.choice.changedAt, 50)
-    }
-
-    func testSha256() {
-        XCTAssertEqual(Look.sha256(Data("abc".utf8)), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
     }
 
     // MARK: App icons

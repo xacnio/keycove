@@ -4,7 +4,8 @@ import KeycoveCore
 
 /// What the AutoFill screen is for.
 enum AutofillTarget {
-    /// The person picks a login for these sites (`ASCredentialServiceIdentifier` hosts; empty = any).
+    /// The person picks a login for these sites (`ASCredentialServiceIdentifier` hosts, or whole addresses when the system
+    /// gives them; empty = any).
     case list(domains: [String])
     /// The system asks for one login by its record identifier (the item id): unlock, then fill it. Also a passkey sign-in,
     /// a passkey registration or a one-time code the system asked for by record: unlock, then `pick` does the work.
@@ -64,11 +65,14 @@ final class AutofillModel: ObservableObject {
         self.cancel = cancel
     }
 
-    /// What the person sees as the place: the first site, or a general word.
+    /// What the person sees as the place: the first site's host, or a general word.
     var place: String {
         switch target {
         case .list(let domains), .codes(let domains):
-            if let first = domains.first { return first }
+            if let first = domains.first {
+                let host = KeycoveCore.hostOf(url: first)
+                return host.isEmpty ? first : host
+            }
         case .passkeys(let rpId, _, _):
             return rpId
         case .record:
@@ -93,14 +97,13 @@ final class AutofillModel: ObservableObject {
 
     func choose(_ passkey: PasskeyEntry) { pickPasskey(passkey) }
 
-    /// The logins to show: what matches the site, or what the search finds among all of them.
+    /// The logins to show: what matches the site, or what the search finds among all of them. The library searches as every
+    /// list does (each word somewhere, accents and Turkish i's folded), in one call for the whole list.
     var shown: [Item] {
-        let text = query.trimmingCharacters(in: .whitespaces).lowercased()
+        let text = query.trimmingCharacters(in: .whitespaces)
         if text.isEmpty { return matches.isEmpty ? everything : matches }
-        return everything.filter { item in
-            item.title.lowercased().contains(text) || item.subtitle.lowercased().contains(text)
-                || item.urls.contains { $0.lowercased().contains(text) }
-        }
+        let kept = Set((try? KeycoveCore.filterItems(ids: everything.map(\.id), query: text)) ?? [])
+        return everything.filter { kept.contains($0.id) }
     }
 
     /// Matches were found for the site (otherwise the list is every login, under a hint).
@@ -177,33 +180,42 @@ final class AutofillModel: ObservableObject {
             pick(id)
         case .list(let domains):
             everything = Self.logins()
-            matches = Self.found(for: domains) { try KeycoveCore.findLogins(webDomain: $0, packageName: nil) }
+            matches = Self.logins(on: domains)
             phase = .unlocked
         case .passkeys(let rpId, let domains, let allowed):
-            passkeys = ((try? KeycoveCore.passkeysFor(rpId: rpId)) ?? []).filter { allowed.isEmpty || allowed.contains($0.credentialId) }
+            // The library keeps only the passkeys the site accepts (`allowed`; empty = any), newest use first.
+            passkeys = (try? KeycoveCore.findPasskeys(rpId: rpId, allowed: allowed)) ?? []
             everything = Self.logins()
-            matches = Self.found(for: domains) { try KeycoveCore.findLogins(webDomain: $0, packageName: nil) }
+            matches = Self.logins(on: domains)
             phase = .unlocked
         case .codes(let domains):
             everything = (try? KeycoveCore.findOneTimeCodes(webDomain: nil, packageName: nil)) ?? []
-            matches = Self.found(for: domains) { try KeycoveCore.findOneTimeCodes(webDomain: $0, packageName: nil) }
+            let pages = Self.pages(of: domains)
+            matches = pages.isEmpty ? [] : (try? KeycoveCore.findOneTimeCodesOn(pages: pages, packageName: nil)) ?? []
             phase = .unlocked
         }
     }
 
-    private static func logins() -> [Item] {
-        ((try? KeycoveCore.items()) ?? []).filter { $0.kind == "login" && !$0.trashed }
+    /// The logins for any of the sites, ranked together by the library (each fits by its closest site).
+    private static func logins(on domains: [String]) -> [Item] {
+        let pages = Self.pages(of: domains)
+        guard !pages.isEmpty else { return [] }
+        return (try? KeycoveCore.findLoginsOn(pages: pages, packageName: nil)) ?? []
     }
 
-    /// What fits any of the sites, each item once, in the order found.
-    private static func found(for domains: [String], _ find: (String) throws -> [Item]) -> [Item] {
-        var seen = Set<String>()
-        var found: [Item] = []
+    /// The sites as the library reads an address (`scheme://host` or the bare host; nothing for text that is no site),
+    /// each once.
+    private static func pages(of domains: [String]) -> [String] {
+        var pages: [String] = []
         for domain in domains {
-            for item in (try? find(domain)) ?? [] where seen.insert(item.id).inserted {
-                found.append(item)
-            }
+            if let page = KeycoveCore.pageFromAddress(text: domain), !pages.contains(page) { pages.append(page) }
         }
-        return found
+        return pages
+    }
+
+    /// Every login (never the archived or trashed ones), A–Z.
+    private static func logins() -> [Item] {
+        let filter = ListFilter(category: "kind:login", query: "", sort: "name", cardFilter: "all", limit: nil)
+        return (try? KeycoveCore.listItems(filter: filter)) ?? []
     }
 }

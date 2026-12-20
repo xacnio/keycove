@@ -164,8 +164,8 @@ struct CustomFieldsEditor: View {
     private func fieldCard(_ index: Int) -> some View {
         let field = fields[index]
         let info = kinds.first { $0.key == field.kind }
-        let problem: String? = field.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? nil : KeycoveCore.checkFieldValue(kind: field.kind, value: field.value)
+        // The core's words, the same text saving fails with (nothing for an empty value).
+        let problem = KeycoveCore.checkCustomField(kind: field.kind, name: field.name, value: field.value)
         return Panel {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 0) {
@@ -271,7 +271,7 @@ struct TagsEditor: View {
                 }
             }
             EditField(
-                label: L("itm_add_tag"), value: typed,
+                label: L("itm_add_tag"), value: typed, hint: L("tag_hint"),
                 actions: typed.trimmingCharacters(in: .whitespaces).isEmpty ? nil : AnyView(
                     ItemIconButton(symbol: "plus", color: look.accentText, label: L("itm_add")) { add(typed) }
                 ),
@@ -297,7 +297,8 @@ struct TagsEditor: View {
     private func add(_ tag: String) {
         var clean = tag.trimmingCharacters(in: .whitespaces)
         if clean.hasPrefix("#") { clean.removeFirst() }
-        clean = clean.trimmingCharacters(in: .whitespaces)
+        // A path as the library keeps it: `Work / Servers` is `Work/Servers`.
+        clean = KeycoveCore.cleanTag(tag: clean)
         if !clean.isEmpty, !tags.contains(where: { $0.caseInsensitiveCompare(clean) == .orderedSame }) {
             tags.append(clean)
         }
@@ -421,43 +422,13 @@ struct AddAppSheet: View {
 
 // MARK: - Kind picker
 
-/// Every addable kind, to change what a new item is.
+/// Every addable kind, to change what a new item is: the new-item picker's cards (everyday, then technical), the
+/// current kind marked.
 struct KindPickerSheet: View {
     let current: String
     let onPick: (String) -> Void
 
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.look) private var look
-    private let kinds = KeycoveCore.kinds().filter { $0.addable }
-
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                Text(L("ios_pick_kind")).font(.kcHeadline).foregroundStyle(Palette.text)
-                    .padding(.horizontal, 12).padding(.vertical, 14)
-                ForEach(kinds, id: \.kind) { info in
-                    Button {
-                        onPick(info.kind)
-                        dismiss()
-                    } label: {
-                        HStack(spacing: 14) {
-                            GlyphTile(glyph: info.glyph, size: 36)
-                            Text(info.name).font(.kcBody).foregroundStyle(Palette.text)
-                            Spacer()
-                            if info.kind == current {
-                                Image(systemName: "checkmark").foregroundStyle(look.accentText)
-                            }
-                        }
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: 56)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 12).padding(.bottom, 16)
-        }
-        .background(Palette.surface)
-        .sheetLook([.medium, .large], indicator: true)
+        HomeKindSheet(selected: current, onPick: onPick)
     }
 }

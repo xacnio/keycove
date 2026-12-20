@@ -1,13 +1,15 @@
 import SwiftUI
-import ImageIO
 import WatchConnectivity
 import KeycoveCore
 
 /// Sends the one-time codes to the paired Apple Watch (the KeycoveWatch app), which makes the codes itself.
 /// The list goes as the application context, so the watch gets only the latest: after unlocking, when the items change
 /// while unlocked, and an empty list when the setting is turned off or the vault is removed (which clears the watch).
-/// A locked vault sends nothing: the watch keeps what it has. The site icons, made 48 px, go under their own key of the
-/// same context (`transferUserInfo` never arrives in the simulator), so the watch decodes them only when they change.
+/// A locked vault sends nothing: the watch keeps what it has. Everything comes from the core in one read of the vault
+/// (`watchBundle`, Wear OS's too): the list (each code's link and parsed parts, the letter, tile colour and icon look the
+/// phone draws, and the accent) and the site icons, made 48 px. The icons go under their own key of the same context
+/// (`transferUserInfo` never arrives in the simulator), so the watch decodes them only when they change, with how each
+/// sits in its circle under a third key.
 @MainActor
 final class WatchSync: NSObject, ObservableObject {
     static let shared = WatchSync()
@@ -17,10 +19,8 @@ final class WatchSync: NSObject, ObservableObject {
 
     /// What was last handed to WatchConnectivity, so an unchanged list isn't sent again.
     private var lastSent: Data?
-    /// Icons already made small: item id → (the vault's base64, the 48 px PNG as base64).
-    private var small: [String: (source: String, png: String)] = [:]
-    /// The icons together stay under this, so the context stays small; past it the watch shows letters.
-    private static let iconBudget = 48 * 1024
+    /// The icons together stay under this (base64 bytes), so the context stays small; past it the watch shows letters.
+    private static let iconBudget: UInt32 = 48 * 1024
 
     private override init() {
         super.init()
@@ -45,60 +45,68 @@ final class WatchSync: NSObject, ObservableObject {
         #if DEBUG
         // Simulator testing without a vault: `-KeycoveWatchSample` sends two made-up codes.
         if ProcessInfo.processInfo.arguments.contains("-KeycoveWatchSample") {
-            send(Self.sample)
+            sendSample()
             return
         }
         #endif
         if !enabled || !KeycoveCore.hasVault() {
-            send([])
-        } else if KeycoveCore.isUnlocked(), let codes = try? KeycoveCore.watchCodes() {
-            send(codes)
+            send(payload: Self.empty, icons: [:], looks: [:])
+        } else if KeycoveCore.isUnlocked(), let bundle = try? KeycoveCore.watchBundle(
+            accent: Look.accents.first(where: { $0.id == Look.shared.choice.accent })?.rgb,
+            iconSide: 48, iconBudget: Self.iconBudget, partBytes: 0
+        ) {
+            send(payload: Data(bundle.payload.utf8), icons: bundle.icons, looks: bundle.looks)
         }
     }
 
-    private func send(_ codes: [WatchCode]) {
-        let list = codes.map { ["id": $0.id, "title": $0.title, "account": $0.account, "uri": $0.uri] }
-        var payload: [String: Any] = ["codes": list]
-        if let rgb = Look.accents.first(where: { $0.id == Look.shared.choice.accent })?.rgb { payload["accent"] = rgb }
+    /// Takes the codes off the watch (another profile is in use: its codes go once its vault is open).
+    func clear() {
+        guard Self.supported else { return }
+        send(payload: Self.empty, icons: [:], looks: [:])
+    }
+
+    /// No codes: the watch keeps nothing.
+    private static let empty = Data(#"{"codes":[]}"#.utf8)
+
+    /// `payload`: the list as JSON (`watchBundle`'s `payload`); `icons` and `looks`: item id → its 48 px PNG in base64, and
+    /// how it sits in its circle (`inset`, `light` or `full`).
+    private func send(payload data: Data, icons: [String: String], looks: [String: String]) {
         let session = WCSession.default
         guard session.activationState == .activated, session.isPaired, session.isWatchAppInstalled else { return }
-        guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
-              let icons = try? JSONSerialization.data(withJSONObject: icons(codes), options: [.sortedKeys]) else { return }
-        let both = data + icons
-        guard both != lastSent else { return }
+        guard let iconData = try? JSONSerialization.data(withJSONObject: icons, options: [.sortedKeys]),
+              let lookData = try? JSONSerialization.data(withJSONObject: looks, options: [.sortedKeys]) else { return }
+        let all = data + iconData + lookData
+        guard all != lastSent else { return }
         do {
-            try session.updateApplicationContext(["payload": data, "icons": icons])
-            lastSent = both
+            try session.updateApplicationContext(["payload": data, "icons": iconData, "looks": lookData])
+            lastSent = all
         } catch {
             // Tried again on the next change, activation or watch state change.
         }
     }
 
-    /// Item id → its icon as a 48 px PNG in base64, for the codes that have one (made once per icon).
-    private func icons(_ codes: [WatchCode]) -> [String: String] {
-        var result: [String: String] = [:]
-        var total = 0
-        var kept: [String: (source: String, png: String)] = [:]
-        for code in codes {
-            guard let icon = code.icon else { continue }
-            let png: String
-            if let known = small[code.id], known.source == icon {
-                png = known.png
-            } else if let made = Self.thumbnail(icon)?.base64EncodedString() {
-                png = made
-            } else {
-                continue
+    #if DEBUG
+    /// The made-up codes below as the core would send them: the letter and tile colour by its rules, the icon made small.
+    private func sendSample() {
+        var icons: [String: String] = [:]
+        var looks: [String: String] = [:]
+        var list: [[String: Any]] = []
+        for code in Self.sample {
+            if let icon = code.icon, let png = KeycoveCore.watchIcon(icon: icon, side: 48) {
+                icons[code.id] = png.base64EncodedString()
+                looks[code.id] = KeycoveCore.siteIconLook(icon: icon)
             }
-            kept[code.id] = (icon, png)
-            guard total + png.count <= Self.iconBudget else { continue }
-            total += png.count
-            result[code.id] = png
+            list.append([
+                "id": code.id, "title": code.title, "account": code.account, "uri": code.uri,
+                "initial": KeycoveCore.initial(title: code.title) ?? "",
+                "color": Int(KeycoveCore.tileColor(kind: "login", title: code.title)),
+            ])
         }
-        small = kept
-        return result
+        if let payload = try? JSONSerialization.data(withJSONObject: ["codes": list], options: [.sortedKeys]) {
+            send(payload: payload, icons: icons, looks: looks)
+        }
     }
 
-    #if DEBUG
     /// Two made-up codes (RFC 6238's test key), one with an icon (a white ring, to check the dark circle) and one without.
     private static let sample: [WatchCode] = [
         WatchCode(
@@ -113,19 +121,6 @@ final class WatchSync: NSObject, ObservableObject {
         ),
     ]
     #endif
-
-    /// The icon as a PNG no larger than 48 px.
-    private static func thumbnail(_ base64: String) -> Data? {
-        let options = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 48,
-        ] as CFDictionary
-        guard let data = Data(base64Encoded: base64.trimmingCharacters(in: .whitespacesAndNewlines), options: .ignoreUnknownCharacters),
-              let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { return nil }
-        return UIImage(cgImage: image).pngData()
-    }
 }
 
 extension WatchSync: WCSessionDelegate {

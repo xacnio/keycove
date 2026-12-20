@@ -188,12 +188,12 @@ private struct Row: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            Text(item.title.trimmingCharacters(in: .whitespaces).first.map { String($0).uppercased() } ?? "?")
+            // The item's tile as every app draws it: the core's colour and letter (`Item.tileColor`, `Item.initial`), white.
+            Text(item.initial ?? "?")
                 .font(.headline)
-                .foregroundStyle(Style.dim)
+                .foregroundStyle(.white)
                 .frame(width: 42, height: 42)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Style.surface))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Style.line, lineWidth: 1))
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Self.color(item.tileColor)))
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.title).font(.body.weight(.medium)).foregroundStyle(Style.text).lineLimit(1)
                 if !item.subtitle.isEmpty {
@@ -204,6 +204,11 @@ private struct Row: View {
         }
         .padding(.horizontal, 20).padding(.vertical, 10)
         .contentShape(Rectangle())
+    }
+
+    /// 0xRRGGBB as a colour.
+    private static func color(_ rgb: UInt32) -> Color {
+        Color(.sRGB, red: Double((rgb >> 16) & 0xFF) / 255, green: Double((rgb >> 8) & 0xFF) / 255, blue: Double(rgb & 0xFF) / 255, opacity: 1)
     }
 }
 

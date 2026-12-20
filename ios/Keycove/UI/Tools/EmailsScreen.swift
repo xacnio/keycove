@@ -6,64 +6,46 @@ private struct EmailOutcome {
     let breaches: [BreachInfo]?
 }
 
-/// XposedOrNot said to slow down; `seconds` until it takes questions again, when it said.
-private struct EmailLimited: Error {
-    let seconds: Int?
-}
-
-private struct EmailHTTPFailure: LocalizedError {
-    let code: Int
-    var errorDescription: String? { code == 0 ? "unreadable answer" : "HTTP \(code)" }
-}
-
-/// The answers of the checks so far, kept while the app runs and the same vault is open, so a check
-/// stopped by the hourly limit goes on later from where it stopped.
+/// The answers of the checks so far, as the library keeps them while the app runs and the same vault is open
+/// (`emailResults`), so a check stopped by the hourly limit goes on later from where it stopped.
 @MainActor
 private final class EmailChecks: ObservableObject {
     static let shared = EmailChecks()
 
-    @Published var results: [String: EmailOutcome] = [:]
-    private var vault: String?
+    @Published private(set) var results: [String: EmailOutcome] = [:]
 
-    func ensure() {
-        let current = KeycoveCore.vaultId()
-        if vault != current {
-            results = [:]
-            vault = current
+    /// Reads the answers again (after each address, and when the screen shows: another vault starts empty).
+    func refresh() {
+        var next: [String: EmailOutcome] = [:]
+        for result in KeycoveCore.emailResults() { next[result.address] = EmailOutcome(breaches: result.breaches) }
+        if next.count != results.count || next.contains(where: { results[$0.key]?.breaches != $0.value.breaches }) {
+            results = next
         }
     }
 }
 
-/// Two requests a second at most, as XposedOrNot's free tier asks.
-private let pauseNanoseconds: UInt64 = 700_000_000
+/// Told by the library after each address of a check (on the check's thread); asks it to stop once the screen is gone.
+private final class EmailRunProgress: EmailProgress, @unchecked Sendable {
+    private let lock = NSLock()
+    private var stopped = false
+    private let report: (Int, Int) -> Void
 
-/// One address's breaches from XposedOrNot. The address itself is sent: it has no hashed lookup.
-private func fetchBreaches(_ address: String) async throws -> [BreachInfo] {
-    var allowed = CharacterSet.urlQueryAllowed
-    allowed.remove(charactersIn: "+&=#?")
-    guard let query = address.trimmingCharacters(in: .whitespaces).addingPercentEncoding(withAllowedCharacters: allowed),
-          let url = URL(string: "https://api.xposedornot.com/v1/breach-analytics?email=\(query)") else {
-        throw EmailHTTPFailure(code: 0)
+    /// `report(done, total)` runs on the check's thread.
+    init(report: @escaping (Int, Int) -> Void) {
+        self.report = report
     }
-    var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
-    request.setValue("application/json", forHTTPHeaderField: "Accept")
-    request.setValue("Keycove-iOS", forHTTPHeaderField: "User-Agent")
-    let (data, response) = try await URLSession(configuration: .ephemeral).data(for: request)
-    guard let http = response as? HTTPURLResponse else { throw EmailHTTPFailure(code: 0) }
-    switch http.statusCode {
-    case 429:
-        let retry = http.value(forHTTPHeaderField: "Retry-After").flatMap { Int($0.trimmingCharacters(in: .whitespaces)) }
-        throw EmailLimited(seconds: retry)
-    case 404:
-        // How it says "no data found".
-        return []
-    case 200...299:
-        guard let breaches = KeycoveCore.parseEmailBreaches(body: String(decoding: data, as: UTF8.self)) else {
-            throw EmailHTTPFailure(code: 0)
-        }
-        return breaches
-    default:
-        throw EmailHTTPFailure(code: http.statusCode)
+
+    func stop() {
+        lock.lock()
+        stopped = true
+        lock.unlock()
+    }
+
+    func checked(address: String, done: UInt32, total: UInt32) -> Bool {
+        report(Int(done), Int(total))
+        lock.lock()
+        defer { lock.unlock() }
+        return !stopped
     }
 }
 
@@ -82,7 +64,8 @@ struct EmailsScreen: View {
     @State private var progress = (done: 0, total: 0)
     @State private var asking: [String]?
     @State private var expanded: Set<String> = []
-    @State private var checkTask: Task<Void, Never>?
+    /// The check under way, to stop when the screen goes.
+    @State private var running: EmailRunProgress?
 
     private func load() async {
         loading = true
@@ -95,42 +78,37 @@ struct EmailsScreen: View {
         }
     }
 
+    /// Checks `addresses` by the library's loop (`emailCheckRun`): one at a time with the pause XposedOrNot's free tier
+    /// asks for, stopping at its limit (the wait it gives, at most a day). Each address itself is sent: there is no hashed
+    /// lookup for emails.
     private func check(_ addresses: [String]) {
         guard !checking, !addresses.isEmpty else { return }
         checking = true
         error = nil
         progress = (0, addresses.count)
-        checkTask = Task {
-            defer { checking = false }
-            var foundAny = false
-            for (index, address) in addresses.enumerated() {
-                if Task.isCancelled { return }
-                if index > 0 { try? await Task.sleep(nanoseconds: pauseNanoseconds) }
-                do {
-                    let breaches = try await fetchBreaches(address)
-                    foundAny = foundAny || !breaches.isEmpty
-                    checks.results[address] = EmailOutcome(breaches: breaches)
-                } catch let limited as EmailLimited {
-                    // Every later address would hit the same limit.
-                    if let seconds = limited.seconds {
-                        let minutes = max((seconds + 59) / 60, 1)
-                        error = toolsPlural("tools_emails_limited_in", minutes)
-                    } else {
-                        error = L("tools_emails_limited")
-                    }
-                    return
-                } catch is CancellationError {
-                    return
-                } catch let failed as URLError where failed.code == .cancelled {
-                    return
-                } catch {
-                    checks.results[address] = EmailOutcome(breaches: nil)
-                    self.error = L("tools_emails_check_failed", error.localizedDescription)
-                }
-                progress = (index + 1, addresses.count)
+        let checks = self.checks
+        let tracker = EmailRunProgress { done, total in
+            Task { @MainActor in
+                progress = (done, total)
+                checks.refresh()
             }
-            if !foundAny, error == nil, addresses.count > 1 {
-                Toaster.shared.show(L("tools_emails_none_found"))
+        }
+        running = tracker
+        Task {
+            // Blocks on the network and between addresses: off the main thread.
+            let run = await Task.detached(priority: .userInitiated) {
+                KeycoveCore.emailCheckRun(addresses: addresses, progress: tracker)
+            }.value
+            checking = false
+            running = nil
+            checks.refresh()
+            // The core's words, translated and with their plurals, shown as they are: a problem (XposedOrNot's limit
+            // and its wait, an address that couldn't be checked) where errors go; "none of your addresses…" as a toast.
+            // Anything else says what the list shows already.
+            if run.problem, let message = run.message {
+                error = message
+            } else if run.noneFound, let message = run.message {
+                Toaster.shared.show(message)
             }
         }
     }
@@ -138,7 +116,8 @@ struct EmailsScreen: View {
     var body: some View {
         let shown = list ?? []
         let results = checks.results
-        let unchecked = shown.map(\.address).filter { results[$0]?.breaches == nil }
+        // Never asked about, or couldn't be checked: "Check the rest"; none left: "Check again" with all of them.
+        let unchecked = KeycoveCore.emailRemaining(addresses: shown.map(\.address))
         let checked = shown.count - unchecked.count
         let breached = shown.filter { !(results[$0.address]?.breaches ?? []).isEmpty }.count
         ToolsForm(L("tools_emails_title")) {
@@ -212,8 +191,8 @@ struct EmailsScreen: View {
             }
         }
         .task(id: session.all) { await load() }
-        .onAppear { checks.ensure() }
-        .onDisappear { checkTask?.cancel() }
+        .onAppear { checks.refresh() }
+        .onDisappear { running?.stop() }
         .alert(
             L("tools_emails_breach_title"),
             isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
@@ -290,7 +269,7 @@ private struct EmailRow: View {
                     ForEach(Array(entry.uses.enumerated()), id: \.offset) { _, used in
                         Button { onOpen(used.item.id) } label: {
                             HStack(spacing: 10) {
-                                ItemTile(title: used.item.title, kind: used.item.kind, size: 30)
+                                ItemTile(item: used.item, size: 30)
                                 Text(used.item.title.isEmpty ? L("untitled") : used.item.title)
                                     .font(.kcCallout).foregroundStyle(Palette.text).lineLimit(1)
                                     .frame(maxWidth: .infinity, alignment: .leading)

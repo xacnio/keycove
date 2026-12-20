@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ios_renewal_group">Bildirimler</string>
+    <string name="ios_renewal_notifications">Yenileme bildirimleri</string>
+    <string name="ios_renewal_notifications_text">Yenileme hatırlatıcılarının zamanı geldiğinde ya da bir hafta kaldığında bildirim gösterir. Bildirim yalnızca kaç kayıt olduğunu söyler, hangileri olduğunu asla.</string>
+    <string name="ios_renewal_time">Bildirim saati</string>
+    <string name="ios_renewal_allow">Bildirimlere izin ver</string>
+    <string name="ios_renewal_denied">Keycove için bildirimler kapalı</string>
+    <string name="ios_renewal_denied_text">Yenilemelerin zamanı geldiğinde haber almak için iPhone Ayarları\'nda bildirimleri aç.</string>
+</resources>

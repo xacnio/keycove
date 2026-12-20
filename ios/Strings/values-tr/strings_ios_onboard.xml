@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The first-run "get ready" screen's iPhone-only texts; the shared ones are Android's strings_onboard.xml (scripts/ios_strings.py). -->
+<resources>
+    <string name="ios_onboard_autofill_point_1">Girişlerin klavyenin üstünde çıkar; Safari’de de, uygulamalarda da</string>
+    <string name="ios_onboard_autofill_point_2">Kasandaki geçiş anahtarlarıyla parola yazmadan giriş yap</string>
+    <string name="ios_onboard_autofill_point_3">Sen bir giriş seçmeden hiçbir şey doldurulmaz</string>
+    <string name="ios_onboard_biometric_title">%1$s ile aç</string>
+    <string name="ios_onboard_biometric_point_1">Ana parolanı yazmadan Keycove’u %1$s ile aç</string>
+    <string name="ios_onboard_biometric_point_2">Yüzün ya da parmak izin sistemde kalır; Keycove onları hiç görmez</string>
+    <!-- The drawings' fake screens. -->
+    <string name="ios_onboard_demo_sign_in">Giriş yap</string>
+    <string name="ios_onboard_demo_email">E-posta</string>
+    <string name="ios_onboard_demo_now">şimdi</string>
+</resources>

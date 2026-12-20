@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit.UIGestureRecognizerSubclass
 import UIKit
+import KeycoveCore
 
 let cardRadius: CGFloat = 16
 let fieldRadius: CGFloat = 12
@@ -280,49 +281,39 @@ struct KcField: View {
 
 // MARK: - Tiles and meters
 
-/// A coloured square with an initial or a symbol, for an item.
+/// A coloured square with an initial or a symbol, for an item: its colour and letter as the core works them out for every
+/// app (`Item.tileColor`, `Item.initial`: by kind, else by title), the letter in white.
 struct ItemTile: View {
-    let title: String
-    let kind: String
+    /// 0xRRGGBB.
+    let color: UInt32
+    /// The title's first letter or digit; nil when it has none ("?").
+    let initial: String?
     var size: CGFloat = 42
     var symbol: String?
 
+    init(item: Item, size: CGFloat = 42, symbol: String? = nil) {
+        self.init(color: item.tileColor, initial: item.initial, size: size, symbol: symbol)
+    }
+
+    init(color: UInt32, initial: String?, size: CGFloat = 42, symbol: String? = nil) {
+        self.color = color
+        self.initial = initial
+        self.size = size
+        self.symbol = symbol
+    }
+
     var body: some View {
-        let hue = tileHue(kind: kind, title: title)
+        let hue = Color(rgb: color)
         ZStack {
             RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
                 .fill(LinearGradient(colors: [hue, hue.opacity(0.65)], startPoint: .topLeading, endPoint: .bottomTrailing))
             if let symbol {
                 Image(systemName: symbol).font(.system(size: size * 0.46, weight: .semibold)).foregroundStyle(.white)
             } else {
-                Text(initial).font(.geist(size * 0.42, .semibold)).foregroundStyle(.white)
+                Text(initial ?? "?").font(.geist(size * 0.42, .semibold)).foregroundStyle(.white)
             }
         }
         .frame(width: size, height: size)
-    }
-
-    private var initial: String {
-        title.trimmingCharacters(in: .whitespaces).first.map { String($0).uppercased() } ?? "?"
-    }
-}
-
-private let tileHues: [Color] = [
-    Color(rgb: 0x7262FF), Color(rgb: 0x2E9BFF), Color(rgb: 0x14B8A6), Color(rgb: 0x22C55E),
-    Color(rgb: 0xF59E0B), Color(rgb: 0xF97316), Color(rgb: 0xEC4899), Color(rgb: 0xEF4444), Color(rgb: 0x8B5CF6),
-]
-
-/// The tile colour of an item, the same on every platform (Kotlin's `String.hashCode` of the lowercase title).
-func tileHue(kind: String, title: String) -> Color {
-    switch kind {
-    case "card": return Color(rgb: 0x2E9BFF)
-    case "identity": return Color(rgb: 0x14B8A6)
-    case "note": return Color(rgb: 0xF59E0B)
-    case "authenticator": return Color(rgb: 0x22C55E)
-    case "wifi": return Color(rgb: 0x06B6D4)
-    default:
-        var hash: Int32 = 0
-        for unit in title.lowercased().utf16 { hash = hash &* 31 &+ Int32(unit) }
-        return tileHues[Int(hash & 0x7fffffff) % tileHues.count]
     }
 }
 
@@ -347,28 +338,28 @@ func kindSymbol(_ kind: String) -> String {
     }
 }
 
-/// 0 – 4, as the vault rates passwords.
+/// A password's strength (`passwordRating`): five steps for its score (0 – 4) and the library's word for it, "Very
+/// common" too, in the app's language.
 struct StrengthBar: View {
-    let level: Int
+    let rating: Rating
 
-    private var spec: (Color, String) {
-        switch level {
-        case 0: return (Palette.danger, "strength_very_weak")
-        case 1: return (Palette.danger, "strength_weak")
-        case 2: return (Palette.warn, "strength_fair")
-        case 3: return (Palette.success, "strength_strong")
-        default: return (Palette.success, "strength_very_strong")
+    private var color: Color {
+        switch rating.score {
+        case 0, 1: return Palette.danger
+        case 2: return Palette.warn
+        default: return Palette.success
         }
     }
 
     var body: some View {
+        let level = Int(rating.score)
         HStack(spacing: 10) {
             HStack(spacing: 4) {
                 ForEach(0..<5, id: \.self) { step in
-                    Capsule().fill(step <= level ? spec.0 : Palette.line).frame(height: 4)
+                    Capsule().fill(step <= level ? color : Palette.line).frame(height: 4)
                 }
             }
-            Text(L(spec.1)).font(.kcLabel).foregroundStyle(spec.0)
+            Text(rating.label).font(.kcLabel).foregroundStyle(color)
         }
     }
 }
@@ -414,19 +405,36 @@ struct ToastHost: ViewModifier {
 }
 
 enum Clipboard {
-    /// Copies. A secret stays on this device only (no Universal Clipboard) and the system clears it after 30 seconds.
+    /// The in-app wipe of the last secret copied, while it waits.
+    @MainActor private static var wipe: Task<Void, Never>?
+
+    /// Copies. A secret stays on this device only (no Universal Clipboard) and the system clears it after the time set in
+    /// Settings → Security (30 seconds unless changed). While the app is in front at that moment it is also cleared here,
+    /// if nothing was copied since (the pasteboard's change count, which reads nothing), and the app says so.
     @MainActor
     static func copy(_ text: String, secret: Bool, toast: Bool = true) {
+        wipe?.cancel()
+        wipe = nil
+        let seconds = Session.clipboardSeconds
         if secret {
             UIPasteboard.general.setItems(
                 [["public.utf8-plain-text": text]],
-                options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(30)]
+                options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(TimeInterval(seconds))]
             )
+            let change = UIPasteboard.general.changeCount
+            wipe = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: UInt64(max(seconds, 1)) * 1_000_000_000)
+                guard !Task.isCancelled,
+                      UIApplication.shared.applicationState == .active,
+                      UIPasteboard.general.changeCount == change else { return }
+                UIPasteboard.general.items = []
+                Toaster.shared.show(L("clipboard_cleared"))
+            }
         } else {
             UIPasteboard.general.string = text
         }
         UINotificationFeedbackGenerator().notificationOccurred(.success)
-        if toast { Toaster.shared.show(L("copied")) }
+        if toast { Toaster.shared.show(secret ? L("copied_clears_in", seconds) : L("copied")) }
     }
 }
 

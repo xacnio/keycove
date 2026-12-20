@@ -14,9 +14,13 @@ struct SiteScreen: View {
     @State private var dragOrder: [Item]?
     @State private var dragging: String?
 
-    private var saved: [Item] { HomeSiteEntry.ranked(session.all.filter { $0.site == site && !$0.trashed }) }
+    /// The site's logins in the order put in, and its name, as its row in a list has them.
+    private var group: (name: String, logins: [Item]) {
+        HomeSiteEntry.of(site: site, logins: session.all.filter { $0.site == site && !$0.trashed })
+    }
+    private var saved: [Item] { group.logins }
     private var logins: [Item] { dragOrder ?? saved }
-    private var name: String { HomeSiteEntry.name(of: site, logins: saved) }
+    private var name: String { group.name }
     /// When one login of the site has a code, every card keeps room for one, so the cards stay the same height.
     private var codeSlot: Bool { saved.contains(where: \.hasTotp) }
     /// One card per row on a phone: side by side the username and buttons are too cramped to read. An iPad, with
@@ -87,35 +91,37 @@ struct SiteScreen: View {
 
     private var sortMenu: some View {
         Menu {
-            Button { sort(.name) } label: { Label(L("site_sort_name"), systemImage: "textformat") }
-            Button { sort(.username) } label: { Label(L("site_sort_username"), systemImage: "person") }
-            Button { sort(.recent) } label: { Label(L("site_sort_recent"), systemImage: "clock") }
-            Button { sort(.favorites) } label: { Label(L("site_sort_favorites"), systemImage: "star") }
+            // The core's sorts (`siteSorts()`: name, username, recent, favorites), each with its words and symbol.
+            ForEach(KeycoveCore.siteSorts(), id: \.self) { key in
+                Button { sort(key) } label: { Label(L(Self.sortLabel(key)), systemImage: Self.sortSymbol(key)) }
+            }
         } label: {
             Label(L("site_sort"), systemImage: "arrow.up.arrow.down")
         }
         .accessibilityLabel(L("site_sort"))
     }
 
-    enum Sort { case name, username, recent, favorites }
-
-    /// Puts the logins in order once; dragging fine-tunes it from there.
-    private func sort(_ by: Sort) {
-        let key: (String) -> String = { $0.lowercased() }
-        let recent: (Item) -> Int64 = { $0.usedAt != 0 ? $0.usedAt : $0.updatedAt }
-        let order: [Item]
-        switch by {
-        case .name:
-            order = saved.sorted { (key($0.title), key($0.subtitle)) < (key($1.title), key($1.subtitle)) }
-        case .username:
-            order = saved.sorted { key($0.subtitle) < key($1.subtitle) }
-        case .recent:
-            order = saved.sorted { recent($0) > recent($1) }
-        case .favorites:
-            // Stable: the favorites first, each part as it was.
-            order = saved.filter(\.favorite) + saved.filter { !$0.favorite }
+    private static func sortLabel(_ key: String) -> String {
+        switch key {
+        case "username": return "site_sort_username"
+        case "recent": return "site_sort_recent"
+        case "favorites": return "site_sort_favorites"
+        default: return "site_sort_name"
         }
-        save(order)
+    }
+
+    private static func sortSymbol(_ key: String) -> String {
+        switch key {
+        case "username": return "person"
+        case "recent": return "clock"
+        case "favorites": return "star"
+        default: return "textformat"
+        }
+    }
+
+    /// Puts the logins in order once, by the core's rule (the same on every app); dragging fine-tunes it from there.
+    private func sort(_ key: String) {
+        save(KeycoveCore.sortSiteItems(items: saved, sort: key))
     }
 
     private func save(_ order: [Item]) {
@@ -207,7 +213,7 @@ private struct SiteCard: View {
                     HomeLiveCode(id: item.id)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.04)))
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.ink(0.04)))
             }
         }
     }
@@ -244,7 +250,7 @@ private struct SiteCard: View {
                     if item.hasTotp { HomeLiveCode(id: item.id) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(item.hasTotp ? 0.04 : 0)))
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.ink(item.hasTotp ? 0.04 : 0)))
             }
         }
         .frame(maxWidth: .infinity, minHeight: 150, maxHeight: .infinity, alignment: .topLeading)
@@ -254,7 +260,7 @@ private struct SiteCard: View {
 
     /// The login's own host, when it isn't the site itself.
     private var host: String {
-        let own = item.homeHost.lowercased()
+        let own = KeycoveCore.hostOf(url: item.urls.first ?? "")
         return own.isEmpty || own == site ? "" : own
     }
 

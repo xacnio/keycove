@@ -118,8 +118,9 @@ struct TrashScreen: View {
     /// Read off the main thread, so the screen slides in at once.
     private func load() {
         Task {
-            let trashed = (try? await session.work { try KeycoveCore.trashedItems() }) ?? []
-            items = trashed.sorted { $0.updatedAt > $1.updatedAt }
+            // In the library's order, as on every app: the last changed first.
+            let filter = ListFilter(category: "trash", query: "", sort: "changed", cardFilter: "all", limit: nil)
+            items = (try? await session.work { try KeycoveCore.listItems(filter: filter) }) ?? []
             loaded = true
         }
     }

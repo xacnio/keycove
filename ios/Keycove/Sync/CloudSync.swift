@@ -9,6 +9,10 @@ import KeycoveCore
 /// Rounds run only while the vault is open (a snapshot needs the vault key): when it opens, a few seconds after a change,
 /// every few minutes while open, and right before it locks.
 ///
+/// Each profile syncs on its own, with its own provider and engine state (`SyncKeys`); switching starts the next profile's
+/// engine once the last one's work is done (`drain`, `profileChanged`). The other profiles' vaults may live in the same
+/// account: every round keeps them alongside, so it doesn't stop for them as for a stranger's vault.
+///
 /// Threading: the engine blocks, and so do the stores and the look it calls back into. Every engine call runs on one serial
 /// queue of its own (`SyncWorker`), never on the main thread nor in Swift concurrency's pool. Callbacks that need the main
 /// thread (the look, Google's tokens) hop to it and wait, which is safe because the main thread never waits for the sync
@@ -26,7 +30,7 @@ final class CloudSync: ObservableObject {
         /// Milliseconds since 1970; 0 = never.
         var lastSync: Int64 = 0
         var error: String?
-        /// Google wants the person to allow access again (from the settings).
+        /// The session ended (Google's access, the iCloud account) or no store is left: sign in again from the settings.
         var needsSignIn = false
         var connected: Bool { provider != nil }
         /// Other vaults in the account, newest first: rounds stop until the person picks which one stays.
@@ -35,30 +39,69 @@ final class CloudSync: ObservableObject {
 
     @Published private(set) var status: Status
 
+    /// The attachments a round (or the upload before locking) is moving, while it does: the core's words, already in the
+    /// person's language, and how far it got. nil while none move.
+    @Published private(set) var progress: SyncProgressView?
+
     var connected: Bool { status.connected }
 
-    private static let soonSeconds = 4.0
-    private static let everySeconds = 180.0
+    /// Polls the engine's progress while jobs that may move attachments run (`watchProgress`); how many of them still do.
+    private var watch: Task<Void, Never>?
+    private var watching = 0
 
-    private let worker: SyncWorker
+    /// How long a change waits before a round sends it (a burst of edits goes up once), the same on every app.
+    private static let soonSeconds = Double(KeycoveCore.syncTiming().settleSeconds)
+
+    private var worker: SyncWorker
     private var scheduled: Task<Void, Never>?
     /// Bumped by every connect and disconnect: what a round started before reports is dropped.
     private var generation = 0
 
     private init() {
         SyncKeys.migrate()
+        let restored = CloudSync.restore()
+        worker = restored.worker
+        status = restored.status
+    }
+
+    /// The sync of the profile in use, as it was left: its engine state, provider and account.
+    private static func restore() -> (worker: SyncWorker, status: Status) {
         let provider = SyncKeys.provider
         let email = SyncKeys.account
-        worker = SyncWorker(state: SyncKeys.state, look: LookBridge())
+        let worker = SyncWorker(state: SyncKeys.state, look: LookBridge())
         // Nothing runs on the sync queue yet.
         let lastSync = worker.now { $0.lastSync() } ?? 0
-        status = Status(provider: provider, email: email, lastSync: lastSync)
         if let provider {
-            // Going on from the kept state: no new connection (a Google store with its address needs no network).
+            let siblings = ProfileList.siblingVaults()
+            // Going on from the kept state: no new connection (a Google store with its address needs no network). A session
+            // that can't be taken up again is the engine's to tell: its rounds then say "sign in again" (`roundReport`).
             worker.post { engine in
-                if let store = try? provider.store(email: email) { engine.resume(store: store) }
+                if let store = try? provider.store(email: email) {
+                    engine.resume(store: store)
+                } else {
+                    engine.signedOutOf(provider: provider.sync)
+                }
+                engine.keepAlongside(others: siblings)
             }
         }
+        return (worker, Status(provider: provider, email: email, lastSync: lastSync))
+    }
+
+    /// Waits until nothing of the profile in use is left on the sync queue (an upload before locking, a round under way),
+    /// without blocking the main thread, which their callbacks may need.
+    func drain() async {
+        _ = try? await worker.run { _ in }
+    }
+
+    /// Another profile is in use (after `drain`): its own engine, provider and status from now on. What a round of the last
+    /// one still reports is dropped.
+    func profileChanged() {
+        scheduled?.cancel()
+        generation += 1
+        endProgress()
+        let restored = Self.restore()
+        worker = restored.worker
+        status = restored.status
     }
 
     // MARK: Scheduling
@@ -92,41 +135,58 @@ final class CloudSync: ObservableObject {
 
     private func runRound() async {
         let started = generation
-        var problem: String?
-        var signedOut = false
-        var outcome: RoundOutcome?
-        var lastSync: Int64?
-        do {
-            let done = try await worker.run { engine in (try engine.round(), engine.lastSync()) }
-            outcome = done.0
-            lastSync = done.1
-        } catch let failed as SyncError {
-            switch failed {
-            case .SignedOut(.google): signedOut = true
-            default: break
-            }
-            // The vault locked during the round: nothing to tell.
-            if failed != .Locked { problem = failed.text }
-        } catch {
-            problem = describe(error)
+        // This profile's engine throughout, even if another profile comes into use meanwhile.
+        let worker = self.worker
+        // Read for each round: a profile may have been added or joined a vault since.
+        let siblings = ProfileList.siblingVaults()
+        // The profile's name and colour, read for each round too (it may have been renamed or recoloured): the vault's label
+        // in the account, which a device joining from it shows masked to tell the vaults apart. A change goes up this round.
+        let profile = ProfileList.shared.active
+        let label = (name: profile.name, color: profile.color)
+        watchProgress(worker)
+        // One round and what it means, by the rules every app shares (`roundReport`, which never fails): the other
+        // profiles' vaults in this account are kept alongside (not a conflict), a failure is told in the same words on
+        // every app (none when the vault locked meanwhile), and it says when the next round goes: the usual wait after one
+        // that went through, a shorter one after a failure, at once after finding only this device's profiles, none while
+        // the person must act first (signed out, another vault in the account).
+        let report = try? await worker.run { engine -> SyncRoundReport in
+            engine.setProfileLabel(name: label.name, color: label.color)
+            return engine.roundReport(siblings: siblings)
         }
-        // Disconnected or connected again meanwhile: that status is the one to keep.
+        // Disconnected or connected again meanwhile: that status is the one to keep (and the progress was ended then).
         guard started == generation else { return }
-        if let outcome {
-            if !outcome.others.isEmpty {
-                status.conflict = outcome.others
-            } else {
-                if outcome.changed || outcome.passwordChanged { Session.shared.reload(quiet: true) }
-                problem = outcome.mergeProblem
-            }
-        }
-        if let lastSync { status.lastSync = lastSync }
-        status.error = problem
-        // Google is allowed again from the settings; iCloud comes back once the device is signed in.
-        status.needsSignIn = signedOut
+        progressDone()
         status.busy = false
         scheduled?.cancel()
-        if KeycoveCore.isUnlocked() { schedule(after: Self.everySeconds) }
+        guard let report else {
+            // The round never ran to its report (the sync queue's work failed): try again after the usual short wait, as
+            // after a failure, so syncing doesn't stop here.
+            if KeycoveCore.isUnlocked() { schedule(after: Double(KeycoveCore.syncTiming().retrySeconds)) }
+            return
+        }
+        if !report.conflict.isEmpty { status.conflict = report.conflict }
+        if report.reload { Session.shared.reload(quiet: true) }
+        // Another device changed the vault's settings: the generator's history and templates are read again, and the
+        // tags' icons and the lists' orders (Favorites, tags).
+        if report.prefsChanged {
+            GeneratorKept.shared.load()
+            HomeTagIcons.shared.changed()
+            HomeListOrders.shared.changed()
+        }
+        if let lastSync = report.lastSync { status.lastSync = lastSync }
+        // The core's words, also for a session that ended or no store at all ("Your … session expired", "Sign in again").
+        status.error = report.error
+        // Any provider whose session ended is signed in to again from the settings. Only Google's kept session is
+        // dropped (it no longer works); iCloud keeps none, and comes back once the device is signed in.
+        let google = status.provider == .google
+        status.needsSignIn = report.needsSignIn
+        if report.forgetSession && google {
+            SyncKeys.clearRefreshToken()
+            GoogleAuth.shared.forgetAccess()
+        }
+        // "The master password changed on another device": the next unlock needs the new one.
+        if report.passwordChanged, let notice = report.notice { Toaster.shared.show(notice) }
+        if KeycoveCore.isUnlocked(), let wait = report.nextIn { schedule(after: Double(wait)) }
     }
 
     /// Uploads this phone's snapshot before the vault locks, if it changed since the last one and a round has checked the
@@ -142,11 +202,54 @@ final class CloudSync: ObservableObject {
         task = UIApplication.shared.beginBackgroundTask(withName: "keycove-sync") {
             UIApplication.shared.endBackgroundTask(task)
         }
+        let started = generation
+        watchProgress(worker)
         worker.post { _ in
             // Works with the vault locked; on failure the next round uploads it.
             try? pending.send()
-            Task { @MainActor in UIApplication.shared.endBackgroundTask(task) }
+            Task { @MainActor in
+                UIApplication.shared.endBackgroundTask(task)
+                // Unless a connect, disconnect or profile switch ended the progress meanwhile.
+                if started == CloudSync.shared.generation { CloudSync.shared.progressDone() }
+            }
         }
+    }
+
+    // MARK: Progress
+
+    /// Shows the engine's progress (`progress`) from now until the matching `progressDone`, polling it about four times a
+    /// second. The engine answers at once from any thread, even while a round holds the sync queue; it is still asked off
+    /// the main actor, and only what changed is published.
+    private func watchProgress(_ worker: SyncWorker) {
+        watching += 1
+        guard watch == nil else { return }
+        watch = Task.detached(priority: .utility) {
+            while !Task.isCancelled {
+                let seen = worker.progress()
+                await MainActor.run {
+                    // Ended meanwhile: what this poll read is stale.
+                    guard !Task.isCancelled else { return }
+                    let sync = CloudSync.shared
+                    if sync.progress != seen { sync.progress = seen }
+                }
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
+        }
+    }
+
+    /// A job `watchProgress` was called for ended: once none is left, the polling stops and the progress goes.
+    private func progressDone() {
+        watching = max(0, watching - 1)
+        if watching == 0 { endProgress() }
+    }
+
+    /// Stops polling and drops the progress, whatever still runs: a connect, disconnect or profile switch (whose rounds no
+    /// longer report here).
+    private func endProgress() {
+        watching = 0
+        watch?.cancel()
+        watch = nil
+        progress = nil
     }
 
     // MARK: Connecting
@@ -162,6 +265,7 @@ final class CloudSync: ObservableObject {
     func connect(_ provider: CloudProvider) async -> String? {
         let old = status.provider
         let email: String
+        let siblings = ProfileList.siblingVaults()
         do {
             if provider == .icloud { try await CloudKitStore.checkAccount() }
             email = try await worker.run { engine in
@@ -170,6 +274,8 @@ final class CloudSync: ObservableObject {
                 // Withdraws Google's access when leaving it.
                 if old != nil && old != provider { engine.disconnect() }
                 engine.connect(store: store)
+                // A new connection starts from a clean state: the other profiles' vaults are kept alongside again.
+                engine.keepAlongside(others: siblings)
                 return store.account()
             }
         } catch {
@@ -177,6 +283,7 @@ final class CloudSync: ObservableObject {
         }
         if old == .google && provider != .google { Task { await GoogleAuth.shared.revokeAndForget() } }
         generation += 1
+        endProgress()
         SyncKeys.provider = provider
         SyncKeys.account = email
         status = Status(provider: provider, email: email)
@@ -188,6 +295,7 @@ final class CloudSync: ObservableObject {
     func disconnect() {
         scheduled?.cancel()
         generation += 1
+        endProgress()
         let was = status.provider
         SyncKeys.provider = nil
         SyncKeys.account = ""
@@ -242,6 +350,16 @@ final class CloudSync: ObservableObject {
         return nil
     }
 
+    /// Keeps both: the other vaults stay in the account next to this one (another profile's, on this device or elsewhere) and
+    /// sync goes on, no longer stopping for them.
+    func keepBoth() {
+        let others = status.conflict.map(\.vaultId)
+        guard connected, !others.isEmpty else { return }
+        worker.post { $0.keepAlongside(others: others) }
+        status.conflict = []
+        now()
+    }
+
     /// Takes the newest other vault in this one's place: the engine opens it with its master password and Secret Key first,
     /// then removes this vault's files from the provider; then the vaults are swapped here. Returns an error message, or nil
     /// once the other vault is open here.
@@ -277,6 +395,12 @@ private final class SyncWorker: @unchecked Sendable {
 
     init(state: Data?, look: LookHost) {
         engine = SyncEngine(state: state, look: look)
+    }
+
+    /// Where the attachments of the running job are, or nil while none move: straight from the engine, not through the
+    /// queue (a round holds it). Cheap, never waits for the round, safe from any thread.
+    func progress() -> SyncProgressView? {
+        engine.progress()
     }
 
     /// Nothing posted is waiting or running: `now` returns at once.

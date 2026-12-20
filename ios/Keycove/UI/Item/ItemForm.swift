@@ -98,14 +98,4 @@ extension ItemInput {
         }
         return next
     }
-
-    /// The form as it is saved, and compared for unsaved changes: no blank addresses, bare card digits.
-    func tidy() -> ItemInput {
-        var next = self
-        next.urls = urls.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        next.card.number = card.number.filter { $0.isNumber && $0.isASCII }
-        var seen = Set<String>()
-        next.tags = tags.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && seen.insert($0).inserted }
-        return next
-    }
 }

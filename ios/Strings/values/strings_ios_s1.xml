@@ -15,4 +15,5 @@
     <string name="ios_save_update_button">Update password</string>
     <string name="ios_save_exists">Keycove already has a login for %1$s with this username. Saving updates its password.</string>
     <string name="ios_save_same">Keycove already has exactly this login for %1$s.</string>
+    <string name="ios_save_never">Keycove doesn’t save new logins for %1$s: you chose “Never ask on this site”.</string>
 </resources>

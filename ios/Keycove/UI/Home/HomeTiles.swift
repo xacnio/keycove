@@ -160,19 +160,25 @@ struct HomeKindGrid: View {
     var first: String?
     var selected: String?
     var withFiles = false
-    var hideTechnical = false
+    /// Leaves out the kinds the person hid (synced with the look), each on its own; the list being looked at stays.
+    var hiding = false
 
     var body: some View {
-        let addable = HomeKinds.all.filter(\.addable)
+        let look = Look.shared
+        let shown: (String) -> Bool = { kind in !hiding || kind == first || !look.hidesKind(kind) }
+        let addable = HomeKinds.all.filter { $0.addable && shown($0.kind) }
         // A file item is picked from storage, not typed: offered when adding, never as an editor's kind.
-        let file: [KindInfo] = withFiles ? (HomeKinds.of("document").map { [$0] } ?? []) : []
+        let file: [KindInfo] = withFiles && shown("document") ? (HomeKinds.of("document").map { [$0] } ?? []) : []
         let everyday = ordered(addable.filter { !$0.technical } + file)
-        let technical = hideTechnical ? [] : ordered(addable.filter(\.technical))
+        let technical = ordered(addable.filter(\.technical))
         VStack(alignment: .leading, spacing: 0) {
-            HomeTileGrid(tiles: tiles(everyday))
+            if let label = KindCard.text("home_everyday") {
+                SectionLabel(label).padding(.bottom, 6)
+            }
+            KindCardGrid(kinds: everyday, selected: selected, onPick: onPick)
             if !technical.isEmpty {
-                SectionLabel(L("home_technical")).padding(.top, 18)
-                HomeTileGrid(tiles: tiles(technical))
+                SectionLabel(L("home_technical")).padding(.top, 18).padding(.bottom, 6)
+                KindCardGrid(kinds: technical, selected: selected, onPick: onPick)
             }
         }
     }
@@ -180,59 +186,177 @@ struct HomeKindGrid: View {
     private func ordered(_ kinds: [KindInfo]) -> [KindInfo] {
         kinds.filter { $0.kind == first } + kinds.filter { $0.kind != first }
     }
+}
 
-    private func tiles(_ kinds: [KindInfo]) -> [HomeTile] {
-        kinds.map { kind in
-            HomeTile(
-                key: kind.kind,
-                symbol: homeGlyph(kind.glyph),
-                label: kind.short.isEmpty ? kind.name : kind.short,
-                selected: kind.kind == selected,
-                action: { onPick(kind.kind) }
-            )
+/// Kind cards two across on a phone (more where there is room, one at the largest text sizes).
+struct KindCardGrid: View {
+    let kinds: [KindInfo]
+    var selected: String?
+    let onPick: (String) -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let minimum: CGFloat = typeSize >= .accessibility1 ? 300 : 160
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: minimum), spacing: 10)], spacing: 10) {
+            ForEach(kinds, id: \.kind) { kind in
+                KindCard(kind: kind, selected: kind.kind == selected) { onPick(kind.kind) }
+            }
         }
+        .frame(maxWidth: .infinity)
     }
 }
 
-/// The places in the vault as tiles, in the desktop's sidebar order: All, Favorites, Authenticator, every kind with items, the
-/// protected section, the trash; then the tags as small pills.
+/// One kind in the new-item picker, as the desktop draws it: a dark glass card with a faint accent glow at its right edge,
+/// the kind's illustration large on the right, its name in caps bottom-left and a line on what it is for under it.
+struct KindCard: View {
+    let kind: KindInfo
+    var selected = false
+    let action: () -> Void
+    @Environment(\.look) private var look
+
+    /// The illustration's asset (Assets.xcassets/Illustrations), named like the desktop's `assets/illustrations`.
+    static func illustration(_ kind: String) -> String {
+        "illustration_" + (kind == "authenticator" ? "otp" : kind)
+    }
+
+    /// A text that may not be in this build's strings yet: nil rather than its key.
+    static func text(_ key: String) -> String? {
+        let value = L(key)
+        return value.isEmpty || value == key ? nil : value
+    }
+
+    private var name: String {
+        let label = kind.short.isEmpty ? kind.name : kind.short
+        return label.uppercased(with: Locale(identifier: Bundle.main.preferredLocalizations.first ?? "en"))
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let blurb = KindCard.text("kind_blurb_\(kind.kind)")
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(name)
+                    .font(.geist(15, .bold, relativeTo: .headline))
+                    .foregroundStyle(Palette.text)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.65)
+                if let blurb {
+                    Text(blurb)
+                        .font(.geist(11, relativeTo: .caption2))
+                        .foregroundStyle(Palette.mute)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                }
+            }
+            // The icon's column (46 + its 14 margin + a gap) stays clear of the text.
+            .padding(.leading, 14)
+            .padding(.trailing, 14 + 46 + 10)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, minHeight: 92, alignment: .bottomLeading)
+            .overlay(alignment: .trailing) {
+                Image(KindCard.illustration(kind.kind))
+                    .renderingMode(.template)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 46, height: 46)
+                    .foregroundColor(look.accentText)
+                    .padding(.trailing, 14)
+                    .accessibilityHidden(true)
+            }
+            // The chosen kind (the editor's switcher): a check in the corner, above the icon and clear of the text.
+            .overlay(alignment: .topTrailing) {
+                if selected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(look.accentText)
+                        .padding(.trailing, 8)
+                        .padding(.top, 8)
+                }
+            }
+            // A faint accent glow, strongest at the right edge where the icon sits.
+            .background(
+                shape.fill(LinearGradient(
+                    stops: [
+                        .init(color: look.accent.opacity(0), location: 0.5),
+                        .init(color: look.accent.opacity(selected ? 0.24 : 0.15), location: 1),
+                    ],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                ))
+            )
+            .glass(shape, tint: selected ? look.accent : nil)
+            .overlay(shape.strokeBorder(selected ? look.accent.opacity(0.85) : Color.clear, lineWidth: 1.5))
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// The places in the vault as tiles, in the desktop's sidebar order: All, Favorites, Authenticator, every kind with items
+/// (every kind, with "Hide empty categories" off), the
+/// protected section, the archive, the trash; then the tags as a tree.
 struct HomeCategoryGrid: View {
     let items: [Item]
     let section: HomeSectionInfo
     let trashCount: Int
+    var archiveCount = 0
     let onPick: (String) -> Void
     let onNavigate: (Route) -> Void
     var selected: String?
     @ObservedObject private var look = Look.shared
+    /// A tag's icon changed: the tags are read again (the items, and so `items`, stay the same).
+    @ObservedObject private var tagIcons = HomeTagIcons.shared
+    /// Kinds with no items stay out (the appearance settings' switch, this device's).
+    @AppStorage(HomeEmptyKinds.key, store: Shared.defaults) private var hideEmpty = true
+    /// The new-tag sheet is up, its name starting as this ("" or "Parent/").
+    @State private var creating: String?
+    /// The tag the sheet just made: its list opens once the sheet is gone.
+    @State private var made: String?
 
     var body: some View {
         let tags = HomeOverview.tags(items)
         VStack(alignment: .leading, spacing: 0) {
             HomeTileGrid(tiles: tiles(), compact: true)
+            // The heading and its + stay with no tag yet, so the first one can be made.
+            HomeTagsHeader { creating = "" }
+                .padding(.top, 12)
             if !tags.isEmpty {
-                SectionLabel(L("home_tags")).padding(.top, 18)
-                HomeFlow(spacing: 8) {
-                    ForEach(tags, id: \.self) { tag in
-                        let category = HomeCategory.tag(tag)
-                        HomeTagPill(
-                            tag: tag,
-                            count: count(category),
-                            selected: category.caseInsensitiveCompare(selected ?? "") == .orderedSame,
-                            action: { onPick(category) }
-                        )
-                    }
+                HomeTagTree(nodes: tags, selected: selected, onPick: onPick, onNew: { creating = $0 })
+            }
+        }
+        .sheet(
+            isPresented: Binding(get: { creating != nil }, set: { if !$0 { creating = nil } }),
+            onDismiss: openMade
+        ) {
+            if let start = creating {
+                HomeNewTagSheet(start: start) { path in
+                    made = path
+                    // As a rename: home's tags read again (no item changed), the vault saved and synced.
+                    HomeTagIcons.shared.changed()
+                    Session.shared.reload()
                 }
             }
         }
     }
 
+    /// After the new-tag sheet is gone (opening a list while it closes would be lost): the tag just made, opened.
+    private func openMade() {
+        guard let path = made else { return }
+        made = nil
+        onPick(HomeCategory.tag(path))
+    }
+
     private func tiles() -> [HomeTile] {
-        let groups = HomeOverview.groups(items)
+        // The kinds with items, or every kind with "Hide empty categories" off.
+        let groups = hideEmpty ? HomeOverview.groups(items) : HomeEmptyKinds.order
         var categories = [HomeCategory.all, HomeCategory.favorites]
         if groups.everyday.contains(HomeCategory.codes) { categories.append(HomeCategory.codes) }
         categories += groups.everyday.filter { $0 != HomeCategory.codes }
-        // The technical kinds hide from the list when the person chose to (synced with the look).
-        if !look.hideTechnical { categories += groups.technical }
+        categories += groups.technical
+        // The kinds the person hid (synced with the look) are left out, each on its own.
+        categories = categories.filter { category in HomeCategory.kindOf(category).map { !look.hidesKind($0) } ?? true }
         var result: [HomeTile] = categories.map { category in
             HomeTile(
                 key: category,
@@ -254,6 +378,12 @@ struct HomeCategoryGrid: View {
                 action: { onNavigate(.section) }
             ))
         }
+        if archiveCount > 0 {
+            result.append(HomeTile(
+                key: "archive", symbol: "archivebox", label: L("archive"), count: archiveCount,
+                action: { onNavigate(.archive) }
+            ))
+        }
         if trashCount > 0 {
             result.append(HomeTile(
                 key: "trash", symbol: homeGlyph("Trash"), label: L("home_trash"), count: trashCount,
@@ -265,87 +395,6 @@ struct HomeCategoryGrid: View {
 
     private func count(_ category: String) -> Int {
         HomeOverview.count(category, in: items)
-    }
-}
-
-/// A tag as a small pill, under the category tiles.
-private struct HomeTagPill: View {
-    let tag: String
-    let count: Int
-    let selected: Bool
-    let action: () -> Void
-    @Environment(\.look) private var look
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                Image(systemName: homeGlyph("Tag")).font(.system(size: 13)).foregroundStyle(Palette.dim)
-                Text(tag).font(.geist(14, .semibold)).foregroundStyle(Palette.text).lineLimit(1)
-                Text("\(count)").font(.geistMono(13)).foregroundStyle(selected ? look.accentText : Palette.dim)
-            }
-            .padding(.leading, 12).padding(.trailing, 14).padding(.vertical, 8)
-            .frame(minHeight: 40)
-            .glass(Capsule(), tint: selected ? look.accent : nil)
-            .overlay(Capsule().stroke(selected ? look.accent.opacity(0.6) : Color.clear, lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-/// Lays its children out left to right and wraps to a new line when they don't fit (the tags).
-struct HomeFlow<Content: View>: View {
-    var spacing: CGFloat = 8
-    private let content: Content
-
-    init(spacing: CGFloat = 8, @ViewBuilder content: () -> Content) {
-        self.spacing = spacing
-        self.content = content()
-    }
-
-    var body: some View {
-        if #available(iOS 16.0, *) {
-            HomeFlowLayout(spacing: spacing) { content }
-        } else {
-            LegacyFlow(spacing: spacing, lineSpacing: spacing) { content }
-        }
-    }
-}
-
-@available(iOS 16.0, *)
-private struct HomeFlowLayout: Layout {
-    var spacing: CGFloat = 8
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width ?? .infinity
-        var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0, widest: CGFloat = 0
-        for view in subviews {
-            let size = view.sizeThatFits(.unspecified)
-            if x > 0, x + size.width > width {
-                widest = max(widest, x - spacing)
-                x = 0
-                y += rowHeight + spacing
-                rowHeight = 0
-            }
-            x += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
-        }
-        widest = max(widest, x - spacing)
-        return CGSize(width: proposal.width ?? max(widest, 0), height: y + rowHeight)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX, y = bounds.minY, rowHeight: CGFloat = 0
-        for view in subviews {
-            let size = view.sizeThatFits(.unspecified)
-            if x > bounds.minX, x + size.width > bounds.maxX {
-                x = bounds.minX
-                y += rowHeight + spacing
-                rowHeight = 0
-            }
-            view.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
-            x += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
-        }
     }
 }
 
@@ -383,7 +432,7 @@ private struct HomeSheetBody<Content: View>: View {
         }
         .keycoveScreen()
         .sheetLook([.fraction(0.7), .large], indicator: true, background: Palette.background)
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(Palette.scheme)
     }
 }
 
@@ -400,7 +449,7 @@ struct HomeAddItemSheet: View {
             HomeKindGrid(onPick: { kind in
                 dismiss()
                 onPick(kind)
-            }, first: first, withFiles: true, hideTechnical: Look.shared.hideTechnical)
+            }, first: first, withFiles: true, hiding: true)
         }
     }
 }
@@ -428,6 +477,7 @@ struct HomeCategorySheet: View {
     let current: String
     let section: HomeSectionInfo
     let trashCount: Int
+    var archiveCount = 0
     let onPick: (String) -> Void
     let onNavigate: (Route) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -436,7 +486,7 @@ struct HomeCategorySheet: View {
         HomeSheetBody {
             HomeSheetTitle(title: L("home_categories"))
             HomeCategoryGrid(
-                items: items, section: section, trashCount: trashCount,
+                items: items, section: section, trashCount: trashCount, archiveCount: archiveCount,
                 onPick: { category in
                     dismiss()
                     onPick(category)

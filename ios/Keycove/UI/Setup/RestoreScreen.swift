@@ -24,12 +24,40 @@ struct RestoreScreen: View {
     @State private var finding: CloudProvider?
     @State private var picking = false
     @State private var step = 1
-    /// Whether the found vault is protected by a Secret Key, so we know whether to ask for one.
-    @State private var needsKey = true
+    /// A backup file: whether it is protected by a Secret Key, so we know whether to ask for one.
+    @State private var fileNeedsKey = true
+    /// With more than one vault in the account: the one picked (its id), tried first. The newest until another is tapped.
+    @State private var chosen: String?
 
     private var fromFile: Bool { file != nil && source == nil }
+    private var fromAccount: Bool { source != nil && !vaults.isEmpty }
+    /// The account holds more than one vault: they are listed to pick from.
+    private var choosing: Bool { fromAccount && vaults.count > 1 }
+    private var chosenVault: FoundVault? { vaults.first { $0.vaultId == chosen } ?? vaults.first }
+
+    /// What the credentials are tried on, in order: the vault picked first, then the account's others (a wrong pick still
+    /// opens the right one), each with whether it takes the Secret Key; or the backup file.
+    private var candidates: [RestoreCandidate] {
+        guard fromAccount else {
+            return file.map { [RestoreCandidate(snapshot: $0, needsKey: fileNeedsKey)] } ?? []
+        }
+        let first = chosenVault?.vaultId
+        let ordered = vaults.filter { $0.vaultId == first } + vaults.filter { $0.vaultId != first }
+        return ordered.map { RestoreCandidate(snapshot: $0.snapshot, needsKey: $0.needsSecretKey) }
+    }
+
+    /// The Secret Key field shows when the vault picked (or the only one) is protected by one.
+    private var needsKey: Bool {
+        fromAccount ? (chosenVault?.needsSecretKey ?? true) : fileNeedsKey
+    }
+
+    /// The key may stay empty while some vault opens with the password alone: those are tried, the others skipped.
+    private var keyRequired: Bool {
+        needsKey && candidates.allSatisfy { $0.needsKey }
+    }
+
     private var ready: Bool {
-        file != nil && !password.isEmpty && (!needsKey || !secretKey.trimmingCharacters(in: .whitespaces).isEmpty)
+        file != nil && !password.isEmpty && (!keyRequired || !secretKey.trimmingCharacters(in: .whitespaces).isEmpty)
     }
 
     var body: some View {
@@ -84,6 +112,7 @@ struct RestoreScreen: View {
         ) {
             withAnimation(.easeOut(duration: 0.2)) { step = 1 }
         }
+        if choosing { picker }
         Text(L(needsKey ? "restore_creds_intro" : "restore_creds_intro_simple"))
             .font(.kcCallout).foregroundStyle(Palette.onBackdropText).onBackdrop()
         KcField(
@@ -109,11 +138,86 @@ struct RestoreScreen: View {
         PrimaryButton(title: L("restore"), busy: busy, enabled: ready, action: restore)
     }
 
-    /// Something to open was found: note its type, then on to its credentials.
+    /// Something to open was found: note its type (a vault in an account says its own), then on to its credentials.
     private func advance() {
         error = nil
-        needsKey = file.map { KeycoveCore.backupNeedsSecretKey(backup: $0) } ?? true
+        fileNeedsKey = file.map { KeycoveCore.backupNeedsSecretKey(backup: $0) } ?? true
+        chosen = vaults.first?.vaultId
         withAnimation(.easeOut(duration: 0.2)) { step = 2 }
+    }
+
+    // MARK: Which vault
+
+    /// The account's vaults to pick from, the newest first: each by its profile's colour and masked name, when it last synced
+    /// and on how many devices, and whether it takes a Secret Key.
+    @ViewBuilder private var picker: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(L("join_pick_title")).font(.kcHeadline).foregroundStyle(Palette.onBackdropText)
+            Text(L("join_pick_text")).font(.kcCaption).foregroundStyle(Palette.onBackdropText)
+        }
+        .onBackdrop()
+        ForEach(vaults, id: \.vaultId) { vault in
+            vaultRow(vault)
+        }
+    }
+
+    private func vaultRow(_ vault: FoundVault) -> some View {
+        let selected = vault.vaultId == chosenVault?.vaultId
+        let shape = RoundedRectangle(cornerRadius: fieldRadius, style: .continuous)
+        return Button {
+            error = nil
+            withAnimation(.easeOut(duration: 0.15)) { chosen = vault.vaultId }
+        } label: {
+            HStack(spacing: 12) {
+                Group {
+                    if let color = vault.color {
+                        ProfileDot(color: color, size: 12)
+                    } else {
+                        // An older device left no label: no colour to show.
+                        Circle().strokeBorder(Palette.mute, lineWidth: 1).frame(width: 12, height: 12)
+                    }
+                }
+                .frame(width: 20)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(vault.label ?? L("join_unnamed_vault"))
+                        .font(.geist(15, .medium))
+                        .foregroundStyle(vault.label == nil ? Palette.dim : Palette.text)
+                        .lineLimit(1)
+                    Text(vaultDetail(vault)).font(.kcCaption).foregroundStyle(Palette.dim)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if vault.needsSecretKey {
+                    Text(L("secret_key"))
+                        .font(.kcLabel)
+                        .foregroundStyle(Palette.dim)
+                        .lineLimit(1)
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(Capsule().fill(Palette.dim.opacity(0.14)))
+                }
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 18))
+                    .foregroundStyle(selected ? look.accentText : Palette.mute)
+            }
+            .padding(14)
+            .glass(shape, tint: selected ? look.accent : nil)
+            .overlay(shape.strokeBorder(selected ? look.accent : Color.clear, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .disabled(busy)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    /// "synced 2 hours ago · 3 devices".
+    private func vaultDetail(_ vault: FoundVault) -> String {
+        let devices = Int(vault.devices)
+        guard let millis = remoteTime(vault.modified) else { return Lp("drive_found", devices) }
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .full
+        // A clock a little ahead of the provider's would say "in 2 seconds".
+        let date = min(Date(timeIntervalSince1970: TimeInterval(millis) / 1000), Date())
+        let when = formatter.localizedString(for: date, relativeTo: Date())
+        return Lp("join_vault_detail", count: devices, when, devices)
     }
 
     private func sourceRow(
@@ -173,7 +277,9 @@ struct RestoreScreen: View {
             defer { finding = nil }
             do {
                 if provider == .google { _ = try await CloudSync.shared.signInToGoogle() }
-                let found = try await CloudSync.shared.findVaults(provider)
+                // A vault another profile on this iPhone holds is left out: that profile syncs it already.
+                let taken = Set(ProfileList.siblingVaults().map { $0.lowercased() })
+                let found = try await CloudSync.shared.findVaults(provider).filter { !taken.contains($0.vaultId.lowercased()) }
                 guard let newest = found.first else {
                     error = L(provider == .google ? "drive_no_vault" : "icloud_no_vault")
                     return
@@ -209,10 +315,12 @@ struct RestoreScreen: View {
     // MARK: Opening it
 
     private func restore() {
-        guard ready, !busy, let bytes = file else { return }
-        // A two-secret vault needs its key; a password-only one is opened by the password alone.
+        guard ready, !busy, file != nil else { return }
+        // A two-secret vault needs its key; a password-only one is opened by the password alone. The key, when the field
+        // shows and something is typed in it: left empty (allowed while some vault takes none), only those are tried.
+        let typed = secretKey.trimmingCharacters(in: .whitespaces)
         let key: String?
-        if needsKey {
+        if needsKey && !typed.isEmpty {
             guard let parsed = KeycoveCore.normalizeSecretKey(text: secretKey) else {
                 error = L("bad_secret_key")
                 return
@@ -221,32 +329,40 @@ struct RestoreScreen: View {
         } else {
             key = nil
         }
+        // Each vault with what it takes: one that needs the key is skipped without it.
+        let tries = candidates.filter { !$0.needsKey || key != nil }
+        guard !tries.isEmpty else {
+            error = L("bad_secret_key")
+            return
+        }
         busy = true
         let secret = Data(password.utf8)
-        let candidates = (source != nil && !vaults.isEmpty) ? vaults.map(\.snapshot) : [bytes]
         let joined = source
         Task { @MainActor in
             do {
-                try await session.work {
+                // Whether the vault opened is the key's (so it is kept for this one).
+                let usedKey = try await session.work { () throws -> Bool in
                     // The first vault these credentials open; wrong for all of them: the last error.
                     var failure: KeycoveError?
-                    for candidate in candidates {
+                    for candidate in tries {
                         do {
-                            if let key {
-                                try KeycoveCore.joinFromBackup(backup: candidate, password: secret, secretKey: key)
-                            } else {
-                                try KeycoveCore.joinFromBackupPasswordOnly(backup: candidate, password: secret)
+                            if candidate.needsKey, let key {
+                                try KeycoveCore.joinFromBackup(backup: candidate.snapshot, password: secret, secretKey: key)
+                                return true
                             }
-                            failure = nil
-                            break
+                            try KeycoveCore.joinFromBackupPasswordOnly(backup: candidate.snapshot, password: secret)
+                            return false
                         } catch let wrong as KeycoveError where wrong.isWrongCredentials {
                             failure = wrong
                         }
                     }
-                    if let failure { throw failure }
+                    // `tries` is never empty: some failure was kept.
+                    throw failure ?? KeycoveError.WrongCredentials(message: L("wrong_master_password"))
                 }
-                if let key { Keys.saveSecretKey(key) }
+                if usedKey, let key { Keys.saveSecretKey(key) }
                 if let joined { CloudSync.shared.joined(joined) }
+                // The first vault on this iPhone: the "get ready" screen comes over it once it is open.
+                Onboarding.shared.vaultSetUp()
                 Session.shared.refresh()
             } catch {
                 self.error = describe(error)
@@ -254,4 +370,10 @@ struct RestoreScreen: View {
             }
         }
     }
+}
+
+/// A vault to try the credentials on: its newest copy, and whether it takes the Secret Key as well as the password.
+private struct RestoreCandidate {
+    let snapshot: Data
+    let needsKey: Bool
 }

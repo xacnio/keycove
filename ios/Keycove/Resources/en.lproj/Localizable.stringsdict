@@ -50,6 +50,54 @@
       <string>%d vaults in this account; the one your password opens is used</string>
     </dict>
   </dict>
+  <key>edge_tab_logins</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>Keycove, %d login</string>
+      <key>other</key>
+      <string>Keycove, %d logins</string>
+    </dict>
+  </dict>
+  <key>excluded_apps_count</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%1$d app</string>
+      <key>other</key>
+      <string>%1$d apps</string>
+    </dict>
+  </dict>
+  <key>export_csv_done</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>Exported %d item. The file is unencrypted. Delete it when you’re done.</string>
+      <key>other</key>
+      <string>Exported %d items. The file is unencrypted. Delete it when you’re done.</string>
+    </dict>
+  </dict>
   <key>home_empty_trash_text</key>
   <dict>
     <key>NSStringLocalizedFormatKey</key>
@@ -144,6 +192,38 @@
       <string>%1$d item</string>
       <key>other</key>
       <string>%1$d items</string>
+    </dict>
+  </dict>
+  <key>import_done</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>Imported %d item</string>
+      <key>other</key>
+      <string>Imported %d items</string>
+    </dict>
+  </dict>
+  <key>import_files_failed</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%d file couldn’t be added</string>
+      <key>other</key>
+      <string>%d files couldn’t be added</string>
     </dict>
   </dict>
   <key>ios_versions</key>
@@ -242,6 +322,22 @@
       <string>%1$@ · %2$d versions</string>
     </dict>
   </dict>
+  <key>join_vault_detail</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>synced %1$@ · %2$d device</string>
+      <key>other</key>
+      <string>synced %1$@ · %2$d devices</string>
+    </dict>
+  </dict>
   <key>manage_trash_category_count</key>
   <dict>
     <key>NSStringLocalizedFormatKey</key>
@@ -258,6 +354,22 @@
       <string>%1$d items go to the trash.</string>
     </dict>
   </dict>
+  <key>selection_count</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%d selected</string>
+      <key>other</key>
+      <string>%d selected</string>
+    </dict>
+  </dict>
   <key>settings_sum_trash</key>
   <dict>
     <key>NSStringLocalizedFormatKey</key>
@@ -272,6 +384,38 @@
       <string>%d in the trash</string>
       <key>other</key>
       <string>%d in the trash</string>
+    </dict>
+  </dict>
+  <key>site_group_accounts</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%1$d account</string>
+      <key>other</key>
+      <string>%1$d accounts</string>
+    </dict>
+  </dict>
+  <key>tag_pick_added</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>Added to %1$d item</string>
+      <key>other</key>
+      <string>Added to %1$d items</string>
     </dict>
   </dict>
   <key>tools_audit_attention</key>
@@ -402,22 +546,6 @@
       <string>%1$d addresses checked · %2$d found in known breaches</string>
     </dict>
   </dict>
-  <key>tools_emails_limited_in</key>
-  <dict>
-    <key>NSStringLocalizedFormatKey</key>
-    <string>%#@count@</string>
-    <key>count</key>
-    <dict>
-      <key>NSStringFormatSpecTypeKey</key>
-      <string>NSStringPluralRuleType</string>
-      <key>NSStringFormatValueTypeKey</key>
-      <string>d</string>
-      <key>one</key>
-      <string>XposedOrNot’s limit was reached. Try again in %1$d minute.</string>
-      <key>other</key>
-      <string>XposedOrNot’s limit was reached. Try again in %1$d minutes.</string>
-    </dict>
-  </dict>
   <key>tools_emails_used_in</key>
   <dict>
     <key>NSStringLocalizedFormatKey</key>
@@ -448,6 +576,54 @@
       <string>%1$d bit</string>
       <key>other</key>
       <string>%1$d bits</string>
+    </dict>
+  </dict>
+  <key>tools_gen_breach_found</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>Seen %1$d time in known data breaches</string>
+      <key>other</key>
+      <string>Seen %1$d times in known data breaches</string>
+    </dict>
+  </dict>
+  <key>tools_gen_history_count</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>%d password</string>
+      <key>other</key>
+      <string>%d passwords</string>
+    </dict>
+  </dict>
+  <key>tools_gen_reused</key>
+  <dict>
+    <key>NSStringLocalizedFormatKey</key>
+    <string>%#@count@</string>
+    <key>count</key>
+    <dict>
+      <key>NSStringFormatSpecTypeKey</key>
+      <string>NSStringPluralRuleType</string>
+      <key>NSStringFormatValueTypeKey</key>
+      <string>d</string>
+      <key>one</key>
+      <string>Used by %1$d item in your vault</string>
+      <key>other</key>
+      <string>Used by %1$d items in your vault</string>
     </dict>
   </dict>
   <key>tools_gen_symbol_count</key>

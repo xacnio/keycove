@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="intent_lock_title">Keycove\'u kilitle</string>
+    <string name="intent_lock_text">Kasayı kilitler. Yeniden açmak ana parolanı ya da Face ID\'yi ister.</string>
+    <string name="intent_locked">Keycove kilitlendi.</string>
+    <string name="intent_generate_title">Parola üret</string>
+    <string name="intent_generate_text">Keycove\'u açmadan güçlü, rastgele bir parola üretir. Hiçbir şey kaydedilmez.</string>
+    <string name="intent_length">Uzunluk</string>
+    <string name="intent_symbols">Semboller</string>
+    <string name="intent_open_generator_title">Parola üreticiyi aç</string>
+    <string name="intent_new_login_title">Yeni giriş</string>
+    <string name="intent_search_title">Keycove\'da ara</string>
+    <string name="widget_name">Keycove</string>
+    <string name="widget_text">Ana ekrandan ya da kilit ekranından üreticiyi, yeni girişi veya aramayı aç.</string>
+    <string name="control_generator">Parola üretici</string>
+    <string name="control_new_login">Yeni giriş</string>
+    <string name="control_search">Keycove\'da ara</string>
+    <string name="settings_spotlight">Spotlight\'ta göster</string>
+    <string name="settings_spotlight_text">Öğe adları ve siteleri iPhone aramasında çıkar; birine dokununca Keycove\'da açılır. Kullanıcı adları ve parolalar asla çıkmaz.</string>
+</resources>

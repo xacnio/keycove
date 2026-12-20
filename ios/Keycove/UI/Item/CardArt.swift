@@ -22,24 +22,12 @@ private func cardGradient(_ colors: CardColors) -> LinearGradient {
 private func geist(_ size: CGFloat, _ weight: String = "Regular") -> Font { .custom("Geist-\(weight)", fixedSize: size) }
 private func geistMono(_ size: CGFloat) -> Font { .custom("GeistMono-Medium", fixedSize: size) }
 
-/// `•••• •••• •••• 4242`, or the whole number when `reveal`. `formatted` is the grouped number.
-func printedNumber(digits: String, formatted: String, reveal: Bool) -> String {
-    if digits.isEmpty { return "•••• •••• •••• ••••" }
-    if reveal || digits.count <= 4 { return formatted }
-    let keep = digits.count - 4
-    var seen = 0
-    return String(formatted.map { c -> Character in
-        guard c.isNumber else { return c }
-        seen += 1
-        return seen <= keep ? "•" : c
-    })
-}
-
 /// What the card shows, from the number lookup.
 struct CardLook {
     var colors: CardColors
     var issuer: String?
     var productLine: String
+    /// The network's key for its mark (`visa`, `mastercard`, `amex`), or its name when the library doesn't know it.
     var network: String?
 }
 
@@ -80,7 +68,8 @@ struct CardFront: View {
     var body: some View {
         CardCanvas { k in
             let shape = RoundedRectangle(cornerRadius: 14 * k, style: .continuous)
-            let expired = isExpired(expiry)
+            // The library reads the expiry as every platform does (`MM/YY`, `MM/YYYY`, with `/`, `-`, `.` or a space).
+            let expired = KeycoveCore.cardExpiryState(expiry: expiry) == "expired"
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .top, spacing: 12 * k) {
                     VStack(alignment: .leading, spacing: 2 * k) {
@@ -100,7 +89,7 @@ struct CardFront: View {
                 Spacer(minLength: 0)
                 HStack(spacing: 0) {
                     CardPrinted(key: "number", onCopy: onCopy, k: k) {
-                        Text(printedNumber(digits: digits, formatted: formatted, reveal: reveal).replacingOccurrences(of: " ", with: "  "))
+                        Text(KeycoveCore.printedCardNumber(digits: digits, formatted: formatted, reveal: reveal).replacingOccurrences(of: " ", with: "  "))
                             .font(geistMono(18 * k)).foregroundStyle(white(0.94))
                             .lineLimit(1).minimumScaleFactor(0.5)
                     }
@@ -332,10 +321,13 @@ struct CardRoundButton: View {
 
 // MARK: - Network marks
 
-/// The network's mark: a wordmark, or Mastercard's (and Maestro's) two circles.
+/// The network's mark: a wordmark, or Mastercard's (and Maestro's) two circles. `network` is its key (`CardSummary.networkKey`,
+/// `CardInfo.networkKey`); a name, for a network the library doesn't know, is printed as it is.
 struct NetworkMark: View {
     let network: String
     let k: CGFloat
+    /// A wordmark wider than the space it is given shrinks to fit it (a small square tile); otherwise it keeps its size.
+    var fits = false
 
     var body: some View {
         switch network {
@@ -347,34 +339,44 @@ struct NetworkMark: View {
                 Circle().fill(right.opacity(0.88)).frame(width: circle, height: circle)
             }
         case "visa":
-            Text("VISA").font(geist(22 * k, "Bold")).italic().foregroundStyle(white(0.95)).fixedSize()
+            word(Text("VISA").font(geist(22 * k, "Bold")).italic().foregroundStyle(white(0.95)))
         case "troy":
-            Text("troy").font(geist(22 * k, "Bold")).foregroundStyle(white(0.95)).fixedSize()
+            word(Text("troy").font(geist(22 * k, "Bold")).foregroundStyle(white(0.95)))
         case "amex":
-            Text("AMEX").font(geist(12 * k, "Bold")).foregroundStyle(white(0.95))
-                .padding(.horizontal, 5 * k).padding(.vertical, 3 * k)
-                .background(RoundedRectangle(cornerRadius: 3 * k).fill(Color(rgb: 0x1F72CD)))
-                .fixedSize()
+            word(
+                Text("AMEX").font(geist(12 * k, "Bold")).foregroundStyle(white(0.95))
+                    .padding(.horizontal, 5 * k).padding(.vertical, 3 * k)
+                    .background(RoundedRectangle(cornerRadius: 3 * k).fill(Color(rgb: 0x1F72CD)))
+            )
         default:
-            Text(networkName(network)).font(geist(13 * k, "Bold")).foregroundStyle(white(0.95)).fixedSize()
+            word(Text(KeycoveCore.cardNetworkName(network: network)).font(geist(13 * k, "Bold")).foregroundStyle(white(0.95)))
+        }
+    }
+
+    @ViewBuilder
+    private func word<V: View>(_ mark: V) -> some View {
+        if fits {
+            mark.lineLimit(1).minimumScaleFactor(0.3)
+        } else {
+            mark.fixedSize()
         }
     }
 }
 
-/// A small card for lists and headers: the bank's colour and the network mark.
-struct CardThumbnail: View {
+/// A card's badge in lists and headers, as the desktop draws it: a square tile the size and corner of the other tiles,
+/// on the bank's colour, with the network's mark in the middle.
+struct CardTile: View {
     let colors: CardColors
     let network: String?
-    let width: CGFloat
+    let size: CGFloat
 
     var body: some View {
-        let k = width / 38
-        let shape = RoundedRectangle(cornerRadius: 4 * k, style: .continuous)
-        ZStack(alignment: .bottomTrailing) {
-            if let network { NetworkMark(network: network, k: 0.36 * k) }
+        let shape = RoundedRectangle(cornerRadius: size * 0.25, style: .continuous)
+        ZStack {
+            if let network { NetworkMark(network: network, k: size / 70, fits: true) }
         }
-        .padding(3 * k)
-        .frame(width: width, height: width / cardRatio, alignment: .bottomTrailing)
+        .padding(size * 0.1)
+        .frame(width: size, height: size)
         // The gradient filled into the shape rather than clipped to it: a list of cards then needs no mask per row.
         .background(shape.fill(cardGradient(colors)))
         .overlay(shape.stroke(white(0.1), lineWidth: 1))
@@ -407,12 +409,14 @@ struct CardSection: View {
     private func content(_ info: CardInfo) -> some View {
         let card = full.input.card
         let digits = card.number.filter { $0.isNumber }
-        let look = CardLook(colors: info.colors, issuer: info.issuer, productLine: info.productLine, network: info.network)
+        let look = CardLook(colors: info.colors, issuer: info.issuer, productLine: info.productLine, network: info.networkKey ?? info.network)
         return VStack(alignment: .leading, spacing: 8) {
             let date = card.expiry.trimmingCharacters(in: .whitespaces)
-            if full.expiry == "expired" {
+            // A card saved before the library read `MM-YY` and the like has no stored state yet: read its expiry here.
+            let state = full.expiry ?? KeycoveCore.cardExpiryState(expiry: card.expiry)
+            if state == "expired" {
                 Banner(text: L("itm_card_expired", date), color: Palette.danger, symbol: "clock")
-            } else if full.expiry == "soon" {
+            } else if state == "soon" {
                 Banner(text: L("itm_card_soon", date), color: Palette.warn, symbol: "clock")
             }
             ZStack {

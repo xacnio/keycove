@@ -162,6 +162,8 @@ struct SetupFlow: View {
                 SecretKeyScreen(secretKey: key) {
                     newSecretKey = nil
                     Session.shared.holdRefresh = false
+                    // The first vault on this iPhone: the "get ready" screen comes over it once it is open.
+                    Onboarding.shared.vaultSetUp()
                     Session.shared.refresh()
                 }
             }
@@ -179,6 +181,7 @@ struct SetupFlow: View {
                         if let key {
                             newSecretKey = key
                         } else {
+                            Onboarding.shared.vaultSetUp()
                             Session.shared.refresh()
                         }
                     }
@@ -192,9 +195,14 @@ struct SetupFlow: View {
 private struct WelcomeScreen: View {
     let onCreate: () -> Void
     let onRestore: () -> Void
+    @ObservedObject private var profiles = ProfileList.shared
 
     var body: some View {
         VStack(spacing: 0) {
+            // With more than one profile: which one is being set up.
+            if profiles.several {
+                ProfileBadge(profile: profiles.active, opens: false)
+            }
             Spacer()
             AppLogo(size: 84)
             Text("Keycove")
@@ -212,6 +220,12 @@ private struct WelcomeScreen: View {
             PrimaryButton(title: L("create_vault"), action: onCreate)
             QuietButton(L("have_keycove"), action: onRestore)
                 .padding(.top, 6)
+            // A profile just added (or one whose vault was removed) can be left for the one before.
+            if let back = profiles.setupBack {
+                QuietButton(L("profile_cancel_setup", back.name), color: Palette.dim) {
+                    Task { await profiles.cancelSetup() }
+                }
+            }
         }
         .padding(24)
         .readableWidth(520)
@@ -281,12 +295,21 @@ private struct CreateScreen: View {
     /// Default to the strongest: a Secret Key plus the password. "Password only" is the opt-in.
     @State private var passwordOnly = false
 
-    private var tooShort: Bool { password.count < 8 }
-    // With no Secret Key, the password is the whole defence: demand at least a fair one (2 of 4).
-    private var tooWeak: Bool { passwordOnly && KeycoveCore.passwordStrength(password: password) < 2 }
-    private var blocked: Bool { tooShort || tooWeak }
-    private var mismatch: Bool { !again.isEmpty && again != password }
-    private var ready: Bool { !blocked && again == password }
+    /// What the core's rules say of the password alone (at least 10 characters; with no Secret Key, the password is the
+    /// whole defence, so at least a fair one too). Asked with itself as the confirmation: "don't match" waits for step 2.
+    private var problem: PasswordProblemInfo? {
+        let secret = Data(password.utf8)
+        return KeycoveCore.checkNewMasterPassword(password: secret, confirm: secret, passwordOnly: passwordOnly)
+    }
+    private var blocked: Bool { problem != nil }
+    /// The same rules with the password typed again: nil until something is typed, then the core's words if any.
+    private var againProblem: String? {
+        guard !again.isEmpty else { return nil }
+        return KeycoveCore.checkNewMasterPassword(
+            password: Data(password.utf8), confirm: Data(again.utf8), passwordOnly: passwordOnly
+        )?.message
+    }
+    private var ready: Bool { !again.isEmpty && againProblem == nil }
 
     var body: some View {
         SetupForm(title: L("create_vault")) {
@@ -304,9 +327,9 @@ private struct CreateScreen: View {
                     .font(.kcCallout).foregroundStyle(Palette.onBackdropText).onBackdrop()
                 KcField(label: L("master_password"), text: $password, secret: true, submitLabel: .next, onSubmit: next)
                 if !password.isEmpty {
-                    StrengthBar(level: Int(KeycoveCore.passwordStrength(password: password)))
+                    StrengthBar(rating: KeycoveCore.passwordRating(password: password))
                 }
-                Text(L(tooShort ? "password_min" : (tooWeak ? "password_weak_only" : "password_note")))
+                Text(problem?.message ?? L("password_note"))
                     .font(.kcCaption)
                     .foregroundStyle(Palette.onBackdropText).onBackdrop()
                 PrimaryButton(title: L("setup_continue"), enabled: !blocked, action: next)
@@ -316,7 +339,7 @@ private struct CreateScreen: View {
                     label: L("master_password_again"),
                     text: $again,
                     secret: true,
-                    error: mismatch ? L("passwords_differ") : error,
+                    error: againProblem ?? error,
                     submitLabel: .done,
                     onSubmit: create,
                     autofocus: true

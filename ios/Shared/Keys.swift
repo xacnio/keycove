@@ -50,11 +50,14 @@ enum BiometricFailure: Error {
 ///   biometrics when it is read. It is sealed silently after a password unlock (adding needs no
 ///   prompt) and is destroyed by the system when the set of enrolled faces or fingers changes.
 ///
-/// Both the app and its AutoFill extension read them (same Keychain access group).
+/// Both the app and its AutoFill extension read them (same Keychain access group). Each profile has its own
+/// (`Shared.scoped`): the first keeps the names they always had.
 enum Keys {
-    private static let secretAccount = "secret_key"
-    private static let biometricAccount = "vault_key.biometric"
-    private static let graceAccount = "vault_key.autofill_grace"
+    private static var secretAccount: String { Shared.scoped("secret_key") }
+    private static var biometricAccount: String { Shared.scoped("vault_key.biometric") }
+    private static var graceAccount: String { Shared.scoped("vault_key.autofill_grace") }
+    /// The id of the vault the biometric key opens, in the shared settings.
+    private static var biometricVaultKey: String { Shared.scoped("biometric_vault") }
     private static var defaults: UserDefaults { Shared.defaults }
 
     private static func base(_ account: String) -> [String: Any] {
@@ -93,7 +96,7 @@ enum Keys {
 
     /// Whether Face ID / Touch ID unlock is set up for the vault with this id (never prompts).
     static func hasBiometric(_ vaultId: String?) -> Bool {
-        guard let vaultId, defaults.string(forKey: "biometric_vault") == vaultId else { return false }
+        guard let vaultId, defaults.string(forKey: biometricVaultKey) == vaultId else { return false }
         let context = LAContext()
         context.interactionNotAllowed = true
         var query = base(biometricAccount)
@@ -117,7 +120,7 @@ enum Keys {
         query[kSecValueData as String] = vaultKey
         let status = SecItemAdd(query as CFDictionary, nil)
         guard status == errSecSuccess else { throw BiometricFailure.other(message(for: status)) }
-        defaults.set(vaultId, forKey: "biometric_vault")
+        defaults.set(vaultId, forKey: biometricVaultKey)
     }
 
     /// Reads the vault key behind the biometric check: shows the system prompt and blocks until it is
@@ -154,7 +157,7 @@ enum Keys {
 
     static func clearBiometric() {
         clearBiometricItem()
-        defaults.removeObject(forKey: "biometric_vault")
+        defaults.removeObject(forKey: biometricVaultKey)
     }
 
     // MARK: AutoFill grace
@@ -200,6 +203,14 @@ enum Keys {
         clearGrace()
         clearBiometric()
         SecItemDelete(base(secretAccount) as CFDictionary)
+    }
+
+    /// Everything of a profile being removed (never the one in use): its Secret Key, Face ID key and AutoFill grace.
+    static func forget(profile id: String) {
+        for name in ["secret_key", "vault_key.biometric", "vault_key.autofill_grace"] {
+            SecItemDelete(base(Shared.scoped(name, profile: id)) as CFDictionary)
+        }
+        defaults.removeObject(forKey: Shared.scoped("biometric_vault", profile: id))
     }
 
     private static func message(for status: OSStatus) -> String {

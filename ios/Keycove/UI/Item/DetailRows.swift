@@ -92,8 +92,7 @@ struct DetailFieldRow: View {
     var body: some View {
         let key = field.key
         let shown = context.isRevealed(key)
-        let secret = field.hidden || field.style == "password" || field.style == "secret_block"
-        let copy: () -> Void = { context.copy(field.value, secret: secret) }
+        let copy: () -> Void = { context.copy(field.value, secret: field.secret) }
         let copyClick: (() -> Void)? = field.copyable ? copy : nil
         let mono = field.mono || field.style == "mono"
 
@@ -109,8 +108,9 @@ struct DetailFieldRow: View {
                 } else {
                     DetailDots(count: field.value.count)
                 }
-                if key == "password", let strength = full.passwordStrength {
-                    StrengthBar(level: Int(strength)).padding(.top, 8).padding(.trailing, 8)
+                // Rated again for the words the library has ("Very common" too); the item's own rating says there is one.
+                if key == "password", full.passwordStrength != nil {
+                    StrengthBar(rating: KeycoveCore.passwordRating(password: field.value)).padding(.top, 8).padding(.trailing, 8)
                 }
             })
         } else if field.style == "lines" {
@@ -122,20 +122,20 @@ struct DetailFieldRow: View {
                     HStack(spacing: 0) {
                         Text(line).font(.geistMono(14)).foregroundStyle(Palette.text)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        if field.copyable { DetailCopyButton { context.copy(line, secret: false) } }
+                        if field.copyable { DetailCopyButton { context.copy(line, secret: field.secret) } }
                     }
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
-                    .onTapGesture { if field.copyable { context.copy(line, secret: false) } }
+                    .onTapGesture { if field.copyable { context.copy(line, secret: field.secret) } }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.leading, 16).padding(.trailing, 4).padding(.top, 10).padding(.bottom, 6)
         } else if field.style == "pem" {
             DetailRowShell(field.label, onTap: copyClick, buttons: {
-                if key == "value.certificate", let chain = full.fullchain {
+                if let name = field.saveAs, let text = detailSavedText(field, full) {
                     ItemIconButton(symbol: "arrow.down.to.line", label: L("itm_save_file")) {
-                        context.saveFile(name: "fullchain.pem", text: chain)
+                        context.saveFile(name: name, text: text)
                     }
                 }
                 if field.copyable { DetailCopyButton(action: copy) }
@@ -149,7 +149,9 @@ struct DetailFieldRow: View {
             WifiQrRow(field: field, context: context)
         } else if field.style == "url" {
             DetailRowShell(field.label, onTap: copyClick, buttons: {
-                ItemIconButton(symbol: "arrow.up.right.square", label: L("open")) { detailOpen(withScheme(field.value.trimmingCharacters(in: .whitespaces))) }
+                if let uri = field.actionUri {
+                    ItemIconButton(symbol: "arrow.up.right.square", label: L("open")) { detailOpen(uri) }
+                }
                 if field.copyable { DetailCopyButton(action: copy) }
             }, content: {
                 Text(field.display).font(.kcBody).foregroundStyle(look.accentText)
@@ -157,24 +159,22 @@ struct DetailFieldRow: View {
         } else if field.style == "email" || field.style == "phone" {
             let email = field.style == "email"
             DetailRowShell(field.label, onTap: copyClick, buttons: {
-                ItemIconButton(
-                    symbol: email ? "envelope" : "phone",
-                    label: L(email ? "itm_send_email" : "itm_call")
-                ) {
-                    let target = email ? field.value.trimmingCharacters(in: .whitespaces) : field.value.filter { "+0123456789*#,;".contains($0) }
-                    detailOpen((email ? "mailto:" : "tel:") + target)
+                // `mailto:` / `tel:` from the core (a number keeps only `+0-9*#,;`).
+                if let uri = field.actionUri {
+                    ItemIconButton(
+                        symbol: email ? "envelope" : "phone",
+                        label: L(email ? "itm_send_email" : "itm_call")
+                    ) { detailOpen(uri) }
                 }
                 if field.copyable { DetailCopyButton(action: copy) }
             }, content: {
                 Text(field.display).font(.kcBody).foregroundStyle(Palette.text)
             })
         } else if key == "connection" {
-            let protocolKey = full.input.values.first { $0.key == "protocol" }?.value ?? ""
             DetailRowShell(field.label, onTap: copyClick, buttons: {
-                if ["ssh", "sftp", "telnet"].contains(protocolKey) {
-                    ItemIconButton(symbol: "arrow.up.right.square", label: L("itm_connect")) {
-                        detailOpen(connectionUri(full: full, protocolKey: protocolKey))
-                    }
+                // `ssh://user@host:port` (or sftp, telnet) for an SSH app; none for a database.
+                if let uri = field.actionUri {
+                    ItemIconButton(symbol: "arrow.up.right.square", label: L("itm_connect")) { detailOpen(uri) }
                 }
                 if field.copyable { DetailCopyButton(action: copy) }
             }, content: {
@@ -205,18 +205,12 @@ struct DetailFieldRow: View {
     }
 }
 
-/// `ssh://user@host:port` for an SSH app (Termius and the like).
-private func connectionUri(full: ItemFull, protocolKey: String) -> String {
-    var values: [String: String] = [:]
-    for named in full.input.values { values[named.key] = named.value }
-    let host = (values["host"] ?? "").trimmingCharacters(in: .whitespaces)
-    let port = (values["port"] ?? "").trimmingCharacters(in: .whitespaces)
-    let user = full.input.username.trimmingCharacters(in: .whitespaces)
-    var text = protocolKey + "://"
-    if !user.isEmpty { text += (user.addingPercentEncoding(withAllowedCharacters: .urlUserAllowed) ?? user) + "@" }
-    text += host
-    if !port.isEmpty { text += ":" + port }
-    return text
+/// What a row's "save" button writes under `Field.saveAs`: the certificate with its chain for `fullchain.pem`, else
+/// the value itself (a JSON key, a private key). Nil when there is nothing to save.
+private func detailSavedText(_ field: Field, _ full: ItemFull) -> String? {
+    guard let name = field.saveAs else { return nil }
+    if name == "fullchain.pem" { return full.fullchain }
+    return field.value
 }
 
 // MARK: - Secret blocks
@@ -231,18 +225,9 @@ private struct SecretBlockRow: View {
     var body: some View {
         let shown = context.isRevealed(field.key)
         let seed = field.key == "value.seed"
-        let copy: () -> Void = { context.copy(field.value, secret: true) }
-        // What a tool reads from a file can be saved as one.
-        let fileName: String? = {
-            if field.key == "value.json" {
-                guard let key = full.jsonKey else { return "key.json" }
-                if key.project.isEmpty { return "key.json" }
-                if key.keyId.isEmpty { return "\(key.project).json" }
-                return "\(key.project)-\(key.keyId.prefix(12)).json"
-            }
-            if field.key == "value.private_key" && full.item.kind == "certificate" { return "privkey.pem" }
-            return nil
-        }()
+        let copy: () -> Void = { context.copy(field.value, secret: field.secret) }
+        // What a tool reads from a file can be saved as one, under the name the core gives (`key.json`, `privkey.pem`).
+        let fileName = field.saveAs
 
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
@@ -394,8 +379,8 @@ struct DetailTotpRow: View {
                             CountdownRing(period: now.period, low: low, size: 30)
                             Text("\(now.remaining)").font(.geist(10)).foregroundStyle(Palette.mute)
                         }
-                        let half = now.code.count / 2
-                        Text(String(now.code.prefix(half)) + " " + String(now.code.dropFirst(half)))
+                        // In even groups, as every app shows codes: "482 913", "1234 5678".
+                        Text(KeycoveCore.groupCode(code: now.code))
                             .font(.geistMono(28)).tracking(2)
                             .foregroundStyle(low ? Palette.warn : look.accentText)
                     }

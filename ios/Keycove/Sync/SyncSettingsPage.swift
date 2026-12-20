@@ -2,23 +2,19 @@ import SwiftUI
 import UniformTypeIdentifiers
 import KeycoveCore
 
-/// Settings → Sync and backup: the sync provider, Google Drive or iCloud (connect, sync now, disconnect, switch), and backup
-/// files (save one, bring one in). (Android's `SyncPage` and `DrivePanel`.)
+/// Settings → Sync: the sync provider, Google Drive or iCloud (connect, sync now, disconnect, switch). (Android's
+/// `SyncPage` and `DrivePanel`, the desktop's Sync.) Backup files are under Import (bringing one in) and Export (saving one).
 struct SyncSettingsPage: View {
     @ObservedObject private var sync = CloudSync.shared
-    @EnvironmentObject private var session: Session
     @Environment(\.look) private var look
 
     /// The provider being connected, while it is.
     @State private var connecting: CloudProvider?
     /// The provider the person picked in place of the current one, until they confirm.
     @State private var switching: CloudProvider?
-    @State private var backup: BackupFile?
-    @State private var saving = false
-    @State private var merging = false
 
     var body: some View {
-        PrefPage(title: L("settings_sync_backup")) {
+        PrefPage(title: L("manage_sync")) {
             PrefIntro(L("settings_sync_intro"))
 
             if let provider = sync.status.provider {
@@ -34,30 +30,6 @@ struct SyncSettingsPage: View {
                 choicePanel
                 PrefFootnote(L("cloud_choose_text"))
             }
-
-            VStack(alignment: .leading, spacing: 6) {
-                SectionLabel(L("settings_backup_files"))
-                Panel {
-                    PrefRow(title: L("save_backup"), subtitle: L("save_backup_text"), symbol: "square.and.arrow.down", tint: look.accentText, action: save) {
-                        chevron
-                    }
-                    PrefDivider()
-                    PrefRow(title: L("merge_backup"), subtitle: L("merge_backup_text"), symbol: "square.and.arrow.up", tint: look.accentText, action: { merging = true }) {
-                        chevron
-                    }
-                }
-                PrefFootnote(L("settings_backup_note"))
-            }
-        }
-        .fileExporter(isPresented: $saving, document: backup, contentType: .data, defaultFilename: backupName) { result in
-            switch result {
-            case .success: Toaster.shared.show(L("backup_saved"))
-            case .failure(let error): Toaster.shared.show(error.localizedDescription)
-            }
-            backup = nil
-        }
-        .fileImporter(isPresented: $merging, allowedContentTypes: [.data]) { result in
-            if case .success(let url) = result { merge(url) }
         }
         .alert(
             switching.map { L("cloud_switch_q", $0.name) } ?? "",
@@ -78,19 +50,35 @@ struct SyncSettingsPage: View {
 
     private func connectedPanel(_ provider: CloudProvider) -> some View {
         let status = sync.status
-        let problem = status.error != nil && !status.busy
+        let progress = sync.progress
+        let problem = status.error != nil && !status.busy && progress == nil
         return Panel {
             PrefRow(
                 title: provider.name,
                 subtitle: status.email.isEmpty ? nil : status.email,
-                detail: line(status),
+                detail: line(status, progress),
                 detailColor: problem ? Palette.warn : Palette.mute,
                 symbol: "checkmark.icloud",
                 tint: problem ? Palette.warn : Palette.success
             )
+            // The attachments the round moves: how far, and which of how many ("Uploading attachment 2 of 5 · …").
+            if let progress {
+                VStack(alignment: .leading, spacing: 6) {
+                    ProgressView(value: min(max(Double(progress.fraction), 0), 1))
+                        .tint(look.accentText)
+                    Text(progress.detail)
+                        .font(PrefFont.subtitle)
+                        .foregroundStyle(Palette.dim)
+                        .multilineTextAlignment(.leading)
+                }
+                .padding(.leading, 14 + PrefSymbol.width + 12)
+                .padding(.trailing, 14)
+                .padding(.bottom, 12)
+                .accessibilityElement(children: .combine)
+            }
             PrefDivider()
             PrefRow(
-                title: L(status.needsSignIn ? "drive_allow_again" : "drive_sync_now"),
+                title: L(status.needsSignIn ? (provider == .google ? "drive_allow_again" : "icloud_sign_in_again") : "drive_sync_now"),
                 symbol: status.needsSignIn ? "key" : "arrow.triangle.2.circlepath",
                 tint: look.accentText,
                 enabled: !status.busy && connecting == nil,
@@ -145,7 +133,9 @@ struct SyncSettingsPage: View {
         }
     }
 
-    private func line(_ status: CloudSync.Status) -> String {
+    /// While attachments move, the core's short words for it ("Uploading attachments… 42%") in place of "Syncing…".
+    private func line(_ status: CloudSync.Status, _ progress: SyncProgressView?) -> String {
+        if let progress { return progress.text }
         if status.busy { return L("drive_syncing") }
         if let error = status.error { return error }
         if status.lastSync > 0 { return L("drive_last_sync", relativeTime(status.lastSync)) }
@@ -167,46 +157,10 @@ struct SyncSettingsPage: View {
             }
         }
     }
-
-    // MARK: Backup files
-
-    private var backupName: String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd"
-        return "Keycove-backup-\(formatter.string(from: Date())).kcbackup"
-    }
-
-    private func save() {
-        Task {
-            do {
-                let bytes = try await session.work { try KeycoveCore.exportBackup() }
-                backup = BackupFile(data: bytes)
-                saving = true
-            } catch {
-                Toaster.shared.show(describe(error))
-            }
-        }
-    }
-
-    private func merge(_ url: URL) {
-        Task {
-            let opened = url.startAccessingSecurityScopedResource()
-            defer { if opened { url.stopAccessingSecurityScopedResource() } }
-            do {
-                let bytes = try Data(contentsOf: url)
-                let summary = try await session.work { try KeycoveCore.mergeBackup(backup: bytes) }
-                session.reload()
-                Toaster.shared.show(L("merge_done", Int32(summary.added), Int32(summary.updated), Int32(summary.removed)))
-            } catch {
-                Toaster.shared.show(describe(error))
-            }
-        }
-    }
 }
 
 /// A backup file to hand to the system's save sheet.
-private struct BackupFile: FileDocument {
+struct BackupFile: FileDocument {
     static var readableContentTypes: [UTType] { [.data] }
 
     var data: Data
