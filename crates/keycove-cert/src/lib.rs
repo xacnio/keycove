@@ -88,6 +88,39 @@ pub enum Validity {
     Expired { days_ago: i64 },
 }
 
+impl Validity {
+    /// `valid`, `soon`, `expired` or `not_yet`.
+    pub fn key(self) -> &'static str {
+        match self {
+            Validity::Valid { .. } => "valid",
+            Validity::Soon { .. } => "soon",
+            Validity::Expired { .. } => "expired",
+            Validity::NotYet => "not_yet",
+        }
+    }
+
+    /// Days left (valid, soon) or since it expired; 0 when not valid yet.
+    pub fn days(self) -> i64 {
+        match self {
+            Validity::Valid { days_left } | Validity::Soon { days_left } => days_left,
+            Validity::Expired { days_ago } => days_ago,
+            Validity::NotYet => 0,
+        }
+    }
+
+    /// What every app shows for it: "Valid · 40 days left", "Expires today", "Expired 3 days ago"…
+    pub fn label(self) -> String {
+        match self {
+            Validity::Valid { days_left } => keycove_i18n::tr!("Valid · {days_left} {days_left|day|days} left", days_left),
+            Validity::Soon { days_left: 0 } => t("Expires today").to_owned(),
+            Validity::Soon { days_left } => keycove_i18n::tr!("Expires in {days_left} {days_left|day|days}", days_left),
+            Validity::Expired { days_ago: 0 } => t("Expired today").to_owned(),
+            Validity::Expired { days_ago } => keycove_i18n::tr!("Expired {days_ago} {days_ago|day|days} ago", days_ago),
+            Validity::NotYet => t("Not valid yet").to_owned(),
+        }
+    }
+}
+
 pub fn validity(not_before: i64, not_after: i64, now: i64) -> Validity {
     const DAY: i64 = 86_400;
     if now < not_before {
@@ -322,6 +355,29 @@ pub enum KeyCheck {
     WrongPassword,
     /// No private key in the text, or one of a kind Keycove does not read.
     Unreadable,
+}
+
+impl KeyCheck {
+    /// `matches`, `mismatch`, `needs_password` (also a wrong password: the person sees one state)
+    /// or `unreadable`.
+    pub fn key(self) -> &'static str {
+        match self {
+            KeyCheck::Matches => "matches",
+            KeyCheck::Mismatch => "mismatch",
+            KeyCheck::NeedsPassword | KeyCheck::WrongPassword => "needs_password",
+            KeyCheck::Unreadable => "unreadable",
+        }
+    }
+
+    /// What every app shows for it.
+    pub fn label(self) -> &'static str {
+        match self {
+            KeyCheck::Matches => t("Key matches"),
+            KeyCheck::Mismatch => t("Key doesn’t match this certificate"),
+            KeyCheck::NeedsPassword | KeyCheck::WrongPassword => t("Encrypted key · Password missing"),
+            KeyCheck::Unreadable => t("Couldn’t read key type"),
+        }
+    }
 }
 
 /// Whether `key_pem` is the private key of `cert`. `password` opens an encrypted PKCS#8 key.

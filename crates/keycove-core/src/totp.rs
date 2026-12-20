@@ -16,6 +16,27 @@ pub enum Algorithm {
     Sha512,
 }
 
+impl Algorithm {
+    /// As links and the apps write it: `SHA1`, `SHA256`, `SHA512`.
+    pub fn key(self) -> &'static str {
+        match self {
+            Algorithm::Sha1 => "SHA1",
+            Algorithm::Sha256 => "SHA256",
+            Algorithm::Sha512 => "SHA512",
+        }
+    }
+}
+
+/// Percent-encodes all but the RFC 3986 unreserved characters.
+fn encode(text: &str) -> String {
+    text.bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => (byte as char).to_string(),
+            _ => format!("%{byte:02X}"),
+        })
+        .collect()
+}
+
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub struct Totp {
     /// Base32 as the service gave it, normalised to upper case without spaces or padding.
@@ -54,36 +75,52 @@ impl Totp {
         })
     }
 
-    /// The `otpauth://` setup link, for moving the secret to another app.
+    /// A second copy, the secret in wiped memory of its own.
+    pub fn duplicate(&self) -> Self {
+        Self {
+            secret: self.secret.try_clone(),
+            algorithm: self.algorithm,
+            digits: self.digits,
+            period: self.period,
+            issuer: self.issuer.clone(),
+            account: self.account.clone(),
+        }
+    }
+
+    /// The `otpauth://` setup link, for moving the secret to another app (see [`Totp::link`]),
+    /// with no title to stand in for a missing issuer.
     pub fn to_uri(&self) -> Zeroizing<String> {
-        let encode = |text: &str| -> String {
-            url::form_urlencoded::byte_serialize(text.as_bytes())
-                .collect::<String>()
-                .replace('+', "%20")
-        };
+        self.link("")
+    }
+
+    /// The `otpauth://` setup link every app shows, puts in a QR code and fills the editor with:
+    /// `otpauth://totp/Issuer:account?secret=…&issuer=Issuer&algorithm=SHA1&digits=6&period=30`.
+    ///
+    /// The item's `title` stands in for a missing issuer (authenticator apps group codes by it).
+    /// The algorithm, digits and period are always written, even the defaults: some apps read a
+    /// missing one wrongly. Text is percent-encoded but for the RFC 3986 unreserved characters.
+    pub fn link(&self, title: &str) -> Zeroizing<String> {
+        let issuer = self
+            .issuer
+            .as_deref()
+            .map(str::trim)
+            .filter(|issuer| !issuer.is_empty())
+            .unwrap_or(title.trim());
         let mut uri = Zeroizing::new(String::from("otpauth://totp/"));
-        if let Some(issuer) = &self.issuer {
+        if !issuer.is_empty() {
             uri.push_str(&encode(issuer));
             uri.push(':');
         }
         uri.push_str(&encode(self.account.as_deref().unwrap_or_default()));
         uri.push_str("?secret=");
         uri.push_str(self.secret.expose());
-        if let Some(issuer) = &self.issuer {
+        if !issuer.is_empty() {
             uri.push_str("&issuer=");
             uri.push_str(&encode(issuer));
         }
-        match self.algorithm {
-            Algorithm::Sha1 => {}
-            Algorithm::Sha256 => uri.push_str("&algorithm=SHA256"),
-            Algorithm::Sha512 => uri.push_str("&algorithm=SHA512"),
-        }
-        if self.digits != 6 {
-            uri.push_str(&format!("&digits={}", self.digits));
-        }
-        if self.period != 30 {
-            uri.push_str(&format!("&period={}", self.period));
-        }
+        uri.push_str("&algorithm=");
+        uri.push_str(self.algorithm.key());
+        uri.push_str(&format!("&digits={}&period={}", self.digits, self.period));
         uri
     }
 
@@ -181,6 +218,33 @@ impl Totp {
     }
 }
 
+/// A code as every screen shows it, in groups to read at a glance: two for 5 to 8 characters
+/// (`482 913`, `123 4567`, `1234 5678`), three for 9 or more (`123 456 789`, `123 456 7890`).
+/// The groups are as even as they can be, the longer ones last; a code of 4 or fewer stays whole.
+///
+/// The lists used to cut every 3 (4 for 8 digits), leaving a lone digit at 7 and 10; the detail
+/// views and the watches cut in half. Both agreed for 6 and 8 digits, the usual lengths.
+pub fn group_code(code: &str) -> String {
+    let chars: Vec<char> = code.chars().collect();
+    let count = chars.len();
+    if count <= 4 {
+        return code.to_owned();
+    }
+    let groups = count.div_ceil(4);
+    let (size, longer) = (count / groups, count % groups);
+    let mut out = String::with_capacity(count + groups);
+    let mut at = 0;
+    for group in 0..groups {
+        if group > 0 {
+            out.push(' ');
+        }
+        let take = size + usize::from(group >= groups - longer);
+        out.extend(&chars[at..at + take]);
+        at += take;
+    }
+    out
+}
+
 pub fn unix_seconds() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -251,6 +315,18 @@ fn percent_decode(text: &str) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn groups_codes_for_reading() {
+        assert_eq!(group_code("482913"), "482 913");
+        assert_eq!(group_code("12345678"), "1234 5678");
+        assert_eq!(group_code("1234567"), "123 4567");
+        assert_eq!(group_code("12345"), "12 345");
+        assert_eq!(group_code("123456789"), "123 456 789");
+        assert_eq!(group_code("1234567890"), "123 456 7890");
+        assert_eq!(group_code("1234"), "1234");
+        assert_eq!(group_code(""), "");
+    }
+
     fn base32(bytes: &[u8]) -> String {
         const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
         let mut out = String::new();
@@ -286,7 +362,15 @@ mod tests {
         let back = Totp::from_uri(&original.to_uri()).unwrap();
         assert_eq!(back, original);
         let plain = Totp::from_secret("JBSWY3DPEHPK3PXP").unwrap();
-        assert_eq!(plain.to_uri().as_str(), "otpauth://totp/?secret=JBSWY3DPEHPK3PXP");
+        assert_eq!(plain.to_uri().as_str(), "otpauth://totp/?secret=JBSWY3DPEHPK3PXP&algorithm=SHA1&digits=6&period=30");
+        // The title stands in for a missing issuer; an issuer of its own wins.
+        assert_eq!(
+            plain.link("My Bank").as_str(),
+            "otpauth://totp/My%20Bank:?secret=JBSWY3DPEHPK3PXP&issuer=My%20Bank&algorithm=SHA1&digits=6&period=30"
+        );
+        assert_eq!(Totp::from_uri(&plain.link("My Bank")).unwrap().issuer.as_deref(), Some("My Bank"));
+        assert!(original.link("Other").starts_with("otpauth://totp/My%20Bank:ali%40example.com?"));
+        assert_eq!(Totp::from_uri(&original.link("Other")).unwrap(), original);
     }
 
     #[test]

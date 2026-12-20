@@ -25,7 +25,8 @@ use keycove_crypto::seal::{open, seal};
 use keycove_i18n::t;
 use rusqlite::{OptionalExtension, params};
 
-/// The largest file kept: 10 MiB. Every device's sync snapshot carries every file.
+/// The largest file kept: 10 MiB. Sync carries each file once, as a blob of its own (an older
+/// device's snapshot still carries every file).
 pub const MAX_FILE_SIZE: usize = 10 * 1024 * 1024;
 
 /// 512 B, 12,3 KB, 4,1 MB.
@@ -60,6 +61,11 @@ pub fn file_title(name: &str) -> String {
 pub(super) const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS files (id BLOB PRIMARY KEY, item BLOB NOT NULL, data BLOB NOT NULL);
     CREATE INDEX IF NOT EXISTS files_by_item ON files (item);
+    -- Sync: the SHA-256 of each file's sealed bytes (its blob's name), worked out once.
+    CREATE TABLE IF NOT EXISTS file_blobs (id BLOB PRIMARY KEY, sha BLOB NOT NULL);
+    -- Sync: files another device's snapshot lists whose bytes aren't here yet (fetched by a round).
+    CREATE TABLE IF NOT EXISTS pending_files (id BLOB PRIMARY KEY, item BLOB NOT NULL, sha BLOB NOT NULL, size INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS pending_files_by_sha ON pending_files (sha);
 ";
 
 pub(super) fn file_context(header: &Header, item: ItemId, file: &[u8; 16]) -> Vec<u8> {
@@ -180,6 +186,11 @@ impl UnlockedVault {
                 "DELETE FROM files WHERE id = ?1 AND item = ?2",
                 params![&file[..], &id.as_bytes()[..]],
             )?;
+            // One still on its way from another device isn't fetched any more.
+            self.conn.execute(
+                "DELETE FROM pending_files WHERE id = ?1 AND item = ?2",
+                params![&file[..], &id.as_bytes()[..]],
+            )?;
         }
         Ok(())
     }
@@ -211,7 +222,7 @@ mod tests {
         let attachment = vault.attach(id, "C:\\scans\\pass\u{7}port.pdf", &pdf).unwrap();
         assert_eq!(attachment.name, "passport.pdf");
         assert_eq!(attachment.size, pdf.len() as u64);
-        assert_eq!(vault.details(id).unwrap().files, [attachment.clone()]);
+        assert_eq!(vault.details(id).unwrap().files, std::slice::from_ref(&attachment));
         assert_eq!(vault.file(id, &attachment.id).unwrap().expose(), &pdf[..]);
         assert!(vault.has_file(id, &attachment.id));
 

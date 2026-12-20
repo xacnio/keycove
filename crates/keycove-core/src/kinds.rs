@@ -390,6 +390,16 @@ impl Connection<'_> {
         format!("{scheme}://{user}{}{port}{path}", bracketed(self.host))
     }
 
+    /// The link a phone opens the connection with, for the protocols terminal apps take links
+    /// for: `ssh://user@host:port`, `sftp://…`, `telnet://…` (the port as typed, the user
+    /// percent-encoded, an IPv6 host in brackets). `None` for the others or without a host.
+    pub fn open_link(&self) -> Option<String> {
+        if self.host.is_empty() || !matches!(self.protocol, "ssh" | "sftp" | "telnet") {
+            return None;
+        }
+        Some(Connection { database: "", ..self.clone() }.url(self.protocol))
+    }
+
     /// The command (or address) that opens the connection, for the person to paste.
     pub fn command(&self) -> Option<String> {
         if self.host.is_empty() {
@@ -518,6 +528,36 @@ pub enum SeedCheck {
     Checksum,
 }
 
+impl SeedCheck {
+    /// `valid`, `not_english`, `word_count`, `unknown_word` or `checksum`.
+    pub fn key(self) -> &'static str {
+        match self {
+            SeedCheck::Valid => "valid",
+            SeedCheck::NotEnglish => "not_english",
+            SeedCheck::WordCount(_) => "word_count",
+            SeedCheck::UnknownWord(_) => "unknown_word",
+            SeedCheck::Checksum => "checksum",
+        }
+    }
+
+    /// What every app says under the words; `None` for a phrase in another language (not checked).
+    pub fn message(self) -> Option<String> {
+        Some(match self {
+            SeedCheck::Valid => t("Valid BIP39 recovery phrase").to_owned(),
+            SeedCheck::NotEnglish => return None,
+            SeedCheck::WordCount(count) => {
+                keycove_i18n::tr!("{count} {count|word|words}: BIP39 phrases must have 12, 15, 18, 21, or 24 words", count)
+            }
+            SeedCheck::UnknownWord(index) => {
+                keycove_i18n::tr!("Word {index} isn’t in the BIP39 list. Check the spelling", index = index + 1)
+            }
+            SeedCheck::Checksum => {
+                t("All words are on the list, but the checksum doesn’t match. Check the words and their order").to_owned()
+            }
+        })
+    }
+}
+
 pub fn check_seed(words: &[&str]) -> SeedCheck {
     use bip39::Language;
     let english = Language::English;
@@ -539,7 +579,9 @@ pub fn check_seed(words: &[&str]) -> SeedCheck {
     }
 }
 
-/// The text a phone camera reads to join a Wi-Fi network.
+/// The text a phone camera reads to join a Wi-Fi network. A network without a password is
+/// written as open (`T:nopass`) whatever its security says: a phone told WPA with an empty `P:`
+/// fails to join.
 pub fn wifi_qr_text(ssid: &str, password: &str, security: &str, hidden: bool) -> String {
     let escape = |text: &str| {
         let mut out = String::new();
@@ -552,6 +594,7 @@ pub fn wifi_qr_text(ssid: &str, password: &str, security: &str, hidden: bool) ->
         out
     };
     let kind = match security {
+        _ if password.is_empty() => "nopass",
         "wep" => "WEP",
         "open" => "nopass",
         _ => "WPA",
@@ -610,6 +653,7 @@ mod tests {
     fn writes_the_wifi_join_code() {
         assert_eq!(wifi_qr_text("Ev;1", "p:w", "wpa", false), r"WIFI:T:WPA;S:Ev\;1;P:p\:w;;");
         assert_eq!(wifi_qr_text("Kafe", "", "open", true), "WIFI:T:nopass;S:Kafe;H:true;;");
+        assert_eq!(wifi_qr_text("Kafe", "", "wpa", false), "WIFI:T:nopass;S:Kafe;;");
     }
 
     #[test]
@@ -622,6 +666,9 @@ mod tests {
         assert_eq!(check_seed(&upper.split_whitespace().collect::<Vec<_>>()), SeedCheck::Valid);
         let swapped = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about abandon";
         assert_eq!(check_seed(&words(swapped)), SeedCheck::Checksum);
+        assert_eq!(SeedCheck::UnknownWord(2).message().unwrap(), "Word 3 isn’t in the BIP39 list. Check the spelling");
+        assert_eq!(SeedCheck::WordCount(1).message().unwrap(), "1 word: BIP39 phrases must have 12, 15, 18, 21, or 24 words");
+        assert_eq!((SeedCheck::NotEnglish.key(), SeedCheck::NotEnglish.message()), ("not_english", None));
         let typo = "abandon abandon abandon abandn abandon abandon abandon abandon abandon abandon abandon about";
         assert_eq!(check_seed(&words(typo)), SeedCheck::UnknownWord(3));
         assert_eq!(check_seed(&words("abandon about")), SeedCheck::WordCount(2));

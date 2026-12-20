@@ -9,6 +9,10 @@ publish.workspace = true
 [dependencies]
 keycove-i18n.workspace = true
 keycove-crypto.workspace = true
+# The editor works out an SSH key's fingerprint and a certificate's chain on saving, and the
+# detail rows describe them (see `editor`, `detail`).
+keycove-ssh.workspace = true
+keycove-cert.workspace = true
 rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -29,6 +33,15 @@ flate2 = "1"
 p256 = { version = "0.13", features = ["ecdsa", "pkcs8", "pem"] }
 # The English word list and checksum of wallet recovery phrases.
 bip39 = { version = "2", default-features = false, features = ["std"] }
+# Bitwarden password-protected exports: Argon2id or PBKDF2, then HKDF-expanded enc/mac keys.
+argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
+hkdf = "0.13"
+# 1Password .1pux exports are ZIP files; only stored and deflated entries are read.
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+# KeePass KDBX 3.1 and 4.x databases, opened with a password.
+keepass = "0.18"
 
 [dev-dependencies]
 tempfile = "3"
+# Writes KDBX 4 databases for the importer's tests.
+keepass = { version = "0.18", features = ["save_kdbx4"] }

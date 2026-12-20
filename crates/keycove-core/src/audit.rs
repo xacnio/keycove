@@ -11,6 +11,7 @@ use crate::model::{ItemKind, Overview};
 use crate::strength::{Strength, estimate};
 use crate::vault::UnlockedVault;
 use crate::{ItemId, Result};
+use keycove_i18n::t;
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
 use zeroize::{Zeroize, Zeroizing};
@@ -160,6 +161,53 @@ impl Issues {
     }
 }
 
+/// The filters of the phones' audit list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Filter {
+    All,
+    Breached,
+    Weak,
+    Reused,
+    Missing2fa,
+    Old,
+    /// Renewal reminders: listed from [`crate::organize::renewals`], not from these issues.
+    Renewal,
+}
+
+impl Filter {
+    pub const ALL: [Filter; 7] = [Filter::All, Filter::Breached, Filter::Weak, Filter::Reused, Filter::Missing2fa, Filter::Old, Filter::Renewal];
+
+    /// `all`, `breached`, `weak`, `reused`, `missing_2fa`, `old`, `renewal`.
+    pub fn key(self) -> &'static str {
+        match self {
+            Filter::All => "all",
+            Filter::Breached => "breached",
+            Filter::Weak => "weak",
+            Filter::Reused => "reused",
+            Filter::Missing2fa => "missing_2fa",
+            Filter::Old => "old",
+            Filter::Renewal => "renewal",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|filter| filter.key() == key.trim())
+    }
+
+    /// Whether a login with these issues is listed under the filter.
+    pub fn keeps(self, issues: &Issues) -> bool {
+        match self {
+            Filter::All => true,
+            Filter::Breached => issues.breached.is_some(),
+            Filter::Weak => issues.weak.is_some(),
+            Filter::Reused => issues.reused_with > 0,
+            Filter::Missing2fa => issues.missing_2fa,
+            Filter::Old => issues.old_days.is_some(),
+            Filter::Renewal => false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Report {
     /// Logins with a password that were checked (the ignored ones left out).
@@ -179,7 +227,52 @@ pub struct Report {
     pub score: u8,
 }
 
+/// How the score reads, the same on every app: 90 and up excellent, 75 good, 50 needs
+/// improvement, below that at risk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Level {
+    Excellent,
+    Good,
+    NeedsImprovement,
+    AtRisk,
+}
+
+impl Level {
+    pub fn of(score: u8) -> Level {
+        match score {
+            90.. => Level::Excellent,
+            75..90 => Level::Good,
+            50..75 => Level::NeedsImprovement,
+            _ => Level::AtRisk,
+        }
+    }
+
+    /// `excellent`, `good`, `needs_improvement`, `at_risk`.
+    pub fn key(self) -> &'static str {
+        match self {
+            Level::Excellent => "excellent",
+            Level::Good => "good",
+            Level::NeedsImprovement => "needs_improvement",
+            Level::AtRisk => "at_risk",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Level::Excellent => t("Excellent"),
+            Level::Good => t("Good"),
+            Level::NeedsImprovement => t("Needs improvement"),
+            Level::AtRisk => t("At risk"),
+        }
+    }
+}
+
 impl Report {
+    /// How the score reads ([`Level::of`]).
+    pub fn level(&self) -> Level {
+        Level::of(self.score)
+    }
+
     /// Marks the items whose passwords were found in breaches, with how often.
     pub fn apply_breaches(&mut self, found: impl IntoIterator<Item = (ItemId, u64)>) {
         for (id, count) in found {
@@ -284,6 +377,42 @@ pub fn range_count(range: &str, suffix: &str) -> u64 {
         .unwrap_or(0)
 }
 
+/// The SHA-1 the breach check asks about: only its first five hex digits leave the device.
+pub fn breach_digest(password: &str) -> Zeroizing<[u8; 20]> {
+    Zeroizing::new(Sha1::digest(password.as_bytes()).into())
+}
+
+/// What reuse is compared by, in [`audit`] and [`UnlockedVault::password_use_count`]: the
+/// password's SHA-256. Wipe it after use.
+fn reuse_digest(password: &str) -> [u8; 32] {
+    Sha256::digest(password.as_bytes()).into()
+}
+
+impl UnlockedVault {
+    /// How many logins have `password` as their password, compared as [`audit`] compares for
+    /// reuse. The trash doesn't count; archived logins and those the audit ignores do. Logins
+    /// of a locked protected section can't be read and are left out. 0 for an empty password.
+    /// Opens each login's secrets one at a time.
+    pub fn password_use_count(&self, password: &str) -> Result<usize> {
+        if password.is_empty() {
+            return Ok(0);
+        }
+        let wanted = Zeroizing::new(reuse_digest(password));
+        let mut count = 0;
+        for entry in self.entries() {
+            if entry.locked || entry.overview.trashed || entry.overview.kind != ItemKind::Login {
+                continue;
+            }
+            let details = self.details(entry.id)?;
+            if let Some(stored) = details.password.as_ref().filter(|stored| !stored.is_empty()) {
+                let digest = Zeroizing::new(reuse_digest(stored.expose()));
+                count += usize::from(*digest == *wanted);
+            }
+        }
+        Ok(count)
+    }
+}
+
 pub fn breach_query(vault: &UnlockedVault) -> Result<BreachQuery> {
     let mut query = BreachQuery {
         ids: Vec::new(),
@@ -296,7 +425,7 @@ pub fn breach_query(vault: &UnlockedVault) -> Result<BreachQuery> {
         let details = vault.details(entry.id)?;
         if let Some(password) = details.password.as_ref().filter(|password| !password.is_empty()) {
             query.ids.push(entry.id);
-            query.digests.push(Sha1::digest(password.expose().as_bytes()).into());
+            query.digests.push(*breach_digest(password.expose()));
         }
     }
     Ok(query)
@@ -308,7 +437,7 @@ pub fn audit(vault: &UnlockedVault, now_ms: i64) -> Result<Report> {
 
     for entry in vault.entries() {
         let overview = &entry.overview;
-        if overview.trashed || overview.kind != ItemKind::Login {
+        if !overview.active() || overview.kind != ItemKind::Login {
             continue;
         }
         let details = vault.details(entry.id)?;
@@ -337,7 +466,7 @@ pub fn audit(vault: &UnlockedVault, now_ms: i64) -> Result<Report> {
         }
         issues.missing_2fa = !overview.has_totp && overview.urls.iter().any(|url| offers_totp(url));
 
-        let digest: [u8; 32] = Sha256::digest(password.expose().as_bytes()).into();
+        let digest = reuse_digest(password.expose());
         digests.push((digest, report.items.len()));
         report.items.push((entry.id, issues));
         report.checked += 1;
@@ -379,7 +508,31 @@ mod tests {
     use crate::model::{Details, Overview, PastPassword};
     use crate::vault::Vault;
     use crate::SecretString;
+
+    #[test]
+    fn score_levels() {
+        let levels: Vec<&str> = [100, 90, 89, 75, 74, 50, 49, 0].map(|score| Level::of(score).key()).to_vec();
+        assert_eq!(levels, ["excellent", "excellent", "good", "good", "needs_improvement", "needs_improvement", "at_risk", "at_risk"]);
+        assert_eq!(Level::AtRisk.label(), "At risk");
+    }
     use keycove_crypto::{KdfParams, SecretBytes};
+
+    #[test]
+    fn filters_keep_their_issue() {
+        assert_eq!(Filter::ALL.map(Filter::key), ["all", "breached", "weak", "reused", "missing_2fa", "old", "renewal"]);
+        assert_eq!(Filter::from_key(" missing_2fa"), Some(Filter::Missing2fa));
+        assert_eq!(Filter::from_key("nope"), None);
+        let healthy = Issues::default();
+        assert!(Filter::All.keeps(&healthy));
+        assert!(Filter::ALL[1..].iter().all(|filter| !filter.keeps(&healthy)));
+        let reused = Issues { reused_with: 2, ..Issues::default() };
+        assert!(Filter::Reused.keeps(&reused) && !Filter::Weak.keeps(&reused));
+        let breached = Issues { breached: Some(7), weak: Some(Strength::Weak), ..Issues::default() };
+        assert!(Filter::Breached.keeps(&breached) && Filter::Weak.keeps(&breached) && !Filter::Old.keeps(&breached));
+        assert!(Filter::Old.keeps(&Issues { old_days: Some(400), ..Issues::default() }));
+        assert!(Filter::Missing2fa.keeps(&Issues { missing_2fa: true, ..Issues::default() }));
+        assert!(!Filter::Renewal.keeps(&breached));
+    }
 
     fn login(title: &str, url: &str, password: &str) -> (Overview, Details) {
         let mut overview = Overview::new(ItemKind::Login, title);
@@ -465,6 +618,15 @@ mod tests {
         assert_eq!(report.checked, 5);
         assert_eq!(report.ignored, [shared[0]]);
         assert_eq!(report.reused, 0);
+
+        // How many logins use a password: ignored ones too, not the trash.
+        assert_eq!(vault.password_use_count("kX9#mQ2$vL7!pR4w").unwrap(), 2);
+        assert_eq!(vault.password_use_count("galatasaray").unwrap(), 1);
+        assert_eq!(vault.password_use_count("kX9#mQ2$vL7!pR4").unwrap(), 0);
+        assert_eq!(vault.password_use_count("").unwrap(), 0);
+        vault.edit_overview(shared[1], |overview| overview.trashed = true).unwrap();
+        assert_eq!(vault.password_use_count("kX9#mQ2$vL7!pR4w").unwrap(), 1);
+        assert_eq!(*breach_digest("galatasaray"), <[u8; 20]>::from(Sha1::digest(b"galatasaray")));
     }
 
     fn issues_of(report: &Report, id: ItemId) -> Issues {

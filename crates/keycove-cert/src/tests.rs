@@ -99,3 +99,15 @@ fn loads_pem_and_der_files() {
     assert_eq!(fullchain("A", ""), "A\n");
     assert_eq!(fullchain("A\n", "B"), "A\nB\n");
 }
+
+#[test]
+fn validity_and_key_check_words() {
+    assert_eq!(Validity::Valid { days_left: 40 }.label(), "Valid · 40 days left");
+    assert_eq!(Validity::Soon { days_left: 0 }.label(), "Expires today");
+    assert_eq!(Validity::Soon { days_left: 1 }.label(), "Expires in 1 day");
+    assert_eq!(Validity::Expired { days_ago: 3 }.label(), "Expired 3 days ago");
+    assert_eq!((Validity::Expired { days_ago: 3 }.key(), Validity::Expired { days_ago: 3 }.days()), ("expired", 3));
+    assert_eq!((Validity::NotYet.key(), Validity::NotYet.label()), ("not_yet", "Not valid yet".to_owned()));
+    assert_eq!(KeyCheck::WrongPassword.key(), KeyCheck::NeedsPassword.key());
+    assert_eq!(KeyCheck::Mismatch.label(), "Key doesn’t match this certificate");
+}

@@ -225,7 +225,7 @@ fn crypto_info(conn: &Connection) -> Result<CryptoInfo, Error> {
 }
 
 /// PBKDF2-HMAC-SHA256 with a 32-byte output (one block), as Windows' `BCryptDeriveKeyPBKDF2`.
-fn derive_key(password: &[u8], salt: &[u8], rounds: u32) -> Zeroizing<[u8; KEY_LEN]> {
+pub(super) fn derive_key(password: &[u8], salt: &[u8], rounds: u32) -> Zeroizing<[u8; KEY_LEN]> {
     let prf = <Hmac<Sha256> as KeyInit>::new_from_slice(password).expect("HMAC takes any key length");
     let mut first = prf.clone();
     first.update(salt);
@@ -246,7 +246,7 @@ fn derive_key(password: &[u8], salt: &[u8], rounds: u32) -> Zeroizing<[u8; KEY_L
 
 /// AES-256-CBC with PKCS#7. Windows takes the first 16 bytes of a longer IV, as Kaspersky's
 /// 32-byte `CryptoInfo.iv`.
-fn cbc_decrypt(key: &[u8; KEY_LEN], iv: &[u8], data: &[u8]) -> Option<SecretBytes> {
+pub(super) fn cbc_decrypt(key: &[u8; KEY_LEN], iv: &[u8], data: &[u8]) -> Option<SecretBytes> {
     if iv.len() < IV_LEN || data.is_empty() || data.len() % BLOCK != 0 {
         return None;
     }
@@ -1265,7 +1265,7 @@ fn totp_secret(secret: &SecretBytes) -> Option<Totp> {
 }
 
 /// RFC 4648 base32 without padding.
-fn base32(bytes: &[u8]) -> String {
+pub(super) fn base32(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
     let mut out = String::with_capacity(bytes.len().div_ceil(5) * 8);
     let mut buffer: u64 = 0;

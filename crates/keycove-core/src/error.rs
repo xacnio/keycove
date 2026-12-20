@@ -16,6 +16,11 @@ pub enum Error {
     InvalidPasskey(&'static str),
     /// A file larger than [`crate::vault::files::MAX_FILE_SIZE`].
     FileTooLarge,
+    /// A new master or section password that breaks the rules (see [`crate::strength`]).
+    NewPassword(crate::strength::PasswordProblem),
+    /// A timed screen capture allowance that ends in the past or too far ahead (see
+    /// [`crate::vault::screen_capture`]).
+    InvalidAllowance,
     Crypto(keycove_crypto::Error),
     Storage(rusqlite::Error),
 }
@@ -28,12 +33,14 @@ impl std::fmt::Display for Error {
             Self::Corrupt(reason) => f.write_str(&tr!("Damaged vault file: {reason}", reason)),
             Self::AlreadyExists => f.write_str(t("A vault already exists here")),
             Self::NotFound => f.write_str(t("Item not found")),
-            Self::SectionLocked => f.write_str(t("Protected section locked")),
+            Self::SectionLocked => f.write_str(t("Protected section is locked")),
             Self::InvalidTotp(reason) => f.write_str(&tr!("Invalid Authenticator settings: {reason}", reason)),
             Self::Sync(reason) => f.write_str(&tr!("Sync: {reason}", reason)),
             Self::InvalidRules(reason) => f.write_str(&tr!("Invalid generator settings: {reason}", reason)),
             Self::InvalidPasskey(reason) => f.write_str(&tr!("Invalid passkey: {reason}", reason)),
             Self::FileTooLarge => f.write_str(t("The file is too large. Files can be up to 10 MB.")),
+            Self::NewPassword(problem) => f.write_str(&problem.message()),
+            Self::InvalidAllowance => f.write_str(t("Screen capture can only be allowed until a time within the next 24 hours")),
             Self::Crypto(error) => error.fmt(f),
             Self::Storage(reason) => f.write_str(&tr!("Storage: {reason}", reason)),
         }

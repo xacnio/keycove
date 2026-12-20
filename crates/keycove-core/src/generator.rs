@@ -37,7 +37,7 @@ pub struct PasswordRules {
 impl Default for PasswordRules {
     fn default() -> Self {
         Self {
-            length: 20,
+            length: Self::DEFAULT_LENGTH,
             lowercase: true,
             uppercase: true,
             digits: true,
@@ -70,8 +70,32 @@ pub fn symbol_chars(mask: u32) -> String {
 }
 
 impl PasswordRules {
+    /// The lengths every generator offers (the desktop's; the phones' sliders and the browser
+    /// extension used to stop at 8–64). Four is for PIN-like codes a site insists on.
     pub const MIN_LENGTH: usize = 4;
     pub const MAX_LENGTH: usize = 128;
+    /// The length a fresh generator starts with.
+    pub const DEFAULT_LENGTH: usize = 20;
+
+    /// `length` brought within [`Self::MIN_LENGTH`]–[`Self::MAX_LENGTH`].
+    pub fn clamp_length(length: usize) -> usize {
+        length.clamp(Self::MIN_LENGTH, Self::MAX_LENGTH)
+    }
+
+    /// The rules as kept options are read back (from an older app, or edited by hand): the length
+    /// within range; no kind of character on turns them all back on; symbols on with none allowed
+    /// get the default ones.
+    pub fn normalized(mut self) -> Self {
+        self.length = Self::clamp_length(self.length);
+        if !(self.lowercase || self.uppercase || self.digits || self.symbols) {
+            let fresh = Self::default();
+            (self.lowercase, self.uppercase, self.digits, self.symbols) = (fresh.lowercase, fresh.uppercase, fresh.digits, fresh.symbols);
+        }
+        if self.symbol_mask == 0 {
+            self.symbol_mask = DEFAULT_SYMBOLS;
+        }
+        self
+    }
 
     fn classes(&self) -> Vec<Vec<u8>> {
         let symbols = symbol_chars(self.symbol_mask).into_bytes();
@@ -101,6 +125,69 @@ impl PasswordRules {
         }
         self.length as f64 * (pool as f64).log2()
     }
+}
+
+/// The file a profile keeps its generator options in, in its folder: plain JSON (the options are
+/// no secret), the same on every platform, so every generator of the profile (the tools page,
+/// the editor's, the share sheet's, the desktop's) starts where the last one left off.
+pub const OPTIONS_FILE: &str = "generator.json";
+
+/// The options as [`OPTIONS_FILE`] keeps them. Missing fields take the defaults.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct StoredOptions {
+    length: usize,
+    lowercase: bool,
+    uppercase: bool,
+    digits: bool,
+    symbols: bool,
+    /// The punctuation allowed, as characters (readable, unlike the mask).
+    symbol_chars: String,
+    avoid_ambiguous: bool,
+}
+
+impl Default for StoredOptions {
+    fn default() -> Self {
+        Self::from(PasswordRules::default())
+    }
+}
+
+impl From<PasswordRules> for StoredOptions {
+    fn from(rules: PasswordRules) -> Self {
+        StoredOptions {
+            length: rules.length,
+            lowercase: rules.lowercase,
+            uppercase: rules.uppercase,
+            digits: rules.digits,
+            symbols: rules.symbols,
+            symbol_chars: symbol_chars(rules.symbol_mask),
+            avoid_ambiguous: rules.avoid_ambiguous,
+        }
+    }
+}
+
+/// The options kept in `path` ([`OPTIONS_FILE`]), read back as [`PasswordRules::normalized`];
+/// the defaults when there are none or they don't read.
+pub fn read_options(path: &std::path::Path) -> PasswordRules {
+    let stored: StoredOptions = std::fs::read(path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
+    PasswordRules {
+        length: stored.length,
+        lowercase: stored.lowercase,
+        uppercase: stored.uppercase,
+        digits: stored.digits,
+        symbols: stored.symbols,
+        symbol_mask: symbol_mask(&stored.symbol_chars),
+        avoid_ambiguous: stored.avoid_ambiguous,
+    }
+    .normalized()
+}
+
+/// Keeps `rules` (normalized first) in `path` ([`OPTIONS_FILE`]). Returns them as kept.
+pub fn write_options(path: &std::path::Path, rules: PasswordRules) -> std::io::Result<PasswordRules> {
+    let rules = rules.normalized();
+    let json = serde_json::to_vec_pretty(&StoredOptions::from(rules)).map_err(std::io::Error::other)?;
+    crate::files::write_replacing(path, &json)?;
+    Ok(rules)
 }
 
 /// A password with at least one character from every enabled class, every position uniform.
@@ -146,6 +233,37 @@ fn uniform(bound: usize) -> Result<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn options_are_kept_per_profile_and_read_back_normalized() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(OPTIONS_FILE);
+        assert_eq!(read_options(&path), PasswordRules::default());
+        let rules = PasswordRules { length: 300, symbols: true, symbol_mask: symbol_mask("!-"), avoid_ambiguous: true, ..PasswordRules::default() };
+        let kept = write_options(&path, rules).unwrap();
+        assert_eq!(kept.length, PasswordRules::MAX_LENGTH);
+        assert_eq!(read_options(&path), kept);
+        assert_eq!(symbol_chars(read_options(&path).symbol_mask), "!-");
+        // Hand-edited or older files: missing fields default, nothing on turns everything on.
+        std::fs::write(&path, br#"{"length": 8, "lowercase": false, "uppercase": false, "digits": false, "symbols": false}"#).unwrap();
+        let read = read_options(&path);
+        assert_eq!((read.length, read.lowercase, read.symbols, read.symbol_mask), (8, true, true, DEFAULT_SYMBOLS));
+        std::fs::write(&path, b"not json").unwrap();
+        assert_eq!(read_options(&path), PasswordRules::default());
+    }
+
+    #[test]
+    fn kept_options_read_back_within_the_rules() {
+        assert_eq!(PasswordRules::clamp_length(2), 4);
+        assert_eq!(PasswordRules::clamp_length(64), 64);
+        assert_eq!(PasswordRules::clamp_length(1000), 128);
+        let odd = PasswordRules { length: 0, lowercase: false, uppercase: false, digits: false, symbols: false, symbol_mask: 0, avoid_ambiguous: true };
+        let fixed = odd.normalized();
+        assert_eq!(fixed, PasswordRules { length: 4, avoid_ambiguous: true, ..PasswordRules::default() });
+        let fine = PasswordRules { length: 30, symbols: false, symbol_mask: symbol_mask("!@"), ..PasswordRules::default() };
+        assert_eq!(fine.normalized(), fine);
+        assert!(generate(&fixed).is_ok());
+    }
 
     #[test]
     fn respects_length_and_classes() {

@@ -5,8 +5,8 @@
 //! Drive folder, a LAN peer) only ever carries these bytes.
 //!
 //! ```text
-//! "KCSNAP04" | vault id | device id | header len u32 | header | body sealed by vault key
-//! (the body now holds the snapshot counter and the header-changed time, so neither leaks in the
+//! "KCSNAP05" | vault id | device id | header len u32 | header | body sealed by vault key
+//! (the body holds the snapshot counter and the header-changed time, so neither leaks in the
 //! clear; versions 01–03 kept the counter in the envelope and the time in the header)
 //! ```
 //!
@@ -14,6 +14,17 @@
 //! it last changed) to the body. Version 3 adds the items' files (see [`super::files`]), sealed
 //! as they are stored. Versions 1 and 2 are still read; they carry no files, so merging them never
 //! removes one.
+//!
+//! Version 5 no longer carries the files' bytes: it names each file's blob (the file's sealed
+//! bytes exactly as stored, named by their SHA-256) with its size, and sync moves every blob once
+//! ([`UnlockedVault::blob_refs`], [`UnlockedVault::sealed_blob`], [`UnlockedVault::store_blob`]).
+//! A file a merged snapshot lists whose blob isn't here yet waits as *pending* (the item lists
+//! it, [`UnlockedVault::has_file`] says no) and this device's own version-5 snapshot keeps
+//! naming it. Version 4 (every file inline) is still written while an older device of the vault
+//! can't read version 5 ([`UnlockedVault::export_snapshot_as`]); everything from 1 to 5 is read.
+//! A version-4 snapshot from this build says it reads version 5 ([`MergeReport::reads`]) in one
+//! more file of the item no snapshot holds, which older builds skip: so two devices that both
+//! wrote version 4 for an older one move on to 5 together once it is gone or updated.
 //!
 //! The header stays outside the seal because a new device needs it to derive the vault key from
 //! the password and Secret Key; it is bound into the body's context, so it cannot be swapped.
@@ -34,11 +45,53 @@ use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
+const MAGIC_V5: &[u8; 8] = b"KCSNAP05";
 const MAGIC: &[u8; 8] = b"KCSNAP04";
 const MAGIC_V3: &[u8; 8] = b"KCSNAP03";
 const MAGIC_V2: &[u8; 8] = b"KCSNAP02";
 const MAGIC_V1: &[u8; 8] = b"KCSNAP01";
 const MAX_BLOB: usize = 16 * 1024 * 1024;
+/// The file id that says, in a version-4 snapshot, which version its writer reads (one byte),
+/// filed under the item no snapshot holds (`super::prefs::SNAPSHOT_ITEM`) as older builds skip it.
+const READS_FILE: [u8; 16] = *b"keycove-reads-01";
+/// The largest sealed file a blob may be: the largest file and the seal's overhead, with room.
+const MAX_SEALED_FILE: usize = super::files::MAX_FILE_SIZE + 4096;
+
+/// The newest snapshot version, written once every device of the vault reads it.
+pub const LATEST_VERSION: u8 = 5;
+/// The newest version that carries the files inline, which every older build reads.
+pub const INLINE_VERSION: u8 = 4;
+
+/// The version a snapshot was written in (1–5), from its first bytes.
+pub fn snapshot_version(snapshot: &[u8]) -> Result<u8> {
+    match snapshot.get(..8) {
+        Some(magic) if magic == MAGIC_V5 => Ok(5),
+        Some(magic) if magic == MAGIC => Ok(4),
+        Some(magic) if magic == MAGIC_V3 => Ok(3),
+        Some(magic) if magic == MAGIC_V2 => Ok(2),
+        Some(magic) if magic == MAGIC_V1 => Ok(1),
+        _ => Err(Error::Sync(t("not a Keycove snapshot"))),
+    }
+}
+
+/// A blob's id: the SHA-256 of its bytes (a file's sealed bytes), 64 lowercase hex characters.
+/// It says nothing about the file inside.
+pub fn blob_sha256(sealed: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    hex(&Sha256::digest(sealed))
+}
+
+/// A file a version-5 snapshot names instead of carrying.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlobRef {
+    /// [`blob_sha256`] of the file's sealed bytes.
+    pub sha256: String,
+    /// The sealed bytes' length.
+    pub size: u64,
+    /// Whether this device holds the bytes; false while they are still to come from another
+    /// device.
+    pub held: bool,
+}
 
 /// One device's identity in sync. Random, created on first use.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -67,6 +120,16 @@ pub struct MergeReport {
     pub section_changed: bool,
     /// The snapshot was already merged (or is this device's own).
     pub unchanged: bool,
+    /// The vault's settings changed (`super::prefs`: the never-save sites, the generator's
+    /// history and templates).
+    pub prefs_changed: bool,
+    /// The blobs a version-5 snapshot names ([`BlobRef::sha256`]), also when it was already
+    /// merged; empty for older versions.
+    pub blobs: Vec<String>,
+    /// The newest snapshot version its writer reads: 5 for a version-5 snapshot or a version-4
+    /// one from a build that reads 5, otherwise the snapshot's own version. 0 when it wasn't
+    /// opened (this device's own, or one already refused before opening).
+    pub reads: u8,
 }
 
 impl MergeReport {
@@ -303,9 +366,40 @@ impl UnlockedVault {
         device_id(&self.conn)
     }
 
-    /// Seals the whole vault into a snapshot for other devices. Each call counts up, so other
-    /// devices can tell a newer snapshot from a replayed older one.
+    /// Seals the whole vault into a snapshot for other devices, every file inline (version 4:
+    /// what every build reads, and what a backup keeps). Each call counts up, so other devices
+    /// can tell a newer snapshot from a replayed older one.
     pub fn export_snapshot(&mut self) -> Result<Vec<u8>> {
+        Ok(self.export(INLINE_VERSION, true)?.0)
+    }
+
+    /// A version-4 snapshot as builds from before version 5 wrote it: without saying it reads
+    /// version 5. For tests of devices running an older build.
+    #[doc(hidden)]
+    pub fn export_snapshot_as_older_build(&mut self) -> Result<Vec<u8>> {
+        Ok(self.export(INLINE_VERSION, false)?.0)
+    }
+
+    /// The snapshot in `version`: [`INLINE_VERSION`] carries the files, [`LATEST_VERSION`]
+    /// names their blobs (see [`UnlockedVault::export_snapshot_v5`]).
+    pub fn export_snapshot_as(&mut self, version: u8) -> Result<Vec<u8>> {
+        Ok(self.export(version, true)?.0)
+    }
+
+    /// A version-5 snapshot and the blobs it names: every file this device holds, and every one
+    /// still to come from another device (whose reference stays until the item drops it). The
+    /// blobs held here must be in the account before the snapshot is.
+    pub fn export_snapshot_v5(&mut self) -> Result<(Vec<u8>, Vec<BlobRef>)> {
+        let (snapshot, refs) = self.export(LATEST_VERSION, true)?;
+        Ok((snapshot, refs.iter().map(FileRef::blob_ref).collect()))
+    }
+
+    fn export(&mut self, version: u8, says_reads: bool) -> Result<(Vec<u8>, Vec<FileRef>)> {
+        if version != INLINE_VERSION && version != LATEST_VERSION {
+            return Err(Error::Sync(t("bad snapshot")));
+        }
+        // Worked out before the counter moves, so a failure here wastes none.
+        let refs = if version >= 5 { self.file_refs()? } else { Vec::new() };
         let device = device_id(&self.conn)?;
         let counter = meta_i64(&self.conn, "sync_counter")?.unwrap_or(0) + 1;
         set_meta_i64(&self.conn, "sync_counter", counter)?;
@@ -352,17 +446,38 @@ impl UnlockedVault {
         body.extend_from_slice(&super::section::changed_at(&self.conn)?.to_le_bytes());
         put_blob(&mut body, &self.section.as_ref().map(|section| section.encode()).unwrap_or_default());
         {
-            let mut statement = self.conn.prepare("SELECT id, item, data FROM files ORDER BY id")?;
-            let mut rows = statement.query([])?;
             let mut files = Vec::new();
-            while let Some(row) = rows.next()? {
-                files.push((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?, row.get::<_, Vec<u8>>(2)?));
+            // Version 5 names the files' blobs below instead of carrying them.
+            if version < 5 {
+                let mut statement = self.conn.prepare("SELECT id, item, data FROM files ORDER BY id")?;
+                let mut rows = statement.query([])?;
+                while let Some(row) = rows.next()? {
+                    files.push((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?, row.get::<_, Vec<u8>>(2)?));
+                }
+            }
+            // The vault's settings ride as one more file, of an item no snapshot holds (see
+            // `super::prefs`): older builds skip it.
+            if let Some(sealed) = super::prefs::load_sealed(&self.conn)? {
+                files.push((super::prefs::SNAPSHOT_FILE.to_vec(), super::prefs::SNAPSHOT_ITEM.as_bytes().to_vec(), sealed));
+            }
+            // And, in version 4, that this build reads version 5 (older builds skip it too).
+            if version < 5 && says_reads {
+                files.push((READS_FILE.to_vec(), super::prefs::SNAPSHOT_ITEM.as_bytes().to_vec(), vec![LATEST_VERSION]));
             }
             put_u32(&mut body, files.len());
             for (id, item, data) in &files {
                 put_blob(&mut body, id);
                 put_blob(&mut body, item);
                 put_blob(&mut body, data);
+            }
+        }
+        if version >= 5 {
+            put_u32(&mut body, refs.len());
+            for file in &refs {
+                body.extend_from_slice(&file.id);
+                body.extend_from_slice(file.item.as_bytes());
+                body.extend_from_slice(&file.sha);
+                body.extend_from_slice(&file.size.to_le_bytes());
             }
         }
         // Zero padding up to a size bucket, so the file size tells little about the item count.
@@ -375,14 +490,14 @@ impl UnlockedVault {
             device,
             counter,
         };
-        let sealed = seal(&self.vault_key, &body, &body_context(4, &info, &header))?;
+        let sealed = seal(&self.vault_key, &body, &body_context(version, &info, &header))?;
         let mut out = Vec::with_capacity(48 + header.len() + sealed.len());
-        out.extend_from_slice(MAGIC);
+        out.extend_from_slice(if version >= 5 { MAGIC_V5 } else { MAGIC });
         out.extend_from_slice(info.vault_id.as_bytes());
         out.extend_from_slice(device.as_bytes());
         put_blob(&mut out, &header);
         out.extend_from_slice(&sealed);
-        Ok(out)
+        Ok((out, refs))
     }
 
     /// Changes whenever something other devices would need to hear about: an item added,
@@ -404,6 +519,7 @@ impl UnlockedVault {
         hash.update(self.header.salt);
         hash.update(&self.header.wrapped_vault_key);
         hash.update(self.section.as_ref().map(|section| section.encode()).unwrap_or_default());
+        hash.update(super::prefs::load_sealed(&self.conn).ok().flatten().unwrap_or_default());
         let mut out = [0u8; 32];
         out.copy_from_slice(&hash.finalize());
         out
@@ -440,6 +556,16 @@ impl UnlockedVault {
             }
         }
         let body = open_body(&parsed, &self.vault_key)?;
+        let blobs: Vec<String> = body.refs.iter().map(|file| hex(&file.sha)).collect();
+        let reads = if parsed.version >= 5 {
+            parsed.version
+        } else {
+            body.files
+                .iter()
+                .find(|file| file.item == super::prefs::SNAPSHOT_ITEM && file.id == READS_FILE)
+                .and_then(|file| file.data.first().copied())
+                .map_or(parsed.version, |reads| reads.max(parsed.version))
+        };
         // Version 4 keeps the counter inside the body: the same rollback check, now after decrypting.
         if parsed.version >= 4 {
             let counter = body.counter.unwrap_or(parsed.info.counter);
@@ -447,10 +573,13 @@ impl UnlockedVault {
                 return Err(Error::Sync(t("an older snapshot was replayed")));
             }
             if seen == Some(counter) {
-                return Ok(MergeReport { unchanged: true, ..Default::default() });
+                return Ok(MergeReport { unchanged: true, blobs, reads, ..Default::default() });
             }
         }
-        self.apply(&parsed, body)
+        let mut report = self.apply(&parsed, body)?;
+        report.blobs = blobs;
+        report.reads = reads;
+        Ok(report)
     }
 
     fn apply(&mut self, parsed: &Parsed<'_>, body: Body) -> Result<MergeReport> {
@@ -496,6 +625,24 @@ impl UnlockedVault {
             }
         }
 
+        // The other device's settings, merged entry by entry, then without the generator history
+        // that has expired (it may bring some, or a shorter time). One that doesn't open is left
+        // out: only settings, they never hold up the items.
+        let merged_prefs = body
+            .files
+            .iter()
+            .find(|file| file.item == super::prefs::SNAPSHOT_ITEM && file.id == super::prefs::SNAPSHOT_FILE)
+            .and_then(|file| self.open_prefs(&file.data))
+            .and_then(|remote| {
+                let mut prefs = self.prefs();
+                let before = prefs.clone();
+                prefs.merge(&remote);
+                prefs.prune_generated(crate::now_ms());
+                (prefs != before).then_some(prefs)
+            })
+            .map(|prefs| self.seal_prefs(&prefs))
+            .transpose()?;
+
         // Check every remote row before touching anything.
         let mut incoming = Vec::with_capacity(body.items.len());
         for item in body.items {
@@ -504,6 +651,7 @@ impl UnlockedVault {
         }
         // And every file this device doesn't hold yet.
         let held = self.held_files()?;
+        let pending = self.pending_files()?;
         let mut new_files = Vec::new();
         for file in body.files.iter().filter(|file| !held.contains(&file.id)) {
             let Some((item, _)) = incoming.iter().find(|(item, _)| item.id == file.item) else {
@@ -514,6 +662,10 @@ impl UnlockedVault {
         }
         let mut remote_files: HashMap<ItemId, HashSet<[u8; 16]>> = HashMap::new();
         for file in &body.files {
+            remote_files.entry(file.item).or_default().insert(file.id);
+        }
+        // Version 5 names the files it doesn't carry: they count as the other device's too.
+        for file in &body.refs {
             remote_files.entry(file.item).or_default().insert(file.id);
         }
         // The items whose files follow the other device's: those it won, and those both hold
@@ -590,10 +742,21 @@ impl UnlockedVault {
         // snapshots carry no files), and none for items that are gone.
         if parsed.version >= 3 {
             for file in &new_files {
-                if follow_remote.contains(&file.item) {
+                // Also a file still to come from elsewhere, whichever copy of its item won.
+                if follow_remote.contains(&file.item) || pending.get(&file.id) == Some(&file.item) {
                     tx.execute(
                         "INSERT OR IGNORE INTO files (id, item, data) VALUES (?1, ?2, ?3)",
                         params![&file.id[..], &file.item.as_bytes()[..], file.data],
+                    )?;
+                    tx.execute("DELETE FROM pending_files WHERE id = ?1", params![&file.id[..]])?;
+                }
+            }
+            // Version 5: the files named but not carried wait for their blobs.
+            for file in &body.refs {
+                if follow_remote.contains(&file.item) && !held.contains(&file.id) {
+                    tx.execute(
+                        "INSERT OR IGNORE INTO pending_files (id, item, sha, size) VALUES (?1, ?2, ?3, ?4)",
+                        params![&file.id[..], &file.item.as_bytes()[..], &file.sha[..], file.size as i64],
                     )?;
                 }
             }
@@ -613,9 +776,16 @@ impl UnlockedVault {
                         tx.execute("DELETE FROM files WHERE id = ?1", params![file])?;
                     }
                 }
+                // A file still to come that the other device no longer lists isn't fetched.
+                for (file, item) in &pending {
+                    if item == id && !keep.is_some_and(|keep| keep.contains(file)) {
+                        tx.execute("DELETE FROM pending_files WHERE id = ?1", params![&file[..]])?;
+                    }
+                }
             }
         }
         tx.execute("DELETE FROM files WHERE item NOT IN (SELECT id FROM items)", [])?;
+        tx.execute("DELETE FROM pending_files WHERE item NOT IN (SELECT id FROM items)", [])?;
         for (id, deleted_at) in &tombstones {
             if local_tombstones.get(id) != Some(deleted_at) {
                 tx.execute(
@@ -633,6 +803,10 @@ impl UnlockedVault {
             super::section::write(&tx, section.as_ref(), *changed_at)?;
             report.section_changed = true;
         }
+        if let Some(sealed) = &merged_prefs {
+            super::prefs::store_sealed(&tx, sealed)?;
+            report.prefs_changed = true;
+        }
         tx.execute(
             "INSERT OR REPLACE INTO sync_peers (device, counter) VALUES (?1, ?2)",
             params![&parsed.info.device.0[..], counter as i64],
@@ -649,6 +823,143 @@ impl UnlockedVault {
             self.reload_entries()?;
         }
         Ok(report)
+    }
+
+    /// The files still to come from other devices: file id → item.
+    fn pending_files(&self) -> Result<HashMap<[u8; 16], ItemId>> {
+        let mut statement = self.conn.prepare("SELECT id, item FROM pending_files")?;
+        let rows = statement.query_map([], |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?)))?;
+        let mut out = HashMap::new();
+        for row in rows {
+            let (id, item) = row?;
+            let id = <[u8; 16]>::try_from(id.as_slice()).map_err(|_| Error::Corrupt(t("bad file id")))?;
+            out.insert(id, ItemId::from_slice(&item).ok_or(Error::Corrupt(t("bad item id")))?);
+        }
+        Ok(out)
+    }
+
+    /// Every file a version-5 snapshot of this vault names, by file id: those held here (their
+    /// blob ids worked out once and kept) and those still to come.
+    fn file_refs(&self) -> Result<Vec<FileRef>> {
+        use sha2::{Digest, Sha256};
+        let unknown: Vec<(Vec<u8>, Vec<u8>)> = {
+            let mut statement = self.conn.prepare("SELECT id, data FROM files WHERE id NOT IN (SELECT id FROM file_blobs)")?;
+            let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            rows.collect::<std::result::Result<_, _>>()?
+        };
+        for (id, data) in unknown {
+            self.conn.execute(
+                "INSERT OR REPLACE INTO file_blobs (id, sha) VALUES (?1, ?2)",
+                params![id, &Sha256::digest(&data)[..]],
+            )?;
+        }
+        self.conn.execute("DELETE FROM file_blobs WHERE id NOT IN (SELECT id FROM files)", [])?;
+        let mut out = Vec::new();
+        let mut read = |sql: &str, held: bool| -> Result<()> {
+            let mut statement = self.conn.prepare(sql)?;
+            let rows = statement.query_map([], |row| {
+                Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?, row.get::<_, Vec<u8>>(2)?, row.get::<_, i64>(3)?))
+            })?;
+            for row in rows {
+                let (id, item, sha, size) = row?;
+                let bad = || Error::Corrupt(t("bad file id"));
+                out.push(FileRef {
+                    id: id.as_slice().try_into().map_err(|_| bad())?,
+                    item: ItemId::from_slice(&item).ok_or(Error::Corrupt(t("bad item id")))?,
+                    sha: sha.as_slice().try_into().map_err(|_| bad())?,
+                    size: size.max(0) as u64,
+                    held,
+                });
+            }
+            Ok(())
+        };
+        read(
+            "SELECT f.id, f.item, b.sha, length(f.data) FROM files f JOIN file_blobs b ON b.id = f.id \
+             WHERE f.item IN (SELECT id FROM items)",
+            true,
+        )?;
+        read(
+            "SELECT id, item, sha, size FROM pending_files \
+             WHERE item IN (SELECT id FROM items) AND id NOT IN (SELECT id FROM files)",
+            false,
+        )?;
+        out.sort_by_key(|file| file.id);
+        Ok(out)
+    }
+
+    /// The blobs this device's version-5 snapshot names: the files held here and those still to
+    /// come from other devices ([`BlobRef::held`]).
+    pub fn blob_refs(&self) -> Result<Vec<BlobRef>> {
+        Ok(self.file_refs()?.iter().map(FileRef::blob_ref).collect())
+    }
+
+    /// The blob `sha256` names, the file's sealed bytes as kept here; `None` when no file here
+    /// has it. Call [`UnlockedVault::blob_refs`] first: it works the names out.
+    pub fn sealed_blob(&self, sha256: &str) -> Result<Option<Vec<u8>>> {
+        let Some(sha) = parse_sha(sha256) else {
+            return Ok(None);
+        };
+        let data: Option<Vec<u8>> = self
+            .conn
+            .query_row(
+                "SELECT f.data FROM files f JOIN file_blobs b ON b.id = f.id WHERE b.sha = ?1 LIMIT 1",
+                params![&sha[..]],
+                |row| row.get(0),
+            )
+            .optional()?;
+        // A kept name that no longer fits its bytes is no blob of theirs.
+        Ok(data.filter(|data| blob_sha256(data) == sha256))
+    }
+
+    /// Keeps a blob fetched from the account for the files still to come that name it. Refuses
+    /// bytes whose SHA-256 isn't `sha256`, or that don't open as the file they claim to be.
+    /// Whether any file wanted it.
+    pub fn store_blob(&mut self, sha256: &str, sealed: &[u8]) -> Result<bool> {
+        let mismatch = || Error::Sync(t("a synced file doesn’t match its name"));
+        let sha = parse_sha(sha256).ok_or_else(mismatch)?;
+        if sealed.len() > MAX_SEALED_FILE || blob_sha256(sealed) != sha256 {
+            return Err(mismatch());
+        }
+        let wanting: Vec<(Vec<u8>, Vec<u8>)> = {
+            let mut statement = self.conn.prepare("SELECT id, item FROM pending_files WHERE sha = ?1")?;
+            let rows = statement.query_map(params![&sha[..]], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            rows.collect::<std::result::Result<_, _>>()?
+        };
+        let mut stored = false;
+        for (id, item) in wanting {
+            let (Ok(file), Some(item)) = (<[u8; 16]>::try_from(id.as_slice()), ItemId::from_slice(&item)) else {
+                continue;
+            };
+            let row: Option<(Vec<u8>, bool)> = self
+                .conn
+                .query_row(
+                    "SELECT item_key, protected_overview IS NOT NULL FROM items WHERE id = ?1",
+                    params![&item.as_bytes()[..]],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            let Some((key, protected)) = row else {
+                self.conn.execute("DELETE FROM pending_files WHERE id = ?1", params![&file[..]])?;
+                continue;
+            };
+            // A file of the protected section is kept as it came, like its item's inner layers;
+            // its name, inside a snapshot only the vault key seals, vouches for it.
+            if !protected {
+                let damaged = || Error::Sync(t("the snapshot holds a damaged file"));
+                let item_key = open_key(&self.vault_key, &key, &self.item_key_context(item)).map_err(|_| damaged())?;
+                open(&item_key, sealed, &super::files::file_context(&self.header, item, &file)).map_err(|_| damaged())?;
+            }
+            let tx = self.conn.transaction()?;
+            tx.execute(
+                "INSERT OR IGNORE INTO files (id, item, data) VALUES (?1, ?2, ?3)",
+                params![&file[..], &item.as_bytes()[..], sealed],
+            )?;
+            tx.execute("INSERT OR REPLACE INTO file_blobs (id, sha) VALUES (?1, ?2)", params![&file[..], &sha[..]])?;
+            tx.execute("DELETE FROM pending_files WHERE id = ?1", params![&file[..]])?;
+            tx.commit()?;
+            stored = true;
+        }
+        Ok(stored)
     }
 
     fn held_files(&self) -> Result<HashSet<[u8; 16]>> {
@@ -727,7 +1038,10 @@ fn load_tombstones(conn: &Connection) -> Result<Vec<(ItemId, i64)>> {
 
 fn body_context(version: u8, info: &SnapshotInfo, header: &[u8]) -> Vec<u8> {
     // Version 4 seals the counter inside the body, so it is no longer part of the context.
-    if version >= 4 {
+    // Version 5's body reads differently, so its seal names it.
+    if version >= 5 {
+        context("sync-snapshot-v5", &[info.vault_id.as_bytes(), info.device.as_bytes(), header])
+    } else if version >= 4 {
         context("sync-snapshot-v4", &[info.vault_id.as_bytes(), info.device.as_bytes(), header])
     } else {
         context(
@@ -774,13 +1088,31 @@ struct RemoteFile {
     data: Vec<u8>,
 }
 
+/// A file a version-5 snapshot names: its blob's SHA-256 and size.
+struct FileRef {
+    id: [u8; 16],
+    item: ItemId,
+    sha: [u8; 32],
+    size: u64,
+    /// Held by the device that wrote it (only known for this device's own).
+    held: bool,
+}
+
+impl FileRef {
+    fn blob_ref(&self) -> BlobRef {
+        BlobRef { sha256: hex(&self.sha), size: self.size, held: self.held }
+    }
+}
+
 struct Body {
     /// Version 4 on: the counter and header-changed time, moved out of the cleartext envelope.
     counter: Option<u64>,
     header_changed_at: Option<i64>,
     items: Vec<RemoteItem>,
-    /// The items' files (version 3 on).
+    /// The items' files (version 3 on; from version 5 on only the vault's settings).
     files: Vec<RemoteFile>,
+    /// The files named by their blobs (version 5 on).
+    refs: Vec<FileRef>,
     tombstones: Vec<(ItemId, i64)>,
     /// When the sender's protected section last changed, and what it is (version 2 only).
     section: Option<(i64, Option<super::section::SectionHeader>)>,
@@ -788,13 +1120,7 @@ struct Body {
 
 fn parse(snapshot: &[u8]) -> Result<Parsed<'_>> {
     let mut reader = Reader(snapshot);
-    let version = match reader.take(8)? {
-        magic if magic == MAGIC => 4,
-        magic if magic == MAGIC_V3 => 3,
-        magic if magic == MAGIC_V2 => 2,
-        magic if magic == MAGIC_V1 => 1,
-        _ => return Err(Error::Sync(t("not a Keycove snapshot"))),
-    };
+    let version = snapshot_version(reader.take(8)?)?;
     let vault_id = VaultId::from_slice(reader.take(16)?).ok_or(Error::Sync(t("bad snapshot")))?;
     let device = DeviceId(reader.array()?);
     // Version 4 keeps the counter inside the sealed body; older ones carry it here.
@@ -906,12 +1232,25 @@ fn open_body(parsed: &Parsed<'_>, vault_key: &keycove_crypto::Key) -> Result<Bod
             });
         }
     }
+    let mut refs = Vec::new();
+    if parsed.version >= 5 {
+        let count = reader.u32()?;
+        for _ in 0..count {
+            refs.push(FileRef {
+                id: reader.array()?,
+                item: ItemId::from_bytes(reader.array()?),
+                sha: reader.array()?,
+                size: u64::from_le_bytes(reader.array()?),
+                held: true,
+            });
+        }
+    }
     let padding = reader.u32()?;
     if reader.take(padding)?.iter().any(|byte| *byte != 0) {
         return Err(Error::Sync(t("bad snapshot padding")));
     }
     reader.end()?;
-    Ok(Body { counter, header_changed_at, items, files, tombstones, section })
+    Ok(Body { counter, header_changed_at, items, files, refs, tombstones, section })
 }
 
 /// The next size bucket: steps of an eighth of the enclosing power of two (at least 4 KiB), so
@@ -919,6 +1258,22 @@ fn open_body(parsed: &Parsed<'_>, vault_key: &keycove_crypto::Key) -> Result<Bod
 fn padded_len(len: usize) -> usize {
     let step = (len.next_power_of_two() / 8).max(4096);
     len.div_ceil(step) * step
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// A blob id from its 64 lowercase hex characters.
+fn parse_sha(text: &str) -> Option<[u8; 32]> {
+    if text.len() != 64 || !text.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for (at, byte) in out.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&text[at * 2..at * 2 + 2], 16).ok()?;
+    }
+    Some(out)
 }
 
 fn put_u32(out: &mut Vec<u8>, value: usize) {
@@ -1064,6 +1419,115 @@ mod tests {
         assert!(a.entry(id).is_none());
         let left: i64 = a.conn.query_row("SELECT COUNT(*) FROM files", [], |row| row.get(0)).unwrap();
         assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn version_5_names_files_and_their_blobs_follow() {
+        let (dir, mut a, mut b, secret_key) = pair();
+        let id = a.entries()[0].id;
+        let bytes = vec![0x5a; 200_000];
+        let file = a.attach(id, "scan.pdf", &bytes).unwrap();
+        let (snapshot, refs) = a.export_snapshot_v5().unwrap();
+        assert_eq!(&snapshot[..8], b"KCSNAP05");
+        assert_eq!(snapshot_version(&snapshot).unwrap(), 5);
+        // Named, not carried: the snapshot stays small.
+        assert!(snapshot.len() < 20_000, "{}", snapshot.len());
+        assert_eq!(refs.len(), 1);
+        assert!(refs[0].held && refs[0].size > bytes.len() as u64);
+        let blob = a.sealed_blob(&refs[0].sha256).unwrap().unwrap();
+        assert_eq!(blob_sha256(&blob), refs[0].sha256);
+        assert_eq!(a.blob_refs().unwrap(), refs);
+
+        // B lists the file but waits for its bytes, and names it in its own snapshot meanwhile.
+        let report = b.merge_snapshot(&snapshot).unwrap();
+        assert_eq!(report.blobs, vec![refs[0].sha256.clone()]);
+        assert_eq!(b.details(id).unwrap().files, vec![file.clone()]);
+        assert!(!b.has_file(id, &file.id));
+        let waiting = b.blob_refs().unwrap();
+        assert_eq!(waiting.len(), 1);
+        assert!(!waiting[0].held && waiting[0].sha256 == refs[0].sha256);
+        assert!(b.sealed_blob(&refs[0].sha256).unwrap().is_none());
+        let (from_b, _) = b.export_snapshot_v5().unwrap();
+        let mut c = Vault::join(&dir.path().join("c.kcvault"), &from_b, &password("pw"), &secret_key).unwrap();
+        assert!(!c.has_file(id, &file.id));
+
+        // Damaged or foreign bytes are refused; the right ones are kept.
+        let mut damaged = blob.clone();
+        damaged[100] ^= 1;
+        assert!(matches!(b.store_blob(&refs[0].sha256, &damaged), Err(Error::Sync(_))));
+        assert!(matches!(b.store_blob(&blob_sha256(&damaged), &damaged), Ok(false)));
+        assert!(!b.has_file(id, &file.id));
+        assert!(b.store_blob(&refs[0].sha256, &blob).unwrap());
+        assert_eq!(b.file(id, &file.id).unwrap().expose(), &bytes[..]);
+        assert!(b.blob_refs().unwrap()[0].held);
+        assert!(!b.store_blob(&refs[0].sha256, &blob).unwrap());
+
+        // A file still to come arrives inline with an older device's snapshot too.
+        c.merge_snapshot(&a.export_snapshot().unwrap()).unwrap();
+        assert_eq!(c.file(id, &file.id).unwrap().expose(), &bytes[..]);
+
+        // Removed on A: B drops it, and C forgets one it was still waiting for.
+        let mut d = Vault::join(&dir.path().join("d.kcvault"), &from_b, &password("pw"), &secret_key).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        a.detach(id, &file.id).unwrap();
+        let (gone, refs) = a.export_snapshot_v5().unwrap();
+        assert!(refs.is_empty());
+        b.merge_snapshot(&gone).unwrap();
+        assert!(!b.has_file(id, &file.id) && b.blob_refs().unwrap().is_empty());
+        assert_eq!(d.blob_refs().unwrap().len(), 1);
+        d.merge_snapshot(&gone).unwrap();
+        assert!(d.blob_refs().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_waiting_file_goes_with_its_item() {
+        let (_dir, mut a, mut b, _) = pair();
+        let id = a.entries()[0].id;
+        let file = a.attach(id, "a.bin", b"abc").unwrap();
+        b.merge_snapshot(&a.export_snapshot_v5().unwrap().0).unwrap();
+        assert_eq!(b.blob_refs().unwrap().len(), 1);
+        b.detach(id, &file.id).unwrap();
+        assert!(b.blob_refs().unwrap().is_empty());
+        let other = a.attach(id, "b.bin", b"def").unwrap();
+        b.merge_snapshot(&a.export_snapshot_v5().unwrap().0).unwrap();
+        assert!(b.blob_refs().unwrap().iter().any(|blob| !blob.held));
+        b.delete(id).unwrap();
+        assert!(b.blob_refs().unwrap().is_empty());
+        let _ = other;
+    }
+
+    #[test]
+    fn says_which_version_its_writer_reads() {
+        let (_dir, mut a, mut b, _) = pair();
+        assert_eq!(b.merge_snapshot(&a.export_snapshot().unwrap()).unwrap().reads, 5);
+        assert_eq!(b.merge_snapshot(&a.export_snapshot_v5().unwrap().0).unwrap().reads, 5);
+        let older = a.export_snapshot_as_older_build().unwrap();
+        assert_eq!(snapshot_version(&older).unwrap(), 4);
+        assert_eq!(b.merge_snapshot(&older).unwrap().reads, 4);
+        // Merged again (unchanged), it still says so.
+        assert_eq!(b.merge_snapshot(&older).unwrap().reads, 4);
+    }
+
+    #[test]
+    fn version_5_still_refuses_replays_and_tampering() {
+        let (_dir, mut a, mut b, _) = pair();
+        let old = a.export_snapshot_v5().unwrap().0;
+        let new = a.export_snapshot_v5().unwrap().0;
+        b.merge_snapshot(&new).unwrap();
+        assert!(b.merge_snapshot(&new).unwrap().unchanged);
+        assert!(matches!(b.merge_snapshot(&old), Err(Error::Sync(_))));
+        // An older (version 4) copy with a lower counter is a replay too.
+        let mut a4 = a.export_snapshot().unwrap();
+        let newer = a.export_snapshot_v5().unwrap().0;
+        b.merge_snapshot(&newer).unwrap();
+        assert!(matches!(b.merge_snapshot(&a4), Err(Error::Sync(_))));
+        // The magic can't be swapped: a version-5 body doesn't open as version 4.
+        let mut relabeled = a.export_snapshot_v5().unwrap().0;
+        relabeled[..8].copy_from_slice(b"KCSNAP04");
+        assert!(matches!(b.merge_snapshot(&relabeled), Err(Error::Sync(_))));
+        a4[..8].copy_from_slice(b"KCSNAP05");
+        assert!(matches!(b.merge_snapshot(&a4), Err(Error::Sync(_))));
+        assert!(matches!(a.export_snapshot_as(3), Err(Error::Sync(_))));
     }
 
     #[test]

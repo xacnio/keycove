@@ -321,6 +321,186 @@ fn cbor_text(out: &mut Vec<u8>, text: &str) {
     out.extend_from_slice(text.as_bytes());
 }
 
+/// A passkey the vault can sign with, as the AutoFill lists show it.
+pub struct Found {
+    pub id: crate::ItemId,
+    pub title: String,
+    /// When it was last used (ms since the epoch; 0: never).
+    pub used_at: i64,
+    pub passkey: Passkey,
+}
+
+/// The passkeys a site can sign in with: for `rp_id` (`example.com`, or an address; `None`: every
+/// passkey, for registering them with the system's AutoFill), limited to `allowed` credential
+/// ids when the site named some (WebAuthn `allowCredentials`; empty: any). Never from the trash,
+/// the archive or a locked protected section. Last used first, then by user name (any case).
+pub fn find(vault: &crate::UnlockedVault, rp_id: Option<&str>, allowed: &[Vec<u8>]) -> Vec<Found> {
+    let wanted = rp_id.map(str::trim).filter(|rp_id| !rp_id.is_empty());
+    let mut found: Vec<Found> = vault
+        .entries()
+        .iter()
+        .filter(|entry| !entry.locked && entry.overview.active() && entry.overview.kind == ItemKind::Passkey)
+        .filter_map(|entry| {
+            let details = vault.details(entry.id).ok()?;
+            let passkey = Passkey::from_item(&entry.overview, &details)?;
+            let fits = wanted.is_none_or(|wanted| matches(&passkey.rp_id, wanted))
+                && (allowed.is_empty() || allowed.contains(&passkey.credential_id));
+            fits.then(|| Found {
+                id: entry.id,
+                title: entry.overview.title.clone(),
+                used_at: entry.overview.used_at.unwrap_or(0),
+                passkey,
+            })
+        })
+        .collect();
+    found.sort_by(|a, b| {
+        b.used_at
+            .cmp(&a.used_at)
+            .then_with(|| a.passkey.user_name.to_lowercase().cmp(&b.passkey.user_name.to_lowercase()))
+    });
+    found
+}
+
+/// The length of a client data hash: SHA-256.
+pub const CLIENT_DATA_HASH_LEN: usize = 32;
+
+/// A sign-in made: the passkey used (its item's use is recorded) and the signature.
+pub struct SignIn {
+    pub id: crate::ItemId,
+    pub passkey: Passkey,
+    pub assertion: Assertion,
+}
+
+/// Signs in to `rp_id` with the passkey picked by its item, its credential id, or both (then
+/// both must name the same passkey: an item the system suggested for another credential is
+/// refused). The passkey must belong to that site and the client data hash be a SHA-256.
+/// Records the use ([`crate::UnlockedVault::record_use`]: "last changed" stays).
+pub fn sign_in(
+    vault: &mut crate::UnlockedVault,
+    rp_id: &str,
+    item: Option<crate::ItemId>,
+    credential_id: Option<&[u8]>,
+    client_data_hash: &[u8],
+) -> Result<SignIn> {
+    if client_data_hash.len() != CLIENT_DATA_HASH_LEN {
+        return Err(Error::InvalidPasskey("client data hash"));
+    }
+    let credential_id = credential_id.filter(|id| !id.is_empty());
+    if item.is_none() && credential_id.is_none() {
+        return Err(Error::NotFound);
+    }
+    let chosen = find(vault, None, &[]).into_iter().find(|found| {
+        item.is_none_or(|item| item == found.id) && credential_id.is_none_or(|id| id == found.passkey.credential_id.as_slice())
+    });
+    let Found { id, passkey, .. } = chosen.ok_or(Error::NotFound)?;
+    if !matches(&passkey.rp_id, rp_id) {
+        return Err(Error::InvalidPasskey("relying party"));
+    }
+    let assertion = passkey.assert(client_data_hash);
+    // A sign-in that worked must not fail because the use couldn't be written down.
+    let _ = vault.record_use(id);
+    Ok(SignIn { id, passkey, assertion })
+}
+
+/// The longest user or display name kept, in bytes (cut at a character, not refused: WebAuthn
+/// lets an authenticator shorten names).
+pub const MAX_NAME_BYTES: usize = 256;
+
+/// What a site asks for when it registers a new passkey (WebAuthn `navigator.credentials.create`).
+pub struct NewPasskey<'a> {
+    pub rp_id: &'a str,
+    pub user_name: &'a str,
+    pub display_name: &'a str,
+    pub user_handle: &'a [u8],
+    pub client_data_hash: &'a [u8],
+    /// The COSE algorithms the site takes (`pubKeyCredParams`); empty when it did not say, which
+    /// WebAuthn reads as ES256 and RS256.
+    pub algorithms: &'a [i64],
+    /// Credential ids the site already has for this account (`excludeCredentials`).
+    pub excluded: &'a [Vec<u8>],
+}
+
+/// A new passkey, saved.
+pub struct Registered {
+    pub id: crate::ItemId,
+    pub passkey: Passkey,
+}
+
+/// Why no passkey was made.
+#[derive(Debug)]
+pub enum RegisterError {
+    /// The site takes none of the algorithms Keycove makes (ES256 only): WebAuthn `NotSupportedError`.
+    Unsupported,
+    /// The vault already has one of the site's excluded credentials: `InvalidStateError`.
+    Excluded,
+    /// The request is not usable (relying party, user handle, client data hash).
+    Invalid(Error),
+    /// Making or saving it failed.
+    Failed(Error),
+}
+
+impl std::fmt::Display for RegisterError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unsupported => f.write_str(keycove_i18n::t("This site asks for a kind of passkey Keycove can’t make.")),
+            Self::Excluded => f.write_str(keycove_i18n::t("Keycove already has a passkey for this account.")),
+            Self::Invalid(error) | Self::Failed(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for RegisterError {}
+
+impl RegisterError {
+    /// `unsupported`, `excluded`, `invalid` or `failed`.
+    pub fn key(&self) -> &'static str {
+        match self {
+            Self::Unsupported => "unsupported",
+            Self::Excluded => "excluded",
+            Self::Invalid(_) => "invalid",
+            Self::Failed(_) => "failed",
+        }
+    }
+}
+
+/// `name` trimmed and cut to [`MAX_NAME_BYTES`] at a character boundary.
+fn tidy_name(name: &str) -> &str {
+    let name = name.trim();
+    if name.len() <= MAX_NAME_BYTES {
+        return name;
+    }
+    let mut end = MAX_NAME_BYTES;
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    name[..end].trim_end()
+}
+
+/// Makes the passkey a site asks for and saves it, titled with the site's name
+/// (`github.com` → `GitHub`) like a login saved from AutoFill. Refuses a site that takes no ES256
+/// key and an account the vault already has a passkey for (one of `excluded`, same site).
+pub fn register(vault: &mut crate::UnlockedVault, new: &NewPasskey) -> std::result::Result<Registered, RegisterError> {
+    if !new.algorithms.is_empty() && !new.algorithms.contains(&ES256) {
+        return Err(RegisterError::Unsupported);
+    }
+    if new.client_data_hash.len() != CLIENT_DATA_HASH_LEN {
+        return Err(RegisterError::Invalid(Error::InvalidPasskey("client data hash")));
+    }
+    let rp_id = normalize_rp_id(new.rp_id).ok_or(RegisterError::Invalid(Error::InvalidPasskey("relying party")))?;
+    if !new.excluded.is_empty() && !find(vault, Some(&rp_id), new.excluded).is_empty() {
+        return Err(RegisterError::Excluded);
+    }
+    let passkey = Passkey::generate(&rp_id, tidy_name(new.user_name), tidy_name(new.display_name), new.user_handle)
+        .map_err(RegisterError::Invalid)?;
+    let (mut overview, details) = passkey.to_item().map_err(RegisterError::Failed)?;
+    let name = crate::model::site_name(&format!("https://{}", passkey.rp_id));
+    if !name.trim().is_empty() {
+        overview.title = name;
+    }
+    let id = vault.add(overview, &details).map_err(RegisterError::Failed)?;
+    Ok(Registered { id, passkey })
+}
+
 /// Field kinds the passkey values are shown with, for kinds that list them.
 pub const SHOWN_AS: &[(&str, FieldKind)] = &[
     (RP_ID, FieldKind::Text),
@@ -405,5 +585,77 @@ mod tests {
         assert!(matches("example.com", "EXAMPLE.com"));
         assert!(!matches("example.com", "evil.com"));
         assert_eq!(normalize_rp_id("not a host"), None);
+    }
+
+    fn vault(dir: &tempfile::TempDir) -> crate::UnlockedVault {
+        let password = keycove_crypto::SecretBytes::from_slice(b"pw");
+        crate::Vault::create_with(&dir.path().join("v"), &password, keycove_crypto::KdfParams::MINIMUM).unwrap().0
+    }
+
+    fn request<'a>(rp_id: &'a str, user: &'a str, algorithms: &'a [i64], excluded: &'a [Vec<u8>]) -> NewPasskey<'a> {
+        NewPasskey {
+            rp_id,
+            user_name: user,
+            display_name: user,
+            user_handle: b"handle",
+            client_data_hash: &[7; 32],
+            algorithms,
+            excluded,
+        }
+    }
+
+    #[test]
+    fn registering_checks_algorithms_exclusions_and_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut vault = vault(&dir);
+        assert!(matches!(register(&mut vault, &request("github.com", "ada", &[-257], &[])), Err(RegisterError::Unsupported)));
+        let short = NewPasskey { client_data_hash: &[1; 31], ..request("github.com", "ada", &[], &[]) };
+        assert!(matches!(register(&mut vault, &short), Err(RegisterError::Invalid(_))));
+        let long = format!("  {}ş  ", "a".repeat(MAX_NAME_BYTES - 1));
+        let made = register(&mut vault, &request("https://GitHub.com/x", &long, &[-257, ES256], &[])).unwrap();
+        assert_eq!(made.passkey.user_name.len(), MAX_NAME_BYTES - 1, "cut before the split ş, trimmed");
+        assert_eq!(vault.entry(made.id).unwrap().overview.title, "Github");
+        let excluded = [made.passkey.credential_id.clone()];
+        assert!(matches!(register(&mut vault, &request("github.com", "ada", &[], &excluded)), Err(RegisterError::Excluded)));
+        // Another site's exclusion list doesn't match this credential.
+        assert!(register(&mut vault, &request("gitlab.com", "ada", &[], &excluded)).is_ok());
+    }
+
+    #[test]
+    fn finding_and_signing_in_follow_the_and_rule() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut vault = vault(&dir);
+        let ada = register(&mut vault, &request("example.com", "ada", &[], &[])).unwrap();
+        let bob = register(&mut vault, &request("example.com", "Bob", &[], &[])).unwrap();
+        let other = register(&mut vault, &request("other.com", "ada", &[], &[])).unwrap();
+        // Never used: by user name.
+        let names: Vec<String> = find(&vault, Some("https://example.com/"), &[]).into_iter().map(|f| f.passkey.user_name).collect();
+        assert_eq!(names, ["ada", "Bob"]);
+        assert_eq!(find(&vault, None, &[]).len(), 3);
+        let only_bob = find(&vault, Some("example.com"), std::slice::from_ref(&bob.passkey.credential_id));
+        assert_eq!(only_bob.len(), 1);
+        assert_eq!(only_bob[0].id, bob.id);
+
+        let hash = [9u8; 32];
+        assert!(sign_in(&mut vault, "example.com", Some(ada.id), None, &hash[..31]).is_err(), "32-byte hash only");
+        assert!(sign_in(&mut vault, "example.com", None, None, &hash).is_err());
+        // Both given: they must be the same passkey.
+        assert!(matches!(
+            sign_in(&mut vault, "example.com", Some(ada.id), Some(&bob.passkey.credential_id), &hash),
+            Err(Error::NotFound)
+        ));
+        assert!(matches!(sign_in(&mut vault, "example.com", Some(other.id), None, &hash), Err(Error::InvalidPasskey(_))));
+        let updated = vault.entry(bob.id).unwrap().overview.updated_at;
+        let signed = sign_in(&mut vault, "EXAMPLE.com", None, Some(&bob.passkey.credential_id), &hash).unwrap();
+        assert_eq!(signed.id, bob.id);
+        let entry = vault.entry(bob.id).unwrap();
+        assert!(entry.overview.used_at.is_some());
+        assert_eq!(entry.overview.updated_at, updated, "a sign-in is not a change");
+        // Last used first.
+        assert_eq!(find(&vault, Some("example.com"), &[])[0].id, bob.id);
+        // Trashed passkeys are gone from the list and can't sign.
+        vault.edit_overview(bob.id, |overview| overview.trashed = true).unwrap();
+        assert_eq!(find(&vault, Some("example.com"), &[]).len(), 1);
+        assert!(sign_in(&mut vault, "example.com", Some(bob.id), None, &hash).is_err());
     }
 }

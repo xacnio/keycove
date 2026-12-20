@@ -212,6 +212,17 @@ impl UnlockedVault {
         }
     }
 
+    /// A new section password the person typed twice, checked against the rule every app shares
+    /// ([`crate::strength::check_new_section`]) and against the master password (the same one
+    /// would make the second lock open with the first), then derived. Takes about a second.
+    pub fn new_section_password(&self, password: &SecretBytes, confirm: &SecretBytes, secret_key: Option<&AccountSecretKey>) -> Result<SectionPassword> {
+        crate::strength::check_new_section(password.expose(), confirm.expose()).map_err(Error::NewPassword)?;
+        if self.verify_password_opt(password, secret_key).unwrap_or(false) {
+            return Err(Error::NewPassword(crate::strength::PasswordProblem::SameAsMaster));
+        }
+        SectionPassword::new_opt(password, secret_key)
+    }
+
     /// Makes the section and moves the technical items into it. Returns how many moved.
     pub fn create_section(&mut self, password: &SectionPassword) -> Result<usize> {
         if self.section.is_some() {

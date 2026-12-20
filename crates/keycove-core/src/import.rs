@@ -8,18 +8,27 @@
 //! * Plain lists of `otpauth://` links (Aegis, 2FAS and most authenticator exports).
 //! * Kaspersky Password Manager encrypted vault backups (`.edb`), opened with the main password:
 //!   see [`kaspersky_vault`]. Unlike the text export they carry authenticator keys and passkeys.
+//! * Bitwarden JSON exports, plain or "password protected" (see `bitwarden`).
+//! * 1Password `.1pux` exports, with their files (see `onepassword`).
+//! * KeePass KDBX 3.1 and 4.x databases opened with their password (see `keepass`).
 //!
-//! The export is plaintext, so the caller should hold it in protected memory and delete the
-//! file afterwards. Parsing copies values straight into [`SecretString`]s; scratch strings are
-//! wiped when dropped.
+//! Apps call [`read_path`]: it tells the formats apart by their content, not the file name, and
+//! says when a password is needed. Plaintext exports should be deleted afterwards. The file is
+//! read into protected memory; parsing copies values straight into [`SecretString`]s and
+//! scratch strings are wiped when dropped.
 
 use keycove_i18n::t;
 use crate::model::{CustomField, Details, FieldKind, ItemKind, Overview, site_name};
 use crate::totp::Totp;
 use crate::SecretString;
+use keycove_crypto::SecretBytes;
 use zeroize::Zeroizing;
 
+mod bitwarden;
 pub mod kaspersky_vault;
+mod keepass;
+mod loose;
+mod onepassword;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
@@ -27,6 +36,14 @@ pub enum Format {
     Csv,
     OtpAuthList,
     KasperskyVault,
+    /// A Bitwarden JSON export without encryption.
+    BitwardenJson,
+    /// A Bitwarden JSON export protected with a password of its own.
+    BitwardenEncrypted,
+    /// A 1Password `.1pux` export.
+    OnePassword,
+    /// A KeePass KDBX database.
+    Keepass,
 }
 
 pub struct Imported {
@@ -58,6 +75,279 @@ impl std::fmt::Debug for Imported {
             .field("attachments", &self.attachments.len())
             .finish()
     }
+}
+
+impl Format {
+    /// The source's name, for the preview ("Read from …").
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::KasperskyText => t("Kaspersky text export"),
+            Self::Csv => "CSV",
+            Self::OtpAuthList => t("otpauth list"),
+            Self::KasperskyVault => t("Kaspersky vault backup"),
+            Self::BitwardenJson => t("Bitwarden export (JSON)"),
+            Self::BitwardenEncrypted => t("Bitwarden password-protected export"),
+            Self::OnePassword => t("1Password export (.1pux)"),
+            Self::Keepass => t("KeePass database"),
+        }
+    }
+
+    /// Whether the file it came from was readable by anyone (then deleting it is offered).
+    pub fn plaintext(self) -> bool {
+        !matches!(self, Self::KasperskyVault | Self::BitwardenEncrypted | Self::Keepass)
+    }
+}
+
+/// A file that needs a password before it can be read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Locked {
+    KasperskyVault,
+    /// A Bitwarden export protected with a password of its own.
+    BitwardenJson,
+    /// A KeePass database.
+    Keepass,
+}
+
+impl Locked {
+    /// What the password field asks for.
+    pub fn prompt(self) -> &'static str {
+        match self {
+            Self::KasperskyVault => t("Enter the Kaspersky main password."),
+            Self::BitwardenJson => t("Enter the password this Bitwarden export was protected with."),
+            Self::Keepass => t("Enter the KeePass database password."),
+        }
+    }
+
+    /// What the file is, as the preview will name it once it is open.
+    pub fn format(self) -> Format {
+        match self {
+            Self::KasperskyVault => Format::KasperskyVault,
+            Self::BitwardenJson => Format::BitwardenEncrypted,
+            Self::Keepass => Format::Keepass,
+        }
+    }
+
+    /// A short name for the password field: "Kaspersky main password".
+    pub fn placeholder(self) -> &'static str {
+        match self {
+            Self::KasperskyVault => t("Kaspersky main password"),
+            Self::BitwardenJson => t("Export password"),
+            Self::Keepass => t("Database password"),
+        }
+    }
+
+    /// A sentence or two under the file name, saying why the password is asked for.
+    pub fn explanation(self) -> &'static str {
+        match self {
+            Self::KasperskyVault => t("This backup is encrypted. Enter the main password you use in Kaspersky Password Manager. Keycove uses it only to open this file and doesn’t keep it."),
+            Self::BitwardenJson => t("This export is protected with a password, chosen when it was made in Bitwarden. Keycove uses it only to open this file and doesn’t keep it."),
+            Self::Keepass => t("This database is encrypted. Enter its master password. Databases that also need a key file or a YubiKey can’t be opened yet. Keycove uses the password only to open this file and doesn’t keep it."),
+        }
+    }
+}
+
+/// Why a file could not be imported.
+#[derive(Debug)]
+pub enum OpenError {
+    /// Not a format Keycove reads.
+    Unrecognised,
+    /// The file is encrypted: ask for its password and read it again.
+    NeedsPassword(Locked),
+    WrongPassword,
+    Failed(String),
+}
+
+impl std::fmt::Display for OpenError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unrecognised => f.write_str(t(
+                "Unrecognized file. Choose a Kaspersky text export or vault backup (.edb), a Bitwarden JSON export, a 1Password export (.1pux), a KeePass database (.kdbx), a CSV from a browser or password manager, or an otpauth list.",
+            )),
+            Self::NeedsPassword(locked) => f.write_str(locked.prompt()),
+            Self::WrongPassword => f.write_str(t("Wrong password")),
+            Self::Failed(reason) => f.write_str(reason),
+        }
+    }
+}
+
+impl std::error::Error for OpenError {}
+
+/// Reads any supported export at `path`: the one way in for every app. The format is told by
+/// the file's content. An encrypted file without `password` gives [`OpenError::NeedsPassword`];
+/// ask for it and call again. `password` is the UTF-8 text typed in.
+pub fn read_path(path: &std::path::Path, password: Option<&[u8]>) -> Result<Imported, OpenError> {
+    if kaspersky_vault::is_vault(path) {
+        let Some(password) = password else {
+            return Err(OpenError::NeedsPassword(Locked::KasperskyVault));
+        };
+        return kaspersky_vault::read(path, password).map_err(|error| match error {
+            kaspersky_vault::Error::WrongPassword => OpenError::WrongPassword,
+            other => OpenError::Failed(other.to_string()),
+        });
+    }
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case(kaspersky_vault::EXTENSION))
+    {
+        return Err(OpenError::Failed(kaspersky_vault::Error::NotAVault.to_string()));
+    }
+    let bytes = SecretBytes::from_vec(std::fs::read(path).map_err(|error| OpenError::Failed(error.to_string()))?);
+    read_bytes(&bytes, password)
+}
+
+/// [`read_path`] for a file already read into memory. Kaspersky vault backups (SQLite) need
+/// their path and are not recognised here.
+pub fn read_bytes(bytes: &SecretBytes, password: Option<&[u8]>) -> Result<Imported, OpenError> {
+    let raw = bytes.expose();
+    if keepass::is_kdbx(raw) {
+        keepass::check_cost(raw)?;
+        let password = password.ok_or(OpenError::NeedsPassword(Locked::Keepass))?;
+        return keepass::read(raw, password);
+    }
+    if raw.starts_with(b"PK\x03\x04") {
+        if onepassword::is_export(raw) {
+            return onepassword::read(raw);
+        }
+        return Err(OpenError::Unrecognised);
+    }
+    let text = decode_text(raw).ok_or(OpenError::Unrecognised)?;
+    let text = text.expose_str().map_err(|_| OpenError::Unrecognised)?;
+    if text.trim_start().starts_with('{')
+        && let Some(doc) = loose::Loose::parse(text.as_bytes())
+        && let Some(kind) = bitwarden::kind(&doc)
+    {
+        return match kind {
+            bitwarden::Kind::Plain => Ok(bitwarden::read_plain(&doc)),
+            bitwarden::Kind::PasswordProtected => match password {
+                Some(password) => bitwarden::read_protected(&doc, password),
+                None => Err(OpenError::NeedsPassword(Locked::BitwardenJson)),
+            },
+            bitwarden::Kind::AccountRestricted => Err(bitwarden::account_restricted()),
+        };
+    }
+    parse(text).ok_or(OpenError::Unrecognised)
+}
+
+/// An export's text, in protected memory: UTF-8 (with or without BOM), or UTF-16 with a BOM,
+/// which Windows tools often write. `None` when it is neither.
+fn decode_text(bytes: &[u8]) -> Option<SecretBytes> {
+    let utf16 = |little: bool| -> Option<SecretBytes> {
+        let units = bytes[2..].as_chunks::<2>().0.iter().map(|pair| {
+            if little {
+                u16::from_le_bytes([pair[0], pair[1]])
+            } else {
+                u16::from_be_bytes([pair[0], pair[1]])
+            }
+        });
+        let mut text = Zeroizing::new(String::with_capacity(bytes.len()));
+        for unit in char::decode_utf16(units) {
+            text.push(unit.ok()?);
+        }
+        Some(SecretBytes::from_slice(text.as_bytes()))
+    };
+    match bytes {
+        [0xff, 0xfe, ..] => utf16(true),
+        [0xfe, 0xff, ..] => utf16(false),
+        _ => {
+            let text = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes);
+            std::str::from_utf8(text).ok()?;
+            Some(SecretBytes::from_slice(text))
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Helpers the importers share
+
+/// A one-time password setup as exports keep it: an `otpauth://` link or a bare base32 secret.
+fn totp_from(text: &str) -> Option<Totp> {
+    let text = text.trim();
+    if text.starts_with("otpauth://") {
+        Totp::from_uri(text).ok()
+    } else {
+        Totp::from_secret(text).ok()
+    }
+}
+
+fn field(name: &str, value: &str, kind: FieldKind) -> CustomField {
+    CustomField {
+        name: name.to_owned(),
+        value: SecretString::new(value.trim()),
+        kind,
+    }
+}
+
+/// A card's line under its title: the holder and the last four digits.
+fn card_subtitle(holder: Option<&SecretString>, number: Option<&SecretString>) -> String {
+    let digits: Zeroizing<String> =
+        Zeroizing::new(number.map(|number| number.expose().chars().filter(char::is_ascii_digit).collect()).unwrap_or_default());
+    let last4 = &digits[digits.len().saturating_sub(4)..];
+    match (holder, last4.is_empty()) {
+        (Some(holder), false) => format!("{} · {last4}", holder.expose()),
+        (Some(holder), true) => holder.expose().to_owned(),
+        (None, false) => format!("•••• {last4}"),
+        (None, true) => String::new(),
+    }
+}
+
+/// An ISO 8601 time (`2024-01-02T03:04:05.678Z`, an offset or none) as ms since the Unix epoch.
+fn iso_ms(text: &str) -> Option<i64> {
+    let text = text.trim();
+    let number = |range: std::ops::Range<usize>| text.get(range)?.parse::<i64>().ok();
+    let (year, month, day) = (number(0..4)?, number(5..7)?, number(8..10)?);
+    if text.get(4..5)? != "-" || text.get(7..8)? != "-" || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let (mut hour, mut minute, mut second, mut ms, mut offset) = (0, 0, 0, 0, 0);
+    if text.len() > 10 {
+        hour = number(11..13)?;
+        minute = number(14..16)?;
+        second = number(17..19).unwrap_or(0);
+        let mut rest = text.get(19..).unwrap_or_default();
+        if let Some(fraction) = rest.strip_prefix('.') {
+            let digits: String = fraction.chars().take_while(char::is_ascii_digit).collect();
+            rest = &fraction[digits.len()..];
+            ms = format!("{digits:0<3}")[..3].parse().unwrap_or(0);
+        }
+        if let Some(sign) = rest.chars().next().filter(|c| matches!(c, '+' | '-')) {
+            let parts: Vec<i64> = rest[1..].split(':').filter_map(|part| part.parse().ok()).collect();
+            let minutes = match parts.as_slice() {
+                [hours, minutes] => hours * 60 + minutes,
+                [hhmm] if rest.len() >= 5 => hhmm / 100 * 60 + hhmm % 100,
+                [hours] => hours * 60,
+                _ => 0,
+            };
+            offset = if sign == '-' { -minutes } else { minutes };
+        }
+    }
+    let days = days_from_civil(year, month, day);
+    Some((((days * 24 + hour) * 60 + minute - offset) * 60 + second) * 1000 + ms)
+}
+
+/// Unix seconds as a date, `2024-01-31` (UTC).
+fn date_text(seconds: i64) -> String {
+    let days = seconds.div_euclid(86_400);
+    // Days since 1970-01-01 to a civil date (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let yoe = year - era * 400;
+    let mp = (month + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
 }
 
 /// Recognises the export and reads it. `None` when the format is not recognised.
@@ -315,6 +605,8 @@ struct Columns {
     totp: Option<usize>,
     notes: Option<usize>,
     folder: Option<usize>,
+    tags: Option<usize>,
+    archived: Option<usize>,
     favorite: Option<usize>,
     kind: Option<usize>,
 }
@@ -334,6 +626,8 @@ fn columns(header: &[Zeroizing<String>]) -> Columns {
             "totp" | "login_totp" | "otpauth" | "otp" | "one-time password" | "2fa" => &mut columns.totp,
             "note" | "notes" | "comment" | "comments" | "extra" | "not" | "notlar" => &mut columns.notes,
             "folder" | "group" | "category" | "vault" | "klasör" => &mut columns.folder,
+            "tags" | "labels" | "etiketler" => &mut columns.tags,
+            "archived" | "archive" => &mut columns.archived,
             "favorite" | "fav" | "favourite" => &mut columns.favorite,
             "type" => &mut columns.kind,
             _ => continue,
@@ -390,13 +684,7 @@ fn csv_item(columns: &Columns, row: &[Zeroizing<String>]) -> Option<(Overview, D
     let username = cell(columns.username);
     let password = cell(columns.password);
     let notes = cell(columns.notes);
-    let totp = cell(columns.totp).and_then(|value| {
-        if value.starts_with("otpauth://") {
-            Totp::from_uri(value).ok()
-        } else {
-            Totp::from_secret(value).ok()
-        }
-    });
+    let totp = cell(columns.totp).and_then(totp_from);
     let is_note = cell(columns.kind).is_some_and(|kind| kind.eq_ignore_ascii_case("note"))
         || (url.is_none() && username.is_none() && password.is_none() && totp.is_none() && notes.is_some());
     if url.is_none() && username.is_none() && password.is_none() && totp.is_none() && notes.is_none() {
@@ -413,9 +701,13 @@ fn csv_item(columns: &Columns, row: &[Zeroizing<String>]) -> Option<(Overview, D
     if let Some(notes) = notes {
         details.notes = Some(SecretString::new(notes));
     }
-    if let Some(folder) = cell(columns.folder) {
-        overview.tags = vec![folder.to_owned()];
+    // All the tags when the file has them (Keycove's own), else the folder as one.
+    if let Some(tags) = cell(columns.tags) {
+        overview.tags = crate::organize::clean_tags(&tags.split([';', ',']).collect::<Vec<_>>());
+    } else if let Some(folder) = cell(columns.folder) {
+        overview.tags = crate::organize::clean_tags(&[folder]);
     }
+    overview.set_archived(cell(columns.archived).is_some_and(|value| matches!(value, "1" | "true" | "TRUE" | "yes")));
     overview.favorite = cell(columns.favorite).is_some_and(|value| matches!(value, "1" | "true" | "TRUE" | "yes"));
     if !is_note {
         if let Some(url) = url {
@@ -646,6 +938,69 @@ mod tests {
     fn rejects_unknown_text() {
         assert!(parse("hello world\nnothing here").is_none());
         assert!(parse("a,b,c\n1,2,3\n").is_none());
+    }
+
+    #[test]
+    fn reads_times_and_dates() {
+        assert_eq!(iso_ms("2024-01-02T03:04:05.678Z"), Some(1_704_164_645_678));
+        assert_eq!(iso_ms("2024-01-02T05:04:05+02:00"), Some(1_704_164_645_000));
+        assert_eq!(iso_ms("1970-01-01"), Some(0));
+        assert_eq!(iso_ms("yesterday"), None);
+        assert_eq!(date_text(1_924_992_000), "2031-01-01");
+        assert_eq!(date_text(0), "1970-01-01");
+    }
+
+    fn file(dir: &tempfile::TempDir, name: &str, bytes: &[u8]) -> std::path::PathBuf {
+        let path = dir.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    #[test]
+    fn read_path_tells_formats_by_content() {
+        let dir = tempfile::tempdir().unwrap();
+
+        // Text formats, whatever the file is called; UTF-16 with a BOM as well.
+        let mut utf16 = vec![0xff, 0xfe];
+        utf16.extend("name,url,username,password\nSite,https://example.com,me,pw\n".encode_utf16().flat_map(u16::to_le_bytes));
+        let imported = read_path(&file(&dir, "export.bin", &utf16), None).unwrap();
+        assert_eq!((imported.format, imported.items.len()), (Format::Csv, 1));
+
+        let imported = read_path(&file(&dir, "bitwarden.json", bitwarden::tests::PLAIN.as_bytes()), None).unwrap();
+        assert_eq!(imported.format, Format::BitwardenJson);
+        assert!(imported.format.plaintext());
+
+        // A password-protected Bitwarden export asks for its password first.
+        let protected = file(&dir, "protected.json", bitwarden::tests::protected_export("dummy", false).as_bytes());
+        assert!(matches!(read_path(&protected, None), Err(OpenError::NeedsPassword(Locked::BitwardenJson))));
+        assert!(matches!(read_path(&protected, Some(b"nope")), Err(OpenError::WrongPassword)));
+        let imported = read_path(&protected, Some(b"dummy")).unwrap();
+        assert_eq!(imported.format, Locked::BitwardenJson.format());
+        assert!(!imported.format.plaintext());
+
+        let restricted = file(&dir, "restricted.json", br#"{"encrypted": true, "encKeyValidation_DO_NOT_EDIT": "2.a|b|c", "folders": [], "items": []}"#);
+        assert!(matches!(read_path(&restricted, None), Err(OpenError::Failed(_))));
+
+        let pux = dir.path().join("export.1pux");
+        onepassword::tests::write_1pux(&pux);
+        let imported = read_path(&pux, None).unwrap();
+        assert_eq!(imported.format, Format::OnePassword);
+        assert_eq!(imported.attachments.len(), 2);
+
+        let kdbx = file(&dir, "vault.dat", &keepass::tests::write_kdbx());
+        assert!(matches!(read_path(&kdbx, None), Err(OpenError::NeedsPassword(Locked::Keepass))));
+        let imported = read_path(&kdbx, Some(keepass::tests::PASSWORD.as_bytes())).unwrap();
+        assert_eq!(imported.format, Format::Keepass);
+
+        let edb = dir.path().join("kpm_vault.edb");
+        kaspersky_vault::tests::write_vault(&edb, "dummy-main");
+        assert!(matches!(read_path(&edb, None), Err(OpenError::NeedsPassword(Locked::KasperskyVault))));
+        assert!(read_path(&edb, Some(b"dummy-main")).is_ok());
+
+        assert!(matches!(read_path(&file(&dir, "a.zip", b"PK\x03\x04junk"), None), Err(OpenError::Unrecognised)));
+        assert!(matches!(read_path(&file(&dir, "a.json", br#"{"hello": 1}"#), None), Err(OpenError::Unrecognised)));
+        assert!(matches!(read_path(&file(&dir, "a.bin", &[0, 159, 146, 150]), None), Err(OpenError::Unrecognised)));
+        assert!(matches!(read_path(&dir.path().join("missing.csv"), None), Err(OpenError::Failed(_))));
     }
 
     #[test]

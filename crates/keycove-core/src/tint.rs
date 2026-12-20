@@ -15,6 +15,28 @@ pub fn hue_of(title: &str) -> f32 {
     HUES[(hash % HUES.len() as u64) as usize]
 }
 
+/// Saturation and lightness of a title's tile colour ([`tile_color`]): bright enough for white
+/// letters, the middle of the colours the phones used to pick from.
+const TILE_SATURATION: f32 = 0.70;
+const TILE_LIGHTNESS: f32 = 0.52;
+
+/// The colour of an item's letter tile (`0xRRGGBB`), the one scheme every app draws: a fixed
+/// colour for the kinds that have one (cards blue, identities teal, notes amber, authenticators
+/// green, Wi-Fi cyan, as the phones had them), else one from [`hue_of`] the title, so a login is
+/// the same colour on the desktop, the phones, their autofill, the watches and the browser
+/// extension. Draw the letter ([`crate::listing::initial`]) in white on it.
+pub fn tile_color(kind: crate::ItemKind, title: &str) -> u32 {
+    use crate::ItemKind;
+    match kind {
+        ItemKind::Card => 0x2E9BFF,
+        ItemKind::Identity => 0x14B8A6,
+        ItemKind::Note => 0xF59E0B,
+        ItemKind::Authenticator => 0x22C55E,
+        ItemKind::Wifi => 0x06B6D4,
+        _ => hsl_to_rgb(hue_of(title), TILE_SATURATION, TILE_LIGHTNESS),
+    }
+}
+
 /// `0xRRGGBB` of a colour given as hue, saturation and lightness, each 0.0 – 1.0.
 pub fn hsl_to_rgb(hue: f32, saturation: f32, lightness: f32) -> u32 {
     let (h, s, l) = (hue.rem_euclid(1.), saturation.clamp(0., 1.), lightness.clamp(0., 1.));
@@ -86,6 +108,24 @@ mod tests {
             let (h, s, l) = rgb_to_hsl(color);
             assert_eq!(hsl_to_rgb(h, s, l), color);
         }
+    }
+
+    #[test]
+    fn tile_colours_are_one_scheme() {
+        use crate::ItemKind;
+        // The same title gives the same colour in any case, on every call.
+        assert_eq!(tile_color(ItemKind::Login, "GitHub"), tile_color(ItemKind::Login, "github"));
+        assert_eq!(tile_color(ItemKind::Login, "Kick"), hsl_to_rgb(hue_of("Kick"), TILE_SATURATION, TILE_LIGHTNESS));
+        // Pinned values, so a change to the scheme is a decision, not an accident.
+        assert_eq!(format!("{:06X}", tile_color(ItemKind::Login, "GitHub")), "512FDA");
+        assert_eq!(tile_color(ItemKind::Card, "anything"), 0x2E9BFF);
+        assert_eq!(tile_color(ItemKind::Wifi, "Home"), 0x06B6D4);
+        assert_eq!(tile_color(ItemKind::Server, "Home"), tile_color(ItemKind::Login, "Home"));
+        // Every title colour is one of twelve.
+        let colours: std::collections::HashSet<u32> =
+            (0..500).map(|n| tile_color(ItemKind::Login, &format!("site {n}"))).collect();
+        assert!(colours.len() <= HUES.len());
+        assert!(colours.iter().all(|colour| HUES.iter().any(|hue| hsl_to_rgb(*hue, 0.70, 0.52) == *colour)));
     }
 
     #[test]

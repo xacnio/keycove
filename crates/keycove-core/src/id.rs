@@ -12,7 +12,7 @@ macro_rules! random_id {
                 Ok(Self(keycove_crypto::random_array()?))
             }
 
-            pub fn from_bytes(bytes: [u8; 16]) -> Self {
+            pub const fn from_bytes(bytes: [u8; 16]) -> Self {
                 Self(bytes)
             }
 

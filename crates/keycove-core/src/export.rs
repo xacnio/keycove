@@ -3,12 +3,14 @@
 //! The text is built in a wiping buffer. Writing it to disk is the caller's choice, after the
 //! user confirmed the master password and was told the file is unprotected.
 
-use keycove_i18n::t;
+use keycove_i18n::{t, tr};
 use crate::model::{Card, Details, Identity, ItemKind};
 use crate::{Result, SecretString, UnlockedVault};
 use zeroize::Zeroizing;
 
-const HEADER: &str = "type,name,url,username,password,totp,notes,favorite\r\n";
+/// `folder` is the first tag (what Bitwarden and the like read); `tags` holds them all, split by
+/// `; ` (a tag may be a path, `Work/Servers`); `archived` is `1` for archived items.
+const HEADER: &str = "type,name,url,username,password,totp,notes,favorite,folder,tags,archived\r\n";
 
 /// Every item not in the trash, one row each.
 pub fn to_csv(vault: &UnlockedVault) -> Result<(Zeroizing<String>, usize)> {
@@ -38,7 +40,8 @@ pub fn to_csv(vault: &UnlockedVault) -> Result<(Zeroizing<String>, usize)> {
         };
         let totp = details.totp.as_ref().map(|totp| totp.to_uri());
         let notes = notes(overview.kind, &details);
-        let cells: [&str; 8] = [
+        let tags = overview.tags.join("; ");
+        let cells: [&str; 11] = [
             kind,
             &overview.title,
             overview.urls.first().map(String::as_str).unwrap_or_default(),
@@ -47,6 +50,9 @@ pub fn to_csv(vault: &UnlockedVault) -> Result<(Zeroizing<String>, usize)> {
             totp.as_deref().map(String::as_str).unwrap_or_default(),
             &notes,
             if overview.favorite { "1" } else { "" },
+            overview.tags.first().map(String::as_str).unwrap_or_default(),
+            &tags,
+            if overview.archived() { "1" } else { "" },
         ];
         for (index, cell) in cells.iter().enumerate() {
             if index > 0 {
@@ -172,10 +178,51 @@ fn push_cell(out: &mut String, cell: &str) {
     out.push('"');
 }
 
+/// `2026-12-19`: the calendar day of `ms` (Unix ms) at `offset_minutes` from UTC (the device's
+/// time zone; 0 for UTC).
+pub fn date_text(ms: i64, offset_minutes: i32) -> String {
+    // Howard Hinnant's civil-from-days.
+    let z = (ms + i64::from(offset_minutes) * 60_000).div_euclid(86_400_000) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+/// The name a backup file is offered under, in the language in use: `Keycove-backup-2026-12-19.kcbackup`
+/// (`Keycove-yedek-…` in Turkish). Every app names it so; the phones used to keep it English.
+pub fn backup_file_name(now_ms: i64, offset_minutes: i32) -> String {
+    tr!("Keycove-backup-{date}.kcbackup", date = date_text(now_ms, offset_minutes))
+}
+
+/// The name an exported CSV is offered under: `Keycove-export-2026-12-19.csv`.
+pub fn csv_file_name(now_ms: i64, offset_minutes: i32) -> String {
+    tr!("Keycove-export-{date}.csv", date = date_text(now_ms, offset_minutes))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::import;
+
+    #[test]
+    fn names_files_by_the_local_day() {
+        assert_eq!(date_text(0, 0), "1970-01-01");
+        assert_eq!(date_text(951_868_740_000, 0), "2000-02-29");
+        assert_eq!(date_text(1_797_292_800_000, 0), "2026-12-15");
+        assert_eq!(date_text(1_797_292_800_000 - 1, 0), "2026-12-14");
+        // 23:59 UTC is already the next day in Istanbul (UTC+3), still the same in New York.
+        let late = 1_797_292_800_000 - 60_000;
+        assert_eq!(date_text(late, 180), "2026-12-15");
+        assert_eq!(date_text(late, -300), "2026-12-14");
+        assert_eq!(backup_file_name(0, 0), "Keycove-backup-1970-01-01.kcbackup");
+        assert_eq!(csv_file_name(0, 0), "Keycove-export-1970-01-01.csv");
+    }
     use crate::model::Overview;
     use crate::totp::Totp;
     use crate::vault::Vault;
@@ -193,6 +240,8 @@ mod tests {
         let mut login = Overview::new(ItemKind::Login, "GitHub, Inc.");
         login.urls = vec!["https://github.com/login".into()];
         login.favorite = true;
+        login.tags = vec!["Work/Code".into(), "Home".into()];
+        login.set_archived(true);
         vault
             .add(
                 login,
@@ -235,6 +284,8 @@ mod tests {
             .find(|(overview, _)| overview.title == "GitHub, Inc.")
             .unwrap();
         assert!(overview.favorite);
+        assert_eq!(overview.tags, ["Work/Code", "Home"]);
+        assert!(overview.archived());
         assert_eq!(overview.urls, vec!["https://github.com/login".to_owned()]);
         assert_eq!(details.password.as_ref().unwrap().expose(), "p\"a,ss\nword");
         let totp = details.totp.as_ref().unwrap();

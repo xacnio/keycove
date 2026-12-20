@@ -17,7 +17,7 @@ use zeroize::Zeroize;
 
 pub type Extra = BTreeMap<String, serde_json::Value>;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ItemKind {
     Login,
@@ -42,9 +42,55 @@ pub enum ItemKind {
 }
 
 impl ItemKind {
+    /// Every kind, in the order they are declared.
+    pub const ALL: [ItemKind; 15] = [
+        ItemKind::Login,
+        ItemKind::Card,
+        ItemKind::Identity,
+        ItemKind::Note,
+        ItemKind::Authenticator,
+        ItemKind::Passkey,
+        ItemKind::Document,
+        ItemKind::Server,
+        ItemKind::SshKey,
+        ItemKind::Wallet,
+        ItemKind::ApiKey,
+        ItemKind::License,
+        ItemKind::Wifi,
+        ItemKind::Certificate,
+        ItemKind::Other,
+    ];
+
     /// The kinds kept as named values, described in [`crate::kinds`].
     pub fn has_values(self) -> bool {
         !crate::kinds::specs(self).is_empty()
+    }
+
+    /// The kind's name as stored and as the phone apps know it: `login`, `ssh_key`, `api_key`.
+    /// The same as its serialized form.
+    pub fn key(self) -> &'static str {
+        match self {
+            ItemKind::Login => "login",
+            ItemKind::Card => "card",
+            ItemKind::Identity => "identity",
+            ItemKind::Note => "note",
+            ItemKind::Authenticator => "authenticator",
+            ItemKind::Passkey => "passkey",
+            ItemKind::Document => "document",
+            ItemKind::Server => "server",
+            ItemKind::SshKey => "ssh_key",
+            ItemKind::Wallet => "wallet",
+            ItemKind::ApiKey => "api_key",
+            ItemKind::License => "license",
+            ItemKind::Wifi => "wifi",
+            ItemKind::Certificate => "certificate",
+            ItemKind::Other => "other",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<ItemKind> {
+        let key = key.trim();
+        Self::ALL.into_iter().find(|kind| kind.key() == key)
     }
 }
 
@@ -267,6 +313,36 @@ pub enum SiteRow<T> {
 /// Puts the items of one site together, keeping the list's order: a site's group sits where its
 /// first login was, with its logins in their order. A site with one login stays a plain row.
 pub fn group_by_site<T>(items: Vec<T>, site: impl Fn(&T) -> Option<String>) -> Vec<SiteRow<T>> {
+    group_by_site_with(items, site, false)
+}
+
+/// [`group_by_site`], and with `keep_single` a site with one login is a group too: the phones
+/// open every site on its own screen (with "Add account"), however many logins it has.
+pub fn group_by_site_with<T>(items: Vec<T>, site: impl Fn(&T) -> Option<String>, keep_single: bool) -> Vec<SiteRow<T>> {
+    let rows = group_all_by_site(items, site);
+    if keep_single {
+        return rows;
+    }
+    rows.into_iter()
+        .map(|row| match row {
+            SiteRow::Site { mut members, .. } if members.len() == 1 => SiteRow::One(members.remove(0)),
+            row => row,
+        })
+        .collect()
+}
+
+/// A site group's name: its logins' title when they all share it ("Kick"), the site's domain
+/// otherwise.
+pub fn site_group_name<'a>(site: &str, titles: impl IntoIterator<Item = &'a str>) -> String {
+    let mut titles = titles.into_iter().map(str::trim);
+    let Some(first) = titles.next().filter(|first| !first.is_empty()) else {
+        return site.to_owned();
+    };
+    let folded = first.to_lowercase();
+    if titles.all(|title| title.to_lowercase() == folded) { first.to_owned() } else { site.to_owned() }
+}
+
+fn group_all_by_site<T>(items: Vec<T>, site: impl Fn(&T) -> Option<String>) -> Vec<SiteRow<T>> {
     let mut rows: Vec<SiteRow<T>> = Vec::new();
     let mut at: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     for item in items {
@@ -285,12 +361,7 @@ pub fn group_by_site<T>(items: Vec<T>, site: impl Fn(&T) -> Option<String>) -> V
             None => rows.push(SiteRow::One(item)),
         }
     }
-    rows.into_iter()
-        .map(|row| match row {
-            SiteRow::Site { mut members, .. } if members.len() == 1 => SiteRow::One(members.remove(0)),
-            row => row,
-        })
-        .collect()
+    rows
 }
 
 /// Whether two URLs belong to the same site, for offering and filling logins.
@@ -467,6 +538,29 @@ impl Details {
     pub fn value(&self, key: &str) -> &str {
         self.values.get(key).map(SecretString::expose).unwrap_or_default()
     }
+
+    /// A second copy, secrets included (each in wiped memory of its own). Details are not
+    /// `Clone` so that copies of secrets are never made by accident.
+    pub fn duplicate(&self) -> Self {
+        Self {
+            username: copy(&self.username),
+            password: copy(&self.password),
+            totp: self.totp.as_ref().map(Totp::duplicate),
+            backup_codes: self.backup_codes.iter().map(BackupCode::duplicate).collect(),
+            notes: copy(&self.notes),
+            card: self.card.as_ref().map(Card::duplicate),
+            identity: self.identity.as_ref().map(Identity::duplicate),
+            fields: self.fields.iter().map(CustomField::duplicate).collect(),
+            password_history: self.password_history.iter().map(PastPassword::duplicate).collect(),
+            values: self.values.iter().map(|(key, value)| (key.clone(), value.try_clone())).collect(),
+            files: self.files.clone(),
+            extra: self.extra.clone(),
+        }
+    }
+}
+
+fn copy(value: &Option<SecretString>) -> Option<SecretString> {
+    value.as_ref().map(SecretString::try_clone)
 }
 
 /// Reads backup codes as a list, or as the plain text early builds kept them in.
@@ -524,6 +618,10 @@ impl BackupCode {
         codes
     }
 
+    pub fn duplicate(&self) -> Self {
+        Self { code: self.code.try_clone(), used_at: self.used_at }
+    }
+
     /// The codes one a line, as they are typed.
     pub fn text(codes: &[BackupCode]) -> zeroize::Zeroizing<String> {
         let mut text = zeroize::Zeroizing::new(String::new());
@@ -554,6 +652,49 @@ pub struct Card {
     pub brand: Option<String>,
     #[serde(flatten)]
     pub extra: Extra,
+}
+
+impl Card {
+    pub fn duplicate(&self) -> Self {
+        Self {
+            holder: copy(&self.holder),
+            number: copy(&self.number),
+            expiry: copy(&self.expiry),
+            cvv: copy(&self.cvv),
+            pin: copy(&self.pin),
+            brand: self.brand.clone(),
+            extra: self.extra.clone(),
+        }
+    }
+}
+
+impl Identity {
+    pub fn duplicate(&self) -> Self {
+        Self {
+            full_name: copy(&self.full_name),
+            email: copy(&self.email),
+            phone: copy(&self.phone),
+            address: copy(&self.address),
+            city: copy(&self.city),
+            postal_code: copy(&self.postal_code),
+            country: copy(&self.country),
+            birth_date: copy(&self.birth_date),
+            national_id: copy(&self.national_id),
+            extra: self.extra.clone(),
+        }
+    }
+}
+
+impl CustomField {
+    pub fn duplicate(&self) -> Self {
+        Self { name: self.name.clone(), value: self.value.try_clone(), kind: self.kind }
+    }
+}
+
+impl PastPassword {
+    pub fn duplicate(&self) -> Self {
+        Self { password: self.password.try_clone(), replaced_at: self.replaced_at }
+    }
 }
 
 #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -812,7 +953,7 @@ mod site_name_tests {
 
 #[cfg(test)]
 mod site_group_tests {
-    use super::{ItemKind, Overview, SiteRow, group_by_site, site_of};
+    use super::{ItemKind, Overview, SiteRow, group_by_site, group_by_site_with, site_group_name, site_of};
 
     fn login(title: &str, url: &str) -> Overview {
         let mut overview = Overview::new(ItemKind::Login, title);
@@ -840,5 +981,19 @@ mod site_group_tests {
                 SiteRow::One(("gh", Some("github.com"))),
             ]
         );
+        // The phones keep a site of one login as a group.
+        let items = vec![("gh", Some("github.com")), ("note", None)];
+        assert_eq!(
+            group_by_site_with(items, |item| item.1.map(str::to_owned), true),
+            vec![SiteRow::Site { site: "github.com".into(), members: vec![("gh", Some("github.com"))] }, SiteRow::One(("note", None))]
+        );
+    }
+
+    #[test]
+    fn a_site_is_named_by_its_shared_title() {
+        assert_eq!(site_group_name("kick.com", ["Kick", " kick "]), "Kick");
+        assert_eq!(site_group_name("kick.com", ["Kick", "Kick (work)"]), "kick.com");
+        assert_eq!(site_group_name("kick.com", [" "]), "kick.com");
+        assert_eq!(site_group_name("kick.com", []), "kick.com");
     }
 }

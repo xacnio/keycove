@@ -191,6 +191,12 @@ pub enum NewKey {
     PostQuantum,
 }
 
+/// The comment a new key gets from its item's title: the title trimmed, `keycove` when blank.
+pub fn comment_for(title: &str) -> String {
+    let title = title.trim();
+    if title.is_empty() { "keycove".to_owned() } else { title.to_owned() }
+}
+
 /// A new key, in OpenSSH's format, protected by `passphrase` when one is given.
 pub fn generate(kind: NewKey, comment: &str, passphrase: Option<&str>) -> Result<(Zeroizing<String>, KeyInfo), KeyError> {
     let passphrase = passphrase.filter(|passphrase| !passphrase.is_empty());
@@ -238,6 +244,13 @@ pub fn public_blob(public_key: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_comment_is_the_trimmed_title() {
+        assert_eq!(comment_for("  Prod server 
+"), "Prod server");
+        assert_eq!(comment_for(" "), "keycove");
+    }
 
     #[test]
     fn makes_and_reads_back_a_key() {

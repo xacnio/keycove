@@ -11,7 +11,7 @@
 
 use keycove_i18n::t;
 use crate::encoding::{from_secret_json, to_secret_json};
-use crate::{Details, Error, ItemId, Overview, Result, VaultId};
+use crate::{Details, Error, ItemId, Overview, Result, VaultId, strength};
 use keycove_crypto::kdf::SALT_LEN;
 use keycove_crypto::seal::{open, open_key, seal, seal_key};
 use keycove_crypto::{AccountSecretKey, KdfParams, Key, SecretBytes, derive_unlock_key, derive_unlock_key_opt};
@@ -19,6 +19,8 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use std::path::Path;
 
 pub mod files;
+pub mod prefs;
+pub mod screen_capture;
 pub mod section;
 pub mod shared;
 pub mod sync;
@@ -196,6 +198,25 @@ impl Vault {
         })
     }
 
+    /// Creates a vault with a master password the person just chose, checked against the rule
+    /// every app shares ([`strength::new_master_problem`]): long enough, and strong enough when
+    /// `password_only`. Returns it unlocked, with the Secret Key unless it is password-only.
+    pub fn create_checked(
+        path: &Path,
+        password: &SecretBytes,
+        password_only: bool,
+        kdf: KdfParams,
+    ) -> Result<(UnlockedVault, Option<AccountSecretKey>)> {
+        if let Some(problem) = strength::new_master_problem(password.expose(), password_only) {
+            return Err(Error::NewPassword(problem));
+        }
+        if password_only {
+            Ok((Self::create_password_only(path, password, kdf)?, None))
+        } else {
+            Self::create_with(path, password, kdf).map(|(vault, key)| (vault, Some(key)))
+        }
+    }
+
     pub fn open(path: &Path) -> Result<Self> {
         let conn = connect(path, false)?;
         let header = read_header(&conn)?;
@@ -263,14 +284,20 @@ impl Vault {
             Ok((load_entries(&self.conn, &self.header, &vault_key, None)?, section))
         });
         match loaded {
-            Ok((entries, section)) => Ok(UnlockedVault {
-                conn: self.conn,
-                header: self.header,
-                vault_key,
-                entries,
-                section,
-                section_key: None,
-            }),
+            Ok((entries, section)) => {
+                let mut vault = UnlockedVault {
+                    conn: self.conn,
+                    header: self.header,
+                    vault_key,
+                    entries,
+                    section,
+                    section_key: None,
+                };
+                // Generator passwords that expired while it was locked leave the file now. Only
+                // a cleanup: listing leaves them out anyway, so a failure doesn't stop the unlock.
+                let _ = vault.prune_generated();
+                Ok(vault)
+            }
             Err(error) => Err(UnlockError {
                 vault: Box::new(self),
                 error,
@@ -443,6 +470,7 @@ impl UnlockedVault {
             return Err(Error::NotFound);
         }
         tx.execute("DELETE FROM files WHERE item = ?1", params![&id.as_bytes()[..]])?;
+        tx.execute("DELETE FROM pending_files WHERE item = ?1", params![&id.as_bytes()[..]])?;
         // Remembered so other devices delete it too instead of syncing it back.
         tx.execute(
             "INSERT OR REPLACE INTO tombstones (id, deleted_at) VALUES (?1, ?2)",
@@ -451,6 +479,17 @@ impl UnlockedVault {
         tx.commit()?;
         self.entries.retain(|entry| entry.id != id);
         Ok(())
+    }
+
+    /// Removes every item in the trash for good, except those of a locked protected section
+    /// (they wait until it opens). Returns how many went.
+    pub fn empty_trash(&mut self) -> Result<usize> {
+        let trashed: Vec<ItemId> =
+            self.entries.iter().filter(|entry| entry.overview.trashed && !entry.locked).map(|entry| entry.id).collect();
+        for id in &trashed {
+            self.delete(*id)?;
+        }
+        Ok(trashed.len())
     }
 
     /// Checks the current password (and Secret Key, if the vault has one) without changing
@@ -494,6 +533,23 @@ impl UnlockedVault {
             parallelism: current.parallelism.max(floor.parallelism),
         };
         self.rewrap_opt(new_password, secret_key, kdf)
+    }
+
+    /// Changes the master password to one the person just chose, checked against the rule every
+    /// app shares ([`strength::new_master_problem`]; a vault without a Secret Key needs a strong
+    /// one). Check the current password first ([`Self::verify_password_opt`]).
+    pub fn change_master_password(&mut self, new_password: &SecretBytes, secret_key: Option<&AccountSecretKey>) -> Result<()> {
+        if let Some(problem) = strength::new_master_problem(new_password.expose(), !self.needs_secret_key()) {
+            return Err(Error::NewPassword(problem));
+        }
+        self.change_password_opt(new_password, secret_key)
+    }
+
+    /// Records that the item was just used (a value copied, a login filled), so it comes first
+    /// among the recent ones. Quiet: the item keeps its "last changed" time. It syncs like any
+    /// other change (a new revision), the same as the phones' autofill always did.
+    pub fn record_use(&mut self, id: ItemId) -> Result<()> {
+        self.edit_overview_quietly(id, |overview| overview.used_at = Some(crate::now_ms()))
     }
 
     /// Re-wraps the vault key under `password` (the same one, to only change the cost of guessing
