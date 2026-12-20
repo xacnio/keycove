@@ -82,18 +82,21 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
             failed()
             return
         }
-        // Keycove makes ES256 keys, the kind every site accepts; one that asks only for others gets a no.
-        let es256 = ASCOSEAlgorithmIdentifier.ES256
-        let algorithms = request.supportedAlgorithms
-        guard algorithms.isEmpty || algorithms.contains(es256) else {
-            failed()
-            return
+        // Keycove decides (the shared `passkey::register`): it makes ES256 keys only and refuses an account it
+        // already has a passkey for, with a message in the sheet.
+        var excluded: [Data] = []
+        if #available(macOS 15.0, *) {
+            excluded = (request.excludedCredentials ?? []).map(\.credentialID)
         }
         show(url: "https://" + identity.relyingPartyIdentifier, request: .register(
             rp: identity.relyingPartyIdentifier,
             userName: identity.userName,
+            // The system hands no display name; the account name stands in, as on iOS.
+            displayName: identity.userName,
             userHandle: identity.userHandle,
-            clientDataHash: request.clientDataHash
+            clientDataHash: request.clientDataHash,
+            algorithms: request.supportedAlgorithms.map(\.rawValue),
+            excluded: excluded
         ))
     }
 

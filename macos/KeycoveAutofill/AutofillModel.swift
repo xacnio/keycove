@@ -8,8 +8,9 @@ enum AutofillRequest {
     /// A passkey sign-in for a site. `allowed`: the credential ids the site accepts (any, when empty);
     /// `credentialID`: the passkey the system suggested, used without the list.
     case passkey(rp: String, clientDataHash: Data, allowed: [Data], credentialID: Data?)
-    /// A new passkey the site wants to register.
-    case register(rp: String, userName: String, userHandle: Data, clientDataHash: Data)
+    /// A new passkey the site wants to register. `algorithms`: the COSE algorithms the site takes (any, when
+    /// empty); `excluded`: the credential ids it already has for this account. Keycove refuses what it can't make.
+    case register(rp: String, userName: String, displayName: String, userHandle: Data, clientDataHash: Data, algorithms: [Int], excluded: [Data])
     /// A one-time code for a field; `record`: the login the system suggested.
     case oneTimeCode(record: String?)
 }
@@ -87,7 +88,7 @@ final class AutofillModel: ObservableObject {
 
     var site: String {
         switch request {
-        case .passkey(let rp, _, _, _), .register(let rp, _, _, _): return rp
+        case .passkey(let rp, _, _, _), .register(let rp, _, _, _, _, _, _): return rp
         default: return URL(string: url)?.host ?? url
         }
     }
@@ -104,7 +105,7 @@ final class AutofillModel: ObservableObject {
 
     /// The account a new passkey is for.
     var registeringUser: String {
-        if case .register(_, let userName, _, _) = request { return userName }
+        if case .register(_, let userName, _, _, _, _, _) = request { return userName }
         return ""
     }
 
@@ -148,12 +149,13 @@ final class AutofillModel: ObservableObject {
         var found: [Entry] = []
         do {
             if case .passkey(let rp, _, let allowed, _) = request {
-                let reply = try await ask(["type": "passkey_list", "rp_id": rp])
+                // Keycove lists only the credentials the site accepts (any, when it named none).
+                var message: [String: Any] = ["type": "passkey_list", "rp_id": rp]
+                if !allowed.isEmpty { message["allowed"] = allowed.map { $0.base64EncodedString() } }
+                let reply = try await ask(message)
                 let items = reply["items"] as? [[String: Any]] ?? []
                 for item in items {
                     guard let id = item["id"] as? String else { continue }
-                    let credential = Data(base64Encoded: item["credential_id"] as? String ?? "") ?? Data()
-                    if !allowed.isEmpty && !allowed.contains(credential) { continue }
                     let user = item["user_name"] as? String ?? ""
                     found.append(Entry(id: id, kind: .passkey, title: user.isEmpty ? (item["title"] as? String ?? rp) : user, detail: rp))
                 }
@@ -262,18 +264,24 @@ final class AutofillModel: ObservableObject {
 
     /// Makes the passkey the site asked for and keeps it in the vault.
     func savePasskey() async {
-        guard case .register(let rp, let userName, let userHandle, let hash) = request, !working else { return }
+        guard case .register(let rp, let userName, let displayName, let userHandle, let hash, let algorithms, let excluded) = request,
+              !working else { return }
         working = true
         problem = nil
         defer { working = false }
         do {
-            let reply = try await ask([
+            var message: [String: Any] = [
                 "type": "passkey_create",
                 "rp_id": rp,
                 "user_name": userName,
+                "display_name": displayName,
                 "user_handle": userHandle.base64EncodedString(),
                 "client_data_hash": hash.base64EncodedString(),
-            ])
+            ]
+            // Keycove refuses a site that takes no key it can make, or an account it already has a passkey for.
+            if !algorithms.isEmpty { message["algorithms"] = algorithms }
+            if !excluded.isEmpty { message["excluded"] = excluded.map { $0.base64EncodedString() } }
+            let reply = try await ask(message)
             let data = { (key: String) in Data(base64Encoded: reply[key] as? String ?? "") ?? Data() }
             finish(.registration(.init(
                 rp: rp,
