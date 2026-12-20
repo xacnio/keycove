@@ -16,19 +16,25 @@
   if (window.__keycove === run) return;
   window.__keycove = run;
 
-  const SECOND_LEVEL = new Set(["co", "com", "org", "net", "gov", "edu", "ac", "gen", "web", "biz", "info", "k12", "bel", "av", "dr", "pol", "tsk", "name", "tv"]);
-
-  function site(url) {
+  /** The origin of an address, or "" for one that isn't. */
+  function originOf(url) {
     try {
-      const host = new URL(url).hostname.toLowerCase().replace(/^www\./, "");
-      if (/^[\d.]+$/.test(host) || host.includes(":") || !host.includes(".")) return host;
-      const labels = host.split(".");
-      const n = labels.length;
-      const keep = n >= 3 && labels[n - 1].length === 2 && SECOND_LEVEL.has(labels[n - 2]) ? 3 : 2;
-      return labels.slice(-keep).join(".");
+      return new URL(url).origin;
     } catch {
       return "";
     }
+  }
+
+  /**
+   * Whether this frame is on the site a login was filled for. The same origin needs no asking;
+   * anything else is Keycove's to decide (registrable domains with the shared hosting suffixes,
+   * so `alice.github.io` is not `bob.github.io`), and no answer means no.
+   */
+  async function onSiteOf(url) {
+    const own = originOf(location.href);
+    if (own && own !== "null" && own === originOf(url)) return true;
+    const reply = await send({ op: "sameSite", url });
+    return reply?.same === true;
   }
 
   /** Whether this script can still reach the extension (it cannot once the extension reloads). */
@@ -66,8 +72,37 @@
   // ---------------------------------------------------------------------------------------
   // Fields
 
-  const USER_HINT = /user|e-?mail|login|account|kullan|eposta|e-posta|giriş|kimlik|tc|phone|telefon/i;
-  const OTP_HINT = /otp|totp|2fa|mfa|one.?time|verification|verify|auth.?code|security.?code|doğrulama|onay.?kod|tek.?kullan/i;
+  // What a field is for, from the words that describe it. A hand copy of
+  // `crates/keycove-core/src/forms.rs` (`classify` and its word lists): keep the two the same.
+  const CODE_WORDS = [
+    "otp", "totp", "2fa", "mfa", "one-time", "one time", "onetime", "one_time", "authcode", "auth_code", "auth-code",
+    "authenticator", "verification_code", "verificationcode", "verification code", "security code", "security_code",
+    "tek kullanımlık", "doğrulama kodu", "dogrulama kodu", "dogrulama_kodu", "güvenlik kodu", "guvenlik kodu", "onay kodu",
+  ];
+  const WEAK_CODE_WORDS = ["verification", "verify", "doğrulama", "dogrulama", "code", "kod"];
+  const NOT_CODE_WORDS = [
+    "promo", "coupon", "kupon", "zip", "postal", "posta", "country", "ülke", "referral", "invite", "davet", "discount",
+    "indirim", "captcha", "gift", "hediye", "voucher",
+  ];
+  const PASSWORD_WORDS = ["password", "passwd", "pass_", "pwd", "şifre", "sifre", "parola", "passwort", "contraseña", "mot de passe"];
+  const USERNAME_WORDS = [
+    "user", "email", "e-mail", "e_mail", "mail", "login", "log in", "log_in", "signin", "sign in", "sign_in", "identifier",
+    "account", "phone", "telefon", "kullanıcı", "kullanici", "e-posta", "eposta", "oturum", "giriş", "giris",
+  ];
+  const NOT_USERNAME_WORDS = ["search", "arama", "query", "newsletter", "bülten", "subscribe", "abone"];
+
+  const anyWord = (described, words) => words.some((word) => described.includes(word));
+
+  /** "username", "password", "code" or "other": `forms::classify` of the words describing a field. */
+  function classify(described) {
+    described = described.toLowerCase();
+    const notSearch = !anyWord(described, NOT_USERNAME_WORDS);
+    if (anyWord(described, CODE_WORDS)) return "code";
+    if (anyWord(described, PASSWORD_WORDS) && notSearch) return "password";
+    if (anyWord(described, WEAK_CODE_WORDS) && !anyWord(described, NOT_CODE_WORDS)) return "code";
+    if (anyWord(described, USERNAME_WORDS) && notSearch) return "username";
+    return "other";
+  }
 
   function visible(el) {
     if (!el.isConnected || el.disabled || el.readOnly) return false;
@@ -83,12 +118,14 @@
     return [el.name, el.id, el.placeholder, el.getAttribute("aria-label"), el.autocomplete].join(" ");
   }
 
+  const kindOf = (el) => classify(describe(el));
+
   function isOtpField(el) {
     if (!(el instanceof HTMLInputElement) || !visible(el)) return false;
     if (el.autocomplete === "one-time-code") return true;
     if (!textual(el) && el.type !== "number") return false;
     const short = el.maxLength > 0 && el.maxLength <= 8;
-    return OTP_HINT.test(describe(el)) && (short || el.inputMode === "numeric" || el.type === "number" || el.maxLength < 0);
+    return kindOf(el) === "code" && (short || el.inputMode === "numeric" || el.type === "number" || el.maxLength < 0);
   }
 
   function passwordFields(root = document) {
@@ -104,7 +141,7 @@
     }
     const before = inputs.filter((el) => el.compareDocumentPosition(password) & Node.DOCUMENT_POSITION_FOLLOWING);
     return (
-      before.reverse().find((el) => /username|email/.test(el.autocomplete) || USER_HINT.test(describe(el)) || el.type === "email") ||
+      before.reverse().find((el) => /username|email/.test(el.autocomplete) || kindOf(el) === "username" || el.type === "email") ||
       before[0] ||
       null
     );
@@ -119,7 +156,7 @@
     const passwords = passwordFields(el.form || document);
     if (passwords.length && usernameFor(passwords[0]) === el) return "login";
     if (!passwords.length && /username|email/.test(el.autocomplete)) return "login";
-    if (!passwords.length && el.type === "email" && USER_HINT.test(describe(el))) return "login";
+    if (!passwords.length && el.type === "email" && kindOf(el) === "username") return "login";
     return null;
   }
 
@@ -244,17 +281,32 @@
   const escape = (text) =>
     String(text ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
+  // A title's hue, the same as popup.js `hueOf` and `keycove_core::tint::hue_of` (64-bit FNV-1a
+  // over the lowercased title's UTF-8 bytes, then `hash ^= hash >> 29`), so a login has one
+  // colour everywhere. A page script cannot import the popup's module: keep the copies the same.
+  const HUES = [0.62, 0.07, 0.36, 0.95, 0.13, 0.53, 0.78, 0.0, 0.45, 0.7, 0.27, 0.87];
   function hue(title) {
-    let hash = 2166136261;
-    for (const ch of String(title).toLowerCase()) hash = Math.imul(hash ^ ch.codePointAt(0), 16777619);
-    const hues = [0.62, 0.07, 0.36, 0.95, 0.13, 0.53, 0.78, 0.0, 0.45, 0.7, 0.27, 0.87];
-    return hues[(hash >>> 0) % hues.length] * 360;
+    let hash = 0xcbf29ce484222325n;
+    for (const byte of new TextEncoder().encode(String(title).toLowerCase())) {
+      hash ^= BigInt(byte);
+      hash = (hash * 0x100000001b3n) & 0xffffffffffffffffn;
+    }
+    hash ^= hash >> 29n;
+    return HUES[Number(hash % BigInt(HUES.length))] * 360;
   }
 
+  // A tile's letter, as popup.js `initialOf` and `keycove_core::listing::initial`: the first letter
+  // or digit, uppercase without the page's language rules; "•" when there is none.
+  function initialOf(title) {
+    const first = [...String(title ?? "")].find((c) => /[\p{Alphabetic}\p{N}]/u.test(c));
+    return first ? [...first.toUpperCase()][0] : "•";
+  }
+
+  // The letter in white on the login's colour (`keycove_core::tint::tile_color`), as in the popup.
   function row(item, extra = "") {
-    const initial = escape((item.title || "?").trim().charAt(0).toUpperCase());
+    const initial = escape(initialOf(item.title));
     return `<div class="row" tabindex="0" data-id="${escape(item.id)}">
-      <div class="mono" style="background: hsl(${hue(item.title)} 42% 20%); color: hsl(${hue(item.title)} 90% 80%)">${initial}</div>
+      <div class="mono" style="background: hsl(${hue(item.title || "")} 70% 52%); color: #fff">${initial}</div>
       <div class="text"><div class="title">${escape(item.title)}</div><div class="sub">${escape(item.username)}</div></div>${extra}</div>`;
   }
 
@@ -290,12 +342,12 @@
       menu.innerHTML = `<div class="head"><b>${escape(chrome.i18n.getMessage("appLocked"))}</b></div><button class="action" data-act="unlock">${escape(chrome.i18n.getMessage("unlock"))}</button>`;
       return;
     }
-    const list = await send({ op: "list" });
+    const list = await send({ op: role === "otp" ? "codeList" : "list" });
     if (list.error) {
       menu.innerHTML = `<div class="empty">${escape(list.message || chrome.i18n.getMessage("genericError"))}</div>`;
       return;
     }
-    const items = role === "otp" ? list.items.filter((item) => item.has_totp) : list.items;
+    const items = list.items;
     let html = `<div class="head"><b>Keycove</b> · ${escape(location.hostname.replace(/^www\./, ""))}</div>`;
     if (items.length) {
       html += items.map((item) => row(item, role === "otp" ? `<span class="chip">${escape(chrome.i18n.getMessage("code"))}</span>` : item.has_totp ? `<span class="chip clock" title="${escape(chrome.i18n.getMessage("hasCode"))}"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>` : "")).join("");
@@ -363,14 +415,17 @@
     }
   });
 
-  // What Keycove has for this page, asked once in a while rather than at every focus.
-  let known = { at: 0, reply: null };
+  // What Keycove has for this page (its logins, or its one-time codes), asked once in a while
+  // rather than at every focus.
+  const known = { list: { at: 0, reply: null }, codeList: { at: 0, reply: null } };
 
-  function whatIsKnown() {
-    if (!known.reply || Date.now() - known.at > 5000) {
-      known = { at: Date.now(), reply: send({ op: "list" }) };
+  function whatIsKnown(kind) {
+    const op = kind === "otp" ? "codeList" : "list";
+    const cached = known[op];
+    if (!cached.reply || Date.now() - cached.at > 5000) {
+      known[op] = { at: Date.now(), reply: send({ op }) };
     }
-    return known.reply;
+    return known[op].reply;
   }
 
   /** Room for the button: it sits inside the field, so a small box (one digit of a code) gets none. */
@@ -382,7 +437,7 @@
   /** Whether the button has anything to offer here: a login or a code for this page, or a locked app to open. */
   function worthShowing(reply, kind) {
     if (reply.error) return reply.error === "locked";
-    return kind === "otp" ? reply.items.some((item) => item.has_totp) : reply.items.length > 0;
+    return reply.items.length > 0;
   }
 
   let focusToken = 0;
@@ -405,7 +460,7 @@
       const makesPassword = kind === "new-password" || (kind === "login" && el.type === "password" && passwordFields(el.form || document).length > 1);
       if (!makesPassword) {
         hideAll();
-        const reply = await whatIsKnown();
+        const reply = await whatIsKnown(kind);
         if (token !== focusToken || retired) return;
         if (!worthShowing(reply, kind)) return;
       }
@@ -450,7 +505,12 @@
   function loneUsername() {
     const inputs = [...document.querySelectorAll("input")].filter((el) => textual(el) && visible(el) && !isOtpField(el));
     const named = inputs.filter(
-      (el) => /\busername\b|\bemail\b/.test(el.autocomplete) || ((el.type === "email" || USER_HINT.test(describe(el))) && !/search|query|\bq\b/i.test(describe(el))),
+      (el) =>
+        /\busername\b|\bemail\b/.test(el.autocomplete) ||
+        // A search box named "q" says nothing `forms.rs` knows; it is still no username.
+        ((el.type === "email" || kindOf(el) === "username") &&
+          !anyWord(describe(el).toLowerCase(), NOT_USERNAME_WORDS) &&
+          !/\bq\b/i.test(describe(el))),
     );
     if (named.length !== 1) return null;
     const field = named[0];
@@ -562,6 +622,17 @@
     true,
   );
 
+  /**
+   * The username page of a two-step sign-in (a username field and no password field): what was
+   * typed goes to the extension, which keeps it briefly, in memory, for this tab and site. The
+   * password page's login then carries it when that page has no username of its own.
+   */
+  function rememberUsername() {
+    if (retired || passwordFields().length) return;
+    const value = loneUsername()?.value.trim() || "";
+    if (value && value.length <= 256) send({ op: "username", username: value });
+  }
+
   function capture(form, at = location.href) {
     if (retired) return;
     const password = chosenPassword(form || document);
@@ -574,7 +645,17 @@
   }
 
   // Only the person's own actions count: a page cannot make Keycove ask by faking a submit.
-  document.addEventListener("submit", (event) => event.isTrusted && capture(event.target), true);
+  document.addEventListener(
+    "submit",
+    (event) => {
+      if (!event.isTrusted) return;
+      capture(event.target);
+      rememberUsername();
+    },
+    true,
+  );
+  // Leaving the field (or the page moving on) after typing a username on its own page.
+  document.addEventListener("change", (event) => event.isTrusted && textual(event.target) && rememberUsername(), true);
   document.addEventListener(
     "click",
     (event) => {
@@ -585,6 +666,8 @@
       if (passwordFields(form || document).some((el) => el.value)) {
         const at = location.href;
         setTimeout(() => capture(form, at), 0);
+      } else {
+        rememberUsername();
       }
     },
     true,
@@ -594,6 +677,8 @@
     (event) => {
       if (event.isTrusted && event.key === "Enter" && event.target instanceof HTMLInputElement && event.target.type === "password") {
         capture(event.target.form);
+      } else if (event.isTrusted && event.key === "Enter" && textual(event.target)) {
+        rememberUsername();
       }
     },
     true,
@@ -801,10 +886,11 @@
     if (retired || sender.id !== chrome.runtime.id) return false;
     if (message.op === "doFill") {
       // Only frames of the site the login belongs to receive it.
-      if (site(location.href) && site(location.href) === site(message.url)) {
+      onSiteOf(message.url).then((onSite) => {
+        if (!onSite || retired) return;
         const hasFields = passwordFields().length || usernameFor(null) || [...document.querySelectorAll("input")].some(isOtpField);
         if (hasFields) fillLogin(message, document.activeElement instanceof HTMLInputElement ? document.activeElement : null);
-      }
+      });
     } else if (message.op === "openMenu") {
       const target = document.activeElement;
       if (roleOf(target)) {

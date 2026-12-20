@@ -243,20 +243,34 @@ function hueOf(title) {
 const STAR = `<svg class="star" viewBox="0 0 24 24"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></svg>`;
 const CLOCK = `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>`;
 
-/** The site's icon when Keycove has one (a PNG it made itself), else the coloured letter. */
+/**
+ * The letter of a title's tile, as `keycove_core::listing::initial` picks it: the first letter or
+ * digit, uppercase without the UI language's rules (never Turkish "İ"); "•" when it has none.
+ */
+function initialOf(title) {
+  const first = [...String(title ?? "")].find((c) => /[\p{Alphabetic}\p{N}]/u.test(c));
+  return first ? [...first.toUpperCase()][0] : "•";
+}
+
+/**
+ * The site's icon when Keycove has one (a PNG it made itself), else the letter in white on the
+ * title's colour: `keycove_core::tint::tile_color` for a login (the only kind listed here), the
+ * same tile Keycove and the phones draw.
+ */
 function avatar(item, hue, letter) {
   if (typeof item.icon === "string" && /^[A-Za-z0-9+/]+={0,2}$/.test(item.icon)) {
     const look = item.icon_style === "light" || item.icon_style === "full" ? ` ${item.icon_style}` : "";
     return `<div class="avatar icon${look}"><img alt="" src="data:image/png;base64,${item.icon}"></div>`;
   }
-  return `<div class="avatar" style="background:hsl(${hue} 42% 20%);color:hsl(${hue} 90% 80%)">${escape(letter)}</div>`;
+  return `<div class="avatar" style="background:hsl(${hue} 70% 52%);color:#fff">${escape(letter)}</div>`;
 }
 
 /** One login; `index` staggers its entrance, and -1 shows it without one. */
 const loginRow = (item, index = -1) => {
   const title = item.title || chrome.i18n.getMessage("untitled");
-  const letter = ([...title].find((c) => /[\p{L}\p{N}]/u.test(c)) || "•").toLocaleUpperCase(chrome.i18n.getUILanguage());
-  const hue = hueOf(title);
+  // The colour and letter come from the title as saved (none: no letter), as everywhere else.
+  const letter = initialOf(item.title);
+  const hue = hueOf(item.title || "");
   // For another subdomain the address says more than the username, so it comes first.
   const user = item.username ? escape(item.username) : "";
   const sub = item.nearby && item.host
@@ -362,6 +376,11 @@ const DEFAULT_RULES = {
   avoidAmbiguous: false,
 };
 const CLASSES = ["uppercase", "lowercase", "digits", "symbols"];
+/** The lengths the generator offers: the core's `PasswordRules` limits, as every app has them. */
+const MIN_LENGTH = 4;
+const MAX_LENGTH = 128;
+/** A length within the limits, whole; the default for anything unreadable. */
+const clampLength = (value) => Math.min(MAX_LENGTH, Math.max(MIN_LENGTH, Math.round(Number(value) || DEFAULT_RULES.length)));
 /** What the decode animation flickers through; decoration only, never the password. */
 const GLYPHS = { lowercase: "abcdefghijkmnopqrstuvwxyz", uppercase: "ABCDEFGHJKLMNPQRSTUVWXYZ", digits: "23456789" };
 
@@ -378,6 +397,7 @@ async function loadGenerator() {
   nearbyOpen = saved.nearbyOpen === true;
   if (saved.generator && typeof saved.generator === "object") rules = { ...DEFAULT_RULES, ...saved.generator };
   rules.symbolSet = cleanSymbols(rules.symbolSet);
+  rules.length = clampLength(rules.length);
   chrome.storage.local.remove("tab");
   showRules();
 }
@@ -453,7 +473,9 @@ function showStrength(bits) {
   const [label, color] =
     bits >= 100 ? [chrome.i18n.getMessage("veryStrong"), "var(--success)"] : bits >= 70 ? [chrome.i18n.getMessage("strong"), "var(--success)"] : bits >= 50 ? [chrome.i18n.getMessage("fair"), "var(--warn)"] : [chrome.i18n.getMessage("weak"), "var(--danger)"];
   strengthView.textContent = bits ? chrome.i18n.getMessage(bits === 1 ? "strengthBit" : "strengthBits", [label, String(bits)]) : label;
-  bar.style.width = `${Math.min(100, (bits / 128) * 100)}%`;
+  // `keycove_core::strength::{rating_of_bits, meter_of_bits}`: the same 100/70/50 thresholds and
+  // a meter of bits / 100 kept between 5% and full, so it fills where "very strong" starts.
+  bar.style.width = `${Math.min(100, Math.max(5, bits))}%`;
   bar.style.background = color;
 }
 
@@ -463,8 +485,7 @@ function resetCopy() {
 }
 
 function setLength(value) {
-  const length = Math.min(64, Math.max(8, Math.round(Number(value) || DEFAULT_RULES.length)));
-  rules.length = length;
+  rules.length = clampLength(value);
   showRules();
   regenerateSoon();
 }

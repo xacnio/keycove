@@ -3,7 +3,9 @@
 //
 // Secrets pass through here only on the way to a page the user chose to fill, or from a page to
 // Keycove, which asks in its own window whether to save them. Nothing secret is kept here or
-// written to extension storage; the pairing token is the only thing stored.
+// written to extension storage; the pairing token is the only thing stored on disk. The one
+// other thing kept is a username typed on the first page of a two-step sign-in, in memory only
+// (`chrome.storage.session`) and for a few minutes (see "Two-step sign-ins" below).
 
 const HOST = "com.keycove.host";
 const PAIR_TIMEOUT_MS = 130_000;
@@ -100,20 +102,17 @@ async function activeTab() {
 
 const isWeb = (url) => /^https?:\/\//i.test(url || "");
 
-const SECOND_LEVEL = new Set(["co", "com", "org", "net", "gov", "edu", "ac", "gen", "web", "biz", "info", "k12", "bel", "av", "dr", "pol", "tsk", "name", "tv"]);
-
-/** The registrable domain, as Keycove reckons it (`accounts.example.com.tr` → `example.com.tr`). */
-function siteOf(url) {
-  try {
-    const host = new URL(url).hostname.toLowerCase().replace(/^www\./, "");
-    if (/^[\d.]+$/.test(host) || host.includes(":") || !host.includes(".")) return host;
-    const labels = host.split(".");
-    const n = labels.length;
-    const keep = n >= 3 && labels[n - 1].length === 2 && SECOND_LEVEL.has(labels[n - 2]) ? 3 : 2;
-    return labels.slice(-keep).join(".");
-  } catch {
-    return "";
-  }
+/**
+ * Whether two pages are one site, as Keycove's matching decides it: registrable domains with the
+ * shared hosting suffixes, so `alice.github.io` and `bob.github.io` are two sites. The app
+ * answers (it works while locked); an app too old to know the question answers with an error,
+ * which counts as "not the same site".
+ */
+async function sameSite(url, other) {
+  if (!isWeb(url) || !isWeb(other)) return false;
+  if (originOf(url) === originOf(other)) return true;
+  const reply = await call({ type: "same_site", url, other });
+  return reply.type === "same_site" && reply.same === true;
 }
 
 function originOf(url) {
@@ -258,6 +257,106 @@ async function offerSave(frameUrl, username, password) {
   call({ type: "offer_save", url: frameUrl, username: (username || "").slice(0, 256), password, ...(icon ? { icon } : {}) });
 }
 
+// ---------------------------------------------------------------------------------------
+// Two-step sign-ins
+//
+// Sites that ask for the username on one page and the password on the next leave nothing to
+// catch the username from on the password page. The page script hands over what was typed on
+// the username page; it is kept per tab and per site (Keycove's `same_site`, so
+// accounts.example.com and login.example.com are one site), for at most five minutes, in
+// `chrome.storage.session`: memory only, gone when the browser closes, and out of the page
+// scripts' reach (its default access level is trusted extension contexts). It is dropped once
+// the password page's login is handed to Keycove, when it expires, and when the tab closes.
+
+const TWO_STEP_LIFETIME_MS = 5 * 60_000;
+const TWO_STEP_PREFIX = "twoStep:";
+const twoStepKey = (tabId) => TWO_STEP_PREFIX + tabId;
+const twoStepLive = (entry, now) => entry && typeof entry.at === "number" && entry.at <= now && now - entry.at < TWO_STEP_LIFETIME_MS;
+
+// One change at a time: each reads the tab's list, then writes it back.
+let twoStepQueue = Promise.resolve();
+function twoStepSerial(task) {
+  const run = twoStepQueue.then(task, task);
+  twoStepQueue = run.catch(() => {});
+  return run;
+}
+
+/** The usernames kept for a tab that are still fresh (the stale ones are dropped). */
+async function keptUsernames(tabId) {
+  const key = twoStepKey(tabId);
+  const list = (await chrome.storage.session.get(key))[key];
+  if (!Array.isArray(list)) return [];
+  const now = Date.now();
+  const live = list.filter((entry) => twoStepLive(entry, now));
+  if (live.length !== list.length) {
+    await (live.length ? chrome.storage.session.set({ [key]: live }) : chrome.storage.session.remove(key));
+  }
+  return live;
+}
+
+/** Drops every kept username that has expired, in all tabs. */
+function forgetStaleUsernames() {
+  return twoStepSerial(async () => {
+    const all = await chrome.storage.session.get(null);
+    const now = Date.now();
+    const stale = [];
+    const changed = {};
+    for (const [key, list] of Object.entries(all)) {
+      if (!key.startsWith(TWO_STEP_PREFIX)) continue;
+      const live = Array.isArray(list) ? list.filter((entry) => twoStepLive(entry, now)) : [];
+      if (!live.length) stale.push(key);
+      else if (live.length !== list.length) changed[key] = live;
+    }
+    if (stale.length) await chrome.storage.session.remove(stale);
+    if (Object.keys(changed).length) await chrome.storage.session.set(changed);
+  });
+}
+
+let staleTimer = 0;
+/** Expiry while the worker stays awake; a worker woken later drops stale ones as it starts. */
+function forgetStaleLater() {
+  clearTimeout(staleTimer);
+  staleTimer = setTimeout(() => forgetStaleUsernames().catch(() => {}), TWO_STEP_LIFETIME_MS + 1000);
+}
+
+/** Keeps the username typed on `url` in a tab, in place of one kept for the same site. */
+function rememberUsername(tabId, url, username) {
+  return twoStepSerial(async () => {
+    const kept = await keptUsernames(tabId);
+    const others = [];
+    for (const entry of kept) if (!(await sameSite(entry.url, url))) others.push(entry);
+    others.push({ url, username, at: Date.now() });
+    await chrome.storage.session.set({ [twoStepKey(tabId)]: others.slice(-4) });
+    forgetStaleLater();
+  });
+}
+
+/**
+ * The username kept for this tab and the site of `page`, if any, and forgets it (and anything
+ * else kept for that site in the tab): a login was just handed over for it.
+ */
+function takeUsername(tabId, page) {
+  return twoStepSerial(async () => {
+    const kept = await keptUsernames(tabId);
+    if (!kept.length) return "";
+    let found = "";
+    const others = [];
+    for (const entry of kept) {
+      if (await sameSite(entry.url, page)) found = entry.username;
+      else others.push(entry);
+    }
+    if (others.length !== kept.length) {
+      await (others.length ? chrome.storage.session.set({ [twoStepKey(tabId)]: others }) : chrome.storage.session.remove(twoStepKey(tabId)));
+    }
+    return found;
+  });
+}
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  twoStepSerial(() => chrome.storage.session.remove(twoStepKey(tabId))).catch(() => {});
+});
+forgetStaleUsernames().catch(() => {});
+
 /** A setup link or key the page script found on a two-factor setup page, handed to Keycove. */
 async function offerSetup(message, url) {
   let found;
@@ -333,6 +432,16 @@ async function handle(message, sender) {
       const items = fromPage ? reply.items.map(({ icon, ...item }) => item) : reply.items;
       return { items, url };
     }
+    case "codeList": {
+      // The items with a one-time code for the page: logins with an authenticator and the
+      // stand-alone authenticators named after the site, in the order the app's AutoFill uses.
+      const url = fromPage ? frameUrl : (await activeTab())?.url;
+      if (!isWeb(url)) return { items: [], url: "" };
+      const reply = await call({ type: "code_list", url });
+      if (reply.type !== "logins") return { error: reply.code, message: reply.message };
+      const items = fromPage ? reply.items.map(({ icon, ...item }) => item) : reply.items;
+      return { items, url };
+    }
     case "fill": {
       if (fromPage) {
         const icon = await siteIcon(frameUrl);
@@ -387,10 +496,30 @@ async function handle(message, sender) {
       // arrives the frame may already be on the page after signing in. Only an address on the
       // same site as the frame is taken from it.
       const noted = String(message.url || "");
-      const page = isWeb(noted) && siteOf(noted) && siteOf(noted) === siteOf(frameUrl) ? noted : frameUrl;
-      offerSave(page, String(message.username || ""), String(message.password || ""));
+      const page = (await sameSite(noted, frameUrl)) ? noted : frameUrl;
+      let username = String(message.username || "");
+      if (sender.tab?.id != null) {
+        // Always taken, so it is dropped once the login is handed over; used only when the
+        // page had no username of its own (the password page of a two-step sign-in).
+        const kept = await takeUsername(sender.tab.id, page).catch(() => "");
+        if (!username.trim()) username = kept;
+      }
+      offerSave(page, username, String(message.password || ""));
       return { ok: true };
     }
+    case "username": {
+      // The username page of a two-step sign-in: kept for this tab and the frame's own site.
+      if (!fromPage || sender.tab?.id == null || !isWeb(frameUrl)) return { error: "denied" };
+      const username = String(message.username || "").trim();
+      if (!username || username.length > 256) return { error: "bad_request" };
+      await rememberUsername(sender.tab.id, frameUrl, username);
+      return { ok: true };
+    }
+    case "sameSite":
+      // A frame asking whether it is on the site a login was filled for: its own address is
+      // the one compared, never one it claims.
+      if (!fromPage) return { error: "denied" };
+      return { same: await sameSite(frameUrl, String(message.url || "")) };
     case "totpSetup":
       // The tab's own page only: a frame from another site is not the site being set up.
       if (!fromPage || sender.frameId !== 0 || !isWeb(frameUrl)) return { error: "denied" };

@@ -37,6 +37,40 @@ pub struct Envelope {
     pub token: Option<String>,
     #[serde(flatten)]
     pub request: Request,
+    /// The passkey requests' newer optional fields (see [`PasskeyOptions`]).
+    #[serde(flatten)]
+    pub passkey: PasskeyOptions,
+}
+
+/// Optional fields of [`Request::PasskeyList`] and [`Request::PasskeyCreate`] that a newer
+/// AutoFill extension sends. On the wire they sit beside the request's own fields like any other
+/// (`{"type":"passkey_create", …, "algorithms":[-7], "excluded":["…"]}`); they live here rather
+/// than in the variants so the variants' fields stay as they were. Missing, they are empty and
+/// the requests behave as before. Credential ids are base64 (standard or URL-safe).
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+pub struct PasskeyOptions {
+    /// `passkey_list`: only these credential ids (the site's `allowCredentials`; empty: any).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed: Vec<String>,
+    /// `passkey_create`: the COSE algorithms the site takes (`pubKeyCredParams`; empty: it did
+    /// not say, which WebAuthn reads as ES256 and RS256).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub algorithms: Vec<i64>,
+    /// `passkey_create`: credential ids the site already has for the account (`excludeCredentials`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub excluded: Vec<String>,
+}
+
+impl PasskeyOptions {
+    /// [`Self::allowed`] decoded; ids that aren't base64 are dropped.
+    pub fn allowed_ids(&self) -> Vec<Vec<u8>> {
+        self.allowed.iter().filter_map(|id| keycove_core::passkey::decode(id)).collect()
+    }
+
+    /// [`Self::excluded`] decoded; ids that aren't base64 are dropped.
+    pub fn excluded_ids(&self) -> Vec<Vec<u8>> {
+        self.excluded.iter().filter_map(|id| keycove_core::passkey::decode(id)).collect()
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -129,10 +163,12 @@ pub enum Request {
     /// clears it after the user's timeout.
     Copy { text: SecretString },
     /// The passkeys saved for a site (the relying party, `example.com`), without secrets. Only
-    /// from the system's AutoFill, which has checked the page belongs to that site.
+    /// from the system's AutoFill, which has checked the page belongs to that site. Optional
+    /// [`PasskeyOptions::allowed`] limits them to the site's credential ids.
     PasskeyList { rp_id: String },
-    /// Signs in with a passkey: the one with `item` (from `PasskeyList`) or with `credential_id`
-    /// (what the site asked for). Binary values are standard base64.
+    /// Signs in with a passkey: the one with `item` (from `PasskeyList`), with `credential_id`
+    /// (what the site asked for), or both (then both must name the same passkey). Binary values
+    /// are standard base64; the client data hash must be 32 bytes.
     PasskeyAssert {
         rp_id: String,
         #[serde(default)]
@@ -141,7 +177,9 @@ pub enum Request {
         credential_id: Option<String>,
         client_data_hash: String,
     },
-    /// Makes a new passkey for an account on a site and saves it in the vault.
+    /// Makes a new passkey for an account on a site and saves it in the vault. Optional
+    /// [`PasskeyOptions::algorithms`] / [`PasskeyOptions::excluded`] let the app refuse a site
+    /// that takes no ES256 key or an account it already has a passkey for.
     PasskeyCreate {
         rp_id: String,
         user_name: String,
@@ -152,6 +190,12 @@ pub enum Request {
     },
     /// The logins with an authenticator for a page, for one-time code AutoFill.
     CodeList { url: String },
+    /// Whether two addresses are on the same site, as Keycove's own matching decides it
+    /// (`keycove_core::model::same_site`: the registrable domain, with the shared hosting
+    /// suffixes, so `alice.github.io` and `bob.github.io` are not). The extension asks rather
+    /// than working it out itself, so both always agree. Needs no open vault. An app too old to
+    /// know it answers with an error, which the extension takes as "not the same site".
+    SameSite { url: String, other: String },
 }
 
 /// A saved passkey, as the AutoFill list shows it.
@@ -232,6 +276,8 @@ pub enum Response {
         #[serde(default)]
         bits: u32,
     },
+    /// The answer to [`Request::SameSite`].
+    SameSite { same: bool },
     Error { code: ErrorCode, message: String },
 }
 
@@ -379,6 +425,19 @@ mod tests {
     }
 
     #[test]
+    fn asks_whether_two_pages_are_one_site() {
+        let envelope: Envelope = serde_json::from_str(
+            r#"{"id":9,"client":"c1","token":"ab","type":"same_site","url":"https://a.github.io/x","other":"https://b.github.io"}"#,
+        )
+        .unwrap();
+        let Request::SameSite { url, other } = envelope.request else { panic!("not a same_site request") };
+        assert!(!keycove_core::model::same_site(&url, &other));
+        let reply = Reply { id: 9, response: Response::SameSite { same: false } };
+        let text = String::from_utf8(encode(&reply).to_vec()).unwrap();
+        assert!(text.contains(r#""type":"same_site""#) && text.contains(r#""same":false"#), "{text}");
+    }
+
+    #[test]
     fn parses_generate_requests() {
         let plain: Envelope = serde_json::from_str(r#"{"id":1,"type":"generate"}"#).unwrap();
         assert!(matches!(plain.request, Request::Generate { rules: None }));
@@ -464,6 +523,26 @@ mod tests {
         let Request::OfferTotp { secret, uri, .. } = setup.request else { panic!() };
         assert_eq!(secret.map(|secret| secret.expose().to_owned()).as_deref(), Some("JBSW Y3DP"));
         assert!(uri.is_none());
+    }
+
+    #[test]
+    fn passkey_options_are_optional() {
+        let old: Envelope = serde_json::from_str(r#"{"id":1,"type":"passkey_list","rp_id":"example.com"}"#).unwrap();
+        assert!(matches!(old.request, Request::PasskeyList { ref rp_id } if rp_id == "example.com"));
+        assert!(old.passkey.allowed.is_empty());
+        let listed: Envelope =
+            serde_json::from_str(r#"{"id":2,"type":"passkey_list","rp_id":"example.com","allowed":["AQI=","not base64!"]}"#).unwrap();
+        assert_eq!(listed.passkey.allowed_ids(), [vec![1u8, 2]]);
+        let created: Envelope = serde_json::from_str(
+            r#"{"id":3,"type":"passkey_create","rp_id":"example.com","user_name":"ada","user_handle":"dQ==","client_data_hash":"","algorithms":[-257,-7],"excluded":["_w"]}"#,
+        )
+        .unwrap();
+        assert!(matches!(created.request, Request::PasskeyCreate { ref user_name, .. } if user_name == "ada"));
+        assert_eq!(created.passkey.algorithms, [-257, -7]);
+        assert_eq!(created.passkey.excluded_ids(), [vec![0xffu8]]);
+        // Written back unchanged; nothing extra when empty.
+        let text = serde_json::to_string(&old).unwrap();
+        assert!(!text.contains("allowed") && !text.contains("excluded"), "{text}");
     }
 
     #[test]
