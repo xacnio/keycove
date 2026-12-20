@@ -45,6 +45,8 @@ pub(crate) struct DirectXRenderer {
     pipelines: DirectXRenderPipelines,
     direct_composition: Option<DirectComposition>,
     font_info: &'static FontInfo,
+    // Made the first time a backdrop blur is drawn, and again at a new window size.
+    blur_targets: Option<BlurTargets>,
 }
 
 /// Direct3D objects
@@ -83,11 +85,16 @@ struct DirectXRenderPipelines {
     underline_pipeline: PipelineState<Underline>,
     mono_sprites: PipelineState<MonochromeSprite>,
     poly_sprites: PipelineState<PolychromeSprite>,
+    blur: BlurPipeline,
+    backdrop: PipelineState<BackdropBlur>,
+    backdrop_erase: PipelineState<BackdropBlur>,
 }
 
 struct DirectXGlobalElements {
     global_params_buffer: [Option<ID3D11Buffer>; 1],
     sampler: [Option<ID3D11SamplerState>; 1],
+    // For the backdrop blur, which must not wrap round the frame's edges.
+    clamp_sampler: [Option<ID3D11SamplerState>; 1],
 }
 
 struct DirectComposition {
@@ -164,6 +171,7 @@ impl DirectXRenderer {
             pipelines,
             direct_composition,
             font_info: Self::get_font_info(),
+            blur_targets: None,
         })
     }
 
@@ -274,6 +282,7 @@ impl DirectXRenderer {
         self.globals = globals;
         self.pipelines = pipelines;
         self.direct_composition = direct_composition;
+        self.blur_targets = None;
 
         unsafe {
             self.devices
@@ -303,6 +312,7 @@ impl DirectXRenderer {
                     sprites,
                 } => self.draw_polychrome_sprites(texture_id, sprites),
                 PrimitiveBatch::Surfaces(surfaces) => self.draw_surfaces(surfaces),
+                PrimitiveBatch::BackdropBlurs(blurs) => self.draw_backdrop_blurs(blurs),
             }.context(format!("scene too large: {} paths, {} shadows, {} quads, {} underlines, {} mono, {} poly, {} surfaces",
                     scene.paths.len(),
                     scene.shadows.len(),
@@ -348,6 +358,7 @@ impl DirectXRenderer {
 
         self.resources
             .recreate_resources(&self.devices, width, height)?;
+        self.blur_targets = None;
         unsafe {
             self.devices
                 .device_context
@@ -569,6 +580,88 @@ impl DirectXRenderer {
         )
     }
 
+    /// Copies the frame drawn so far, blurs the copy at a fraction of its size, and puts it
+    /// back inside each blur's rounded bounds in place of the sharp frame. The blurs of one
+    /// batch blur by the same amount.
+    fn draw_backdrop_blurs(&mut self, blurs: &[BackdropBlur]) -> Result<()> {
+        let Some(blur) = blurs.first() else {
+            return Ok(());
+        };
+        let (width, height) = (self.resources.width, self.resources.height);
+        if self
+            .blur_targets
+            .as_ref()
+            .is_none_or(|targets| targets.width != width || targets.height != height)
+        {
+            self.blur_targets = Some(BlurTargets::new(&self.devices.device, width, height)?);
+        }
+        let targets = self.blur_targets.as_ref().unwrap();
+        let context = &self.devices.device_context;
+        let sampler = &self.globals.clamp_sampler;
+        let sigma = blur.blur_radius.0.max(0.5);
+        let levels = blur_levels(sigma);
+
+        unsafe {
+            context.OMSetRenderTargets(None, None);
+            context.CopyResource(&targets.snapshot, &*self.resources.render_target);
+        }
+
+        // Halve it until a texel is about half the blur's reach…
+        let mut source = (&targets.snapshot_srv, width, height);
+        for level in &targets.levels[..levels] {
+            self.pipelines.blur.pass(
+                context,
+                sampler,
+                source,
+                (&level.rtv, level.width, level.height),
+                [0.0, 0.0],
+                0.0,
+            )?;
+            source = (&level.srv, level.width, level.height);
+        }
+        // …then blur it there, across and down.
+        let level = &targets.levels[levels - 1];
+        let level_sigma = sigma / (1u32 << levels) as f32;
+        self.pipelines.blur.pass(
+            context,
+            sampler,
+            (&level.srv, level.width, level.height),
+            (&level.scratch_rtv, level.width, level.height),
+            [1.0, 0.0],
+            level_sigma,
+        )?;
+        self.pipelines.blur.pass(
+            context,
+            sampler,
+            (&level.scratch_srv, level.width, level.height),
+            (&level.rtv, level.width, level.height),
+            [0.0, 1.0],
+            level_sigma,
+        )?;
+
+        unsafe {
+            context.OMSetRenderTargets(Some(&self.resources.render_target_view), None);
+            context.RSSetViewports(Some(&self.resources.viewport));
+        }
+        for pipeline in [&mut self.pipelines.backdrop_erase, &mut self.pipelines.backdrop] {
+            pipeline.update_buffer(&self.devices.device, context, blurs)?;
+            pipeline.draw_with_texture(
+                context,
+                &level.srv,
+                &self.resources.viewport,
+                &self.globals.global_params_buffer,
+                sampler,
+                blurs.len() as u32,
+            )?;
+        }
+        unsafe {
+            // The blurred texture becomes a target again at the next blur.
+            context.PSSetShaderResources(0, Some(&[None]));
+            context.VSSetShaderResources(0, Some(&[None]));
+        }
+        Ok(())
+    }
+
     fn draw_surfaces(&mut self, surfaces: &[PaintSurface]) -> Result<()> {
         if surfaces.is_empty() {
             return Ok(());
@@ -774,6 +867,21 @@ impl DirectXRenderPipelines {
             16,
             create_blend_state(device)?,
         )?;
+        let blur = BlurPipeline::new(device)?;
+        let backdrop = PipelineState::new(
+            device,
+            "backdrop_pipeline",
+            ShaderModule::Backdrop,
+            1,
+            create_blend_state_for_backdrop(device, false)?,
+        )?;
+        let backdrop_erase = PipelineState::new(
+            device,
+            "backdrop_erase_pipeline",
+            ShaderModule::BackdropErase,
+            1,
+            create_blend_state_for_backdrop(device, true)?,
+        )?;
 
         Ok(Self {
             shadow_pipeline,
@@ -783,6 +891,9 @@ impl DirectXRenderPipelines {
             underline_pipeline,
             mono_sprites,
             poly_sprites,
+            blur,
+            backdrop,
+            backdrop_erase,
         })
     }
 }
@@ -843,9 +954,28 @@ impl DirectXGlobalElements {
             [output]
         };
 
+        let clamp_sampler = unsafe {
+            let desc = D3D11_SAMPLER_DESC {
+                Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
+                AddressU: D3D11_TEXTURE_ADDRESS_CLAMP,
+                AddressV: D3D11_TEXTURE_ADDRESS_CLAMP,
+                AddressW: D3D11_TEXTURE_ADDRESS_CLAMP,
+                MipLODBias: 0.0,
+                MaxAnisotropy: 1,
+                ComparisonFunc: D3D11_COMPARISON_ALWAYS,
+                BorderColor: [0.0; 4],
+                MinLOD: 0.0,
+                MaxLOD: D3D11_FLOAT32_MAX,
+            };
+            let mut output = None;
+            device.CreateSamplerState(&desc, Some(&mut output))?;
+            [output]
+        };
+
         Ok(Self {
             global_params_buffer,
             sampler,
+            clamp_sampler,
         })
     }
 }
@@ -992,6 +1122,207 @@ struct PathRasterizationSprite {
 #[repr(C)]
 struct PathSprite {
     bounds: Bounds<ScaledPixels>,
+}
+
+/// How many times to halve the frame before blurring it: until a texel is about half the
+/// blur's standard deviation, at least once.
+fn blur_levels(sigma: f32) -> usize {
+    ((sigma / 2.0).log2().floor() as i32).clamp(1, BLUR_MAX_LEVELS as i32) as usize
+}
+
+const BLUR_MAX_LEVELS: usize = 5;
+
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct BlurParams {
+    source_texel: [f32; 2],
+    direction: [f32; 2],
+    target_size: [f32; 2],
+    sigma: f32,
+    _pad: u32,
+}
+
+/// The textures a backdrop blur works in: a copy of the frame, and each halving of it with a
+/// scratch texture of the same size for the Gaussian's first pass.
+struct BlurTargets {
+    width: u32,
+    height: u32,
+    snapshot: ID3D11Texture2D,
+    snapshot_srv: [Option<ID3D11ShaderResourceView>; 1],
+    levels: Vec<BlurLevel>,
+}
+
+struct BlurLevel {
+    width: u32,
+    height: u32,
+    _texture: ID3D11Texture2D,
+    srv: [Option<ID3D11ShaderResourceView>; 1],
+    rtv: [Option<ID3D11RenderTargetView>; 1],
+    _scratch: ID3D11Texture2D,
+    scratch_srv: [Option<ID3D11ShaderResourceView>; 1],
+    scratch_rtv: [Option<ID3D11RenderTargetView>; 1],
+}
+
+impl BlurTargets {
+    fn new(device: &ID3D11Device, width: u32, height: u32) -> Result<Self> {
+        let (snapshot, snapshot_srv) = create_path_intermediate_texture(device, width, height)?;
+        let mut levels = Vec::with_capacity(BLUR_MAX_LEVELS);
+        let (mut level_width, mut level_height) = (width, height);
+        for _ in 0..BLUR_MAX_LEVELS {
+            level_width = level_width.div_ceil(2).max(1);
+            level_height = level_height.div_ceil(2).max(1);
+            let (texture, srv) = create_path_intermediate_texture(device, level_width, level_height)?;
+            let rtv = create_render_target_view(device, &texture)?;
+            let (scratch, scratch_srv) =
+                create_path_intermediate_texture(device, level_width, level_height)?;
+            let scratch_rtv = create_render_target_view(device, &scratch)?;
+            levels.push(BlurLevel {
+                width: level_width,
+                height: level_height,
+                _texture: texture,
+                srv,
+                rtv,
+                _scratch: scratch,
+                scratch_srv,
+                scratch_rtv,
+            });
+        }
+        Ok(Self {
+            width,
+            height,
+            snapshot,
+            snapshot_srv,
+            levels,
+        })
+    }
+}
+
+/// Draws one full-target triangle that halves or blurs a texture into another.
+struct BlurPipeline {
+    vertex: ID3D11VertexShader,
+    fragment: ID3D11PixelShader,
+    params: [Option<ID3D11Buffer>; 1],
+    blend_state: ID3D11BlendState,
+}
+
+impl BlurPipeline {
+    fn new(device: &ID3D11Device) -> Result<Self> {
+        let vertex = {
+            let raw_shader = RawShaderBytes::new(ShaderModule::Blur, ShaderTarget::Vertex)?;
+            create_vertex_shader(device, raw_shader.as_bytes())?
+        };
+        let fragment = {
+            let raw_shader = RawShaderBytes::new(ShaderModule::Blur, ShaderTarget::Fragment)?;
+            create_fragment_shader(device, raw_shader.as_bytes())?
+        };
+        let params = unsafe {
+            let desc = D3D11_BUFFER_DESC {
+                ByteWidth: std::mem::size_of::<BlurParams>() as u32,
+                Usage: D3D11_USAGE_DYNAMIC,
+                BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32,
+                CPUAccessFlags: D3D11_CPU_ACCESS_WRITE.0 as u32,
+                ..Default::default()
+            };
+            let mut buffer = None;
+            device.CreateBuffer(&desc, None, Some(&mut buffer))?;
+            [buffer]
+        };
+        let blend_state = unsafe {
+            let mut desc = D3D11_BLEND_DESC::default();
+            desc.RenderTarget[0].BlendEnable = false.into();
+            desc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL.0 as u8;
+            let mut state = None;
+            device.CreateBlendState(&desc, Some(&mut state))?;
+            state.unwrap()
+        };
+        Ok(Self {
+            vertex,
+            fragment,
+            params,
+            blend_state,
+        })
+    }
+
+    fn pass(
+        &self,
+        context: &ID3D11DeviceContext,
+        sampler: &[Option<ID3D11SamplerState>],
+        (source, source_width, source_height): (&[Option<ID3D11ShaderResourceView>; 1], u32, u32),
+        (target, target_width, target_height): (&[Option<ID3D11RenderTargetView>; 1], u32, u32),
+        direction: [f32; 2],
+        sigma: f32,
+    ) -> Result<()> {
+        update_buffer(
+            context,
+            self.params[0].as_ref().unwrap(),
+            &[BlurParams {
+                source_texel: [1.0 / source_width as f32, 1.0 / source_height as f32],
+                direction,
+                target_size: [target_width as f32, target_height as f32],
+                sigma,
+                _pad: 0,
+            }],
+        )?;
+        unsafe {
+            context.OMSetRenderTargets(Some(target), None);
+            context.RSSetViewports(Some(&[D3D11_VIEWPORT {
+                TopLeftX: 0.0,
+                TopLeftY: 0.0,
+                Width: target_width as f32,
+                Height: target_height as f32,
+                MinDepth: 0.0,
+                MaxDepth: 1.0,
+            }]));
+            context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            context.VSSetShader(&self.vertex, None);
+            context.PSSetShader(&self.fragment, None);
+            context.PSSetConstantBuffers(1, Some(&self.params));
+            context.PSSetShaderResources(0, Some(source));
+            context.PSSetSamplers(0, Some(sampler));
+            context.OMSetBlendState(&self.blend_state, None, 0xFFFFFFFF);
+            context.Draw(3, 0);
+            // Unbound, so it can be a target in the next pass.
+            context.PSSetShaderResources(0, Some(&[None]));
+            context.OMSetRenderTargets(None, None);
+        }
+        Ok(())
+    }
+}
+
+fn create_render_target_view(
+    device: &ID3D11Device,
+    texture: &ID3D11Texture2D,
+) -> Result<[Option<ID3D11RenderTargetView>; 1]> {
+    let mut view = None;
+    unsafe { device.CreateRenderTargetView(texture, None, Some(&mut view))? };
+    Ok([view])
+}
+
+/// The erase pass scales the frame down by the blur's coverage; the other adds the blurred
+/// frame by the same coverage, so the blur replaces it exactly, alpha included.
+fn create_blend_state_for_backdrop(device: &ID3D11Device, erase: bool) -> Result<ID3D11BlendState> {
+    let mut desc = D3D11_BLEND_DESC::default();
+    let target = &mut desc.RenderTarget[0];
+    target.BlendEnable = true.into();
+    target.BlendOp = D3D11_BLEND_OP_ADD;
+    target.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+    if erase {
+        target.SrcBlend = D3D11_BLEND_ZERO;
+        target.SrcBlendAlpha = D3D11_BLEND_ZERO;
+        target.DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+        target.DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+    } else {
+        target.SrcBlend = D3D11_BLEND_ONE;
+        target.SrcBlendAlpha = D3D11_BLEND_ONE;
+        target.DestBlend = D3D11_BLEND_ONE;
+        target.DestBlendAlpha = D3D11_BLEND_ONE;
+    }
+    target.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL.0 as u8;
+    unsafe {
+        let mut state = None;
+        device.CreateBlendState(&desc, Some(&mut state))?;
+        Ok(state.unwrap())
+    }
 }
 
 impl Drop for DirectXRenderer {
@@ -1410,6 +1741,9 @@ pub(crate) mod shader_resources {
         MonochromeSprite,
         PolychromeSprite,
         EmojiRasterization,
+        Blur,
+        Backdrop,
+        BackdropErase,
     }
 
     #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -1482,6 +1816,18 @@ pub(crate) mod shader_resources {
                 ShaderModule::EmojiRasterization => match target {
                     ShaderTarget::Vertex => EMOJI_RASTERIZATION_VERTEX_BYTES,
                     ShaderTarget::Fragment => EMOJI_RASTERIZATION_FRAGMENT_BYTES,
+                },
+                ShaderModule::Blur => match target {
+                    ShaderTarget::Vertex => BLUR_VERTEX_BYTES,
+                    ShaderTarget::Fragment => BLUR_FRAGMENT_BYTES,
+                },
+                ShaderModule::Backdrop => match target {
+                    ShaderTarget::Vertex => BACKDROP_VERTEX_BYTES,
+                    ShaderTarget::Fragment => BACKDROP_FRAGMENT_BYTES,
+                },
+                ShaderModule::BackdropErase => match target {
+                    ShaderTarget::Vertex => BACKDROP_ERASE_VERTEX_BYTES,
+                    ShaderTarget::Fragment => BACKDROP_ERASE_FRAGMENT_BYTES,
                 },
             };
             Self { inner: bytes }
@@ -1569,6 +1915,9 @@ pub(crate) mod shader_resources {
                 ShaderModule::MonochromeSprite => "monochrome_sprite",
                 ShaderModule::PolychromeSprite => "polychrome_sprite",
                 ShaderModule::EmojiRasterization => "emoji_rasterization",
+                ShaderModule::Blur => "blur",
+                ShaderModule::Backdrop => "backdrop",
+                ShaderModule::BackdropErase => "backdrop_erase",
             }
         }
     }

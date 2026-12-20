@@ -1,6 +1,7 @@
 use super::metal_atlas::MetalAtlas;
 use crate::{
-    AtlasTextureId, Background, Bounds, ContentMask, DevicePixels, MonochromeSprite, PaintSurface,
+    AtlasTextureId, BackdropBlur, Background, Bounds, ContentMask, DevicePixels, MonochromeSprite,
+    PaintSurface,
     Path, Point, PolychromeSprite, PrimitiveBatch, Quad, ScaledPixels, Scene, Shadow, Size,
     Surface, Underline, point, size,
 };
@@ -109,6 +110,11 @@ pub(crate) struct MetalRenderer {
     monochrome_sprites_pipeline_state: metal::RenderPipelineState,
     polychrome_sprites_pipeline_state: metal::RenderPipelineState,
     surfaces_pipeline_state: metal::RenderPipelineState,
+    blur_pipeline_state: metal::RenderPipelineState,
+    backdrop_pipeline_state: metal::RenderPipelineState,
+    backdrop_erase_pipeline_state: metal::RenderPipelineState,
+    // Made the first time a backdrop blur is drawn, and again at a new size.
+    blur_targets: Option<BlurTargets>,
     unit_vertices: metal::Buffer,
     #[allow(clippy::arc_with_non_send_sync)]
     instance_buffer_pool: Arc<Mutex<InstanceBufferPool>>,
@@ -143,6 +149,8 @@ impl MetalRenderer {
         layer.set_device(&device);
         layer.set_pixel_format(MTLPixelFormat::BGRA8Unorm);
         layer.set_opaque(false);
+        // A backdrop blur copies what is drawn so far out of the drawable.
+        layer.set_framebuffer_only(false);
         layer.set_maximum_drawable_count(3);
         unsafe {
             let _: () = msg_send![&*layer, setAllowsNextDrawableTimeout: NO];
@@ -249,6 +257,39 @@ impl MetalRenderer {
             MTLPixelFormat::BGRA8Unorm,
         );
 
+        let blur_pipeline_state = build_blur_pipeline_state(
+            &device,
+            &library,
+            "blur",
+            "blur_vertex",
+            "blur_fragment",
+            MTLPixelFormat::BGRA8Unorm,
+            None,
+        );
+        // The erase pass scales the frame down by the blur's coverage; the other adds the
+        // blurred frame by the same coverage, so the blur replaces it exactly, alpha included.
+        let backdrop_erase_pipeline_state = build_blur_pipeline_state(
+            &device,
+            &library,
+            "backdrop_erase",
+            "backdrop_vertex",
+            "backdrop_erase_fragment",
+            MTLPixelFormat::BGRA8Unorm,
+            Some((
+                metal::MTLBlendFactor::Zero,
+                metal::MTLBlendFactor::OneMinusSourceAlpha,
+            )),
+        );
+        let backdrop_pipeline_state = build_blur_pipeline_state(
+            &device,
+            &library,
+            "backdrop",
+            "backdrop_vertex",
+            "backdrop_fragment",
+            MTLPixelFormat::BGRA8Unorm,
+            Some((metal::MTLBlendFactor::One, metal::MTLBlendFactor::One)),
+        );
+
         let command_queue = device.new_command_queue();
         let sprite_atlas = Arc::new(MetalAtlas::new(device.clone()));
         let core_video_texture_cache =
@@ -267,6 +308,10 @@ impl MetalRenderer {
             monochrome_sprites_pipeline_state,
             polychrome_sprites_pipeline_state,
             surfaces_pipeline_state,
+            blur_pipeline_state,
+            backdrop_pipeline_state,
+            backdrop_erase_pipeline_state,
+            blur_targets: None,
             unit_vertices,
             instance_buffer_pool,
             sprite_atlas,
@@ -522,6 +567,34 @@ impl MetalRenderer {
                     viewport_size,
                     command_encoder,
                 ),
+                PrimitiveBatch::BackdropBlurs(blurs) => {
+                    command_encoder.end_encoding();
+
+                    let blurred = blurs.first().and_then(|blur| {
+                        self.blur_frame(blur.blur_radius.0, drawable, command_buffer)
+                    });
+
+                    command_encoder = new_command_encoder(
+                        command_buffer,
+                        drawable,
+                        viewport_size,
+                        |color_attachment| {
+                            color_attachment.set_load_action(metal::MTLLoadAction::Load);
+                        },
+                    );
+
+                    match blurred {
+                        Some(blurred) => self.draw_backdrop_blurs(
+                            blurs,
+                            &blurred,
+                            instance_buffer,
+                            &mut instance_offset,
+                            viewport_size,
+                            command_encoder,
+                        ),
+                        None => true,
+                    }
+                }
             };
             if !ok {
                 command_encoder.end_encoding();
@@ -545,6 +618,173 @@ impl MetalRenderer {
             length: instance_offset as NSUInteger,
         });
         Ok(command_buffer.to_owned())
+    }
+
+    /// Copies the frame drawn so far and blurs the copy at a fraction of its size: halved until
+    /// a texel is about half the blur's reach, then blurred there across and down. Returns the
+    /// blurred texture, to be drawn back by `draw_backdrop_blurs`.
+    fn blur_frame(
+        &mut self,
+        sigma: f32,
+        drawable: &metal::MetalDrawableRef,
+        command_buffer: &metal::CommandBufferRef,
+    ) -> Option<metal::Texture> {
+        let frame = drawable.texture();
+        let (width, height) = (frame.width(), frame.height());
+        if width == 0 || height == 0 {
+            return None;
+        }
+        if self
+            .blur_targets
+            .as_ref()
+            .is_none_or(|targets| targets.width != width || targets.height != height)
+        {
+            self.blur_targets = Some(BlurTargets::new(&self.device, width, height));
+        }
+        let targets = self.blur_targets.as_ref()?;
+
+        let blit = command_buffer.new_blit_command_encoder();
+        blit.copy_from_texture(
+            frame,
+            0,
+            0,
+            metal::MTLOrigin { x: 0, y: 0, z: 0 },
+            metal::MTLSize {
+                width,
+                height,
+                depth: 1,
+            },
+            &targets.snapshot,
+            0,
+            0,
+            metal::MTLOrigin { x: 0, y: 0, z: 0 },
+        );
+        blit.end_encoding();
+
+        let sigma = sigma.max(0.5);
+        let levels = blur_levels(sigma);
+        let mut source: &metal::TextureRef = &targets.snapshot;
+        for (level, _) in &targets.levels[..levels] {
+            self.blur_pass(command_buffer, source, level, [0., 0.], 0.);
+            source = &**level;
+        }
+        let (level, scratch) = &targets.levels[levels - 1];
+        let level_sigma = sigma / (1u32 << levels) as f32;
+        self.blur_pass(command_buffer, level, scratch, [1., 0.], level_sigma);
+        self.blur_pass(command_buffer, scratch, level, [0., 1.], level_sigma);
+        Some(level.clone())
+    }
+
+    /// Draws one full-target triangle that halves (no direction) or blurs `source` into `target`.
+    fn blur_pass(
+        &self,
+        command_buffer: &metal::CommandBufferRef,
+        source: &metal::TextureRef,
+        target: &metal::TextureRef,
+        direction: [f32; 2],
+        sigma: f32,
+    ) {
+        let render_pass_descriptor = metal::RenderPassDescriptor::new();
+        let color_attachment = render_pass_descriptor
+            .color_attachments()
+            .object_at(0)
+            .unwrap();
+        color_attachment.set_texture(Some(target));
+        color_attachment.set_load_action(metal::MTLLoadAction::DontCare);
+        color_attachment.set_store_action(metal::MTLStoreAction::Store);
+        let command_encoder = command_buffer.new_render_command_encoder(render_pass_descriptor);
+        command_encoder.set_viewport(metal::MTLViewport {
+            originX: 0.0,
+            originY: 0.0,
+            width: target.width() as f64,
+            height: target.height() as f64,
+            znear: 0.0,
+            zfar: 1.0,
+        });
+        command_encoder.set_render_pipeline_state(&self.blur_pipeline_state);
+        let params = BlurParams {
+            texel_x: 1. / source.width() as f32,
+            texel_y: 1. / source.height() as f32,
+            direction_x: direction[0],
+            direction_y: direction[1],
+            sigma,
+        };
+        command_encoder.set_fragment_bytes(
+            BackdropBlurInputIndex::Params as u64,
+            mem::size_of_val(&params) as u64,
+            &params as *const BlurParams as *const _,
+        );
+        command_encoder.set_fragment_texture(BackdropBlurInputIndex::Texture as u64, Some(source));
+        command_encoder.draw_primitives(metal::MTLPrimitiveType::Triangle, 0, 3);
+        command_encoder.end_encoding();
+    }
+
+    /// Puts the blurred frame back inside each blur's rounded bounds, in place of the sharp one.
+    fn draw_backdrop_blurs(
+        &self,
+        blurs: &[BackdropBlur],
+        blurred: &metal::TextureRef,
+        instance_buffer: &mut InstanceBuffer,
+        instance_offset: &mut usize,
+        viewport_size: Size<DevicePixels>,
+        command_encoder: &metal::RenderCommandEncoderRef,
+    ) -> bool {
+        if blurs.is_empty() {
+            return true;
+        }
+        align_offset(instance_offset);
+        let blur_bytes_len = mem::size_of_val(blurs);
+        let next_offset = *instance_offset + blur_bytes_len;
+        if next_offset > instance_buffer.size {
+            return false;
+        }
+        unsafe {
+            let buffer_contents =
+                (instance_buffer.metal_buffer.contents() as *mut u8).add(*instance_offset);
+            ptr::copy_nonoverlapping(blurs.as_ptr() as *const u8, buffer_contents, blur_bytes_len);
+        }
+
+        for pipeline_state in [
+            &self.backdrop_erase_pipeline_state,
+            &self.backdrop_pipeline_state,
+        ] {
+            command_encoder.set_render_pipeline_state(pipeline_state);
+            command_encoder.set_vertex_buffer(
+                BackdropBlurInputIndex::Vertices as u64,
+                Some(&self.unit_vertices),
+                0,
+            );
+            command_encoder.set_vertex_buffer(
+                BackdropBlurInputIndex::Blurs as u64,
+                Some(&instance_buffer.metal_buffer),
+                *instance_offset as u64,
+            );
+            command_encoder.set_fragment_buffer(
+                BackdropBlurInputIndex::Blurs as u64,
+                Some(&instance_buffer.metal_buffer),
+                *instance_offset as u64,
+            );
+            command_encoder.set_vertex_bytes(
+                BackdropBlurInputIndex::ViewportSize as u64,
+                mem::size_of_val(&viewport_size) as u64,
+                &viewport_size as *const Size<DevicePixels> as *const _,
+            );
+            command_encoder.set_fragment_bytes(
+                BackdropBlurInputIndex::ViewportSize as u64,
+                mem::size_of_val(&viewport_size) as u64,
+                &viewport_size as *const Size<DevicePixels> as *const _,
+            );
+            command_encoder
+                .set_fragment_texture(BackdropBlurInputIndex::Texture as u64, Some(blurred));
+            command_encoder.draw_primitives_instanced(
+                metal::MTLPrimitiveType::Triangle,
+                0,
+                6,
+                blurs.len() as u64,
+            );
+        }
+        *instance_offset = next_offset;
+        true
     }
 
     fn draw_paths_to_intermediate(
@@ -1290,6 +1530,94 @@ fn build_path_rasterization_pipeline_state(
         .expect("could not create render pipeline state")
 }
 
+/// A pipeline for the backdrop blur: no blending for its passes, or the given source and
+/// destination factors (the same for colour and alpha) for drawing it back.
+fn build_blur_pipeline_state(
+    device: &metal::DeviceRef,
+    library: &metal::LibraryRef,
+    label: &str,
+    vertex_fn_name: &str,
+    fragment_fn_name: &str,
+    pixel_format: metal::MTLPixelFormat,
+    blend: Option<(metal::MTLBlendFactor, metal::MTLBlendFactor)>,
+) -> metal::RenderPipelineState {
+    let vertex_fn = library
+        .get_function(vertex_fn_name, None)
+        .expect("error locating vertex function");
+    let fragment_fn = library
+        .get_function(fragment_fn_name, None)
+        .expect("error locating fragment function");
+
+    let descriptor = metal::RenderPipelineDescriptor::new();
+    descriptor.set_label(label);
+    descriptor.set_vertex_function(Some(vertex_fn.as_ref()));
+    descriptor.set_fragment_function(Some(fragment_fn.as_ref()));
+    let color_attachment = descriptor.color_attachments().object_at(0).unwrap();
+    color_attachment.set_pixel_format(pixel_format);
+    if let Some((source, destination)) = blend {
+        color_attachment.set_blending_enabled(true);
+        color_attachment.set_rgb_blend_operation(metal::MTLBlendOperation::Add);
+        color_attachment.set_alpha_blend_operation(metal::MTLBlendOperation::Add);
+        color_attachment.set_source_rgb_blend_factor(source);
+        color_attachment.set_source_alpha_blend_factor(source);
+        color_attachment.set_destination_rgb_blend_factor(destination);
+        color_attachment.set_destination_alpha_blend_factor(destination);
+    } else {
+        color_attachment.set_blending_enabled(false);
+    }
+
+    device
+        .new_render_pipeline_state(&descriptor)
+        .expect("could not create render pipeline state")
+}
+
+/// How many times to halve the frame before blurring it: until a texel is about half the
+/// blur's standard deviation, at least once.
+fn blur_levels(sigma: f32) -> usize {
+    ((sigma / 2.0).log2().floor() as i32).clamp(1, BLUR_MAX_LEVELS as i32) as usize
+}
+
+const BLUR_MAX_LEVELS: usize = 5;
+
+/// The textures a backdrop blur works in: a copy of the frame, and each halving of it with a
+/// scratch texture of the same size for the Gaussian's first pass.
+struct BlurTargets {
+    width: u64,
+    height: u64,
+    snapshot: metal::Texture,
+    levels: Vec<(metal::Texture, metal::Texture)>,
+}
+
+impl BlurTargets {
+    fn new(device: &metal::DeviceRef, width: u64, height: u64) -> Self {
+        let texture = |width: u64, height: u64| {
+            let descriptor = metal::TextureDescriptor::new();
+            descriptor.set_width(width);
+            descriptor.set_height(height);
+            descriptor.set_pixel_format(MTLPixelFormat::BGRA8Unorm);
+            descriptor.set_storage_mode(metal::MTLStorageMode::Private);
+            descriptor.set_usage(
+                metal::MTLTextureUsage::RenderTarget | metal::MTLTextureUsage::ShaderRead,
+            );
+            device.new_texture(&descriptor)
+        };
+        let snapshot = texture(width, height);
+        let mut levels = Vec::with_capacity(BLUR_MAX_LEVELS);
+        let (mut level_width, mut level_height) = (width, height);
+        for _ in 0..BLUR_MAX_LEVELS {
+            level_width = level_width.div_ceil(2).max(1);
+            level_height = level_height.div_ceil(2).max(1);
+            levels.push((texture(level_width, level_height), texture(level_width, level_height)));
+        }
+        Self {
+            width,
+            height,
+            snapshot,
+            levels,
+        }
+    }
+}
+
 // Align to multiples of 256 make Metal happy.
 fn align_offset(offset: &mut usize) {
     *offset = (*offset).div_ceil(256) * 256;
@@ -1333,6 +1661,27 @@ enum SurfaceInputIndex {
     TextureSize = 3,
     YTexture = 4,
     CbCrTexture = 5,
+}
+
+#[repr(C)]
+enum BackdropBlurInputIndex {
+    Vertices = 0,
+    Blurs = 1,
+    ViewportSize = 2,
+    Params = 3,
+    Texture = 4,
+}
+
+/// What a backdrop blur pass needs: one source texel, the direction to blur in (none to
+/// halve), and the Gaussian's standard deviation in source texels.
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct BlurParams {
+    pub texel_x: f32,
+    pub texel_y: f32,
+    pub direction_x: f32,
+    pub direction_y: f32,
+    pub sigma: f32,
 }
 
 #[repr(C)]

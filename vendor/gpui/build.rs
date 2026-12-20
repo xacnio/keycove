@@ -144,6 +144,9 @@ mod macos {
             "SurfaceInputIndex".into(),
             "SurfaceBounds".into(),
             "TransformationMatrix".into(),
+            "BackdropBlur".into(),
+            "BackdropBlurInputIndex".into(),
+            "BlurParams".into(),
         ]);
         config.no_includes = true;
         config.enumeration.prefix_with_name = true;
@@ -295,6 +298,9 @@ mod windows {
             "underline",
             "monochrome_sprite",
             "polychrome_sprite",
+            "blur",
+            "backdrop",
+            "backdrop_erase",
         ];
 
         let rust_binding_path = format!("{}/shaders_bytes.rs", out_dir);

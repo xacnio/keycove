@@ -22,6 +22,9 @@ keycove-pdf = { path = "crates/keycove-pdf" }
 [patch.crates-io]
 # Shotcove's GPUI 0.2.2 with its startup, memory and window-control fixes.
 gpui = { path = "vendor/gpui" }
+# gpui-component 0.5.1 with its popovers (menus, context menus) drawn as frosted glass, like the
+# app's own floating panes: `StyledExt::popover_style`.
+gpui-component = { path = "vendor/gpui-component" }
 # xattr 0.2.3 (under GPUI's tar support) with ENOATTR as ENODATA: newer libc dropped the alias on
 # Linux, which broke the Linux build.
 xattr = { path = "vendor/xattr" }

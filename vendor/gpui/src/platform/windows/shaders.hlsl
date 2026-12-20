@@ -1180,3 +1180,111 @@ float4 polychrome_sprite_fragment(PolychromeSpriteFragmentInput input): SV_Targe
     color.a *= sprite.opacity * saturate(0.5 - distance);
     return color;
 }
+
+/*
+**
+**              Backdrop blur
+**
+*/
+
+// A copy of the frame is halved a few times (each halving a 2x2 box filter), blurred there
+// with a separable Gaussian, and drawn back inside the element's rounded bounds.
+
+cbuffer BlurParams: register(b1) {
+    // One texel of the source texture, in texture coordinates.
+    float2 blur_source_texel;
+    // (1, 0) or (0, 1) for a Gaussian pass; (0, 0) to halve.
+    float2 blur_direction;
+    float2 blur_target_size;
+    // The Gaussian's standard deviation, in source texels.
+    float blur_sigma;
+    uint blur_pad;
+};
+
+struct BlurVertexOutput {
+    float4 position: SV_Position;
+    float2 uv: TEXCOORD0;
+};
+
+// One triangle that covers the whole target.
+BlurVertexOutput blur_vertex(uint vertex_id: SV_VertexID) {
+    float2 uv = float2(float((vertex_id << 1) & 2u), float(vertex_id & 2u));
+    BlurVertexOutput output;
+    output.position = float4(uv * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
+    output.uv = uv;
+    return output;
+}
+
+float4 blur_fragment(BlurVertexOutput input): SV_Target {
+    if (blur_direction.x == 0.0 && blur_direction.y == 0.0) {
+        // Halfway between four source texels: the linear filter averages them.
+        return t_sprite.SampleLevel(s_sprite, input.uv, 0);
+    }
+    int reach = min(int(ceil(blur_sigma * 3.0)), 48);
+    float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+    float total = 0.0;
+    [loop]
+    for (int i = -reach; i <= reach; i++) {
+        float offset = float(i);
+        float weight = exp(-(offset * offset) / (2.0 * blur_sigma * blur_sigma));
+        float2 uv = input.uv + blur_direction * blur_source_texel * offset;
+        sum += weight * t_sprite.SampleLevel(s_sprite, uv, 0);
+        total += weight;
+    }
+    return sum / total;
+}
+
+struct BackdropBlur {
+    uint order;
+    float blur_radius;
+    Bounds bounds;
+    Corners corner_radii;
+    Bounds content_mask;
+    float opacity;
+    uint pad;
+};
+
+struct BackdropVertexOutput {
+    nointerpolation uint blur_id: TEXCOORD0;
+    float4 position: SV_Position;
+    float4 clip_distance: SV_ClipDistance;
+};
+
+struct BackdropFragmentInput {
+    nointerpolation uint blur_id: TEXCOORD0;
+    float4 position: SV_Position;
+};
+
+StructuredBuffer<BackdropBlur> backdrop_blurs: register(t1);
+
+BackdropVertexOutput backdrop_vertex(uint vertex_id: SV_VertexID, uint blur_id: SV_InstanceID) {
+    float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
+    BackdropBlur blur = backdrop_blurs[blur_id];
+    BackdropVertexOutput output;
+    output.blur_id = blur_id;
+    output.position = to_device_position(unit_vertex, blur.bounds);
+    output.clip_distance = distance_from_clip_rect(unit_vertex, blur.bounds, blur.content_mask);
+    return output;
+}
+
+// How much of the blur covers this pixel: inside the rounded bounds, faded with the element.
+float backdrop_coverage(BackdropFragmentInput input) {
+    BackdropBlur blur = backdrop_blurs[input.blur_id];
+    float distance = quad_sdf(input.position.xy, blur.bounds, blur.corner_radii);
+    return blur.opacity * saturate(0.5 - distance);
+}
+
+// Adds the blurred frame where the erase pass made room for it.
+float4 backdrop_fragment(BackdropFragmentInput input): SV_Target {
+    float4 blurred = t_sprite.SampleLevel(s_sprite, input.position.xy / global_viewport_size, 0);
+    return blurred * backdrop_coverage(input);
+}
+
+BackdropVertexOutput backdrop_erase_vertex(uint vertex_id: SV_VertexID, uint blur_id: SV_InstanceID) {
+    return backdrop_vertex(vertex_id, blur_id);
+}
+
+// Takes away as much of the sharp frame as the blur will replace.
+float4 backdrop_erase_fragment(BackdropFragmentInput input): SV_Target {
+    return float4(0.0, 0.0, 0.0, backdrop_coverage(input));
+}

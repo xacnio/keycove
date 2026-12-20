@@ -3,7 +3,8 @@
 
 use super::{BladeAtlas, BladeContext};
 use crate::{
-    Background, Bounds, DevicePixels, GpuSpecs, MonochromeSprite, Path, Point, PolychromeSprite,
+    BackdropBlur, Background, Bounds, DevicePixels, GpuSpecs, MonochromeSprite, Path, Point,
+    PolychromeSprite,
     PrimitiveBatch, Quad, ScaledPixels, Scene, Shadow, Size, Underline,
 };
 use blade_graphics as gpu;
@@ -107,6 +108,32 @@ struct ShaderSurfacesData {
     s_surface: gpu::Sampler,
 }
 
+/// What a backdrop blur pass needs: one source texel, the direction to blur in (none to
+/// halve), and the Gaussian's standard deviation in source texels.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct BlurParams {
+    texel: [f32; 2],
+    direction: [f32; 2],
+    sigma: f32,
+    pad: [u32; 3],
+}
+
+#[derive(blade_macros::ShaderData)]
+struct ShaderBlurData {
+    blur_params: BlurParams,
+    t_blur: gpu::TextureView,
+    s_blur: gpu::Sampler,
+}
+
+#[derive(blade_macros::ShaderData)]
+struct ShaderBackdropData {
+    globals: GlobalParams,
+    t_blur: gpu::TextureView,
+    s_blur: gpu::Sampler,
+    b_backdrop_blurs: gpu::BufferPiece,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[repr(C)]
 struct PathSprite {
@@ -131,6 +158,9 @@ struct BladePipelines {
     mono_sprites: gpu::RenderPipeline,
     poly_sprites: gpu::RenderPipeline,
     surfaces: gpu::RenderPipeline,
+    blur: gpu::RenderPipeline,
+    backdrop: gpu::RenderPipeline,
+    backdrop_erase: gpu::RenderPipeline,
 }
 
 impl BladePipelines {
@@ -153,6 +183,8 @@ impl BladePipelines {
         shader.check_struct_size::<Underline>();
         shader.check_struct_size::<MonochromeSprite>();
         shader.check_struct_size::<PolychromeSprite>();
+        shader.check_struct_size::<BlurParams>();
+        shader.check_struct_size::<BackdropBlur>();
 
         // See https://apoorvaj.io/alpha-compositing-opengl-blending-and-premultiplied-alpha/
         let blend_mode = match surface_info.alpha {
@@ -300,6 +332,66 @@ impl BladePipelines {
                 color_targets,
                 multisample_state: gpu::MultisampleState::default(),
             }),
+            blur: gpu.create_render_pipeline(gpu::RenderPipelineDesc {
+                name: "blur",
+                data_layouts: &[&ShaderBlurData::layout()],
+                vertex: shader.at("vs_blur"),
+                vertex_fetches: &[],
+                primitive: gpu::PrimitiveState {
+                    topology: gpu::PrimitiveTopology::TriangleList,
+                    ..Default::default()
+                },
+                depth_stencil: None,
+                fragment: Some(shader.at("fs_blur")),
+                color_targets: &[gpu::ColorTargetState {
+                    format: surface_info.format,
+                    blend: None,
+                    write_mask: gpu::ColorWrites::default(),
+                }],
+                multisample_state: gpu::MultisampleState::default(),
+            }),
+            // The erase pass scales the frame down by the blur's coverage; the other adds the
+            // blurred frame by the same coverage, so the blur replaces it exactly, alpha
+            // included.
+            backdrop_erase: gpu.create_render_pipeline(gpu::RenderPipelineDesc {
+                name: "backdrop_erase",
+                data_layouts: &[&ShaderBackdropData::layout()],
+                vertex: shader.at("vs_backdrop"),
+                vertex_fetches: &[],
+                primitive: gpu::PrimitiveState {
+                    topology: gpu::PrimitiveTopology::TriangleStrip,
+                    ..Default::default()
+                },
+                depth_stencil: None,
+                fragment: Some(shader.at("fs_backdrop_erase")),
+                color_targets: &[gpu::ColorTargetState {
+                    format: surface_info.format,
+                    blend: Some(gpu::BlendState {
+                        color: ERASE,
+                        alpha: ERASE,
+                    }),
+                    write_mask: gpu::ColorWrites::default(),
+                }],
+                multisample_state: gpu::MultisampleState::default(),
+            }),
+            backdrop: gpu.create_render_pipeline(gpu::RenderPipelineDesc {
+                name: "backdrop",
+                data_layouts: &[&ShaderBackdropData::layout()],
+                vertex: shader.at("vs_backdrop"),
+                vertex_fetches: &[],
+                primitive: gpu::PrimitiveState {
+                    topology: gpu::PrimitiveTopology::TriangleStrip,
+                    ..Default::default()
+                },
+                depth_stencil: None,
+                fragment: Some(shader.at("fs_backdrop")),
+                color_targets: &[gpu::ColorTargetState {
+                    format: surface_info.format,
+                    blend: Some(gpu::BlendState::ADDITIVE),
+                    write_mask: gpu::ColorWrites::default(),
+                }],
+                multisample_state: gpu::MultisampleState::default(),
+            }),
         }
     }
 
@@ -312,6 +404,73 @@ impl BladePipelines {
         gpu.destroy_render_pipeline(&mut self.mono_sprites);
         gpu.destroy_render_pipeline(&mut self.poly_sprites);
         gpu.destroy_render_pipeline(&mut self.surfaces);
+        gpu.destroy_render_pipeline(&mut self.blur);
+        gpu.destroy_render_pipeline(&mut self.backdrop);
+        gpu.destroy_render_pipeline(&mut self.backdrop_erase);
+    }
+}
+
+/// Takes away as much of the target as the source's alpha says.
+const ERASE: gpu::BlendComponent = gpu::BlendComponent {
+    src_factor: gpu::BlendFactor::Zero,
+    dst_factor: gpu::BlendFactor::OneMinusSrcAlpha,
+    operation: gpu::BlendOperation::Add,
+};
+
+/// How many times to halve the frame before blurring it: until a texel is about half the
+/// blur's standard deviation, at least once.
+fn blur_levels(sigma: f32) -> usize {
+    ((sigma / 2.0).log2().floor() as i32).clamp(1, BLUR_MAX_LEVELS as i32) as usize
+}
+
+const BLUR_MAX_LEVELS: usize = 5;
+
+/// The textures a backdrop blur works in: a copy of the frame, and each halving of it with a
+/// scratch texture of the same size for the Gaussian's first pass.
+struct BlurTargets {
+    size: gpu::Extent,
+    snapshot: (gpu::Texture, gpu::TextureView),
+    levels: Vec<BlurLevel>,
+}
+
+struct BlurLevel {
+    size: gpu::Extent,
+    texture: (gpu::Texture, gpu::TextureView),
+    scratch: (gpu::Texture, gpu::TextureView),
+}
+
+impl BlurTargets {
+    fn new(gpu: &gpu::Context, format: gpu::TextureFormat, size: gpu::Extent) -> Self {
+        let snapshot = create_path_intermediate_texture(gpu, format, size.width, size.height);
+        let mut levels = Vec::with_capacity(BLUR_MAX_LEVELS);
+        let (mut width, mut height) = (size.width, size.height);
+        for _ in 0..BLUR_MAX_LEVELS {
+            width = width.div_ceil(2).max(1);
+            height = height.div_ceil(2).max(1);
+            levels.push(BlurLevel {
+                size: gpu::Extent {
+                    width,
+                    height,
+                    depth: 1,
+                },
+                texture: create_path_intermediate_texture(gpu, format, width, height),
+                scratch: create_path_intermediate_texture(gpu, format, width, height),
+            });
+        }
+        Self {
+            size,
+            snapshot,
+            levels,
+        }
+    }
+
+    fn destroy(&self, gpu: &gpu::Context) {
+        let textures = std::iter::once(&self.snapshot)
+            .chain(self.levels.iter().flat_map(|level| [&level.texture, &level.scratch]));
+        for (texture, view) in textures {
+            gpu.destroy_texture_view(*view);
+            gpu.destroy_texture(*texture);
+        }
     }
 }
 
@@ -341,6 +500,9 @@ pub struct BladeRenderer {
     path_intermediate_msaa_texture: Option<gpu::Texture>,
     path_intermediate_msaa_texture_view: Option<gpu::TextureView>,
     rendering_parameters: RenderingParameters,
+    // Made the first time a backdrop blur is drawn, and again at a new size.
+    blur_targets: Option<BlurTargets>,
+    blur_sampler: gpu::Sampler,
 }
 
 impl BladeRenderer {
@@ -351,7 +513,8 @@ impl BladeRenderer {
     ) -> anyhow::Result<Self> {
         let surface_config = gpu::SurfaceConfig {
             size: config.size,
-            usage: gpu::TextureUsage::TARGET,
+            // A backdrop blur copies what is drawn so far out of the frame.
+            usage: gpu::TextureUsage::TARGET | gpu::TextureUsage::COPY,
             display_sync: gpu::DisplaySync::Recent,
             color_space: gpu::ColorSpace::Srgb,
             allow_exclusive_full_screen: false,
@@ -380,6 +543,15 @@ impl BladeRenderer {
         let atlas = Arc::new(BladeAtlas::new(&context.gpu));
         let atlas_sampler = context.gpu.create_sampler(gpu::SamplerDesc {
             name: "path rasterization sampler",
+            mag_filter: gpu::FilterMode::Linear,
+            min_filter: gpu::FilterMode::Linear,
+            ..Default::default()
+        });
+
+        // Clamped, so the blur does not wrap round the frame's edges.
+        let blur_sampler = context.gpu.create_sampler(gpu::SamplerDesc {
+            name: "backdrop blur sampler",
+            address_modes: [gpu::AddressMode::ClampToEdge; 3],
             mag_filter: gpu::FilterMode::Linear,
             min_filter: gpu::FilterMode::Linear,
             ..Default::default()
@@ -427,6 +599,8 @@ impl BladeRenderer {
             path_intermediate_msaa_texture,
             path_intermediate_msaa_texture_view,
             rendering_parameters,
+            blur_targets: None,
+            blur_sampler,
         })
     }
 
@@ -508,6 +682,9 @@ impl BladeRenderer {
                 .unzip();
             self.path_intermediate_msaa_texture = path_intermediate_msaa_texture;
             self.path_intermediate_msaa_texture_view = path_intermediate_msaa_texture_view;
+            if let Some(targets) = self.blur_targets.take() {
+                targets.destroy(&self.gpu);
+            }
         }
     }
 
@@ -518,6 +695,9 @@ impl BladeRenderer {
             self.gpu
                 .reconfigure_surface(&mut self.surface, self.surface_config);
             self.pipelines.destroy(&self.gpu);
+            if let Some(targets) = self.blur_targets.take() {
+                targets.destroy(&self.gpu);
+            }
             self.pipelines = BladePipelines::new(
                 &self.gpu,
                 self.surface.info(),
@@ -638,6 +818,79 @@ impl BladeRenderer {
         if let Some(msaa_view) = self.path_intermediate_msaa_texture_view {
             self.gpu.destroy_texture_view(msaa_view);
         }
+        if let Some(targets) = self.blur_targets.take() {
+            targets.destroy(&self.gpu);
+        }
+        self.gpu.destroy_sampler(self.blur_sampler);
+    }
+
+    /// Copies the frame drawn so far and blurs the copy at a fraction of its size: halved until
+    /// a texel is about half the blur's reach, then blurred there across and down. Returns the
+    /// blurred texture, to be drawn back in place of the sharp frame.
+    fn blur_frame(&mut self, frame: gpu::Texture, sigma: f32) -> gpu::TextureView {
+        let size = self.surface_config.size;
+        if self
+            .blur_targets
+            .as_ref()
+            .is_none_or(|targets| targets.size != size)
+        {
+            if let Some(targets) = self.blur_targets.take() {
+                self.wait_for_gpu();
+                targets.destroy(&self.gpu);
+            }
+            self.blur_targets = Some(BlurTargets::new(
+                &self.gpu,
+                self.surface.info().format,
+                size,
+            ));
+        }
+        let targets = self.blur_targets.as_ref().unwrap();
+
+        self.command_encoder.init_texture(targets.snapshot.0);
+        for level in &targets.levels {
+            self.command_encoder.init_texture(level.texture.0);
+            self.command_encoder.init_texture(level.scratch.0);
+        }
+        if let mut transfer = self.command_encoder.transfer("backdrop copy") {
+            transfer.copy_texture_to_texture(frame.into(), targets.snapshot.0.into(), size);
+        }
+
+        let sigma = sigma.max(0.5);
+        let levels = blur_levels(sigma);
+        let mut source = (targets.snapshot.1, size);
+        for level in &targets.levels[..levels] {
+            blur_pass(
+                &mut self.command_encoder,
+                &self.pipelines.blur,
+                self.blur_sampler,
+                source,
+                level.texture.1,
+                [0.0, 0.0],
+                0.0,
+            );
+            source = (level.texture.1, level.size);
+        }
+        let level = &targets.levels[levels - 1];
+        let level_sigma = sigma / (1u32 << levels) as f32;
+        blur_pass(
+            &mut self.command_encoder,
+            &self.pipelines.blur,
+            self.blur_sampler,
+            (level.texture.1, level.size),
+            level.scratch.1,
+            [1.0, 0.0],
+            level_sigma,
+        );
+        blur_pass(
+            &mut self.command_encoder,
+            &self.pipelines.blur,
+            self.blur_sampler,
+            (level.scratch.1, level.size),
+            level.texture.1,
+            [0.0, 1.0],
+            level_sigma,
+        );
+        level.texture.1
     }
 
     pub fn draw(&mut self, scene: &Scene) {
@@ -813,6 +1066,38 @@ impl BladeRenderer {
                     );
                     encoder.draw(0, 4, 0, sprites.len() as u32);
                 }
+                PrimitiveBatch::BackdropBlurs(blurs) => {
+                    let Some(blur) = blurs.first() else {
+                        continue;
+                    };
+                    drop(pass);
+                    let blurred = self.blur_frame(frame.texture(), blur.blur_radius.0);
+                    pass = self.command_encoder.render(
+                        "main",
+                        gpu::RenderTargetSet {
+                            colors: &[gpu::RenderTarget {
+                                view: frame.texture_view(),
+                                init_op: gpu::InitOp::Load,
+                                finish_op: gpu::FinishOp::Store,
+                            }],
+                            depth_stencil: None,
+                        },
+                    );
+                    let instance_buf = unsafe { self.instance_belt.alloc_typed(blurs, &self.gpu) };
+                    for pipeline in [&self.pipelines.backdrop_erase, &self.pipelines.backdrop] {
+                        let mut encoder = pass.with(pipeline);
+                        encoder.bind(
+                            0,
+                            &ShaderBackdropData {
+                                globals,
+                                t_blur: blurred,
+                                s_blur: self.blur_sampler,
+                                b_backdrop_blurs: instance_buf,
+                            },
+                        );
+                        encoder.draw(0, 4, 0, blurs.len() as u32);
+                    }
+                }
                 PrimitiveBatch::Surfaces(surfaces) => {
                     let mut _encoder = pass.with(&self.pipelines.surfaces);
 
@@ -915,6 +1200,48 @@ impl BladeRenderer {
 
         self.wait_for_gpu();
         self.last_sync_point = Some(sync_point);
+    }
+}
+
+/// Draws one full-target triangle that halves (no direction) or blurs `source` into `target`.
+fn blur_pass(
+    command_encoder: &mut gpu::CommandEncoder,
+    pipeline: &gpu::RenderPipeline,
+    sampler: gpu::Sampler,
+    (source, source_size): (gpu::TextureView, gpu::Extent),
+    target: gpu::TextureView,
+    direction: [f32; 2],
+    sigma: f32,
+) {
+    if let mut pass = command_encoder.render(
+        "backdrop blur",
+        gpu::RenderTargetSet {
+            colors: &[gpu::RenderTarget {
+                view: target,
+                init_op: gpu::InitOp::DontCare,
+                finish_op: gpu::FinishOp::Store,
+            }],
+            depth_stencil: None,
+        },
+    ) {
+        let mut encoder = pass.with(pipeline);
+        encoder.bind(
+            0,
+            &ShaderBlurData {
+                blur_params: BlurParams {
+                    texel: [
+                        1.0 / source_size.width as f32,
+                        1.0 / source_size.height as f32,
+                    ],
+                    direction,
+                    sigma,
+                    pad: [0; 3],
+                },
+                t_blur: source,
+                s_blur: sampler,
+            },
+        );
+        encoder.draw(0, 3, 0, 1);
     }
 }
 

@@ -44,7 +44,9 @@ use util::ResultExt;
 
 use super::ImageCacheProvider;
 
-const DRAG_THRESHOLD: f64 = 2.;
+// Keycove: a press must move this far to start a drag, so a click with a slight wobble stays a
+// click (the item list's rows are draggable).
+const DRAG_THRESHOLD: f64 = 4.;
 const TOOLTIP_SHOW_DELAY: Duration = Duration::from_millis(500);
 const HOVERABLE_TOOLTIP_HIDE_DELAY: Duration = Duration::from_millis(500);
 

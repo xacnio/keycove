@@ -718,6 +718,100 @@ fragment float4 polychrome_sprite_fragment(
   return color;
 }
 
+// Backdrop blur: a copy of the frame is halved a few times (each halving a 2x2 box filter),
+// blurred there with a separable Gaussian, and drawn back inside the element's rounded bounds.
+
+struct BlurVertexOutput {
+  float4 position [[position]];
+  float2 uv;
+};
+
+// One triangle that covers the whole target.
+vertex BlurVertexOutput blur_vertex(uint vertex_id [[vertex_id]]) {
+  float2 uv = float2(float((vertex_id << 1) & 2u), float(vertex_id & 2u));
+  return BlurVertexOutput{float4(uv * float2(2., -2.) + float2(-1., 1.), 0., 1.), uv};
+}
+
+fragment float4 blur_fragment(
+    BlurVertexOutput input [[stage_in]],
+    constant BlurParams *params [[buffer(BackdropBlurInputIndex_Params)]],
+    texture2d<float> source [[texture(BackdropBlurInputIndex_Texture)]]) {
+  constexpr sampler blur_sampler(mag_filter::linear, min_filter::linear,
+                                 address::clamp_to_edge);
+  float2 direction = float2(params->direction_x, params->direction_y);
+  if (direction.x == 0. && direction.y == 0.) {
+    // Halfway between four source texels: the linear filter averages them.
+    return source.sample(blur_sampler, input.uv);
+  }
+  float2 texel = float2(params->texel_x, params->texel_y);
+  float sigma = params->sigma;
+  int reach = min(int(ceil(sigma * 3.)), 48);
+  float4 sum = float4(0.);
+  float total = 0.;
+  for (int i = -reach; i <= reach; i++) {
+    float offset = float(i);
+    float weight = exp(-(offset * offset) / (2. * sigma * sigma));
+    sum += weight * source.sample(blur_sampler, input.uv + direction * texel * offset);
+    total += weight;
+  }
+  return sum / total;
+}
+
+struct BackdropVertexOutput {
+  float4 position [[position]];
+  uint blur_id [[flat]];
+  float clip_distance [[clip_distance]][4];
+};
+
+struct BackdropFragmentInput {
+  float4 position [[position]];
+  uint blur_id [[flat]];
+};
+
+vertex BackdropVertexOutput backdrop_vertex(
+    uint unit_vertex_id [[vertex_id]], uint blur_id [[instance_id]],
+    constant float2 *unit_vertices [[buffer(BackdropBlurInputIndex_Vertices)]],
+    constant BackdropBlur *blurs [[buffer(BackdropBlurInputIndex_Blurs)]],
+    constant Size_DevicePixels *viewport_size
+    [[buffer(BackdropBlurInputIndex_ViewportSize)]]) {
+  float2 unit_vertex = unit_vertices[unit_vertex_id];
+  BackdropBlur blur = blurs[blur_id];
+  float4 device_position = to_device_position(unit_vertex, blur.bounds, viewport_size);
+  float4 clip_distance = distance_from_clip_rect(unit_vertex, blur.bounds,
+                                                 blur.content_mask.bounds);
+  return BackdropVertexOutput{
+      device_position,
+      blur_id,
+      {clip_distance.x, clip_distance.y, clip_distance.z, clip_distance.w}};
+}
+
+// How much of the blur covers this pixel: inside the rounded bounds, faded with the element.
+float backdrop_coverage(float2 position, BackdropBlur blur) {
+  float distance = quad_sdf(position, blur.bounds, blur.corner_radii);
+  return blur.opacity * saturate(0.5 - distance);
+}
+
+// Adds the blurred frame where the erase pass made room for it.
+fragment float4 backdrop_fragment(
+    BackdropFragmentInput input [[stage_in]],
+    constant BackdropBlur *blurs [[buffer(BackdropBlurInputIndex_Blurs)]],
+    constant Size_DevicePixels *viewport_size
+    [[buffer(BackdropBlurInputIndex_ViewportSize)]],
+    texture2d<float> blurred [[texture(BackdropBlurInputIndex_Texture)]]) {
+  constexpr sampler blur_sampler(mag_filter::linear, min_filter::linear,
+                                 address::clamp_to_edge);
+  float2 viewport = float2((float)viewport_size->width, (float)viewport_size->height);
+  float4 color = blurred.sample(blur_sampler, input.position.xy / viewport);
+  return color * backdrop_coverage(input.position.xy, blurs[input.blur_id]);
+}
+
+// Takes away as much of the sharp frame as the blur will replace.
+fragment float4 backdrop_erase_fragment(
+    BackdropFragmentInput input [[stage_in]],
+    constant BackdropBlur *blurs [[buffer(BackdropBlurInputIndex_Blurs)]]) {
+  return float4(0., 0., 0., backdrop_coverage(input.position.xy, blurs[input.blur_id]));
+}
+
 struct PathRasterizationVertexOutput {
   float4 position [[position]];
   float2 st_position;

@@ -1294,3 +1294,110 @@ fn fs_surface(input: SurfaceVarying) -> @location(0) vec4<f32> {
 
     return ycbcr_to_RGB * y_cb_cr;
 }
+
+// --- backdrop blur --- //
+
+// A copy of the frame is halved a few times (each halving a 2x2 box filter), blurred there
+// with a separable Gaussian, and drawn back inside the element's rounded bounds.
+
+struct BlurParams {
+    // One texel of the source texture, in texture coordinates.
+    texel: vec2<f32>,
+    // (1, 0) or (0, 1) for a Gaussian pass; (0, 0) to halve.
+    direction: vec2<f32>,
+    // The Gaussian's standard deviation, in source texels.
+    sigma: f32,
+    pad0: u32,
+    pad1: u32,
+    pad2: u32,
+}
+var<uniform> blur_params: BlurParams;
+var t_blur: texture_2d<f32>;
+var s_blur: sampler;
+
+struct BlurVarying {
+    @builtin(position) position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+}
+
+// One triangle that covers the whole target.
+@vertex
+fn vs_blur(@builtin(vertex_index) vertex_id: u32) -> BlurVarying {
+    let uv = vec2<f32>(f32((vertex_id << 1u) & 2u), f32(vertex_id & 2u));
+    var out = BlurVarying();
+    out.position = vec4<f32>(uv * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0), 0.0, 1.0);
+    out.uv = uv;
+    return out;
+}
+
+@fragment
+fn fs_blur(input: BlurVarying) -> @location(0) vec4<f32> {
+    if (blur_params.direction.x == 0.0 && blur_params.direction.y == 0.0) {
+        // Halfway between four source texels: the linear filter averages them.
+        return textureSampleLevel(t_blur, s_blur, input.uv, 0.0);
+    }
+    let sigma = blur_params.sigma;
+    let reach = min(i32(ceil(sigma * 3.0)), 48);
+    var sum = vec4<f32>(0.0);
+    var total = 0.0;
+    for (var i = -reach; i <= reach; i += 1) {
+        let offset = f32(i);
+        let weight = exp(-(offset * offset) / (2.0 * sigma * sigma));
+        let uv = input.uv + blur_params.direction * blur_params.texel * offset;
+        sum += weight * textureSampleLevel(t_blur, s_blur, uv, 0.0);
+        total += weight;
+    }
+    return sum / total;
+}
+
+struct BackdropBlur {
+    order: u32,
+    blur_radius: f32,
+    bounds: Bounds,
+    corner_radii: Corners,
+    content_mask: Bounds,
+    opacity: f32,
+    pad: u32,
+}
+var<storage, read> b_backdrop_blurs: array<BackdropBlur>;
+
+struct BackdropVarying {
+    @builtin(position) position: vec4<f32>,
+    @location(0) @interpolate(flat) blur_id: u32,
+    @location(1) clip_distances: vec4<f32>,
+}
+
+@vertex
+fn vs_backdrop(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) instance_id: u32) -> BackdropVarying {
+    let unit_vertex = vec2<f32>(f32(vertex_id & 1u), 0.5 * f32(vertex_id & 2u));
+    let blur = b_backdrop_blurs[instance_id];
+
+    var out = BackdropVarying();
+    out.position = to_device_position(unit_vertex, blur.bounds);
+    out.blur_id = instance_id;
+    out.clip_distances = distance_from_clip_rect(unit_vertex, blur.bounds, blur.content_mask);
+    return out;
+}
+
+// How much of the blur covers this pixel: inside the rounded bounds, faded with the element.
+fn backdrop_coverage(input: BackdropVarying) -> f32 {
+    if (any(input.clip_distances < vec4<f32>(0.0))) {
+        return 0.0;
+    }
+    let blur = b_backdrop_blurs[input.blur_id];
+    let distance = quad_sdf(input.position.xy, blur.bounds, blur.corner_radii);
+    return blur.opacity * saturate(0.5 - distance);
+}
+
+// Adds the blurred frame where the erase pass made room for it.
+@fragment
+fn fs_backdrop(input: BackdropVarying) -> @location(0) vec4<f32> {
+    let blurred = textureSampleLevel(t_blur, s_blur, input.position.xy / globals.viewport_size, 0.0);
+    return blurred * backdrop_coverage(input);
+}
+
+// Takes away as much of the sharp frame as the blur will replace.
+@fragment
+fn fs_backdrop_erase(input: BackdropVarying) -> @location(0) vec4<f32> {
+    return vec4<f32>(0.0, 0.0, 0.0, backdrop_coverage(input));
+}
