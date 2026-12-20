@@ -12,6 +12,16 @@ class TotpTest {
     private val sha512 = Totp(ascii("1234567890123456789012345678901234567890123456789012345678901234"), "HmacSHA512", 8, 30)
 
     @Test
+    fun groupsLikeThePhone() {
+        assertEquals("1234", Totp.groupCode("1234"))
+        assertEquals("123 456", Totp.groupCode("123456"))
+        assertEquals("123 4567", Totp.groupCode("1234567"))
+        assertEquals("1234 5678", Totp.groupCode("12345678"))
+        assertEquals("123 456 789", Totp.groupCode("123456789"))
+        assertEquals("123 456 7890", Totp.groupCode("1234567890"))
+    }
+
+    @Test
     fun rfc6238() {
         val cases = listOf(
             59L to listOf("94287082", "46119246", "90693936"),
@@ -32,5 +42,37 @@ class TotpTest {
         assertArrayEquals(ascii("12345678901234567890"), Totp.base32("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"))
         assertArrayEquals(ascii("foobar"), Totp.base32("mzxw6 ytboi======"))
         assertEquals(null, Totp.base32("not base32!"))
+    }
+
+    @Test
+    fun parsedFieldsFromThePhone() {
+        // "12345678901234567890" in base32, as the phone's library sends it.
+        val secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+        val made = Totp.of(secret, "SHA1", 8, 30)!!
+        assertEquals("94287082", made.code(59_000))
+        assertEquals("94287082", Totp.of(WatchCode("id", "t", "a", "", secret, "SHA1", 8, 30))!!.code(59_000))
+        // Lowercase and an empty algorithm (SHA1) read the same.
+        assertEquals("94287082", Totp.of(secret.lowercase(), "", 8, 30)!!.code(59_000))
+        assertEquals(null, Totp.of(secret, "MD5", 6, 30))
+        assertEquals(null, Totp.of(secret, "SHA1", 5, 30))
+        assertEquals(null, Totp.of("", "SHA1", 6, 30))
+    }
+
+    @Test
+    fun linkFieldsLikeThePhonesLibrary() {
+        val secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+        fun read(vararg fields: Pair<String, String>) = Totp.fromQuery(mapOf("secret" to secret, *fields)::get)
+        // Absent: 6 digits every 30 s.
+        val plain = read()!!
+        assertEquals(6, plain.digits)
+        assertEquals(30, plain.period)
+        assertEquals("94287082", read("digits" to "8")!!.code(59_000))
+        // There but not a number: refused (an older watch read it as the default).
+        assertEquals(null, read("digits" to "eight"))
+        assertEquals(null, read("digits" to ""))
+        assertEquals(null, read("period" to "30s"))
+        assertEquals(null, read("digits" to "5"))
+        assertEquals(null, read("algorithm" to "MD5"))
+        assertEquals(null, Totp.fromQuery(emptyMap<String, String>()::get))
     }
 }

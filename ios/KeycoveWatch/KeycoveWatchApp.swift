@@ -66,7 +66,7 @@ struct CodeRow: View {
     let now: Date
 
     var body: some View {
-        let totp = Totp(uri: code.uri)
+        let totp = code.totp
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) {
                 SiteIcon(code: code, size: 24)
@@ -110,7 +110,7 @@ struct CodeDetail: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
-            let totp = Totp(uri: code.uri)
+            let totp = code.totp
             let remaining = totp?.remaining(at: context.date) ?? 0
             let color = codeColor(remaining, store.accent)
             ZStack {
@@ -176,7 +176,8 @@ struct EdgeRing: Shape {
     }
 }
 
-/// The site's icon from the iPhone, or the title's first letter on a colour of its own.
+/// The site's icon from the iPhone, or the letter on the colour the iPhone draws (an older iPhone build sends neither: the
+/// title's first letter on a colour of its own).
 struct SiteIcon: View {
     @EnvironmentObject private var store: CodeStore
     let code: WatchCode
@@ -196,7 +197,7 @@ struct SiteIcon: View {
                 }
             } else {
                 ZStack {
-                    Color(hue: hue, saturation: 0.55, brightness: 0.75)
+                    tile
                     Text(letter)
                         .font(.system(size: size * 0.5, weight: .semibold, design: .rounded))
                         .foregroundColor(.white)
@@ -208,11 +209,19 @@ struct SiteIcon: View {
         .accessibilityHidden(true)
     }
 
+    /// The iPhone's letter (empty when the title has none), else the title's first character.
     private var letter: String {
-        code.title.first.map { String($0).uppercased() } ?? "•"
+        if let initial = code.initial { return initial.isEmpty ? "?" : initial }
+        return code.title.first.map { String($0).uppercased() } ?? "•"
     }
 
-    /// A steady hue from the title (the same on every launch, unlike `hashValue`).
+    /// The iPhone's tile colour, else one from the title.
+    private var tile: Color {
+        if let color = code.color, color != 0 { return Color(rgb: color) }
+        return Color(hue: hue, saturation: 0.55, brightness: 0.75)
+    }
+
+    /// A steady hue from the title (the same on every launch, unlike `hashValue`), for an older iPhone build's codes.
     private var hue: Double {
         let sum = code.title.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xffff }
         return Double(sum % 360) / 360

@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -40,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -60,10 +62,16 @@ import androidx.wear.compose.material.TimeText
 import com.google.android.gms.wearable.Wearable
 import kotlinx.coroutines.delay
 
-/** Keycove's dark look: the indigo accent and its violet end. */
+/** Keycove's dark look: the phone's accent (it sends it; indigo from an older phone) and a lighter tint of it for text. */
 private object Palette {
-    val Accent = Color(0xFF7262FF)
-    val AccentText = Color(0xFFB4ABFF)
+    private val Indigo = Color(0xFF7262FF)
+    private val IndigoText = Color(0xFFB4ABFF)
+
+    /** The phone's accent, 0xRRGGBB ([CodeStore.accent]); reading the colours redraws when it changes. */
+    var accentRgb by mutableStateOf<Int?>(null)
+
+    val Accent: Color get() = accentRgb?.let { Color(0xFF000000.toInt() or it) } ?: Indigo
+    val AccentText: Color get() = accentRgb?.let { lerp(Accent, Color.White, 0.47f) } ?: IndigoText
     val Surface = Color(0xFF161621)
     val Text = Color(0xFFF0F0F5)
     val Dim = Color(0xFFACACC0)
@@ -92,6 +100,9 @@ class MainActivity : ComponentActivity() {
 private fun CodesApp() {
     val codes by CodeStore.codes.collectAsState()
     val icons by CodeStore.icons.collectAsState()
+    val looks by CodeStore.looks.collectAsState()
+    val accent by CodeStore.accent.collectAsState()
+    SideEffect { Palette.accentRgb = accent }
     val listState = rememberScalingLazyListState()
     // The clock, each whole second.
     val now by produceState(System.currentTimeMillis()) {
@@ -113,7 +124,7 @@ private fun CodesApp() {
             onDismissed = { openId = null },
         ) { isBackground ->
             if (open != null && !isBackground) {
-                BigCode(open, icons[open.id], now) { openId = null }
+                BigCode(open, icons[open.id], looks[open.id], now) { openId = null }
             } else {
                 Scaffold(
                     timeText = { TimeText() },
@@ -132,7 +143,7 @@ private fun CodesApp() {
                             item(key = "heading") {
                                 ListHeader { Text("Keycove", color = Palette.AccentText, fontWeight = FontWeight.SemiBold) }
                             }
-                            items(codes, key = { it.id }) { code -> CodeRow(code, icons[code.id], now) { openId = code.id } }
+                            items(codes, key = { it.id }) { code -> CodeRow(code, icons[code.id], looks[code.id], now) { openId = code.id } }
                         }
                     }
                 }
@@ -146,8 +157,8 @@ private fun CodesApp() {
  * square one), the title above, the code large in the middle. A tap or a swipe goes back.
  */
 @Composable
-private fun BigCode(code: WatchCode, icon: ImageBitmap?, now: Long, onClose: () -> Unit) {
-    val totp = remember(code.uri) { Totp.parse(code.uri) }
+private fun BigCode(code: WatchCode, icon: ImageBitmap?, sentLook: String?, now: Long, onClose: () -> Unit) {
+    val totp = remember(code) { Totp.of(code) }
     val round = LocalConfiguration.current.isScreenRound
     val left = totp?.secondsLeft(now) ?: 0
     val warn = left <= 5
@@ -191,7 +202,7 @@ private fun BigCode(code: WatchCode, icon: ImageBitmap?, now: Long, onClose: () 
             Modifier.padding(horizontal = if (round) 28.dp else 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            ItemIcon(code.title, icon, 36.dp, Modifier.padding(bottom = 4.dp))
+            ItemIcon(code, icon, sentLook, 36.dp, Modifier.padding(bottom = 4.dp))
             Text(code.title, color = Palette.Text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
             if (code.account.isNotBlank()) {
                 Text(code.account, color = Palette.Dim, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
@@ -230,8 +241,8 @@ private fun Empty() {
 
 /** One item: its title and account, the code now, and a ring for the seconds it has left. A tap opens it full screen. */
 @Composable
-private fun CodeRow(code: WatchCode, icon: ImageBitmap?, now: Long, onOpen: () -> Unit) {
-    val totp = remember(code.uri) { Totp.parse(code.uri) }
+private fun CodeRow(code: WatchCode, icon: ImageBitmap?, sentLook: String?, now: Long, onOpen: () -> Unit) {
+    val totp = remember(code) { Totp.of(code) }
     Column(
         Modifier
             .fillMaxWidth()
@@ -241,7 +252,7 @@ private fun CodeRow(code: WatchCode, icon: ImageBitmap?, now: Long, onOpen: () -
             .padding(horizontal = 14.dp, vertical = 8.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            ItemIcon(code.title, icon, 24.dp, Modifier.padding(end = 8.dp))
+            ItemIcon(code, icon, sentLook, 24.dp, Modifier.padding(end = 8.dp))
             Column(Modifier.weight(1f)) {
                 Text(code.title, color = Palette.Text, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (code.account.isNotBlank()) {
@@ -276,13 +287,17 @@ private fun CodeRow(code: WatchCode, icon: ImageBitmap?, now: Long, onOpen: () -
     }
 }
 
-/** The item's site icon in a circle, or without one its first letter on a colour from the title. */
+/**
+ * The item's site icon in a circle, or without one its letter on its tile colour: what the phone
+ * sent (its library's letter, colour and icon look, the same as on the phone and the Apple Watch),
+ * else, from an older phone, worked out here as before.
+ */
 @Composable
-private fun ItemIcon(title: String, icon: ImageBitmap?, size: Dp, modifier: Modifier = Modifier) {
+private fun ItemIcon(code: WatchCode, icon: ImageBitmap?, sentLook: String?, size: Dp, modifier: Modifier = Modifier) {
     if (icon != null) {
         // As the phone draws them: an opaque square fills the circle; a logo sits on a dark
         // circle, or on a light one when it is itself dark and see-through.
-        val look = remember(icon) { lookOf(icon) }
+        val look = remember(icon, code.look, sentLook) { IconLook.of(code.look) ?: IconLook.of(sentLook) ?: lookOf(icon) }
         if (look == IconLook.Full) {
             Image(icon, null, modifier.size(size).clip(CircleShape), contentScale = ContentScale.Crop)
         } else {
@@ -295,10 +310,17 @@ private fun ItemIcon(title: String, icon: ImageBitmap?, size: Dp, modifier: Modi
         }
         return
     }
-    val hue = remember(title) { ((title.lowercase().hashCode() % 360) + 360) % 360f }
-    Box(modifier.size(size).clip(CircleShape).background(Color.hsv(hue, 0.5f, 0.55f)), contentAlignment = Alignment.Center) {
+    val sent = code.color != 0
+    val background = if (sent) {
+        Color(0xFF000000.toInt() or code.color)
+    } else {
+        val hue = remember(code.title) { ((code.title.lowercase().hashCode() % 360) + 360) % 360f }
+        Color.hsv(hue, 0.5f, 0.55f)
+    }
+    val letter = if (sent) code.initial.ifEmpty { "?" } else code.title.trim().firstOrNull()?.uppercase() ?: "?"
+    Box(modifier.size(size).clip(CircleShape).background(background), contentAlignment = Alignment.Center) {
         Text(
-            title.trim().firstOrNull()?.uppercase() ?: "?",
+            letter,
             color = Color.White,
             fontWeight = FontWeight.SemiBold,
             fontSize = (size.value * 0.5f).sp,
@@ -306,9 +328,16 @@ private fun ItemIcon(title: String, icon: ImageBitmap?, size: Dp, modifier: Modi
     }
 }
 
-private enum class IconLook { Inset, Light, Full }
+private enum class IconLook {
+    Inset, Light, Full;
 
-/** The phone's rule (ui/home/Tiles.kt): how an icon is best placed on its circle. */
+    companion object {
+        /** A look the phone sent (`inset`, `light`, `full`); null for none or an unknown one. */
+        fun of(name: String?): IconLook? = entries.firstOrNull { it.name.equals(name, ignoreCase = true) }
+    }
+}
+
+/** For an older phone that sends no look: the phone's old rule (ui/home/Tiles.kt), how an icon is best placed on its circle. */
 private fun lookOf(image: ImageBitmap): IconLook {
     val bitmap = image.asAndroidBitmap()
     val width = bitmap.width
@@ -336,5 +365,5 @@ private fun lookOf(image: ImageBitmap): IconLook {
     return if (seeThrough && weight > 0f && luminance / weight < 0.32f) IconLook.Light else IconLook.Inset
 }
 
-/** "123456" as "123 456", in two halves. */
-private fun grouped(code: String): String = if (code.length < 6) code else code.substring(0, code.length / 2) + " " + code.substring(code.length / 2)
+/** "123456" as "123 456", as the phone shows it. */
+private fun grouped(code: String): String = Totp.groupCode(code)

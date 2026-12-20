@@ -10,6 +10,26 @@ struct WatchCode: Codable, Identifiable, Equatable {
     let title: String
     let account: String
     let uri: String
+    /// The code's parts as the iPhone's core read them from `uri` (clean base32, `SHA1`/`SHA256`/`SHA512`, digits,
+    /// period); an older iPhone build sends the link only.
+    var secret: String? = nil
+    var algorithm: String? = nil
+    var digits: Int? = nil
+    var period: Int? = nil
+    /// What the iPhone draws for it, sent so the watch draws the same (an older iPhone build sends none): the letter on its
+    /// tile (empty: the title has none), the tile's colour `0xRRGGBB`, and how its icon sits in its circle.
+    var initial: String? = nil
+    var color: UInt32? = nil
+    var look: String? = nil
+
+    /// What makes the codes: the parts the iPhone read, else the link, read here.
+    var totp: Totp? {
+        if let secret, !secret.isEmpty, let algorithm, let digits, let period,
+           let parsed = Totp(secret: secret, algorithm: algorithm, digits: digits, period: period) {
+            return parsed
+        }
+        return Totp(uri: uri)
+    }
 }
 
 /// What the iPhone sends in its application context (`WatchSync` in the app): the codes and the accent.
@@ -31,30 +51,49 @@ final class CodeStore: NSObject, ObservableObject {
     private override init() {
         super.init()
         if let data = Vault.read() { apply(data, save: false) }
-        if let data = Vault.read(Vault.iconsAccount) { applyIcons(data, save: false) }
+        if let data = Vault.read(Vault.iconsAccount) { applyIcons(data, looks: Vault.read(Vault.looksAccount), save: false) }
         if WCSession.isSupported() {
             WCSession.default.delegate = self
             WCSession.default.activate()
         }
     }
 
-    /// The icons last decoded, so an unchanged set isn't decoded again.
+    /// The icons and looks last decoded, so an unchanged set isn't decoded again.
     private var iconData: Data?
+    private var lookData: Data?
 
-    /// A context from the iPhone: `["payload": Data, "icons": Data]` (JSON; the icons are id → PNG in base64).
+    /// A context from the iPhone: `["payload": Data, "icons": Data, "looks": Data]` (JSON; the icons are id → PNG in
+    /// base64, the looks id → `inset`, `light` or `full`; an older iPhone build sends no looks).
     fileprivate func receive(_ context: [String: Any]) {
         guard let data = context["payload"] as? Data else { return }
         apply(data, save: true)
-        if !codes.isEmpty, let icons = context["icons"] as? Data { applyIcons(icons, save: true) }
+        if !codes.isEmpty, let icons = context["icons"] as? Data { applyIcons(icons, looks: context["looks"] as? Data, save: true) }
     }
 
-    private func applyIcons(_ data: Data, save: Bool) {
-        guard data != iconData else { return }
+    private func applyIcons(_ data: Data, looks: Data?, save: Bool) {
+        guard data != iconData || looks != lookData else { return }
         iconData = data
+        lookData = looks
         guard let map = try? JSONDecoder().decode([String: String].self, from: data) else { return }
-        icons = map.compactMapValues { Data(base64Encoded: $0).flatMap(SiteImage.init(data:)) }
+        let lookOf = looks.flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
+        // Each code carries its icon's look too: the one to go by when the looks don't name it.
+        var codeLook: [String: String] = [:]
+        for code in codes { if let look = code.look, !look.isEmpty { codeLook[code.id] = look } }
+        var decoded: [String: SiteImage] = [:]
+        for (id, png) in map {
+            if let bytes = Data(base64Encoded: png), let image = SiteImage(data: bytes, look: lookOf[id] ?? codeLook[id]) {
+                decoded[id] = image
+            }
+        }
+        icons = decoded
         guard save else { return }
-        if map.isEmpty { Vault.delete(Vault.iconsAccount) } else { Vault.write(data, Vault.iconsAccount) }
+        if map.isEmpty {
+            Vault.delete(Vault.iconsAccount)
+            Vault.delete(Vault.looksAccount)
+        } else {
+            Vault.write(data, Vault.iconsAccount)
+            if let looks { Vault.write(looks, Vault.looksAccount) } else { Vault.delete(Vault.looksAccount) }
+        }
     }
 
     private func apply(_ data: Data, save: Bool) {
@@ -66,8 +105,10 @@ final class CodeStore: NSObject, ObservableObject {
             // Turned off on the iPhone, or the vault was removed: nothing of it stays here.
             Vault.delete()
             Vault.delete(Vault.iconsAccount)
+            Vault.delete(Vault.looksAccount)
             icons = [:]
             iconData = nil
+            lookData = nil
         } else {
             Vault.write(data)
         }
@@ -90,6 +131,7 @@ extension CodeStore: WCSessionDelegate {
 private enum Vault {
     static let codesAccount = "codes"
     static let iconsAccount = "icons"
+    static let looksAccount = "looks"
 
     private static func query(_ account: String) -> [String: Any] {
         [
@@ -124,8 +166,8 @@ private enum Vault {
     }
 }
 
-/// A site icon, decoded once, with how it sits in its circle (the phones' rule: HomeRows.swift `look(of:)`,
-/// Android's `lookOf`).
+/// A site icon, decoded once, with how it sits in its circle: as the iPhone's core says (`siteIconLook`, the rule every
+/// app uses), else (an older iPhone build) measured here as the phones used to.
 struct SiteImage {
     enum Look {
         /// An opaque square: fills the circle.
@@ -139,10 +181,16 @@ struct SiteImage {
     let image: UIImage
     let look: Look
 
-    init?(data: Data) {
+    /// `look`: the iPhone's word for it (`inset`, `light` or `full`), if it sent one.
+    init?(data: Data, look key: String?) {
         guard let image = UIImage(data: data), let cg = image.cgImage else { return nil }
         self.image = image
-        look = SiteImage.look(of: cg)
+        switch key {
+        case "full": look = .full
+        case "light": look = .light
+        case "inset": look = .inset
+        default: look = SiteImage.look(of: cg)
+        }
     }
 
     private static func look(of cg: CGImage) -> Look {
