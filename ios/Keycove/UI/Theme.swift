@@ -204,7 +204,7 @@ extension View {
     }
 }
 
-/// Covers the app in the app switcher and while the system's prompts are up.
+/// Covers the app in the app switcher and while the system's prompts are up: the backdrop blurred, the logo on it.
 struct PrivacyCover: View {
     @ObservedObject private var look = Look.shared
     @ObservedObject private var art = BackdropArt.shared
