@@ -332,6 +332,10 @@ fn dummy() -> ItemFull {
             expiry: None,
             site: None,
             site_rank: None,
+            archived: false,
+            renew_every_days: None,
+            tile_color: 0,
+            initial: None,
         },
         revision: 0,
         input: new_item("note".into()).unwrap(),
@@ -350,7 +354,121 @@ fn dummy() -> ItemFull {
         seed: None,
         wifi_qr: None,
         files: Vec::new(),
+        renewal: None,
     }
+}
+
+#[test]
+fn archive_tags_and_reminders() {
+    let _serial = serial();
+    let (dir, _) = fresh_vault();
+    let mut login = input("login");
+    login.title = "Site".into();
+    login.username = "me".into();
+    login.password = "hunter22-long-enough".into();
+    login.urls = vec!["https://site.example".into()];
+    login.tags = vec![" Work / Servers ".into()];
+    login.renew_every_days = Some(90);
+    let id = save_item(login).unwrap();
+    let mut note = input("note");
+    note.title = "Note".into();
+    note.tags = vec!["Work".into()];
+    let other = save_item(note).unwrap();
+
+    let full = item_full(id.clone()).unwrap();
+    assert_eq!(full.item.tags, ["Work/Servers"]);
+    assert_eq!(full.input.renew_every_days, Some(90));
+    let renewal = full.renewal.unwrap();
+    assert_eq!((renewal.every_days, renewal.state.as_str()), (90, "later"));
+    assert_eq!(crate::organize::renewals().unwrap().len(), 1);
+
+    let tree = crate::organize::tag_tree().unwrap();
+    assert_eq!(tree.iter().map(|node| (node.path.as_str(), node.count)).collect::<Vec<_>>(), [("Work", 2), ("Work/Servers", 1)]);
+    assert!(crate::organize::has_tag(vec!["Work/Servers".into()], "work".into()));
+
+    assert_eq!(find_logins(Some("site.example".into()), None).unwrap().len(), 1);
+    assert_eq!(crate::organize::set_items_archived(vec![id.clone(), other.clone()], true).unwrap(), 2);
+    assert!(find_logins(Some("site.example".into()), None).unwrap().is_empty());
+    assert_eq!(crate::organize::archived_items().unwrap().len(), 2);
+    assert!(items().unwrap().iter().all(|item| item.archived));
+    assert!(crate::organize::tag_tree().unwrap().is_empty());
+    assert!(crate::organize::renewals().unwrap().is_empty());
+    crate::organize::set_items_archived(vec![id.clone()], false).unwrap();
+
+    assert_eq!(crate::organize::rename_tag("Work".into(), "Job".into()).unwrap(), 2);
+    assert_eq!(item_full(id.clone()).unwrap().item.tags, ["Job/Servers"]);
+    crate::organize::add_tag_to_items(vec![id.clone()], "Home".into()).unwrap();
+    crate::organize::remove_tag_from_items(vec![id.clone()], "job/servers".into()).unwrap();
+    assert_eq!(item_full(id.clone()).unwrap().item.tags, ["Home"]);
+    crate::organize::set_renewal(id.clone(), None).unwrap();
+    assert!(item_full(id).unwrap().renewal.is_none());
+    done(dir);
+}
+
+fn site_login(title: &str, url: &str, tags: &[&str]) -> String {
+    site_login_matching(title, url, tags, "domain")
+}
+
+fn site_login_matching(title: &str, url: &str, tags: &[&str], url_match: &str) -> String {
+    let mut login = input("login");
+    login.url_match = url_match.into();
+    login.title = title.into();
+    login.username = "ali@example.com".into();
+    login.password = "hunter22-long-enough".into();
+    login.urls = vec![url.into()];
+    login.tags = tags.iter().map(|tag| (*tag).to_owned()).collect();
+    save_item(login).unwrap()
+}
+
+fn filter(category: &str, query: &str, sort: &str) -> ListFilter {
+    ListFilter { category: category.into(), query: query.into(), sort: sort.into(), card_filter: "all".into(), limit: None }
+}
+
+fn titles(items: Vec<Item>) -> Vec<String> {
+    items.into_iter().map(|item| item.title).collect()
+}
+
+#[test]
+fn lists_counts_and_finds_logins_as_the_core_does() {
+    let _serial = serial();
+    let (dir, _) = fresh_vault();
+    let github = site_login("GitHub", "https://github.com", &["Work/Code"]);
+    let gist = site_login_matching("Gist", "https://gist.github.com/login", &[], "host");
+    let _alice = site_login("Alice blog", "https://alice.github.io", &[]);
+    let archived = site_login("Old GitHub", "https://github.com", &[]);
+    crate::organize::set_items_archived(vec![archived], true).unwrap();
+    note("İş notları", &["Work"]);
+
+    // Every word, in any field; Turkish letters folded.
+    assert_eq!(titles(list_items(filter("all", "github work", "name")).unwrap()), ["GitHub"]);
+    assert_eq!(titles(list_items(filter("all", "is not", "name")).unwrap()), ["İş notları"]);
+    assert_eq!(titles(list_items(filter("kind:login", "", "name")).unwrap()), ["Alice blog", "Gist", "GitHub"]);
+    assert_eq!(titles(list_items(filter("tag:work", "", "name")).unwrap()), ["GitHub", "İş notları"]);
+    assert_eq!(titles(list_items(filter("archive", "", "bogus")).unwrap()), ["Old GitHub"]);
+    let limited = ListFilter { limit: Some(1), ..filter("login", "", "name") };
+    assert_eq!(titles(list_items(limited).unwrap()), ["Alice blog"]);
+
+    let counts = home_counts().unwrap();
+    assert_eq!(counts.counts["all"], 4);
+    assert_eq!(counts.counts["kind:login"], 3);
+    assert_eq!(counts.counts["archive"], 1);
+    assert_eq!(counts.counts["kind:wifi"], 0);
+    assert_eq!(counts.everyday, ["kind:login", "kind:note"]);
+    assert!(counts.technical.is_empty());
+    assert_eq!(counts.tags.iter().map(|node| (node.path.as_str(), node.count)).collect::<Vec<_>>(), [("Work", 2), ("Work/Code", 1)]);
+    let ids = filter_items(vec![github.clone(), gist.clone()], "gist".into()).unwrap();
+    assert_eq!(ids, [gist]);
+
+    // The narrowest address first; another tenant of github.io is another site.
+    mark_used(github.clone()).unwrap();
+    let found = find_logins(Some("https://gist.github.com/x".into()), None).unwrap();
+    assert_eq!(titles(found), ["Gist", "GitHub"]);
+    assert_eq!(titles(find_logins(Some("github.com".into()), None).unwrap()), ["GitHub"]);
+    assert_eq!(titles(find_logins(Some("alice.github.io".into()), None).unwrap()), ["Alice blog"]);
+    assert!(find_logins(Some("bob.github.io".into()), None).unwrap().is_empty());
+    // Never an https login on an http page.
+    assert!(find_logins(Some("http://github.com".into()), None).unwrap().is_empty());
+    done(dir);
 }
 
 #[test]
@@ -555,5 +673,48 @@ fn a_sites_logins_come_in_the_order_put_in() {
     assert_eq!(found, [third.clone(), first, second]);
     let item = find_logins(Some("kick.com".into()), None).unwrap().into_iter().next().unwrap();
     assert_eq!((item.id, item.site_rank), (third, Some(0)));
+    done(dir);
+}
+
+#[test]
+fn renewal_notifications_count_and_name_nothing() {
+    let _serial = serial();
+    let (dir, _) = fresh_vault();
+    let mut login = input("login");
+    login.title = "My Bank".into();
+    login.username = "me@bank.example".into();
+    login.password = "hunter22-long-enough".into();
+    login.renew_every_days = Some(30);
+    save_item(login).unwrap();
+    let mut note = input("note");
+    note.title = "Secret plan".into();
+    note.renew_every_days = Some(60);
+    save_item(note).unwrap();
+
+    let day = 86_400_000;
+    let now = keycove_core::now_ms();
+    let schedule = crate::organize::renewal_alerts(now, 180, 10).unwrap();
+    assert_eq!(schedule.already_due, 0);
+    assert_eq!(schedule.alerts.len(), 4, "each comes within the week, then falls due");
+    let first = &schedule.alerts[0];
+    assert!(first.at_ms > now + 22 * day && first.at_ms <= now + 24 * day);
+    assert_eq!((first.due, first.soon), (0, 1));
+    assert_eq!((first.title.as_str(), first.body.as_str()), ("Renewal reminder", "1 item is due for renewal within a week"));
+    for alert in &schedule.alerts {
+        for private in ["Bank", "bank", "Secret"] {
+            assert!(!alert.title.contains(private) && !alert.body.contains(private));
+        }
+    }
+
+    // A month and a half on, the login is late: no alert of its own, but counted in the note's.
+    let later = crate::organize::renewal_alerts(now + 45 * day, 180, 10).unwrap();
+    assert_eq!(later.already_due, 1);
+    assert_eq!(later.alerts.len(), 2);
+    assert_eq!(later.alerts[0].body, "1 item is due for renewal, 1 more within a week");
+    assert_eq!(later.alerts[1].body, "2 items are due for renewal");
+
+    let defaults = settings_defaults();
+    assert!(defaults.renewal_notifications);
+    assert!(defaults.renewal_hour_choices.contains(&defaults.renewal_hour));
     done(dir);
 }

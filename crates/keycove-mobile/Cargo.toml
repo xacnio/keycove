@@ -25,7 +25,9 @@ keycove-pdf.workspace = true
 keycove-sync.workspace = true
 # ring: rustls without extra build tools for the Android NDK and iOS.
 keycove-drive = { workspace = true, default-features = false, features = ["ring"] }
+base64 = "0.22"
 serde_json = "1"
+sha2 = "0.11"
 uniffi = { version = "0.33", features = ["cli"] }
 zeroize = "1.9"
 
@@ -33,3 +35,5 @@ zeroize = "1.9"
 # To check the passkey signatures the FFI hands out.
 p256 = { version = "0.13", features = ["ecdsa", "pkcs8"] }
 sha2 = "0.11"
+# To make the tiny app icons handed to give_app_icon.
+image = { version = "0.25", default-features = false, features = ["png"] }

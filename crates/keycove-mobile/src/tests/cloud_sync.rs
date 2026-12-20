@@ -99,15 +99,27 @@ fn syncs_the_held_vault_through_a_foreign_store() {
         picture_blur: Some(10),
         picture_dim: Some(50),
         hidden_kinds: None,
+        never_save: None,
     };
     let engine = SyncEngine::new(None, Arc::new(Looks(Mutex::new(look))));
     assert!(matches!(engine.round(), Err(SyncError::NotConnected)));
+    let unconnected = engine.round_report(Vec::new());
+    assert!(unconnected.needs_sign_in && unconnected.next_in.is_none());
     engine.connect(account.clone());
     let round = engine.round().unwrap();
     assert!(round.others.is_empty() && round.devices == 0 && round.merge_problem.is_none());
+    // Nothing moves between rounds.
+    assert_eq!(engine.progress(), None);
     let names: Vec<String> = account.files.lock().unwrap().keys().cloned().collect();
     assert_eq!(names, [format!("kc-{vault}-{}.kcsnap", device_id().unwrap()), format!("kc-{vault}-look.kclook")]);
     assert!(engine.last_sync().is_some() && engine.take_session().is_none());
+    let again = engine.round_report(vec!["not an id".into()]);
+    assert!(again.error.is_none() && again.conflict.is_empty() && !again.run_again_now && again.last_sync.is_some());
+    assert_eq!((again.next_in, again.devices), (Some(180), Some(0)));
+    // The active profile's name and colour go up as the vault's label, the name masked.
+    engine.set_profile_label(Some("Kişisel".into()), Some(0x7C5CFF));
+    assert!(engine.round_report(Vec::new()).error.is_none());
+    assert!(account.files.lock().unwrap().contains_key(&format!("kc-{vault}-label.kclabel")));
 
     // A change goes up before the lock, with the vault locked by then.
     let state = engine.state();
@@ -128,6 +140,12 @@ fn syncs_the_held_vault_through_a_foreign_store() {
     lock();
     pending.send().unwrap();
     assert!(matches!(engine.round(), Err(SyncError::Locked)));
+    // The report says nothing for a vault that locked during the round.
+    let locked = engine.round_report(Vec::new());
+    assert!(locked.error.is_none() && !locked.needs_sign_in && !locked.reload);
+    assert_eq!(sync_error_text(SyncError::Cancelled), "");
+    assert!(sync_error_text(SyncError::NotConnected).contains("isn’t connected"));
+    assert!(sync_error_text(SyncError::SignedOut { provider: SyncProvider::Google }).contains("Google"));
 
     // The kept state carries over to the next start.
     let restarted = SyncEngine::new(Some(state), Arc::new(Looks(Mutex::new(current_look()))));
@@ -136,6 +154,8 @@ fn syncs_the_held_vault_through_a_foreign_store() {
 
     let found = find_vaults(account.clone()).unwrap();
     assert_eq!((found.len(), found[0].vault_id.as_str(), found[0].devices), (1, vault.as_str(), 1));
+    assert_eq!((found[0].label.as_deref(), found[0].color), (Some("K•••••l"), Some(0x7C5CFF)));
+    assert_eq!(found[0].needs_secret_key, keycove_core::vault::sync::snapshot_needs_secret_key(&found[0].snapshot).unwrap());
     engine.keep_this_vault(vec!["not an id".into()]).unwrap();
     engine.disconnect();
     assert!(!engine.is_connected() && engine.last_sync().is_none());
@@ -151,6 +171,7 @@ fn current_look() -> SyncLook {
         picture_blur: None,
         picture_dim: None,
         hidden_kinds: None,
+        never_save: None,
     }
 }
 

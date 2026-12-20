@@ -7,7 +7,7 @@ use keycove_core::cards::{self, Expiry, Info, Network};
 use keycove_core::generator::{self, PasswordRules};
 use keycove_core::kinds::{self, SeedCheck};
 use keycove_core::{Details, SecretString, strength, tint};
-use keycove_i18n::{t, tr};
+use keycove_i18n::t;
 
 // ---- Cards ----
 
@@ -25,6 +25,8 @@ pub struct CardInfo {
     /// `Visa`, `Mastercard`, `American Express`, `Troy`, `Discover`, `Diners Club`, `JCB`,
     /// `UnionPay`, `Maestro`, `Mir`, `RuPay`, `Elo`.
     pub network: Option<String>,
+    /// The network as a key for drawing its mark (see [`crate::CardSummary::network_key`]).
+    pub network_key: Option<String>,
     /// The issuing bank, short: "Garanti BBVA".
     pub issuer: Option<String>,
     /// The programme or tier: "Bonus", "Platinum".
@@ -52,11 +54,7 @@ pub struct CardInfo {
 
 /// Where a card's expiry stands: `valid`, `soon` (this month or next), `expired`.
 pub(crate) fn expiry_key(expiry: Expiry) -> &'static str {
-    match expiry {
-        Expiry::Valid => "valid",
-        Expiry::Soon => "soon",
-        Expiry::Expired => "expired",
-    }
+    expiry.key()
 }
 
 pub(crate) fn colors(issuer: Option<&str>, title: &str) -> CardColors {
@@ -68,66 +66,26 @@ pub(crate) fn colors(issuer: Option<&str>, title: &str) -> CardColors {
     }
 }
 
-fn printed_number(digits: &str, reveal: bool) -> String {
-    if digits.is_empty() {
-        return "•••• •••• •••• ••••".into();
-    }
-    let formatted = cards::format(digits);
-    if reveal || digits.len() <= 4 {
-        return formatted;
-    }
-    let keep = digits.len() - 4;
-    let mut seen = 0;
-    formatted
-        .chars()
-        .map(|c| {
-            if c.is_ascii_digit() {
-                seen += 1;
-                if seen <= keep { '•' } else { c }
-            } else {
-                c
-            }
-        })
-        .collect()
-}
-
 pub(crate) fn card_info_of(number: &str, info: &Info, title: &str) -> CardInfo {
     let digits = cards::digits(number);
-    let full = match cards::network_of(&digits) {
-        Some(Network::Amex) => 15,
-        Some(Network::Diners) => 14,
-        _ => 16,
-    };
-    let complete = digits.len() >= full;
+    let complete = cards::number_complete(&digits);
     let luhn_valid = cards::luhn_valid(&digits);
-    let mut parts: Vec<&str> = Vec::new();
-    if let Some(product) = info.product {
-        parts.push(product);
-    }
-    if let Some(kind) = info.kind {
-        parts.push(kind.label());
-    }
-    if info.business {
-        parts.push(t("Business"));
-    }
-    if info.virtual_only {
-        parts.push(t("Virtual"));
-    }
     CardInfo {
         network: info.network.map(|network| network.name().to_owned()),
+        network_key: info.network.map(|network| network.key().to_owned()),
         issuer: info.issuer.map(str::to_owned),
         product: info.product.map(str::to_owned),
         kind: info.kind.map(|kind| kind.key().to_owned()),
         kind_label: info.kind.map(|kind| kind.label().to_owned()),
         business: info.business,
         virtual_card: info.virtual_only,
-        product_line: parts.join(" · "),
+        product_line: info.product_line(),
         suggested_title: cards::suggested_title(number),
         formatted: cards::format(&digits),
-        masked: printed_number(&digits, false),
+        masked: cards::printed_number(&digits, "", false),
         complete,
         luhn_valid,
-        warning: (complete && !luhn_valid).then(|| t("This card number looks invalid. A digit may be missing or incorrect.").to_owned()),
+        warning: cards::number_warning(&digits).map(str::to_owned),
         colors: colors(info.issuer, title),
     }
 }
@@ -143,6 +101,44 @@ pub fn card_info(number: String, title: String) -> CardInfo {
 #[uniffi::export]
 pub fn card_colors(issuer: Option<String>, title: String) -> CardColors {
     colors(issuer.as_deref(), &title)
+}
+
+/// Where a card with this expiry stands this month: `valid`, `soon` (its last month is this
+/// month or next) or `expired`. Takes `MM/YY`, `MM/YYYY` and the same with `-`, `.` or a space
+/// between; `None` when the text isn't an expiry. The same state as [`crate::Item::expiry`].
+#[uniffi::export]
+pub fn card_expiry_state(expiry: String) -> Option<String> {
+    cards::expiry_of(&expiry).map(|state| state.key().to_owned())
+}
+
+/// A card network's name as the network spells it (`American Express`, `Mir`, `RuPay`, `JCB`),
+/// from its key (`amex`) or any stored spelling (`AMEX`, `MIR`). A network Keycove doesn't know
+/// keeps its text, first letter capitalised.
+#[uniffi::export]
+pub fn card_network_name(network: String) -> String {
+    match Network::parse(&network) {
+        Some(network) => network.name().to_owned(),
+        None => {
+            let text = network.trim();
+            let mut chars = text.chars();
+            chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
+        }
+    }
+}
+
+/// A card network's key for drawing its mark (`visa`, `mastercard`, `amex`, …) from its name or
+/// any stored spelling; `None` for one Keycove doesn't know.
+#[uniffi::export]
+pub fn card_network_key(network: String) -> Option<String> {
+    Network::parse(&network).map(|network| network.key().to_owned())
+}
+
+/// The number as the card picture prints it: `•••• •••• •••• 4242`, or all of it when `reveal`.
+/// `formatted` is the number in its printed groups (`CardInfo.formatted`); empty makes it from
+/// `digits`.
+#[uniffi::export]
+pub fn printed_card_number(digits: String, formatted: String, reveal: bool) -> String {
+    cards::printed_number(&digits, &formatted, reveal)
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -194,26 +190,7 @@ pub fn wifi_qr_text(ssid: String, password: String, security: String, hidden: bo
     kinds::wifi_qr_text(&ssid, &password, &security, hidden)
 }
 
-pub(crate) fn wifi_qr_of(details: &Details) -> Option<String> {
-    let ssid = details.value("ssid");
-    if ssid.is_empty() {
-        return None;
-    }
-    let password = details.password.as_ref().map(SecretString::expose).unwrap_or_default();
-    Some(kinds::wifi_qr_text(ssid, password, details.value("security"), details.value("hidden") == "yes"))
-}
-
 // ---- Servers ----
-
-pub(crate) fn connection_of(details: &Details) -> kinds::Connection<'_> {
-    kinds::Connection {
-        protocol: details.value("protocol"),
-        host: details.value("host"),
-        port: details.value("port").parse().ok(),
-        username: details.username.as_ref().map(SecretString::expose).unwrap_or_default(),
-        database: details.value("database"),
-    }
-}
 
 /// The command (or address) that opens a server, for the person to paste: `ssh -p 2222 root@host`.
 #[uniffi::export]
@@ -291,20 +268,8 @@ fn describe_certificate(pem: &str, chain: &str, key: &str, password: &str) -> Ce
         return empty_certificate(keycove_cert::CertError::NotACertificate.to_string());
     };
     let now = keycove_core::now_ms() / 1000;
-    let (validity, days, validity_label) = match keycove_cert::validity(cert.not_before, cert.not_after, now) {
-        keycove_cert::Validity::Valid { days_left } => ("valid", days_left, tr!("Valid · {days_left} {days_left|day|days} left", days_left)),
-        keycove_cert::Validity::Soon { days_left: 0 } => ("soon", 0, t("Expires today").to_owned()),
-        keycove_cert::Validity::Soon { days_left } => ("soon", days_left, tr!("Expires in {days_left} {days_left|day|days}", days_left)),
-        keycove_cert::Validity::Expired { days_ago: 0 } => ("expired", 0, t("Expired today").to_owned()),
-        keycove_cert::Validity::Expired { days_ago } => ("expired", days_ago, tr!("Expired {days_ago} {days_ago|day|days} ago", days_ago)),
-        keycove_cert::Validity::NotYet => ("not_yet", 0, t("Not valid yet").to_owned()),
-    };
-    let key_check = (!key.trim().is_empty()).then(|| match keycove_cert::check_key(&cert, key, password) {
-        keycove_cert::KeyCheck::Matches => ("matches", t("Key matches")),
-        keycove_cert::KeyCheck::Mismatch => ("mismatch", t("Key doesn’t match this certificate")),
-        keycove_cert::KeyCheck::NeedsPassword | keycove_cert::KeyCheck::WrongPassword => ("needs_password", t("Encrypted key · Password missing")),
-        keycove_cert::KeyCheck::Unreadable => ("unreadable", t("Couldn’t read key type")),
-    });
+    let state = keycove_cert::validity(cert.not_before, cert.not_after, now);
+    let key_check = (!key.trim().is_empty()).then(|| keycove_cert::check_key(&cert, key, password));
     CertificateInfo {
         error: None,
         names: cert.names(),
@@ -316,11 +281,11 @@ fn describe_certificate(pem: &str, chain: &str, key: &str, password: &str) -> Ce
         serial: cert.serial,
         self_signed: cert.self_signed,
         key_type: cert.key_type,
-        validity: validity.to_owned(),
-        days,
-        validity_label,
-        key_check: key_check.map(|(key, _)| key.to_owned()),
-        key_check_label: key_check.map(|(_, label)| label.to_owned()),
+        validity: state.key().to_owned(),
+        days: state.days(),
+        validity_label: state.label(),
+        key_check: key_check.map(|check| check.key().to_owned()),
+        key_check_label: key_check.map(|check| check.label().to_owned()),
         chain: keycove_cert::read(chain).map(|certs| certs.into_iter().map(|cert| cert.subject).collect()).unwrap_or_default(),
     }
 }
@@ -348,22 +313,6 @@ pub fn certificate_info(certificate: String, chain: String, private_key: String,
 pub fn key_file_text(bytes: Vec<u8>, extension: String, certificate: bool) -> Result<String> {
     let bytes = zeroize::Zeroizing::new(bytes);
     keycove_cert::file_text(&bytes, &extension, certificate).map_err(KeycoveError::Failed)
-}
-
-/// A date of Unix seconds in the language's own order (UTC).
-pub(crate) fn date(seconds: i64) -> String {
-    // Howard Hinnant's civil-from-days.
-    let z = (seconds * 1000).div_euclid(86_400_000) + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = format!("{:02}", doy - (153 * mp + 2) / 5 + 1);
-    let month_number = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = format!("{:04}", yoe + era * 400 + i64::from(month_number <= 2));
-    let month = format!("{month_number:02}");
-    tr!("{year}-{month}-{day}", day, month, year)
 }
 
 // ---- SSH keys ----
@@ -435,7 +384,7 @@ pub fn generate_ssh_key(kind: String, comment: String, passphrase: String) -> Re
         "post_quantum" => keycove_ssh::NewKey::PostQuantum,
         _ => keycove_ssh::NewKey::Ed25519,
     };
-    let comment = if comment.trim().is_empty() { "keycove".to_owned() } else { comment.trim().to_owned() };
+    let comment = keycove_ssh::comment_for(&comment);
     let passphrase = zeroize::Zeroizing::new(passphrase);
     let (private_key, info) =
         keycove_ssh::generate(kind, &comment, Some(&passphrase)).map_err(|error| KeycoveError::Failed(error.to_string()))?;
@@ -460,30 +409,16 @@ pub struct SeedCheckInfo {
 
 pub(crate) fn seed_check(text: &str) -> SeedCheckInfo {
     let words: Vec<&str> = text.split_whitespace().collect();
-    let (state, unknown_word, message) = match kinds::check_seed(&words) {
-        SeedCheck::Valid => ("valid", None, Some(t("Valid BIP39 recovery phrase").to_owned())),
-        SeedCheck::NotEnglish => ("not_english", None, None),
-        SeedCheck::WordCount(count) => (
-            "word_count",
-            None,
-            Some(tr!("{count} {count|word|words}: BIP39 phrases must have 12, 15, 18, 21, or 24 words", count)),
-        ),
-        SeedCheck::UnknownWord(index) => (
-            "unknown_word",
-            Some(index as u32),
-            Some(tr!("Word {index} isn’t in the BIP39 list. Check the spelling", index = index + 1)),
-        ),
-        SeedCheck::Checksum => (
-            "checksum",
-            None,
-            Some(t("All words are on the list, but the checksum doesn’t match. Check the words and their order").to_owned()),
-        ),
+    let check = kinds::check_seed(&words);
+    let unknown_word = match check {
+        SeedCheck::UnknownWord(index) => Some(index as u32),
+        _ => None,
     };
     SeedCheckInfo {
-        state: state.to_owned(),
+        state: check.key().to_owned(),
         words: words.iter().map(|word| (*word).to_owned()).collect(),
         unknown_word,
-        message,
+        message: check.message(),
     }
 }
 
@@ -506,12 +441,7 @@ pub struct JsonKeyInfo {
 
 pub(crate) fn json_key_of(text: &str) -> Option<JsonKeyInfo> {
     let key = kinds::read_json_key(text).ok().flatten()?;
-    let file_name = if key.project.is_empty() {
-        t("key.json").to_owned()
-    } else {
-        let id: String = key.key_id.chars().take(12).collect();
-        if id.is_empty() { format!("{}.json", key.project) } else { format!("{}-{id}.json", key.project) }
-    };
+    let file_name = keycove_core::detail::json_key_file_name(&key);
     Some(JsonKeyInfo {
         kind: key.kind.to_owned(),
         account: key.account,
@@ -536,7 +466,7 @@ pub fn read_json_key(text: String) -> Result<Option<JsonKeyInfo>> {
 
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct PasswordOptions {
-    /// 4 – 128 (the editor's own options stay within 8 – 64).
+    /// Within [`generator_limits`] (4 – 128).
     pub length: u32,
     pub lowercase: bool,
     pub uppercase: bool,
@@ -565,9 +495,32 @@ pub struct Rating {
     pub bits: f64,
     /// For a meter, 0.05 – 1.0.
     pub fraction: f32,
+    /// How long a leaked database with a fast hash (10^10 guesses a second) takes to give this
+    /// password up, in words: "3 hours", "centuries" (for "Cracked in: …" under the meter).
+    #[uniffi(default = "")]
+    pub crack_time: String,
 }
 
-fn rules_of(options: &PasswordOptions) -> PasswordRules {
+/// A typed password looked at closely, for the "Try a password" checker.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct PasswordAnalysis {
+    /// The same as [`password_rating`] gives.
+    pub rating: Rating,
+    /// Why it is weak, one short line each, most important first (at most 4); empty for a strong
+    /// random password.
+    pub findings: Vec<String>,
+    /// Time to crack it in words ("instantly", "5 minutes", "centuries") through a login page
+    /// without lockout: 10 guesses a second.
+    pub crack_online: String,
+    /// Time to crack it from a leaked database with a slow hash (bcrypt, Argon2): 10^4 guesses
+    /// a second.
+    pub crack_offline_slow: String,
+    /// Time to crack it from a leaked database with a fast hash (MD5, SHA-1 on GPUs): 10^10
+    /// guesses a second. The same as `rating.crack_time`.
+    pub crack_offline_fast: String,
+}
+
+pub(crate) fn rules_of(options: &PasswordOptions) -> PasswordRules {
     PasswordRules {
         length: (options.length as usize).clamp(PasswordRules::MIN_LENGTH, PasswordRules::MAX_LENGTH),
         lowercase: options.lowercase,
@@ -582,7 +535,40 @@ fn rules_of(options: &PasswordOptions) -> PasswordRules {
 /// The generator's defaults: 20 characters of every kind, the default symbols.
 #[uniffi::export]
 pub fn password_options() -> PasswordOptions {
-    let rules = PasswordRules::default();
+    options_of(PasswordRules::default())
+}
+
+/// The lengths the generator takes, for its slider (the same on every app).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct GeneratorLimits {
+    pub min: u32,
+    pub max: u32,
+    pub default_length: u32,
+}
+
+#[uniffi::export]
+pub fn generator_limits() -> GeneratorLimits {
+    GeneratorLimits {
+        min: PasswordRules::MIN_LENGTH as u32,
+        max: PasswordRules::MAX_LENGTH as u32,
+        default_length: PasswordRules::DEFAULT_LENGTH as u32,
+    }
+}
+
+/// `length` within [`generator_limits`].
+#[uniffi::export]
+pub fn clamp_password_length(length: u32) -> u32 {
+    PasswordRules::clamp_length(length as usize) as u32
+}
+
+/// Kept options read back (from the app's preferences): the length within range, at least one
+/// kind of character on, symbols to pick from. Run what the preferences held through this.
+#[uniffi::export]
+pub fn normalize_password_options(options: PasswordOptions) -> PasswordOptions {
+    options_of(rules_of(&options).normalized())
+}
+
+pub(crate) fn options_of(rules: PasswordRules) -> PasswordOptions {
     PasswordOptions {
         length: rules.length as u32,
         lowercase: rules.lowercase,
@@ -592,6 +578,29 @@ pub fn password_options() -> PasswordOptions {
         symbol_chars: generator::symbol_chars(rules.symbol_mask),
         avoid_ambiguous: rules.avoid_ambiguous,
     }
+}
+
+/// Where this profile keeps its generator options (`keycove_core::generator::OPTIONS_FILE`).
+fn generator_options_path() -> Result<std::path::PathBuf> {
+    crate::with_state(|state| Ok(state.dir.join(generator::OPTIONS_FILE)))
+}
+
+/// The generator options this profile last used, for every generator (the tools page, the
+/// editor's sheet, the share sheet): kept per profile as plain JSON next to the vault (they are no
+/// secret, so they read while it is locked too); the defaults until set. Normalized.
+#[uniffi::export]
+pub fn generator_options() -> PasswordOptions {
+    generator_options_path().map(|path| options_of(generator::read_options(&path))).unwrap_or_else(|_| password_options())
+}
+
+/// Keeps `options` as this profile's ([`generator_options`]), normalized first; returns them as
+/// kept. Call it when the person changes an option in any generator. Moving from the old
+/// preferences (`gen_*`): pass what they held once, then delete them.
+#[uniffi::export]
+pub fn set_generator_options(options: PasswordOptions) -> Result<PasswordOptions> {
+    let path = generator_options_path()?;
+    let kept = generator::write_options(&path, rules_of(&options)).map_err(|error| KeycoveError::Failed(error.to_string()))?;
+    Ok(options_of(kept))
 }
 
 /// Ready-made symbol sets, for sites that refuse some characters.
@@ -618,49 +627,206 @@ pub fn generate_password_with(options: PasswordOptions) -> Result<String> {
     Ok(generator::generate(&rules_of(&options))?.expose().to_owned())
 }
 
-fn level(score: u8) -> &'static str {
-    ["very_weak", "weak", "fair", "strong", "very_strong"][usize::from(score.min(4))]
+fn rating_of(rated: keycove_core::strength::Strength, label: &str, bits: f64, fraction: f32) -> Rating {
+    Rating {
+        level: rated.key().to_owned(),
+        score: rated as u8,
+        label: label.to_owned(),
+        bits,
+        fraction,
+        crack_time: strength::crack_time_text(strength::crack_times_of_bits(bits).offline_fast),
+    }
 }
 
 /// How strong passwords made with these options are, from their entropy (the generator's meter).
 #[uniffi::export]
 pub fn options_rating(options: PasswordOptions) -> Rating {
-    let bits = rules_of(&options).entropy_bits();
-    let (score, label) = match bits {
-        bits if bits >= 100. => (4, t("Very strong")),
-        bits if bits >= 70. => (3, t("Strong")),
-        bits if bits >= 50. => (2, t("Fair")),
-        _ => (1, t("Weak")),
-    };
-    Rating {
-        level: level(score).to_owned(),
-        score,
-        label: label.to_owned(),
-        bits,
-        fraction: (bits / 100.).clamp(0.05, 1.) as f32,
-    }
+    bits_rating(rules_of(&options).entropy_bits())
+}
+
+/// The generator's rating for a number of bits of entropy: 100+ very strong, 70+ strong, 50+
+/// fair, else weak; the meter is full at 100 bits. For a generator whose bits come from elsewhere.
+#[uniffi::export]
+pub fn bits_rating(bits: f64) -> Rating {
+    let rated = strength::rating_of_bits(bits);
+    rating_of(rated, rated.label(), bits, strength::meter_of_bits(bits))
 }
 
 /// How strong a typed password is, pattern-aware (the detail view's meter).
 #[uniffi::export]
 pub fn password_rating(password: String) -> Rating {
-    use keycove_core::strength::Strength;
     let password = zeroize::Zeroizing::new(password);
     let estimate = strength::estimate(&password);
-    let label = match estimate.strength {
-        Strength::VeryStrong => t("Very strong"),
-        Strength::Strong => t("Strong"),
-        Strength::Fair => t("Fair"),
-        Strength::Weak => t("Weak"),
-        Strength::VeryWeak if estimate.common => t("Very common"),
-        Strength::VeryWeak => t("Very weak"),
-    };
-    let score = estimate.strength as u8;
-    Rating {
-        level: level(score).to_owned(),
-        score,
-        label: label.to_owned(),
-        bits: estimate.bits,
-        fraction: estimate.fraction(),
+    rating_of(estimate.strength, estimate.label(), estimate.bits, estimate.fraction())
+}
+
+/// A typed password's rating, why it is weak and how long each kind of attack takes to crack it
+/// (the "Try a password" checker). Offline and quick: call it as they type (debounced).
+#[uniffi::export]
+pub fn password_analysis(password: String) -> PasswordAnalysis {
+    let password = zeroize::Zeroizing::new(password);
+    let analysis = strength::analyze(&password);
+    let estimate = analysis.estimate;
+    let times = analysis.crack_times();
+    PasswordAnalysis {
+        rating: rating_of(estimate.strength, estimate.label(), estimate.bits, estimate.fraction()),
+        findings: analysis.findings.iter().map(|finding| finding.message()).collect(),
+        crack_online: strength::crack_time_text(times.online),
+        crack_offline_slow: strength::crack_time_text(times.offline_slow),
+        crack_offline_fast: strength::crack_time_text(times.offline_fast),
     }
+}
+
+/// How often this password appears in known data breaches (0: not found), from Have I Been
+/// Pwned's range API: only the first five hex digits of its SHA-1 leave the phone. Blocks on the
+/// network: call it off the main thread, and only when the person taps "Check breaches", never
+/// as they type.
+#[uniffi::export]
+pub fn password_breach_count(password: String) -> Result<u64> {
+    let password = zeroize::Zeroizing::new(password);
+    keycove_drive::pwned::count_of(&password).map_err(|error| KeycoveError::Failed(error.to_string()))
+}
+
+/// How many logins in the vault use this password (the trash aside). 0 while the vault is
+/// locked, or if it can't be read. Opens each login's secrets: call it off the main thread.
+#[uniffi::export]
+pub fn password_use_count(password: String) -> u32 {
+    let password = zeroize::Zeroizing::new(password);
+    crate::with_vault(|vault| Ok(vault.password_use_count(&password)?))
+        .map_or(0, |count| u32::try_from(count).unwrap_or(u32::MAX))
+}
+
+// ---- Settings ----
+
+/// The settings every app offers alike: defaults, and the choices in the order shown.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SettingsDefaults {
+    /// Minutes without use before locking; 0 = off.
+    pub auto_lock_minutes: u32,
+    pub auto_lock_choices: Vec<u32>,
+    /// Seconds before a copied secret leaves the clipboard.
+    pub clipboard_seconds: u32,
+    pub clipboard_choices: Vec<u32>,
+    /// Seconds before a shown password is hidden again.
+    pub reveal_seconds: u32,
+    pub reveal_choices: Vec<u32>,
+    /// Seconds after leaving the app before locking; -1 = never by this rule.
+    pub lock_on_leave_seconds: i32,
+    pub lock_on_leave_choices: Vec<i32>,
+    /// Minutes the open protected section stays open unused; 0 = until the vault locks.
+    pub section_lock_minutes: u32,
+    pub section_lock_choices: Vec<u32>,
+    /// Whether due renewal reminders show as notifications (see `renewal_alerts`).
+    pub renewal_notifications: bool,
+    /// The local hour renewal notifications come at, and the hours offered.
+    pub renewal_hour: u32,
+    pub renewal_hour_choices: Vec<u32>,
+    /// Hours the generator's history keeps a password until set (`generator_history_hours`),
+    /// and the choices in the order shown: 1 hour, 24 hours, 7 days, 30 days, off (0).
+    pub generator_history_hours: u32,
+    pub generator_history_choices: Vec<u32>,
+}
+
+#[uniffi::export]
+pub fn settings_defaults() -> SettingsDefaults {
+    use keycove_core::settings::*;
+    SettingsDefaults {
+        auto_lock_minutes: AUTO_LOCK_MINUTES,
+        auto_lock_choices: AUTO_LOCK_CHOICES.to_vec(),
+        clipboard_seconds: CLIPBOARD_SECONDS,
+        clipboard_choices: CLIPBOARD_CHOICES.to_vec(),
+        reveal_seconds: REVEAL_SECONDS,
+        reveal_choices: REVEAL_CHOICES.to_vec(),
+        lock_on_leave_seconds: LOCK_ON_LEAVE_SECONDS,
+        lock_on_leave_choices: LOCK_ON_LEAVE_CHOICES.to_vec(),
+        section_lock_minutes: SECTION_LOCK_MINUTES,
+        section_lock_choices: SECTION_LOCK_CHOICES.to_vec(),
+        renewal_notifications: RENEWAL_NOTIFICATIONS,
+        renewal_hour: RENEWAL_HOUR,
+        renewal_hour_choices: RENEWAL_HOUR_CHOICES.to_vec(),
+        generator_history_hours: GENERATOR_HISTORY_HOURS,
+        generator_history_choices: GENERATOR_HISTORY_CHOICES.to_vec(),
+    }
+}
+
+/// The person's lock settings, as [`should_lock`] reads them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct LockPolicy {
+    /// Minutes without use before locking; 0 = never for being idle.
+    pub idle_minutes: u32,
+    /// Seconds after leaving the app before locking; 0 = at once, -1 = never by this rule.
+    pub leave_seconds: i32,
+    /// Lock when the screen turns off (Android's switch; the iPhone passes true).
+    pub with_screen: bool,
+}
+
+impl From<LockPolicy> for keycove_core::lock::Policy {
+    fn from(policy: LockPolicy) -> Self {
+        Self { idle_minutes: policy.idle_minutes, leave_seconds: policy.leave_seconds, with_screen: policy.with_screen }
+    }
+}
+
+/// Something that may lock the vault; the times are seconds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum LockEvent {
+    /// No input for this long.
+    Idle { seconds: u64 },
+    /// The app went to the background this long ago (0 as it leaves).
+    Left { seconds: u64 },
+    /// The screen turned off.
+    ScreenOff,
+}
+
+/// Whether the event locks the vault under the policy: idle and leave times lock once reached
+/// (`>=`), the screen turning off when `with_screen`. Every app asks this instead of comparing
+/// times itself.
+#[uniffi::export]
+pub fn should_lock(policy: LockPolicy, event: LockEvent) -> bool {
+    use keycove_core::lock::Event;
+    use std::time::Duration;
+    let event = match event {
+        LockEvent::Idle { seconds } => Event::Idle(Duration::from_secs(seconds)),
+        LockEvent::Left { seconds } => Event::Left(Duration::from_secs(seconds)),
+        LockEvent::ScreenOff => Event::ScreenOff,
+    };
+    keycove_core::lock::Policy::from(policy).should_lock(event)
+}
+
+/// The "lock after leaving" setting to use: the stored seconds when there are some (snapped to
+/// the choices), else the iPhone's older `lock_with_screen` switch (off = never), else the
+/// default. Android has no older switch: pass `None` for it.
+#[uniffi::export]
+pub fn lock_on_leave_seconds_of(stored: Option<i32>, old_lock_with_screen: Option<bool>) -> i32 {
+    keycove_core::lock::leave_seconds_of(stored, old_lock_with_screen)
+}
+
+/// Whether the open protected section locks after `unused_seconds` without use, with the
+/// section lock setting `minutes` (0 = only with the vault).
+#[uniffi::export]
+pub fn section_lock_due(minutes: u32, unused_seconds: u64) -> bool {
+    keycove_core::lock::section_due(minutes, std::time::Duration::from_secs(unused_seconds))
+}
+
+// ---- One-time codes, forms ----
+
+/// A one-time code as every screen shows it: `482 913`, `1234 5678`, `123 456 7890`.
+#[uniffi::export]
+pub fn group_code(code: String) -> String {
+    keycove_core::totp::group_code(&code)
+}
+
+/// What a form field takes, from the words that describe it (id, name, hint, label, joined):
+/// `username`, `password`, `code` or `other`. Check the field's type and the platform's hints
+/// first ([`autofill_hint_kind`]).
+#[uniffi::export]
+pub fn form_field_kind(described: String) -> String {
+    keycove_core::forms::classify(&described).key().to_owned()
+}
+
+/// What a platform autofill hint (`autofillHints`, `autocomplete`) says a field takes: `username`,
+/// `password`, `code`, `other` (one to leave alone: card numbers, addresses), or `None` when it
+/// says nothing.
+#[uniffi::export]
+pub fn autofill_hint_kind(hint: String) -> Option<String> {
+    keycove_core::forms::hint_kind(&hint).map(|kind| kind.key().to_owned())
 }

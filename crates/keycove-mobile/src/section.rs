@@ -10,9 +10,6 @@ use keycove_crypto::{AccountSecretKey, Key};
 use keycove_i18n::{t, tr};
 use zeroize::Zeroize;
 
-/// The shortest section password.
-const MIN_CHARS: usize = 8;
-
 /// The Secret Key a section needs, or `None` for a password-only vault (which has none).
 fn section_secret_key(vault: &keycove_core::UnlockedVault, text: &str) -> Result<Option<AccountSecretKey>> {
     if vault.needs_secret_key() {
@@ -96,23 +93,16 @@ pub fn lock_section() -> Result<()> {
     with_vault(|vault| Ok(vault.lock_section()?))
 }
 
-/// Checks a new section password as the desktop does; the derived password when it is fine.
+/// Checks a new section password with the shared rules (8+ characters, typed twice, not the
+/// master password: `keycove_core::strength::check_new_section`); the derived password when it is fine.
 fn new_password(password: Vec<u8>, confirm: Vec<u8>, secret_key_text: &str, vault: &keycove_core::UnlockedVault) -> Result<SectionPassword> {
     let password = secret(password);
     let confirm = secret(confirm);
-    let chars = std::str::from_utf8(password.expose()).map(|text| text.chars().count()).unwrap_or(password.len());
-    if chars < MIN_CHARS {
-        return Err(KeycoveError::Failed(t("Your section password must be at least 8 characters long.").into()));
-    }
-    if password.expose() != confirm.expose() {
-        return Err(KeycoveError::Failed(t("Passwords don’t match.").into()));
-    }
+    // The rules first, so a short password is refused before the Secret Key is looked for.
+    keycove_core::strength::check_new_section(password.expose(), confirm.expose())
+        .map_err(|problem| KeycoveError::Failed(problem.message()))?;
     let key = section_secret_key(vault, secret_key_text)?;
-    // The same password as the vault's would make the second lock open with the first.
-    if vault.verify_password_opt(&password, key.as_ref()).unwrap_or(false) {
-        return Err(KeycoveError::Failed(t("Choose a password different from your master password.").into()));
-    }
-    SectionPassword::new_opt(&password, key.as_ref()).map_err(failed)
+    vault.new_section_password(&password, &confirm, key.as_ref()).map_err(failed)
 }
 
 /// Makes the section and moves the technical items into it; returns how many moved. The

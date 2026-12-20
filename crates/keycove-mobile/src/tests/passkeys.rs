@@ -138,3 +138,35 @@ fn finds_one_time_codes_for_a_site() {
     assert!(code.chars().all(|c| c.is_ascii_digit()));
     done(dir);
 }
+
+#[test]
+fn registers_with_the_sites_rules_and_lists_only_allowed_credentials() {
+    let _serial = serial();
+    let dir = fresh_vault();
+    let hash = Sha256::digest(b"{\"type\":\"webauthn.create\"}").to_vec();
+    let request = |user: &str, algorithms: Vec<i64>, excluded: Vec<Vec<u8>>| PasskeyRequest {
+        rp_id: "example.com".into(),
+        user_name: user.into(),
+        display_name: String::new(),
+        user_handle: user.as_bytes().to_vec(),
+        client_data_hash: hash.clone(),
+        algorithms,
+        excluded,
+    };
+    let refused = passkey_register(request("ada", vec![-257], Vec::new())).unwrap();
+    assert_eq!(refused.outcome, "unsupported");
+    assert!(refused.registration.is_none() && !refused.message.is_empty());
+    let ada = passkey_register(request("ada", vec![-257, -7], Vec::new())).unwrap().registration.unwrap();
+    let bob = passkey_register(request("bob", Vec::new(), Vec::new())).unwrap().registration.unwrap();
+    assert_eq!(passkey_register(request("ada", Vec::new(), vec![ada.credential_id.clone()])).unwrap().outcome, "excluded");
+
+    assert_eq!(find_passkeys(Some("example.com".into()), Vec::new()).unwrap().len(), 2);
+    let allowed = find_passkeys(Some("example.com".into()), vec![bob.credential_id.clone()]).unwrap();
+    assert_eq!(allowed.len(), 1);
+    assert_eq!(allowed[0].id, bob.id);
+    // Item and credential id must name the same passkey.
+    let get = Sha256::digest(b"get").to_vec();
+    assert!(passkey_assert(Some(ada.id.clone()), Some(bob.credential_id.clone()), "example.com".into(), get.clone()).is_err());
+    assert_eq!(passkey_assert(Some(bob.id.clone()), Some(bob.credential_id), "example.com".into(), get).unwrap().id, bob.id);
+    done(dir);
+}

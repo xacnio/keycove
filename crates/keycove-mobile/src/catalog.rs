@@ -4,6 +4,7 @@
 
 use crate::{kind_key, parse_kind};
 use keycove_core::apps::Platform;
+use keycove_core::editor::{self, Part};
 use keycove_core::kinds::{self, Spec, Style};
 use keycove_core::model::{FieldKind, ItemKind};
 use keycove_i18n::t;
@@ -108,70 +109,12 @@ pub struct KindInfo {
     /// Custom fields and notes: every kind.
     pub uses_custom_fields: bool,
     pub uses_notes: bool,
-}
-
-/// A field of the desktop editor, before it is described.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Part {
-    Title,
-    Username,
-    Password,
-    Url,
-    Totp,
-    BackupCodes,
-    Notes,
-    Account,
-    Holder,
-    Number,
-    Expiry,
-    Cvv,
-    Pin,
-    FullName,
-    Email,
-    Phone,
-    Address,
-    City,
-    PostalCode,
-    Country,
-    Value(&'static str),
+    /// Opens in the editor (passkeys and documents are only shown).
+    pub editable: bool,
 }
 
 fn spec_of(kind: ItemKind, key: &str) -> Option<&'static Spec> {
     kinds::specs(kind).iter().find(|spec| spec.key == key)
-}
-
-fn parts(kind: ItemKind) -> Vec<Part> {
-    if kind.has_values() {
-        let mut parts = vec![Part::Title];
-        parts.extend(kinds::specs(kind).iter().map(|spec| match spec.key {
-            kinds::USERNAME => Part::Username,
-            kinds::PASSWORD => Part::Password,
-            kinds::URL => Part::Url,
-            key => Part::Value(key),
-        }));
-        parts.push(Part::Notes);
-        return parts;
-    }
-    let parts: &[Part] = match kind {
-        ItemKind::Login => &[Part::Title, Part::Username, Part::Password, Part::Url, Part::Totp, Part::BackupCodes, Part::Notes],
-        ItemKind::Other => &[Part::Title, Part::Username, Part::Password, Part::Url, Part::Notes],
-        ItemKind::Authenticator => &[Part::Title, Part::Account, Part::Totp, Part::BackupCodes, Part::Notes],
-        // The title comes after the number, which can name the card by itself.
-        ItemKind::Card => &[Part::Number, Part::Holder, Part::Expiry, Part::Cvv, Part::Pin, Part::Title, Part::Notes],
-        ItemKind::Identity => &[
-            Part::Title,
-            Part::FullName,
-            Part::Email,
-            Part::Phone,
-            Part::Address,
-            Part::City,
-            Part::PostalCode,
-            Part::Country,
-            Part::Notes,
-        ],
-        _ => &[Part::Title, Part::Notes],
-    };
-    parts.to_vec()
 }
 
 fn style_key(style: Style) -> &'static str {
@@ -214,6 +157,8 @@ fn describe(kind: ItemKind, part: Part) -> EditorField {
         Part::City => ("identity.city".into(), t("City"), "text", ""),
         Part::PostalCode => ("identity.postal_code".into(), t("Postal code"), "text", ""),
         Part::Country => ("identity.country".into(), t("Country"), "text", ""),
+        Part::BirthDate => ("identity.birth_date".into(), t("Date of birth"), "text", ""),
+        Part::NationalId => ("identity.national_id".into(), t("ID number"), "secret", ""),
         Part::Value(key) => (format!("value.{key}"), key, spec.map_or("text", |spec| style_key(spec.style)), ""),
     };
     let label = spec.map_or(label, |spec| t(spec.label));
@@ -233,7 +178,7 @@ fn describe(kind: ItemKind, part: Part) -> EditorField {
     };
     let hidden = match value_style {
         Some(style) => style.hidden(),
-        None => matches!(part, Part::Password | Part::Cvv | Part::Pin | Part::Totp),
+        None => matches!(part, Part::Password | Part::Cvv | Part::Pin | Part::Totp | Part::NationalId),
     };
     let multiline = match value_style {
         Some(style) => style.multiline(),
@@ -284,7 +229,7 @@ fn describe(kind: ItemKind, part: Part) -> EditorField {
 }
 
 pub(crate) fn info_of(kind: ItemKind) -> KindInfo {
-    let parts = parts(kind);
+    let parts = editor::parts(kind);
     let has = |part: Part| parts.contains(&part);
     KindInfo {
         kind: kind_key(kind),
@@ -311,6 +256,7 @@ pub(crate) fn info_of(kind: ItemKind) -> KindInfo {
         uses_apps: kind == ItemKind::Login,
         uses_custom_fields: true,
         uses_notes: true,
+        editable: editor::editable(kind),
     }
 }
 

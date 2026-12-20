@@ -11,16 +11,16 @@
 //! own words; only [`SyncError::Failed`] carries text, already in the person's language.
 
 use crate::with_vault;
-use keycove_core::vault::sync::{DeviceId, MergeReport};
+use keycove_core::vault::sync::{BlobRef, DeviceId, MergeReport};
 use keycove_core::{UnlockedVault, Vault, VaultId};
 use keycove_crypto::{AccountSecretKey, SecretBytes};
 use keycove_drive::cloudkit::{CloudKit, SignIn};
 use keycove_drive::{AuthError, Connect, GoogleDrive};
 use keycove_sync::engine::{self, LocalLook, LocalVault, Prepared};
 use keycove_sync::state::Legacy;
-use keycove_sync::{Error, Look, Provider, Store, SyncState, names};
+use keycove_sync::{Error, Look, Provider, Store, SyncProgress, SyncState, names, timing};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use zeroize::Zeroizing;
 
 /// Where a vault syncs.
@@ -165,15 +165,38 @@ pub trait RemoteStore: Send + Sync {
 /// A store made here, as the app sees it.
 struct RustStore(Mutex<Option<Box<dyn Store>>>);
 
+/// The stores made here, so one the app hands back ([`SyncEngine::connect`]) is reached directly
+/// by the engine, its byte-by-byte progress too ([`Store::upload_with`]).
+static MADE_HERE: Mutex<Vec<Weak<RustStore>>> = Mutex::new(Vec::new());
+
 impl RustStore {
     fn wrap(store: impl Store + 'static) -> Arc<dyn RemoteStore> {
-        Arc::new(RustStore(Mutex::new(Some(Box::new(store)))))
+        let made = Arc::new(RustStore(Mutex::new(Some(Box::new(store)))));
+        let mut known = lock(&MADE_HERE);
+        known.retain(|store| store.strong_count() > 0);
+        known.push(Arc::downgrade(&made));
+        made
+    }
+
+    /// The store made here behind `store`, if it is one. (A `Weak` kept in [`MADE_HERE`] keeps
+    /// its address from being reused, so the same address is the same store.)
+    fn behind(store: &Arc<dyn RemoteStore>) -> Option<Arc<RustStore>> {
+        let address = Arc::as_ptr(store) as *const ();
+        lock(&MADE_HERE).iter().find(|made| made.as_ptr() as *const () == address).and_then(Weak::upgrade)
     }
 
     fn with<T>(&self, work: impl FnOnce(&mut dyn Store) -> keycove_sync::Result<T>) -> Result<T, StoreError> {
         match lock(&self.0).as_mut() {
             Some(store) => work(store.as_mut()).map_err(Into::into),
             None => Err(StoreError::SignedOut),
+        }
+    }
+
+    /// [`RustStore::with`] for the engine, the store's own errors kept.
+    fn with_sync<T>(&self, provider: Provider, work: impl FnOnce(&mut dyn Store) -> keycove_sync::Result<T>) -> keycove_sync::Result<T> {
+        match lock(&self.0).as_mut() {
+            Some(store) => work(store.as_mut()),
+            None => Err(Error::SignedOut(provider)),
         }
     }
 }
@@ -223,12 +246,16 @@ impl RemoteStore for RustStore {
 struct Remote {
     store: Arc<dyn RemoteStore>,
     provider: Provider,
+    /// The same store when it was made here: transfers go to it directly, with their progress.
+    rust: Option<Arc<RustStore>>,
 }
 
 impl Remote {
+    #[allow(clippy::new_ret_no_self)]
     fn new(store: Arc<dyn RemoteStore>) -> Box<dyn Store> {
         let provider = store.provider().into();
-        Box::new(Remote { store, provider })
+        let rust = RustStore::behind(&store);
+        Box::new(Remote { store, provider, rust })
     }
 }
 
@@ -256,6 +283,34 @@ impl Store for Remote {
             .upload(name.into(), existing.map(Into::into), bytes.to_vec())
             .map_err(|error| error.into_sync(self.provider))?;
         Ok(file.into())
+    }
+
+    fn download_with(&mut self, id: &str, progress: &mut dyn FnMut(u64)) -> keycove_sync::Result<Vec<u8>> {
+        match &self.rust {
+            Some(rust) => rust.with_sync(self.provider, |store| store.download_with(id, progress)),
+            None => {
+                let bytes = self.download(id)?;
+                progress(bytes.len() as u64);
+                Ok(bytes)
+            }
+        }
+    }
+
+    fn upload_with(
+        &mut self,
+        name: &str,
+        existing: Option<&str>,
+        bytes: &[u8],
+        progress: &mut dyn FnMut(u64),
+    ) -> keycove_sync::Result<keycove_sync::RemoteFile> {
+        match &self.rust {
+            Some(rust) => rust.with_sync(self.provider, |store| store.upload_with(name, existing, bytes, progress)),
+            None => {
+                let file = self.upload(name, existing, bytes)?;
+                progress(bytes.len() as u64);
+                Ok(file)
+            }
+        }
     }
 
     fn delete(&mut self, id: &str) -> keycove_sync::Result<()> {
@@ -434,6 +489,10 @@ pub struct SyncLook {
     /// Item kinds hidden from the lists and the add menu (ids like "server", "ssh_key"); `None`
     /// in files from before they synced (keep this device's then).
     pub hidden_kinds: Option<Vec<String>>,
+    /// Sites (registrable domains) where saving a login is never offered; `None` in files from
+    /// before it synced (keep this device's then).
+    #[uniffi(default = None)]
+    pub never_save: Option<Vec<String>>,
 }
 
 impl From<SyncLook> for Look {
@@ -446,6 +505,7 @@ impl From<SyncLook> for Look {
             picture_blur: look.picture_blur,
             picture_dim: look.picture_dim,
             hidden_kinds: look.hidden_kinds,
+            never_save: look.never_save,
         }
     }
 }
@@ -460,6 +520,7 @@ impl From<Look> for SyncLook {
             picture_blur: look.picture_blur,
             picture_dim: look.picture_dim,
             hidden_kinds: look.hidden_kinds,
+            never_save: look.never_save,
         }
     }
 }
@@ -481,7 +542,9 @@ pub trait LookHost: Send + Sync {
     fn mark_changed(&self, changed_at: i64);
 }
 
-struct HostLook(Arc<dyn LookHost>);
+/// The app's look, and the active profile's name and colour for the vault's label
+/// ([`SyncEngine::set_profile_label`]).
+struct HostLook(Arc<dyn LookHost>, Option<(String, Option<u32>)>);
 
 impl LocalLook for HostLook {
     fn current(&mut self) -> Option<Look> {
@@ -503,6 +566,10 @@ impl LocalLook for HostLook {
     fn mark_changed(&mut self, at: i64) {
         self.0.mark_changed(at);
     }
+
+    fn profile_label(&mut self) -> Option<(String, Option<u32>)> {
+        self.1.clone()
+    }
 }
 
 /// The vault held here, for the engine.
@@ -520,23 +587,39 @@ fn open<T>(work: impl FnOnce(&mut UnlockedVault) -> keycove_sync::Result<T>) -> 
 
 impl LocalVault for HeldVault {
     fn vault_id(&mut self) -> keycove_sync::Result<VaultId> {
-        open(|vault| LocalVault::vault_id(vault))
+        open(<UnlockedVault as LocalVault>::vault_id)
     }
 
     fn device_id(&mut self) -> keycove_sync::Result<DeviceId> {
-        open(|vault| LocalVault::device_id(vault))
+        open(<UnlockedVault as LocalVault>::device_id)
     }
 
     fn fingerprint(&mut self) -> keycove_sync::Result<[u8; 32]> {
-        open(|vault| LocalVault::fingerprint(vault))
+        open(<UnlockedVault as LocalVault>::fingerprint)
     }
 
     fn export_snapshot(&mut self) -> keycove_sync::Result<Vec<u8>> {
-        open(|vault| LocalVault::export_snapshot(vault))
+        open(<UnlockedVault as LocalVault>::export_snapshot)
+    }
+
+    fn export_snapshot_v5(&mut self) -> keycove_sync::Result<(Vec<u8>, Vec<BlobRef>)> {
+        open(<UnlockedVault as LocalVault>::export_snapshot_v5)
     }
 
     fn merge_snapshot(&mut self, snapshot: &[u8]) -> keycove_sync::Result<MergeReport> {
         open(|vault| LocalVault::merge_snapshot(vault, snapshot))
+    }
+
+    fn blob_refs(&mut self) -> keycove_sync::Result<Vec<BlobRef>> {
+        open(<UnlockedVault as LocalVault>::blob_refs)
+    }
+
+    fn sealed_blob(&mut self, sha256: &str) -> keycove_sync::Result<Option<Vec<u8>>> {
+        open(|vault| LocalVault::sealed_blob(vault, sha256))
+    }
+
+    fn store_blob(&mut self, sha256: &str, sealed: &[u8]) -> keycove_sync::Result<bool> {
+        open(|vault| LocalVault::store_blob(vault, sha256, sealed))
     }
 
     fn seal_shared(&mut self, label: &str, plain: &[u8]) -> keycove_sync::Result<Vec<u8>> {
@@ -545,6 +628,9 @@ impl LocalVault for HeldVault {
 
     fn open_shared(&mut self, label: &str, sealed: &[u8]) -> keycove_sync::Result<Zeroizing<Vec<u8>>> {
         open(|vault| LocalVault::open_shared(vault, label, sealed))
+    }
+    fn import_never_save(&mut self, sites: &[String]) -> keycove_sync::Result<bool> {
+        open(|vault| LocalVault::import_never_save(vault, sites))
     }
 }
 
@@ -562,8 +648,9 @@ pub struct OtherVault {
     pub needs_secret_key: bool,
 }
 
-/// What a round did.
-#[derive(Debug, Clone, uniffi::Record)]
+/// What a round did (the tests' view of [`SyncEngine::round_report`]).
+#[cfg(test)]
+#[derive(Debug, Clone)]
 pub struct RoundOutcome {
     /// Other vaults in the account, newest first. When there is one, the round stopped before
     /// merging anything: ask the person which vault the account keeps.
@@ -578,6 +665,75 @@ pub struct RoundOutcome {
     pub devices: u32,
 }
 
+/// What to do after a round, the same on every platform (`keycove_sync::RoundReport`).
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct SyncRoundReport {
+    /// Other vaults in the account (not this device's profiles): the round stopped before merging
+    /// anything; ask the person which vault the account keeps. Empty otherwise.
+    pub conflict: Vec<OtherVault>,
+    /// Items changed here (merged, or the master password changed): reload what is shown.
+    pub reload: bool,
+    /// The master password changed on another device: show `notice`.
+    pub password_changed: bool,
+    /// The vault's settings changed (merged from another device): refresh what shows the
+    /// generator's history and templates, or the never-save list.
+    #[uniffi(default = false)]
+    pub prefs_changed: bool,
+    /// "Your master password changed on another device…" when `password_changed`, in the
+    /// person's language.
+    pub notice: Option<String>,
+    /// The sync's problem to show, in the person's language; `None` clears it (also for a vault
+    /// that locked during the round).
+    pub error: Option<String>,
+    /// The session ended (any provider), or no store is connected: offer to sign in again.
+    pub needs_sign_in: bool,
+    /// The stored session no longer works: delete the one the app keeps (a Google token; iCloud on
+    /// iOS keeps none). The engine keeps its store, so an iCloud account signed in again later
+    /// works without reconnecting.
+    pub forget_session: bool,
+    /// Start the next round right away (only this device's other profiles were found; they are
+    /// now kept alongside).
+    pub run_again_now: bool,
+    /// Seconds until the next round goes by itself; `None` until the person acts. Same as
+    /// [`SyncEngine::next_round_in`] afterwards.
+    pub next_in: Option<u64>,
+    /// How many other devices have a copy in the account, when the round got that far.
+    pub devices: Option<u32>,
+    /// When the last round went through (Unix ms), after this one.
+    pub last_sync: Option<i64>,
+}
+
+fn other_vault(other: keycove_sync::OtherVault) -> OtherVault {
+    OtherVault {
+        vault_id: other.vault.to_string(),
+        devices: other.devices as u32,
+        modified: other.modified,
+        size: other.size,
+        needs_secret_key: other.needs_secret_key,
+    }
+}
+
+/// What a [`SyncError`] says to the person, in their language (the same words the round
+/// reports use). Empty for a sign-in the person cancelled: nothing to show.
+#[uniffi::export]
+pub fn sync_error_text(error: SyncError) -> String {
+    use keycove_i18n::t;
+    match error {
+        SyncError::NotConfigured { provider } => Error::NotConfigured(provider.into()).to_string(),
+        SyncError::SignedOut { provider } => Error::SignedOut(provider.into()).to_string(),
+        SyncError::Offline { provider, reason } => Error::Offline(provider.into(), reason).to_string(),
+        SyncError::Api { provider, status, detail } => Error::Api(provider.into(), status, detail).to_string(),
+        SyncError::Locked => Error::Locked.to_string(),
+        SyncError::WrongCredentials => keycove_core::Error::WrongCredentials.to_string(),
+        SyncError::Gone { provider } => Error::Gone(provider.into()).to_string(),
+        SyncError::Inconsistent { provider } => Error::Inconsistent(provider.into()).to_string(),
+        SyncError::NotConnected => t("Sync isn’t connected. Connect it again in Settings.").to_owned(),
+        SyncError::Cancelled => String::new(),
+        SyncError::TimedOut => AuthError::TimedOut.to_string(),
+        SyncError::Failed { detail } => detail,
+    }
+}
+
 /// A vault found in an account, to set a device up from.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct FoundVault {
@@ -588,6 +744,17 @@ pub struct FoundVault {
     pub modified: String,
     /// Its newest copy, for `join_from_backup`.
     pub snapshot: Vec<u8>,
+    /// Its profile's name, already masked ("K•••••l"); `None` when the account has no label for
+    /// it (last synced by an older build): show "Unnamed vault" then.
+    #[uniffi(default = None)]
+    pub label: Option<String>,
+    /// Its profile's colour, 0xRRGGBB, from the same label.
+    #[uniffi(default = None)]
+    pub color: Option<u32>,
+    /// Whether opening it takes the Secret Key as well as the master password; read from its
+    /// newest copy without credentials. Try a password-only vault without the key.
+    #[uniffi(default = true)]
+    pub needs_secret_key: bool,
 }
 
 /// Every vault in the store's account with its newest copy, the most recently synced first.
@@ -602,6 +769,9 @@ pub fn find_vaults(store: Arc<dyn RemoteStore>) -> Result<Vec<FoundVault>, SyncE
             devices: found.devices as u32,
             modified: found.modified,
             snapshot: found.snapshot,
+            label: found.label,
+            color: found.color,
+            needs_secret_key: found.needs_secret_key,
         })
         .collect())
 }
@@ -655,6 +825,55 @@ struct Inner {
 pub struct SyncEngine {
     inner: Mutex<Inner>,
     look: Arc<dyn LookHost>,
+    /// How the last round ended, for [`SyncEngine::next_round_in`].
+    last: Mutex<Option<timing::Outcome>>,
+    /// The provider of the store last given (or named by [`SyncEngine::signed_out_of`]), for
+    /// the needs-sign-in text while there is no store.
+    provider: Mutex<Option<Provider>>,
+    /// The active profile's name and colour, for the vault's label ([`SyncEngine::set_profile_label`]).
+    profile_label: Mutex<Option<(String, Option<u32>)>>,
+    /// The attachments a round moves, outside `inner` (a round holds that lock) so the app can
+    /// poll it meanwhile ([`SyncEngine::progress`]).
+    progress: Arc<SyncProgress>,
+}
+
+/// The attachments a running round moves (`keycove_sync::ProgressView`), in the person's language.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct SyncProgressView {
+    /// Going up (else coming down).
+    pub uploading: bool,
+    /// Attachments done so far, of `files_total`.
+    pub files_done: u32,
+    pub files_total: u32,
+    /// Bytes moved so far, of `bytes_total`.
+    pub bytes_done: u64,
+    pub bytes_total: u64,
+    /// 0 to 1, for a progress bar.
+    pub fraction: f32,
+    /// Short, for a status line: "Uploading attachments… 42%".
+    pub text: String,
+    /// Longer, for the sync settings: "Uploading attachment 2 of 5 · 3,1 MB of 8,4 MB".
+    pub detail: String,
+}
+
+/// When rounds run, the same on every platform (`keycove_sync::timing`), in seconds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct SyncTiming {
+    /// How long a change waits before a round sends it (a burst of edits goes up once).
+    pub settle_seconds: u64,
+    /// Between two rounds while the vault is open.
+    pub every_seconds: u64,
+    /// After a round that failed.
+    pub retry_seconds: u64,
+}
+
+#[uniffi::export]
+pub fn sync_timing() -> SyncTiming {
+    SyncTiming {
+        settle_seconds: timing::SETTLE.as_secs(),
+        every_seconds: timing::EVERY.as_secs(),
+        retry_seconds: timing::RETRY.as_secs(),
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -691,18 +910,57 @@ impl SyncEngine {
     #[uniffi::constructor]
     pub fn new(state: Option<Vec<u8>>, look: Arc<dyn LookHost>) -> Arc<Self> {
         let state = state.map_or_else(SyncState::default, |bytes| SyncState::from_bytes(&bytes));
-        Arc::new(SyncEngine { inner: Mutex::new(Inner { store: None, state }), look })
+        Arc::new(SyncEngine {
+            inner: Mutex::new(Inner { store: None, state }),
+            look,
+            last: Mutex::new(None),
+            provider: Mutex::new(None),
+            profile_label: Mutex::new(None),
+            progress: Arc::new(SyncProgress::new()),
+        })
+    }
+
+    /// Where the attachments of the running round are, or `None` while none move. Cheap: poll it
+    /// (a few times a second) from any thread while a round runs; it never waits for the round.
+    pub fn progress(&self) -> Option<SyncProgressView> {
+        self.progress.view().map(|view| SyncProgressView {
+            uploading: view.uploading(),
+            files_done: view.files_done,
+            files_total: view.files_total,
+            bytes_done: view.bytes_done,
+            bytes_total: view.bytes_total,
+            fraction: view.fraction(),
+            text: view.text(),
+            detail: view.detail(),
+        })
+    }
+
+    /// The active profile's name and colour (0xRRGGBB), for the vault's label in the account: a
+    /// device joining from it sees the name masked ("K•••••l") and the colour, to pick the
+    /// vault. Call it before rounds, again after a rename or recolour (the next round sends the
+    /// change); `name` `None` (the default until called) writes no label.
+    pub fn set_profile_label(&self, name: Option<String>, color: Option<u32>) {
+        *lock(&self.profile_label) = name.map(|name| (name, color));
     }
 
     /// Syncs through `store` from now on, as a new connection: the device joins the vault's
     /// look, and everything is looked at afresh.
     pub fn connect(&self, store: Arc<dyn RemoteStore>) {
+        *lock(&self.provider) = Some(store.provider().into());
         *lock(&self.inner) = Inner { store: Some(Remote::new(store)), state: SyncState::default() };
     }
 
     /// Syncs through `store` again after the app started, going on from the kept state.
     pub fn resume(&self, store: Arc<dyn RemoteStore>) {
+        *lock(&self.provider) = Some(store.provider().into());
         lock(&self.inner).store = Some(Remote::new(store));
+    }
+
+    /// The app syncs through `provider` but couldn't resume its session (no store to give): the
+    /// next [`SyncEngine::round_report`] says to sign in to it again, in the core's words.
+    pub fn signed_out_of(&self, provider: SyncProvider) {
+        *lock(&self.provider) = Some(provider.into());
+        lock(&self.inner).store = None;
     }
 
     /// Stops syncing and forgets how far it got. Withdraws the access where the provider allows
@@ -718,31 +976,79 @@ impl SyncEngine {
         }
     }
 
+    /// Seconds until the next round after the last one (whether it returned or failed): 180 after
+    /// one that went through, 60 after one that failed, `None` when the person must act first
+    /// (signed out, another vault in the account, no store). Before any round: 180.
+    pub fn next_round_in(&self) -> Option<u64> {
+        let outcome = lock(&self.last).unwrap_or(timing::Outcome::Done);
+        timing::next_round_in(outcome).map(|wait| wait.as_secs())
+    }
+
     pub fn is_connected(&self) -> bool {
         lock(&self.inner).store.is_some()
     }
 
-    /// One round trip; the vault must be unlocked.
-    pub fn round(&self) -> Result<RoundOutcome, SyncError> {
-        let mut look = HostLook(self.look.clone());
-        let round = self.with_store(|store, state| engine::round(store, &mut HeldVault, &mut look, state))?;
-        Ok(RoundOutcome {
-            others: round
-                .others
-                .into_iter()
-                .map(|other| OtherVault {
-                    vault_id: other.vault.to_string(),
-                    devices: other.devices as u32,
-                    modified: other.modified,
-                    size: other.size,
-                    needs_secret_key: other.needs_secret_key,
-                })
-                .collect(),
-            changed: round.changed,
-            password_changed: round.password_changed,
-            merge_problem: round.problem.map(|error| error.to_string()),
-            devices: round.devices as u32,
-        })
+    /// One round trip and what to do after it (`keycove_sync::RoundReport`): `siblings` are the
+    /// vault ids of this device's other profiles, kept alongside before the round and again when
+    /// it finds them (then `run_again_now`). Never fails: a problem is in `error`.
+    pub fn round_report(&self, siblings: Vec<String>) -> SyncRoundReport {
+        let siblings: Vec<VaultId> = siblings.iter().filter_map(|id| names::parse_vault_id(id)).collect();
+        let mut look = self.host_look();
+        let result = {
+            let mut inner = lock(&self.inner);
+            let Inner { store, state } = &mut *inner;
+            for sibling in &siblings {
+                state.keep_alongside(*sibling);
+            }
+            store.as_mut().map(|store| engine::round(store.as_mut(), &mut HeldVault, &mut look, state, &self.progress))
+        };
+        let Some(result) = result else {
+            *lock(&self.last) = Some(timing::Outcome::SignedOut);
+            // No store: the session couldn't be resumed. The same words as a session that ran out.
+            let error = match *lock(&self.provider) {
+                Some(provider) => keycove_sync::RoundReport::of_error(&Error::SignedOut(provider)).error,
+                None => Some(keycove_i18n::t("Sign in again to keep syncing.").to_owned()),
+            };
+            return SyncRoundReport {
+                conflict: Vec::new(),
+                reload: false,
+                password_changed: false,
+                prefs_changed: false,
+                notice: None,
+                error,
+                needs_sign_in: true,
+                forget_session: false,
+                run_again_now: false,
+                next_in: None,
+                devices: None,
+                last_sync: self.last_sync(),
+            };
+        };
+        *lock(&self.last) = Some(timing::Outcome::of(&result));
+        let report = keycove_sync::RoundReport::of(result, &siblings);
+        {
+            let mut inner = lock(&self.inner);
+            for kept in &report.keep_alongside {
+                inner.state.keep_alongside(*kept);
+            }
+        }
+        if report.run_again_now {
+            *lock(&self.last) = Some(timing::Outcome::Done);
+        }
+        SyncRoundReport {
+            conflict: report.conflict.into_iter().map(other_vault).collect(),
+            reload: report.reload,
+            password_changed: report.password_changed,
+            prefs_changed: report.prefs_changed,
+            notice: report.password_changed.then(|| keycove_sync::RoundReport::password_changed_text().to_owned()),
+            error: report.error,
+            needs_sign_in: report.needs_sign_in,
+            forget_session: report.forget_session,
+            run_again_now: report.run_again_now,
+            next_in: report.next_in.map(|wait| wait.as_secs()),
+            devices: report.devices.map(|devices| devices as u32),
+            last_sync: self.last_sync(),
+        }
     }
 
     /// This device's snapshot to upload before the vault locks, when a round checked the account
@@ -757,6 +1063,16 @@ impl SyncEngine {
             engine::prepare_flush(&mut HeldVault, &inner.state)?
         };
         Ok(prepared.map(|prepared| Arc::new(PendingUpload { engine: self, prepared: Mutex::new(Some(prepared)) })))
+    }
+
+    /// Keeps the vaults `others` (vault ids: another profile's, or from [`RoundOutcome::others`]
+    /// when the person keeps both) in the account next to this one: rounds no longer stop for
+    /// them. Kept in [`SyncEngine::state`].
+    pub fn keep_alongside(&self, others: Vec<String>) {
+        let mut inner = lock(&self.inner);
+        for other in others.iter().filter_map(|id| names::parse_vault_id(id)) {
+            inner.state.keep_alongside(other);
+        }
     }
 
     /// Keeps this vault: the files of `others` (vault ids from [`RoundOutcome::others`]) leave
@@ -811,7 +1127,36 @@ impl SyncEngine {
     }
 }
 
+#[cfg(test)]
 impl SyncEngine {
+    /// One round trip; the vault must be unlocked. Then set the timer by [`SyncEngine::next_round_in`].
+    pub fn round(&self) -> Result<RoundOutcome, SyncError> {
+        let mut look = self.host_look();
+        let result = self.with_store(|store, state| {
+            let result = engine::round(store, &mut HeldVault, &mut look, state, &self.progress);
+            *lock(&self.last) = Some(timing::Outcome::of(&result));
+            result
+        });
+        if matches!(result, Err(SyncError::NotConnected)) {
+            *lock(&self.last) = Some(timing::Outcome::SignedOut);
+        }
+        let round = result?;
+        Ok(RoundOutcome {
+            others: round.others.into_iter().map(other_vault).collect(),
+            changed: round.changed,
+            password_changed: round.password_changed,
+            merge_problem: round.problem.map(|error| error.to_string()),
+            devices: round.devices as u32,
+        })
+    }
+
+}
+
+impl SyncEngine {
+    fn host_look(&self) -> HostLook {
+        HostLook(self.look.clone(), lock(&self.profile_label).clone())
+    }
+
     fn provider(&self) -> Result<SyncProvider, SyncError> {
         lock(&self.inner).store.as_ref().map(|store| store.provider().into()).ok_or(SyncError::NotConnected)
     }
@@ -843,6 +1188,129 @@ impl PendingUpload {
         let Some(prepared) = lock(&self.prepared).take() else {
             return Ok(());
         };
-        self.engine.with_store(|store, state| prepared.send(store, state))
+        let progress = self.engine.progress.clone();
+        self.engine.with_store(|store, state| prepared.send(store, state, &progress))
+    }
+}
+
+#[cfg(test)]
+mod forwarding {
+    use super::*;
+
+    /// A Rust store noting which calls reach it, reporting its transfers in two steps.
+    struct Noting(Arc<Mutex<Vec<&'static str>>>);
+
+    impl Store for Noting {
+        fn provider(&self) -> Provider {
+            Provider::Google
+        }
+
+        fn account(&self) -> String {
+            String::new()
+        }
+
+        fn list(&mut self, _prefix: &str) -> keycove_sync::Result<Vec<keycove_sync::RemoteFile>> {
+            Ok(Vec::new())
+        }
+
+        fn download(&mut self, _id: &str) -> keycove_sync::Result<Vec<u8>> {
+            lock(&self.0).push("download");
+            Ok(vec![0; 4])
+        }
+
+        fn upload(&mut self, name: &str, _existing: Option<&str>, bytes: &[u8]) -> keycove_sync::Result<keycove_sync::RemoteFile> {
+            lock(&self.0).push("upload");
+            Ok(keycove_sync::RemoteFile { id: name.into(), name: name.into(), modified: String::new(), size: bytes.len() as u64 })
+        }
+
+        fn download_with(&mut self, id: &str, progress: &mut dyn FnMut(u64)) -> keycove_sync::Result<Vec<u8>> {
+            progress(2);
+            let bytes = self.download(id)?;
+            progress(4);
+            Ok(bytes)
+        }
+
+        fn upload_with(
+            &mut self,
+            name: &str,
+            existing: Option<&str>,
+            bytes: &[u8],
+            progress: &mut dyn FnMut(u64),
+        ) -> keycove_sync::Result<keycove_sync::RemoteFile> {
+            progress(1);
+            let file = self.upload(name, existing, bytes)?;
+            progress(bytes.len() as u64);
+            Ok(file)
+        }
+
+        fn delete(&mut self, _id: &str) -> keycove_sync::Result<()> {
+            Ok(())
+        }
+
+        fn take_session_changed(&mut self) -> bool {
+            false
+        }
+
+        fn session(&self) -> Zeroizing<Vec<u8>> {
+            Zeroizing::new(Vec::new())
+        }
+
+        fn disconnect(self: Box<Self>) {}
+    }
+
+    /// The app's own store, here one that only passes calls on.
+    struct Foreign(Arc<dyn RemoteStore>);
+
+    impl RemoteStore for Foreign {
+        fn provider(&self) -> SyncProvider {
+            self.0.provider()
+        }
+        fn account(&self) -> String {
+            self.0.account()
+        }
+        fn list(&self, prefix: String) -> Result<Vec<RemoteFile>, StoreError> {
+            self.0.list(prefix)
+        }
+        fn download(&self, id: String) -> Result<Vec<u8>, StoreError> {
+            self.0.download(id)
+        }
+        fn upload(&self, name: String, existing: Option<String>, bytes: Vec<u8>) -> Result<RemoteFile, StoreError> {
+            self.0.upload(name, existing, bytes)
+        }
+        fn delete(&self, id: String) -> Result<(), StoreError> {
+            self.0.delete(id)
+        }
+        fn session(&self) -> Option<Vec<u8>> {
+            None
+        }
+        fn take_session_changed(&self) -> bool {
+            false
+        }
+        fn disconnect(&self) {}
+    }
+
+    #[test]
+    fn transfers_reach_a_store_made_here_with_their_progress() {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let made = RustStore::wrap(Noting(calls.clone()));
+        let mut seen = Vec::new();
+        let mut remote = Remote::new(made.clone());
+        remote.download_with("a", &mut |bytes| seen.push(bytes)).unwrap();
+        remote.upload_with("b", None, &[0; 6], &mut |bytes| seen.push(bytes)).unwrap();
+        assert_eq!(seen, [2, 4, 1, 6]);
+
+        // The app's own store: one report when each is done.
+        seen.clear();
+        let mut foreign = Remote::new(Arc::new(Foreign(made.clone())));
+        foreign.download_with("a", &mut |bytes| seen.push(bytes)).unwrap();
+        foreign.upload_with("b", None, &[0; 6], &mut |bytes| seen.push(bytes)).unwrap();
+        assert_eq!(seen, [4, 6]);
+        assert_eq!(*lock(&calls), ["download", "upload", "download", "upload"]);
+
+        // A store gone leaves the list of those made here.
+        let gone = RustStore::behind(&made).map(|store| Arc::downgrade(&store)).unwrap();
+        drop((remote, foreign, made));
+        let _other = RustStore::wrap(Noting(calls));
+        assert!(!lock(&MADE_HERE).iter().any(|made| made.ptr_eq(&gone)));
     }
 }

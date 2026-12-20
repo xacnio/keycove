@@ -2,8 +2,16 @@ use super::*;
 use keycove_core::apps::AppLink;
 
 mod cloud_sync;
+mod excluded_apps;
+mod generator_prefs;
 mod kinds_and_tools;
 mod passkeys;
+mod password_analysis;
+mod round4;
+mod round5;
+mod screen_capture;
+mod shared_forms;
+mod shared_rules;
 mod vault_items;
 
 fn login(title: &str, urls: &[&str], packages: &[&str]) -> Overview {
@@ -23,22 +31,58 @@ fn login(title: &str, urls: &[&str], packages: &[&str]) -> Overview {
 
 #[test]
 fn matches_sites_and_apps() {
+    use keycove_core::matching::{Reason, fit};
+    let reason = |overview: &Overview, page: Option<&str>, app: Option<&str>| {
+        fit(overview, &matching::target(page, app)).map(|fit| fit.reason)
+    };
     let instagram = login("Instagram", &["https://www.instagram.com/accounts/login"], &[]);
-    assert_eq!(matching::score(&instagram, Some("instagram.com"), Some("com.android.chrome")), Some(200));
-    assert_eq!(matching::score(&instagram, Some("m.instagram.com"), None), Some(200));
-    assert_eq!(matching::score(&instagram, Some("notinstagram.com"), None), None);
+    assert_eq!(reason(&instagram, Some("instagram.com"), Some("com.android.chrome")), Some(Reason::Page));
+    assert_eq!(reason(&instagram, Some("m.instagram.com"), None), Some(Reason::Page));
+    assert_eq!(reason(&instagram, Some("notinstagram.com"), None), None);
+    // An https login is never offered on an http page.
+    assert_eq!(reason(&instagram, Some("http://www.instagram.com/"), None), None);
     // In the app, by the site's name in its package.
-    assert_eq!(matching::score(&instagram, None, Some("com.instagram.android")), Some(150));
-    assert_eq!(matching::score(&instagram, None, Some("com.whatsapp")), None);
+    assert_eq!(reason(&instagram, None, Some("com.instagram.android")), Some(Reason::AppName));
+    assert_eq!(reason(&instagram, None, Some("com.whatsapp")), None);
+    assert_eq!(reason(&instagram, Some("  "), Some(" ")), None);
 
     let bank = login("Banka", &[], &["com.example.bank"]);
-    assert_eq!(matching::score(&bank, None, Some("com.example.bank")), Some(300));
-    assert_eq!(matching::score(&bank, None, Some("com.example.other")), None);
+    assert_eq!(reason(&bank, None, Some("com.example.bank")), Some(Reason::App));
+    assert_eq!(reason(&bank, None, Some("com.example.other")), None);
 
     // A title alone, as a whole package word.
     let discord = login("Discord", &[], &[]);
-    assert_eq!(matching::score(&discord, None, Some("com.discord")), Some(100));
-    assert_eq!(matching::score(&discord, None, Some("com.discordia.game")), None);
+    assert_eq!(reason(&discord, None, Some("com.discord")), Some(Reason::Title));
+    assert_eq!(reason(&discord, None, Some("com.discordia.game")), None);
+}
+
+#[test]
+fn card_helpers_agree_with_the_core() {
+    assert_eq!(card_expiry_state("01/2000".into()).as_deref(), Some("expired"));
+    assert_eq!(card_expiry_state("12 99".into()).as_deref(), Some("valid"));
+    assert_eq!(card_expiry_state("13/29".into()), None);
+    assert_eq!(card_network_name("amex".into()), "American Express");
+    assert_eq!(card_network_name("MIR".into()), "Mir");
+    assert_eq!(card_network_name("newcard".into()), "Newcard");
+    assert_eq!(card_network_key("American Express".into()).as_deref(), Some("amex"));
+    assert_eq!(card_network_key("Bonus".into()), None);
+    assert_eq!(printed_card_number("4242424242424242".into(), "4242 4242 4242 4242".into(), false), "•••• •••• •••• 4242");
+    let info = card_info("3782 822463 10005".into(), String::new());
+    assert_eq!((info.network.as_deref(), info.network_key.as_deref()), (Some("American Express"), Some("amex")));
+    assert_eq!(info.masked, "•••• •••••• •0005");
+}
+
+#[test]
+fn categories_and_sorts_are_read_from_the_apps_keys() {
+    assert_eq!(normalize_category("favorites".into()), "fav");
+    assert_eq!(normalize_category("login".into()), "kind:login");
+    assert_eq!(normalize_category("tag: Work / Db ".into()), "tag:Work/Db");
+    assert_eq!(normalize_category("nonsense".into()), "all");
+    let order = category_order();
+    assert_eq!(order.everyday[..3], ["kind:login", "otp", "kind:passkey"]);
+    assert_eq!(order.technical.first().map(String::as_str), Some("kind:server"));
+    assert!(query_matches("is ali".into(), vec!["İş Bankası".into(), "ali@example.com".into()]));
+    assert!(!query_matches("is veli".into(), vec!["İş Bankası".into(), "ali@example.com".into()]));
 }
 
 #[test]
@@ -180,4 +224,54 @@ fn replaces_the_vault_with_another() {
     unlock(b"their password".to_vec(), theirs_key).unwrap();
     lock();
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A vault file put back to an older copy is noticed once at the next unlock; the mark then follows it.
+#[test]
+fn an_older_copy_of_the_vault_is_noticed_once() {
+    let _serial = serial();
+    lock();
+    let dir = std::env::temp_dir().join(format!("keycove-mobile-test-{}", ItemId::generate().unwrap()));
+    start(dir.to_string_lossy().into_owned(), "en".into());
+    create_vault_password_only(b"correct horse battery staple".to_vec()).unwrap();
+    let add = |title: &str| {
+        save_login(LoginInput {
+            id: None,
+            title: title.into(),
+            username: "ada".into(),
+            password: "pw".into(),
+            url: None,
+            package_name: None,
+            app_name: None,
+            notes: None,
+            totp: None,
+        })
+        .unwrap();
+    };
+    add("One");
+    lock();
+    let path = dir.join(VAULT_FILE);
+    let old = std::fs::read(&path).unwrap();
+    unlock_password_only(b"correct horse battery staple".to_vec()).unwrap();
+    assert_eq!(take_rollback_notice(), None);
+    add("Two");
+    add("Three");
+    lock();
+
+    std::fs::write(&path, &old).unwrap();
+    unlock_password_only(b"correct horse battery staple".to_vec()).unwrap();
+    // Unlocked elsewhere (an iOS extension) and locked again: the app still hears of it.
+    lock();
+    unlock_password_only(b"correct horse battery staple".to_vec()).unwrap();
+    let notice = take_rollback_notice().expect("an older copy");
+    assert!(notice.now < notice.was);
+    assert_eq!(take_rollback_notice(), None);
+    lock();
+    // Kept on purpose: it isn't noticed again.
+    unlock_password_only(b"correct horse battery staple".to_vec()).unwrap();
+    assert_eq!(take_rollback_notice(), None);
+
+    delete_vault().unwrap();
+    assert!(!dir.join("vault.mark").exists());
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -29,7 +29,7 @@ wifi certificate other`. `passkey` and `document` are never addable; the other 1
 |---|---|
 | `items(): List<Item>` **throws** | Live items, sorted by title. Items of a locked protected section are left out. |
 | `trashedItems(): List<Item>` **throws** | The trash. |
-| `tags(): List<String>` **throws** | Every tag in use, sorted case-insensitively. |
+| `tags(): List<String>` **throws** | Every tag in use and every tag made with `createTag`, sorted case-insensitively. |
 | `findLogins(webDomain?, packageName?)` **throws** | Autofill matching, unchanged. |
 
 **`Item`**: `id, kind, title, subtitle, urls, packages, favorite, hasTotp, updatedAt, usedAt, createdAt` (ms),
@@ -165,8 +165,17 @@ Revision line as on desktop, under the title: `"{time} · {count} versions"` (re
 `passwordOptions()` gives the defaults; `symbolPresets()` / `allSymbols()` fill the symbol picker;
 `generatePasswordWith(options)` **throws** (length is clamped to 4–128; the desktop's slider offers 8–64); `optionsRating(options)` rates the
 settings and `passwordRating(password)` rates typed text: `Rating{level` (`very_weak weak fair strong
-very_strong`), `score` (0–4), `label`, `bits`, `fraction` (0–1 for the meter)}. The old
+very_strong`), `score` (0–4), `label`, `bits`, `fraction` (0–1 for the meter), `crackTime` (the time a leaked
+database with a fast hash takes, in words: "3 hours", "centuries"; for "Cracked in: …")}. The old
 `generatePassword(length, digits, symbols)` and `passwordStrength(password)` still work.
+
+The "Try a password" checker:
+
+| Function | Notes |
+|---|---|
+| `passwordAnalysis(password): PasswordAnalysis` | Offline and quick (debounce it as they type). `rating` (as `passwordRating`), `findings` (localized lines saying why it is weak, most important first, at most 4; empty for a strong random password), `crackOnline` (10 guesses/s), `crackOfflineSlow` (slow hash, 10^4/s), `crackOfflineFast` (fast hash, 10^10/s): times in words. |
+| `passwordUseCount(password): UInt` | Logins in the vault with this password (the trash aside). 0 while locked. Opens every login: off the main thread. |
+| `passwordBreachCount(password): ULong` **throws** | Times seen in known breaches (0: not found), from Have I Been Pwned's range API: only the first 5 hex digits of the SHA-1 leave the phone. Network: off the main thread, and only when the person taps "Check breaches", never as they type. |
 
 ## Security audit
 
@@ -197,6 +206,20 @@ second, separately locked section.
 | `createSection(password, confirm, secretKeyText): UInt` **throws** | Moves existing technical items in; returns how many. Password ≥ 8 characters, must match `confirm`, must differ from the master password. |
 | `changeSectionPassword(password, confirm, secretKeyText)` **throws** | Same rules; section must be open. Forget any stored section key afterwards. |
 | `removeSection(): UInt` **throws** | Moves the items back to the main vault; section must be open. |
+
+## Screen capture allowance
+
+Turning screenshot / screen recording protection off is an allowance only the unlocked vault seals and opens
+(`keycove_core::vault::screen_capture`), bound to this vault and this phone. Keep the sealed bytes in app-private
+storage (base64 in preferences / `UserDefaults`). Before unlock, and whenever they are missing or don't open, the
+protection is on. Only the allowance sealed last opens. "Until the vault locks" is never sealed: keep it in memory
+after `revokeCaptureAllowances()`.
+
+| Function | Notes |
+|---|---|
+| `sealCaptureAllowance(mode, untilMs: Long?): ByteArray` **throws** | `mode` `timed` (with `untilMs`, after now and within 24 h) or `permanent`. Voids every earlier allowance. Re-authenticate the person first. `Locked`; `Failed` for another mode or a time out of range. |
+| `openCaptureAllowance(sealed): CaptureAllowance?` | `CaptureAllowance{mode: "timed"\|"permanent", untilMs: Long?}`; `null` (protection on) when locked, run out, voided, forged or from another vault or device. Re-check on unlock, on every activity/window and when `untilMs` passes. |
+| `revokeCaptureAllowances()` **throws** | Turning protection back on, or choosing "until lock": voids every allowance sealed so far; delete the stored bytes too. |
 
 ## Misc
 
