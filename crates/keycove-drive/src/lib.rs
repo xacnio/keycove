@@ -16,6 +16,8 @@ pub mod favicon;
 mod loopback;
 mod oauth;
 pub mod pwned;
+mod resumable;
+pub mod site_icon;
 pub mod store;
 pub mod xposed;
 
@@ -132,6 +134,32 @@ pub(crate) fn agent() -> ureq::Agent {
         .into()
 }
 
+/// The breach checks' connection, one policy on every platform (the phones used to ask with
+/// their own timeouts and a User-Agent naming the platform): a generic User-Agent that says
+/// nothing about the device or the person, no cookies, 10 s to connect and 20 s for a whole
+/// answer (a range is a few kilobytes; a stuck request fails rather than hang the check).
+pub(crate) fn check_agent() -> ureq::Agent {
+    use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
+    let tls = TlsConfig::builder()
+        .provider(TlsProvider::Rustls)
+        .root_certs(RootCerts::WebPki)
+        .unversioned_rustls_crypto_provider(crypto())
+        .build();
+    ureq::Agent::config_builder()
+        .tls_config(tls)
+        .http_status_as_error(false)
+        .timeout_connect(Some(CHECK_CONNECT))
+        .timeout_global(Some(CHECK_ANSWER))
+        .user_agent(CHECK_USER_AGENT)
+        .build()
+        .into()
+}
+
+/// The breach checks' User-Agent: the app's name only.
+pub const CHECK_USER_AGENT: &str = "Keycove";
+const CHECK_CONNECT: Duration = Duration::from_secs(10);
+const CHECK_ANSWER: Duration = Duration::from_secs(20);
+
 /// The rustls crypto provider the build chose.
 pub(crate) fn crypto() -> Arc<rustls::crypto::CryptoProvider> {
     #[cfg(feature = "aws-lc")]
@@ -167,12 +195,17 @@ pub(crate) fn read(response: ureq::http::Response<ureq::Body>) -> Result<Vec<u8>
     if (200..300).contains(&status) {
         return Ok(body);
     }
+    Err(api_error(status, &body))
+}
+
+/// Google's error JSON (or the start of whatever came) as [`Error::Api`].
+fn api_error(status: u16, body: &[u8]) -> Error {
     #[derive(Deserialize)]
     struct Wrapper {
         error: Option<serde_json::Value>,
         error_description: Option<String>,
     }
-    let message = serde_json::from_slice::<Wrapper>(&body)
+    let message = serde_json::from_slice::<Wrapper>(body)
         .ok()
         .and_then(|wrapper| {
             wrapper.error_description.or_else(|| {
@@ -186,8 +219,38 @@ pub(crate) fn read(response: ureq::http::Response<ureq::Body>) -> Result<Vec<u8>
                 })
             })
         })
-        .unwrap_or_else(|| String::from_utf8_lossy(&body).chars().take(200).collect());
-    Err(Error::Api(Provider::Google, status, message))
+        .unwrap_or_else(|| String::from_utf8_lossy(body).chars().take(200).collect());
+    Error::Api(Provider::Google, status, message)
+}
+
+/// Reads a successful response's body a piece at a time (at most [`MAX_DOWNLOAD`]), telling
+/// `progress` the bytes received so far; an error answer as [`read`] does.
+fn read_with(response: ureq::http::Response<ureq::Body>, progress: &mut dyn FnMut(u64)) -> Result<Vec<u8>> {
+    use std::io::Read;
+    if !response.status().is_success() {
+        return read(response);
+    }
+    let expected = response
+        .headers()
+        .get("content-length")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(0)
+        .min(MAX_DOWNLOAD);
+    let mut reader = response.into_body().into_with_config().limit(MAX_DOWNLOAD).reader();
+    let mut bytes = Vec::with_capacity(expected as usize);
+    let mut piece = vec![0; 64 * 1024];
+    loop {
+        match reader.read(&mut piece) {
+            Ok(0) => return Ok(bytes),
+            Ok(read) => {
+                bytes.extend_from_slice(&piece[..read]);
+                progress(bytes.len() as u64);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(Error::Offline(Provider::Google, error.to_string())),
+        }
+    }
 }
 
 pub(crate) fn urlencode(text: &str) -> String {
@@ -314,21 +377,121 @@ impl GoogleDrive {
         &mut self,
         send: impl Fn(&ureq::Agent, &str) -> std::result::Result<ureq::http::Response<ureq::Body>, ureq::Error>,
     ) -> Result<Vec<u8>> {
+        read(self.respond(send)?)
+    }
+
+    /// Sends a request and gives its answer unread, renewing the access token once if Google
+    /// says it expired early.
+    fn respond(
+        &mut self,
+        send: impl Fn(&ureq::Agent, &str) -> std::result::Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+    ) -> Result<ureq::http::Response<ureq::Body>> {
         let bearer = self.bearer()?;
-        match read(send(&self.agent, &bearer).map_err(offline)?) {
-            Err(Error::Api(_, 401, _)) => {
-                self.renew()?;
-                let bearer = self.bearer()?;
-                match read(send(&self.agent, &bearer).map_err(offline)?) {
-                    // A fresh token from the system refused too: the grant is gone.
-                    Err(Error::Api(_, 401, _)) if matches!(self.auth, Auth::Provided { .. }) => {
-                        Err(Error::SignedOut(Provider::Google))
-                    }
-                    other => other,
-                }
-            }
+        let response = send(&self.agent, &bearer).map_err(offline)?;
+        if response.status() != 401 {
+            return Ok(response);
+        }
+        self.renew()?;
+        let bearer = self.bearer()?;
+        let response = send(&self.agent, &bearer).map_err(offline)?;
+        if response.status() == 401 {
+            return Err(self.refused_twice(read(response).err()));
+        }
+        Ok(response)
+    }
+
+    /// The error for a token refused again after renewing it: a fresh token from the system
+    /// refused too means the grant is gone.
+    fn refused_twice(&self, error: Option<Error>) -> Error {
+        match self.auth {
+            Auth::Provided { .. } => Error::SignedOut(Provider::Google),
+            Auth::Refresh(_) => error.unwrap_or_else(|| Error::Api(Provider::Google, 401, String::new())),
+        }
+    }
+
+    /// Uploads `bytes` through a resumable session (`docs/sync.md`): created as `name` in the
+    /// app folder, or replacing the file `existing`. Returns Drive's answer, the file's JSON.
+    fn upload_resumable(&mut self, name: &str, existing: Option<&str>, bytes: &[u8], progress: &mut dyn FnMut(u64)) -> Result<Vec<u8>> {
+        let fields = urlencode("id,name,modifiedTime,size");
+        let (url, metadata) = match existing {
+            Some(id) => (format!("{UPLOAD}/files/{}?uploadType=resumable&fields={fields}", urlencode(id)), None),
+            None => (
+                format!("{UPLOAD}/files?uploadType=resumable&fields={fields}"),
+                Some(serde_json::json!({ "name": name, "parents": ["appDataFolder"] }).to_string()),
+            ),
+        };
+        let mut session = DriveSession { drive: self, url, metadata, total: bytes.len() as u64 };
+        match resumable::upload(&mut session, bytes, progress) {
+            Err(Error::Api(_, 401, message)) => Err(self.refused_twice(Some(Error::Api(Provider::Google, 401, message)))),
             other => other,
         }
+    }
+}
+
+/// One resumable upload's requests, through the drive's connection and tokens.
+struct DriveSession<'a> {
+    drive: &'a mut GoogleDrive,
+    /// Where the session opens.
+    url: String,
+    /// The new file's metadata (POST); `None` replaces the file the URL names (PATCH).
+    metadata: Option<String>,
+    total: u64,
+}
+
+/// A response as the resumable protocol reads it.
+fn answer(response: ureq::http::Response<ureq::Body>) -> Result<resumable::Answer> {
+    let header = |name: &str| response.headers().get(name).and_then(|value| value.to_str().ok()).map(str::to_owned);
+    let (range, location) = (header("range"), header("location"));
+    let (status, body) = body(response).map_err(offline)?;
+    Ok(resumable::Answer { status, range, location, body })
+}
+
+impl resumable::Transport for DriveSession<'_> {
+    fn open(&mut self) -> Result<resumable::Answer> {
+        let bearer = self.drive.bearer()?;
+        let length = self.total.to_string();
+        let agent = &self.drive.agent;
+        let request = match self.metadata {
+            Some(_) => agent.post(&self.url),
+            None => agent.patch(&self.url),
+        };
+        let response = request
+            .header("Authorization", &bearer)
+            .header("Content-Type", "application/json; charset=UTF-8")
+            .header("X-Upload-Content-Type", "application/octet-stream")
+            .header("X-Upload-Content-Length", &length)
+            .send(self.metadata.as_deref().unwrap_or("{}").as_bytes())
+            .map_err(offline)?;
+        answer(response)
+    }
+
+    fn put(&mut self, session: &str, range: &str, chunk: &[u8]) -> Result<resumable::Answer> {
+        let bearer = self.drive.bearer()?;
+        // 308 is Drive's "resume incomplete", not a redirect to follow.
+        let response = self
+            .drive
+            .agent
+            .put(session)
+            .config()
+            .max_redirects(0)
+            .build()
+            .header("Authorization", &bearer)
+            .header("Content-Range", range)
+            .send(chunk)
+            .map_err(offline)?;
+        answer(response)
+    }
+
+    fn renew(&mut self) -> Result<()> {
+        self.drive.renew()
+    }
+
+    fn pause(&mut self, attempt: u32) {
+        std::thread::sleep(Duration::from_millis(500 * u64::from(attempt)));
+    }
+
+    fn refused(&self, answer: resumable::Answer) -> Error {
+        api_error(answer.status, &answer.body)
     }
 }
 
@@ -388,14 +551,27 @@ impl Store for GoogleDrive {
     }
 
     fn download(&mut self, id: &str) -> Result<Vec<u8>> {
+        self.download_with(id, &mut |_| {})
+    }
+
+    /// Read in 64 KiB pieces, each one reported.
+    fn download_with(&mut self, id: &str, progress: &mut dyn FnMut(u64)) -> Result<Vec<u8>> {
         let url = format!("{API}/files/{}?alt=media", urlencode(id));
-        self.call(|agent, bearer| agent.get(&url).header("Authorization", bearer).call())
+        let response = self.respond(|agent, bearer| agent.get(&url).header("Authorization", bearer).call())?;
+        read_with(response, progress)
     }
 
     /// Creates `name`, or overwrites the file `existing` in place.
     fn upload(&mut self, name: &str, existing: Option<&str>, bytes: &[u8]) -> Result<RemoteFile> {
+        self.upload_with(name, existing, bytes, &mut |_| {})
+    }
+
+    /// A file over 4 MiB goes up in 1 MiB pieces through a resumable session, each piece
+    /// reported; a smaller one in one request, reported once it is up.
+    fn upload_with(&mut self, name: &str, existing: Option<&str>, bytes: &[u8], progress: &mut dyn FnMut(u64)) -> Result<RemoteFile> {
         let fields = urlencode("id,name,modifiedTime,size");
         let body = match existing {
+            _ if resumable::resumable_for(bytes.len() as u64) => self.upload_resumable(name, existing, bytes, progress)?,
             Some(id) => {
                 let url = format!("{UPLOAD}/files/{}?uploadType=media&fields={fields}", urlencode(id));
                 self.call(|agent, bearer| {
@@ -426,6 +602,7 @@ impl Store for GoogleDrive {
                 })?
             }
         };
+        progress(bytes.len() as u64);
         serde_json::from_slice::<DriveFile>(&body)
             .map(RemoteFile::from)
             .map_err(|error| Error::Offline(Provider::Google, error.to_string()))

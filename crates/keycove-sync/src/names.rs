@@ -3,8 +3,14 @@
 //! - `kc-<vault id>-<device id>.kcsnap`: one device's sealed snapshot; each device writes only its own.
 //! - `kc-<vault id>-look.kclook`: the vault's look, shared by its devices.
 //! - `kc-<vault id>-picture.kcpic`: the look's custom background picture.
+//! - `kc-<vault id>-label.kclabel`: the vault's masked profile name and colour, in the clear, so a
+//!   joining device can tell the account's vaults apart (`crate::label`).
+//! - `kc-<vault id>-blob-<sha256>.kcblob`: one file of an item, sealed as the vault keeps it, named
+//!   by the SHA-256 of those sealed bytes (64 lowercase hex characters); snapshots from version 5
+//!   on name these instead of carrying the files. Written once, never replaced.
 //!
-//! Ids are 32 lowercase hex characters.
+//! Ids are 32 lowercase hex characters. Only snapshot names name a vault ([`vault_of`]): the
+//! other files (and an older build) pass them by.
 
 use keycove_core::VaultId;
 use keycove_core::vault::sync::DeviceId;
@@ -14,6 +20,9 @@ pub const ALL: &str = "kc-";
 pub const SNAPSHOT: &str = ".kcsnap";
 const LOOK: &str = "look.kclook";
 const PICTURE: &str = "picture.kcpic";
+const LABEL: &str = "label.kclabel";
+pub const BLOB: &str = ".kcblob";
+const BLOB_TAG: &str = "blob-";
 
 /// What the names of `vault`'s files start with.
 pub fn prefix(vault: VaultId) -> String {
@@ -33,6 +42,27 @@ pub fn look(vault: VaultId) -> String {
 /// The vault's custom background picture, shared by all its devices.
 pub fn picture(vault: VaultId) -> String {
     format!("kc-{vault}-{PICTURE}")
+}
+
+/// The vault's label: its profile's masked name and colour, readable without the vault key.
+pub fn label(vault: VaultId) -> String {
+    format!("kc-{vault}-{LABEL}")
+}
+
+/// The blob of `vault` whose sealed bytes have this SHA-256 (64 lowercase hex characters).
+pub fn blob(vault: VaultId, sha256: &str) -> String {
+    format!("kc-{vault}-{BLOB_TAG}{sha256}{BLOB}")
+}
+
+/// The SHA-256 a blob file of `vault` is named by; `None` for any other file (another vault's too).
+pub fn blob_of(name: &str, vault: VaultId) -> Option<&str> {
+    let sha = name.strip_prefix(&prefix(vault))?.strip_prefix(BLOB_TAG)?.strip_suffix(BLOB)?;
+    (sha.len() == 64 && sha.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))).then_some(sha)
+}
+
+/// The vault a label file belongs to, read from its name; `None` for any other file.
+pub fn vault_of_label(name: &str) -> Option<VaultId> {
+    parse_vault_id(name.strip_prefix(ALL)?.strip_suffix(LABEL)?.strip_suffix('-')?)
 }
 
 /// The vault a snapshot file belongs to, read from its name; `None` for any other file.
@@ -74,7 +104,20 @@ mod tests {
         let vault = VaultId::from_bytes([0xab; 16]);
         assert_eq!(look(vault), format!("kc-{vault}-look.kclook"));
         assert_eq!(picture(vault), format!("kc-{vault}-picture.kcpic"));
-        for name in [look(vault), picture(vault)] {
+        assert_eq!(label(vault), format!("kc-{vault}-label.kclabel"));
+        assert_eq!(vault_of_label(&label(vault)), Some(vault));
+        assert_eq!(vault_of_label(&look(vault)), None);
+        assert_eq!(vault_of_label(&format!("kc-{vault}-{}{SNAPSHOT}", "00".repeat(16))), None);
+        let sha = "0f".repeat(32);
+        let blob = blob(vault, &sha);
+        assert_eq!(blob, format!("kc-{vault}-blob-{sha}.kcblob"));
+        assert_eq!(blob_of(&blob, vault), Some(sha.as_str()));
+        assert_eq!(blob_of(&blob, VaultId::from_bytes([1; 16])), None);
+        assert_eq!(blob_of(&look(vault), vault), None);
+        assert_eq!(blob_of(&format!("kc-{vault}-blob-{}.kcblob", "0F".repeat(32)), vault), None);
+        assert_eq!(blob_of(&format!("kc-{vault}-blob-ab.kcblob"), vault), None);
+        assert_eq!(vault_of_label(&blob), None);
+        for name in [look(vault), picture(vault), label(vault), blob] {
             assert!(name.starts_with(&prefix(vault)));
             assert!(!name.ends_with(SNAPSHOT));
             assert_eq!(vault_of(&name), None);

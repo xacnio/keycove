@@ -45,6 +45,42 @@ pub fn fetch<T>(url: &str, mut accept: impl FnMut(&[u8]) -> Option<T>) -> Option
         .find_map(|url| get(&agent, &url, MAX_ICON, false).and_then(|(_, bytes)| accept(&bytes)))
 }
 
+/// The App Store's lookup service; only the bundle id is sent.
+const APP_STORE_LOOKUP: &str = "https://itunes.apple.com/lookup?bundleId=";
+/// A lookup answer is a few kilobytes.
+const MAX_LOOKUP: u64 = 128 * 1024;
+
+/// Fetches the App Store icon of the iOS app `bundle_id`: the lookup service names its artwork,
+/// which `accept` decodes and shrinks. Nothing but the bundle id leaves the device. None on any
+/// failure (no such app, no network, an unusable image).
+pub fn app_store<T>(bundle_id: &str, accept: impl FnOnce(&[u8]) -> Option<T>) -> Option<T> {
+    let bundle_id = bundle_id.trim();
+    let valid = !bundle_id.is_empty()
+        && bundle_id.len() <= 255
+        && bundle_id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
+    if !valid {
+        return None;
+    }
+    let agent = agent();
+    let (_, answer) = get(&agent, &format!("{APP_STORE_LOOKUP}{bundle_id}"), MAX_LOOKUP, false)?;
+    let artwork = app_store_artwork(&answer)?;
+    let (_, bytes) = get(&agent, &artwork, MAX_ICON, false)?;
+    accept(&bytes)
+}
+
+/// The artwork address in a lookup answer: the first result's `artworkUrl100`, else
+/// `artworkUrl60`, else `artworkUrl512`; https only.
+pub fn app_store_artwork(answer: &[u8]) -> Option<String> {
+    let answer: serde_json::Value = serde_json::from_slice(answer).ok()?;
+    let first = answer.get("results")?.as_array()?.first()?;
+    ["artworkUrl100", "artworkUrl60", "artworkUrl512"]
+        .into_iter()
+        .filter_map(|key| first.get(key)?.as_str())
+        .map(str::trim)
+        .find(|url| url.starts_with("https://") && https_authority(url).is_some())
+        .map(str::to_owned)
+}
+
 fn agent() -> ureq::Agent {
     use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
     let tls = TlsConfig::builder()
@@ -267,6 +303,23 @@ mod tests {
     fn reads_data_icons() {
         assert_eq!(decode_data("image/png;base64,AAEC").unwrap(), vec![0, 1, 2]);
         assert!(decode_data("image/png,AAEC").is_none());
+    }
+
+    #[test]
+    fn reads_the_app_store_artwork() {
+        let answer = br#"{"resultCount":1,"results":[{"kind":"software","bundleId":"com.example.app",
+            "artworkUrl60":"https://is1-ssl.mzstatic.com/image/thumb/a/60x60bb.jpg",
+            "artworkUrl100":"https://is1-ssl.mzstatic.com/image/thumb/a/100x100bb.jpg",
+            "artworkUrl512":"https://is1-ssl.mzstatic.com/image/thumb/a/512x512bb.jpg"}]}"#;
+        assert_eq!(app_store_artwork(answer).as_deref(), Some("https://is1-ssl.mzstatic.com/image/thumb/a/100x100bb.jpg"));
+        let only_60 = br#"{"results":[{"artworkUrl100":"http://insecure.example.com/a.jpg","artworkUrl60":"https://cdn.example.com/60.png"}]}"#;
+        assert_eq!(app_store_artwork(only_60).as_deref(), Some("https://cdn.example.com/60.png"));
+        assert!(app_store_artwork(br#"{"resultCount":0,"results":[]}"#).is_none());
+        assert!(app_store_artwork(br#"{"results":[{"artworkUrl100":42}]}"#).is_none());
+        assert!(app_store_artwork(b"<html>not json</html>").is_none());
+        // Bundle ids that could change the request are never sent.
+        assert!(app_store("com.example&country=tr", |_| Some(())).is_none());
+        assert!(app_store("", |_| Some(())).is_none());
     }
 
     /// Needs the network: `cargo test -p keycove-drive -- --ignored`.

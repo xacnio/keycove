@@ -10,9 +10,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// The largest picture taken from another device.
-pub const MAX_PICTURE: u64 = 25 * 1024 * 1024;
+pub const MAX_PICTURE: u64 = keycove_core::look::MAX_PICTURE;
 /// The accent a fresh install starts with.
-const DEFAULT_ACCENT: &str = "indigo";
+const DEFAULT_ACCENT: &str = keycove_core::look::DEFAULT_ACCENT;
 /// The background a fresh install starts with: Violet now, Aurora before it.
 const DEFAULT_BACKDROPS: [&str; 2] = ["violet", "aurora"];
 const CUSTOM: &str = "custom:";
@@ -41,6 +41,11 @@ pub struct Look {
     /// keeps its own then. The items stay in All and in search.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hidden_kinds: Option<Vec<String>>,
+    /// Sites (registrable domains, like "bank.example") where the person never wants to be
+    /// offered to save a login. `None` = never set (missing from files written before this
+    /// synced); the device keeps its own then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub never_save: Option<Vec<String>>,
 }
 
 impl Look {
@@ -66,6 +71,31 @@ impl Look {
 /// A file name without a path in it.
 fn is_plain_file_name(name: &str) -> bool {
     !name.is_empty() && !name.contains(['/', '\\', ':']) && name != "." && name != ".."
+}
+
+/// The look to keep here when taking over `remote`, another device's, given this device's
+/// `current` one (what `LocalLook::adopt` stores). Ids this build doesn't know fall back as the
+/// settings read them (an unknown accent to the first, an unknown background to the default
+/// clouds), as the desktop always did; the phones used to keep the raw id. Without its picture
+/// here (`picture_ready` false) a custom background stays as it is on this device. Fields the
+/// file doesn't carry (from before they synced) keep this device's; blur and dim are capped at
+/// 100. `changed_at` is the remote's, so the look doesn't go straight back up.
+pub fn accept_remote(remote: &Look, current: &Look, picture_ready: bool) -> Look {
+    use keycove_core::look::{Wallpaper, known_accent, parse_wallpaper};
+    let wallpaper = match parse_wallpaper(&remote.wallpaper) {
+        Wallpaper::Custom(_) if !picture_ready => current.wallpaper.clone(),
+        wallpaper => wallpaper.id(),
+    };
+    Look {
+        accent: known_accent(&remote.accent).to_owned(),
+        wallpaper,
+        changed_at: remote.changed_at,
+        picture_sha256: remote.picture_sha256.clone(),
+        picture_blur: remote.picture_blur.or(current.picture_blur).map(|blur| blur.min(100)),
+        picture_dim: remote.picture_dim.or(current.picture_dim).map(|dim| dim.min(100)),
+        hidden_kinds: remote.hidden_kinds.clone().or_else(|| current.hidden_kinds.clone()),
+        never_save: remote.never_save.clone().or_else(|| current.never_save.clone()),
+    }
 }
 
 /// What a round does with the look.
@@ -105,7 +135,7 @@ mod tests {
     use super::*;
 
     pub(crate) fn look(accent: &str, wallpaper: &str, changed_at: i64) -> Look {
-        Look { accent: accent.into(), wallpaper: wallpaper.into(), changed_at, picture_sha256: None, picture_blur: None, picture_dim: None, hidden_kinds: None }
+        Look { accent: accent.into(), wallpaper: wallpaper.into(), changed_at, picture_sha256: None, picture_blur: None, picture_dim: None, hidden_kinds: None, never_save: None }
     }
 
     #[test]
@@ -134,6 +164,18 @@ mod tests {
     }
 
     #[test]
+    fn the_never_save_sites_ride_along_only_when_set() {
+        let unset = look("indigo", "violet", 1);
+        assert!(!String::from_utf8(unset.to_json()).unwrap().contains("never_save"));
+        let set = Look { never_save: Some(vec!["bank.example".into()]), ..unset };
+        let back = Look::parse(&set.to_json()).unwrap();
+        assert_eq!(back.never_save.as_deref(), Some(&["bank.example".to_owned()][..]));
+        // Files from before it synced leave this device's list alone.
+        let older = Look::parse(br#"{"accent":"x","wallpaper":"aurora","changed_at":1}"#).unwrap();
+        assert_eq!(older.never_save, None);
+    }
+
+    #[test]
     fn unsafe_picture_names_are_not_pictures() {
         assert_eq!(look("a", "custom:../evil.jpg", 1).custom_picture(), None);
         assert_eq!(look("a", "custom:C:\\x.jpg", 1).custom_picture(), None);
@@ -158,6 +200,36 @@ mod tests {
         // A device from before Violet still has Aurora as its untouched default.
         let old_default = look(DEFAULT_ACCENT, "aurora", 0);
         assert_eq!(decide(&default(0), Some(&old_default)), Decision::Nothing);
+    }
+
+    #[test]
+    fn takes_another_devices_look_as_the_desktop_did() {
+        let here = Look {
+            picture_blur: Some(10),
+            picture_dim: Some(40),
+            hidden_kinds: Some(vec!["server".into()]),
+            ..look("blue", "custom:background-1.jpg", 5)
+        };
+        // Known ids come over; what the file lacks stays.
+        let taken = accept_remote(&look("pink", "photo:dusk", 9), &here, true);
+        assert_eq!((taken.accent.as_str(), taken.wallpaper.as_str(), taken.changed_at), ("pink", "photo:dusk", 9));
+        assert_eq!((taken.picture_blur, taken.picture_dim), (Some(10), Some(40)));
+        assert_eq!(taken.hidden_kinds, here.hidden_kinds);
+        // Ids from a newer app fall back like the settings read them.
+        let newer = accept_remote(&look("rose", "photo:mars", 9), &here, true);
+        assert_eq!((newer.accent.as_str(), newer.wallpaper.as_str()), ("indigo", "violet"));
+        assert_eq!(accept_remote(&look("red", "custom:../x", 9), &here, true).wallpaper, "violet");
+        // Without its picture the background here stays; the rest comes over.
+        let waiting = accept_remote(&look("red", "custom:background-2.jpg", 9), &here, false);
+        assert_eq!((waiting.accent.as_str(), waiting.wallpaper.as_str()), ("red", "custom:background-1.jpg"));
+        assert_eq!(accept_remote(&look("red", "custom:background-2.jpg", 9), &here, true).wallpaper, "custom:background-2.jpg");
+        // A pre-picture look (clouds) is taken whether or not a picture is ready.
+        assert_eq!(accept_remote(&look("red", "ocean", 9), &here, false).wallpaper, "ocean");
+        // Synced values are kept in range, and win over this device's.
+        let set = Look { picture_blur: Some(250), picture_dim: Some(0), hidden_kinds: Some(Vec::new()), ..look("red", "ocean", 9) };
+        let taken = accept_remote(&set, &here, true);
+        assert_eq!((taken.picture_blur, taken.picture_dim), (Some(100), Some(0)));
+        assert_eq!(taken.hidden_kinds, Some(Vec::new()));
     }
 
     #[test]

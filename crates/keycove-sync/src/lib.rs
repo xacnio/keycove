@@ -13,12 +13,19 @@ use keycove_i18n::{t, tr};
 use zeroize::Zeroizing;
 
 pub mod engine;
+pub mod label;
 pub mod look;
 pub mod names;
+pub mod progress;
+pub mod report;
 pub mod state;
+pub mod timing;
 
 pub use engine::{Found, LocalLook, LocalVault, OtherVault, Prepared, Round};
+pub use label::Label;
 pub use look::Look;
+pub use progress::{Direction, ProgressView, SyncProgress};
+pub use report::RoundReport;
 pub use state::SyncState;
 
 /// Where a vault syncs. A device uses one at a time; every device of a vault must use the same
@@ -76,6 +83,20 @@ pub trait Store: Send {
     fn download(&mut self, id: &str) -> Result<Vec<u8>>;
     /// Creates `name`, or replaces the file `existing`; returns it as `list` would.
     fn upload(&mut self, name: &str, existing: Option<&str>, bytes: &[u8]) -> Result<RemoteFile>;
+    /// [`Store::download`], telling `progress` the bytes received so far as they come (for the
+    /// attachments' progress). The default reports the whole size once it is in.
+    fn download_with(&mut self, id: &str, progress: &mut dyn FnMut(u64)) -> Result<Vec<u8>> {
+        let bytes = self.download(id)?;
+        progress(bytes.len() as u64);
+        Ok(bytes)
+    }
+    /// [`Store::upload`], telling `progress` the bytes sent so far as they go. The default
+    /// reports the whole size once it is up.
+    fn upload_with(&mut self, name: &str, existing: Option<&str>, bytes: &[u8], progress: &mut dyn FnMut(u64)) -> Result<RemoteFile> {
+        let file = self.upload(name, existing, bytes)?;
+        progress(bytes.len() as u64);
+        Ok(file)
+    }
     /// Removes a file; one already gone is no error.
     fn delete(&mut self, id: &str) -> Result<()>;
     /// True once after the session changed (a refreshed token) and should be saved again.

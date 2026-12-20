@@ -23,6 +23,8 @@ serde_json = "1"
 sha2 = "0.11"
 zeroize = "1.9"
 base64 = "0.22"
+# Site icons: decoded, shrunk and stored as PNG (pure Rust decoders, so it builds for the phones).
+image = { version = "0.25", default-features = false, features = ["png", "ico", "jpeg", "gif", "bmp", "webp"] }
 # The crypto provider comes from the features above.
 ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "logging"] }
