@@ -19,7 +19,8 @@ Open-source licenses, from [`android/app/src/main/assets/open_source.json`](andr
 | [RustCrypto hashes](https://github.com/RustCrypto/hashes) | sha1, sha2 | MIT OR Apache-2.0 |
 | [RustCrypto MACs](https://github.com/RustCrypto/MACs) | hmac | MIT OR Apache-2.0 |
 | [RustCrypto KDFs](https://github.com/RustCrypto/KDFs) | hkdf | MIT OR Apache-2.0 |
-| [RustCrypto block ciphers](https://github.com/RustCrypto/block-ciphers) | aes | MIT OR Apache-2.0 |
+| [RustCrypto block ciphers](https://github.com/RustCrypto/block-ciphers) | aes, twofish | MIT OR Apache-2.0 |
+| [RustCrypto stream ciphers](https://github.com/RustCrypto/stream-ciphers) | chacha20, salsa20 | MIT OR Apache-2.0 |
 | [RustCrypto block modes](https://github.com/RustCrypto/block-modes) | cbc | MIT OR Apache-2.0 |
 | [RustCrypto signatures](https://github.com/RustCrypto/signatures) | ml-dsa | MIT OR Apache-2.0 |
 | [RustCrypto RSA](https://github.com/RustCrypto/RSA) | rsa | MIT OR Apache-2.0 |
@@ -35,11 +36,19 @@ Open-source licenses, from [`android/app/src/main/assets/open_source.json`](andr
 | [rust-base64](https://github.com/marshallpierce/rust-base64) | base64 | MIT OR Apache-2.0 |
 | [flate2](https://github.com/rust-lang/flate2-rs) | flate2 | MIT OR Apache-2.0 |
 | [miniz_oxide](https://github.com/Frommi/miniz_oxide) | miniz_oxide | MIT OR Zlib OR Apache-2.0 |
+| [zip2](https://github.com/zip-rs/zip2) | zip | MIT |
+| [keepass-rs](https://github.com/sseemayer/keepass-rs) | keepass | MIT |
+| [rust-argon2](https://github.com/sru-systems/rust-argon2) | rust-argon2 | MIT OR Apache-2.0 |
+| [quick-xml](https://github.com/tafia/quick-xml) | quick-xml | MIT |
+| [chrono](https://github.com/chronotope/chrono) | chrono | MIT OR Apache-2.0 |
+| [uuid](https://github.com/uuid-rs/uuid) | uuid | Apache-2.0 OR MIT |
+| [secrecy](https://github.com/iqlusioninc/crates/tree/main/secrecy) | secrecy | Apache-2.0 OR MIT |
 | [rust-bip39](https://github.com/rust-bitcoin/rust-bip39) | bip39 | CC0-1.0 |
 | [region](https://github.com/darfink/region-rs) | region | MIT |
 | [unicode-normalization](https://github.com/unicode-rs/unicode-normalization) | unicode-normalization | (MIT OR Apache-2.0) AND Unicode-3.0 |
 | [hayro](https://github.com/LaurenzV/hayro) | hayro | MIT OR Apache-2.0 |
 | [sys-locale](https://github.com/1Password/sys-locale) | sys-locale | MIT OR Apache-2.0 |
+| [image-rs](https://github.com/image-rs/image) | image, gif, image-webp | MIT OR Apache-2.0 |
 
 ## Android app
 
