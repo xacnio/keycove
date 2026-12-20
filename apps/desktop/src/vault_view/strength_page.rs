@@ -7,40 +7,14 @@
 
 use super::VaultView;
 use super::settings_page::section;
-use crate::theme::{self, DANGER, DIM, SUCCESS, primary_button};
+use crate::theme::{DANGER, DIM, SUCCESS, primary_button};
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, SharedString, div, rgb};
+use gpui::{AnyElement, Context, SharedString, div};
+use crate::theme::rgb;
 use crate::theme::px;
-use keycove_crypto::KdfParams;
 use keycove_i18n::{t, tr};
 
-/// The levels offered, from the cheapest.
-const LEVELS: [KdfParams; 3] = [KdfParams::RECOMMENDED, KdfParams::STRONG, KdfParams::MAX_COST];
-
-fn name(level: usize) -> &'static str {
-    match level {
-        0 => t("Standard"),
-        1 => t("Strong"),
-        _ => t("Maximum"),
-    }
-}
-
-fn about(level: usize) -> &'static str {
-    match level {
-        0 => t("128 MiB of memory for every guess — the default. Quick to unlock, and works on every phone."),
-        1 => t("256 MiB a guess: twice the memory an attacker must buy to go fast. A little slower to unlock; older phones may run short of memory."),
-        _ => t("512 MiB a guess: costly to attack in bulk. Many phones can’t spare this — pick it only if every device that unlocks this vault is a recent computer."),
-    }
-}
-
-/// The level whose settings are `kdf`, if it is one of them.
-fn level_of(kdf: KdfParams) -> Option<usize> {
-    LEVELS.iter().position(|level| *level == kdf)
-}
-
-fn describe(kdf: KdfParams) -> String {
-    tr!("{memory} MiB of memory, {passes} passes", memory = kdf.memory_kib / 1024, passes = kdf.iterations)
-}
+use keycove_core::unlock_cost::{LEVELS, about, describe, level_of, name};
 
 impl VaultView {
     pub(super) fn apply_strength(&mut self, cx: &mut Context<Self>) {
@@ -82,15 +56,17 @@ impl VaultView {
         let page = &self.settings_page;
         let chosen = page.strength_level.unwrap_or_else(|| level_of(current).unwrap_or(0));
         let changes = level_of(current) != Some(chosen);
-        let levels = (0..LEVELS.len()).map(|level| {
-            theme::choice(SharedString::from(format!("strength-{level}")), level == chosen)
-                .child(name(level))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.settings_page.strength_level = Some(level);
-                    this.settings_page.strength_message = None;
-                    cx.notify();
-                }))
-        });
+        let levels = self.select_field(
+            "strength",
+            (0..LEVELS.len()).map(|level| (level, SharedString::from(name(level)))).collect(),
+            chosen,
+            |this, level, _, cx| {
+                this.settings_page.strength_level = Some(level);
+                this.settings_page.strength_message = None;
+                cx.notify();
+            },
+            cx,
+        );
         Some(section(
             "Key",
             t("Password strength"),
@@ -106,7 +82,7 @@ impl VaultView {
                         .text_color(rgb(DIM))
                         .child(tr!("Now: {setting}", setting = describe(current))),
                 )
-                .child(div().flex().gap(px(8.)).children(levels))
+                .child(div().flex().child(levels))
                 .child(div().text_size(px(12.)).text_color(rgb(DIM)).child(about(chosen)))
                 .when(changes, |body| {
                     body.child(div().w_full().flex().child(page.strength_password.clone()))

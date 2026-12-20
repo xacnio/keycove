@@ -4,27 +4,37 @@
 
 use keycove_i18n::{t, tr};
 use super::VaultView;
+use super::bridge_api::SaveKind;
 use crate::theme::{self, DANGER, DIM, MUTE, icon, primary_button, px};
 use gpui::prelude::*;
-use gpui::{
-    Bounds, Context, Entity, FontWeight, MouseButton, SharedString, Subscription, TitlebarOptions, WeakEntity, Window,
-    WindowBounds, WindowControlArea, WindowOptions, div, point, rgb, rgba, size,
-};
-use gpui_component::input::{Input, InputState};
+use gpui::{Bounds, Context, Entity, FontWeight, MouseButton, SharedString, Subscription, Task, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowControlArea, WindowOptions, div, point, rgba, size};
+use crate::theme::rgb;
+use gpui_component::input::{Input, InputEvent, InputState};
 use keycove_core::SecretString;
 use keycove_core::model::{host_of, registrable_domain, site_name};
 use std::time::Duration;
 
 /// Unanswered offers close by themselves after this long.
 const OFFER_LIFETIME: Duration = Duration::from_secs(180);
+/// How long typing pauses before the offer is worked out again for the typed username.
+const RECHECK_DELAY: Duration = Duration::from_millis(250);
 
 struct SaveOffer {
     url: String,
     host: SharedString,
     /// The page's icon, checked and shrunk; saved with the login.
     icon: Option<String>,
-    /// Updating the password of a saved login rather than adding one.
+    /// Updating the password of a saved login rather than adding one, as caught on the page (the
+    /// username can't be changed then).
     update: bool,
+    /// No username was caught on the page (a password-only page, or the username typed a page
+    /// before): the person may type it, and the offer follows what they type.
+    ask_username: bool,
+    /// What the window offers now, for the username typed so far: what saving does. Only
+    /// changes while `ask_username`.
+    shown: SaveKind,
+    /// The pending re-check after typing; replacing it cancels the one before.
+    recheck: Option<Task<()>>,
     username: Entity<InputState>,
     password: Entity<InputState>,
     vault: WeakEntity<VaultView>,
@@ -33,7 +43,50 @@ struct SaveOffer {
 }
 
 impl SaveOffer {
+    /// What saving the typed username and password would do now (`None` keeps what is shown:
+    /// the vault is locked, or the site is on the never-save list).
+    fn current(&self, cx: &Context<Self>) -> Option<SaveKind> {
+        let username = self.username.read(cx).value().trim().to_owned();
+        let password = self.password.read(cx).value().to_string();
+        let vault = self.vault.upgrade()?;
+        vault.read(cx).save_kind(&self.url, &username, &password)
+    }
+
+    /// Works the offer out again for what is typed. Returns whether it changed.
+    fn recheck(&mut self, cx: &mut Context<Self>) -> bool {
+        self.recheck = None;
+        let Some(kind) = self.current(cx) else {
+            return false;
+        };
+        if kind == self.shown {
+            return false;
+        }
+        self.shown = kind;
+        self.error = None;
+        cx.notify();
+        true
+    }
+
+    fn typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.ask_username {
+            return;
+        }
+        self.recheck = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(RECHECK_DELAY).await;
+            let _ = this.update(cx, |this, cx| this.recheck(cx));
+        }));
+    }
+
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // What is shown is what is saved: if the typed username (or the vault) now says something
+        // else, show that first and let the person press again.
+        if self.ask_username && self.recheck(cx) {
+            return;
+        }
+        if matches!(self.shown, SaveKind::Same(_)) {
+            window.remove_window();
+            return;
+        }
         let username = SecretString::new(self.username.read(cx).value().trim());
         let password = SecretString::new(self.password.read(cx).value().as_ref());
         let url = self.url.clone();
@@ -104,6 +157,18 @@ impl Render for SaveOffer {
         if self.update {
             username = username.disabled(true);
         }
+        let heading: SharedString = match (&self.shown, self.ask_username) {
+            (SaveKind::Add, _) => t("Save this login?").into(),
+            (SaveKind::Update(_), false) => t("Update password?").into(),
+            (SaveKind::Update(title), true) => tr!("Update the password of “{title}”?", title).into(),
+            (SaveKind::Same(title), _) => tr!("“{title}” already has this password", title).into(),
+        };
+        let primary = match self.shown {
+            SaveKind::Add => t("Save"),
+            SaveKind::Update(_) => t("Update"),
+            SaveKind::Same(_) => t("Close"),
+        };
+        let adding = self.shown == SaveKind::Add;
         let body = div()
             .flex_1()
             .min_h_0()
@@ -120,16 +185,20 @@ impl Render for SaveOffer {
                         self.icon
                             .as_deref()
                             .and_then(|icon| crate::site_icon::tile(icon, 36.))
-                            .unwrap_or_else(|| theme::monogram(&site_name(&self.url), 36.)),
+                            .unwrap_or_else(|| theme::monogram(keycove_core::ItemKind::Login, &site_name(&self.url), 36.)),
                     )
                     .child(
                         div()
                             .min_w_0()
-                            .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(if self.update {
-                                t("Update password?")
-                            } else {
-                                t("Save this login?")
-                            }))
+                            .child(
+                                div()
+                                    .text_size(px(14.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .whitespace_nowrap()
+                                    .child(heading),
+                            )
                             .child(
                                 div()
                                     .pt(px(1.))
@@ -142,7 +211,22 @@ impl Render for SaveOffer {
                             ),
                     ),
             )
-            .child(div().flex().flex_col().gap(px(5.)).child(label(t("Username"))).child(username))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(5.))
+                    .child(label(t("Username")))
+                    .child(username)
+                    .when(self.ask_username, |field| {
+                        field.child(
+                            div()
+                                .text_size(px(11.5))
+                                .text_color(rgb(MUTE))
+                                .child(t("Keycove couldn’t see a username on this page. Type it to complete the login, or leave it empty.")),
+                        )
+                    }),
+            )
             .child(
                 div()
                     .flex()
@@ -165,12 +249,12 @@ impl Render for SaveOffer {
                             .on_click(|_, window, _| window.remove_window()),
                     )
                     .child(
-                        primary_button("offer-save", if self.update { t("Update") } else { t("Save") })
+                        primary_button("offer-save", primary)
                             .flex_1()
                             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                     ),
             )
-            .when(!self.update, |body| {
+            .when(adding, |body| {
                 body.child(
                     div().flex().justify_center().child(
                         div()
@@ -213,7 +297,15 @@ impl VaultView {
             let _ = open.update(cx, |_, window, _| window.remove_window());
         }
         let width = px(380.);
-        let height = px(if update { 304. } else { 338. });
+        // No username caught: the person may type it, with a hint under the field.
+        let ask_username = !update && username.expose().trim().is_empty();
+        let height = px(if update {
+            304.
+        } else if ask_username {
+            376.
+        } else {
+            338.
+        });
         // Top right, where a browser asks about passwords, clear of the address bar.
         let bounds = match cx.primary_display() {
             Some(display) => {
@@ -225,6 +317,7 @@ impl VaultView {
             }
             None => Bounds::centered(None, size(width, height), cx),
         };
+        self.refresh_capture(cx);
         let vault = cx.entity().downgrade();
         let host: SharedString = host_of(&url).into();
         let options = WindowOptions {
@@ -243,7 +336,7 @@ impl VaultView {
         };
         let opened = cx.open_window(options, |window, cx| {
             crate::platform::dark_frame(window);
-            crate::platform::exclude_from_capture(window);
+            crate::platform::apply_capture_protection(window);
             crate::platform::keep_on_top(window);
             crate::platform::hide_window_buttons(window);
             let username_input = cx.new(|cx| {
@@ -251,6 +344,11 @@ impl VaultView {
                 input.set_value(username.expose().to_owned(), window, cx);
                 input
             });
+            if ask_username {
+                // Ready for typing once the person clicks into the window (it doesn't take the
+                // keyboard from the page by itself).
+                username_input.update(cx, |field, cx| field.focus(window, cx));
+            }
             let password_input = cx.new(|cx| {
                 let mut input = InputState::new(window, cx).masked(true);
                 input.set_value(password.expose().to_owned(), window, cx);
@@ -258,6 +356,13 @@ impl VaultView {
             });
             let offer = cx.new(|cx| {
                 let mut subscriptions = Vec::new();
+                for input in [&username_input, &password_input] {
+                    subscriptions.push(cx.subscribe_in(input, window, |this: &mut SaveOffer, _, event: &InputEvent, window, cx| {
+                        if matches!(event, InputEvent::Change) {
+                            this.typed(window, cx);
+                        }
+                    }));
+                }
                 // Locking drops the open vault: the question goes with it.
                 if let Some(vault) = vault.upgrade() {
                     subscriptions.push(cx.observe_release_in(&vault, window, |_, _, window, _| window.remove_window()));
@@ -272,6 +377,9 @@ impl VaultView {
                     host,
                     icon,
                     update,
+                    ask_username,
+                    shown: if update { SaveKind::Update(String::new()) } else { SaveKind::Add },
+                    recheck: None,
                     username: username_input,
                     password: password_input,
                     vault,

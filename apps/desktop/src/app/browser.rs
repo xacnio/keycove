@@ -4,11 +4,12 @@
 use keycove_i18n::{t, tr};
 use super::{Keycove, Phase, centered};
 use crate::bridge::{self, Incoming};
-use crate::theme::{self, accent_text, DIM, MONO, MUTE, icon, panel, primary_button};
+use crate::theme::{self, accent_text, DIM, MONO, MUTE, icon, primary_button};
 use futures::StreamExt;
 use futures::channel::{mpsc, oneshot};
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, rgb, rgba};
+use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div};
+use crate::theme::rgb;
 use crate::theme::px;
 use crate::store;
 use keycove_bridge::{ErrorCode, Request, Response, VaultState};
@@ -108,7 +109,7 @@ impl Keycove {
                 let after = this.update(cx, |this, _| format!("{:?}", this.vault_state())).unwrap_or_default();
                 log.push_str(&format!("{before} -> {answer} -> {after}\n"));
             }
-            let _ = std::fs::write(store::data_dir().join("demo-browser-unlock.log"), log);
+            let _ = std::fs::write(store::app_dir().join("demo-browser-unlock.log"), log);
         })
         .detach();
     }
@@ -180,12 +181,16 @@ impl Keycove {
                 }
             }
             Request::Launch => Response::Ok,
+            // Whether two pages are one site, as the vault's matching decides it (registrable
+            // domains with the shared hosting suffixes). Needs no vault, so it works while locked.
+            Request::SameSite { url, other } => Response::SameSite { same: keycove_core::model::same_site(&url, &other) },
             Request::NewLogin { url, icon } => match &self.phase {
                 Phase::Open(view) => view.update(cx, |view, cx| view.new_login_from_browser(&url, icon.as_deref(), cx)),
                 _ => Response::error(ErrorCode::Locked, t("Keycove is locked")),
             },
             request => match &self.phase {
-                Phase::Open(view) => view.update(cx, |view, cx| view.answer_browser(request, cx)),
+                // The passkey requests' newer optional fields ride on the envelope.
+                Phase::Open(view) => view.update(cx, |view, cx| view.answer_browser(request, &envelope.passkey, cx)),
                 _ => Response::error(ErrorCode::Locked, t("Keycove is locked")),
             },
         };
@@ -342,11 +347,10 @@ impl Keycove {
 
     pub(super) fn render_pairing(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let pending = self.pending_pair.as_ref()?;
-        let dialog = panel()
+        let dialog = theme::float_pane()
             .w(px(400.))
             .rounded(px(12.))
             .p(px(24.))
-            .shadow(theme::popover_shadow())
             .flex()
             .flex_col()
             .items_center()
@@ -421,7 +425,7 @@ impl Keycove {
                 .absolute()
                 .inset_0()
                 .occlude()
-                .bg(rgba(0x000000a6))
+                .child(theme::veil(false))
                 .child(centered(dialog)),
             SharedString::from(format!("pair-backdrop-{serial}")),
         ))

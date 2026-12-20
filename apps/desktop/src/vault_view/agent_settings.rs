@@ -6,7 +6,8 @@ use super::settings_page::section;
 use crate::ssh_agent::{self, Status};
 use crate::theme::{self, DANGER, DIM, MONO, MUTE, SUCCESS, WARN, icon, icon_button, toggle};
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, FontWeight, div, rgb};
+use gpui::{AnyElement, Context, FontWeight, div};
+use crate::theme::rgb;
 use crate::theme::px;
 use std::time::Duration;
 
@@ -23,7 +24,7 @@ fn setup_text() -> String {
 impl VaultView {
     pub(super) fn render_ssh_agent(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         // Hidden with the SSH keys themselves.
-        if self.settings.hidden_nav.iter().any(|id| id == crate::item_kinds::id(keycove_core::model::ItemKind::SshKey)) {
+        if keycove_core::look::kind_hidden(Some(&self.settings.hidden_nav), keycove_core::model::ItemKind::SshKey) {
             return None;
         }
         let on = self.settings.ssh_agent;
@@ -113,7 +114,7 @@ impl VaultView {
                     )
                     .child(
                         icon_button("copy-git-ssh", "Copy", DIM)
-                            .on_click(cx.listener(|this, _, _, cx| this.copy(&setup_text(), t("Command"), cx))),
+                            .on_click(cx.listener(|this, _, _, cx| this.copy_public(&setup_text(), t("Command"), cx))),
                     ),
             );
         Some(section("Terminal", t("SSH agent"), t("Let ssh and Git use keys from Keycove."), body.into_any_element()))

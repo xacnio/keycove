@@ -4,12 +4,13 @@
 use keycove_i18n::{t, tr};
 use super::{Keycove, Phase, centered};
 use crate::ssh_agent::{self, Ask, Client, Incoming};
-use crate::theme::{self, accent_text, DIM, MONO, MUTE, icon, panel, primary_button};
+use crate::theme::{self, accent_text, DIM, MONO, MUTE, icon, primary_button};
 use crate::vault_view::ssh_keys::Offer;
 use futures::StreamExt;
 use futures::channel::{mpsc, oneshot};
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, rgb, rgba};
+use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div};
+use crate::theme::rgb;
 use crate::theme::px;
 use keycove_core::ItemId;
 use keycove_ssh::agent::{self, Purpose};
@@ -274,11 +275,10 @@ impl Keycove {
         };
         let remember = self.ssh.remember;
         let waiting = self.ssh.queue.len() - 1;
-        let dialog = panel()
+        let dialog = theme::float_pane()
             .w(px(420.))
             .rounded(px(12.))
             .p(px(24.))
-            .shadow(theme::popover_shadow())
             .flex()
             .flex_col()
             .items_center()
@@ -380,7 +380,7 @@ impl Keycove {
                 .absolute()
                 .inset_0()
                 .occlude()
-                .bg(rgba(0x000000a6))
+                .child(theme::veil(false))
                 .child(centered(dialog))
                 .into_any_element(),
         )
@@ -398,14 +398,13 @@ impl Keycove {
                 .flex()
                 .justify_center()
                 .child(
-                    panel()
+                    theme::float_pane()
                         .rounded(px(999.))
                         .px(px(14.))
                         .py(px(7.))
                         .flex()
                         .items_center()
                         .gap(px(8.))
-                        .shadow(theme::popover_shadow())
                         .child(icon("Terminal", accent_text(), 13.))
                         .child(
                             div()

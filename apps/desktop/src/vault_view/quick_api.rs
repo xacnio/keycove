@@ -6,6 +6,7 @@ use super::VaultView;
 use gpui::Context;
 use keycove_core::ItemId;
 use keycove_core::apps::{self, AppLink, Focus, Reason};
+use keycove_core::listing::Query;
 use keycove_core::model::{ItemKind, Overview};
 use zeroize::Zeroizing;
 
@@ -45,15 +46,7 @@ const LIMIT: usize = 60;
 
 /// Kinds quick search offers: what is typed into sign-in forms.
 fn offered(overview: &Overview) -> bool {
-    !overview.trashed && (overview.kind == ItemKind::Login || overview.has_totp)
-}
-
-fn found(overview: &Overview, query: &str) -> bool {
-    query.is_empty()
-        || overview.title.to_lowercase().contains(query)
-        || overview.subtitle.to_lowercase().contains(query)
-        || overview.urls.iter().any(|url| url.to_lowercase().contains(query))
-        || overview.apps.iter().any(|link| link.display().to_lowercase().contains(query) || link.id.to_lowercase().contains(query))
+    overview.active() && (overview.kind == ItemKind::Login || overview.has_totp)
 }
 
 impl VaultView {
@@ -62,11 +55,12 @@ impl VaultView {
         let Some(vault) = self.vault.as_ref() else {
             return Vec::new();
         };
-        let query = query.trim().to_lowercase();
+        // The same search as the vault's list and the phones' (`keycove_core::listing`).
+        let query = Query::parse(query);
         let mut rows: Vec<(u32, i64, QuickRow)> = vault
             .entries()
             .iter()
-            .filter(|entry| !entry.locked && offered(&entry.overview) && found(&entry.overview, &query))
+            .filter(|entry| !entry.locked && offered(&entry.overview) && query.matches(&entry.overview))
             .map(|entry| {
                 let fit = focus.and_then(|focus| apps::score(&entry.overview, focus));
                 let used = entry.overview.used_at.unwrap_or(entry.overview.updated_at);
@@ -96,16 +90,22 @@ impl VaultView {
         }
     }
 
-    /// Copies one of the login's secrets, clears it from the clipboard later and notes the use.
-    /// Returns how many seconds it stays on the clipboard.
-    pub fn quick_copy(&mut self, id: ItemId, field: QuickField, cx: &mut Context<Self>) -> Result<u32, String> {
+    /// Copies one of the login's values and notes the use. The password and the code are
+    /// secrets: kept out of clipboard history and cleared later. The username stays, as the
+    /// detail view copies it.
+    pub fn quick_copy(&mut self, id: ItemId, field: QuickField, cx: &mut Context<Self>) -> Result<(), String> {
         let text = self.quick_secret(id, field)?;
-        let seconds = self.copy_and_clear(&text, cx);
+        match field {
+            QuickField::Password | QuickField::Code => {
+                self.copy_and_clear(&text, cx);
+            }
+            QuickField::Username => cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_string())),
+        }
         if let Some(vault) = self.vault.as_mut() {
-            let _ = vault.edit_overview_quietly(id, |overview| overview.used_at = Some(keycove_core::now_ms()));
+            let _ = vault.record_use(id);
         }
         cx.notify();
-        Ok(seconds)
+        Ok(())
     }
 
     /// Notes that a login is used in a program, so it comes first there next time.

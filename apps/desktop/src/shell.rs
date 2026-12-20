@@ -8,16 +8,108 @@ use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 /// Given by the Windows startup entry: start in the tray without showing the window.
 pub const BACKGROUND_ARGUMENT: &str = "--background";
 
+/// Given when a renewal notification is clicked (Windows starts Keycove through its link): open
+/// the reminders' list.
+pub const RENEWALS_ARGUMENT: &str = "--renewals";
+
 /// What the tray and later launches ask of the running app.
 pub enum Command {
     Show,
     Lock,
     Quit,
+    /// A renewal notification was clicked: show the reminders due (after an unlock).
+    Renewals,
+    /// A profile picked in the tray's menu, by its id: switch to it and show the window.
+    SwitchProfile(String),
+}
+
+/// The profiles the tray's menu lists above its own entries, to switch between without opening
+/// the window first. Empty while the device has only one profile (as the switcher's pill).
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct ProfileMenu {
+    /// Each profile's id and name, in the device's order. Names are the user's: never translated.
+    list: Vec<(String, String)>,
+    active: String,
+}
+
+impl ProfileMenu {
+    pub fn of(profiles: &keycove_core::profiles::Profiles) -> Self {
+        if !profiles.several() {
+            return Self::default();
+        }
+        Self {
+            list: profiles.list.iter().map(|profile| (profile.id.clone(), profile.name.clone())).collect(),
+            active: profiles.active.clone(),
+        }
+    }
+}
+
+/// The menu id of a profile's entry: this, then the profile's id.
+#[cfg(any(windows, target_os = "macos"))]
+const PROFILE_ITEM: &str = "profile:";
+
+/// What a click on the menu entry `id` asks (Windows and macOS).
+#[cfg(any(windows, target_os = "macos"))]
+fn menu_command(id: &str) -> Option<Command> {
+    Some(match id {
+        "show" => Command::Show,
+        "lock" => Command::Lock,
+        "quit" => Command::Quit,
+        _ => Command::SwitchProfile(id.strip_prefix(PROFILE_ITEM)?.to_owned()),
+    })
+}
+
+/// The profile entries at the top of the menu (Windows and macOS), the active one ticked, and
+/// the separator under them.
+#[cfg(any(windows, target_os = "macos"))]
+#[derive(Default)]
+struct ProfileItems {
+    shown: ProfileMenu,
+    items: Vec<tray_icon::menu::CheckMenuItem>,
+    separator: Option<tray_icon::menu::PredefinedMenuItem>,
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+impl ProfileItems {
+    fn show(&mut self, menu: &tray_icon::menu::Menu, wanted: ProfileMenu) {
+        use tray_icon::menu::{CheckMenuItem, IsMenuItem, PredefinedMenuItem};
+        if self.shown.list != wanted.list {
+            for item in self.items.drain(..) {
+                let _ = menu.remove(&item);
+            }
+            if let Some(separator) = self.separator.take() {
+                let _ = menu.remove(&separator);
+            }
+            if !wanted.list.is_empty() {
+                // A single "&" would mark an access key: "&&" shows one.
+                self.items = wanted
+                    .list
+                    .iter()
+                    .map(|(id, name)| CheckMenuItem::with_id(format!("{PROFILE_ITEM}{id}"), name.replace('&', "&&"), true, false, None))
+                    .collect();
+                let separator = PredefinedMenuItem::separator();
+                let mut entries: Vec<&dyn IsMenuItem> = self.items.iter().map(|item| item as &dyn IsMenuItem).collect();
+                entries.push(&separator);
+                let _ = menu.prepend_items(&entries);
+                self.separator = Some(separator);
+            }
+        }
+        // Windows flips a clicked entry's tick itself: the tick stays on the active profile.
+        for (item, (id, _)) in self.items.iter().zip(&wanted.list) {
+            let on = *id == wanted.active;
+            if item.is_checked() != on {
+                item.set_checked(on);
+            }
+        }
+        self.shown = wanted;
+    }
 }
 
 pub struct Launch {
     /// Started with Windows: stay in the tray until asked.
     pub hidden: bool,
+    /// Started from a renewal notification: show the reminders due.
+    pub renewals: bool,
     pub sender: UnboundedSender<Command>,
     pub commands: UnboundedReceiver<Command>,
 }
@@ -26,18 +118,20 @@ pub struct Launch {
 /// runs to show its window.
 pub fn claim() -> Option<Launch> {
     let hidden = std::env::args_os().any(|argument| argument == BACKGROUND_ARGUMENT);
+    let renewals = std::env::args_os().any(|argument| argument == RENEWALS_ARGUMENT);
     let (sender, commands) = unbounded();
     #[cfg(debug_assertions)]
     let isolated = crate::demo::isolated();
     #[cfg(not(debug_assertions))]
     let isolated = false;
     #[cfg(windows)]
-    if !isolated && !instance::claim(sender.clone(), !hidden) {
+    if !isolated && !instance::claim(sender.clone(), instance::Ask::from(hidden, renewals)) {
         return None;
     }
     let _ = isolated;
     Some(Launch {
         hidden,
+        renewals,
         sender,
         commands,
     })
@@ -59,9 +153,45 @@ mod instance {
         format!("Local\\Keycove-{user}{build}")
     }
 
+    /// What a later copy asks of the first.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub enum Ask {
+        /// Started in the background: nothing.
+        Nothing,
+        Show,
+        /// Started from a renewal notification.
+        Renewals,
+    }
+
+    impl Ask {
+        pub fn from(hidden: bool, renewals: bool) -> Self {
+            if renewals {
+                Self::Renewals
+            } else if hidden {
+                Self::Nothing
+            } else {
+                Self::Show
+            }
+        }
+    }
+
+    /// Waits on `event` for the life of the process, sending `command` each time it is set.
+    fn forward(event: HANDLE, sender: UnboundedSender<Command>, command: fn() -> Command) {
+        let raw = event.0 as isize;
+        let _ = std::thread::Builder::new().name("keycove-instance".into()).spawn(move || {
+            let event = HANDLE(raw as *mut _);
+            // SAFETY: the handle stays open for the life of the process.
+            while unsafe { WaitForSingleObject(event, INFINITE) } == WAIT_OBJECT_0 {
+                if sender.unbounded_send(command()).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+
     /// True when this is the first copy. A later copy gets false, and signals the first to show
-    /// its window when `show` (not when it was started in the background).
-    pub fn claim(sender: UnboundedSender<Command>, show_first: bool) -> bool {
+    /// its window (not when it was started in the background), or its reminders.
+    pub fn claim(sender: UnboundedSender<Command>, ask: Ask) -> bool {
         let name = name();
         // SAFETY: plain kernel object calls. Both handles stay open for the life of the process,
         // which is what holds the claim.
@@ -71,35 +201,40 @@ mod instance {
             let Ok(show) = CreateEventW(None, false, false, &HSTRING::from(format!("{name}-show"))) else {
                 return true;
             };
+            let renewals = CreateEventW(None, false, false, &HSTRING::from(format!("{name}-renewals"))).ok();
             let Ok(_mutex) = CreateMutexW(None, false, &HSTRING::from(name)) else {
                 return true;
             };
             if GetLastError() == ERROR_ALREADY_EXISTS {
-                if show_first {
+                let event = match ask {
+                    Ask::Nothing => None,
+                    Ask::Show => Some(show),
+                    // A first copy from before this event existed still shows its window.
+                    Ask::Renewals => renewals.or(Some(show)),
+                };
+                if let Some(event) = event {
                     // The user just started this copy, so it may hand the foreground on.
                     let _ = AllowSetForegroundWindow(ASFW_ANY);
-                    let _ = SetEvent(show);
+                    let _ = SetEvent(event);
                 }
                 return false;
             }
-            let raw = show.0 as isize;
-            let _ = std::thread::Builder::new().name("keycove-instance".into()).spawn(move || {
-                let show = HANDLE(raw as *mut _);
-                while WaitForSingleObject(show, INFINITE) == WAIT_OBJECT_0 {
-                    if sender.unbounded_send(Command::Show).is_err() {
-                        break;
-                    }
-                }
-            });
+            forward(show, sender.clone(), || Command::Show);
+            if let Some(renewals) = renewals {
+                forward(renewals, sender, || Command::Renewals);
+            }
             true
         }
     }
 }
 
-/// The notification-area icon: a click shows Keycove, the menu offers open, lock and quit.
+/// The notification-area icon: a click shows Keycove, the menu offers the profiles (when there
+/// are several), open, lock and quit.
 #[cfg(windows)]
 pub struct Tray {
     icon: tray_icon::TrayIcon,
+    menu: tray_icon::menu::Menu,
+    profiles: ProfileItems,
     show: tray_icon::menu::MenuItem,
     lock: tray_icon::menu::MenuItem,
     quit: tray_icon::menu::MenuItem,
@@ -133,13 +268,9 @@ impl Tray {
             }
         }));
         MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
-            let command = match event.id().as_ref() {
-                "show" => Command::Show,
-                "lock" => Command::Lock,
-                "quit" => Command::Quit,
-                _ => return,
-            };
-            let _ = sender.unbounded_send(command);
+            if let Some(command) = menu_command(event.id().as_ref()) {
+                let _ = sender.unbounded_send(command);
+            }
         }));
         // The app icon chosen in the settings, embedded by build.rs, at the size the notification
         // area draws.
@@ -149,12 +280,14 @@ impl Tray {
         let icon = TrayIconBuilder::new()
             .with_icon(image)
             .with_tooltip("Keycove")
-            .with_menu(Box::new(menu))
+            .with_menu(Box::new(menu.clone()))
             .with_menu_on_left_click(false)
             .build()
             .map_err(|error| error.to_string())?;
         Ok(Self {
             icon,
+            menu,
+            profiles: ProfileItems::default(),
             show,
             lock,
             quit,
@@ -209,13 +342,21 @@ impl Tray {
             self.show_face();
         }
     }
+
+    /// Keeps the profile entries in step with the device's profiles.
+    pub fn set_profiles(&mut self, profiles: ProfileMenu) {
+        self.profiles.show(&self.menu, profiles);
+    }
 }
 
 /// The menu-bar icon on macOS: the logo drawn the way the system draws its own (a template
-/// image it tints for light and dark bars). A click opens the menu: open, lock and quit.
+/// image it tints for light and dark bars). A click opens the menu: the profiles (when there are
+/// several), open, lock and quit.
 #[cfg(target_os = "macos")]
 pub struct Tray {
     icon: tray_icon::TrayIcon,
+    menu: tray_icon::menu::Menu,
+    profiles: ProfileItems,
     show: tray_icon::menu::MenuItem,
     lock: tray_icon::menu::MenuItem,
     quit: tray_icon::menu::MenuItem,
@@ -237,13 +378,9 @@ impl Tray {
         menu.append_items(&[&show, &lock, &PredefinedMenuItem::separator(), &quit])
             .map_err(|error| error.to_string())?;
         MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
-            let command = match event.id().as_ref() {
-                "show" => Command::Show,
-                "lock" => Command::Lock,
-                "quit" => Command::Quit,
-                _ => return,
-            };
-            let _ = sender.unbounded_send(command);
+            if let Some(command) = menu_command(event.id().as_ref()) {
+                let _ = sender.unbounded_send(command);
+            }
         }));
         let picture = image::load_from_memory(include_bytes!("../assets/macos/menubar.png"))
             .map_err(|error| error.to_string())?
@@ -254,11 +391,13 @@ impl Tray {
             .with_icon(image)
             .with_icon_as_template(true)
             .with_tooltip("Keycove")
-            .with_menu(Box::new(menu))
+            .with_menu(Box::new(menu.clone()))
             .build()
             .map_err(|error| error.to_string())?;
         Ok(Self {
             icon,
+            menu,
+            profiles: ProfileItems::default(),
             show,
             lock,
             quit,
@@ -295,6 +434,11 @@ impl Tray {
             }
         }
     }
+
+    /// Keeps the profile entries in step with the device's profiles.
+    pub fn set_profiles(&mut self, profiles: ProfileMenu) {
+        self.profiles.show(&self.menu, profiles);
+    }
 }
 
 /// Whether a tray icon is up: on Linux only when a panel shows StatusNotifierItems.
@@ -305,13 +449,15 @@ pub fn tray_shown() -> bool {
 static TRAY_SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The tray icon on Linux: a StatusNotifierItem, which KDE shows and GNOME with the AppIndicator
-/// extension (Ubuntu's default). A click shows Keycove, the menu offers open, lock and quit.
+/// extension (Ubuntu's default). A click shows Keycove, the menu offers the profiles (when there
+/// are several), open, lock and quit.
 #[cfg(all(unix, not(target_os = "macos")))]
 pub struct Tray {
     handle: ksni::blocking::Handle<Indicator>,
     language: Lang,
     unlocked: Option<bool>,
     app_icon: &'static str,
+    profiles: ProfileMenu,
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -321,13 +467,14 @@ struct Indicator {
     icon: Vec<ksni::Icon>,
     labels: [String; 3],
     tooltip: String,
+    profiles: ProfileMenu,
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
 impl Indicator {
     fn send(&self, command: Command) {
         // On Wayland only a token from the tray host lets the window come to the front.
-        if matches!(command, Command::Show) {
+        if matches!(command, Command::Show | Command::SwitchProfile(_)) {
             if let Some(token) = ksni::current_xdg_activation_token() {
                 gpui::set_activation_token(token);
             }
@@ -392,7 +539,35 @@ impl ksni::Tray for Indicator {
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
         use ksni::menu::StandardItem;
         let [show, lock, quit] = self.labels.clone();
-        vec![
+        let mut items: Vec<ksni::MenuItem<Self>> = Vec::new();
+        if !self.profiles.list.is_empty() {
+            use ksni::menu::{RadioGroup, RadioItem};
+            let selected = self.profiles.list.iter().position(|(id, _)| *id == self.profiles.active).unwrap_or(0);
+            items.push(
+                RadioGroup {
+                    selected,
+                    select: Box::new(|this: &mut Self, index: usize| {
+                        if let Some((id, _)) = this.profiles.list.get(index) {
+                            let id = id.clone();
+                            this.send(Command::SwitchProfile(id));
+                        }
+                    }),
+                    options: self
+                        .profiles
+                        .list
+                        .iter()
+                        // A single "_" would mark an access key: "__" shows one.
+                        .map(|(_, name)| RadioItem {
+                            label: name.replace('_', "__"),
+                            ..Default::default()
+                        })
+                        .collect(),
+                }
+                .into(),
+            );
+            items.push(ksni::MenuItem::Separator);
+        }
+        items.extend([
             StandardItem {
                 label: show,
                 activate: Box::new(|this: &mut Self| this.send(Command::Show)),
@@ -413,7 +588,8 @@ impl ksni::Tray for Indicator {
                 ..Default::default()
             }
             .into(),
-        ]
+        ]);
+        items
     }
 }
 
@@ -427,6 +603,7 @@ impl Tray {
             icon: Indicator::faces(true),
             labels: Indicator::labels(),
             tooltip: t("Keycove · Locked").into(),
+            profiles: ProfileMenu::default(),
         };
         // No panel shows tray icons (GNOME without the extension): no tray, closing quits.
         let handle = indicator.spawn().map_err(|error| error.to_string())?;
@@ -436,7 +613,17 @@ impl Tray {
             language: current(),
             unlocked: None,
             app_icon: crate::app_icon::current().id,
+            profiles: ProfileMenu::default(),
         })
+    }
+
+    /// Keeps the profile entries in step with the device's profiles.
+    pub fn set_profiles(&mut self, profiles: ProfileMenu) {
+        if self.profiles == profiles {
+            return;
+        }
+        self.profiles = profiles.clone();
+        self.handle.update(|indicator| indicator.profiles = profiles);
     }
 
     /// Keeps the icon, the tooltip and the lock entry in step with the vault.

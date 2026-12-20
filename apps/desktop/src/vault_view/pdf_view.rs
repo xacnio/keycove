@@ -7,10 +7,8 @@ use keycove_i18n::{t, tr};
 use super::VaultView;
 use crate::theme::{self, DIM, MUTE, icon, px};
 use gpui::prelude::*;
-use gpui::{
-    AnyElement, Bounds, Context, CursorStyle, FocusHandle, ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    ObjectFit, Pixels, Point, Window, canvas, div, img, relative, rgb,
-};
+use gpui::{AnyElement, Bounds, Context, CursorStyle, FocusHandle, ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, Pixels, Point, Window, canvas, div, img, relative};
+use crate::theme::rgb;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;

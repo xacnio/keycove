@@ -5,11 +5,13 @@ use super::VaultView;
 use gpui::Context;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use keycove_bridge::{ErrorCode, LoginSummary, PasskeySummary, Request, Response};
+use keycove_bridge::{ErrorCode, LoginSummary, PasskeyOptions, PasskeySummary, Request, Response};
+use keycove_core::matching::{self, Options, Place, Reason, Target, Want};
+use keycove_core::capture::{self, Offer};
 use keycove_core::passkey;
 use keycove_core::model::{
     BackupCode,
-    Details, ItemKind, Overview, PastPassword, UrlMatch, host_of, page_address, registrable_domain, same_site,
+    Details, ItemKind, Overview, host_of, page_address, registrable_domain,
     site_name,
 };
 use keycove_core::totp::Totp;
@@ -26,52 +28,47 @@ fn parse_id(hex: &str) -> Option<ItemId> {
     Some(ItemId::from_bytes(bytes))
 }
 
+/// A login as the browser lists it.
+fn login_summary(entry: &keycove_core::vault::Entry, nearby: bool) -> LoginSummary {
+    LoginSummary {
+        id: entry.id.to_string(),
+        title: entry.overview.title.clone(),
+        username: entry.overview.subtitle.clone(),
+        has_totp: entry.overview.has_totp,
+        favorite: entry.overview.favorite,
+        nearby,
+        host: entry.overview.urls.first().map(|saved| host_of(saved)).unwrap_or_default(),
+        icon: entry.overview.icon().map(str::to_owned),
+        // The shared rule (`keycove_drive::site_icon::look`); inset goes as empty, as before.
+        icon_style: entry
+            .overview
+            .icon()
+            .and_then(crate::site_icon::look)
+            .filter(|look| *look != crate::site_icon::Look::Inset)
+            .map(|look| look.key().to_owned())
+            .unwrap_or_default(),
+    }
+}
+
+/// Binary values the bridge sends: standard base64 (base64url is taken too).
+fn decode_binary(text: &str) -> Option<Vec<u8>> {
+    STANDARD.decode(text.trim()).ok().or_else(|| passkey::decode(text))
+}
+
 impl VaultView {
-    pub fn answer_browser(&mut self, request: Request, cx: &mut Context<Self>) -> Response {
+    /// `options`: the passkey requests' optional fields, which ride on the envelope.
+    pub fn answer_browser(&mut self, request: Request, options: &PasskeyOptions, cx: &mut Context<Self>) -> Response {
         let Some(vault) = self.vault.as_ref() else {
             return Response::error(ErrorCode::Locked, t("Keycove is locked"));
         };
         match request {
             Request::List { url, wide } => {
-                let mut items: Vec<_> = vault
-                    .entries()
-                    .iter()
-                    .filter(|entry| entry.overview.kind == ItemKind::Login && !entry.overview.trashed)
-                    .filter_map(|entry| {
-                        let place = placement(&entry.overview, &url)?;
-                        (place == Place::Here || wide).then_some((entry, place == Place::Nearby))
-                    })
-                    .collect();
-                // The same order autofill picks in, so the first one is the one it fills.
-                items.sort_by_key(|(entry, nearby)| {
-                    (
-                        *nearby,
-                        std::cmp::Reverse(specificity(&entry.overview, &url)),
-                        // The order the person put the site's logins in.
-                        entry.overview.rank_key(),
-                        std::cmp::Reverse(entry.overview.used_at.unwrap_or(0)),
-                        !entry.overview.favorite,
-                    )
-                });
+                // The one order every app offers logins in (`keycove_core::matching`), so the
+                // first one is the one autofill fills.
                 Response::Logins {
-                    items: items
+                    items: matching::rank(vault.entries(), &Target::page(&url), Options { want: Want::Logins, wide })
                         .into_iter()
-                        .map(|(entry, nearby)| LoginSummary {
-                            id: entry.id.to_string(),
-                            title: entry.overview.title.clone(),
-                            username: entry.overview.subtitle.clone(),
-                            has_totp: entry.overview.has_totp,
-                            favorite: entry.overview.favorite,
-                            nearby,
-                            host: entry.overview.urls.first().map(|saved| host_of(saved)).unwrap_or_default(),
-                            icon: entry.overview.icon().map(str::to_owned),
-                            icon_style: entry
-                                .overview
-                                .icon()
-                                .and_then(crate::site_icon::look)
-                                .map(|look| look.key().to_owned())
-                                .unwrap_or_default(),
-                        })
+                        .map(|ranked| login_summary(ranked.entry, ranked.fit.reason == Reason::Nearby))
                         .collect(),
                 }
             }
@@ -92,7 +89,7 @@ impl VaultView {
                     .as_ref()
                     .and_then(|totp| totp.code_now().ok())
                     .map(|code| SecretString::new(&code));
-                let _ = vault.edit_overview(id, |overview| overview.used_at = Some(keycove_core::now_ms()));
+                let _ = vault.record_use(id);
                 let title = vault.entry(id).map(|entry| entry.overview.title.clone()).unwrap_or_default();
                 // A login saved before icons, or typed in Keycove: it takes the page's icon now.
                 let lacks_icon = vault.entry(id).is_some_and(|entry| entry.overview.icon().is_none());
@@ -115,9 +112,9 @@ impl VaultView {
                     .iter()
                     .filter(|entry| {
                         entry.overview.kind == ItemKind::Login
-                            && !entry.overview.trashed
+                            && entry.overview.active()
                             && entry.overview.icon().is_none()
-                            && placement(&entry.overview, &url) == Some(Place::Here)
+                            && matching::placement(&entry.overview, &url) == Some(Place::Here)
                     })
                     .map(|entry| entry.id)
                     .collect();
@@ -130,24 +127,12 @@ impl VaultView {
                 if !is_web(&url) {
                     return Response::error(ErrorCode::BadRequest, t("Invalid URL"));
                 }
-                // Several accounts can belong here: the one saved for this very address wins, then
-                // this subdomain, then the whole site; among equals the one used last, then a
-                // favourite. Picking another from the menu makes it the last used, so it comes
-                // next time. Logins with autofill off are only ever filled from the menu.
-                let chosen = vault
-                    .entries()
-                    .iter()
-                    .filter(|entry| {
-                        let overview = &entry.overview;
-                        overview.kind == ItemKind::Login
-                            && !overview.trashed
-                            && overview.autofill()
-                            && placement(overview, &url) == Some(Place::Here)
-                    })
-                    .max_by_key(|entry| {
-                        let overview = &entry.overview;
-                        (specificity(overview, &url), overview.used_at.unwrap_or(0), overview.favorite)
-                    });
+                // Several accounts can belong here: the first of the order the menu lists them in
+                // (this very address, then this subdomain, then the whole site; then the person's
+                // order, the one used last, a favourite). Picking another from the menu makes it
+                // the last used, so it comes next time. Logins with autofill off are only ever
+                // filled from the menu.
+                let chosen = matching::autofill_choice(vault.entries(), &url);
                 let Some(chosen) = chosen else {
                     return Response::error(ErrorCode::NotFound, t("No login available for autofill"));
                 };
@@ -161,7 +146,10 @@ impl VaultView {
                 }
             }
             Request::Totp { url, item, wide } => {
-                let id = match self.checked_item(&url, &item, wide) {
+                // A login on the page, or an item `CodeList` offered (a stand-alone authenticator
+                // named after the site has no address).
+                let checked = self.checked_item(&url, &item, wide).or_else(|refused| self.listed_code(&url, &item, wide).ok_or(refused));
+                let id = match checked {
                     Ok(id) => id,
                     Err(response) => return response,
                 };
@@ -223,8 +211,9 @@ impl VaultView {
             }
             Request::Generate { rules } => {
                 use keycove_core::generator::{DEFAULT_SYMBOLS, PasswordRules, symbol_mask};
-                let rules = rules.map_or_else(PasswordRules::default, |rules| PasswordRules {
-                    length: rules.length.clamp(PasswordRules::MIN_LENGTH, PasswordRules::MAX_LENGTH),
+                // Without rules from the page, the profile's options (as the generator page has them).
+                let rules = rules.map_or_else(crate::store::generator_options, |rules| PasswordRules {
+                    length: PasswordRules::clamp_length(rules.length),
                     lowercase: rules.lowercase,
                     uppercase: rules.uppercase,
                     digits: rules.digits,
@@ -247,104 +236,117 @@ impl VaultView {
                 self.copy_from_browser(text.expose(), cx);
                 Response::Ok
             }
-            Request::CodeList { url } => match self.answer_browser(Request::List { url, wide: false }, cx) {
-                Response::Logins { items } => Response::Logins {
-                    items: items.into_iter().filter(|item| item.has_totp).collect(),
-                },
-                other => other,
+            // Every item with a one-time code for the page, stand-alone authenticators too (the
+            // same list the phones' AutoFill offers).
+            Request::CodeList { url } => Response::Logins {
+                items: matching::rank(vault.entries(), &Target::page(&url), Options { want: Want::Codes, wide: false })
+                    .into_iter()
+                    .map(|ranked| login_summary(ranked.entry, ranked.fit.reason == Reason::Nearby))
+                    .collect(),
             },
             Request::PasskeyList { rp_id } => {
                 let Some(rp_id) = passkey::normalize_rp_id(&rp_id) else {
                     return Response::error(ErrorCode::BadRequest, t("Missing information"));
                 };
                 Response::Passkeys {
-                    items: self
-                        .passkeys_for(&rp_id)
+                    items: passkey::find(vault, Some(&rp_id), &options.allowed_ids())
                         .into_iter()
-                        .map(|(id, title, passkey)| PasskeySummary {
-                            id: id.to_string(),
-                            title,
-                            user_name: passkey.user_name.clone(),
-                            credential_id: STANDARD.encode(&passkey.credential_id),
-                            user_handle: STANDARD.encode(&passkey.user_handle),
+                        .map(|found| PasskeySummary {
+                            id: found.id.to_string(),
+                            title: found.title,
+                            user_name: found.passkey.user_name.clone(),
+                            credential_id: STANDARD.encode(&found.passkey.credential_id),
+                            user_handle: STANDARD.encode(&found.passkey.user_handle),
                         })
                         .collect(),
                 }
             }
             Request::PasskeyAssert { rp_id, item, credential_id, client_data_hash } => {
-                let (Some(rp_id), Some(hash)) = (passkey::normalize_rp_id(&rp_id), STANDARD.decode(client_data_hash.trim()).ok())
-                else {
+                let item = match item.as_deref().map(parse_id) {
+                    None => None,
+                    Some(Some(id)) => Some(id),
+                    Some(None) => return Response::error(ErrorCode::BadRequest, t("Invalid item")),
+                };
+                // A credential id that doesn't decode is refused: dropping it would let any of
+                // the site's passkeys answer for one the page never named.
+                let wanted = match credential_id.as_deref().map(passkey::decode) {
+                    None => None,
+                    Some(Some(id)) => Some(id),
+                    Some(None) => return Response::error(ErrorCode::BadRequest, t("Invalid request")),
+                };
+                let (Some(rp_id), Some(hash)) = (passkey::normalize_rp_id(&rp_id), decode_binary(&client_data_hash)) else {
                     return Response::error(ErrorCode::BadRequest, t("Missing information"));
-                };
-                let wanted = credential_id.as_deref().and_then(passkey::decode);
-                let chosen = self.passkeys_for(&rp_id).into_iter().find(|(id, _, passkey)| {
-                    item.as_deref().is_some_and(|item| item == id.to_string())
-                        || wanted.as_ref().is_some_and(|wanted| *wanted == passkey.credential_id)
-                });
-                let Some((id, _, passkey)) = chosen else {
-                    return Response::error(ErrorCode::NotFound, t("No passkey for this site"));
-                };
-                let assertion = passkey.assert(&hash);
-                if let Some(vault) = self.vault.as_mut() {
-                    let _ = vault.edit_overview(id, |overview| overview.used_at = Some(keycove_core::now_ms()));
-                }
-                let site = passkey.rp_id.clone();
-                self.notify_toast(tr!("Signed in to {site} with a passkey", site), cx);
-                Response::PasskeyAssertion {
-                    credential_id: STANDARD.encode(&passkey.credential_id),
-                    user_handle: STANDARD.encode(&passkey.user_handle),
-                    authenticator_data: STANDARD.encode(&assertion.authenticator_data),
-                    signature: STANDARD.encode(&assertion.signature),
-                }
-            }
-            Request::PasskeyCreate { rp_id, user_name, display_name, user_handle, client_data_hash: _ } => {
-                let handle = STANDARD.decode(user_handle.trim()).ok().or_else(|| passkey::decode(&user_handle));
-                let valid = user_name.len() <= 256 && display_name.len() <= 256;
-                let (Some(handle), true) = (handle, valid) else {
-                    return Response::error(ErrorCode::BadRequest, t("Missing information"));
-                };
-                let made = passkey::Passkey::generate(&rp_id, &user_name, &display_name, &handle)
-                    .and_then(|made| made.to_item().map(|item| (made, item)));
-                let (made, (overview, details)) = match made {
-                    Ok(made) => made,
-                    Err(error) => return Response::error(ErrorCode::BadRequest, error.to_string()),
                 };
                 let Some(vault) = self.vault.as_mut() else {
                     return Response::error(ErrorCode::Locked, t("Keycove is locked"));
                 };
-                if let Err(error) = vault.add(overview, &details) {
-                    return Response::error(ErrorCode::Failed, error.to_string());
+                // The shared rule: with both an item and a credential id, both must name the same passkey.
+                let signed = match passkey::sign_in(vault, &rp_id, item, wanted.as_deref(), &hash) {
+                    Ok(signed) => signed,
+                    Err(keycove_core::Error::NotFound) => return Response::error(ErrorCode::NotFound, t("No passkey for this site")),
+                    Err(keycove_core::Error::InvalidPasskey("relying party")) => {
+                        return Response::error(ErrorCode::WrongSite, t("This item doesn’t belong to this site"));
+                    }
+                    Err(keycove_core::Error::InvalidPasskey(_)) => return Response::error(ErrorCode::BadRequest, t("Missing information")),
+                    Err(error) => return Response::error(ErrorCode::Failed, error.to_string()),
+                };
+                let site = signed.passkey.rp_id.clone();
+                self.notify_toast(tr!("Signed in to {site} with a passkey", site), cx);
+                Response::PasskeyAssertion {
+                    credential_id: STANDARD.encode(&signed.passkey.credential_id),
+                    user_handle: STANDARD.encode(&signed.passkey.user_handle),
+                    authenticator_data: STANDARD.encode(&signed.assertion.authenticator_data),
+                    signature: STANDARD.encode(&signed.assertion.signature),
                 }
-                let site = made.rp_id.clone();
+            }
+            Request::PasskeyCreate { rp_id, user_name, display_name, user_handle, client_data_hash } => {
+                let (Some(handle), Some(hash)) = (decode_binary(&user_handle), decode_binary(&client_data_hash)) else {
+                    return Response::error(ErrorCode::BadRequest, t("Missing information"));
+                };
+                let excluded = options.excluded_ids();
+                let new = passkey::NewPasskey {
+                    rp_id: &rp_id,
+                    user_name: &user_name,
+                    display_name: &display_name,
+                    user_handle: &handle,
+                    client_data_hash: &hash,
+                    algorithms: &options.algorithms,
+                    excluded: &excluded,
+                };
+                let Some(vault) = self.vault.as_mut() else {
+                    return Response::error(ErrorCode::Locked, t("Keycove is locked"));
+                };
+                let made = match passkey::register(vault, &new) {
+                    Ok(made) => made,
+                    Err(error) => {
+                        let code = match error {
+                            passkey::RegisterError::Excluded => ErrorCode::Denied,
+                            passkey::RegisterError::Unsupported | passkey::RegisterError::Invalid(_) => ErrorCode::BadRequest,
+                            passkey::RegisterError::Failed(_) => ErrorCode::Failed,
+                        };
+                        return Response::error(code, error.to_string());
+                    }
+                };
+                let site = made.passkey.rp_id.clone();
                 self.notify_toast(tr!("Saved a passkey for {site}", site), cx);
                 cx.notify();
                 Response::PasskeyRegistration {
-                    credential_id: STANDARD.encode(&made.credential_id),
-                    attestation_object: STANDARD.encode(made.attestation_object()),
+                    credential_id: STANDARD.encode(&made.passkey.credential_id),
+                    attestation_object: STANDARD.encode(made.passkey.attestation_object()),
                 }
             }
             _ => Response::error(ErrorCode::BadRequest, t("Unexpected request")),
         }
     }
 
-    /// The passkeys saved for a relying party that can sign: (item, title, passkey).
-    fn passkeys_for(&self, rp_id: &str) -> Vec<(ItemId, String, passkey::Passkey)> {
-        let Some(vault) = self.vault.as_ref() else {
-            return Vec::new();
-        };
-        let mut found: Vec<_> = vault
-            .entries()
+    /// The item, if `CodeList` offers it for the page.
+    fn listed_code(&self, url: &str, item: &str, wide: bool) -> Option<ItemId> {
+        let id = parse_id(item)?;
+        let vault = self.vault.as_ref()?;
+        matching::rank(vault.entries(), &Target::page(url), Options { want: Want::Codes, wide })
             .iter()
-            .filter(|entry| entry.overview.kind == ItemKind::Passkey && !entry.overview.trashed)
-            .filter_map(|entry| {
-                let details = vault.details(entry.id).ok()?;
-                let passkey = passkey::Passkey::from_item(&entry.overview, &details)?;
-                passkey::matches(&passkey.rp_id, rp_id).then(|| (entry.id, entry.overview.title.clone(), passkey, entry.overview.used_at))
-            })
-            .collect();
-        // The one used last first.
-        found.sort_by_key(|(_, _, _, used)| std::cmp::Reverse(used.unwrap_or(0)));
-        found.into_iter().map(|(id, title, passkey, _)| (id, title, passkey)).collect()
+            .any(|ranked| ranked.entry.id == id)
+            .then_some(id)
     }
 
     /// The item, if it exists and belongs on the page; with `wide`, anywhere on the page's site.
@@ -355,53 +357,49 @@ impl VaultView {
             .as_ref()
             .and_then(|vault| vault.entry(id))
             .ok_or_else(|| Response::error(ErrorCode::NotFound, t("Item not found")))?;
-        let allowed = match placement(&entry.overview, url) {
+        let allowed = match matching::placement(&entry.overview, url) {
             Some(Place::Here) => true,
             Some(Place::Nearby) => wide,
             None => false,
         };
-        if entry.overview.trashed || !allowed {
+        if !entry.overview.active() || !allowed {
             return Err(Response::error(ErrorCode::WrongSite, t("This item doesn’t belong to this site")));
         }
         Ok(id)
     }
 
-    /// What saving a typed login would do: `Some(false)` adds it, `Some(true)` updates the
-    /// password of the saved one, `None` has nothing to ask (saved as typed, or the person said
-    /// "never on this site", which stops new logins but not password updates).
+    /// What saving a typed login would do (`keycove_core::capture::offer`): `Some(false)` adds
+    /// it, `Some(true)` updates the password of the saved one, `None` has nothing to ask (saved
+    /// as typed, or the person said "never on this site", which stops new logins but not password
+    /// updates).
     pub(super) fn save_state(&self, url: &str, username: &SecretString, password: &SecretString) -> Option<bool> {
-        match self.find_login(url, username) {
-            None => (!self.never_saves(url)).then_some(false),
-            Some((_, details)) => {
-                (details.password.as_ref().map(SecretString::expose) != Some(password.expose())).then_some(true)
-            }
+        match self.save_kind(url, username.expose(), password.expose())? {
+            SaveKind::Add => Some(false),
+            SaveKind::Update(_) => Some(true),
+            SaveKind::Same(_) => None,
         }
     }
 
-    /// Whether the person asked never to be offered saving on this page's site.
-    pub(super) fn never_saves(&self, url: &str) -> bool {
-        self.settings.never_save.contains(&registrable_domain(url))
-    }
-
-    /// The login for this site with this username, with its secrets.
-    fn find_login(&self, url: &str, username: &SecretString) -> Option<(ItemId, Details)> {
+    /// What saving `username` and `password` typed on `url` would do now, with the title of the
+    /// saved login it is about (`keycove_core::capture::offer_on`). `None`: nothing to save
+    /// (locked, no password, or a new login on a never-save site).
+    pub(super) fn save_kind(&self, url: &str, username: &str, password: &str) -> Option<SaveKind> {
         let vault = self.vault.as_ref()?;
-        vault.entries().iter().find_map(|entry| {
-            let overview = &entry.overview;
-            let candidate = overview.kind == ItemKind::Login
-                && !overview.trashed
-                && placement(overview, url) == Some(Place::Here);
-            if !candidate {
-                return None;
-            }
-            let details = vault.details(entry.id).ok()?;
-            let saved_name = details.username.as_ref().map(SecretString::expose).unwrap_or_default();
-            (saved_name == username.expose()).then_some((entry.id, details))
-        })
+        let pages = [url];
+        let place = capture::Place { pages: &pages, app: None, app_name: None };
+        // The vault's never-save list counts by itself.
+        let offered = capture::offer_on(vault, &place, username, password, &[] as &[&str]).ok()?;
+        let title = offered.existing_title.unwrap_or_default();
+        match offered.offer {
+            Offer::Add { .. } => Some(SaveKind::Add),
+            Offer::Update { .. } => Some(SaveKind::Update(title)),
+            Offer::Same { .. } => Some(SaveKind::Same(title)),
+            Offer::Nothing => None,
+        }
     }
 
-    /// Stores a login the person agreed to save in the save window: a new one, or the new
-    /// password of the saved login with this site and username.
+    /// Stores a login the person agreed to save in the save window (`keycove_core::capture::apply`):
+    /// a new one, or the new password of the saved login with this site and username.
     pub(super) fn save_from_browser(
         &mut self,
         url: &str,
@@ -413,64 +411,46 @@ impl VaultView {
         if password.is_empty() || !is_web(url) {
             return Err(t("Password is empty").into());
         }
-        // Same site and same username: this is a password change.
-        let existing = self.find_login(url, &username);
+        // The vault's never-save list counts by itself: no other list to add.
+        let never_save: &[&str] = &[];
         let Some(vault) = self.vault.as_mut() else {
             return Err(t("Keycove is locked").into());
         };
-        let result = match existing {
-            Some((_, details)) if details.password.as_ref().map(SecretString::expose) == Some(password.expose()) => {
-                return Ok(());
-            }
-            Some((id, mut details)) => {
-                if let Some(old) = details.password.take() {
-                    details.password_history.push(PastPassword {
-                        password: old,
-                        replaced_at: keycove_core::now_ms(),
-                    });
-                }
-                details.password = Some(password);
-                let overview = vault.entry(id).map(|entry| entry.overview.clone());
-                match overview {
-                    Some(overview) => vault.update(id, overview, Some(&details)).map(|()| (id, true)),
-                    None => return Err(t("Item not found").into()),
-                }
-            }
-            None => {
-                let mut overview = Overview::new(ItemKind::Login, site_name(url));
-                // The whole page address: the login can later be narrowed to it.
-                overview.urls = vec![page_address(url)];
-                // Like the "+" in the popup: offered on the subdomain it was saved from.
-                UrlMatch::Host.stamp(&mut overview.extra);
-                overview.subtitle = username.expose().to_owned();
-                let details = Details {
-                    username: (!username.is_empty()).then_some(username),
-                    password: Some(password),
-                    ..Details::default()
-                };
-                vault.add(overview, &details).map(|id| (id, false))
-            }
-        };
-        match result {
-            Ok((id, updated)) => {
-                let title = vault.entry(id).map(|entry| entry.overview.title.clone()).unwrap_or_default();
-                if let Some(icon) = icon {
-                    self.give_icon(id, icon, true, cx);
-                }
-                self.notify_toast(
-                    if updated {
-                        tr!("{title}: password updated from the browser", title)
-                    } else {
-                        tr!("Saved {title} from the browser", title)
-                    },
-                    cx,
-                );
-                cx.notify();
-                Ok(())
-            }
-            Err(error) => Err(error.to_string()),
+        let target = Target::page(url);
+        let offer = capture::offer(vault, &target, None, username.expose(), password.expose(), never_save).map_err(|error| error.to_string())?;
+        if matches!(offer, Offer::Same { .. }) {
+            return Ok(());
         }
+        let saved = capture::apply(vault, &target, None, None, username.expose(), password.expose(), never_save).map_err(|error| error.to_string())?;
+        let Some(id) = saved else {
+            return Ok(());
+        };
+        let title = vault.entry(id).map(|entry| entry.overview.title.clone()).unwrap_or_default();
+        if let Some(icon) = icon {
+            self.give_icon(id, icon, true, cx);
+        }
+        self.notify_toast(
+            if matches!(offer, Offer::Update { .. }) {
+                tr!("{title}: password updated from the browser", title)
+            } else {
+                tr!("Saved {title} from the browser", title)
+            },
+            cx,
+        );
+        cx.notify();
+        Ok(())
     }
+}
+
+/// What the save window offers for a typed login.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum SaveKind {
+    /// A new login.
+    Add,
+    /// The new password of the saved login with this title.
+    Update(String),
+    /// The saved login with this title already has this password: nothing to save.
+    Same(String),
 }
 
 /// A login a two-factor key set up on a page can be kept with.
@@ -496,7 +476,7 @@ impl VaultView {
         vault
             .entries()
             .iter()
-            .filter(|entry| entry.overview.has_totp && !entry.overview.trashed)
+            .filter(|entry| entry.overview.has_totp && entry.overview.active())
             .any(|entry| {
                 vault
                     .details(entry.id)
@@ -517,21 +497,14 @@ impl VaultView {
         let Some(vault) = self.vault.as_ref() else {
             return Vec::new();
         };
-        let mut logins: Vec<_> = vault
-            .entries()
-            .iter()
-            .filter(|entry| entry.overview.kind == ItemKind::Login && !entry.overview.trashed)
-            .filter(|entry| placement(&entry.overview, url) == Some(Place::Here))
+        // In the order the browser offers them (`keycove_core::matching`)...
+        let mut logins: Vec<_> = matching::rank(vault.entries(), &Target::page(url), Options::default())
+            .into_iter()
+            .map(|ranked| ranked.entry)
             .collect();
+        // ...with the one named like the key's account first (the sort keeps the rest's order).
         let account = account.map(|account| account.trim().to_lowercase()).filter(|account| !account.is_empty());
-        logins.sort_by_key(|entry| {
-            (
-                account.as_deref() != Some(entry.overview.subtitle.trim().to_lowercase().as_str()),
-                std::cmp::Reverse(specificity(&entry.overview, url)),
-                std::cmp::Reverse(entry.overview.used_at.unwrap_or(0)),
-                !entry.overview.favorite,
-            )
-        });
+        logins.sort_by_key(|entry| account.as_deref() != Some(entry.overview.subtitle.trim().to_lowercase().as_str()));
         logins
             .into_iter()
             .map(|entry| TotpTarget {
@@ -557,8 +530,8 @@ impl VaultView {
         if let Some(id) = login {
             let fits = self.vault.as_ref().and_then(|vault| vault.entry(id)).is_some_and(|entry| {
                 entry.overview.kind == ItemKind::Login
-                    && !entry.overview.trashed
-                    && placement(&entry.overview, url) == Some(Place::Here)
+                    && entry.overview.active()
+                    && matching::placement(&entry.overview, url) == Some(Place::Here)
             });
             if !fits {
                 return Err(t("This login no longer belongs to this site").into());
@@ -621,97 +594,4 @@ fn totp_fingerprint(totp: &Totp) -> String {
 
 fn is_web(url: &str) -> bool {
     (url.starts_with("https://") || url.starts_with("http://")) && url.len() <= 2048
-}
-
-/// How narrowly a login that belongs on `page` was saved for it: a full address (the longer
-/// the closer), a subdomain, or the whole site.
-fn specificity(overview: &Overview, page: &str) -> usize {
-    let mode = UrlMatch::of(overview);
-    match mode {
-        UrlMatch::Domain => 1,
-        UrlMatch::Host => 2,
-        UrlMatch::Prefix => {
-            3 + overview
-                .urls
-                .iter()
-                .filter(|saved| scheme_ok(saved, page) && mode.matches(saved, page))
-                .map(|saved| page_address(saved).len())
-                .max()
-                .unwrap_or(0)
-        }
-    }
-}
-
-/// Never a login kept for an encrypted (https) address on an unencrypted (http) page, where
-/// anyone on the network could read or change what is filled.
-fn scheme_ok(saved: &str, page: &str) -> bool {
-    let secure = |url: &str| url.trim_start().get(..8).is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"));
-    let plain = |url: &str| url.trim_start().get(..7).is_some_and(|scheme| scheme.eq_ignore_ascii_case("http://"));
-    !(secure(saved) && plain(page))
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Place {
-    /// Within what the login is limited to: offered and filled.
-    Here,
-    /// Elsewhere on the same site: shown only when asked for.
-    Nearby,
-}
-
-/// Where a login stands for a page; None when it belongs to another site.
-fn placement(overview: &Overview, page: &str) -> Option<Place> {
-    let mode = UrlMatch::of(overview);
-    let urls = || overview.urls.iter().filter(|saved| scheme_ok(saved, page));
-    if urls().any(|saved| mode.matches(saved, page)) {
-        Some(Place::Here)
-    } else if urls().any(|saved| same_site(saved, page)) {
-        Some(Place::Nearby)
-    } else {
-        None
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{Place, placement};
-    use keycove_core::model::{ItemKind, Overview, UrlMatch};
-
-    fn login(url: &str, mode: UrlMatch) -> Overview {
-        let mut overview = Overview::new(ItemKind::Login, "x");
-        overview.urls = vec![url.to_owned()];
-        mode.stamp(&mut overview.extra);
-        overview
-    }
-
-    #[test]
-    fn keeps_https_logins_off_http_pages() {
-        let domain = login("https://github.com", UrlMatch::Domain);
-        assert_eq!(placement(&domain, "https://github.com/login"), Some(Place::Here));
-        assert_eq!(placement(&domain, "http://github.com/login"), None);
-        assert_eq!(placement(&login("github.com", UrlMatch::Domain), "http://github.com"), Some(Place::Here));
-        assert_eq!(placement(&domain, "https://evil.com"), None);
-    }
-
-    #[test]
-    fn the_narrowest_login_is_filled_first() {
-        use super::specificity;
-        let page = "https://mail.example.com/admin/users";
-        let site = login("https://example.com", UrlMatch::Domain);
-        let host = login("https://mail.example.com", UrlMatch::Host);
-        let admin = login("https://mail.example.com/admin", UrlMatch::Prefix);
-        let users = login("https://mail.example.com/admin/users", UrlMatch::Prefix);
-        let ranks = [&site, &host, &admin, &users].map(|overview| specificity(overview, page));
-        assert!(ranks.windows(2).all(|pair| pair[0] < pair[1]), "{ranks:?}");
-    }
-
-    #[test]
-    fn narrow_logins_are_nearby_elsewhere_on_the_site() {
-        let host = login("https://mail.example.com", UrlMatch::Host);
-        assert_eq!(placement(&host, "https://mail.example.com/inbox"), Some(Place::Here));
-        assert_eq!(placement(&host, "https://shop.example.com"), Some(Place::Nearby));
-        let prefix = login("https://example.com/admin", UrlMatch::Prefix);
-        assert_eq!(placement(&prefix, "https://example.com/admin/x"), Some(Place::Here));
-        assert_eq!(placement(&prefix, "https://example.com/blog"), Some(Place::Nearby));
-        assert_eq!(placement(&prefix, "https://other.com/admin"), None);
-    }
 }

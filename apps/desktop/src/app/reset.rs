@@ -12,7 +12,8 @@ use crate::store;
 use crate::theme::{self, DANGER, DIM, icon};
 use crate::vault_view::{VaultEvent, VaultView};
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Entity, Window, div, rgb};
+use gpui::{AnyElement, Context, Entity, Window, div};
+use crate::theme::rgb;
 use crate::theme::px;
 use gpui_component::input::{Input, InputEvent, InputState};
 use keycove_core::vault::Vault;
@@ -111,7 +112,7 @@ impl Keycove {
         )
     }
 
-    /// Listens to the open vault: for now, only its ask to be replaced.
+    /// Listens to the open vault: its ask to be replaced, or to switch profiles.
     pub(super) fn watch_vault(&mut self, view: &Entity<VaultView>, window: &mut Window, cx: &mut Context<Self>) {
         self._subscriptions.push(cx.subscribe_in(view, window, |this, _, event: &VaultEvent, window, cx| match event {
             VaultEvent::Replace { vault_key, secret_key } => {
@@ -121,6 +122,8 @@ impl Keycove {
                 });
                 this.replace_vault(vault_key.try_clone(), secret_key, window, cx)
             }
+            VaultEvent::SwitchProfile(id) => this.switch_profile(id.clone(), window, cx),
+            VaultEvent::AddProfile => this.ask_new_profile(window, cx),
         }));
     }
 
@@ -184,6 +187,8 @@ fn forget_device_material() {
     store::forget_secret_key();
     crate::hello::disable(crate::hello::Slot::Vault);
     crate::hello::disable(crate::hello::Slot::Section);
-    cloud::forget();
+    cloud::forget(&store::profile_dir());
     crate::rollback::forget();
+    // The reminders still to come were the vault's.
+    crate::notify::replace(Vec::new());
 }

@@ -1,7 +1,8 @@
 use keycove_i18n::t;
 use crate::theme::{self, DIM, icon};
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, FontWeight, MouseButton, Window, WindowControlArea, div, rgb, rgba};
+use gpui::{App, ClickEvent, Div, FontWeight, MouseButton, Window, WindowControlArea, div, rgba};
+use crate::theme::rgb;
 use crate::theme::px;
 
 /// Room the traffic lights take at the bar's left on macOS (three buttons from 14 px in, and a gap).

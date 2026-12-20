@@ -9,15 +9,12 @@ use crate::secure_input::{SecureInput, SecureInputEvent};
 use crate::store;
 use crate::theme::{self, accent_text, DANGER, DIM, MUTE, SUCCESS, TEXT, WARN, icon, primary_button, toggle};
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Entity, FontWeight, SharedString, Subscription, Window, div, rgb};
+use gpui::{AnyElement, Context, Entity, FontWeight, SharedString, Subscription, Window, div};
+use crate::theme::rgb;
 use crate::theme::px;
 use keycove_core::vault::{SectionPassword, SectionState};
 use keycove_core::{Error, ItemKind};
-use std::time::{Duration, Instant};
-
-/// The shortest section password. It is stretched with the Secret Key like the master
-/// password, so a guess needs the key file too.
-const MIN_CHARS: usize = 8;
+use std::time::Instant;
 
 pub(super) struct State {
     /// The unlock panel's password.
@@ -122,8 +119,7 @@ impl VaultView {
             self.protected.used_at = Instant::now();
             return;
         }
-        let minutes = self.settings.section_lock_minutes;
-        if minutes > 0 && self.protected.used_at.elapsed() > Duration::from_secs(u64::from(minutes) * 60) {
+        if keycove_core::lock::section_due(self.settings.section_lock_minutes, self.protected.used_at.elapsed()) {
             self.lock_section(cx);
         }
     }
@@ -268,15 +264,9 @@ impl VaultView {
             return;
         }
         let (new, confirm) = (self.protected.new.read(cx), self.protected.confirm.read(cx));
-        let message = if new.chars() < MIN_CHARS {
-            Some(t("Your section password must be at least 8 characters long."))
-        } else if new.secret() != confirm.secret() {
-            Some(t("Passwords don’t match."))
-        } else {
-            None
-        };
-        if let Some(message) = message {
-            self.protected.settings_message = Some((message.into(), false));
+        // The rule every app asks (`keycove_core::strength::check_new_section`).
+        if let Err(problem) = keycove_core::strength::check_new_section(new.secret().expose(), confirm.secret().expose()) {
+            self.protected.settings_message = Some((problem.message().into(), false));
             cx.notify();
             return;
         }
@@ -286,8 +276,10 @@ impl VaultView {
             return;
         };
         // The same password as the vault's would make the second lock open with the first.
+        // (`UnlockedVault::new_section_password` would check the same, but derives the key on this
+        // thread; it is derived in the background below.)
         if self.vault().verify_password(self.protected.new.read(cx).secret(), &secret_key).unwrap_or(false) {
-            self.protected.settings_message = Some((t("Choose a password different from your master password.").into(), false));
+            self.protected.settings_message = Some((keycove_core::strength::PasswordProblem::SameAsMaster.message().into(), false));
             cx.notify();
             return;
         }
@@ -490,7 +482,7 @@ impl VaultView {
                             .justify_center()
                             .child(icon("Lock", accent_text(), 22.)),
                     )
-                    .child(div().pt(px(4.)).text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).child(t("Protected section locked")))
+                    .child(div().pt(px(4.)).text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).child(t("Protected section is locked")))
                     .child(
                         div()
                             .text_center()
@@ -587,7 +579,12 @@ impl VaultView {
                 ),
             SectionState::Open => {
                 let minutes = self.settings.section_lock_minutes;
-                let lock_options = [(0, t("With vault")), (1, t("1 min")), (5, t("5 min")), (15, t("15 min")), (60, t("1 hr"))].map(|(value, text)| {
+                let lock_options = keycove_core::settings::SECTION_LOCK_CHOICES.map(|value| {
+                    let text = match value {
+                        0 => t("With vault").to_owned(),
+                        60 => t("1 hr").to_owned(),
+                        minutes => tr!("{minutes} min", minutes),
+                    };
                     theme::choice(SharedString::from(format!("section-lock-{value}")), minutes == value)
                         .child(text)
                         .on_click(cx.listener(move |this, _, _, cx| {

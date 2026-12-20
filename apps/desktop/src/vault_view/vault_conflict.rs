@@ -14,7 +14,8 @@ use crate::secure_input::{SecureInput, SecureInputEvent};
 use crate::store;
 use crate::theme::{self, DANGER, DIM, MONO, MUTE, WARN, icon, primary_button};
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Entity, FontWeight, SharedString, Window, div, rgb, rgba};
+use gpui::{AnyElement, Context, Entity, FontWeight, SharedString, Window, div};
+use crate::theme::rgb;
 use crate::theme::px;
 use gpui_component::input::{Input, InputState};
 use keycove_core::vault::Vault;
@@ -51,17 +52,6 @@ impl Conflict {
 /// The name of the provider the conflict is in.
 fn remote_name(view: &VaultView) -> &'static str {
     view.sync_provider().map_or("", Provider::name)
-}
-
-/// A byte count as the person reads it: `48128` → `47 KB`.
-fn size_text(bytes: u64) -> String {
-    if bytes < 1024 {
-        format!("{bytes} B")
-    } else if bytes < 1024 * 1024 {
-        format!("{} KB", bytes / 1024)
-    } else {
-        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
-    }
 }
 
 /// `2026-12-17T10:42:01.123Z` → `2026-12-17 10:42` (UTC, as the providers keep it).
@@ -223,6 +213,17 @@ impl VaultView {
         .detach();
     }
 
+    /// Keeps both: the other vaults stay in the account next to this one (another profile's) and
+    /// sync goes on for each.
+    fn keep_both(&mut self, cx: &mut Context<Self>) {
+        let Some(conflict) = self.cloud.conflict.take_if(|conflict| !conflict.busy) else {
+            return;
+        };
+        let others: Vec<_> = conflict.others.iter().map(|other| other.vault).collect();
+        self.keep_alongside(&others, cx);
+        cx.notify();
+    }
+
     /// Stops syncing instead of choosing now. The question comes back on the next connection.
     fn conflict_disconnect(&mut self, cx: &mut Context<Self>) {
         self.cloud.conflict = None;
@@ -283,7 +284,7 @@ impl VaultView {
                             .gap(px(6.))
                             .child(fact("Cloud", tr!("Synced from {count} {count|device|devices}", count = other.devices)))
                             .child(fact("Clock", tr!("Last copy: {time} (UTC)", time = when(&other.modified))))
-                            .child(fact("Database", tr!("Encrypted size: {size}", size = size_text(other.size))))
+                            .child(fact("Database", tr!("Encrypted size: {size}", size = keycove_core::vault::files::size_text(other.size))))
                             .child(fact(
                                 "Key",
                                 if other.needs_secret_key {
@@ -309,6 +310,21 @@ impl VaultView {
                             .child(icon("Cloud", DIM, 13.))
                             .child(tr!("Use the vault on {provider} instead", provider))
                             .on_click(cx.listener(|this, _, window, cx| this.start_take_over(window, cx))),
+                    )
+                    .child(
+                        wide(theme::secondary_button("conflict-both"))
+                            .child(icon("Layers", DIM, 13.))
+                            .child(t("Keep both"))
+                            .on_click(cx.listener(|this, _, _, cx| this.keep_both(cx))),
+                    )
+                    .child(
+                        div()
+                            .px(px(4.))
+                            .text_center()
+                            .text_size(px(11.))
+                            .line_height(px(15.))
+                            .text_color(rgb(MUTE))
+                            .child(t("Choose this when the other vault is another profile of yours: both keep syncing in this account.")),
                     )
                     .child(
                         wide(theme::secondary_button("conflict-off"))
@@ -368,15 +384,10 @@ impl VaultView {
                     .into_any_element(),
             ),
         };
-        // Solid: the list and details behind must not show through the question.
-        let dialog = div()
-            .bg(rgb(theme::PANEL))
-            .border_1()
-            .border_color(theme::edge())
+        let dialog = theme::float_pane()
             .w(px(440.))
             .rounded(px(12.))
             .p(px(24.))
-            .shadow(theme::popover_shadow())
             .flex()
             .flex_col()
             .items_center()
@@ -401,7 +412,7 @@ impl VaultView {
                 .absolute()
                 .inset_0()
                 .occlude()
-                .bg(rgba(0x000000a6))
+                .child(theme::veil(true))
                 .flex()
                 .items_center()
                 .justify_center()

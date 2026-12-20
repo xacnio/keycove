@@ -1,12 +1,15 @@
-//! Settings for quick search: on or off, and the shortcut, recorded by pressing it.
+//! Settings for quick search: on or off, the shortcut, recorded by pressing it, and where on the
+//! screen the window opens.
 
 use keycove_i18n::{t, tr};
 use super::VaultView;
 use super::settings_page::section;
 use crate::global_key::{self, Shortcut};
+use crate::quick::Position;
 use crate::theme::{self, accent_text, DANGER, DIM, LINE_STRONG, MUTE, RAISED, TEXT, WARN, px, toggle};
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, FontWeight, KeyDownEvent, SharedString, Window, div, rgb};
+use gpui::{AnyElement, Context, FontWeight, KeyDownEvent, SharedString, Window, div};
+use crate::theme::rgb;
 
 /// Registers `shortcut` with the system, or takes it away. Demo runs never touch the real one.
 fn register(shortcut: Option<&Shortcut>) -> Result<(), String> {
@@ -142,7 +145,7 @@ impl VaultView {
             .bg(rgb(RAISED))
             .border_color(rgb(if page.recording { theme::accent() } else { theme::LINE }))
             .when(page.recording, |field| {
-                field.child(div().flex_1().text_size(px(12.5)).text_color(rgb(accent_text())).child(t("Press a new shortcut… (Esc to cancel)")))
+                field.child(div().flex_1().min_w_0().text_size(px(12.5)).text_color(rgb(accent_text())).child(t("Press a new shortcut… (Esc to cancel)")))
             })
             .when_some(system.clone().filter(|_| !page.recording), |field, system| {
                 let failed = matches!(system, SystemKeys::Failed(_));
@@ -154,7 +157,7 @@ impl VaultView {
                     SystemKeys::Waiting => note(accent_text(), t("Confirm the shortcut in your desktop’s dialog…")),
                     SystemKeys::Failed(_) => note(MUTE, t("Not set")),
                 };
-                field.child(div().flex_1().child(shown)).child(
+                field.child(div().flex_1().min_w_0().child(shown)).child(
                     theme::secondary_button("shortcut-change")
                         .h(px(26.))
                         .child(if failed { t("Try again") } else { t("Change") })
@@ -163,7 +166,7 @@ impl VaultView {
             })
             .when(!page.recording && system.is_none(), |field| {
                 field
-                    .child(div().flex_1().child(caps))
+                    .child(div().flex_1().min_w_0().child(caps))
                     .child(
                         theme::secondary_button("shortcut-change")
                             .h(px(26.))
@@ -193,8 +196,10 @@ impl VaultView {
                         .cursor_pointer()
                         .child(toggle(on))
                         .child(
+                            // min_w_0: the description wraps instead of running past the card.
                             div()
                                 .flex_1()
+                                .min_w_0()
                                 .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child(t("Open with a shortcut")))
                                 .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(t("Works even when Keycove is running in the background. You can unlock your vault in the search window."))),
                         )
@@ -202,6 +207,7 @@ impl VaultView {
                 )
                 .when(on, |column| column.child(recorder))
                 .children(warning)
+                .when(on, |column| column.child(self.render_quick_position(cx)))
                 .children(page.shortcut_error.clone().or_else(|| match &system {
                     Some(SystemKeys::Failed(error)) if on => Some(error.clone().into()),
                     _ => None,
@@ -226,6 +232,61 @@ impl VaultView {
                 })
                 .into_any_element(),
         ))
+    }
+}
+
+impl VaultView {
+    /// Where the window opens: six cells laid out like the screen, the chosen one in the accent.
+    /// It counts from the next time the window opens.
+    fn render_quick_position(&self, cx: &mut Context<Self>) -> AnyElement {
+        let chosen = self.settings.quick_position;
+        let cell = |position: Position| {
+            let on = position == chosen;
+            theme::tabbable(div().id(SharedString::from(format!("quick-position-{position:?}"))))
+                .w(px(22.))
+                .h(px(13.))
+                .rounded(px(4.))
+                .border_1()
+                .cursor_pointer()
+                .when(on, |cell| cell.bg(theme::accent_fill()).border_color(rgb(theme::accent())))
+                .when(!on, |cell| {
+                    cell.bg(theme::raised())
+                        .border_color(rgb(LINE_STRONG))
+                        .hover(|style| style.bg(theme::hover()).border_color(rgb(theme::accent())))
+                })
+                .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(position.label()).build(window, cx))
+                .on_click(cx.listener(move |this, _, _, cx| this.set_setting(cx, |settings| settings.quick_position = position)))
+        };
+        let row = |positions: &[Position]| div().flex().justify_between().children(positions.iter().map(|&position| cell(position)));
+        // A small screen: the top row at its top edge, the bottom row at its bottom.
+        let screen = div()
+            .id("quick-position")
+            .w(px(96.))
+            .h(px(60.))
+            .flex_shrink_0()
+            .p(px(5.))
+            .rounded(px(9.))
+            .border_1()
+            .border_color(rgb(LINE_STRONG))
+            .bg(theme::alpha(theme::PANEL, 0.6))
+            .flex()
+            .flex_col()
+            .justify_between()
+            .child(row(&Position::ALL[..3]))
+            .child(row(&Position::ALL[3..]));
+        div()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child(t("Position")))
+                    .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(chosen.label())),
+            )
+            .child(screen)
+            .into_any_element()
     }
 }
 

@@ -7,12 +7,11 @@ use keycove_i18n::{t, tr};
 use super::VaultView;
 use crate::theme::{self, DIM, MONO, MUTE, icon, px};
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, ImageFormat, ObjectFit, Window, div, img, rgb};
+use gpui::{AnyElement, Context, ImageFormat, ObjectFit, Window, div, img};
+use crate::theme::rgb;
+use keycove_core::files::{self, FileKind};
 use keycove_core::model::ItemKind;
 use std::sync::Arc;
-
-/// Text beyond this is cut, so a large log stays quick to show.
-const MAX_TEXT: usize = 256 * 1024;
 
 pub(super) enum Shown {
     Loading,
@@ -30,7 +29,8 @@ pub(super) struct FilePreview {
     pub(super) shown: Shown,
 }
 
-/// What a file is, by its name and first bytes.
+/// What the desktop does with a file: `keycove_core::files::kind_of`, with pictures it can't
+/// decode (HEIC, TIFF: no decoder here, unlike the phones) shown as other files.
 enum Kind {
     Picture(ImageFormat),
     Pdf,
@@ -40,48 +40,26 @@ enum Kind {
 }
 
 fn kind_of(name: &str, bytes: &[u8]) -> Kind {
-    let lower = name.to_lowercase();
-    let ext = lower.rsplit_once('.').map(|(_, ext)| ext).unwrap_or_default();
-    match ext {
-        "png" => return Kind::Picture(ImageFormat::Png),
-        "jpg" | "jpeg" => return Kind::Picture(ImageFormat::Jpeg),
-        "gif" => return Kind::Picture(ImageFormat::Gif),
-        "webp" => return Kind::Picture(ImageFormat::Webp),
-        "bmp" => return Kind::Picture(ImageFormat::Bmp),
-        "pdf" => return Kind::Pdf,
-        "mp4" | "mov" | "mkv" | "avi" | "webm" | "m4v" | "mp3" | "wav" | "m4a" | "ogg" | "flac" => return Kind::Media,
-        _ => {}
+    match files::kind_of(name, bytes) {
+        FileKind::Image => match files::picture_format(name, bytes) {
+            Some("png") => Kind::Picture(ImageFormat::Png),
+            Some("jpg") => Kind::Picture(ImageFormat::Jpeg),
+            Some("gif") => Kind::Picture(ImageFormat::Gif),
+            Some("webp") => Kind::Picture(ImageFormat::Webp),
+            Some("bmp") => Kind::Picture(ImageFormat::Bmp),
+            _ => Kind::Other,
+        },
+        FileKind::Pdf => Kind::Pdf,
+        FileKind::Text => Kind::Text,
+        FileKind::Media => Kind::Media,
+        FileKind::Other => Kind::Other,
     }
-    if bytes.starts_with(b"%PDF") {
-        return Kind::Pdf;
-    }
-    if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
-        return Kind::Picture(ImageFormat::Png);
-    }
-    if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
-        return Kind::Picture(ImageFormat::Jpeg);
-    }
-    if !bytes.is_empty() && is_text(bytes) {
-        return Kind::Text;
-    }
-    Kind::Other
 }
 
-/// Valid UTF-8 (a character cut at the end of the sample allowed) without control bytes other
-/// than line breaks, tabs and form feeds.
-fn is_text(bytes: &[u8]) -> bool {
-    const SAMPLE: usize = 64 * 1024;
-    let sample = &bytes[..bytes.len().min(SAMPLE)];
-    let valid = match std::str::from_utf8(sample) {
-        Ok(_) => true,
-        Err(error) => error.error_len().is_none() && bytes.len() > SAMPLE,
-    };
-    valid && !sample.iter().any(|b| *b < 0x20 && !matches!(b, b'\n' | b'\r' | b'\t' | 0x0c))
-}
-
-/// Whether a file of this name may be shown here; videos and audio aren't.
+/// Whether a file of this name gets an eye button; videos and audio don't. Any other file is
+/// tried, as only its bytes tell text from the rest.
 pub(super) fn can_show(name: &str) -> bool {
-    !matches!(kind_of(name, &[]), Kind::Media)
+    files::kind_of(name, &[]) != FileKind::Media
 }
 
 const UNREADABLE_PDF: &str = "This PDF can’t be read. It may be damaged or password-protected.";
@@ -130,8 +108,7 @@ impl VaultView {
         let shown = match kind_of(&file.name, bytes.expose()) {
             Kind::Picture(format) => Shown::Picture(Arc::new(gpui::Image::from_bytes(format, bytes.expose().to_vec()))),
             Kind::Text => {
-                let cut = bytes.len() > MAX_TEXT;
-                let text = String::from_utf8_lossy(&bytes.expose()[..bytes.len().min(MAX_TEXT)]).into_owned();
+                let (text, cut) = files::preview_text(bytes.expose());
                 let state = cx.new(|cx| {
                     let mut state = gpui_component::input::InputState::new(window, cx).auto_grow(1, 28);
                     state.set_value(text, window, cx);
@@ -228,4 +205,22 @@ pub(super) fn read_only(state: &gpui::Entity<gpui_component::input::InputState>,
     div().w_full().child(input).on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
         state.update(cx, |state, cx| state.focus(window, cx));
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Kind, can_show, kind_of};
+    use gpui::ImageFormat;
+
+    #[test]
+    fn previews_only_what_the_desktop_can_draw() {
+        assert!(matches!(kind_of("scan.PNG", &[]), Kind::Picture(ImageFormat::Png)));
+        // No HEIC or TIFF decoder here: offered as a file to save instead.
+        assert!(matches!(kind_of("photo.heic", &[]), Kind::Other));
+        assert!(matches!(kind_of("page.tiff", b"II*\0rest"), Kind::Other));
+        assert!(matches!(kind_of("notes", "ünlü\n".as_bytes()), Kind::Text));
+        assert!(matches!(kind_of("film.mp4", &[]), Kind::Media));
+        assert!(!can_show("song.mp3"));
+        assert!(can_show("unknown.bin"));
+    }
 }

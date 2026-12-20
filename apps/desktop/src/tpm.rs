@@ -159,7 +159,7 @@ fn unwrap(key: &TpmKey, wrapped: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
 
 fn wrap_path() -> std::path::PathBuf {
     #[cfg(not(test))]
-    return crate::store::data_dir().join("device-tpm.key");
+    return crate::store::app_dir().join("device-tpm.key");
     #[cfg(test)]
     return std::env::temp_dir().join(format!("keycove-test-device-tpm-{}.key", std::process::id()));
 }

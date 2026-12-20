@@ -10,21 +10,20 @@ use keycove_i18n::{t, tr};
 use crate::app::Keycove;
 use crate::global_key::{self, Pressed};
 use crate::secure_input::{SecureInput, SecureInputEvent};
-use crate::theme::{self, accent_text, DIM, LINE, MUTE, PANEL, TEXT, icon, px};
+use crate::theme::{self, accent_text, DIM, MUTE, TEXT, icon, px};
 use crate::vault_view::VaultView;
 use crate::vault_view::quick_api::{QuickField, QuickRow};
 use futures::channel::mpsc::UnboundedSender;
 use futures::channel::oneshot;
 use gpui::prelude::*;
-use gpui::{
-    AnyElement, App, Bounds, Context, Entity, FontWeight, KeyDownEvent, SharedString, Subscription, TitlebarOptions,
-    WeakEntity, Window, WindowBounds, WindowKind, WindowOptions, div, point, rgb, size,
-};
+use gpui::{AnyElement, App, Bounds, Context, Entity, FontWeight, KeyDownEvent, SharedString, Subscription, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowKind, WindowOptions, div, point, size};
+use crate::theme::rgb;
 use gpui_component::input::{Input, InputEvent, InputState};
 use keycove_bridge::Response;
 use keycove_core::apps::{AppLink, Focus, Reason, app_stem};
 use keycove_core::model::ItemKind;
 use keycove_core::{ItemId, SecretString};
+use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -54,12 +53,64 @@ struct Last {
 static LAST: Mutex<Option<Last>> = Mutex::new(None);
 const PINNED_FOR: Duration = Duration::from_secs(3 * 60);
 
+/// The glass panel's size; the window is `PAD` larger all round.
 const WIDTH: f32 = 480.;
 const HEIGHT: f32 = 340.;
+/// How far the panel keeps from the edges of the screen's work area, in logical pixels.
+const MARGIN: f32 = 20.;
+/// See-through room around the panel for its shadow.
+const PAD: f32 = 14.;
+/// The panel's corners: round enough to read as a pill, and what the search field's (half its
+/// height, 10 px in) runs alongside.
+const RADIUS: f32 = 30.;
 
-/// Opens the window for a press of the shortcut. `screen`: the logical origin and size of the
-/// display it belongs on.
-pub fn open(root: WeakEntity<Keycove>, asks: UnboundedSender<QuickAsk>, pressed: Pressed, cx: &mut App) -> Option<gpui::AnyWindowHandle> {
+/// Where on the screen quick search opens, chosen in its settings: a corner, or the middle of the
+/// top or bottom edge. Kept on this device only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Position {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomCenter,
+    BottomRight,
+    /// Also what a name from a newer Keycove reads as (serde wants that one last).
+    #[default]
+    #[serde(other)]
+    TopCenter,
+}
+
+impl Position {
+    /// As the picker lays them out: the top row, then the bottom one.
+    pub const ALL: [Self; 6] = [Self::TopLeft, Self::TopCenter, Self::TopRight, Self::BottomLeft, Self::BottomCenter, Self::BottomRight];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::TopLeft => t("Top left"),
+            Self::TopCenter => t("Top center"),
+            Self::TopRight => t("Top right"),
+            Self::BottomLeft => t("Bottom left"),
+            Self::BottomCenter => t("Bottom center"),
+            Self::BottomRight => t("Bottom right"),
+        }
+    }
+
+    /// How far across and down the room left in the work area the window sits: 0, ½ or 1.
+    pub fn anchor(self) -> (f32, f32) {
+        match self {
+            Self::TopLeft => (0., 0.),
+            Self::TopCenter => (0.5, 0.),
+            Self::TopRight => (1., 0.),
+            Self::BottomLeft => (0., 1.),
+            Self::BottomCenter => (0.5, 1.),
+            Self::BottomRight => (1., 1.),
+        }
+    }
+}
+
+/// Opens the window for a press of the shortcut, at `position` on the display the pressed-in
+/// window is on.
+pub fn open(root: WeakEntity<Keycove>, asks: UnboundedSender<QuickAsk>, pressed: Pressed, position: Position, cx: &mut App) -> Option<gpui::AnyWindowHandle> {
     let display = pressed
         .monitor
         .and_then(|(x, y)| {
@@ -69,23 +120,20 @@ pub fn open(root: WeakEntity<Keycove>, asks: UnboundedSender<QuickAsk>, pressed:
             })
         })
         .or_else(|| cx.primary_display());
-    let window_size = size(px(WIDTH), px(HEIGHT));
-    let mut bounds = Bounds::centered(display.as_ref().map(|display| display.id()), window_size, cx);
-    if let Some(display) = &display {
-        let screen = display.bounds();
-        bounds.origin = point(
-            screen.origin.x + (screen.size.width - window_size.width) / 2.,
-            screen.origin.y + screen.size.height * 0.16,
-        );
-    }
+    let window_size = size(px(WIDTH + 2. * PAD), px(HEIGHT + 2. * PAD));
+    let mut spot = match &display {
+        Some(display) => crate::platform::spot_on(display.as_ref(), window_size, position.anchor(), f32::from(px(MARGIN - PAD))),
+        None => crate::platform::Spot { bounds: Bounds::centered(None, window_size, cx), physical: None },
+    };
     // Demo runs open off screen and never take the focus.
     #[cfg(debug_assertions)]
     let quiet = crate::demo::quiet();
     #[cfg(not(debug_assertions))]
     let quiet = false;
     if quiet {
-        bounds.origin = point(px(-3000.), px(80.));
+        spot = crate::platform::Spot { bounds: Bounds::new(point(px(-3000.), px(80.)), window_size), physical: None };
     }
+    let bounds = spot.bounds;
     let handle = cx
         .open_window(
             WindowOptions {
@@ -96,6 +144,8 @@ pub fn open(root: WeakEntity<Keycove>, asks: UnboundedSender<QuickAsk>, pressed:
                     traffic_light_position: None,
                 }),
                 kind: WindowKind::PopUp,
+                // Outside the rounded panel the desktop shows.
+                window_background: gpui::WindowBackgroundAppearance::Transparent,
                 focus: !quiet,
                 // It shows once placed: see below.
                 show: false,
@@ -107,12 +157,12 @@ pub fn open(root: WeakEntity<Keycove>, asks: UnboundedSender<QuickAsk>, pressed:
                 ..Default::default()
             },
             |window, cx| {
-                crate::platform::dark_frame(window);
+                crate::platform::bare_frame(window);
                 crate::platform::hide_window_buttons(window);
-                crate::platform::exclude_from_capture(window);
+                crate::platform::apply_capture_protection(window);
                 crate::platform::keep_on_top(window);
                 let view = cx.new(|cx| QuickView::new(root, asks, pressed, window, cx));
-                cx.new(|cx| gpui_component::Root::new(view, window, cx))
+                cx.new(|cx| gpui_component::Root::new(view, window, cx).see_through())
             },
         )
         .ok()?;
@@ -120,7 +170,7 @@ pub fn open(root: WeakEntity<Keycove>, asks: UnboundedSender<QuickAsk>, pressed:
     // app is not being updated: the window is placed and shown from a task.
     let handle: gpui::AnyWindowHandle = handle.into();
     cx.spawn(async move |cx| {
-        if let Ok(Some(placement)) = cx.update_window(handle, |_, window, _| crate::platform::placement(window, bounds)) {
+        if let Ok(Some(placement)) = cx.update_window(handle, |_, window, _| crate::platform::placement(window, spot)) {
             crate::platform::place(placement, !quiet);
         }
         // X11 leaves a window opened hidden unmapped until it is shown (Wayland maps it anyway).
@@ -160,6 +210,8 @@ pub struct QuickView {
     search: Entity<InputState>,
     password: Entity<SecureInput>,
     selected: usize,
+    /// The list's scroll, kept on the selected row.
+    scroll: gpui::ScrollHandle,
     /// The rows as last drawn, for the keyboard: each login and the field Enter copies.
     shown: Vec<(ItemId, QuickField)>,
     error: Option<SharedString>,
@@ -181,6 +233,7 @@ impl QuickView {
             cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.selected = 0;
+                    this.scroll.scroll_to_item(0);
                     this.error = None;
                     cx.notify();
                 }
@@ -226,6 +279,7 @@ impl QuickView {
             search,
             password,
             selected: 0,
+            scroll: gpui::ScrollHandle::new(),
             shown: Vec::new(),
             error: None,
             busy: false,
@@ -346,16 +400,22 @@ impl QuickView {
         if self.shown.is_empty() {
             return;
         }
+        let control = modifiers.control || modifiers.platform;
+        let moved = match key {
+            "down" | "up" | "pagedown" | "pageup" => Some(step(self.selected, self.shown.len(), key, self.page())),
+            // Plain Home and End stay the search field's.
+            "home" if control => Some(0),
+            "end" if control => Some(self.shown.len() - 1),
+            _ => None,
+        };
+        if let Some(selected) = moved {
+            self.selected = selected;
+            self.scroll.scroll_to_item(selected);
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         match key {
-            "down" | "up" => {
-                let last = self.shown.len() - 1;
-                self.selected = match key {
-                    "down" => (self.selected + 1).min(last),
-                    _ => self.selected.saturating_sub(1),
-                };
-                cx.stop_propagation();
-                cx.notify();
-            }
             "enter" => {
                 let Some(&(id, suggested)) = self.shown.get(self.selected.min(self.shown.len() - 1)) else {
                     return;
@@ -374,6 +434,30 @@ impl QuickView {
         }
     }
 }
+
+impl QuickView {
+    /// How many rows the list shows at once, for Page Up and Page Down.
+    fn page(&self) -> usize {
+        let height = f32::from(self.scroll.bounds().size.height);
+        ((height / f32::from(px(ROW_HEIGHT + ROW_GAP))) as usize).max(1)
+    }
+}
+
+/// The row selected after `key` (Down, Up, Page Down, Page Up) from `selected` among `count`
+/// rows, `page` of them in view. Stays on the first and last rows rather than wrapping.
+fn step(selected: usize, count: usize, key: &str, page: usize) -> usize {
+    let last = count.saturating_sub(1);
+    match key {
+        "down" => (selected + 1).min(last),
+        "up" => selected.saturating_sub(1),
+        "pagedown" => (selected + page.max(1)).min(last),
+        "pageup" => selected.saturating_sub(page.max(1)),
+        _ => selected.min(last),
+    }
+}
+
+const ROW_HEIGHT: f32 = 44.;
+const ROW_GAP: f32 = 2.;
 
 /// Demo: as if a field of `id` had just been copied.
 #[cfg(debug_assertions)]
@@ -428,19 +512,29 @@ impl Render for QuickView {
             Vault::Locked { password, hello } => self.render_locked(password, hello, cx),
             Vault::Elsewhere => self.render_elsewhere(cx),
         };
+        // The window is see-through: the panel, a rounded pane of glass, floats in it with room
+        // for its shadow.
         div()
-            .id("quick")
+            .id("quick-frame")
             .size_full()
-            .flex()
-            .flex_col()
-            .bg(rgb(PANEL))
-            .border_1()
-            .border_color(rgb(theme::LINE_STRONG))
+            .p(px(PAD))
             .text_color(rgb(TEXT))
             .font_family("Geist")
             .track_focus(&self.keys)
             .capture_key_down(cx.listener(Self::key_down))
-            .child(body)
+            .child(
+                div()
+                    .id("quick")
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .rounded(px(RADIUS))
+                    .bg(theme::pop_up_fill())
+                    .border_1()
+                    .border_color(theme::ink(0.14))
+                    .shadow(theme::pop_up_shadow())
+                    .child(body),
+            )
     }
 }
 
@@ -466,7 +560,18 @@ impl QuickView {
         self.selected = self.selected.min(rows.len().saturating_sub(1));
         let fitting = rows.iter().filter(|row| row.reason.is_some()).count();
 
-        let mut list = div().id("quick-list").flex_1().min_h_0().overflow_y_scroll().px(px(6.)).pb(px(4.)).flex().flex_col().gap(px(1.));
+        let mut list = div()
+            .id("quick-list")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .size_full()
+            .px(px(8.))
+            .py(px(4.))
+            .flex()
+            .flex_col()
+            .gap(px(ROW_GAP));
         if rows.is_empty() {
             list = list.child(
                 div()
@@ -497,7 +602,7 @@ impl QuickView {
                 .gap(px(5.))
                 .px(px(6.))
                 .h(px(20.))
-                .rounded(px(5.))
+                .rounded_full()
                 .text_size(px(10.5))
                 .text_color(rgb(if done { theme::SUCCESS } else { DIM }))
                 .when(!done, |button| button.cursor_pointer().hover(|style| style.bg(theme::hover()).text_color(rgb(TEXT))))
@@ -513,8 +618,8 @@ impl QuickView {
             .child(self.render_search(cx))
             .children(self.focus.as_ref().filter(|focus| !focus.title.is_empty() || !focus.app.is_empty()).map(|focus| {
                 div()
-                    .px(px(12.))
-                    .pb(px(5.))
+                    .px(px(20.))
+                    .pb(px(6.))
                     .flex()
                     .items_center()
                     .gap(px(5.))
@@ -526,13 +631,18 @@ impl QuickView {
                         line.child(tr!("· {fitting} {fitting|match|matches}", fitting))
                     })
             }))
-            .child(list)
+            // The results scroll in an area of their own, clipped between a hairline under the
+            // header and the hints row, so a row scrolled half out never runs into either.
+            .child(div().mx(px(18.)).h(px(1.)).flex_shrink_0().bg(theme::ink(0.08)))
+            .child(div().id("quick-results").flex_1().min_h_0().overflow_hidden().child(list))
             .child(
+                // Inset, so its line stays clear of the panel's round bottom corners.
                 div()
-                    .h(px(28.))
-                    .px(px(10.))
+                    .h(px(32.))
+                    .mx(px(18.))
+                    .mb(px(4.))
                     .border_t_1()
-                    .border_color(rgb(LINE))
+                    .border_color(theme::ink(0.08))
                     .flex()
                     .items_center()
                     .gap(px(10.))
@@ -551,20 +661,18 @@ impl QuickView {
             .into_any_element()
     }
 
+    /// A pill 10 px in from the panel's edge, its ends round with the panel's corners.
     fn render_search(&self, _: &mut Context<Self>) -> AnyElement {
         div()
-            .p(px(8.))
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .child(theme::logo_tile(20.))
+            .p(px(10.))
             .child(
-                div().flex_1().child(
-                    Input::new(&self.search)
-                        .h(px(32.))
-                        .text_size(px(13.))
-                        .prefix(icon("Search", MUTE, 13.)),
-                ),
+                Input::new(&self.search)
+                    .h(px(40.))
+                    .rounded_full()
+                    .pl(px(8.))
+                    .bg(theme::field())
+                    .text_size(px(13.5))
+                    .prefix(div().flex().items_center().gap(px(8.)).child(theme::logo_tile(22.)).child(icon("Search", MUTE, 13.))),
             )
             .into_any_element()
     }
@@ -597,9 +705,9 @@ impl QuickView {
             actions = actions.child(
                 div()
                     .id(SharedString::from(format!("copy-{index}-{}", field.label_key())))
-                    .h(px(24.))
-                    .px(px(7.))
-                    .rounded(px(6.))
+                    .h(px(26.))
+                    .px(px(9.))
+                    .rounded_full()
                     .flex()
                     .items_center()
                     .gap(px(4.))
@@ -607,12 +715,12 @@ impl QuickView {
                     .font_weight(FontWeight::MEDIUM)
                     .when(field == QuickField::Code && on, |button| button.font_family(theme::MONO))
                     .cursor_pointer()
-                    .when(highlighted, |button| button.bg(rgb(theme::accent())).text_color(rgb(theme::ON_ACCENT)))
+                    .when(highlighted, |button| button.bg(theme::accent_fill()).shadow(theme::accent_glow()).text_color(rgb(theme::ON_ACCENT)))
                     .when(!highlighted, |button| {
                         button
-                            .bg(rgb(theme::RAISED))
+                            .bg(theme::raised())
                             .border_1()
-                            .border_color(rgb(LINE))
+                            .border_color(theme::edge())
                             .text_color(rgb(if on { TEXT } else { DIM }))
                             .hover(|style| style.bg(theme::hover()).text_color(rgb(TEXT)))
                     })
@@ -635,13 +743,14 @@ impl QuickView {
         };
         div()
             .id(SharedString::from(format!("quick-row-{index}")))
-            .h(px(42.))
-            .px(px(6.))
-            .rounded(px(7.))
+            .flex_shrink_0()
+            .h(px(ROW_HEIGHT))
+            .px(px(8.))
+            .rounded(px(14.))
             .flex()
             .items_center()
-            .gap(px(9.))
-            .when(on, |row| row.bg(theme::selected()))
+            .gap(px(10.))
+            .when(on, |row| row.bg(theme::selected_fill()).border_1().border_color(theme::alpha(theme::accent(), 0.28)))
             .when(!on, |row| row.hover(|style| style.bg(theme::hover())))
             .cursor_pointer()
             .child(crate::vault_view::item_badge(&row.overview, 26.))
@@ -662,9 +771,9 @@ impl QuickView {
                             .children(tag.map(|(text, color)| {
                                 div()
                                     .flex_shrink_0()
-                                    .px(px(4.))
-                                    .rounded(px(4.))
-                                    .bg(rgb(theme::RAISED))
+                                    .px(px(6.))
+                                    .rounded_full()
+                                    .bg(theme::raised())
                                     .text_size(px(9.5))
                                     .text_color(rgb(color))
                                     .child(text)
@@ -707,6 +816,7 @@ impl QuickView {
                 column.child(div().w_full().child(self.password.clone())).child(
                     theme::primary_button("quick-unlock", if busy { t("Unlocking…") } else { t("Unlock") })
                         .w_full()
+                        .rounded_full()
                         .on_click(cx.listener(|this, _, window, cx| this.unlock(window, cx))),
                 )
             })
@@ -715,6 +825,7 @@ impl QuickView {
                     theme::secondary_button("quick-hello")
                         .w_full()
                         .h(px(36.))
+                        .rounded_full()
                         .child(icon(crate::hello::GLYPH, DIM, 14.))
                         .child(crate::hello::say(t("Unlock with Windows Hello")))
                         .on_click(cx.listener(|this, _, _, cx| this.hello(cx))),
@@ -722,7 +833,7 @@ impl QuickView {
             })
             .when(!password && !hello, |column| {
                 column.child(
-                    theme::primary_button("quick-main", t("Open Keycove")).on_click(cx.listener(|this, _, window, _| {
+                    theme::primary_button("quick-main", t("Open Keycove")).rounded_full().on_click(cx.listener(|this, _, window, _| {
                         let _ = this.asks.unbounded_send(QuickAsk::ShowMain);
                         this.close(false, window);
                     })),
@@ -743,7 +854,7 @@ impl QuickView {
             .gap(px(12.))
             .child(theme::logo_tile(40.))
             .child(div().text_size(px(14.)).text_color(rgb(DIM)).child(t("Open your vault in the Keycove window.")))
-            .child(theme::primary_button("quick-main", t("Open Keycove")).on_click(cx.listener(|this, _, window, _| {
+            .child(theme::primary_button("quick-main", t("Open Keycove")).rounded_full().on_click(cx.listener(|this, _, window, _| {
                 let _ = this.asks.unbounded_send(QuickAsk::ShowMain);
                 this.close(false, window);
             })))
@@ -758,13 +869,13 @@ fn hint(keys: &'static str, label: &'static str) -> AnyElement {
         .gap(px(5.))
         .child(
             div()
-                .px(px(5.))
+                .px(px(6.))
                 .h(px(18.))
                 .flex()
                 .items_center()
-                .rounded(px(4.))
+                .rounded_full()
                 .border_1()
-                .border_color(rgb(theme::LINE_STRONG))
+                .border_color(theme::edge())
                 .text_size(px(10.))
                 .text_color(rgb(DIM))
                 .child(keys),
@@ -795,5 +906,27 @@ mod tests {
         let authenticator = row(ItemKind::Authenticator, true);
         assert_eq!(suggested(&authenticator, None), QuickField::Code);
         assert_eq!(fields(&authenticator), vec![QuickField::Code]);
+    }
+
+    #[test]
+    fn keys_move_the_selection_and_stop_at_the_ends() {
+        assert_eq!(step(0, 30, "down", 4), 1);
+        assert_eq!(step(29, 30, "down", 4), 29);
+        assert_eq!(step(0, 30, "up", 4), 0);
+        assert_eq!(step(9, 30, "pagedown", 4), 13);
+        assert_eq!(step(28, 30, "pagedown", 4), 29);
+        assert_eq!(step(13, 30, "pageup", 4), 9);
+        assert_eq!(step(2, 30, "pageup", 4), 0);
+        // A list too short to measure still moves a row at a time.
+        assert_eq!(step(0, 30, "pagedown", 0), 1);
+    }
+
+    #[test]
+    fn positions_anchor_where_they_say() {
+        assert_eq!(Position::default(), Position::TopCenter);
+        assert_eq!(Position::ALL[1], Position::TopCenter);
+        assert_eq!(Position::TopLeft.anchor(), (0., 0.));
+        assert_eq!(Position::BottomCenter.anchor(), (0.5, 1.));
+        assert_eq!(Position::BottomRight.anchor(), (1., 1.));
     }
 }

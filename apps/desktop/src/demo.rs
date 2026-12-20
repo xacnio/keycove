@@ -79,7 +79,7 @@ pub fn icon() -> Option<String> {
     icon_named("blue")
 }
 
-fn login(vault: &mut UnlockedVault, title: &str, user: &str, url: &str, password: &str, totp: Option<&str>, favorite: bool) {
+pub(crate) fn login(vault: &mut UnlockedVault, title: &str, user: &str, url: &str, password: &str, totp: Option<&str>, favorite: bool) {
     noted_login(vault, title, user, url, password, totp, favorite, None);
 }
 

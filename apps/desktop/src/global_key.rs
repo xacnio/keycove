@@ -26,11 +26,16 @@ pub struct Shortcut {
 
 impl Default for Shortcut {
     fn default() -> Self {
-        Self { ctrl: true, alt: true, shift: false, win: false, key: "X".into() }
+        Self { ctrl: true, alt: true, shift: false, win: false, key: "A".into() }
     }
 }
 
 impl Shortcut {
+    /// The default before Ctrl+Alt+A: what `store::move_old_shortcut` moves on from.
+    pub fn old_default() -> Self {
+        Self { key: "X".into(), ..Self::default() }
+    }
+
     /// A pressed key as a shortcut: Space, a letter or a digit, with Ctrl, Alt or Win (Shift alone
     /// would take a capital letter from every program). `key` is GPUI's name for the key.
     pub fn from_keys(ctrl: bool, alt: bool, shift: bool, win: bool, key: &str) -> Result<Self, &'static str> {
@@ -750,7 +755,8 @@ mod tests {
     #[cfg(not(target_os = "macos"))]
     fn labels_and_defaults() {
         let shortcut = Shortcut::default();
-        assert_eq!(shortcut.label(), "Ctrl + Alt + X");
+        assert_eq!(shortcut.label(), "Ctrl + Alt + A");
+        assert_eq!(Shortcut::old_default().label(), "Ctrl + Alt + X");
         let other = Shortcut { ctrl: true, alt: false, shift: true, win: false, key: "K".into() };
         assert_eq!(other.label(), "Ctrl + Shift + K");
         // Without Ctrl+Alt there is no AltGr to clash with.
@@ -760,7 +766,7 @@ mod tests {
     #[test]
     #[cfg(not(target_os = "macos"))]
     fn reads_pressed_keys() {
-        assert_eq!(Shortcut::from_keys(true, true, false, false, "x").unwrap(), Shortcut::default());
+        assert_eq!(Shortcut::from_keys(true, true, false, false, "a").unwrap(), Shortcut::default());
         assert_eq!(Shortcut::from_keys(true, false, true, false, "space").unwrap().label(), "Ctrl + Shift + Space");
         assert_eq!(Shortcut::from_keys(false, true, false, false, "k").unwrap().label(), "Alt + K");
         let super_key = if cfg!(target_os = "linux") { "Super + 7" } else { "Win + 7" };
@@ -773,7 +779,7 @@ mod tests {
     #[test]
     #[cfg(target_os = "macos")]
     fn mac_names_and_option() {
-        assert_eq!(Shortcut::default().label(), "Control + Option + X");
+        assert_eq!(Shortcut::default().label(), "Control + Option + A");
         assert_eq!(Shortcut::from_keys(false, false, true, true, "space").unwrap().label(), "Shift + Command + Space");
         assert!(Shortcut::from_keys(false, true, false, false, "k").is_err(), "Option alone types a character");
         assert!(Shortcut::from_keys(false, true, true, false, "k").is_err(), "Option + Shift too");

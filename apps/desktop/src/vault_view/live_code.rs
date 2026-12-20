@@ -2,12 +2,13 @@
 //! on screen (the ring or bar drains continuously, and the new code shows the moment the old one
 //! runs out) without redrawing the vault view around it, which only ticks once a second.
 
-use super::{MONO, countdown_ring, group_digits};
+use super::{MONO, countdown_ring};
 use crate::theme::{self, accent, accent_text, px, MUTE, TEXT, WARN};
 use gpui::prelude::*;
-use gpui::{Context, FontWeight, Window, div, relative, rgb};
+use gpui::{Context, FontWeight, Window, div, relative};
+use crate::theme::rgb;
 use keycove_i18n::tr;
-use keycove_core::totp::Totp;
+use keycove_core::totp::{Totp, group_code};
 
 /// How the code is drawn.
 #[derive(Clone, Copy, PartialEq)]
@@ -42,8 +43,8 @@ impl LiveCode {
         let period = u64::from(self.totp.period.max(1));
         let step = now / period;
         if self.cached.as_ref().is_none_or(|(at, _, _)| *at != step) {
-            let code = self.totp.code_at(now).map(|code| group_digits(&code)).unwrap_or_else(|_| "--- ---".into());
-            let next = self.totp.code_at(now + period).map(|code| group_digits(&code)).unwrap_or_default();
+            let code = self.totp.code_at(now).map(|code| group_code(&code)).unwrap_or_else(|_| "--- ---".into());
+            let next = self.totp.code_at(now + period).map(|code| group_code(&code)).unwrap_or_default();
             self.cached = Some((step, code, next));
         }
         let (_, code, next) = self.cached.as_ref().expect("just set");

@@ -6,18 +6,21 @@ use crate::secure_input::{SecureInput, SecureInputEvent};
 use crate::store;
 use crate::theme::{self, accent_text, DANGER, DIM, MONO, MUTE, SUCCESS, TEXT, icon, panel, primary_button, toggle, well};
 use gpui::prelude::*;
-use gpui::{
-    AnyElement, Context, Entity, FontWeight, PathPromptOptions, SharedString, Subscription, Window, div, rgb,
-};
+use gpui::{AnyElement, Context, Entity, FontWeight, PathPromptOptions, SharedString, Subscription, Window, div};
+use crate::theme::rgb;
 use crate::theme::px;
 use gpui_component::scroll::Scrollbar;
 use keycove_core::ItemKind;
-use keycove_core::import::{self, Format, Imported, kaspersky_vault};
+use keycove_core::look;
+use keycove_core::settings as core_settings;
+use keycove_core::import::{self, Imported, Locked, OpenError};
 use std::path::PathBuf;
 
 /// The settings page's subcategories, in the order its menu lists them.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Section {
+    General,
+    Profiles,
     Security,
     Credentials,
     Protected,
@@ -26,12 +29,13 @@ pub(super) enum Section {
     Backup,
     Browser,
     Appearance,
-    App,
     About,
 }
 
 impl Section {
-    const ALL: [Section; 10] = [
+    const ALL: [Section; 11] = [
+        Self::General,
+        Self::Profiles,
         Self::Security,
         Self::Credentials,
         Self::Protected,
@@ -40,12 +44,13 @@ impl Section {
         Self::Backup,
         Self::Browser,
         Self::Appearance,
-        Self::App,
         Self::About,
     ];
 
     fn glyph(self) -> &'static str {
         match self {
+            Self::General => "Gear",
+            Self::Profiles => "Users",
             Self::Security => "Shield",
             Self::Credentials => "Key",
             Self::Protected => "Lock",
@@ -54,13 +59,14 @@ impl Section {
             Self::Backup => "Upload",
             Self::Browser => "Globe",
             Self::Appearance => "Palette",
-            Self::App => "Monitor",
             Self::About => "Atom",
         }
     }
 
     fn label(self) -> &'static str {
         match self {
+            Self::General => t("General"),
+            Self::Profiles => t("Profiles"),
             Self::Security => t("Security"),
             Self::Credentials => t("Master password"),
             Self::Protected => t("Protected and technical"),
@@ -69,13 +75,14 @@ impl Section {
             Self::Backup => t("Export"),
             Self::Browser => t("Browser"),
             Self::Appearance => t("Appearance"),
-            Self::App => t("App"),
             Self::About => t("About"),
         }
     }
 
     fn id(self) -> &'static str {
         match self {
+            Self::General => "general",
+            Self::Profiles => "profiles",
             Self::Security => "security",
             Self::Credentials => "credentials",
             Self::Protected => "protected",
@@ -84,7 +91,6 @@ impl Section {
             Self::Backup => "backup",
             Self::Browser => "browser",
             Self::Appearance => "appearance",
-            Self::App => "app",
             Self::About => "about",
         }
     }
@@ -106,12 +112,22 @@ pub(super) struct State {
     /// The file that was just imported, how many items it gave, and whether it was plaintext (then
     /// it is offered for shredding).
     imported_from: Option<(PathBuf, usize, bool)>,
-    /// A Kaspersky Password Manager vault backup waiting for its main password.
-    kaspersky: Option<PathBuf>,
-    /// The Kaspersky main password. Taken out (and so wiped) as soon as it is used.
-    kaspersky_password: Entity<SecureInput>,
-    /// The backup is being opened on a background thread.
-    kaspersky_busy: bool,
+    /// An encrypted export (Kaspersky backup, protected Bitwarden export, KeePass database)
+    /// waiting for its password.
+    locked: Option<(PathBuf, Locked)>,
+    /// The file's password. Taken out (and so wiped) as soon as it is used.
+    locked_password: Entity<SecureInput>,
+    /// The file is being opened on a background thread.
+    locked_busy: bool,
+    /// A picked file being read on a background thread (a large export, a KeePass database).
+    reading: Option<PathBuf>,
+    /// The select whose list is open (see `select.rs`), and the one a press outside just closed.
+    pub(super) select_open: Option<&'static str>,
+    pub(super) select_closed: Option<(&'static str, std::time::Instant)>,
+    /// Where the open select's list is scrolled, and whether it was just opened (it then scrolls
+    /// to the choice in force).
+    pub(super) select_scroll: gpui::ScrollHandle,
+    pub(super) select_reveal: std::cell::Cell<bool>,
     current: Entity<SecureInput>,
     new: Entity<SecureInput>,
     confirm: Entity<SecureInput>,
@@ -179,9 +195,9 @@ impl State {
         let current = field(t("Current master password"), cx);
         let new = field(t("New master password (at least 10 characters)"), cx);
         let confirm = field(t("Confirm new password"), cx);
-        let kaspersky_password = cx.new(|cx| SecureInput::new(t("Kaspersky main password"), cx));
-        subscriptions.push(cx.subscribe_in(&kaspersky_password, window, |this, _, event, _, cx| match event {
-            SecureInputEvent::Submit => this.open_kaspersky(cx),
+        let locked_password = cx.new(|cx| SecureInput::new(t("Password"), cx));
+        subscriptions.push(cx.subscribe_in(&locked_password, window, |this, _, event, _, cx| match event {
+            SecureInputEvent::Submit => this.open_locked(cx),
             SecureInputEvent::Changed => {
                 if this.settings_page.import_error.take().is_some() {
                     cx.notify();
@@ -218,9 +234,14 @@ impl State {
                 import: None,
                 import_error: None,
                 imported_from: None,
-                kaspersky: None,
-                kaspersky_password,
-                kaspersky_busy: false,
+                locked: None,
+                locked_password,
+                locked_busy: false,
+                reading: None,
+                select_open: None,
+                select_closed: None,
+                select_scroll: gpui::ScrollHandle::new(),
+                select_reveal: Default::default(),
                 current,
                 new,
                 confirm,
@@ -252,10 +273,11 @@ impl State {
     pub(super) fn clear(&mut self, cx: &mut Context<VaultView>) {
         self.import = None;
         self.import_error = None;
-        self.kaspersky = None;
+        self.locked = None;
+        self.reading = None;
         self.kit_message = None;
         self.strength_message = None;
-        for field in [&self.current, &self.new, &self.confirm, &self.kaspersky_password, &self.kit_password, &self.strength_password] {
+        for field in [&self.current, &self.new, &self.confirm, &self.locked_password, &self.kit_password, &self.strength_password] {
             field.update(cx, |field, _| field.clear());
         }
     }
@@ -278,16 +300,32 @@ impl VaultView {
         cx.notify();
     }
 
-    /// Adds or removes a site from the ones where the browser never offers to save.
+    /// Adds or removes a site from the ones where the browser never offers to save. The list is
+    /// the vault's (`UnlockedVault::set_never_save`), so it syncs with the items.
     pub(super) fn set_never_save(&mut self, domain: &str, on: bool, cx: &mut Context<Self>) {
-        let domain = domain.to_owned();
-        self.set_setting(cx, |settings| {
-            settings.never_save.retain(|site| *site != domain);
-            if on {
-                settings.never_save.push(domain);
-                settings.never_save.sort();
-            }
-        });
+        let Some(vault) = self.vault.as_mut() else {
+            return;
+        };
+        if let Err(error) = vault.set_never_save(domain, on) {
+            self.notify_toast(tr!("Couldn’t save: {error}", error), cx);
+        }
+        cx.notify();
+    }
+
+    /// The never-save list an older Keycove kept on this device (sealed beside the settings) goes
+    /// into the vault, once: sites the vault already has a say on stay as they are there
+    /// (`UnlockedVault::import_never_save`). Then the device's copy is emptied, which deletes its
+    /// file. On failure it stays for the next unlock.
+    pub(super) fn move_never_save_into_vault(&mut self, cx: &mut Context<Self>) {
+        if self.settings.never_save.is_empty() {
+            return;
+        }
+        let Some(vault) = self.vault.as_mut() else {
+            return;
+        };
+        if vault.import_never_save(&self.settings.never_save).is_ok() {
+            self.set_setting(cx, |settings| settings.never_save.clear());
+        }
     }
 
     /// Asks the system once whether Hello can be used here.
@@ -372,34 +410,34 @@ impl VaultView {
         page.import = None;
         page.import_error = None;
         page.imported_from = None;
-        page.kaspersky = None;
-        page.kaspersky_password.update(cx, |field, _| field.clear());
-        // An encrypted Kaspersky backup: ask for its main password before reading anything.
-        let edb = path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case(kaspersky_vault::EXTENSION));
-        if kaspersky_vault::is_vault(&path) {
-            page.kaspersky = Some(path);
-            cx.notify();
-            return;
-        }
-        if edb {
-            page.import_error = Some(kaspersky_vault::Error::NotAVault.to_string().into());
-            cx.notify();
-            return;
-        }
-        let parsed = store::read_export(&path).and_then(|text| {
-            let text = text.expose_str().map_err(|_| t("Couldn’t read file").to_owned())?;
-            import::parse(text).ok_or_else(|| {
-                t("Unrecognized file. Choose a Kaspersky text export or vault backup (.edb), a CSV from a browser or password manager, or an otpauth list.")
-                    .to_owned()
-            })
-        });
-        match parsed {
-            Ok(imported) => self.show_import(path, imported),
-            Err(error) => self.settings_page.import_error = Some(error.into()),
-        }
+        page.locked = None;
+        page.locked_password.update(cx, |field, _| field.clear());
+        page.reading = Some(path.clone());
         cx.notify();
+        // The format is told by the content; an encrypted file asks for its password before
+        // anything in it is read. Read off the window's thread: an export can be large.
+        cx.spawn(async move |this, cx| {
+            let file = path.clone();
+            let result = cx.background_executor().spawn(async move { import::read_path(&file, None) }).await;
+            let _ = this.update(cx, |this, cx| {
+                let page = &mut this.settings_page;
+                // Another file was picked meanwhile: drop what was read.
+                if page.reading.as_ref() != Some(&path) {
+                    return;
+                }
+                page.reading = None;
+                match result {
+                    Ok(imported) => this.show_import(path, imported),
+                    Err(OpenError::NeedsPassword(locked)) => {
+                        page.locked_password.update(cx, |field, _| field.set_placeholder(locked.placeholder()));
+                        page.locked = Some((path, locked));
+                    }
+                    Err(error) => page.import_error = Some(error.to_string().into()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn show_import(&mut self, path: PathBuf, imported: Imported) {
@@ -412,24 +450,23 @@ impl VaultView {
         });
     }
 
-    /// Opens the waiting Kaspersky backup with the main password typed in. The password leaves the
-    /// field here and is wiped when the background read is done with it; a failure names the step
-    /// that failed (password check or values), never a value.
-    fn open_kaspersky(&mut self, cx: &mut Context<Self>) {
+    /// Opens the waiting encrypted file with the password typed in. The password leaves the field
+    /// here and is wiped when the background read is done with it; a failure never names a value.
+    fn open_locked(&mut self, cx: &mut Context<Self>) {
         let page = &mut self.settings_page;
-        if page.kaspersky_busy {
+        if page.locked_busy {
             return;
         }
-        let Some(path) = page.kaspersky.clone() else {
+        let Some((path, locked)) = page.locked.clone() else {
             return;
         };
-        if page.kaspersky_password.read(cx).is_empty() {
-            page.import_error = Some(t("Enter the Kaspersky main password.").into());
+        if page.locked_password.read(cx).is_empty() {
+            page.import_error = Some(locked.prompt().into());
             cx.notify();
             return;
         }
-        let password = page.kaspersky_password.update(cx, |field, _| field.take());
-        page.kaspersky_busy = true;
+        let password = page.locked_password.update(cx, |field, _| field.take());
+        page.locked_busy = true;
         page.import_error = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -437,22 +474,22 @@ impl VaultView {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let result = kaspersky_vault::read(&file, password.expose());
+                    let result = import::read_path(&file, Some(password.expose()));
                     drop(password);
                     result
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 let page = &mut this.settings_page;
-                page.kaspersky_busy = false;
+                page.locked_busy = false;
                 cx.notify();
                 // Gone back or picked another file meanwhile: drop what was read.
-                if page.kaspersky.as_ref() != Some(&path) {
+                if page.locked.as_ref().map(|(waiting, _)| waiting) != Some(&path) {
                     return;
                 }
                 match result {
                     Ok(imported) => {
-                        page.kaspersky = None;
+                        page.locked = None;
                         this.show_import(path, imported);
                     }
                     Err(error) => page.import_error = Some(error.to_string().into()),
@@ -462,11 +499,11 @@ impl VaultView {
         .detach();
     }
 
-    fn cancel_kaspersky(&mut self, cx: &mut Context<Self>) {
+    fn cancel_locked(&mut self, cx: &mut Context<Self>) {
         let page = &mut self.settings_page;
-        page.kaspersky = None;
+        page.locked = None;
         page.import_error = None;
-        page.kaspersky_password.update(cx, |field, _| field.clear());
+        page.locked_password.update(cx, |field, _| field.clear());
         cx.notify();
     }
 
@@ -499,7 +536,7 @@ impl VaultView {
             duplicates,
             skip_duplicates,
         } = preview;
-        let plaintext = imported.format != Format::KasperskyVault;
+        let plaintext = imported.format.plaintext();
         let (kept, items): (Vec<usize>, Vec<_>) = imported
             .items
             .into_iter()
@@ -540,7 +577,8 @@ impl VaultView {
         let Some((path, ..)) = self.settings_page.imported_from.take() else {
             return;
         };
-        match store::shred(&path) {
+        // Overwritten with zeros, then removed (`keycove_core::files::shred`, as on the phones).
+        match keycove_core::files::shred(&path) {
             Ok(()) => self.notify_toast(t("Export file deleted"), cx),
             Err(error) => self.notify_toast(tr!("Couldn’t delete: {error}", error), cx),
         }
@@ -549,14 +587,15 @@ impl VaultView {
     pub(super) fn change_password(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         let page = &self.settings_page;
         let (current, new, confirm) = (page.current.read(cx), page.new.read(cx), page.confirm.read(cx));
+        // The rule every app asks (`keycove_core::strength`); a password-only vault's must not
+        // be weak either. Changing checks it again.
+        let password_only = self.vault.as_ref().is_some_and(|vault| !vault.needs_secret_key());
         let message = if current.is_empty() {
-            Some(t("Enter your current password."))
-        } else if new.chars() < crate::app::MIN_PASSWORD_CHARS {
-            Some(t("Your new password must be at least 10 characters long."))
-        } else if new.secret() != confirm.secret() {
-            Some(t("New passwords don’t match."))
+            Some(t("Enter your current password.").to_owned())
         } else {
-            None
+            keycove_core::strength::check_new_master(new.secret().expose(), confirm.secret().expose(), password_only)
+                .err()
+                .map(|problem| problem.message())
         };
         if let Some(message) = message {
             self.settings_page.password_message = Some((message.into(), false));
@@ -576,7 +615,7 @@ impl VaultView {
         let result = match current.verify(vault, &secret_key) {
             Ok(true) => {
                 let new = self.settings_page.new.update(cx, |field, _| field.take());
-                vault.change_password(&new, &secret_key).map(|()| true)
+                vault.change_master_password(&new, Some(&secret_key)).map(|()| true)
             }
             other => other,
         };
@@ -586,6 +625,7 @@ impl VaultView {
                 (t("Master password changed. Your Secret Key is unchanged.").into(), true)
             }
             Ok(false) => (t("Incorrect current password.").into(), false),
+            Err(keycove_core::Error::NewPassword(problem)) => (problem.message().into(), false),
             Err(error) => (tr!("Couldn’t change password: {error}", error).into(), false),
         });
         cx.notify();
@@ -599,6 +639,7 @@ impl VaultView {
                 self.render_older_vault(cx),
                 Some(self.render_security(cx)),
                 self.render_hello(cx),
+                self.render_capture(cx),
             ]
             .into_iter()
             .flatten()
@@ -616,23 +657,28 @@ impl VaultView {
                 .flatten()
                 .collect(),
             Section::Sync => vec![self.render_sync(cx)],
+            Section::Profiles => vec![self.render_profiles(cx)],
             Section::Import => vec![self.render_import(cx)],
             Section::Backup => vec![self.render_backup(cx)],
             Section::Browser => vec![self.render_browsers(cx), self.render_never_save(cx), self.render_site_icons(cx)],
-            Section::App => [
+            Section::General => [
                 Some(self.render_language(cx)),
+                Some(self.render_start_screen(cx)),
                 self.render_quick_settings(cx),
                 Some(self.render_menu(cx)),
                 self.render_background(cx),
+                self.render_renewal_notifications(cx),
             ]
             .into_iter()
             .flatten()
             .collect(),
             Section::Appearance => vec![
+                self.render_theme(cx),
                 self.render_accent(cx),
                 self.render_app_icon(cx),
                 self.render_wallpaper(cx),
                 self.render_look_sync(cx),
+                self.render_group_sites(cx),
                 self.render_motion(cx),
             ],
             Section::About => vec![self.render_about(cx), self.render_credits(cx)],
@@ -697,44 +743,49 @@ impl VaultView {
 
     fn render_security(&self, cx: &mut Context<Self>) -> AnyElement {
         let settings = &self.settings;
+        // In a narrow window the choices go under their label instead of running off the panel.
         let row = |label: &'static str, hint: &'static str, options: Vec<AnyElement>| {
             div()
                 .flex()
+                .flex_wrap()
                 .items_center()
-                .gap(px(12.))
+                .gap_x(px(12.))
+                .gap_y(px(8.))
                 .py(px(8.))
                 .child(
                     div()
                         .flex_1()
+                        .min_w(px(220.))
                         .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child(label))
                         .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(hint)),
                 )
-                .child(div().flex().gap(px(5.)).children(options))
+                .child(div().flex().flex_wrap().gap(px(5.)).children(options))
         };
-        let lock = [(0, t("Off")), (1, t("1 min")), (5, t("5 min")), (15, t("15 min")), (60, t("1 hr"))]
-            .into_iter()
-            .map(|(value, text)| {
-                option("lock", value, text, settings.auto_lock_minutes == value, cx, move |s| {
-                    s.auto_lock_minutes = value
-                })
-            })
-            .collect();
-        let clipboard = [(10, t("10 sec")), (30, t("30 sec")), (60, t("1 min")), (90, t("90 sec"))]
-            .into_iter()
-            .map(|(value, text)| {
-                option("clip", value, text, settings.clipboard_seconds == value, cx, move |s| {
-                    s.clipboard_seconds = value
-                })
-            })
-            .collect();
-        let reveal = [(10, t("10 sec")), (15, t("15 sec")), (30, t("30 sec")), (60, t("1 min"))]
-            .into_iter()
-            .map(|(value, text)| {
-                option("reveal", value, text, settings.reveal_seconds == value, cx, move |s| {
-                    s.reveal_seconds = value
-                })
-            })
-            .collect();
+        // The choices every app offers (`keycove_core::settings`).
+        let choices = |list: &[u32], text: fn(u32) -> SharedString| -> Vec<(u32, SharedString)> {
+            list.iter().map(|&value| (value, text(value))).collect()
+        };
+        let lock = vec![self.select_field(
+            "lock",
+            choices(&core_settings::AUTO_LOCK_CHOICES, minutes_text),
+            settings.auto_lock_minutes,
+            |this, value, _, cx| this.set_setting(cx, |s| s.auto_lock_minutes = value),
+            cx,
+        )];
+        let clipboard = vec![self.select_field(
+            "clip",
+            choices(&core_settings::CLIPBOARD_CHOICES, seconds_text),
+            settings.clipboard_seconds,
+            |this, value, _, cx| this.set_setting(cx, |s| s.clipboard_seconds = value),
+            cx,
+        )];
+        let reveal = vec![self.select_field(
+            "reveal",
+            choices(&core_settings::REVEAL_CHOICES, seconds_text),
+            settings.reveal_seconds,
+            |this, value, _, cx| this.set_setting(cx, |s| s.reveal_seconds = value),
+            cx,
+        )];
         section(
             "Clock",
             t("Locking and timeouts"),
@@ -864,75 +915,115 @@ impl VaultView {
         ))
     }
 
-    fn toggle_nav(&mut self, ids: Vec<&'static str>, show: bool, cx: &mut Context<Self>) {
+    /// The renewal notifications: on or off, and the hour they come at. Not on macOS yet.
+    fn render_renewal_notifications(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !crate::notify::SUPPORTED {
+            return None;
+        }
+        let on = self.settings.renewal_notifications;
+        let hours = core_settings::RENEWAL_HOUR_CHOICES.iter().map(|&hour| (hour, SharedString::from(format!("{hour:02}:00")))).collect();
+        let time = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x(px(12.))
+            .gap_y(px(8.))
+            .py(px(6.))
+            .child(div().flex_1().min_w(px(220.)).text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child(t("Notification time")))
+            .child(self.select_field(
+                "renewal-hour",
+                hours,
+                self.settings.renewal_hour,
+                |this, hour, _, cx| this.set_setting(cx, |settings| settings.renewal_hour = hour),
+                cx,
+            ));
+        Some(section(
+            "Clock",
+            t("Notifications"),
+            t("A notification when renewal reminders fall due or come within a week. It says only how many items, never which."),
+            div()
+                .flex()
+                .flex_col()
+                .child(
+                    theme::tabbable(div().id("renewal-notifications"))
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .py(px(6.))
+                        .rounded(px(6.))
+                        .cursor_pointer()
+                        .child(toggle(on))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child(t("Renewal notifications")))
+                                .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(if cfg!(windows) {
+                                    t("Windows shows them at the chosen time, even when Keycove is closed.")
+                                } else {
+                                    t("Shown at the chosen time while Keycove is running.")
+                                })),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.set_setting(cx, |settings| settings.renewal_notifications = !settings.renewal_notifications)
+                        })),
+                )
+                .when(on, |body| body.child(time))
+                .into_any_element(),
+        ))
+    }
+
+    /// Hides or shows every technical kind at once; other hidden entries stay as they are.
+    fn hide_technical(&mut self, hide: bool, cx: &mut Context<Self>) {
         self.set_setting(cx, |settings| {
-            settings.hidden_nav.retain(|hidden| !ids.contains(&hidden.as_str()));
-            if !show {
-                settings.hidden_nav.extend(ids.iter().map(|id| (*id).to_owned()));
-            }
+            settings.hidden_nav = look::set_technical_hidden(Some(&settings.hidden_nav), hide);
             // Hidden kinds ride on the look now, so the choice reaches the other devices.
             settings.look_changed_at = keycove_core::now_ms();
         });
     }
 
-    /// Which sidebar entries show. Hidden ones keep their items, in "All items" and search.
+    /// What the sidebar lists: empty categories (on this device only), and the technical kinds,
+    /// hidden until turned on (with the look, so on every device).
     fn render_menu(&self, cx: &mut Context<Self>) -> AnyElement {
-        use super::NavGroup;
-        let entries = super::nav_entries();
-        let hidden = |id: &str| self.settings.hidden_nav.iter().any(|hidden| hidden == id);
-        let technical: Vec<&'static str> =
-            entries.iter().filter(|entry| entry.group == NavGroup::Technical).map(|entry| entry.id).collect();
-        let technical_shown = technical.iter().any(|id| !hidden(id));
-        let chips = |group: NavGroup, cx: &mut Context<Self>| {
-            div().flex().flex_wrap().gap(px(6.)).children(entries.iter().filter(|entry| entry.group == group).map(|entry| {
-                let shown = !hidden(entry.id);
-                let id = entry.id;
-                theme::choice(SharedString::from(format!("menu-{id}")), shown)
-                    .h(px(28.))
-                    .child(icon(entry.glyph, if shown { accent_text() } else { MUTE }, 13.))
-                    .child(entry.label)
-                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_nav(vec![id], !shown, cx)))
-            }))
+        let technical_shown = !look::technical_hidden(Some(&self.settings.hidden_nav));
+        let hide_empty = self.settings.hide_empty_kinds;
+        let switch = |id: &'static str, on: bool, title: &'static str, text: &'static str| {
+            theme::tabbable(div().id(id))
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .py(px(4.))
+                .cursor_pointer()
+                .child(toggle(on))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child(title))
+                        .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(text)),
+                )
         };
-        let heading = |text: &'static str| div().text_size(px(11.5)).font_weight(FontWeight::MEDIUM).text_color(rgb(DIM)).child(text);
-        let categories = div().flex().flex_wrap().gap(px(6.)).child(chips(NavGroup::Top, cx)).child(chips(NavGroup::Categories, cx));
-        let tools = chips(NavGroup::Tools, cx);
-        let technical_chips = technical_shown.then(|| chips(NavGroup::Technical, cx));
         section(
             "Grid",
             t("Menu"),
-            t("Hide unused sections from the sidebar and new item menu. Your items stay in All items and search."),
+            t("Choose which categories the sidebar shows."),
             div()
                 .flex()
                 .flex_col()
-                .gap(px(10.))
-                .child(heading(t("Categories")))
-                .child(categories)
+                .gap(px(4.))
                 .child(
-                    theme::tabbable(div().id("menu-technical"))
-                        .mt(px(4.))
-                        .flex()
-                        .items_center()
-                        .gap(px(12.))
-                        .cursor_pointer()
-                        .child(toggle(technical_shown))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child(t("Technical items")))
-                                .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(
-                                    t("Servers, SSH keys, SSL certificates, crypto wallets, API keys, licenses, and Wi-Fi networks. Most people won’t need these."),
-                                )),
-                        )
-                        .on_click(cx.listener({
-                            let technical = technical.clone();
-                            move |this, _, _, cx| this.toggle_nav(technical.clone(), !technical_shown, cx)
-                        })),
+                    switch("menu-hide-empty", hide_empty, t("Hide empty categories"), t("Categories with no items stay out of the list until you add one."))
+                        .on_click(cx.listener(move |this, _, _, cx| this.set_setting(cx, |settings| settings.hide_empty_kinds = !hide_empty))),
                 )
-                .children(technical_chips)
-                .child(heading(t("Tools")))
-                .child(tools)
+                .child(
+                    switch(
+                        "menu-technical",
+                        technical_shown,
+                        t("Technical items"),
+                        t("Servers, SSH keys, SSL certificates, crypto wallets, API keys, licenses, and Wi-Fi networks. Most people won’t need these."),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| this.hide_technical(technical_shown, cx))),
+                )
                 .into_any_element(),
         )
     }
@@ -964,11 +1055,13 @@ impl VaultView {
                 .flex()
                 .flex_col()
                 .gap(px(8.))
-                .child(div().flex().gap(px(5.)).children(Motion::ALL.map(|choice| {
-                    theme::choice(SharedString::from(format!("motion-{choice:?}")), current == choice)
-                        .child(choice.label())
-                        .on_click(cx.listener(move |this, _, _, cx| this.set_setting(cx, |settings| settings.motion = choice)))
-                })))
+                .child(self.select_field(
+                    "motion",
+                    Motion::ALL.iter().map(|&choice| (choice, choice.label().into())).collect(),
+                    current,
+                    |this, choice, _, cx| this.set_setting(cx, |settings| settings.motion = choice),
+                    cx,
+                ))
                 .child(div().text_size(px(11.5)).text_color(rgb(MUTE)).child(hint))
                 .into_any_element(),
         )
@@ -1165,7 +1258,7 @@ impl VaultView {
     }
 
     fn render_never_save(&self, cx: &mut Context<Self>) -> AnyElement {
-        let sites = &self.settings.never_save;
+        let sites = self.vault.as_ref().map(|vault| vault.never_save()).unwrap_or_default();
         let body = if sites.is_empty() {
             div()
                 .text_size(px(12.))
@@ -1200,26 +1293,41 @@ impl VaultView {
         let page = &self.settings_page;
         let mut body = div().flex().flex_col().gap(px(10.));
         match &page.import {
-            None if page.kaspersky.is_some() => body = body.child(self.render_kaspersky(cx)),
+            None if page.locked.is_some() => body = body.child(self.render_locked(cx)),
+            None if page.reading.is_some() => {
+                body = body.child(div().text_size(px(12.)).text_color(rgb(DIM)).child(t("Opening…")));
+            }
             None => {
                 body = body
                     .child(
                         div()
                             .flex()
                             .flex_wrap()
-                            .gap(px(6.))
-                            .child(theme::chip("Kaspersky (.txt)", "File", false))
-                            .child(theme::chip("Kaspersky (.edb)", "Lock", false))
-                            .child(theme::chip("Chrome · Edge · Firefox (.csv)", "Globe", false))
-                            .child(theme::chip("Bitwarden · 1Password · Proton (.csv)", "Key", false))
-                            .child(theme::chip(t("otpauth list"), "Clock", false)),
+                            .items_center()
+                            .gap_x(px(12.))
+                            .gap_y(px(6.))
+                            .child(
+                                primary_button("pick-import", t("Choose file…"))
+                                    .on_click(cx.listener(|this, _, window, cx| this.pick_import(window, cx))),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(200.))
+                                    .text_size(px(11.5))
+                                    .text_color(rgb(MUTE))
+                                    .child(t("Keycove recognises the format from the file itself; you don’t need to pick it.")),
+                            ),
                     )
                     .child(
-                        div().flex().child(
-                            primary_button("pick-import", t("Choose file…"))
-                                .on_click(cx.listener(|this, _, window, cx| this.pick_import(window, cx))),
-                        ),
-                    );
+                        div()
+                            .mt(px(4.))
+                            .text_size(px(11.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(MUTE))
+                            .child(t("WHAT YOU CAN IMPORT")),
+                    )
+                    .child(div().flex().flex_col().gap(px(6.)).children(import_sources()));
             }
             Some(preview) => body = body.child(self.render_preview(preview, cx)),
         }
@@ -1267,16 +1375,14 @@ impl VaultView {
         )
     }
 
-    /// The main password prompt for a Kaspersky vault backup.
-    fn render_kaspersky(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// The password prompt for an encrypted export.
+    fn render_locked(&self, cx: &mut Context<Self>) -> AnyElement {
         let page = &self.settings_page;
-        let name = page
-            .kaspersky
-            .as_ref()
-            .and_then(|path| path.file_name())
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let busy = page.kaspersky_busy;
+        let Some((path, locked)) = page.locked.as_ref() else {
+            return div().into_any_element();
+        };
+        let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        let busy = page.locked_busy;
         div()
             .flex()
             .flex_col()
@@ -1290,29 +1396,29 @@ impl VaultView {
                     .gap(px(8.))
                     .child(icon("Lock", DIM, 14.))
                     .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child(name))
-                    .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(t("Kaspersky vault backup"))),
+                    .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(locked.format().label())),
             )
             .child(
                 div()
                     .text_size(px(12.))
                     .text_color(rgb(DIM))
-                    .child(t("This backup is encrypted. Enter the main password you use in Kaspersky Password Manager. Keycove uses it only to open this file and doesn’t keep it.")),
+                    .child(locked.explanation()),
             )
-            .child(div().w_full().flex().child(page.kaspersky_password.clone()))
+            .child(div().w_full().flex().child(page.locked_password.clone()))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(8.))
                     .child(
-                        primary_button("open-kaspersky", if busy { t("Opening…") } else { t("Open backup") })
+                        primary_button("open-locked", if busy { t("Opening…") } else { t("Open file") })
                             .when(busy, |button| button.opacity(0.45))
-                            .on_click(cx.listener(|this, _, _, cx| this.open_kaspersky(cx))),
+                            .on_click(cx.listener(|this, _, _, cx| this.open_locked(cx))),
                     )
                     .child(
-                        theme::secondary_button("cancel-kaspersky")
+                        theme::secondary_button("cancel-locked")
                             .child(t("Cancel"))
-                            .on_click(cx.listener(|this, _, _, cx| this.cancel_kaspersky(cx))),
+                            .on_click(cx.listener(|this, _, _, cx| this.cancel_locked(cx))),
                     ),
             )
             .into_any_element()
@@ -1325,12 +1431,7 @@ impl VaultView {
         let notes = count(ItemKind::Note);
         let with_totp = items.iter().filter(|(overview, _)| overview.has_totp).count();
         let duplicates = preview.duplicates.iter().filter(|duplicate| **duplicate).count();
-        let format = match preview.imported.format {
-            Format::KasperskyText => t("Kaspersky text export"),
-            Format::Csv => "CSV",
-            Format::OtpAuthList => t("otpauth list"),
-            Format::KasperskyVault => t("Kaspersky vault backup"),
-        };
+        let format = preview.imported.format.label();
         // Kinds only some sources have, shown when the file has them.
         let more: Vec<(usize, SharedString)> = [
             (ItemKind::Card, tr!("{count|card|cards}", count = count(ItemKind::Card))),
@@ -1376,7 +1477,7 @@ impl VaultView {
                     .items_center()
                     .gap(px(9.))
                     .py(px(4.))
-                    .child(theme::monogram(&overview.title, 22.))
+                    .child(theme::monogram(overview.kind, &overview.title, 22.))
                     .child(
                         div()
                             .flex_1()
@@ -1430,7 +1531,7 @@ impl VaultView {
                     div()
                         .text_size(px(11.5))
                         .text_color(rgb(MUTE))
-                        .child(tr!("{files} {files|file|files} couldn’t be read and won’t be imported. Save them from Kaspersky if you need them.", files)),
+                        .child(tr!("{files} {files|file|files} couldn’t be read or {files|is|are} too large and won’t be imported. Save them from the other app if you need them.", files)),
                 )
             })
             .child(well().px(px(12.)).py(px(6.)).flex().flex_col().children(sample).when(items.len() > 8, |list| {
@@ -1543,18 +1644,88 @@ impl VaultView {
     }
 }
 
-fn option(
-    group: &'static str,
-    value: u32,
-    text: &'static str,
-    on: bool,
-    cx: &mut Context<VaultView>,
-    apply: impl Fn(&mut store::Settings) + 'static,
-) -> AnyElement {
-    theme::choice(SharedString::from(format!("{group}-{value}")), on)
-        .child(text)
-        .on_click(cx.listener(move |this, _, _, cx| this.set_setting(cx, &apply)))
-        .into_any_element()
+/// One source the import page lists: where the file comes from, its file types, and what
+/// arrives from it.
+struct Source {
+    title: &'static str,
+    files: &'static [&'static str],
+    brings: &'static str,
+    /// A note on the file's own password: whether it always has one, or may.
+    lock: Option<&'static str>,
+}
+
+fn import_sources() -> Vec<AnyElement> {
+    const SOURCES: &[Source] = &[
+        Source {
+            title: "Bitwarden",
+            files: &[".json", ".csv"],
+            brings: "Logins, 2FA codes, passkeys, cards, identities, secure notes and SSH keys. Folders become tags. A password-protected export asks for its password.",
+            lock: Some("Encrypted ones too"),
+        },
+        Source {
+            title: "1Password",
+            files: &[".1pux", ".csv"],
+            brings: "Every item with its fields, 2FA codes, tags and attached files. Fields Keycove has no place for become custom fields.",
+            lock: None,
+        },
+        Source {
+            title: "KeePass · KeePassXC",
+            files: &[".kdbx"],
+            brings: "Logins, 2FA codes, custom fields and attachments. Groups become tags; the Recycle Bin is left out. Opened with the database password (key files aren’t supported).",
+            lock: Some("Password protected"),
+        },
+        Source {
+            title: "Kaspersky Password Manager",
+            files: &[".edb", ".txt"],
+            brings: "The vault backup (.edb) brings everything, 2FA codes, passkeys, cards, addresses and password history included; it asks for the main password. The text export brings logins and notes.",
+            lock: Some("Encrypted ones too"),
+        },
+        Source {
+            title: "Chrome · Edge · Firefox",
+            files: &[".csv"],
+            brings: "Passwords saved in the browser: site, username and password.",
+            lock: None,
+        },
+        Source {
+            title: "Proton Pass and other CSV files",
+            files: &[".csv"],
+            brings: "Logins from any password manager’s CSV export, read by its column names.",
+            lock: None,
+        },
+        Source {
+            title: "Authenticator apps (Aegis, 2FAS…)",
+            files: &[".txt"],
+            brings: "A list of otpauth:// links becomes Authenticator items with their codes.",
+            lock: None,
+        },
+    ];
+    SOURCES
+        .iter()
+        .map(|source| {
+            let kinds = source.files.join(" · ");
+            div()
+                .px(px(12.))
+                .py(px(9.))
+                .rounded(px(8.))
+                .border_1()
+                .border_color(rgb(theme::LINE))
+                .flex()
+                .flex_col()
+                .gap(px(3.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_baseline()
+                        .gap_x(px(8.))
+                        .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child(t(source.title)))
+                        .child(div().font_family(MONO).text_size(px(10.5)).text_color(rgb(MUTE)).child(kinds))
+                        .children(source.lock.map(|lock| div().text_size(px(11.)).text_color(rgb(MUTE)).child(t(lock)))),
+                )
+                .child(div().text_size(px(11.5)).line_height(px(16.)).text_color(rgb(DIM)).child(t(source.brings)))
+                .into_any_element()
+        })
+        .collect()
 }
 
 pub(super) fn section(glyph: &str, title: &'static str, subtitle: &'static str, body: AnyElement) -> AnyElement {
@@ -1720,6 +1891,30 @@ impl VaultView {
             )
             .child(rows);
         div().flex().flex_col().gap(px(14.)).child(header).child(encryption).into_any_element()
+    }
+}
+
+/// An auto-lock choice as the settings show it; 0 is off.
+fn minutes_text(minutes: u32) -> SharedString {
+    match minutes {
+        0 => t("Off").into(),
+        1 => t("1 min").into(),
+        5 => t("5 min").into(),
+        15 => t("15 min").into(),
+        60 => t("1 hr").into(),
+        other => seconds_text(other * 60),
+    }
+}
+
+/// A timeout of seconds as the settings show it.
+fn seconds_text(seconds: u32) -> SharedString {
+    match seconds {
+        10 => t("10 sec").into(),
+        15 => t("15 sec").into(),
+        30 => t("30 sec").into(),
+        60 => t("1 min").into(),
+        90 => t("90 sec").into(),
+        remaining => tr!("{remaining} sec", remaining).into(),
     }
 }
 

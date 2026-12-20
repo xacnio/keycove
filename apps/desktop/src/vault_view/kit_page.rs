@@ -7,7 +7,8 @@ use super::settings_page::section;
 use crate::store;
 use crate::theme::{self, DANGER, DIM, MONO, accent_text, icon, primary_button};
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, FontWeight, SharedString, div, rgb};
+use gpui::{AnyElement, Context, FontWeight, SharedString, div};
+use crate::theme::rgb;
 use crate::theme::px;
 use std::time::Instant;
 

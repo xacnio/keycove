@@ -1,15 +1,18 @@
 //! Security audit page. The overview sorts every saved password into at risk (seen in
 //! breaches), weak, reused and strong; each group opens as a list of its logins, with a way to
-//! change the password on the site, ignore the login or move it to the trash.
+//! change the password on the site, ignore the login or move it to the trash. Items whose
+//! renewal reminder is due, or soon, have a list of their own.
 
 use keycove_i18n::{t, tr};
 use super::{Category, VaultView, item_badge};
 use crate::theme::{self, DANGER, DIM, MUTE, SUCCESS, TEXT, WARN, alpha, icon, icon_button, one_line, panel};
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, FontWeight, SharedString, div, linear_color_stop, linear_gradient, rgb};
+use gpui::{AnyElement, Context, FontWeight, SharedString, div, linear_color_stop, linear_gradient};
+use crate::theme::rgb;
 use crate::theme::px;
 use keycove_core::audit::{self, Finding, Issues, Report};
 use keycove_core::ItemId;
+use keycove_core::organize::{self, Renewal};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Group {
@@ -94,6 +97,10 @@ pub(super) struct State {
     checking: bool,
     /// Bumped when the vault locks, so a check still running drops its answer.
     run: u64,
+    /// The items whose reminder is due or due within a week, soonest first.
+    renewals: Vec<(ItemId, Renewal)>,
+    /// Their list is open in place of the overview.
+    renewals_open: bool,
 }
 
 impl VaultView {
@@ -115,7 +122,25 @@ impl VaultView {
             }
             Err(error) => self.audit_page.error = Some(tr!("Scan failed: {error}", error).into()),
         }
+        self.load_renewals();
         cx.notify();
+    }
+
+    /// The reminders' list open (a renewal notification was clicked), or the overview.
+    pub(super) fn audit_page_renewals_open(&mut self, open: bool) {
+        self.audit_page.renewals_open = open;
+    }
+
+    /// The reminders due now or within a week, for their section.
+    pub(super) fn load_renewals(&mut self) {
+        let Some(vault) = self.vault.as_ref() else {
+            return;
+        };
+        self.audit_page.renewals = organize::renewals(vault, keycove_core::now_ms())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|(_, renewal)| renewal.due() || renewal.soon())
+            .collect();
     }
 
     /// Asks Have I Been Pwned about every login password, sending only the first five hex
@@ -217,10 +242,9 @@ impl VaultView {
         let Some(text) = text.filter(|text| !text.is_empty()) else {
             return;
         };
-        let _ = vault.edit_overview_quietly(id, |overview| overview.used_at = Some(keycove_core::now_ms()));
-        let seconds = self.copy_and_clear(text.expose(), cx);
         let what = if password { t("Password") } else { t("Username") };
-        self.notify_toast(tr!("{what} copied · Clipboard clears in {seconds} sec", what, seconds), cx);
+        // The password is cleared from the clipboard again; the username is no secret.
+        self.copy_for(Some(id), text.expose(), what, password, cx);
     }
 
     fn trash_from_audit(&mut self, id: ItemId, cx: &mut Context<Self>) {
@@ -234,7 +258,9 @@ impl VaultView {
     pub(super) fn render_audit(&self, cx: &mut Context<Self>) -> AnyElement {
         let page = &self.audit_page;
         let mut body = div().max_w(px(960.)).flex().flex_col().gap(px(12.)).pb(px(16.));
-        if let Some(report) = &page.report {
+        if page.renewals_open {
+            body = body.child(self.renewal_list(cx));
+        } else if let Some(report) = &page.report {
             body = match page.open {
                 Some(group) => body.child(self.audit_list(report, group, cx)),
                 None => body.child(self.audit_overview(report, cx)),
@@ -291,6 +317,7 @@ impl VaultView {
         if !checked {
             cards.push(self.unchecked_card(report.checked, cx));
         }
+        cards.push(self.renewal_card(cx));
         if !report.ignored.is_empty() {
             cards.push(self.group_card(Group::Ignored, report.ignored.len(), checked, cx));
         }
@@ -327,6 +354,139 @@ impl VaultView {
             })
             .child(card_text(glyph, shown, count.to_string(), group.label(), group.explain(checked)))
             .when(count > 0, |card| card.child(icon("ChevronRight", DIM, 16.)))
+            .into_any_element()
+    }
+
+    /// How many reminders are due (or soon); opens their list.
+    fn renewal_card(&self, cx: &mut Context<Self>) -> AnyElement {
+        let renewals = &self.audit_page.renewals;
+        let count = renewals.len();
+        let color = if renewals.iter().any(|(_, renewal)| renewal.due()) { DANGER } else if count > 0 { WARN } else { MUTE };
+        card_shell("group-renewal".into(), color)
+            .when(count > 0, |card| {
+                card.cursor_pointer().on_click(cx.listener(|this, _, _, cx| {
+                    this.audit_page.renewals_open = true;
+                    cx.notify();
+                }))
+            })
+            .child(card_text(
+                "Clock",
+                color,
+                count.to_string(),
+                t("Due for renewal"),
+                if count > 0 { t("Items whose reminder is due, or due within a week.") } else { t("No reminders due") },
+            ))
+            .when(count > 0, |card| card.child(icon("ChevronRight", DIM, 16.)))
+            .into_any_element()
+    }
+
+    /// The items whose reminder is due or soon, each with the way to mark it renewed.
+    fn renewal_list(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(vault) = self.vault.as_ref() else {
+            return div().into_any_element();
+        };
+        let renewals = &self.audit_page.renewals;
+        let color = if renewals.iter().any(|(_, renewal)| renewal.due()) { DANGER } else if renewals.is_empty() { MUTE } else { WARN };
+        let back = div()
+            .id("renewal-back")
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .cursor_pointer()
+            .text_size(px(12.5))
+            .text_color(rgb(DIM))
+            .hover(|style| style.text_color(rgb(TEXT)))
+            .child(icon("ChevronLeft", DIM, 14.))
+            .child(t("Security audit"))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.audit_page.renewals_open = false;
+                cx.notify();
+            }));
+        let head = card_shell("renewal-head".into(), color).child(card_text(
+            "Clock",
+            color,
+            renewals.len().to_string(),
+            t("Due for renewal"),
+            t("Items whose reminder is due, or due within a week."),
+        ));
+        let rows: Vec<AnyElement> = renewals
+            .iter()
+            .enumerate()
+            .filter_map(|(index, (id, renewal))| {
+                let id = *id;
+                let overview = &vault.entry(id)?.overview;
+                let (text, color) = super::organizing::renewal_words(renewal);
+                Some(
+                    theme::tabbable(
+                        div()
+                            .id(SharedString::from(format!("renewal-row-{index}")))
+                            .flex()
+                            .items_center()
+                            .gap(px(12.))
+                            .px(px(14.))
+                            .py(px(10.))
+                            .border_b_1()
+                            .border_color(alpha(theme::LINE, 0.6))
+                            .cursor_pointer()
+                            .hover(|style| style.bg(theme::hover())),
+                    )
+                    .child(item_badge(overview, 30.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(one_line(overview.title.clone()).text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD))
+                            .when(!overview.subtitle.is_empty(), |text| {
+                                text.child(one_line(overview.subtitle.clone()).text_size(px(11.5)).text_color(rgb(MUTE)))
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .text_size(px(12.))
+                            .text_color(rgb(color))
+                            .child(icon("Clock", color, 12.))
+                            .child(text),
+                    )
+                    .child(
+                        theme::secondary_button(SharedString::from(format!("renewed-{index}")))
+                            .h(px(28.))
+                            .child(icon("Check", DIM, 13.))
+                            .child(t("Mark renewed"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.mark_renewed(id, cx);
+                            })),
+                    )
+                    .child(icon("ChevronRight", MUTE, 14.))
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_audit_item(id, cx)))
+                    .into_any_element(),
+                )
+            })
+            .collect();
+        let empty = rows.is_empty();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(back)
+            .child(head)
+            .child(
+                panel().rounded(px(12.)).flex().flex_col().children(rows).when(empty, |list| {
+                    list.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap(px(8.))
+                            .py(px(28.))
+                            .child(icon("ShieldCheck", SUCCESS, 26.))
+                            .child(div().text_size(px(13.)).child(t("No reminders due"))),
+                    )
+                }),
+            )
             .into_any_element()
     }
 
@@ -740,7 +900,12 @@ fn card_shell(id: SharedString, color: u32) -> gpui::Stateful<gpui::Div> {
         .flex()
         .items_center()
         .gap(px(14.))
-        .bg(linear_gradient(90., linear_color_stop(alpha(color, 0.28), 0.), linear_color_stop(alpha(color, 0.), 0.45)))
+        // Fainter on the light theme, where a strong tint turns muddy.
+        .bg(linear_gradient(
+            90.,
+            linear_color_stop(alpha(color, if theme::is_light() { 0.16 } else { 0.28 }), 0.),
+            linear_color_stop(alpha(color, 0.), 0.45),
+        ))
 }
 
 fn card_text(glyph: &'static str, color: u32, count: String, label: &'static str, explain: &'static str) -> gpui::Div {
@@ -764,7 +929,7 @@ fn card_text(glyph: &'static str, color: u32, count: String, label: &'static str
 
 /// A date as people here write it: `28.05.2024`, or `2024-05-28` in English.
 fn short_date(ms: i64) -> String {
-    let iso = super::backup_page::date_of(ms);
+    let iso = keycove_core::export::date_text(ms, 0);
     match keycove_i18n::current() {
         keycove_i18n::Lang::Tr => {
             let mut parts = iso.split('-');
@@ -776,7 +941,7 @@ fn short_date(ms: i64) -> String {
 }
 
 /// `1234567` → `1.234.567`.
-pub(super) fn thousands(value: u64) -> String {
+pub(crate) fn thousands(value: u64) -> String {
     let digits = value.to_string();
     let mut out = String::new();
     for (index, digit) in digits.chars().enumerate() {

@@ -6,10 +6,8 @@ use super::VaultView;
 use crate::editor::{Editor, EditorEvent};
 use crate::theme::{self, DIM, MUTE, icon, px};
 use gpui::prelude::*;
-use gpui::{
-    Bounds, Context, Entity, FontWeight, MouseButton, SharedString, Subscription, TitlebarOptions, WeakEntity,
-    Window, WindowBounds, WindowControlArea, WindowOptions, div, rgb, rgba, size,
-};
+use gpui::{Bounds, Context, Entity, FontWeight, MouseButton, SharedString, Subscription, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowControlArea, WindowOptions, div, rgba, size};
+use crate::theme::rgb;
 use keycove_bridge::{ErrorCode, Response};
 use keycove_core::model::{ItemKind, site_name};
 use std::time::Duration;
@@ -30,15 +28,19 @@ impl QuickAdd {
         cx: &mut Context<Self>,
     ) -> Self {
         let saver = vault.clone();
-        let mut subscriptions = vec![cx.subscribe_in(&editor, window, move |_, _, event: &EditorEvent, window, cx| {
+        let mut subscriptions = vec![cx.subscribe_in(&editor, window, move |_, editor, event: &EditorEvent, window, cx| {
             match event {
                 EditorEvent::Cancel => window.remove_window(),
                 EditorEvent::Save(id, overview, details) => {
+                    let generated = editor.read(cx).used_generated(cx);
                     let saved = saver
                         .update(cx, |vault, cx| {
                             let saved = vault.store(*id, (**overview).clone(), details, cx);
                             if let (Some(id), Some(icon)) = (saved, icon.as_deref()) {
                                 vault.give_icon(id, icon, true, cx);
+                            }
+                            if saved.is_some() {
+                                vault.remember_generated(generated.as_ref(), cx);
                             }
                             saved.is_some()
                         })
@@ -141,6 +143,8 @@ impl VaultView {
         let page = keycove_core::model::page_address(url);
         let host: SharedString = keycove_core::model::host_of(url).into();
         let icon = icon.and_then(crate::site_icon::from_browser);
+        let templates = self.vault.as_ref().map(|vault| vault.generator_templates()).unwrap_or_default();
+        self.refresh_capture(cx);
         let vault = cx.entity().downgrade();
         let bounds = Bounds::centered(None, size(px(480.), px(640.)), cx);
         // Demo runs open it without taking the focus.
@@ -163,12 +167,15 @@ impl VaultView {
         };
         let opened = cx.open_window(options, |window, cx| {
             crate::platform::dark_frame(window);
-            crate::platform::exclude_from_capture(window);
+            crate::platform::apply_capture_protection(window);
             // Stays above the browser it was opened from while the login is typed.
             crate::platform::keep_on_top(window);
             crate::platform::hide_window_buttons(window);
             let editor = cx.new(|cx| Editor::new(None, ItemKind::Login, window, cx));
-            editor.update(cx, |editor, cx| editor.prefill_login(&title, &page, &page, window, cx));
+            editor.update(cx, |editor, cx| {
+                editor.offer_templates(templates);
+                editor.prefill_login(&title, &page, &page, window, cx);
+            });
             #[cfg(debug_assertions)]
             if quiet {
                 match crate::demo::screen().as_str() {

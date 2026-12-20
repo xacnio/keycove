@@ -12,7 +12,8 @@ use crate::secure_input::SecureInput;
 use crate::store;
 use crate::theme::{self, accent_text, DIM, MUTE, icon, primary_button};
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Entity, FontWeight, SharedString, Window, div, rgb};
+use gpui::{AnyElement, Context, Entity, FontWeight, SharedString, Window, div};
+use crate::theme::rgb;
 use crate::theme::px;
 use gpui_component::input::{Input, InputState};
 use keycove_core::Error as CoreError;
@@ -23,13 +24,115 @@ use keycove_sync::{Provider, Store};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// A vault to set this device up from: the newest copy in the account, or a backup file.
+/// The vaults to set this device up from: every vault in the account (newest first) that no
+/// profile here holds yet, or a backup file. With more than one, the user picks one; it is tried
+/// first and the others after it, so the first the typed credentials open is used, as on the phones.
 pub(super) struct Found {
-    /// How many devices sync it; 0 for a backup file.
-    devices: usize,
-    /// Whether this vault is protected by a Secret Key as well as the master password.
+    /// Each vault's newest copy, and whether it is protected by a Secret Key as well.
+    candidates: Vec<Candidate>,
+    /// The picked one, an index into `candidates` (the newest until the user picks another).
+    chosen: usize,
+}
+
+pub(super) struct Candidate {
     needs_secret_key: bool,
     snapshot: Vec<u8>,
+    /// How many devices sync it; 0 for a backup file.
+    devices: usize,
+    /// Its profile's name, masked ("K•••••l"); `None` without a label file.
+    label: Option<String>,
+    /// Its profile's colour (0xRRGGBB).
+    color: Option<u32>,
+    /// When its newest copy was uploaded (ms since the Unix epoch); `None` for a backup file.
+    synced_at: Option<i64>,
+}
+
+impl Candidate {
+    /// A backup file.
+    fn of(snapshot: Vec<u8>) -> Candidate {
+        Candidate {
+            needs_secret_key: keycove_core::vault::sync::snapshot_needs_secret_key(&snapshot).unwrap_or(true),
+            snapshot,
+            devices: 0,
+            label: None,
+            color: None,
+            synced_at: None,
+        }
+    }
+
+    /// A vault in the synced account.
+    fn synced(found: keycove_sync::engine::Found) -> Candidate {
+        Candidate {
+            needs_secret_key: found.needs_secret_key,
+            synced_at: rfc3339_ms(&found.modified),
+            snapshot: found.snapshot,
+            devices: found.devices,
+            label: found.label,
+            color: found.color,
+        }
+    }
+}
+
+impl Found {
+    fn new(candidates: Vec<Candidate>) -> Found {
+        Found { candidates, chosen: 0 }
+    }
+
+    fn chosen(&self) -> &Candidate {
+        &self.candidates[self.chosen]
+    }
+
+    /// Whether any of the vaults takes a Secret Key (the field exists then; it is shown while the
+    /// picked one takes it).
+    fn any_needs_secret_key(&self) -> bool {
+        self.candidates.iter().any(|candidate| candidate.needs_secret_key)
+    }
+
+    /// The order the credentials are tried in: the picked vault, then the others, newest first.
+    fn order(&self) -> impl Iterator<Item = &Candidate> {
+        std::iter::once(self.chosen())
+            .chain(self.candidates.iter().enumerate().filter(|(index, _)| *index != self.chosen).map(|(_, candidate)| candidate))
+    }
+}
+
+/// A UTC RFC 3339 time (`2026-12-18T03:21:56.599Z`, or with an offset) as ms since the Unix epoch.
+fn rfc3339_ms(text: &str) -> Option<i64> {
+    let text = text.trim();
+    let number = |range: std::ops::Range<usize>| text.get(range)?.parse::<i64>().ok();
+    let (year, month, day) = (number(0..4)?, number(5..7)?, number(8..10)?);
+    let (hour, minute, second) = (number(11..13)?, number(14..16)?, number(17..19)?);
+    if text.get(4..5)? != "-" || text.get(7..8)? != "-" || !matches!(text.get(10..11)?, "T" | "t" | " ") {
+        return None;
+    }
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || minute > 59 || second > 60 {
+        return None;
+    }
+    let mut rest = text.get(19..)?;
+    let mut ms = 0;
+    if let Some(fraction) = rest.strip_prefix('.') {
+        let digits = fraction.chars().take_while(char::is_ascii_digit).count();
+        ms = format!("{:0<3}", &fraction[..digits.min(3)]).parse().ok()?;
+        rest = &fraction[digits..];
+    }
+    let offset = match rest {
+        "Z" | "z" | "" => 0,
+        _ => {
+            let sign = match rest.get(..1)? {
+                "+" => 1,
+                "-" => -1,
+                _ => return None,
+            };
+            let (hours, minutes) = rest.get(1..)?.split_once(':')?;
+            sign * (hours.parse::<i64>().ok()? * 60 + minutes.parse::<i64>().ok()?)
+        }
+    };
+    // Days since 1970-01-01 (Howard Hinnant's days_from_civil).
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468;
+    Some((((days * 24 + hour) * 60 + minute - offset) * 60 + second) * 1000 + ms)
 }
 
 // Lives once, briefly, on the setup screen.
@@ -69,6 +172,8 @@ impl Keycove {
         self.error = None;
         cx.notify();
         let (url_sender, url) = futures::channel::oneshot::channel::<String>();
+        // The vaults this device's other profiles already have are not offered again.
+        let siblings = store::sibling_vaults();
         let work = cx.background_executor().spawn(async move {
             // `Err(None)`: cancelled, nothing to say.
             type Outcome = Result<(Box<dyn Store>, Option<Found>), Option<String>>;
@@ -83,16 +188,14 @@ impl Keycove {
                     AuthError::Cancelled => None,
                     other => Some(other.to_string()),
                 })?;
-            // The most recently synced vault, when the account holds more than one.
-            let found = keycove_sync::engine::find_vaults(remote.as_mut())
+            // Every vault in the account no profile here holds yet, the most recently synced first:
+            // the credentials typed next pick the one they open.
+            let found: Vec<_> = keycove_sync::engine::find_vaults(remote.as_mut())
                 .map_err(|error| Some(error.to_string()))?
                 .into_iter()
-                .next()
-                .map(|found| Found {
-                    devices: found.devices,
-                    needs_secret_key: keycove_core::vault::sync::snapshot_needs_secret_key(&found.snapshot).unwrap_or(true),
-                    snapshot: found.snapshot,
-                });
+                .filter(|found| !siblings.contains(&found.vault))
+                .collect();
+            let found = (!found.is_empty()).then(|| Found::new(found.into_iter().map(Candidate::synced).collect()));
             Outcome::Ok((remote, found))
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -139,13 +242,13 @@ impl Keycove {
     ) {
         self._subscriptions.clear();
         let password = self.password_field(t("Master password"), window, cx, Self::join);
-        let secret_key = found.needs_secret_key.then(|| {
-            let field = cx.new(|cx| InputState::new(window, cx).placeholder(t("Secret Key: K1-XXXX-XXXX-…")));
-            field.update(cx, |field, cx| field.focus(window, cx));
-            field
-        });
-        if secret_key.is_none() {
-            password.read(cx).focus(window);
+        // Made when any of the vaults takes a key; shown (and focused first) while the picked one does.
+        let secret_key = found
+            .any_needs_secret_key()
+            .then(|| cx.new(|cx| InputState::new(window, cx).placeholder(t("Secret Key: K1-XXXX-XXXX-…"))));
+        match &secret_key {
+            Some(field) if found.chosen().needs_secret_key => field.update(cx, |field, cx| field.focus(window, cx)),
+            _ => password.read(cx).focus(window),
         }
         self.error = None;
         self.phase = Phase::Join(Stage::Found {
@@ -184,11 +287,7 @@ impl Keycove {
                             .file_name()
                             .map(|name| name.to_string_lossy().into_owned())
                             .unwrap_or_default();
-                        let found = Found {
-                            devices: 0,
-                            needs_secret_key: keycove_core::vault::sync::snapshot_needs_secret_key(&snapshot).unwrap_or(true),
-                            snapshot,
-                        };
+                        let found = Found::new(vec![Candidate::of(snapshot)]);
                         this.show_found(None, found, name, window, cx);
                     }
                     Err(error) => this.error = Some(error.into()),
@@ -197,6 +296,34 @@ impl Keycove {
             });
         })
         .detach();
+    }
+
+    /// Picks the vault tried first.
+    fn choose_join_vault(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let Phase::Join(Stage::Found {
+            found,
+            password,
+            secret_key,
+            ..
+        }) = &mut self.phase
+        else {
+            return;
+        };
+        if index >= found.candidates.len() || found.chosen == index {
+            return;
+        }
+        found.chosen = index;
+        match secret_key {
+            Some(field) if found.chosen().needs_secret_key && field.read(cx).value().trim().is_empty() => {
+                field.update(cx, |field, cx| field.focus(window, cx));
+            }
+            _ => password.read(cx).focus(window),
+        }
+        self.error = None;
+        cx.notify();
     }
 
     fn cancel_join_sign_in(&mut self, cx: &mut Context<Self>) {
@@ -225,20 +352,21 @@ impl Keycove {
         if password.read(cx).is_empty() {
             return;
         }
-        // A password-only vault has no Secret Key field; a two-secret one must parse.
-        let key = match secret_key.as_ref() {
-            Some(field) => match AccountSecretKey::parse(&field.read(cx).value()) {
-                Ok(key) => Some(key),
-                Err(_) => {
-                    self.error = Some(t("Invalid Secret Key. Enter it exactly as shown in your Emergency Kit.").into());
-                    cx.notify();
-                    return;
-                }
-            },
-            None => None,
+        // The picked vault decides: a two-secret one needs a key that parses. For a password-only
+        // one the field is hidden; a key typed there earlier still lets the others be tried as well.
+        let typed_key = secret_key.as_ref().map(|field| field.read(cx).value());
+        let key = match typed_key.map(|typed| AccountSecretKey::parse(&typed)) {
+            Some(Ok(key)) => Some(key),
+            _ if found.chosen().needs_secret_key => {
+                self.error = Some(t("Invalid Secret Key. Enter it exactly as shown in your Emergency Kit.").into());
+                cx.notify();
+                return;
+            }
+            _ => None,
         };
         let remote = remote.take();
-        let snapshot = found.snapshot.clone();
+        let candidates: Vec<(bool, Vec<u8>)> =
+            found.order().map(|candidate| (candidate.needs_secret_key, candidate.snapshot.clone())).collect();
         let typed = password.update(cx, |field, _| field.take_typed());
         self.busy = true;
         self.error = None;
@@ -247,8 +375,24 @@ impl Keycove {
             let (result, key) = cx
                 .background_executor()
                 .spawn(async move {
+                    // The picked vault, then the others: the first these credentials open; wrong for
+                    // all of them: wrong credentials.
                     let result = typed
-                        .attempt(|password| Vault::join_opt(&store::vault_path(), &snapshot, password, key.as_ref()))
+                        .attempt(|password| {
+                            let mut result = Err(CoreError::WrongCredentials);
+                            for (needs_key, snapshot) in &candidates {
+                                let key = match (needs_key, key.as_ref()) {
+                                    (true, None) => continue,
+                                    (true, Some(key)) => Some(key),
+                                    (false, _) => None,
+                                };
+                                result = Vault::join_opt(&store::vault_path(), snapshot, password, key);
+                                if !matches!(result, Err(CoreError::WrongCredentials)) {
+                                    break;
+                                }
+                            }
+                            result
+                        })
                         .map(|(mut vault, old_reading)| {
                             // Made with the old reading of the keys: the typed password from now on.
                             if old_reading {
@@ -267,7 +411,7 @@ impl Keycove {
                             let _ = store::save_secret_key(key);
                         }
                         if let Some(remote) = &remote
-                            && let Err(error) = cloud::save(remote.as_ref())
+                            && let Err(error) = cloud::save(&store::profile_dir(), remote.as_ref())
                         {
                             this.error = Some(tr!("Couldn’t save session: {error}", error).into());
                         }
@@ -382,11 +526,15 @@ impl Keycove {
                 secret_key,
                 remote,
             } => {
-                let (glyph, detail) = match (remote, found.devices) {
-                    (None, _) => ("File", t("Encrypted backup file").to_owned()),
-                    (Some(_), count) => ("Cloud", tr!("Vault syncing on {count} {count|device|devices}", count)),
+                let (glyph, detail) = match (remote, found.chosen().devices, found.candidates.len()) {
+                    (None, ..) => ("File", t("Encrypted backup file").to_owned()),
+                    (Some(_), _, vaults) if vaults > 1 => {
+                        ("Cloud", tr!("{count} vaults in this account; the one your password opens is used", count = vaults))
+                    }
+                    (Some(_), count, _) => ("Cloud", tr!("Vault syncing on {count} {count|device|devices}", count)),
                 };
-                let subtitle = if secret_key.is_some() {
+                let key_shown = secret_key.is_some() && found.chosen().needs_secret_key;
+                let subtitle = if key_shown {
                     t("Enter the Secret Key from your Emergency Kit and your master password to open your vault on this device.")
                 } else {
                     t("Enter your master password to open your vault on this device.")
@@ -422,7 +570,13 @@ impl Keycove {
                                         .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(detail)),
                                 ),
                         )
-                        .children(secret_key.as_ref().map(|field| Input::new(field).h(px(38.)).font_family(theme::MONO)))
+                        .when(found.candidates.len() > 1, |column| column.child(self.render_join_picker(found, cx)))
+                        .children(
+                            secret_key
+                                .as_ref()
+                                .filter(|_| key_shown)
+                                .map(|field| Input::new(field).h(px(38.)).font_family(theme::MONO)),
+                        )
                         .child(div().w_full().flex().child(password.clone()))
                         .children(self.error_line())
                         .child(
@@ -434,5 +588,115 @@ impl Keycove {
                 )
             }
         }
+    }
+
+    /// The vaults of the account to pick from, when it holds more than one.
+    fn render_join_picker(&self, found: &Found, cx: &mut Context<Self>) -> AnyElement {
+        let rows = found.candidates.iter().enumerate().map(|(index, candidate)| {
+            let on = index == found.chosen;
+            let detail = match candidate.synced_at {
+                Some(at) => tr!(
+                    "synced {time} · {count} {count|device|devices}",
+                    time = crate::vault_view::relative_time(at).to_lowercase(),
+                    count = candidate.devices
+                ),
+                None => tr!("Vault syncing on {count} {count|device|devices}", count = candidate.devices),
+            };
+            let label = candidate.label.clone().unwrap_or_else(|| t("Unnamed vault").to_owned());
+            theme::tabbable(
+                div()
+                    .id(SharedString::from(format!("join-vault-{index}")))
+                    .w_full()
+                    .px(px(10.))
+                    .py(px(8.))
+                    .rounded(px(8.))
+                    .border_1()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .cursor_pointer()
+                    .active(|style| style.bg(theme::pressed()))
+                    .when(on, |row| row.bg(theme::selected()).border_color(rgb(theme::LINE_STRONG)))
+                    .when(!on, |row| row.border_color(rgb(theme::LINE)).hover(|style| style.bg(theme::hover())))
+                    .child(match candidate.color {
+                        Some(color) => crate::profile_switcher::dot(color, 10.),
+                        None => div().size(px(10.)).flex_shrink_0().rounded_full().border_1().border_color(rgb(theme::LINE_STRONG)),
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                theme::one_line(label)
+                                    .text_size(px(12.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(if candidate.label.is_some() { theme::TEXT } else { DIM })),
+                            )
+                            .child(theme::one_line(detail).text_size(px(11.)).text_color(rgb(MUTE))),
+                    )
+                    .when(candidate.needs_secret_key, |row| {
+                        row.child(
+                            div()
+                                .flex_shrink_0()
+                                .px(px(6.))
+                                .py(px(1.))
+                                .rounded(px(5.))
+                                .bg(theme::raised())
+                                .border_1()
+                                .border_color(rgb(theme::LINE))
+                                .text_size(px(10.5))
+                                .text_color(rgb(DIM))
+                                .child(t("Secret Key")),
+                        )
+                    })
+                    .on_click(cx.listener(move |this, _, window, cx| this.choose_join_vault(index, window, cx))),
+            )
+        });
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).child(t("Which vault?")))
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(MUTE))
+                            .child(t("This account holds more than one vault. Names are shown masked.")),
+                    ),
+            )
+            .child(
+                div()
+                    .id("join-vaults")
+                    .w_full()
+                    .max_h(px(220.))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .children(rows),
+            )
+            .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rfc3339_ms;
+
+    #[test]
+    fn reads_rfc3339() {
+        assert_eq!(rfc3339_ms("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(rfc3339_ms("2026-12-18T03:21:56.599Z"), Some(1_797_564_116_599));
+        assert_eq!(rfc3339_ms("2000-02-29T00:00:00.000Z"), Some(951_782_400_000));
+        assert_eq!(rfc3339_ms("2000-02-29T03:00:00+03:00"), Some(951_782_400_000));
+        assert_eq!(rfc3339_ms("2026-12-18T03:21:56.5Z"), Some(1_797_564_116_500));
+        assert_eq!(rfc3339_ms(""), None);
+        assert_eq!(rfc3339_ms("yesterday"), None);
     }
 }

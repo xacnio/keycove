@@ -5,25 +5,27 @@ use super::{Category, VaultView};
 use crate::theme::px;
 use crate::theme::{self, DANGER, DIM, LINK, MUTE, SUCCESS, WARN, alpha, icon, icon_button, monogram, one_line, panel};
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, rgb};
+use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div};
+use crate::theme::rgb;
 use keycove_core::ItemId;
 use keycove_core::emails::{self, Breach, EmailAddress};
+use keycove_drive::xposed;
 use keycove_i18n::{t, tr};
-use std::collections::{HashMap, HashSet};
+use futures::StreamExt;
+use std::collections::HashSet;
 
-/// What the breach check found for one address.
-enum Outcome {
-    Found(Vec<Breach>),
-    Failed,
-}
+/// What the breach check found for one address (`xposed::Run::result`): `None` not asked yet,
+/// `Some(None)` couldn't be checked, else its breaches.
+type Outcome<'a> = Option<Option<&'a [Breach]>>;
 
 #[derive(Default)]
 pub(super) struct State {
     list: Option<Vec<EmailAddress>>,
     error: Option<SharedString>,
-    /// Kept while the vault is open, so a check that hit the hourly limit goes on later from
-    /// where it stopped instead of asking again.
-    results: HashMap<String, Outcome>,
+    /// Each address's last answer and how the latest run went (`keycove_drive::xposed::Run`, the
+    /// phones' too). Kept while the vault is open, so a check that hit the hourly limit goes on
+    /// later from where it stopped instead of asking again.
+    checks: xposed::Run,
     expanded: HashSet<String>,
     /// Addresses whose list of items is shown; it can be long, so it starts folded.
     uses_open: HashSet<String>,
@@ -54,64 +56,61 @@ impl VaultView {
         self.emails_page = State { run, ..State::default() };
     }
 
-    /// Asks XposedOrNot about `addresses`, one at a time and paced to its limits. Runs only when
-    /// the user presses a button; each address is sent as it is.
+    /// Asks XposedOrNot about `addresses`, one at a time and paced to its limits
+    /// (`keycove_drive::xposed::check_all`, the run every app shares: it stops at the service's
+    /// limit, whose wait is capped at a day). Runs only when the user presses a button; each
+    /// address is sent as it is. The answers and the message at the end come from
+    /// `xposed::Run`, as on the phones.
     fn check_emails(&mut self, addresses: Vec<String>, cx: &mut Context<Self>) {
         if self.emails_page.checking.is_some() || addresses.is_empty() {
             return;
         }
         let run = self.emails_page.run;
-        self.emails_page.checking = Some((0, addresses.len()));
+        let total = addresses.len();
+        self.emails_page.checking = Some((0, total));
         self.emails_page.error = None;
+        self.emails_page.checks.start(total);
         cx.notify();
+        // Each answer comes to the page as it arrives. The run stops when the page no longer
+        // listens (the vault locked).
+        let (sender, mut answers) = futures::channel::mpsc::unbounded::<(usize, String, Result<Vec<Breach>, xposed::Error>)>();
+        let stopped = cx.background_executor().spawn(async move {
+            xposed::check_all(&addresses, |index, address, answer| {
+                sender.unbounded_send((index, address.to_owned(), copy_answer(answer))).is_ok()
+            })
+        });
         cx.spawn(async move |this, cx| {
-            let total = addresses.len();
-            let mut found_any = false;
-            for (index, address) in addresses.into_iter().enumerate() {
-                if index > 0 {
-                    cx.background_executor().timer(keycove_drive::xposed::PAUSE).await;
-                }
-                let asked = address.clone();
-                let answer = cx.background_executor().spawn(async move { keycove_drive::xposed::breaches(&asked) }).await;
+            while let Some((index, address, answer)) = answers.next().await {
                 let go_on = this
                     .update(cx, |this, cx| {
                         let page = &mut this.emails_page;
                         if page.run != run {
                             return false;
                         }
-                        let go_on = match answer {
-                            Ok(breaches) => {
-                                found_any |= !breaches.is_empty();
-                                page.results.insert(address, Outcome::Found(breaches));
-                                true
-                            }
-                            // Every later address would hit the same limit.
-                            Err(error @ keycove_drive::xposed::Error::Limited(_)) => {
-                                page.error = Some(error.to_string().into());
-                                false
-                            }
-                            Err(error) => {
-                                page.results.insert(address, Outcome::Failed);
-                                page.error = Some(error.to_string().into());
-                                true
-                            }
-                        };
-                        page.checking = go_on.then_some((index + 1, total)).filter(|(done, total)| done < total);
+                        page.checks.record(&address, &answer);
+                        page.checking = Some((index + 1, total)).filter(|(done, total)| done < total);
                         cx.notify();
-                        go_on
+                        true
                     })
                     .unwrap_or(false);
                 if !go_on {
                     break;
                 }
             }
+            drop(answers);
+            let stopped = stopped.await;
             let _ = this.update(cx, |this, cx| {
                 if this.emails_page.run != run {
                     return;
                 }
                 this.emails_page.checking = None;
-                if !found_any && this.emails_page.error.is_none() && total > 1 {
-                    this.notify_toast(t("None of your addresses appeared in known breaches"), cx);
+                // A limit or a failure stays on the page; "none found" is news. The other endings
+                // are what the page's summary line already says.
+                let ending = this.emails_page.checks.ending(stopped);
+                if ending.problem {
+                    this.emails_page.error = Some(ending.message.into());
+                } else if ending.none_found {
+                    this.notify_toast(ending.message, cx);
                 }
                 cx.notify();
             });
@@ -134,9 +133,9 @@ impl VaultView {
                 records,
                 password_risk: risk.into(),
             };
-            self.emails_page.results.insert(
-                first.clone(),
-                Outcome::Found(vec![
+            self.emails_page.checks.record(
+                &first,
+                &Ok(vec![
                     breach("ExampleShop", "exampleshop.test", "2021", "Email addresses;Names;Passwords", 1_250_000, "plaintext"),
                     breach("OldForum", "oldforum.test", "2016", "Email addresses;Usernames", 48_211, "hardtocrack"),
                 ]),
@@ -144,22 +143,18 @@ impl VaultView {
             self.emails_page.expanded.insert(first);
         }
         if let Some(second) = addresses.next() {
-            self.emails_page.results.insert(second, Outcome::Found(Vec::new()));
+            self.emails_page.checks.record(&second, &Ok(Vec::new()));
         }
         if let Some(third) = addresses.next() {
-            self.emails_page.results.insert(third, Outcome::Failed);
+            self.emails_page.checks.record(&third, &Err(xposed::Error::Offline(String::new())));
         }
     }
 
     /// The addresses not checked yet (or that failed), in the list's order.
     fn unchecked_emails(&self) -> Vec<String> {
         let page = &self.emails_page;
-        page.list
-            .iter()
-            .flatten()
-            .filter(|known| !matches!(page.results.get(&known.address), Some(Outcome::Found(_))))
-            .map(|known| known.address.clone())
-            .collect()
+        let addresses: Vec<&str> = page.list.iter().flatten().map(|known| known.address.as_str()).collect();
+        page.checks.remaining(&addresses)
     }
 
     fn open_email_use(&mut self, id: ItemId, cx: &mut Context<Self>) {
@@ -173,7 +168,7 @@ impl VaultView {
         let unchecked = self.unchecked_emails().len();
         let breached = list
             .iter()
-            .filter(|known| matches!(page.results.get(&known.address), Some(Outcome::Found(breaches)) if !breaches.is_empty()))
+            .filter(|known| matches!(page.checks.result(&known.address), Some(Some(breaches)) if !breaches.is_empty()))
             .count();
         let checked = list.len() - unchecked;
         let button_label: SharedString = match page.checking {
@@ -286,12 +281,12 @@ impl VaultView {
         let page = &self.emails_page;
         let address = known.address.clone();
         let open = page.expanded.contains(&address);
-        let outcome = page.results.get(&address);
+        let outcome = page.checks.result(&address);
         let status = match outcome {
             None => None,
-            Some(Outcome::Failed) => Some(chip(t("Couldn’t check"), WARN)),
-            Some(Outcome::Found(breaches)) if breaches.is_empty() => Some(chip(t("No breaches"), SUCCESS)),
-            Some(Outcome::Found(breaches)) => {
+            Some(None) => Some(chip(t("Couldn’t check"), WARN)),
+            Some(Some([])) => Some(chip(t("No breaches"), SUCCESS)),
+            Some(Some(breaches)) => {
                 Some(chip(tr!("{count} {count|breach|breaches}", count = breaches.len()), DANGER))
             }
         };
@@ -331,7 +326,7 @@ impl VaultView {
             let address = address.clone();
             move |this, _, _, cx| {
                 cx.stop_propagation();
-                this.copy(&address, t("Email"), cx);
+                this.copy_public(&address, t("Email"), cx);
             }
         })))
         .child(icon_button(SharedString::from(format!("check-email-{index}")), "Globe", DIM).on_click(cx.listener({
@@ -359,7 +354,7 @@ impl VaultView {
         row.into_any_element()
     }
 
-    fn email_details(&self, index: usize, known: &EmailAddress, outcome: Option<&Outcome>, cx: &mut Context<Self>) -> AnyElement {
+    fn email_details(&self, index: usize, known: &EmailAddress, outcome: Outcome<'_>, cx: &mut Context<Self>) -> AnyElement {
         let Some(vault) = self.vault.as_ref() else {
             return div().into_any_element();
         };
@@ -379,7 +374,7 @@ impl VaultView {
                         .cursor_pointer()
                         .hover(|style| style.bg(theme::hover())),
                 )
-                .child(monogram(&entry.overview.title, 22.))
+                .child(monogram(entry.overview.kind, &entry.overview.title, 22.))
                 .child(one_line(entry.overview.title.clone()).flex_1().min_w_0().text_size(px(12.)))
                 .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(used.place.clone()))
                 .child(icon("ChevronRight", MUTE, 12.))
@@ -389,15 +384,15 @@ impl VaultView {
         // The breaches come first; the items, often many, stay folded until asked for.
         let note = |text: &'static str, color: u32| div().text_size(px(11.5)).text_color(rgb(color)).child(text);
         let breaches = match outcome {
-            Some(Outcome::Found(breaches)) if !breaches.is_empty() => div()
+            Some(Some(breaches)) if !breaches.is_empty() => div()
                 .flex()
                 .flex_col()
                 .gap(px(6.))
                 .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(t("Known breaches")))
                 .children(breaches.iter().map(breach_row))
                 .into_any_element(),
-            Some(Outcome::Found(_)) => note(t("Not found in any known breach."), SUCCESS).into_any_element(),
-            Some(Outcome::Failed) => note(t("Couldn’t check this address. Try again later."), WARN).into_any_element(),
+            Some(Some(_)) => note(t("Not found in any known breach."), SUCCESS).into_any_element(),
+            Some(None) => note(t("Couldn’t check this address. Try again later."), WARN).into_any_element(),
             None => note(t("Not checked yet. Check it with the globe button."), MUTE).into_any_element(),
         };
         let address = known.address.clone();
@@ -502,4 +497,14 @@ fn chip(text: impl Into<SharedString>, color: u32) -> AnyElement {
         .text_color(rgb(color))
         .child(text.into())
         .into_any_element()
+}
+
+/// An answer as `check_all` lends it, owned, to hand to the page (the error has no `Clone`).
+fn copy_answer(answer: &Result<Vec<Breach>, xposed::Error>) -> Result<Vec<Breach>, xposed::Error> {
+    match answer {
+        Ok(breaches) => Ok(breaches.clone()),
+        Err(xposed::Error::Offline(reason)) => Err(xposed::Error::Offline(reason.clone())),
+        Err(xposed::Error::Limited(seconds)) => Err(xposed::Error::Limited(*seconds)),
+        Err(xposed::Error::Unreadable(status)) => Err(xposed::Error::Unreadable(*status)),
+    }
 }

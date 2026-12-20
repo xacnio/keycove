@@ -3,6 +3,7 @@
 mod app;
 mod app_icon;
 mod bridge;
+mod capture;
 mod card_art;
 mod cards;
 mod cloud;
@@ -17,15 +18,19 @@ mod item_kinds;
 #[cfg(unix)]
 mod keychain;
 mod motion;
+mod notify;
 mod platform;
+mod profile_switcher;
 mod quick;
 mod rollback;
 mod secure_input;
 mod shell;
 mod site_icon;
+mod slider;
 mod ssh_agent;
 mod store;
 mod symbols;
+mod tag_icons;
 mod theme;
 mod titlebar;
 #[cfg(windows)]
@@ -33,9 +38,7 @@ mod tpm;
 mod tray_art;
 mod vault_view;
 
-use gpui::{
-    App, AppContext, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, rgb, rgba, size,
-};
+use gpui::{App, AppContext, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, size};
 use crate::theme::px;
 
 fn main() {
@@ -48,6 +51,7 @@ fn main() {
     let settings = store::load_settings();
     keycove_i18n::set(settings.lang());
     theme::set_accent(&settings.accent);
+    theme::set_choice(settings.theme);
     theme::set_backdrop(&settings.backdrop);
     theme::set_picture_look(settings.picture_blur, settings.picture_dim);
     app_icon::set(&settings.app_icon);
@@ -62,28 +66,13 @@ fn main() {
     application
         .run(move |cx: &mut App| {
             gpui_component::init(cx);
-            gpui_component::Theme::change(gpui_component::ThemeMode::Dark, None, cx);
-            {
-                let theme = gpui_component::Theme::global_mut(cx);
-                theme.font_family = "Geist".into();
-                theme.font_size = px(16.);
-                theme.radius = px(8.);
-                theme.shadow = false;
-                // Text fields use `background`; the window paints its own.
-                theme.colors.background = theme::field();
-                theme.colors.popover = rgb(theme::RAISED).into();
-                theme.colors.foreground = rgb(theme::TEXT).into();
-                theme.colors.border = rgb(theme::LINE).into();
-                theme.colors.input = rgb(theme::LINE).into();
-                theme.colors.muted = theme::raised();
-                theme.colors.muted_foreground = rgb(theme::MUTE).into();
-                theme.colors.accent = theme::hover();
-                theme.colors.primary_foreground = rgb(theme::ON_ACCENT).into();
-                theme.colors.scrollbar = rgba(0x00000000).into();
-                theme.colors.scrollbar_thumb = rgb(theme::LINE_STRONG).into();
-                theme.colors.scrollbar_thumb_hover = rgb(theme::MUTE).into();
-            }
             theme::apply_component_theme(cx);
+            // However the app ends, a copied secret still waiting for its wipe goes now.
+            cx.on_app_quit(|_| {
+                platform::clear_pending_clipboard();
+                async {}
+            })
+            .detach();
             if let Err(error) = cx.text_system().add_fonts(theme::fonts()) {
                 eprintln!("Cannot load Geist: {error}");
             }
@@ -121,10 +110,10 @@ fn main() {
                     ..Default::default()
                 },
                 |window, cx| {
-                    platform::dark_frame(window);
+                    theme::follow(window, cx);
                     platform::set_window_icon(window);
                     theme::set_frosted(platform::frost(window));
-                    platform::exclude_from_capture(window);
+                    platform::apply_capture_protection(window);
                     let root = cx.new(|cx| app::Keycove::new(launch, window, cx));
                     cx.new(|cx| gpui_component::Root::new(root, window, cx))
                 },

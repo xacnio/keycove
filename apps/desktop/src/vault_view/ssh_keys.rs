@@ -25,7 +25,7 @@ impl VaultView {
             .vault()
             .entries()
             .iter()
-            .filter(|entry| entry.overview.kind == ItemKind::SshKey && !entry.overview.trashed)
+            .filter(|entry| entry.overview.kind == ItemKind::SshKey && entry.overview.active())
             .collect();
         if entries.iter().any(|entry| entry.locked) {
             return Offer::Locked;

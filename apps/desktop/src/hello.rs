@@ -60,10 +60,20 @@ impl Slot {
         }
     }
 
-    fn credential(self) -> &'static str {
-        match self {
+    /// The system key's name: the first profile's keep the names they always had, another
+    /// profile's carry its id.
+    fn credential(self) -> String {
+        Self::credential_of(self, crate::store::profile_tag().as_deref())
+    }
+
+    fn credential_of(self, profile: Option<&str>) -> String {
+        let base = match self {
             Self::Vault => "Keycove",
             Self::Section => "Keycove-section",
+        };
+        match profile {
+            Some(id) => format!("{base}-{id}"),
+            None => base.to_owned(),
         }
     }
 
@@ -92,7 +102,7 @@ fn dir() -> std::path::PathBuf {
     if let Some(dir) = tests::DIR.with(|dir| dir.borrow().clone()) {
         return dir;
     }
-    crate::store::data_dir()
+    crate::store::profile_dir()
 }
 
 /// The kept file, opened.
@@ -158,7 +168,7 @@ pub fn is_ready(slot: Slot) -> bool {
 /// Asks for Hello, then stores the Hello key under `key` and makes Hello ready for this sign-in.
 pub fn enable(slot: Slot, key: &Key, vault_id: VaultId) -> Result<(), String> {
     let challenge: [u8; CHALLENGE_LEN] = keycove_crypto::random_array().map_err(|error| error.to_string())?;
-    let signature = platform::create_and_sign(slot.credential(), &challenge)?;
+    let signature = platform::create_and_sign(&slot.credential(), &challenge)?;
     let hello_key = derive_key(signature.expose(), &challenge, "hello").map_err(|error| error.to_string())?;
     write_kept(slot, &hello_key, key, vault_id, &challenge)?;
     write_session(slot, &hello_key, key, vault_id, &challenge)
@@ -196,7 +206,7 @@ pub fn unlock(slot: Slot, vault_id: VaultId) -> Result<Key, String> {
         FILE_VERSION => Some(read_session(slot, &kept.challenge).ok_or_else(|| say(t(NEEDS_PASSWORD)).to_owned())?),
         _ => None,
     };
-    let signature = platform::sign(slot.credential(), &kept.challenge)?;
+    let signature = platform::sign(&slot.credential(), &kept.challenge)?;
     let hello_key = derive_key(signature.expose(), &kept.challenge, "hello").map_err(|error| error.to_string())?;
     open_with(slot, vault_id, &kept, session, &hello_key)
 }
@@ -222,7 +232,14 @@ pub const NEEDS_PASSWORD: &str = "Your computer restarted. Enter your master pas
 pub fn disable(slot: Slot) {
     let _ = std::fs::remove_file(slot.path());
     let _ = std::fs::remove_file(slot.session_path());
-    platform::delete(slot.credential());
+    platform::delete(&slot.credential());
+}
+
+/// Deletes the system keys of a profile being removed (its files go with its folder).
+pub fn forget_profile(id: &str) {
+    for slot in [Slot::Vault, Slot::Section] {
+        platform::delete(&slot.credential_of(Some(id)));
+    }
 }
 
 pub fn available() -> bool {

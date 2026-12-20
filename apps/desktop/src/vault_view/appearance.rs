@@ -3,18 +3,12 @@
 use keycove_i18n::{t, tr};
 use super::VaultView;
 use super::settings_page::section;
-use crate::theme::{self, Backdrop, MUTE, TEXT, Wallpaper, accent, icon, px};
+use crate::theme::{self, MUTE, TEXT, Wallpaper, accent, icon, px};
+use keycove_core::look::{self, PictureKind};
 use gpui::prelude::*;
-use gpui::{
-    AnyElement, Bounds, Context, DragMoveEvent, FontWeight, MouseButton, MouseDownEvent, PathPromptOptions, Pixels,
-    SharedString, Window, canvas, div, relative, rgb,
-};
+use gpui::{AnyElement, Context, FontWeight, PathPromptOptions, SharedString, Window, div};
+use crate::theme::rgb;
 use std::path::{Path, PathBuf};
-
-/// Pictures larger than this are refused: a background has no use for more.
-pub(super) const MAX_PICTURE: u64 = 25 * 1024 * 1024;
-/// Chosen pictures are copied into the data folder with this prefix; the last one replaces the rest.
-const CUSTOM_PREFIX: &str = "background-";
 
 /// The tiles' size in the background picker.
 const TILE_WIDTH: f32 = 132.;
@@ -25,25 +19,6 @@ const TILE_HEIGHT: f32 = 76.;
 enum Level {
     Blur,
     Dim,
-}
-
-/// A slider's thumb being dragged.
-struct LevelDrag(Level);
-
-impl Render for LevelDrag {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        gpui::Empty
-    }
-}
-
-/// The level under `x` on a slider drawn at `bounds`, in steps of 5.
-fn level_at(bounds: Bounds<Pixels>, x: Pixels) -> Option<u8> {
-    let width = bounds.size.width;
-    if width <= gpui::px(0.) {
-        return None;
-    }
-    let fraction = ((x - bounds.left()) / width).clamp(0., 1.);
-    Some(((fraction * 20.).round() * 5.) as u8)
 }
 
 impl VaultView {
@@ -112,9 +87,33 @@ impl VaultView {
         .detach();
     }
 
+    fn set_theme(&mut self, choice: theme::ThemeChoice, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_setting(cx, |settings| settings.theme = choice);
+        theme::set_choice(choice);
+        theme::follow(window, cx);
+    }
+
+    /// Dark, light, or as the system has it.
+    pub(super) fn render_theme(&self, cx: &mut Context<Self>) -> AnyElement {
+        let current = self.settings.theme;
+        let pick = self.select_field(
+            "theme",
+            theme::ThemeChoice::ALL.iter().map(|&choice| (choice, choice.label().into())).collect(),
+            current,
+            |view, choice, window, cx| view.set_theme(choice, window, cx),
+            cx,
+        );
+        section(
+            "Monitor",
+            t("Theme"),
+            t("Dark, light, or the same as your system’s apps."),
+            div().flex().child(pick).into_any_element(),
+        )
+    }
+
     pub(super) fn render_accent(&self, cx: &mut Context<Self>) -> AnyElement {
         let current = accent();
-        let swatches = theme::ACCENTS.map(|(id, color)| {
+        let swatches = look::ACCENTS.map(|(id, color)| {
             let on = color == current;
             theme::tabbable(div().id(SharedString::from(format!("accent-{id}"))))
                 .size(px(30.))
@@ -183,71 +182,51 @@ impl VaultView {
             .into_any_element()
     }
 
-    /// A slider from 0 to 100: click anywhere on it, or drag.
-    fn level_slider(&self, level: Level, value: u8, cx: &mut Context<Self>) -> impl IntoElement {
-        let track = match level {
-            Level::Blur => self.settings_page.blur_track.clone(),
-            Level::Dim => self.settings_page.dim_track.clone(),
-        };
-        let fraction = f32::from(value.min(100)) / 100.;
-        const THUMB: f32 = 18.;
-        div()
-            .id(match level {
-                Level::Blur => "level-blur",
-                Level::Dim => "level-dim",
-            })
-            .relative()
-            .flex_1()
-            .min_w_0()
-            .h(px(24.))
-            .flex()
-            .items_center()
-            .cursor_pointer()
-            .child({
-                let track = track.clone();
-                canvas(move |bounds, _, _| track.set(bounds), |_, _, _, _| {}).absolute().inset_0()
-            })
+    /// Whether the item lists put a site's logins under one row that opens (kept on this device).
+    pub(super) fn render_group_sites(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.settings.group_sites;
+        theme::panel()
+            .rounded(px(10.))
+            .px(px(16.))
+            .py(px(10.))
             .child(
-                div()
-                    .w_full()
-                    .h(px(4.))
-                    .rounded_full()
-                    .bg(theme::alpha(TEXT, 0.12))
-                    .child(div().h_full().w(relative(fraction)).rounded_full().bg(theme::accent_fill())),
-            )
-            .child(
-                // The thumb's centre sits on the level; it stays inside at both ends.
-                div()
-                    .absolute()
-                    .top(px((24. - THUMB) / 2.))
-                    .left(relative(fraction))
-                    .ml(px(-THUMB * fraction))
-                    .size(px(THUMB))
-                    .rounded_full()
-                    // Filled circles, no border: GPUI smooths a fill's edge better than a ring's.
-                    .bg(rgb(0xffffff))
-                    .shadow(theme::accent_glow())
+                theme::tabbable(div().id("group-sites"))
                     .flex()
                     .items_center()
-                    .justify_center()
-                    .child(div().size(px(8.)).rounded_full().bg(rgb(accent()))),
+                    .gap(px(12.))
+                    .py(px(6.))
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .child(theme::toggle(on))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child(t("Group accounts of the same site")))
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(MUTE))
+                                    .child(t("A site’s logins sit under one row in the lists; open it to see each account.")),
+                            ),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.set_setting(cx, |settings| settings.group_sites = !settings.group_sites);
+                        this.select_first_visible(cx);
+                    })),
             )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                    if let Some(value) = level_at(track.get(), event.position.x) {
-                        this.set_level(level, value, cx);
-                    }
-                }),
-            )
-            .on_drag(LevelDrag(level), |drag, _, _, cx| cx.new(|_| LevelDrag(drag.0)))
-            .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<LevelDrag>, _, cx| {
-                if event.drag(cx).0 == level
-                    && let Some(value) = level_at(event.bounds, event.event.position.x)
-                {
-                    this.set_level(level, value, cx);
-                }
-            }))
+            .into_any_element()
+    }
+
+    /// A slider from 0 to 100 in steps of 5: click anywhere on it, drag, or use the arrow keys.
+    fn level_slider(&self, level: Level, value: u8, cx: &mut Context<Self>) -> impl IntoElement {
+        let (id, track) = match level {
+            Level::Blur => ("level-blur", &self.settings_page.blur_track),
+            Level::Dim => ("level-dim", &self.settings_page.dim_track),
+        };
+        crate::slider::slider(id, (u32::from(value.min(100)) + 2) / 5, 20, track, cx, move |this: &mut Self, step, _, cx| {
+            this.set_level(level, (step * 5) as u8, cx);
+        })
     }
 
     fn set_app_icon(&mut self, id: &'static str, window: &mut Window, cx: &mut Context<Self>) {
@@ -330,11 +309,11 @@ impl VaultView {
                 .into_any_element()
         };
         let mut tiles: Vec<AnyElement> = Vec::new();
-        for backdrop in Backdrop::ALL {
-            let preview = theme::backdrop_preview(backdrop);
-            tiles.push(tile(backdrop.id().to_owned(), backdrop_label(backdrop), preview, Wallpaper::Clouds(backdrop)));
+        for backdrop in look::BACKDROPS {
+            let preview = theme::backdrop_preview(backdrop, 8.);
+            tiles.push(tile(backdrop.to_owned(), backdrop_label(backdrop), preview, Wallpaper::Clouds(backdrop)));
         }
-        for (name, label) in theme::PHOTOS {
+        for (name, label) in look::PHOTOS {
             let wallpaper = Wallpaper::Photo(name);
             let preview = picture_preview(&wallpaper);
             tiles.push(tile(format!("photo-{name}"), t(label), preview, wallpaper));
@@ -370,7 +349,7 @@ impl VaultView {
                 .child(div().text_size(px(11.5)).text_color(rgb(MUTE)).child(t("Choose a picture…")))
                 .into_any_element(),
         );
-        let picture = current.image().is_some();
+        let picture = !matches!(current, Wallpaper::Clouds(_));
         let level = |label: &'static str, level: Level, value: u8, cx: &mut Context<Self>| {
             div()
                 .flex()
@@ -403,33 +382,40 @@ impl VaultView {
                         .flex_col()
                         .gap(px(12.))
                         .child(level(t("Blur"), Level::Blur, self.settings.picture_blur, cx))
-                        .child(level(t("Darken"), Level::Dim, self.settings.picture_dim, cx)),
+                        .child(level(if theme::is_light() { t("Lighten") } else { t("Darken") }, Level::Dim, self.settings.picture_dim, cx)),
                 )
             });
         section(
             "Image",
             t("Background"),
-            t("Colour clouds, a picture that comes with Keycove, or one of your own. Pictures can be blurred and darkened so text stays readable."),
+            if theme::is_light() {
+                t("Colour clouds, a picture that comes with Keycove, or one of your own. Pictures can be blurred and lightened so text stays readable.")
+            } else {
+                t("Colour clouds, a picture that comes with Keycove, or one of your own. Pictures can be blurred and darkened so text stays readable.")
+            },
             body.into_any_element(),
         )
     }
 }
 
 fn picture_preview(wallpaper: &Wallpaper) -> AnyElement {
-    match wallpaper.image() {
-        Some(source) => gpui::img(source).size_full().object_fit(gpui::ObjectFit::Cover).into_any_element(),
+    match theme::wallpaper_image(wallpaper) {
+        // GPUI does not clip a picture to its parent's rounded corners: rounded itself, to fit
+        // inside the tile's 2 px border.
+        Some(source) => gpui::img(source).size_full().rounded(px(8.)).object_fit(gpui::ObjectFit::Cover).into_any_element(),
         None => div().size_full().into_any_element(),
     }
 }
 
-fn backdrop_label(backdrop: Backdrop) -> &'static str {
+/// The name the settings show for one of `look::BACKDROPS`.
+fn backdrop_label(backdrop: &str) -> &'static str {
     match backdrop {
-        Backdrop::Violet => t("Violet"),
-        Backdrop::Aurora => t("Aurora"),
-        Backdrop::Ocean => t("Ocean"),
-        Backdrop::Sunset => t("Sunset"),
-        Backdrop::Forest => t("Forest"),
-        Backdrop::Plain => t("Plain"),
+        "violet" => t("Violet"),
+        "aurora" => t("Aurora"),
+        "ocean" => t("Ocean"),
+        "sunset" => t("Sunset"),
+        "forest" => t("Forest"),
+        _ => t("Plain"),
     }
 }
 
@@ -437,44 +423,44 @@ fn backdrop_label(backdrop: Backdrop) -> &'static str {
 /// removes the one chosen before. Returns the new file name.
 fn copy_picture(path: &Path) -> Result<String, String> {
     let size = std::fs::metadata(path).map_err(|error| tr!("Couldn’t read the picture: {error}", error))?.len();
-    if size > MAX_PICTURE {
+    if size > look::MAX_PICTURE {
         return Err(t("That picture is too large. Choose one under 25 MB.").to_owned());
     }
     let bytes = std::fs::read(path).map_err(|error| tr!("Couldn’t read the picture: {error}", error))?;
-    let extension = match image::guess_format(&bytes) {
-        Ok(image::ImageFormat::Png) => "png",
-        Ok(image::ImageFormat::Jpeg) => "jpg",
-        Ok(image::ImageFormat::WebP) => "webp",
-        Ok(image::ImageFormat::Bmp) => "bmp",
-        Ok(image::ImageFormat::Gif) => "gif",
-        _ => return Err(t("That file isn’t a picture Keycove can show. Choose a PNG, JPEG, WebP, BMP, or GIF.").to_owned()),
+    // HEIC (an iPhone's photos) is a picture the phones show, but the desktop can't decode it.
+    let extension = match look::picture_kind(&bytes) {
+        Some(PictureKind::Heic) | None => {
+            return Err(t("That file isn’t a picture Keycove can show. Choose a PNG, JPEG, WebP, BMP, or GIF.").to_owned());
+        }
+        Some(kind) => kind.extension(),
     };
-    let name = format!("{CUSTOM_PREFIX}{}.{extension}", keycove_core::now_ms());
-    store_picture(&name, &bytes)?;
+    let name = format!("{}{}.{extension}", look::CUSTOM_PICTURE_PREFIX, keycove_core::now_ms());
+    store_picture(&crate::store::profile_dir(), &name, &bytes)?;
     Ok(name)
 }
 
-/// Where chosen pictures are kept. Only Keycove writes here, one picture at a time.
-fn backgrounds() -> PathBuf {
-    crate::store::data_dir().join("backgrounds")
+/// Where chosen pictures are kept, in the folder of the profile whose look it is. Only Keycove
+/// writes here, one picture at a time.
+fn backgrounds(profile: &std::path::Path) -> PathBuf {
+    profile.join("backgrounds")
 }
 
-/// The custom picture `name` as it is on this device, if it is there.
-pub(super) fn read_picture(name: &str) -> Option<Vec<u8>> {
-    if !theme::is_plain_file_name(name) {
+/// The custom picture `name` as it is in `profile`'s folder, if it is there.
+pub(super) fn read_picture(profile: &std::path::Path, name: &str) -> Option<Vec<u8>> {
+    if !look::is_plain_file_name(name) {
         return None;
     }
-    std::fs::read(backgrounds().join(name)).ok()
+    std::fs::read(backgrounds(profile).join(name)).ok()
 }
 
 /// Saves a picture under `name` in the backgrounds folder and removes the one kept before: only
 /// the newest picture is kept. A picture from another device keeps its name, whatever prefix that
 /// device gives it, so every other file goes.
-pub(super) fn store_picture(name: &str, bytes: &[u8]) -> Result<(), String> {
-    if !theme::is_plain_file_name(name) {
+pub(super) fn store_picture(profile: &std::path::Path, name: &str, bytes: &[u8]) -> Result<(), String> {
+    if !look::is_plain_file_name(name) {
         return Err(tr!("Couldn’t save the picture: {error}", error = name));
     }
-    let folder = backgrounds();
+    let folder = backgrounds(profile);
     std::fs::create_dir_all(&folder).map_err(|error| tr!("Couldn’t save the picture: {error}", error))?;
     crate::store::write_private(&folder.join(name), bytes).map_err(|error| tr!("Couldn’t save the picture: {error}", error))?;
     for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {

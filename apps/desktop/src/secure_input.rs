@@ -13,11 +13,8 @@
 use crate::theme::{self, DIM, MUTE, TEXT, alpha, icon, icon_button};
 use crate::theme::px;
 use gpui::prelude::*;
-use gpui::{
-    Animation, AnimationExt, Bounds, Context, ElementInputHandler, EntityInputHandler, EventEmitter, FocusHandle,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, SharedString, TextRun, UTF16Selection,
-    Window, canvas, div, rgb,
-};
+use gpui::{Animation, AnimationExt, Bounds, Context, ElementInputHandler, EntityInputHandler, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, SharedString, TextRun, UTF16Selection, Window, canvas, div};
+use crate::theme::rgb;
 use keycove_crypto::SecretBytes;
 use std::cell::Cell;
 use std::ops::Range;
@@ -82,6 +79,11 @@ impl SecureInput {
             dragging: false,
             moves: 0,
         }
+    }
+
+    /// Changes what the empty field shows.
+    pub fn set_placeholder(&mut self, placeholder: impl Into<SharedString>) {
+        self.placeholder = placeholder.into();
     }
 
     pub fn focus(&self, window: &mut Window) {

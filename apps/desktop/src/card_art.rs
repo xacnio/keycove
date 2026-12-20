@@ -2,10 +2,11 @@
 //! Everything is drawn from the number itself (see `cards`), offline.
 
 use keycove_i18n::t;
-use crate::cards::{self, Info, Network};
+use crate::cards::{self, Network};
 use crate::theme::{self, MONO};
 use gpui::prelude::*;
-use gpui::{AnyElement, FontWeight, Hsla, Pixels, div, hsla, linear_color_stop, linear_gradient, rgb};
+use gpui::{AnyElement, FontWeight, Hsla, Pixels, div, hsla, linear_color_stop, linear_gradient};
+use crate::theme::rgb;
 use crate::theme::px;
 
 /// What is printed on the card.
@@ -71,64 +72,12 @@ fn white(alpha: f32) -> Hsla {
     hsla(0., 0., 1., alpha)
 }
 
-/// The bank's colour, or one picked from the title.
-fn base(issuer: Option<&str>, title: &str) -> Hsla {
-    match issuer.and_then(cards::bank_color) {
-        Some(color) => rgb(color).into(),
-        None => hsla(theme::hue_of(title), 0.32, 0.42, 1.),
-    }
-}
-
-fn shade(color: Hsla, lightness: f32) -> Hsla {
-    Hsla { s: (color.s * 0.85).min(0.75), l: lightness, a: 1., ..color }
-}
-
-fn background(color: Hsla) -> gpui::Background {
-    let top = shade(color, (color.l * 0.72).clamp(0.2, 0.34));
-    let bottom = shade(color, (color.l * 0.32).clamp(0.08, 0.15));
-    linear_gradient(135., linear_color_stop(top, 0.), linear_color_stop(bottom, 1.))
-}
-
-/// `•••• •••• •••• 4242`, or the whole number when revealed.
-fn printed_number(digits: &str, reveal: bool) -> String {
-    if digits.is_empty() {
-        return "•••• •••• •••• ••••".into();
-    }
-    let formatted = cards::format(digits);
-    if reveal || digits.len() <= 4 {
-        return formatted;
-    }
-    let keep = digits.len() - 4;
-    let mut seen = 0;
-    formatted
-        .chars()
-        .map(|c| {
-            if c.is_ascii_digit() {
-                seen += 1;
-                if seen <= keep { '•' } else { c }
-            } else {
-                c
-            }
-        })
-        .collect()
-}
-
-/// What the card is, in one line: "Maximum · Kredi kartı · Ticari".
-fn product_line(info: &Info) -> String {
-    let mut parts: Vec<&str> = Vec::new();
-    if let Some(product) = info.product {
-        parts.push(product);
-    }
-    if let Some(kind) = info.kind {
-        parts.push(kind.label());
-    }
-    if info.business {
-        parts.push(t("Business"));
-    }
-    if info.virtual_only {
-        parts.push(t("Virtual"));
-    }
-    parts.join(" · ")
+/// The card's painted background: the bank's colour (or one picked from the title) as a
+/// diagonal gradient, the same colours the phones paint (`keycove_core::tint::card_colors`).
+fn background(issuer: Option<&str>, title: &str) -> gpui::Background {
+    let colors = keycove_core::tint::card_colors(issuer, title);
+    let paint = |color: u32| -> Hsla { gpui::rgb(color).into() };
+    linear_gradient(135., linear_color_stop(paint(colors.top), 0.), linear_color_stop(paint(colors.bottom), 1.))
 }
 
 /// The full-size card.
@@ -141,7 +90,6 @@ pub fn face(face: Face, width: f32) -> AnyElement {
     info.virtual_only = face.virtual_only.unwrap_or(info.virtual_only);
     let k = width / 360.;
     let s = move |value: f32| -> Pixels { px(value * k) };
-    let color = base(info.issuer, face.title);
     let caption = |text: &'static str| div().text_size(s(8.5)).font_weight(FontWeight::MEDIUM).text_color(white(0.5)).child(text);
 
     let top = div()
@@ -162,11 +110,11 @@ pub fn face(face: Face, width: f32) -> AnyElement {
                         .text_color(white(0.95))
                         .child(info.issuer.unwrap_or(if digits.len() >= 6 { t("Card") } else { "" }).to_owned()),
                 )
-                .child(div().text_size(s(10.5)).text_color(white(0.62)).child(product_line(&info))),
+                .child(div().text_size(s(10.5)).text_color(white(0.62)).child(info.product_line())),
         )
         .child(contactless(k));
 
-    let groups = printed_number(&digits, face.reveal);
+    let groups = cards::printed_number(&digits, "", face.reveal);
     let printed = div()
         .flex()
         .gap(s(11.))
@@ -184,8 +132,7 @@ pub fn face(face: Face, width: f32) -> AnyElement {
         .children(reveal);
 
     // An expired card's date is printed in red, with the caption saying so.
-    let expired = cards::parse_expiry(face.expiry)
-        .is_some_and(|expiry| cards::expiry_state(expiry, cards::this_month()) == cards::Expiry::Expired);
+    let expired = cards::expiry_of(face.expiry) == Some(cards::Expiry::Expired);
     let holder = if face.holder.is_empty() { t("FULL NAME").to_owned() } else { face.holder.to_uppercase() };
     let expiry = if face.expiry.is_empty() { t("MM/YY").to_owned() } else { face.expiry.to_owned() };
     let bottom = div()
@@ -254,7 +201,7 @@ pub fn face(face: Face, width: f32) -> AnyElement {
         .flex_shrink_0()
         .rounded(s(14.))
         .overflow_hidden()
-        .bg(background(color))
+        .bg(background(info.issuer, face.title))
         .border_1()
         .border_color(white(0.09))
         .px(s(22.))
@@ -283,7 +230,6 @@ pub fn back(number: &str, title: &str, values: Vec<BackValue>, width: f32) -> An
     let info = cards::lookup(number);
     let k = width / 360.;
     let s = move |value: f32| -> Pixels { px(value * k) };
-    let color = base(info.issuer, title);
     // A white box holding a secret, its caption above and its buttons beside it.
     let value_box = |value: BackValue, signature: bool| {
         let code = div()
@@ -339,7 +285,7 @@ pub fn back(number: &str, title: &str, values: Vec<BackValue>, width: f32) -> An
         .flex_shrink_0()
         .rounded(s(14.))
         .overflow_hidden()
-        .bg(background(color))
+        .bg(background(info.issuer, title))
         .border_1()
         .border_color(white(0.09))
         .pt(s(18.))
@@ -385,23 +331,21 @@ pub fn card_button(id: impl Into<gpui::SharedString>, glyph: &str) -> gpui::Stat
         .child(gpui::svg().path(format!("icons/{glyph}.svg")).size(px(14.)).text_color(white(0.85)))
 }
 
-/// A small card for lists: the bank's colour and the network mark.
-pub fn thumbnail(issuer: Option<&str>, network: Option<Network>, title: &str, width: f32) -> AnyElement {
-    let k = width / 38.;
+/// A card as a square tile, the size of the list's other tiles: the bank's colours with the
+/// network's mark in the middle, so a card doesn't widen its row.
+pub fn square_thumbnail(issuer: Option<&str>, network: Option<Network>, title: &str, size: f32) -> AnyElement {
     div()
-        .w(px(width))
-        .h(px(width / RATIO))
+        .size(px(size))
         .flex_shrink_0()
-        .rounded(px(4. * k))
+        .rounded(px(size * 0.25))
         .overflow_hidden()
-        .bg(background(base(issuer, title)))
+        .bg(background(issuer, title))
         .border_1()
         .border_color(white(0.1))
         .flex()
-        .items_end()
-        .justify_end()
-        .p(px(3. * k))
-        .children(network.map(|network| mark(network, 0.36 * k)))
+        .items_center()
+        .justify_center()
+        .children(network.map(|network| mark(network, size / 70.)))
         .into_any_element()
 }
 

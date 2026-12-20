@@ -95,7 +95,7 @@ pub struct PairedBrowser {
 }
 
 fn paired_path() -> std::path::PathBuf {
-    crate::store::data_dir().join("browsers.json")
+    crate::store::app_dir().join("browsers.json")
 }
 
 pub fn paired() -> Vec<PairedBrowser> {
@@ -174,7 +174,7 @@ pub fn register_native_host() -> Result<(), String> {
         "type": "stdio",
         "allowed_origins": [format!("chrome-extension://{}/", EXTENSION_ID.trim())],
     });
-    let manifest_path = crate::store::data_dir().join("native-host.json");
+    let manifest_path = crate::store::app_dir().join("native-host.json");
     std::fs::write(&manifest_path, serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?)
         .map_err(|error| error.to_string())?;
     #[cfg(windows)]

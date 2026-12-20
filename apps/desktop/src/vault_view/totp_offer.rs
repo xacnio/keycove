@@ -12,14 +12,12 @@ use super::VaultView;
 use super::bridge_api::TotpTarget;
 use crate::theme::{self, accent, accent_text, DANGER, DIM, LINE, LINE_STRONG, MUTE, TEXT, WARN, icon, primary_button, px};
 use gpui::prelude::*;
-use gpui::{
-    AnyElement, Bounds, Context, Entity, FontWeight, MouseButton, SharedString, Subscription, TitlebarOptions,
-    WeakEntity, Window, WindowBounds, WindowControlArea, WindowOptions, div, point, rgb, rgba, size,
-};
+use gpui::{AnyElement, Bounds, Context, Entity, FontWeight, MouseButton, SharedString, Subscription, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowControlArea, WindowOptions, div, point, rgba, size};
+use crate::theme::rgb;
 use gpui_component::input::{Input, InputState};
 use keycove_core::model::{BackupCode, host_of, registrable_domain, site_name};
 use keycove_core::{ItemId, SecretString};
-use keycove_core::totp::{Totp, unix_seconds};
+use keycove_core::totp::{Totp, group_code, unix_seconds};
 use std::time::{Duration, Instant};
 
 /// Unanswered offers close by themselves after this long: long enough to finish the setup.
@@ -78,9 +76,8 @@ impl TotpOffer {
                 None => Err(t("Paste backup codes").into()),
             }
         } else {
-            // A copy goes in (through its setup link, which carries every setting), so the key
-            // is still here to try another choice if saving fails.
-            let Some(totp) = self.totp.as_ref().and_then(|totp| Totp::from_uri(&totp.to_uri()).ok()) else {
+            // A copy goes in, so the key is still here to try another choice if saving fails.
+            let Some(totp) = self.totp.as_ref().map(Totp::duplicate) else {
                 return;
             };
             let chosen = self.chosen;
@@ -112,7 +109,7 @@ impl TotpOffer {
         let Some(totp) = self.totp.as_ref() else {
             return div().into_any_element();
         };
-        let code = totp.code_now().map(|code| group_digits(&code)).unwrap_or_default();
+        let code = totp.code_now().map(|code| group_code(&code)).unwrap_or_default();
         let remaining = totp.remaining_at(unix_seconds());
         let copied = self.copied.is_some_and(|at| at.elapsed() < Duration::from_secs(2));
         theme::well()
@@ -218,19 +215,6 @@ impl TotpOffer {
     }
 }
 
-/// "482913" → "482 913", "12345678" → "1234 5678".
-fn group_digits(code: &str) -> String {
-    let half = if code.len() == 8 { 4 } else { 3 };
-    let mut grouped = String::new();
-    for (index, digit) in code.chars().enumerate() {
-        if index > 0 && index % half == 0 {
-            grouped.push(' ');
-        }
-        grouped.push(digit);
-    }
-    grouped
-}
-
 impl Render for TotpOffer {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Everything but the close button moves the window.
@@ -331,7 +315,7 @@ impl Render for TotpOffer {
                         self.icon
                             .as_deref()
                             .and_then(|icon| crate::site_icon::tile(icon, 36.))
-                            .unwrap_or_else(|| theme::monogram(&site_name(&self.url), 36.)),
+                            .unwrap_or_else(|| theme::monogram(keycove_core::ItemKind::Login, &site_name(&self.url), 36.)),
                     )
                     .child(
                         div()
@@ -517,11 +501,12 @@ impl VaultView {
             show: true,
             ..Default::default()
         };
+        self.refresh_capture(cx);
         let vault = cx.entity().downgrade();
         let mut made = None;
         let opened = cx.open_window(options, |window, cx| {
             crate::platform::dark_frame(window);
-            crate::platform::exclude_from_capture(window);
+            crate::platform::apply_capture_protection(window);
             crate::platform::keep_on_top(window);
             crate::platform::hide_window_buttons(window);
             let codes_input = cx.new(|cx| {
@@ -580,17 +565,5 @@ impl VaultView {
             }
             Err(error) => self.notify_toast(tr!("Couldn’t open the 2FA window: {error}", error), cx),
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::group_digits;
-
-    #[test]
-    fn groups_codes_for_reading() {
-        assert_eq!(group_digits("482913"), "482 913");
-        assert_eq!(group_digits("12345678"), "1234 5678");
-        assert_eq!(group_digits("1234567"), "123 456 7");
     }
 }

@@ -7,7 +7,8 @@ use keycove_i18n::{t, tr};
 use super::{VaultView, group};
 use crate::theme::{self, DIM, MUTE, icon, icon_button, one_line, px};
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, FontWeight, PathPromptOptions, SharedString, Window, div, rgb};
+use gpui::{AnyElement, Context, FontWeight, PathPromptOptions, SharedString, Window, div};
+use crate::theme::rgb;
 use keycove_core::model::{Attachment, ItemKind};
 use keycove_core::ItemId;
 use keycove_core::vault::files::MAX_FILE_SIZE;
@@ -307,9 +308,7 @@ pub(crate) fn add_file_item(
     vault.add_file_item(title, name, bytes, notes)
 }
 
+/// For the list's icon only, by the name (`keycove_core::files::kind_of`).
 fn is_image(name: &str) -> bool {
-    let lower = name.to_lowercase();
-    [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".heic", ".tif", ".tiff"]
-        .iter()
-        .any(|ext| lower.ends_with(ext))
+    keycove_core::files::kind_of(name, &[]) == keycove_core::files::FileKind::Image
 }

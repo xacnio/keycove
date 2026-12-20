@@ -5,7 +5,8 @@
 use super::VaultView;
 use crate::theme::{self, px, DANGER, DIM, icon};
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, FontWeight, MouseButton, div, relative, rgb, rgba};
+use gpui::{AnyElement, Context, FontWeight, MouseButton, div, linear_color_stop, linear_gradient, relative};
+use crate::theme::rgb;
 use keycove_i18n::t;
 
 impl VaultView {
@@ -18,13 +19,23 @@ impl VaultView {
             .max_w(relative(0.94))
             .h(relative(0.9))
             .max_h(px(900.))
+            .relative()
             .flex()
             .flex_col()
-            .rounded(px(14.))
+            .rounded(px(16.))
             .overflow_hidden()
-            .bg(rgb(theme::PANEL))
+            // Frosted more than the window behind, so the pane stands apart from it.
+            .backdrop_blur(px(PANE_BLUR))
+            // A pane of glass, like the lock screen's: translucent, so the frosted backdrop behind
+            // shows through it. Nothing is layered inside it: GPUI does not clip children to the
+            // rounded corners, so a sheen or edge light would show square past them.
+            .bg(linear_gradient(
+                180.,
+                linear_color_stop(theme::sheen(0.085), 0.),
+                linear_color_stop(theme::sheen(0.04), 1.),
+            ))
             .border_1()
-            .border_color(theme::edge())
+            .border_color(theme::ink(0.14))
             .shadow(theme::popover_shadow())
             .child(editor);
         let ask = self.discard_ask.then(|| self.render_discard_ask(cx));
@@ -34,7 +45,6 @@ impl VaultView {
                 .absolute()
                 .inset_0()
                 .occlude()
-                .bg(rgba(0x0000008c))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -49,6 +59,23 @@ impl VaultView {
                         }
                     }
                 }))
+                // The vault behind, really out of focus (a backdrop blur of what is drawn there)
+                // under a dark veil. It reaches up over the title bar too, which turns clear
+                // while this is open, so the whole window is frosted, as on the lock screen.
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(-40.))
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .backdrop_blur(px(BLUR))
+                        .bg(linear_gradient(
+                            180.,
+                            linear_color_stop(theme::alpha(theme::BG, 0.30), 0.),
+                            linear_color_stop(theme::alpha(theme::BG, 0.50), 1.),
+                        )),
+                )
                 .child(crate::motion::enter(dialog, gpui::ElementId::Name(format!("editor-{}", key.0).into()), 10.))
                 .children(ask)
                 .into_any_element(),
@@ -57,14 +84,10 @@ impl VaultView {
 
     /// "Discard your changes?" over the form.
     fn render_discard_ask(&self, cx: &mut Context<Self>) -> AnyElement {
-        let dialog = div()
+        let dialog = theme::float_pane()
             .w(px(380.))
             .rounded(px(12.))
             .p(px(22.))
-            .bg(rgb(theme::PANEL))
-            .border_1()
-            .border_color(theme::edge())
-            .shadow(theme::popover_shadow())
             .flex()
             .flex_col()
             .items_center()
@@ -107,11 +130,20 @@ impl VaultView {
                             })),
                     )
                     .child(
-                        theme::secondary_button("discard-yes")
+                        // Built here rather than from `secondary_button`: its hover can't be set twice.
+                        theme::tabbable(div().id("discard-yes"))
                             .flex_1()
                             .h(px(36.))
+                            .rounded(px(7.))
+                            .flex()
+                            .items_center()
                             .justify_center()
+                            .cursor_pointer()
+                            .border_1()
+                            .border_color(theme::alpha(DANGER, 0.30))
                             .bg(theme::alpha(DANGER, 0.16))
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(DANGER))
                             .hover(|style| style.bg(theme::alpha(DANGER, 0.26)))
                             .child(t("Discard"))
@@ -122,7 +154,7 @@ impl VaultView {
             .id("discard-ask")
             .absolute()
             .inset_0()
-            .bg(rgba(0x00000066))
+            .child(theme::veil(true))
             .flex()
             .items_center()
             .justify_center()
@@ -135,6 +167,11 @@ impl VaultView {
             .into_any_element()
     }
 }
+
+/// How far the vault behind the form is out of focus.
+const BLUR: f32 = 14.;
+/// How much more the glass pane itself blurs what is behind it.
+const PANE_BLUR: f32 = 26.;
 
 /// The form's entity number, for its window's entrance animation.
 struct SharedKey(u64);

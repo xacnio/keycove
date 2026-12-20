@@ -528,6 +528,14 @@
    "url": "https://github.com/RustCrypto/hashes"
   },
   {
+   "name": "blake2b_simd",
+   "versions": [
+    "1.0.5"
+   ],
+   "license": "MIT",
+   "url": "https://github.com/oconnor663/blake2_simd"
+  },
+  {
    "name": "block",
    "versions": [
     "0.1.6"
@@ -543,6 +551,14 @@
    ],
    "license": "MIT OR Apache-2.0",
    "url": "https://github.com/RustCrypto/utils"
+  },
+  {
+   "name": "block-modes",
+   "versions": [
+    "0.9.1"
+   ],
+   "license": "MIT OR Apache-2.0",
+   "url": "https://crates.io/crates/block-modes"
   },
   {
    "name": "block-padding",
@@ -846,6 +862,15 @@
    ],
    "license": "MIT OR Apache-2.0",
    "url": "https://github.com/tkaitchuck/constrandom"
+  },
+  {
+   "name": "constant_time_eq",
+   "versions": [
+    "0.4.2",
+    "0.6.2"
+   ],
+   "license": "CC0-1.0 OR MIT-0 OR Apache-2.0",
+   "url": "https://codeberg.org/cesarb/constant_time_eq"
   },
   {
    "name": "convert_case",
@@ -2239,6 +2264,14 @@
    "url": "https://github.com/rust-bitcoin/hex-conservative"
   },
   {
+   "name": "hex-literal",
+   "versions": [
+    "1.1.0"
+   ],
+   "license": "MIT OR Apache-2.0",
+   "url": "https://github.com/RustCrypto/utils"
+  },
+  {
    "name": "hexf-parse",
    "versions": [
     "0.2.1"
@@ -2618,6 +2651,14 @@
    ],
    "license": "Apache-2.0 OR MIT",
    "url": "https://github.com/RustCrypto/sponges"
+  },
+  {
+   "name": "keepass",
+   "versions": [
+    "0.18.9"
+   ],
+   "license": "MIT",
+   "url": "https://github.com/sseemayer/keepass-rs"
   },
   {
    "name": "kem",
@@ -3875,7 +3916,8 @@
   {
    "name": "quick-xml",
    "versions": [
-    "0.41.0"
+    "0.41.0",
+    "0.42.0"
    ],
    "license": "MIT",
    "url": "https://github.com/tafia/quick-xml"
@@ -4163,6 +4205,14 @@
    "url": "https://github.com/rusqlite/rusqlite"
   },
   {
+   "name": "rust-argon2",
+   "versions": [
+    "3.0.0"
+   ],
+   "license": "MIT/Apache-2.0",
+   "url": "https://github.com/sru-systems/rust-argon2"
+  },
+  {
    "name": "rust-embed",
    "versions": [
     "8.14.0"
@@ -4296,7 +4346,8 @@
   {
    "name": "salsa20",
    "versions": [
-    "0.10.2"
+    "0.10.2",
+    "0.11.0"
    ],
    "license": "MIT OR Apache-2.0",
    "url": "https://github.com/RustCrypto/stream-ciphers"
@@ -4388,6 +4439,14 @@
    ],
    "license": "Apache-2.0 OR MIT",
    "url": "https://github.com/RustCrypto/formats/tree/master/sec1"
+  },
+  {
+   "name": "secrecy",
+   "versions": [
+    "0.10.3"
+   ],
+   "license": "Apache-2.0 OR MIT",
+   "url": "https://github.com/iqlusioninc/crates/tree/main/secrecy"
   },
   {
    "name": "secret-service",
@@ -5308,6 +5367,22 @@
    ],
    "license": "MIT OR Apache-2.0",
    "url": "https://github.com/harfbuzz/ttf-parser"
+  },
+  {
+   "name": "twofish",
+   "versions": [
+    "0.8.0"
+   ],
+   "license": "MIT OR Apache-2.0",
+   "url": "https://github.com/RustCrypto/block-ciphers"
+  },
+  {
+   "name": "typed-path",
+   "versions": [
+    "0.13.0"
+   ],
+   "license": "MIT OR Apache-2.0",
+   "url": "https://github.com/chipsenkbeil/typed-path"
   },
   {
    "name": "typeid",
@@ -6401,6 +6476,14 @@
    ],
    "license": "Unicode-3.0",
    "url": "https://github.com/unicode-org/icu4x"
+  },
+  {
+   "name": "zip",
+   "versions": [
+    "9.10.0"
+   ],
+   "license": "MIT",
+   "url": "https://github.com/zip-rs/zip2"
   },
   {
    "name": "zlib-rs",

@@ -1,14 +1,15 @@
 //! Fields of one's own, for any kind: a name, a value and how the value is kept (shown, hidden,
 //! several lines, an address). Added from a menu under the form, each with a button to drop it.
 
-use keycove_i18n::{t, tr};
+use keycove_i18n::t;
 use super::Editor;
 use crate::theme::{self, accent_text, DIM, MUTE, icon, icon_button, px};
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Entity, FontWeight, SharedString, Window, div, rgb};
+use gpui::{AnyElement, Context, Entity, FontWeight, SharedString, Window, div};
+use crate::theme::rgb;
 use gpui_component::input::{Input, InputState};
-use keycove_core::SecretString;
-use keycove_core::model::{CustomField, FieldKind};
+use keycove_core::editor::FieldForm;
+use keycove_core::model::FieldKind;
 
 pub(super) struct CustomRow {
     /// Stays with the row as others come and go, for its element ids.
@@ -27,7 +28,7 @@ impl CustomRow {
 
 impl Editor {
     /// Adds a field. With a name and value when the item already had it.
-    pub(super) fn add_custom(&mut self, kind: FieldKind, field: Option<&CustomField>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn add_custom(&mut self, kind: FieldKind, field: Option<&FieldForm>, window: &mut Window, cx: &mut Context<Self>) {
         let name = cx.new(|cx| {
             let mut state = InputState::new(window, cx).placeholder(t("Field name"));
             if let Some(field) = field {
@@ -40,7 +41,7 @@ impl Editor {
             let state = if kind.multiline() { state.auto_grow(2, 12) } else { state.masked(kind.hidden()) };
             let mut state = state.placeholder(placeholder(kind));
             if let Some(field) = field {
-                state.set_value(field.value.expose().to_owned(), window, cx);
+                state.set_value(field.value.clone(), window, cx);
             }
             state
         });
@@ -58,28 +59,22 @@ impl Editor {
         cx.notify();
     }
 
-    /// The fields as typed; rows left empty are dropped. Fails on a value that does not fit its
-    /// kind (an e-mail address without @).
-    pub(super) fn custom_fields(&self, cx: &Context<Self>) -> Result<Vec<CustomField>, String> {
-        let mut fields = Vec::new();
-        for row in &self.custom {
-            let name = row.name.read(cx).value().trim().to_owned();
-            let value = zeroize::Zeroizing::new(row.value.read(cx).value().to_string());
-            let value = if row.kind.multiline() { value.trim_end().to_owned() } else { value.trim().to_owned() };
-            if name.is_empty() && value.is_empty() {
-                continue;
-            }
-            let name = if name.is_empty() { row.kind.label().to_owned() } else { name };
-            if let Some(problem) = row.kind.check(&value) {
-                return Err(tr!("{name}: {problem}.", name, problem));
-            }
-            fields.push(CustomField {
-                name,
-                value: SecretString::from_string(value),
+    /// The fields as typed, empty rows too: saving drops those and checks the rest
+    /// (`keycove_core::editor::check_field`), naming a bad one by its place here.
+    pub(super) fn custom_fields(&self, cx: &gpui::App) -> Vec<FieldForm> {
+        self.custom
+            .iter()
+            .map(|row| FieldForm {
+                name: row.name.read(cx).value().to_string(),
+                value: row.value.read(cx).value().to_string(),
                 kind: row.kind,
-            });
-        }
-        Ok(fields)
+            })
+            .collect()
+    }
+
+    /// The value input of the `index`th own field.
+    pub(super) fn custom_value_input(&self, index: usize) -> Option<Entity<InputState>> {
+        self.custom.get(index).map(|row| row.value.clone())
     }
 
     /// The fields, then the button that adds one and, open, its menu of kinds.

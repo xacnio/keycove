@@ -36,9 +36,9 @@ pub fn dark_frame(window: &Window) {
     #[cfg(windows)]
     if let Some(hwnd) = hwnd(window) {
         use windows::Win32::Graphics::Dwm::{DWMWA_BORDER_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
-        let dark = 1i32;
+        let dark = i32::from(!crate::theme::is_light());
         // COLORREF is 0x00BBGGRR.
-        let line = crate::theme::LINE;
+        let line = crate::theme::paint(crate::theme::LINE);
         let border = ((line & 0xff) << 16) | (line & 0xff00) | ((line >> 16) & 0xff);
         // SAFETY: the values outlive the calls; the window belongs to this thread. Older Windows
         // ignores the border attribute.
@@ -55,6 +55,29 @@ pub fn dark_frame(window: &Window) {
                 std::ptr::from_ref(&border).cast(),
                 size_of_val(&border) as u32,
             );
+        }
+    }
+    let _ = window;
+}
+
+/// No frame of the system's at all: no border, no rounded corners clipping the window and no
+/// shadow, on Windows 11. For a window that draws its own shape on a see-through background.
+pub fn bare_frame(window: &Window) {
+    #[cfg(windows)]
+    if let Some(hwnd) = hwnd(window) {
+        use windows::Win32::Graphics::Dwm::{
+            DWMNCRP_DISABLED, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_NCRENDERING_POLICY, DWMWA_WINDOW_CORNER_PREFERENCE,
+            DWMWCP_DONOTROUND, DwmSetWindowAttribute,
+        };
+        let policy = DWMNCRP_DISABLED;
+        let corners = DWMWCP_DONOTROUND;
+        let border = DWMWA_COLOR_NONE;
+        // SAFETY: the values outlive the calls; the window belongs to this thread. Older Windows
+        // ignores what it does not know.
+        unsafe {
+            let _ = DwmSetWindowAttribute(hwnd, DWMWA_NCRENDERING_POLICY, std::ptr::from_ref(&policy).cast(), size_of_val(&policy) as u32);
+            let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, std::ptr::from_ref(&corners).cast(), size_of_val(&corners) as u32);
+            let _ = DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, std::ptr::from_ref(&border).cast(), size_of_val(&border) as u32);
         }
     }
     let _ = window;
@@ -109,21 +132,25 @@ fn transparency_enabled() -> bool {
     status.is_ok() && value != 0
 }
 
-/// Screenshots, screen recordings and screen sharing see a black window.
-pub fn exclude_from_capture(window: &Window) {
-    // Demo runs are for looking at (and screenshotting) the interface.
+/// Screenshots, screen recordings and screen sharing see a black window, unless the person turned
+/// the protection off for now (`capture::allowed`). Called as each window opens and again on
+/// every window when the choice changes or runs out.
+pub fn apply_capture_protection(window: &Window) {
+    // Demo runs are for looking at (and screenshotting) the interface, unless
+    // `KEYCOVE_DEMO_PROTECT` asks to see the protection itself.
     #[cfg(debug_assertions)]
-    if crate::demo::enabled() {
+    if crate::demo::enabled() && std::env::var_os("KEYCOVE_DEMO_PROTECT").is_none() {
         return;
     }
     #[cfg(windows)]
     if let Some(hwnd) = hwnd(window) {
         use windows::Win32::UI::WindowsAndMessaging::{
-            SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE,
+            SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
         };
+        let affinity = if crate::capture::allowed() { WDA_NONE } else { WDA_EXCLUDEFROMCAPTURE };
         // SAFETY: the window belongs to this thread.
         unsafe {
-            let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+            let _ = SetWindowDisplayAffinity(hwnd, affinity);
         }
     }
     let _ = window;
@@ -174,12 +201,207 @@ pub struct Placement {
     rect: [i32; 4],
 }
 
-/// Works out the physical position and size for `bounds` (logical pixels). GPUI opens pop-up
-/// windows at the system's default size on Windows, so they are placed by hand.
-pub fn placement(window: &Window, bounds: gpui::Bounds<gpui::Pixels>) -> Option<Placement> {
+/// Where a pop-up window opens: the logical bounds to open it with (GPUI's, on the display it
+/// belongs on) and, on Windows, the physical rectangle worked out from that display's own work
+/// area and scale, which [`placement`] then takes as it is.
+#[derive(Clone, Copy, Debug)]
+pub struct Spot {
+    pub bounds: gpui::Bounds<gpui::Pixels>,
+    pub physical: Option<[i32; 4]>,
+}
+
+/// Where a window `size` big (logical pixels) goes on `display`: in its work area (the screen
+/// without the taskbar, the Dock or the menu bar), `margin` logical pixels in from its edges,
+/// `anchor` of the way across and down the room left over (0, ½ or 1 each: left or top, middle,
+/// right or bottom).
+///
+/// Windows: the monitor's work area in physical pixels, at that monitor's own scale, with room
+/// kept for auto-hidden taskbars. macOS: the screen's visible frame. Elsewhere: the display's
+/// bounds.
+pub fn spot_on(display: &dyn gpui::PlatformDisplay, size: gpui::Size<gpui::Pixels>, anchor: (f32, f32), margin: f32) -> Spot {
+    let logical = [f32::from(size.width), f32::from(size.height)];
+    let to_bounds = |[x, y, width, height]: [f32; 4]| gpui::Bounds::new(gpui::point(gpui::px(x), gpui::px(y)), gpui::size(gpui::px(width), gpui::px(height)));
+    #[cfg(windows)]
+    if let Some((work, scale)) = work_area(display.bounds()) {
+        let rect = spot(work.map(|value| value as f32), scale, logical, anchor, margin);
+        return Spot { bounds: to_bounds(rect.map(|value| value / scale)), physical: Some(rect.map(|value| value.round() as i32)) };
+    }
+    #[cfg(target_os = "macos")]
+    let area = visible_frame(display);
+    #[cfg(not(target_os = "macos"))]
+    let area: Option<[f32; 4]> = None;
+    let area = area.unwrap_or_else(|| {
+        let bounds = display.bounds();
+        [bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height].map(f32::from)
+    });
+    Spot { bounds: to_bounds(spot(area, 1., logical, anchor, margin)), physical: None }
+}
+
+/// The rectangle (x, y, width, height) for a window `size` logical pixels big in `area`, whose
+/// units are `scale` to the logical pixel (physical pixels on Windows). `margin` and `anchor` are
+/// [`spot_on`]'s. A window with no room for the margins keeps what room there is on both sides;
+/// one bigger than the area keeps to its top-left corner.
+fn spot(area: [f32; 4], scale: f32, size: [f32; 2], anchor: (f32, f32), margin: f32) -> [f32; 4] {
+    let [x, y, width, height] = area;
+    let (window_width, window_height) = (size[0] * scale, size[1] * scale);
+    let along = |start: f32, room: f32, length: f32, at: f32| {
+        let spare = (room - length).max(0.);
+        let margin = (margin * scale).min(spare / 2.);
+        start + margin + (spare - 2. * margin) * at.clamp(0., 1.)
+    };
+    [along(x, width, window_width, anchor.0), along(y, height, window_height, anchor.1), window_width, window_height]
+}
+
+/// The work area (left, top, width, height in physical pixels) and scale of the monitor GPUI
+/// places at `display`: the one whose top-left corner, divided by its own scale, is that
+/// display's origin.
+#[cfg(windows)]
+fn work_area(display: gpui::Bounds<gpui::Pixels>) -> Option<([i32; 4], f32)> {
+    use windows::Win32::Foundation::{BOOL, LPARAM, RECT};
+    use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO};
+    use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+    unsafe extern "system" fn collect(monitor: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> BOOL {
+        // SAFETY: `data` is the vector below, alive for the whole enumeration.
+        unsafe { (*(data.0 as *mut Vec<HMONITOR>)).push(monitor) };
+        BOOL(1)
+    }
+    let mut monitors: Vec<HMONITOR> = Vec::new();
+    // SAFETY: the callback only pushes onto `monitors`, which outlives the call.
+    unsafe {
+        let _ = EnumDisplayMonitors(HDC::default(), None, Some(collect), LPARAM(&mut monitors as *mut Vec<HMONITOR> as isize));
+    }
+    let (x, y) = (f32::from(display.origin.x), f32::from(display.origin.y));
+    monitors.into_iter().find_map(|monitor| {
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let (mut dpi_x, mut dpi_y) = (96u32, 96u32);
+        // SAFETY: plain queries; the struct is sized as Windows expects.
+        unsafe {
+            if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+                return None;
+            }
+            let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y);
+        }
+        let scale = dpi_x.max(1) as f32 / 96.;
+        let full = info.rcMonitor;
+        let here = (full.left as f32 / scale - x).abs() < 2. && (full.top as f32 / scale - y).abs() < 2.;
+        here.then(|| {
+            let mut work = [info.rcWork.left, info.rcWork.top, info.rcWork.right, info.rcWork.bottom];
+            for (edge, thickness) in hidden_taskbars(full) {
+                work = keep_clear([full.left, full.top, full.right, full.bottom], work, edge, thickness);
+            }
+            ([work[0], work[1], work[2] - work[0], work[3] - work[1]], scale)
+        })
+    })
+}
+
+/// A screen edge, as Windows numbers them for taskbars (`ABE_LEFT`…`ABE_BOTTOM`).
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Edge {
+    Left,
+    Top,
+    Right,
+    Bottom,
+}
+
+/// The auto-hidden taskbars on `monitor`'s edges and how thick each is (physical pixels). Hidden,
+/// a taskbar leaves the work area whole, yet it slides out over whatever is at its edge.
+#[cfg(windows)]
+fn hidden_taskbars(monitor: windows::Win32::Foundation::RECT) -> Vec<(Edge, i32)> {
+    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::UI::Shell::{ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_GETAUTOHIDEBAREX, APPBARDATA, SHAppBarMessage};
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+    let mut found = Vec::new();
+    for (edge, code) in [(Edge::Left, ABE_LEFT), (Edge::Top, ABE_TOP), (Edge::Right, ABE_RIGHT), (Edge::Bottom, ABE_BOTTOM)] {
+        let mut data = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, uEdge: code, rc: monitor, ..Default::default() };
+        let mut bar = RECT::default();
+        // SAFETY: plain queries; the struct is sized as Windows expects.
+        let shown = unsafe {
+            let handle = SHAppBarMessage(ABM_GETAUTOHIDEBAREX, &mut data);
+            handle != 0 && GetWindowRect(HWND(handle as *mut _), &mut bar).is_ok()
+        };
+        if shown {
+            let thickness = match edge {
+                Edge::Left | Edge::Right => bar.right - bar.left,
+                Edge::Top | Edge::Bottom => bar.bottom - bar.top,
+            };
+            found.push((edge, thickness));
+        }
+    }
+    found
+}
+
+/// `work` (left, top, right, bottom) with `thickness` kept free along `edge` of `monitor`, as far
+/// as the work area does not already leave it. A thickness that is none (or half the screen or
+/// more, which no taskbar is) changes nothing.
+#[cfg(any(windows, test))]
+fn keep_clear(monitor: [i32; 4], mut work: [i32; 4], edge: Edge, thickness: i32) -> [i32; 4] {
+    let [left, top, right, bottom] = monitor;
+    let across = match edge {
+        Edge::Left | Edge::Right => right - left,
+        Edge::Top | Edge::Bottom => bottom - top,
+    };
+    if thickness <= 0 || thickness * 2 >= across {
+        return work;
+    }
+    match edge {
+        Edge::Left => work[0] = work[0].max(left + thickness),
+        Edge::Top => work[1] = work[1].max(top + thickness),
+        Edge::Right => work[2] = work[2].min(right - thickness),
+        Edge::Bottom => work[3] = work[3].min(bottom - thickness),
+    }
+    work
+}
+
+/// macOS: the visible frame of the screen behind `display` (without the menu bar and the Dock),
+/// as x, y, width, height from the screen's top-left corner: how GPUI places a window on it.
+#[cfg(target_os = "macos")]
+fn visible_frame(display: &dyn gpui::PlatformDisplay) -> Option<[f32; 4]> {
+    use objc::runtime::Object;
+    use objc::{class, msg_send, sel, sel_impl};
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Rect {
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+    }
+    let wanted = u32::from(display.id());
+    // SAFETY: AppKit queries on the main thread; every object is the screens' own.
+    unsafe {
+        let screens: *mut Object = msg_send![class!(NSScreen), screens];
+        let count: usize = msg_send![screens, count];
+        let key: *mut Object = msg_send![class!(NSString), stringWithUTF8String: c"NSScreenNumber".as_ptr()];
+        for index in 0..count {
+            let screen: *mut Object = msg_send![screens, objectAtIndex: index];
+            let description: *mut Object = msg_send![screen, deviceDescription];
+            let number: *mut Object = msg_send![description, objectForKey: key];
+            if number.is_null() {
+                continue;
+            }
+            let id: u32 = msg_send![number, unsignedIntValue];
+            if id != wanted {
+                continue;
+            }
+            let frame: Rect = msg_send![screen, frame];
+            let visible: Rect = msg_send![screen, visibleFrame];
+            // AppKit counts up from the bottom; GPUI places windows from the screen's top.
+            let top = (frame.y + frame.height) - (visible.y + visible.height);
+            return Some([(visible.x - frame.x) as f32, top as f32, visible.width as f32, visible.height as f32]);
+        }
+    }
+    None
+}
+
+/// Works out the physical position and size for `spot`: its physical rectangle when it has one,
+/// else its logical bounds at the window's scale. GPUI opens pop-up windows at the system's
+/// default size on Windows, so they are placed by hand.
+pub fn placement(window: &Window, spot: Spot) -> Option<Placement> {
     let scale = window.scale_factor();
     let physical = |value: gpui::Pixels| (f32::from(value) * scale).round() as i32;
-    let rect = [physical(bounds.origin.x), physical(bounds.origin.y), physical(bounds.size.width), physical(bounds.size.height)];
+    let bounds = spot.bounds;
+    let rect = spot.physical.unwrap_or_else(|| [physical(bounds.origin.x), physical(bounds.origin.y), physical(bounds.size.width), physical(bounds.size.height)]);
     #[cfg(windows)]
     return hwnd(window).map(|hwnd| Placement { hwnd, rect });
     #[cfg(target_os = "macos")]
@@ -204,6 +426,14 @@ pub fn place(placement: Placement, activate: bool) {
         // SAFETY: the window belongs to this thread; it moves, shows and may take the focus.
         unsafe {
             let _ = SetWindowPos(placement.hwnd, None, x, y, width, height, flags);
+            // Moved onto a display with another scale, Windows resized it for that scale
+            // (WM_DPICHANGED), on top of a rectangle already worked out for it: put it back.
+            let mut now = windows::Win32::Foundation::RECT::default();
+            if windows::Win32::UI::WindowsAndMessaging::GetWindowRect(placement.hwnd, &mut now).is_ok()
+                && [now.left, now.top, now.right - now.left, now.bottom - now.top] != placement.rect
+            {
+                let _ = SetWindowPos(placement.hwnd, None, x, y, width, height, flags);
+            }
             if activate {
                 let _ = SetForegroundWindow(placement.hwnd);
             }
@@ -1093,30 +1323,51 @@ pub fn unprotect(data: &[u8]) -> Result<keycove_crypto::SecretBytes, String> {
 pub fn copy_secret(text: &str, cx: &mut gpui::App) -> u32 {
     #[cfg(windows)]
     if let Some(sequence) = windows_clipboard::copy(text) {
+        PENDING_CLIPBOARD.store(sequence, std::sync::atomic::Ordering::SeqCst);
         return sequence;
     }
     cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_owned()));
     0
 }
 
-/// Empties the clipboard if it still holds what we put there.
-pub fn clear_clipboard_if_unchanged(token: u32, cx: &mut gpui::App) {
+/// The token of the last secret copied and not yet wiped (0: none), for the wipe on lock and quit.
+#[cfg(windows)]
+static PENDING_CLIPBOARD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Empties the clipboard if it still holds what we put there. Returns whether it did.
+pub fn clear_clipboard_if_unchanged(token: u32, cx: &mut gpui::App) -> bool {
+    let _ = cx;
     #[cfg(windows)]
     if token != 0 {
-        windows_clipboard::clear_if(token);
-        return;
+        use std::sync::atomic::Ordering;
+        // This copy is no longer waiting, whatever happens to it here.
+        let _ = PENDING_CLIPBOARD.compare_exchange(token, 0, Ordering::SeqCst, Ordering::SeqCst);
+        return windows_clipboard::clear_if(token);
     }
-    let _ = (token, cx);
+    let _ = token;
+    false
+}
+
+/// Wipes the last copied secret now if it is still on the clipboard: on lock and on quit.
+pub fn clear_pending_clipboard() -> bool {
+    #[cfg(windows)]
+    {
+        let token = PENDING_CLIPBOARD.swap(0, std::sync::atomic::Ordering::SeqCst);
+        if token != 0 {
+            return windows_clipboard::clear_if(token);
+        }
+    }
+    false
 }
 
 #[cfg(windows)]
 mod windows_clipboard {
-    use windows::Win32::Foundation::{HANDLE, HWND};
+    use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND};
     use windows::Win32::System::DataExchange::{
         CloseClipboard, EmptyClipboard, GetClipboardSequenceNumber, OpenClipboard,
         RegisterClipboardFormatW, SetClipboardData,
     };
-    use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
+    use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
     use windows::Win32::System::Ole::CF_UNICODETEXT;
     use windows::core::w;
     use zeroize::Zeroize;
@@ -1136,6 +1387,36 @@ mod windows_clipboard {
         }
     }
 
+    /// Opens the clipboard, waiting a little if another program has it open: a secret must not
+    /// fall back to the plain copy (which Win+V history keeps) only because of a busy moment.
+    unsafe fn open() -> bool {
+        for attempt in 0..5 {
+            if attempt > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            // SAFETY: closed again by the caller.
+            if unsafe { OpenClipboard(HWND::default()) }.is_ok() {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Zeroes and frees a block from [`global`] the clipboard did not take.
+    unsafe fn discard(block: HANDLE) {
+        let block = HGLOBAL(block.0);
+        // SAFETY: the block came from `global` and nobody else owns it.
+        unsafe {
+            let size = GlobalSize(block);
+            let target = GlobalLock(block).cast::<u8>();
+            if !target.is_null() {
+                std::ptr::write_bytes(target, 0, size);
+                let _ = GlobalUnlock(block);
+            }
+            let _ = GlobalFree(block);
+        }
+    }
+
     pub fn copy(text: &str) -> Option<u32> {
         let mut wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
         // SAFETY: each byte view covers exactly the vector it was made from.
@@ -1143,15 +1424,13 @@ mod windows_clipboard {
             unsafe { std::slice::from_raw_parts(wide.as_ptr().cast::<u8>(), wide.len() * 2) };
         let zero = 0u32.to_le_bytes();
         let result = unsafe {
-            if OpenClipboard(HWND::default()).is_err() {
+            if !open() {
                 None
             } else {
                 let _ = EmptyClipboard();
-                let text_block = global(text_bytes);
-                if let Some(block) = text_block {
-                    let _ = SetClipboardData(u32::from(CF_UNICODETEXT.0), block);
-                }
-                // Keeps the entry out of Win+V history, cloud clipboard and clipboard monitors.
+                // Keeps the entry out of Win+V history, cloud clipboard and clipboard monitors:
+                // the two "Can…" formats hold a DWORD 0, the exclusion one only has to be there
+                // (its data is ignored). Listeners hear of the change only on CloseClipboard.
                 for name in [
                     w!("ExcludeClipboardContentFromMonitorProcessing"),
                     w!("CanIncludeInClipboardHistory"),
@@ -1159,28 +1438,123 @@ mod windows_clipboard {
                 ] {
                     let format = RegisterClipboardFormatW(name);
                     if format != 0
-                        && let Some(block) = global(&zero) {
-                            let _ = SetClipboardData(format, block);
-                        }
+                        && let Some(block) = global(&zero)
+                        && SetClipboardData(format, block).is_err()
+                    {
+                        discard(block);
+                    }
                 }
+                let placed = global(text_bytes).is_some_and(|block| {
+                    let placed = SetClipboardData(u32::from(CF_UNICODETEXT.0), block).is_ok();
+                    if !placed {
+                        // Still ours when the clipboard refused it: wiped and freed here.
+                        discard(block);
+                    }
+                    placed
+                });
                 let _ = CloseClipboard();
-                text_block.map(|_| GetClipboardSequenceNumber())
+                placed.then(|| GetClipboardSequenceNumber())
             }
         };
         wide.zeroize();
         result
     }
 
-    pub fn clear_if(sequence: u32) {
-        // SAFETY: plain clipboard calls on this thread.
-        unsafe {
-            if GetClipboardSequenceNumber() != sequence {
-                return;
+    /// Empties the clipboard if its contents are still the ones of `sequence`. Returns whether
+    /// it did. Another program may hold the clipboard open for a moment: tried a few times.
+    pub fn clear_if(sequence: u32) -> bool {
+        for attempt in 0..5 {
+            if attempt > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(20));
             }
-            if OpenClipboard(HWND::default()).is_ok() {
-                let _ = EmptyClipboard();
+            // SAFETY: plain clipboard calls on this thread; the clipboard is closed again.
+            unsafe {
+                if GetClipboardSequenceNumber() != sequence {
+                    return false;
+                }
+                if OpenClipboard(HWND::default()).is_err() {
+                    continue;
+                }
+                // Checked again now that nobody else can change it.
+                let cleared = GetClipboardSequenceNumber() == sequence && EmptyClipboard().is_ok();
                 let _ = CloseClipboard();
+                return cleared;
             }
         }
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SIZE: [f32; 2] = [480., 340.];
+    const MARGIN: f32 = 20.;
+
+    #[test]
+    fn spots_in_a_plain_work_area() {
+        // 1920 × 1080 at 100 %, taskbar 48 px at the bottom.
+        let area = [0., 0., 1920., 1032.];
+        assert_eq!(spot(area, 1., SIZE, (0., 0.), MARGIN), [20., 20., 480., 340.]);
+        assert_eq!(spot(area, 1., SIZE, (0.5, 0.), MARGIN), [720., 20., 480., 340.]);
+        assert_eq!(spot(area, 1., SIZE, (1., 0.), MARGIN), [1420., 20., 480., 340.]);
+        // Bottom: above the taskbar, never on it.
+        assert_eq!(spot(area, 1., SIZE, (0., 1.), MARGIN), [20., 672., 480., 340.]);
+        assert_eq!(spot(area, 1., SIZE, (1., 1.), MARGIN), [1420., 672., 480., 340.]);
+    }
+
+    #[test]
+    fn keeps_clear_of_a_taskbar_on_the_left_or_top() {
+        // Taskbar 62 px on the left: the work area starts after it.
+        let left = [62., 0., 1858., 1080.];
+        assert_eq!(spot(left, 1., SIZE, (0., 0.), MARGIN)[..2], [82., 20.]);
+        assert_eq!(spot(left, 1., SIZE, (1., 1.), MARGIN)[..2], [1420., 720.]);
+        // Taskbar 48 px on top.
+        let top = [0., 48., 1920., 1032.];
+        assert_eq!(spot(top, 1., SIZE, (0.5, 0.), MARGIN)[..2], [720., 68.]);
+        assert_eq!(spot(top, 1., SIZE, (0.5, 1.), MARGIN)[..2], [720., 720.]);
+    }
+
+    #[test]
+    fn scales_on_a_monitor_left_of_and_above_the_main_one() {
+        // A 4K monitor at 150 % to the left of and above the main one: negative physical origin,
+        // its taskbar (72 physical px) on the right.
+        let area = [-3840., -400., 3768., 2160.];
+        let scale = 1.5;
+        let [x, y, width, height] = spot(area, scale, SIZE, (1., 0.), MARGIN);
+        assert_eq!([width, height], [720., 510.]);
+        assert_eq!(x, -3840. + 3768. - 30. - 720.);
+        assert_eq!(y, -400. + 30.);
+        let [x, y, ..] = spot(area, scale, SIZE, (0., 1.), MARGIN);
+        assert_eq!([x, y], [-3840. + 30., -400. + 2160. - 30. - 510.]);
+        // Centered stays inside, whatever the origin.
+        let [x, ..] = spot(area, scale, SIZE, (0.5, 0.), MARGIN);
+        assert_eq!(x, -3840. + (3768. - 720.) / 2.);
+    }
+
+    #[test]
+    fn a_small_area_gives_up_the_margin_first() {
+        // 500 logical px across: 10 px each side instead of 20.
+        assert_eq!(spot([0., 0., 500., 360.], 1., SIZE, (1., 1.), MARGIN), [10., 10., 480., 340.]);
+        // Smaller than the window: its top-left corner.
+        assert_eq!(spot([100., 50., 300., 200.], 1., SIZE, (1., 1.), MARGIN)[..2], [100., 50.]);
+    }
+
+    #[test]
+    fn leaves_room_for_auto_hidden_taskbars() {
+        let monitor = [0, 0, 1920, 1080];
+        // Auto-hidden, the taskbar leaves the work area the whole monitor.
+        assert_eq!(keep_clear(monitor, monitor, Edge::Bottom, 48), [0, 0, 1920, 1032]);
+        assert_eq!(keep_clear(monitor, monitor, Edge::Left, 62), [62, 0, 1920, 1080]);
+        assert_eq!(keep_clear(monitor, monitor, Edge::Top, 48), [0, 48, 1920, 1080]);
+        assert_eq!(keep_clear(monitor, monitor, Edge::Right, 62), [0, 0, 1858, 1080]);
+        // A work area that already leaves the room keeps it as it is.
+        assert_eq!(keep_clear(monitor, [0, 0, 1920, 1000], Edge::Bottom, 48), [0, 0, 1920, 1000]);
+        // On a monitor with a negative origin.
+        assert_eq!(keep_clear([-1920, -200, 0, 880], [-1920, -200, 0, 880], Edge::Left, 48), [-1872, -200, 0, 880]);
+        // No thickness, or an absurd one: nothing changes.
+        assert_eq!(keep_clear(monitor, monitor, Edge::Bottom, 0), monitor);
+        assert_eq!(keep_clear(monitor, monitor, Edge::Bottom, 900), monitor);
     }
 }

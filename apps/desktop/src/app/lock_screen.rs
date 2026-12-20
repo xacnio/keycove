@@ -32,7 +32,7 @@ const LIST: f32 = 320.;
 
 /// A soft bar, the size of a line of text seen out of focus.
 fn bar(width: f32, height: f32, strength: f32) -> gpui::Div {
-    div().w(px(width)).h(px(height)).rounded(px(height / 2.)).haze(theme::alpha(0xffffff, strength * 4.5), BLUR * 0.6)
+    div().w(px(width)).h(px(height)).rounded(px(height / 2.)).haze(theme::ink(strength * 4.5), BLUR * 0.6)
 }
 
 /// A list row: a picture and two lines.
@@ -56,7 +56,7 @@ fn ghost_app() -> AnyElement {
         .w(px(SIDEBAR - 12.))
         .m(px(12.))
         .rounded(px(20.))
-        .haze(theme::alpha(0xffffff, 0.11), BLUR * 2.)
+        .haze(theme::ink(0.11), BLUR * 2.)
         .p(px(14.))
         .flex()
         .flex_col()
@@ -70,7 +70,7 @@ fn ghost_app() -> AnyElement {
                 .px(px(8.))
                 .rounded(px(9.))
                 .when(index == 0, |row| row.haze(theme::alpha(theme::accent(), 0.55), BLUR))
-                .child(div().size(px(14.)).rounded(px(4.)).haze(theme::alpha(0xffffff, 0.3), BLUR * 0.6))
+                .child(div().size(px(14.)).rounded(px(4.)).haze(theme::ink(0.3), BLUR * 0.6))
                 .child(bar(width * 0.8, 8., 0.07))
         }));
     let list = div()
@@ -79,7 +79,7 @@ fn ghost_app() -> AnyElement {
         .flex()
         .flex_col()
         .gap(px(4.))
-        .child(div().h(px(36.)).mx(px(8.)).mb(px(8.)).rounded(px(10.)).haze(theme::alpha(0xffffff, 0.18), BLUR))
+        .child(div().h(px(36.)).mx(px(8.)).mb(px(8.)).rounded(px(10.)).haze(theme::ink(0.18), BLUR))
         .children((0..9).map(ghost_row));
     let detail = div()
         .flex_1()
@@ -98,7 +98,7 @@ fn ghost_app() -> AnyElement {
         .children([3, 2].into_iter().map(|rows| {
             div()
                 .rounded(px(12.))
-                .haze(theme::alpha(0xffffff, 0.13), BLUR * 1.5)
+                .haze(theme::ink(0.13), BLUR * 1.5)
                 .p(px(16.))
                 .flex()
                 .flex_col()
@@ -117,7 +117,7 @@ fn ghost_app() -> AnyElement {
 
 /// Behind the whole window while locked, title bar included: the sketched app, out of focus,
 /// and the veil over it.
-pub(super) fn backdrop() -> AnyElement {
+pub(crate) fn backdrop() -> AnyElement {
     // The veil: dark and frosted, a little lighter at the top, so the shapes behind melt into it.
     let veil = div().absolute().inset_0().bg(linear_gradient(
         180.,
@@ -140,11 +140,11 @@ pub(super) fn lock_screen(card: AnyElement) -> AnyElement {
         .rounded(px(24.))
         .bg(linear_gradient(
             180.,
-            linear_color_stop(theme::alpha(0xffffff, 0.075), 0.),
-            linear_color_stop(theme::alpha(0xffffff, 0.035), 1.),
+            linear_color_stop(theme::sheen(0.075), 0.),
+            linear_color_stop(theme::sheen(0.035), 1.),
         ))
         .border_1()
-        .border_color(theme::alpha(0xffffff, 0.12))
+        .border_color(theme::ink(0.12))
         .shadow(theme::popover_shadow())
         .child(card);
     div()

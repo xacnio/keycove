@@ -54,10 +54,15 @@ impl Keycove {
         let Some(asks) = self.quick_asks.clone() else {
             return;
         };
+        // Changed in the settings page, the open vault's settings are newer than this copy.
+        let position = match &self.phase {
+            Phase::Open(view) => view.read(cx).settings().quick_position,
+            _ => self.settings.quick_position,
+        };
         // The new window draws at once and reads this entity, so it opens after this update.
         let root = cx.entity().downgrade();
         cx.defer(move |cx| {
-            let opened = quick::open(root.clone(), asks, press, cx);
+            let opened = quick::open(root.clone(), asks, press, position, cx);
             let _ = root.update(cx, |this, _| this.quick_window = opened);
         });
     }

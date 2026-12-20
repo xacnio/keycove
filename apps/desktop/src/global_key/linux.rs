@@ -408,7 +408,7 @@ mod portal {
 
         #[test]
         fn triggers_in_the_spec_format() {
-            assert_eq!(trigger(&Shortcut::default()), "CTRL+ALT+x");
+            assert_eq!(trigger(&Shortcut::default()), "CTRL+ALT+a");
             let other = Shortcut { ctrl: false, alt: false, shift: true, win: true, key: "Space".into() };
             assert_eq!(trigger(&other), "SHIFT+LOGO+space");
         }

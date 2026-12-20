@@ -2,7 +2,7 @@
 //! second launch.
 
 use super::{Keycove, Phase};
-use crate::shell::{Command, Launch, Tray};
+use crate::shell::{Command, Launch, ProfileMenu, Tray};
 use futures::StreamExt;
 use gpui::{Context, Window};
 
@@ -10,9 +10,15 @@ impl Keycove {
     pub(super) fn start_background(&mut self, launch: Launch, window: &mut Window, cx: &mut Context<Self>) {
         let Launch {
             hidden,
+            renewals,
             sender,
             mut commands,
         } = launch;
+        crate::notify::start(sender.clone());
+        // Started by a click on a renewal notification.
+        if renewals {
+            let _ = sender.unbounded_send(Command::Renewals);
+        }
         #[cfg(debug_assertions)]
         let isolated = crate::demo::isolated();
         #[cfg(not(debug_assertions))]
@@ -57,9 +63,25 @@ impl Keycove {
         match command {
             Command::Show => self.reveal(window, cx),
             Command::Lock => self.lock(window, cx),
+            Command::Renewals => {
+                self.reveal(window, cx);
+                self.show_renewals(cx);
+            }
             Command::Quit => {
                 self.lock(window, cx);
                 cx.quit();
+            }
+            Command::SwitchProfile(id) => {
+                if id == crate::store::active_profile() {
+                    self.reveal(window, cx);
+                } else {
+                    // As picked in the switcher: no Hello for the profile switched to.
+                    self.switch_profile(id, window, cx);
+                    crate::platform::show_in_dock(true);
+                    crate::platform::bring_to_front(window);
+                }
+                // The menu ticked the entry clicked: the tick goes back to the active profile.
+                self.sync_tray();
             }
         }
     }
@@ -71,6 +93,14 @@ impl Keycove {
         crate::platform::bring_to_front(window);
         if was_hidden {
             self.unlock_with_hello(window, cx);
+        }
+    }
+
+    /// The reminders' list, now if the vault is open, else as soon as it is.
+    fn show_renewals(&mut self, cx: &mut Context<Self>) {
+        match &self.phase {
+            Phase::Open(view) => view.update(cx, |view, cx| view.show_renewals(cx)),
+            _ => self.renewals_asked = true,
         }
     }
 
@@ -108,6 +138,7 @@ impl Keycove {
         if let Some(tray) = self.tray.as_mut() {
             tray.set_unlocked(unlocked);
             tray.follow_app_icon();
+            tray.set_profiles(ProfileMenu::of(&crate::store::profiles()));
         }
     }
 }

@@ -14,22 +14,19 @@ use crate::cloud;
 use crate::theme::{self, accent_text, DANGER, DIM, MUTE, icon, primary_button, well};
 use futures::StreamExt;
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, FontWeight, SharedString, div, rgb};
+use gpui::{AnyElement, Context, FontWeight, SharedString, div, relative};
+use crate::theme::rgb;
 use crate::theme::px;
 use keycove_core::UnlockedVault;
-use keycove_core::vault::sync::{DeviceId, MergeReport};
+use keycove_core::vault::sync::{BlobRef, DeviceId, MergeReport};
 use keycove_drive::{AuthError, Connect};
 use keycove_sync::engine::{self, LocalVault, Round};
-use keycove_sync::{Error, Provider, Store, SyncState};
+use keycove_sync::timing;
+use keycove_sync::{Error, ProgressView, Provider, RoundReport, Store, SyncProgress, SyncState};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
-
-/// How long a local change waits before it is uploaded, so a burst of edits goes up once.
-const SETTLE: Duration = Duration::from_secs(4);
-const PULL_EVERY: Duration = Duration::from_secs(180);
-const RETRY_AFTER: Duration = Duration::from_secs(60);
 
 pub(super) struct State {
     /// Held here between round trips; moved into the background during one.
@@ -42,27 +39,42 @@ pub(super) struct State {
     /// How far the rounds got, kept between runs; a round works on a copy.
     sync: SyncState,
     changed_since: Option<Instant>,
-    next_pull: Instant,
+    /// When the next round starts by itself (`keycove_sync::timing`); `None` after a round that
+    /// needs the person first (the build can't reach the provider), until they start one.
+    next_pull: Option<Instant>,
     devices: usize,
     error: Option<SharedString>,
     /// Another vault in the account: rounds stop until the person chooses.
     pub(super) conflict: Option<super::vault_conflict::Conflict>,
+    /// The folder of the profile whose vault this is, where its sign-in and state are kept.
+    dir: std::path::PathBuf,
+    /// The attachments a round in the background moves; poll `view()` while `busy`.
+    pub(super) progress: Arc<SyncProgress>,
+    /// A last upload on the way to locking runs (`flush_cloud`): `progress` may move meanwhile.
+    flushing: bool,
+    /// Whether `watch_progress` is looking at `progress`.
+    watching: bool,
 }
 
 impl State {
     pub(super) fn load() -> Self {
-        let store = cloud::load();
+        let dir = crate::store::profile_dir();
+        let store = cloud::load(&dir);
         Self {
             account: store.as_ref().map(|store| (store.provider(), cloud::label(store.provider(), &store.account()).into())),
-            sync: cloud::load_state(store.is_some()),
+            sync: cloud::load_state(&dir, store.is_some()),
             store,
             busy: false,
             signing_in: None,
             changed_since: None,
-            next_pull: Instant::now(),
+            next_pull: Some(Instant::now()),
             devices: 0,
             error: None,
             conflict: None,
+            dir,
+            progress: Arc::new(SyncProgress::new()),
+            flushing: false,
+            watching: false,
         }
     }
 }
@@ -119,24 +131,42 @@ impl ViewVault {
 
 impl LocalVault for ViewVault {
     fn vault_id(&mut self) -> keycove_sync::Result<keycove_core::VaultId> {
-        self.with(|vault| LocalVault::vault_id(vault))
+        self.with(<UnlockedVault as LocalVault>::vault_id)
     }
 
     fn device_id(&mut self) -> keycove_sync::Result<DeviceId> {
-        self.with(|vault| LocalVault::device_id(vault))
+        self.with(<UnlockedVault as LocalVault>::device_id)
     }
 
     fn fingerprint(&mut self) -> keycove_sync::Result<[u8; 32]> {
-        self.with(|vault| LocalVault::fingerprint(vault))
+        self.with(<UnlockedVault as LocalVault>::fingerprint)
     }
 
     fn export_snapshot(&mut self) -> keycove_sync::Result<Vec<u8>> {
-        self.with(|vault| LocalVault::export_snapshot(vault))
+        self.with(<UnlockedVault as LocalVault>::export_snapshot)
+    }
+
+    fn export_snapshot_v5(&mut self) -> keycove_sync::Result<(Vec<u8>, Vec<BlobRef>)> {
+        self.with(<UnlockedVault as LocalVault>::export_snapshot_v5)
     }
 
     fn merge_snapshot(&mut self, snapshot: &[u8]) -> keycove_sync::Result<MergeReport> {
         let snapshot = snapshot.to_vec();
         self.with(move |vault| LocalVault::merge_snapshot(vault, &snapshot))
+    }
+
+    fn blob_refs(&mut self) -> keycove_sync::Result<Vec<BlobRef>> {
+        self.with(<UnlockedVault as LocalVault>::blob_refs)
+    }
+
+    fn sealed_blob(&mut self, sha256: &str) -> keycove_sync::Result<Option<Vec<u8>>> {
+        let sha256 = sha256.to_owned();
+        self.with(move |vault| LocalVault::sealed_blob(vault, &sha256))
+    }
+
+    fn store_blob(&mut self, sha256: &str, sealed: &[u8]) -> keycove_sync::Result<bool> {
+        let (sha256, sealed) = (sha256.to_owned(), sealed.to_vec());
+        self.with(move |vault| LocalVault::store_blob(vault, &sha256, &sealed))
     }
 
     fn seal_shared(&mut self, label: &str, plain: &[u8]) -> keycove_sync::Result<Vec<u8>> {
@@ -148,13 +178,55 @@ impl LocalVault for ViewVault {
         let (label, sealed) = (label.to_owned(), sealed.to_vec());
         self.with(move |vault| LocalVault::open_shared(vault, &label, &sealed))
     }
+
+    fn import_never_save(&mut self, sites: &[String]) -> keycove_sync::Result<bool> {
+        let sites = sites.to_vec();
+        self.with(move |vault| Ok(vault.import_never_save(&sites)?))
+    }
 }
+
+/// The vaults of this device's other profiles share the account with this one: rounds pass them
+/// by. Kept in the state, which starts over with a new connection, so it is said again before
+/// each round. Whether anything was added.
+fn keep_profiles_alongside(sync: &mut SyncState) -> bool {
+    let mut added = false;
+    for vault in crate::store::sibling_vaults() {
+        if !sync.is_alongside(vault) {
+            sync.keep_alongside(vault);
+            added = true;
+        }
+    }
+    added
+}
+
+/// How often the view looks at the attachments a round moves, while one runs.
+const PROGRESS_POLL: Duration = Duration::from_millis(250);
 
 /// What a round in the background gives back.
 struct Finished {
     store: Box<dyn Store>,
     sync: SyncState,
     result: keycove_sync::Result<Round>,
+}
+
+/// The attachments a round moves: a thin bar in the accent, and which one of how many beneath.
+fn progress_bar(progress: &ProgressView) -> AnyElement {
+    div()
+        .pt(px(6.))
+        .pb(px(2.))
+        .flex()
+        .flex_col()
+        .gap(px(5.))
+        .child(
+            div()
+                .w_full()
+                .h(px(4.))
+                .rounded_full()
+                .bg(theme::alpha(theme::TEXT, 0.12))
+                .child(div().h_full().w(relative(progress.fraction().clamp(0., 1.))).rounded_full().bg(theme::accent_fill())),
+        )
+        .child(div().text_size(px(11.)).text_color(rgb(DIM)).child(progress.detail()))
+        .into_any_element()
 }
 
 impl VaultView {
@@ -166,6 +238,9 @@ impl VaultView {
         if self.cloud.busy || self.cloud.conflict.is_some() {
             return;
         }
+        let Some(next_pull) = self.cloud.next_pull else {
+            return;
+        };
         let look_dirty = self.settings.sync_look
             && self.cloud.sync.look_synced_at().is_some_and(|at| self.settings.look_changed_at > at);
         let dirty = !self.cloud.sync.is_uploaded(&vault.sync_fingerprint()) || look_dirty;
@@ -179,9 +254,9 @@ impl VaultView {
                 // Nothing uploaded yet this session: no reason to wait.
                 self.cloud.sync.last_sync().is_none()
             }
-            (true, Some(since)) => since.elapsed() >= SETTLE,
+            (true, Some(since)) => since.elapsed() >= timing::SETTLE,
         };
-        if settled || Instant::now() >= self.cloud.next_pull {
+        if settled || Instant::now() >= next_pull {
             self.sync_now(cx);
         }
     }
@@ -193,13 +268,21 @@ impl VaultView {
         let Some(mut store) = self.cloud.store.take() else {
             return;
         };
+        if keep_profiles_alongside(&mut self.cloud.sync) {
+            cloud::save_state(&self.cloud.dir, &self.cloud.sync);
+        }
         let mut sync = self.cloud.sync.clone();
         let link = ViewLink::serve(cx);
+        let dir = self.cloud.dir.clone();
+        // Read here, so a profile switched meanwhile can't name this vault.
+        let label = super::look_sync::profile_label();
+        let progress = self.cloud.progress.clone();
         self.cloud.busy = true;
         cx.notify();
+        self.watch_progress(cx);
         let round = cx.background_executor().spawn(async move {
-            let (mut vault, mut look) = (ViewVault(link.clone()), ViewLook(link));
-            let result = engine::round(store.as_mut(), &mut vault, &mut look, &mut sync);
+            let (mut vault, mut look) = (ViewVault(link.clone()), ViewLook(link, dir, label));
+            let result = engine::round(store.as_mut(), &mut vault, &mut look, &mut sync, &progress);
             Finished { store, sync, result }
         });
         cx.spawn(async move |this, cx| {
@@ -214,48 +297,50 @@ impl VaultView {
         self.cloud.busy = false;
         self.cloud.changed_since = None;
         if sync != self.cloud.sync {
-            cloud::save_state(&sync);
+            cloud::save_state(&self.cloud.dir, &sync);
         }
         self.cloud.sync = sync;
         if store.take_session_changed() {
-            let _ = cloud::save(store.as_ref());
+            let _ = cloud::save(&self.cloud.dir, store.as_ref());
         }
-        match result {
-            Ok(round) if !round.others.is_empty() => {
-                // Another vault in the account: nothing merges or goes up until the person chooses.
-                if self.cloud.conflict.is_none() {
-                    self.cloud.conflict = super::vault_conflict::Conflict::new(round.others);
-                }
-                self.cloud.store = Some(store);
+        // What the round means, the same on every platform (`keycove_sync::RoundReport`).
+        let report = RoundReport::of(result, &crate::store::sibling_vaults());
+        // This device's other profiles' vaults share the account: they stay where they are.
+        let mut kept = false;
+        for vault in &report.keep_alongside {
+            if !self.cloud.sync.is_alongside(*vault) {
+                self.cloud.sync.keep_alongside(*vault);
+                kept = true;
             }
-            Ok(round) => {
-                self.cloud.next_pull = Instant::now() + PULL_EVERY;
-                self.cloud.devices = round.devices;
-                self.cloud.error = round
-                    .problem
-                    .map(|error| tr!("Couldn’t merge a copy from another device: {error}", error).into());
-                self.cloud.store = Some(store);
-                if round.password_changed {
-                    self.toast = Some((
-                        t("Your master password changed on another device. Use the new one next time you unlock.").into(),
-                        Instant::now(),
-                    ));
-                }
-                if round.changed || round.password_changed {
-                    self.after_remote_change(cx);
-                }
-            }
-            Err(Error::SignedOut(provider)) => {
-                cloud::forget();
-                self.cloud.account = None;
-                self.cloud.error =
-                    Some(tr!("Your {provider} session expired. Reconnect to keep syncing.", provider = provider.name()).into());
-            }
-            Err(error) => {
-                self.cloud.next_pull = Instant::now() + RETRY_AFTER;
-                self.cloud.error = Some(error.to_string().into());
-                self.cloud.store = Some(store);
-            }
+        }
+        if kept {
+            cloud::save_state(&self.cloud.dir, &self.cloud.sync);
+        }
+        if report.forget_session {
+            cloud::forget(&self.cloud.dir);
+            self.cloud.account = None;
+        } else {
+            self.cloud.store = Some(store);
+        }
+        self.cloud.error = report.error.map(Into::into);
+        if let Some(devices) = report.devices {
+            self.cloud.devices = devices;
+        }
+        if report.conflict.is_empty() {
+            self.cloud.next_pull = report.next_in.map(|wait| Instant::now() + wait);
+        } else if self.cloud.conflict.is_none() {
+            // Another vault in the account: nothing merges or goes up until the person chooses.
+            self.cloud.conflict = super::vault_conflict::Conflict::new(report.conflict);
+        }
+        if report.password_changed {
+            self.toast = Some((RoundReport::password_changed_text().into(), Instant::now()));
+        }
+        if report.reload {
+            self.after_remote_change(cx);
+        }
+        // The generator's history or templates came from another device.
+        if report.prefs_changed {
+            self.refresh_generator(cx);
         }
         cx.notify();
     }
@@ -293,16 +378,56 @@ impl VaultView {
         let (Some(mut store), mut sync) = (self.cloud.store.take(), self.cloud.sync.clone()) else {
             return;
         };
-        cx.background_executor()
-            .spawn(async move {
-                if prepared.send(store.as_mut(), &mut sync).is_ok() {
-                    cloud::save_state(&sync);
+        let dir = self.cloud.dir.clone();
+        let progress = self.cloud.progress.clone();
+        let flush = cx.background_executor().spawn(async move {
+            if prepared.send(store.as_mut(), &mut sync, &progress).is_ok() {
+                cloud::save_state(&dir, &sync);
+            }
+            if store.take_session_changed() {
+                let _ = cloud::save(&dir, store.as_ref());
+            }
+        });
+        self.cloud.flushing = true;
+        self.watch_progress(cx);
+        cx.spawn(async move |this, cx| {
+            flush.await;
+            let _ = this.update(cx, |this, cx| {
+                this.cloud.flushing = false;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// While a round or a last upload runs, looks at how far its attachments got about four times
+    /// a second and redraws when that changed. Nothing is polled between rounds.
+    fn watch_progress(&mut self, cx: &mut Context<Self>) {
+        if self.cloud.watching {
+            return;
+        }
+        self.cloud.watching = true;
+        let progress = self.cloud.progress.clone();
+        cx.spawn(async move |this, cx| {
+            let mut shown = None;
+            loop {
+                cx.background_executor().timer(PROGRESS_POLL).await;
+                let now = progress.view();
+                let running = this.update(cx, |this, cx| {
+                    if now != shown {
+                        cx.notify();
+                    }
+                    let running = this.cloud.busy || this.cloud.flushing;
+                    this.cloud.watching = running;
+                    running
+                });
+                if !matches!(running, Ok(true)) {
+                    break;
                 }
-                if store.take_session_changed() {
-                    let _ = cloud::save(store.as_ref());
-                }
-            })
-            .detach();
+                shown = now;
+            }
+        })
+        .detach();
     }
 
     /// One line for the sidebar, and whether sync is on.
@@ -311,7 +436,9 @@ impl VaultView {
         let Some((provider, _)) = state.account else {
             return (t("Sync off").into(), false);
         };
-        let text = if state.busy {
+        let text = if let Some(progress) = state.progress.view() {
+            progress.text()
+        } else if state.busy {
             t("Syncing…").into()
         } else if state.conflict.is_some() {
             t("Sync paused").into()
@@ -351,13 +478,13 @@ impl VaultView {
                 this.cloud.signing_in = None;
                 match result {
                     Ok(store) => {
-                        if let Err(error) = cloud::save(store.as_ref()) {
+                        if let Err(error) = cloud::save(&this.cloud.dir, store.as_ref()) {
                             this.cloud.error = Some(tr!("Couldn’t save session: {error}", error).into());
                         }
                         this.cloud.account = Some((provider, cloud::label(provider, &store.account()).into()));
                         this.cloud.store = Some(store);
                         this.cloud.sync = SyncState::default();
-                        cloud::save_state(&this.cloud.sync);
+                        cloud::save_state(&this.cloud.dir, &this.cloud.sync);
                         this.cloud.conflict = None;
                         this.sync_now(cx);
                     }
@@ -377,12 +504,22 @@ impl VaultView {
         cx.notify();
     }
 
+    /// Keeps `vaults` next to this one in the account (another profile's, here or on another
+    /// device): rounds no longer stop for them.
+    pub(super) fn keep_alongside(&mut self, vaults: &[keycove_core::VaultId], cx: &mut Context<Self>) {
+        for vault in vaults {
+            self.cloud.sync.keep_alongside(*vault);
+        }
+        cloud::save_state(&self.cloud.dir, &self.cloud.sync);
+        self.sync_now(cx);
+    }
+
     /// Signs out of the provider. Connecting to another one starts from here.
     pub(super) fn disconnect(&mut self, cx: &mut Context<Self>) {
         if self.cloud.busy {
             return;
         }
-        cloud::forget();
+        cloud::forget(&self.cloud.dir);
         if let Some(store) = self.cloud.store.take() {
             cx.background_executor().spawn(async move { store.disconnect() }).detach();
         }
@@ -405,7 +542,10 @@ impl VaultView {
         let mut body = div().flex().flex_col().gap(px(10.));
         let offered: Vec<Provider> = Provider::ALL.into_iter().filter(|provider| provider.configured()).collect();
         if let Some((_, account)) = &state.account {
-            let status = if state.busy {
+            let progress = state.progress.view();
+            let status = if let Some(progress) = &progress {
+                progress.text()
+            } else if state.busy {
                 t("Syncing…").to_owned()
             } else {
                 match state.sync.last_sync() {
@@ -431,6 +571,7 @@ impl VaultView {
                                 .min_w_0()
                                 .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child(account.clone()))
                                 .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(status))
+                                .when_some(progress, |column, progress| column.child(progress_bar(&progress)))
                                 .child(div().text_size(px(11.)).text_color(rgb(DIM)).child(devices)),
                         )
                         .child(

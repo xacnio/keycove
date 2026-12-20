@@ -10,8 +10,10 @@ use crate::secure_input::{SecureInput, SecureInputEvent};
 use crate::store;
 use crate::theme::{self, DANGER, DIM, SUCCESS, WARN, icon, primary_button};
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Entity, SharedString, Subscription, Window, div, rgb};
+use gpui::{AnyElement, Context, Entity, SharedString, Subscription, Window, div};
+use crate::theme::rgb;
 use crate::theme::px;
+use keycove_core::export;
 use std::path::PathBuf;
 
 pub(super) struct State {
@@ -50,25 +52,6 @@ pub(super) fn documents() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// `YYYY-MM-DD` in UTC, for file names.
-fn today() -> String {
-    date_of(keycove_core::now_ms())
-}
-
-pub(super) fn date_of(ms: i64) -> String {
-    // Howard Hinnant's civil-from-days.
-    let z = ms.div_euclid(86_400_000) + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    format!("{year:04}-{month:02}-{day:02}")
-}
-
 impl VaultView {
     fn save_backup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(vault) = self.vault.as_mut() else {
@@ -82,7 +65,8 @@ impl VaultView {
                 return;
             }
         };
-        let path = cx.prompt_for_new_path(&documents(), Some(&tr!("Keycove-backup-{date}.kcbackup", date = today())));
+        // Named by the day in UTC, as the desktop always named them (it doesn't read the time zone).
+        let path = cx.prompt_for_new_path(&documents(), Some(&export::backup_file_name(keycove_core::now_ms(), 0)));
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(path))) = path.await else {
                 return;
@@ -95,6 +79,44 @@ impl VaultView {
                         true,
                     ),
                     Err(error) => (tr!("Couldn’t save: {error}", error).into(), false),
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Brings in what another device of this vault changed, from a backup file it saved (a phone
+    /// without sync, say). Only a backup of this vault merges; another vault's is refused.
+    fn merge_backup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(t("Merge").into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                let result = std::fs::read(&path).map_err(|error| error.to_string()).and_then(|bytes| {
+                    let vault = this.vault.as_mut().ok_or_else(|| t("Keycove is locked").to_owned())?;
+                    vault.merge_snapshot(&bytes).map_err(|error| error.to_string())
+                });
+                if result.as_ref().is_ok_and(|report| report.prefs_changed) {
+                    this.refresh_generator(cx);
+                }
+                this.backup.message = Some(match result {
+                    Ok(report) if report.unchanged => (t("This backup holds nothing new.").into(), true),
+                    Ok(report) => (
+                        tr!("Merged: {added} added, {updated} updated, {removed} removed.", added = report.added, updated = report.updated, removed = report.removed).into(),
+                        true,
+                    ),
+                    Err(error) => (tr!("Couldn’t merge: {error}", error).into(), false),
                 });
                 cx.notify();
             });
@@ -135,7 +157,7 @@ impl VaultView {
                 return;
             }
         }
-        let path = cx.prompt_for_new_path(&documents(), Some(&tr!("Keycove-export-{date}.csv", date = today())));
+        let path = cx.prompt_for_new_path(&documents(), Some(&export::csv_file_name(keycove_core::now_ms(), 0)));
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(path))) = path.await else {
                 return;
@@ -180,6 +202,7 @@ impl VaultView {
                     .child(
                         div()
                             .flex_1()
+                            .min_w_0()
                             .child(div().text_size(px(12.5)).child(t("Encrypted backup")))
                             .child(
                                 div()
@@ -197,6 +220,31 @@ impl VaultView {
             .child(
                 div()
                     .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().text_size(px(12.5)).child(t("Merge a backup")))
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(DIM))
+                                    .child(t("Brings in what another device of this vault changed, from a backup file it saved.")),
+                            ),
+                    )
+                    .child(
+                        theme::secondary_button("merge-backup")
+                            .flex_none()
+                            .child(icon("Download", DIM, 13.))
+                            .child(t("Merge…"))
+                            .on_click(cx.listener(|this, _, window, cx| this.merge_backup(window, cx))),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
                     .flex_col()
                     .gap(px(8.))
                     .child(div().text_size(px(12.5)).child(t("Plaintext CSV")))
@@ -208,7 +256,7 @@ impl VaultView {
                             .text_size(px(11.))
                             .text_color(rgb(WARN))
                             .child(icon("Shield", WARN, 13.))
-                            .child(t("Your passwords will be saved as plain text. Use this only when switching to another password manager.")),
+                            .child(div().flex_1().min_w_0().child(t("Your passwords will be saved as plain text. Use this only when switching to another password manager."))),
                     )
                     .child(
                         div()
@@ -237,18 +285,5 @@ impl VaultView {
             t("Keep your vault safe even if you don’t use sync."),
             body.into_any_element(),
         )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::date_of;
-
-    #[test]
-    fn dates_from_timestamps() {
-        assert_eq!(date_of(0), "1970-01-01");
-        assert_eq!(date_of(951868740000), "2000-02-29");
-        assert_eq!(date_of(1797292800000), "2026-12-15");
-        assert_eq!(date_of(1797292800000 - 1), "2026-12-14");
     }
 }
