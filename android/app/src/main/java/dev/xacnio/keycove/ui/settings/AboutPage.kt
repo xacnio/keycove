@@ -48,7 +48,7 @@ object AppInfo {
     const val DEVELOPER = "Alperen Çetin"
     const val HANDLE = "xacnio"
     const val SOURCE = "https://github.com/xacnio/keycove"
-    const val WEBSITE = "https://xacnio.github.io/keycove"
+    const val WEBSITE = "https://keycove.xacnio.dev"
     const val EMAIL = "keycove@xacnio.dev"
     const val COPYRIGHT = "© 2026 Alperen Çetin"
 }
@@ -83,7 +83,7 @@ internal fun ColumnScope.AboutPage(onOpenSource: () -> Unit) {
     SettingsGroup(stringResource(R.string.about_links)) {
         LinkRow(stringResource(R.string.about_source), "github.com/xacnio/keycove", Icons.Outlined.Code) { view(AppInfo.SOURCE) }
         RowDivider()
-        LinkRow(stringResource(R.string.about_website), "xacnio.github.io/keycove", Icons.Outlined.Language) { view(AppInfo.WEBSITE) }
+        LinkRow(stringResource(R.string.about_website), "keycove.xacnio.dev", Icons.Outlined.Language) { view(AppInfo.WEBSITE) }
         RowDivider()
         LinkRow(stringResource(R.string.about_contact), AppInfo.EMAIL, Icons.Outlined.Email) {
             open(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:${AppInfo.EMAIL}")))

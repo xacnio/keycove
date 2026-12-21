@@ -8,7 +8,7 @@ enum AppInfo {
     static let developer = "Alperen Çetin"
     static let handle = "xacnio"
     static let source = URL(string: "https://github.com/xacnio/keycove")!
-    static let website = URL(string: "https://xacnio.github.io/keycove")!
+    static let website = URL(string: "https://keycove.xacnio.dev")!
     static let email = "keycove@xacnio.dev"
     static let copyright = "© 2026 Alperen Çetin"
 
@@ -44,7 +44,7 @@ struct AboutSettingsPage: View {
             PrefGroup(L("about_links")) {
                 link(L("about_source"), "github.com/xacnio/keycove", "chevron.left.forwardslash.chevron.right", AppInfo.source)
                 PrefDivider()
-                link(L("about_website"), "xacnio.github.io/keycove", "globe", AppInfo.website)
+                link(L("about_website"), "keycove.xacnio.dev", "globe", AppInfo.website)
                 PrefDivider()
                 link(L("about_contact"), AppInfo.email, "envelope", URL(string: "mailto:\(AppInfo.email)")!)
                 PrefDivider()
