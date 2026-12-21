@@ -17,7 +17,8 @@
 
 > [!WARNING]
 > **Early software.** The design below has not had an outside security review yet. Keep an export of
-> your vault somewhere safe while that is the case.
+> your vault somewhere safe while that is the case. Keycove is built with the help of AI tools; see
+> [Disclaimer](#disclaimer).
 
 ## Download
 
@@ -67,7 +68,7 @@ The Microsoft Store, Google Play and the App Store (iPhone, iPad, Apple Watch) a
   - [Known limits](#known-limits)
 - [Project layout](#project-layout)
 - [Building](#building)
-- [Support](#support) · [Contributing](#contributing) · [License](#license) · [Trademark](#trademark)
+- [Support](#support) · [Contributing](#contributing) · [Disclaimer](#disclaimer) · [License](#license) · [Trademark](#trademark)
 
 ## Why Keycove
 
@@ -593,6 +594,34 @@ you, you can support it through [GitHub Sponsors](https://github.com/sponsors/xa
 
 Issues and pull requests are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) first; security
 issues go through [SECURITY.md](SECURITY.md).
+
+## Disclaimer
+
+### Built with AI
+
+Keycove is designed and maintained by one developer, with AI coding assistants. AI tools helped write
+much of the code, the tests and the documentation, and were used to review the code for security
+problems. The developer decides what goes in, reviews it and tests it on real devices.
+
+AI review is not a security audit. AI tools miss bugs and can be confidently wrong, and so can a single
+developer. No independent human expert has audited Keycove yet. Until that happens, treat its security
+as unproven, however carefully the design above is described. Reports through
+[SECURITY.md](SECURITY.md) are very welcome.
+
+### No warranty
+
+Keycove is provided "as is", without warranty of any kind, express or implied, including fitness for a
+particular purpose. To the extent the law allows, the developer is not liable for any loss or damage
+from using it, including lost or leaked passwords, lost access to accounts, or data loss from a bug,
+a failed sync or an update.
+
+* **Keep a backup.** Export your vault regularly and keep the export somewhere safe and offline.
+* **Don't lose your master password or Secret Key.** Keycove has no recovery: nobody, including the
+  developer, can open a vault without them.
+* **Keep your recovery codes.** Store the two-factor recovery codes of your important accounts somewhere
+  other than Keycove too.
+* The full terms are in the [Terms of Use](https://keycove.xacnio.dev/terms/) and the licenses in
+  [LICENSE.md](LICENSE.md).
 
 ## License
 
