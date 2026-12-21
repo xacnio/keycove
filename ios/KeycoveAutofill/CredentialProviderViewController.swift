@@ -47,7 +47,8 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     @available(iOSApplicationExtension 18.0, *)
     override func prepareOneTimeCodeCredentialList(for serviceIdentifiers: [ASCredentialServiceIdentifier]) {
         Shared.startVault()
-        show(.codes(domains: Self.sites(of: serviceIdentifiers)), pick: { [weak self] id in self?.completeCode(id) })
+        let domains = Self.sites(of: serviceIdentifiers)
+        show(.codes(domains: domains), pick: { [weak self] id in self?.completeCode(id, on: domains) })
     }
 
     // MARK: Text for any field (iOS 18)
@@ -274,13 +275,14 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         KeycoveCore.lock()
     }
 
-    private func completeCode(_ id: String) {
+    /// `domains`: where the code was picked; an addressless authenticator picked by name is bound there.
+    private func completeCode(_ id: String, on domains: [String] = []) {
         guard #available(iOSApplicationExtension 18.0, *) else {
             fail(.failed)
             return
         }
         do {
-            guard let code = try KeycoveCore.fillOneTimeCode(id: id) else {
+            guard let code = try KeycoveCore.fillOneTimeCodeOn(id: id, pages: domains) else {
                 fail(.credentialIdentityNotFound)
                 return
             }

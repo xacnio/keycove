@@ -93,20 +93,44 @@ pub struct PairedBrowser {
     pub paired_at: i64,
 }
 
+/// Sealed with the device key, so a program can't pair itself by writing the file, and a copy is useless
+/// on another computer.
 fn paired_path() -> std::path::PathBuf {
+    crate::store::app_dir().join("browsers.sealed")
+}
+
+/// The former plain list. Not carried over: anything could have written it, so browsers pair again.
+fn legacy_paired_path() -> std::path::PathBuf {
     crate::store::app_dir().join("browsers.json")
 }
 
+/// Names the file's purpose inside the seal, so another sealed device file can't stand in for it.
+const PAIRED_MAGIC: &[u8] = b"KCBR1";
+
 pub fn paired() -> Vec<PairedBrowser> {
-    std::fs::read(paired_path())
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+    let Ok(sealed) = std::fs::read(paired_path()) else {
+        return Vec::new();
+    };
+    let Ok(plain) = crate::platform::unprotect(&sealed) else {
+        return Vec::new();
+    };
+    plain
+        .expose()
+        .strip_prefix(PAIRED_MAGIC)
+        .and_then(|json| serde_json::from_slice(json).ok())
         .unwrap_or_default()
 }
 
 fn save_paired(list: &[PairedBrowser]) -> Result<(), String> {
-    let bytes = serde_json::to_vec_pretty(list).map_err(|error| error.to_string())?;
-    std::fs::write(paired_path(), bytes).map_err(|error| error.to_string())
+    let _ = std::fs::remove_file(legacy_paired_path());
+    let mut plain = zeroize::Zeroizing::new(PAIRED_MAGIC.to_vec());
+    plain.extend_from_slice(&serde_json::to_vec(list).map_err(|error| error.to_string())?);
+    crate::store::write_private(&paired_path(), &crate::platform::protect(&plain)?)
+}
+
+/// Removes the plain list left by older versions.
+pub fn forget_legacy_pairings() {
+    let _ = std::fs::remove_file(legacy_paired_path());
 }
 
 fn hash(token: &str) -> String {

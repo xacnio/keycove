@@ -66,7 +66,7 @@ pub struct Keycove {
     pending_pair: Option<browser::PendingPair>,
     pair_serial: u64,
     /// Consecutive wrong passwords from the browser; they slow the next tries.
-    browser_unlock: browser::Attempts,
+    unlock_attempts: browser::Attempts,
     quick_window: Option<gpui::AnyWindowHandle>,
     /// Hello is on and the password opened the vault since boot. Read when the lock screen shows.
     hello_ready: bool,
@@ -119,7 +119,7 @@ impl Keycove {
             last_input: Instant::now(),
             pending_pair: None,
             pair_serial: 0,
-            browser_unlock: browser::Attempts::default(),
+            unlock_attempts: browser::Attempts::default(),
             quick_window: None,
             hello_ready: false,
             setup_password_only: false,
@@ -349,6 +349,11 @@ impl Keycove {
         if password.read(cx).is_empty() {
             return;
         }
+        if let Some(wait) = self.unlock_attempts.blocked() {
+            self.error = Some(tr!("Too many failed attempts. Try again in {seconds} {seconds|second|seconds}.", seconds = wait.as_secs() + 1).into());
+            cx.notify();
+            return;
+        }
         let password_only = vault.as_ref().map(|vault| !vault.needs_secret_key()).unwrap_or(false);
         let typed_key = secret_key.as_ref().map(|field| field.read(cx).value());
         let key = if password_only {
@@ -395,6 +400,9 @@ impl Keycove {
                         this.open(vault, window, cx);
                     }
                     (Err(failed), _) => {
+                        if matches!(failed.error, keycove_core::Error::WrongCredentials) {
+                            this.unlock_attempts.failed();
+                        }
                         if let Phase::Unlock { vault, password, .. } = &mut this.phase {
                             *vault = Some(*failed.vault);
                             password.update(cx, |field, cx| {
@@ -480,16 +488,19 @@ impl Keycove {
     }
 
     fn open(&mut self, vault: UnlockedVault, window: &mut Window, cx: &mut Context<Self>) {
+        // Any unlock (password, Hello, setup) ends a run of failures.
+        self.unlock_attempts.succeeded();
         self._subscriptions.clear();
         self.profile_switcher.close();
         store::note_vault(vault.header().vault_id);
         // Opened with the password: Hello works again until reboot.
         crate::hello::arm(crate::hello::Slot::Vault, &vault.export_vault_key(), vault.header().vault_id);
         let settings = self.settings.clone();
-        // Fewer writes than this device last saw means an older copy was restored.
-        let older = match vault.writes().map(|writes| crate::rollback::check(vault.header().vault_id, writes)) {
-            Ok(crate::rollback::Verdict::Older { was, now }) => Some((was, now)),
-            _ => None,
+        // A lower sealed sequence than this device last saw means an older copy was restored.
+        let older = match crate::rollback::check(&vault) {
+            crate::rollback::Verdict::Older { was, now } => Some((was, now)),
+            crate::rollback::Verdict::Changed => Some((0, 0)),
+            crate::rollback::Verdict::Fine => None,
         };
         let view = cx.new(|cx| VaultView::new(vault, settings, window, cx));
         if let Some((was, now)) = older {
@@ -512,30 +523,33 @@ impl Keycove {
 
     pub fn lock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Copied secrets don't outlive the vault on the clipboard.
-        crate::platform::clear_pending_clipboard();
+        crate::platform::clear_pending_clipboard(cx);
         self.cancel_pairing();
         self.cancel_ssh();
         let vault = match std::mem::replace(&mut self.phase, Phase::Broken(SharedString::default()))
         {
             Phase::Open(view) => {
                 self.settings = view.read(cx).settings().clone();
-                view.update(cx, |view, cx| view.take_vault(cx)).map(|vault| vault.lock())
+                view.update(cx, |view, cx| view.take_vault(cx)).map(|vault| {
+                    crate::rollback::remember(&vault);
+                    vault.lock()
+                })
             }
-            Phase::Kit { vault, .. } => vault.map(UnlockedVault::lock),
+            Phase::Kit { vault, .. } => vault.map(|vault| {
+                crate::rollback::remember(&vault);
+                vault.lock()
+            }),
             other => {
                 self.phase = other;
                 return;
             }
         };
+        // macOS keeps published sites and usernames until replaced; unlocking publishes them again.
+        crate::identity_store::replace(Vec::new());
         // Block screen capture again; "until lock" allowances end here.
         crate::capture::lock();
         crate::platform::apply_capture_protection(window);
         crate::capture::reapply(cx);
-        if let Some(vault) = &vault
-            && let Ok(writes) = vault.writes()
-        {
-            crate::rollback::remember(vault.header().vault_id, writes);
-        }
         self.show_unlock(vault, window, cx);
         self.sync_tray();
         cx.notify();

@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Alperen Çetin (xacnio)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Platform-independent, network-free sync (`docs/sync.md`). A provider is a [`Store`] of sealed
+//! Platform-independent, network-free sync. A provider is a [`Store`] of sealed
 //! files; the [`engine`] runs rounds; the app persists one [`SyncState`]. Network stores live in
 //! `keycove-drive`.
 

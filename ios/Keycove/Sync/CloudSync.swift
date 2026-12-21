@@ -5,7 +5,7 @@ import Foundation
 import UIKit
 import KeycoveCore
 
-/// Drives the shared Rust `SyncEngine` (docs/sync.md); this class decides when to sync and shows status.
+/// Drives the shared Rust `SyncEngine`; this class decides when to sync and shows status.
 /// Rounds run only while unlocked. Each profile has its own engine state (`SyncKeys`).
 /// Threading: engine calls run on one serial queue (`SyncWorker`), never main or the Swift pool. Main-thread
 /// callbacks hop and wait; safe because main never waits on the queue while it has work (`SyncWorker.idle`).

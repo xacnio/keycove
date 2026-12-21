@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Alperen Çetin (xacnio)
 // SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 
-//! Screenshot protection settings (`crate::capture`). Windows only.
+//! Screenshot protection settings (`crate::capture`). Windows and macOS.
 
 use keycove_i18n::{t, tr};
 use super::VaultView;
@@ -188,7 +188,7 @@ impl VaultView {
     }
 
     pub(super) fn render_capture(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !cfg!(windows) {
+        if !cfg!(any(windows, target_os = "macos")) {
             return None;
         }
         let state = capture::state();
@@ -256,7 +256,11 @@ impl VaultView {
                         .text_size(px(11.5))
                         .text_color(rgb(MUTE))
                         .child(div().pt(px(1.)).child(icon("Alert", WARN, 12.)))
-                        .child(div().flex_1().min_w_0().child(t("While it’s off, Windows Recall, screen sharing and screen recorders can see Keycove."))),
+                        .child(div().flex_1().min_w_0().child(if cfg!(windows) {
+                            t("While it’s off, Windows Recall, screen sharing and screen recorders can see Keycove.")
+                        } else {
+                            t("While it’s off, screen sharing and screen recorders can see Keycove.")
+                        })),
                 )
             })
             .children(confirm);

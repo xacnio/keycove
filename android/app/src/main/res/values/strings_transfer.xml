@@ -80,6 +80,8 @@
     <string name="tile_locked">Locked</string>
     <string name="quick_pick_unlock">Unlock to pick a password</string>
     <!-- Rollback warning -->
+    <string name="changed_vault_title">This vault was changed outside Keycove</string>
+    <string name="changed_vault_text">The vault file on this device holds items or deletions that Keycove didn’t write, or its seal was replaced. Someone may have edited the file or mixed in parts of an old copy, which can bring back a password you deleted.</string>
     <string name="older_vault_title">This vault is older than before</string>
     <string name="older_vault_text">The vault file on this device has fewer changes than the last time you opened it here. That happens when a backup is put back, or when a sync folder goes back in time. It also happens if someone swapped the file for an old copy, which can bring back a password you deleted or an old master password.</string>
     <string name="older_vault_counts">Changes now: %1$s. Changes last seen on this device: %2$s.</string>

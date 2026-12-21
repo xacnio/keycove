@@ -24,9 +24,11 @@ pub mod prefs;
 pub mod screen_capture;
 pub mod section;
 pub mod shared;
+pub mod state_seal;
 pub mod sync;
 
 pub use section::{SectionPassword, SectionState};
+pub use state_seal::StateSeal;
 
 /// Format written by this version. Newer formats are refused rather than misread.
 pub const FORMAT: u32 = 1;
@@ -352,6 +354,7 @@ impl UnlockedVault {
     pub fn add(&mut self, overview: Overview, details: &Details) -> Result<ItemId> {
         let (id, row) = self.seal_new(&overview, details)?;
         insert(&self.conn, id, &row)?;
+        self.seal_state()?;
         self.entries.push(Entry {
             id,
             revision: 1,
@@ -372,6 +375,7 @@ impl UnlockedVault {
             insert(&tx, *id, row)?;
         }
         tx.commit()?;
+        self.seal_state()?;
         let ids: Vec<ItemId> = sealed.iter().map(|(id, _)| *id).collect();
         for ((overview, _details), id) in items.into_iter().zip(&ids) {
             self.entries.push(Entry {
@@ -426,6 +430,7 @@ impl UnlockedVault {
             "UPDATE items SET revision = ?2, overview = ?3, protected_overview = ?4, details = ?5 WHERE id = ?1",
             params![&id.as_bytes()[..], revision, sealed_overview, protected_overview, sealed_details],
         )?;
+        self.seal_state()?;
         let entry = self
             .entries
             .iter_mut()
@@ -466,6 +471,7 @@ impl UnlockedVault {
             params![&id.as_bytes()[..], crate::now_ms()],
         )?;
         tx.commit()?;
+        self.seal_state()?;
         self.entries.retain(|entry| entry.id != id);
         Ok(())
     }
@@ -673,6 +679,7 @@ fn connect(path: &Path, create: bool) -> Result<Connection> {
     // Idempotent, so vaults made by older builds gain new tables.
     conn.execute_batch(SCHEMA)?;
     conn.execute_batch(files::SCHEMA)?;
+    conn.execute_batch(state_seal::SCHEMA)?;
     // And the protected section's column.
     let has_column = conn
         .prepare("SELECT 1 FROM pragma_table_info('items') WHERE name = 'protected_overview'")?

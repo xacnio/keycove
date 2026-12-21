@@ -703,6 +703,8 @@
 "notifications_group" = "Notifications";
 "numbers" = "Numbers";
 "off" = "Off";
+"changed_vault_text" = "The vault file on this device holds items or deletions that Keycove didn’t write, or its seal was replaced. Someone may have edited the file or mixed in parts of an old copy, which can bring back a password you deleted.";
+"changed_vault_title" = "This vault was changed outside Keycove";
 "older_vault_advice" = "If you didn’t put an older copy back, change your master password and check your accounts for changes you didn’t make.";
 "older_vault_counts" = "Changes now: %1$@. Changes last seen on this device: %2$@.";
 "older_vault_dismiss" = "I know, dismiss";
@@ -1022,7 +1024,7 @@
 "tools_audit_unignored_toast" = "Warnings are back on for this login";
 "tools_audit_weak" = "Weak";
 "tools_audit_weak_hint" = "Easy to guess";
-"tools_emails_breach_explain" = "Each address is sent to XposedOrNot, one at a time, to look it up. Nothing else is sent.";
+"tools_emails_breach_explain" = "Each address is sent to XposedOrNot as written, one at a time, and it sees your IP address. Emails can’t be checked anonymously. Nothing else is sent.";
 "tools_emails_breach_title" = "Check addresses for breaches?";
 "tools_emails_check_again" = "Check again";
 "tools_emails_check_rest" = "Check the other %1$d";

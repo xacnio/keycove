@@ -95,10 +95,20 @@ pub fn scheme_ok(saved: &str, page: &str) -> bool {
     !(secure(saved) && plain(page))
 }
 
-/// `None` when the login belongs to another site, or only to this http page's https version.
+/// False when the login names a port and the page is on another: `localhost:3000` and
+/// `localhost:8080` are different apps.
+pub fn port_ok(saved: &str, page: &str) -> bool {
+    match crate::model::explicit_port(saved) {
+        Some(port) => crate::model::effective_port(page) == Some(port),
+        None => true,
+    }
+}
+
+/// `None` when the login belongs to another site, another port, or only to this http page's https
+/// version.
 pub fn placement(overview: &Overview, page: &str) -> Option<Place> {
     let mode = UrlMatch::of(overview);
-    let urls = || overview.urls.iter().filter(|saved| scheme_ok(saved, page));
+    let urls = || overview.urls.iter().filter(|saved| scheme_ok(saved, page) && port_ok(saved, page));
     if urls().any(|saved| mode.matches(saved, page)) {
         Some(Place::Here)
     } else if urls().any(|saved| same_site(saved, page)) {
@@ -118,7 +128,7 @@ pub fn specificity(overview: &Overview, page: &str) -> usize {
             3 + overview
                 .urls
                 .iter()
-                .filter(|saved| scheme_ok(saved, page) && mode.matches(saved, page))
+                .filter(|saved| scheme_ok(saved, page) && port_ok(saved, page) && mode.matches(saved, page))
                 .map(|saved| page_address(saved).len())
                 .max()
                 .unwrap_or(0)
@@ -530,6 +540,21 @@ mod tests {
         let entries = vec![entry(alice)];
         let wide = Options { wide: true, ..Options::default() };
         assert!(rank(&entries, &Target::page("https://evil.github.io"), wide).is_empty());
+    }
+
+    #[test]
+    fn a_saved_port_must_match() {
+        let router = login("http://192.168.1.1:8080", UrlMatch::Domain);
+        assert_eq!(reason(&router, &Target::page("http://192.168.1.1:8080/status")), Some(Reason::Page));
+        assert_eq!(reason(&router, &Target::page("http://192.168.1.1")), None);
+        assert_eq!(reason(&router, &Target::page("http://192.168.1.1:9090")), None);
+        let dev = login("http://localhost:3000", UrlMatch::Host);
+        assert_eq!(reason(&dev, &Target::page("http://localhost:8080")), None);
+        // No port saved: any port of the site, as before.
+        let bare = login("https://example.com", UrlMatch::Domain);
+        assert_eq!(reason(&bare, &Target::page("https://example.com:8443")), Some(Reason::Page));
+        let tls = login("https://example.com:443", UrlMatch::Domain);
+        assert_eq!(reason(&tls, &Target::page("https://example.com")), Some(Reason::Page));
     }
 
     #[test]

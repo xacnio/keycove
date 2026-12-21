@@ -28,7 +28,7 @@ Keycove is maintained by one person and has no bug bounty yet.
 ## Scope
 
 In scope: the apps in this repository, the vault and sync formats, the crypto
-([docs/security.md](docs/security.md)), autofill and passkey matching (a credential offered to the
+([README](README.md#security)), autofill and passkey matching (a credential offered to the
 wrong site or app), the browser extension and its native host.
 
 Out of scope, as the threat model says: other programs of the same user while the vault is

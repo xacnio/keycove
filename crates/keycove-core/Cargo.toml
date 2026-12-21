@@ -40,6 +40,7 @@ hkdf = "0.13"
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 # KeePass KDBX 3.1 and 4.x databases, opened with a password.
 keepass = "0.18"
+psl = "2.1.282"
 
 [dev-dependencies]
 tempfile = "3"

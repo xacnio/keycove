@@ -26,7 +26,7 @@ import androidx.autofill.inline.v1.InlineSuggestionUi
 import dev.xacnio.keycove.R
 import uniffi.keycove_mobile.Item
 import uniffi.keycove_mobile.credentials
-import uniffi.keycove_mobile.fillOneTimeCode
+import uniffi.keycove_mobile.fillOneTimeCodeOn
 import uniffi.keycove_mobile.totpCode
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -206,7 +206,7 @@ object Datasets {
     fun picked(context: Context, form: Form, item: Item): Dataset {
         val presentation = presentation(context, item.title, item.subtitle, R.drawable.ic_inline)
         if (form.isCodeOnly) {
-            val code = fillOneTimeCode(item.id)
+            val code = fillOneTimeCodeOn(item.id, listOfNotNull(form.site))
             return Dataset.Builder().apply {
                 put(form, { slot -> if (slot == Slot.Code) code?.let(AutofillValue::forText) else null }, presentation, null)
             }.build()

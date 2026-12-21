@@ -83,7 +83,7 @@ pub enum Request {
         #[serde(default)]
         icon: Option<String>,
     },
-    /// Only when exactly one login belongs on `url` and allows it. Never the 2FA code.
+    /// The first-ranked login on `url` that allows it, if filling on page load is on. Never the 2FA code.
     AutoFill { url: String },
     Totp {
         url: String,

@@ -6,26 +6,34 @@
 
 use crate::{State, with_state};
 use keycove_core::rollback::{Verdict, encode, judge};
+use keycove_core::vault::StateSeal;
 
 const MARK_FILE: &str = "vault.mark";
 /// A file, not memory: iOS AutoFill and share extensions unlock in their own processes.
 const NOTICE_FILE: &str = "vault.rollback";
 
-/// The unlocked vault has fewer changes than this phone saw last time.
+/// The unlocked vault has fewer changes than this phone saw last time; both 0 when it was changed
+/// outside Keycove.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct RollbackNotice {
     pub was: u64,
     pub now: u64,
 }
 
-/// After unlock: records a notice if the file is older than the mark, then updates the mark.
+/// After unlock: records a notice if the file is older than the mark or changed outside Keycove
+/// (`was` and `now` both 0), then updates the mark.
 pub(crate) fn check(state: &mut State) {
     let Some(vault) = &state.vault else { return };
-    let Ok(writes) = vault.writes() else { return };
     let mark = std::fs::read(state.dir.join(MARK_FILE)).ok();
-    if let Verdict::Older { was, now } = judge(mark.as_deref(), vault.header().vault_id, writes) {
+    let seal = vault.state_seal().unwrap_or(StateSeal::Broken);
+    let writes = vault.writes().unwrap_or(0);
+    let notice = match judge(mark.as_deref(), vault.header().vault_id, seal, writes) {
         // A pending notice keeps its count: that is how far back the file went.
-        let was = read_notice(state).map_or(was, |earlier| earlier.was.max(was));
+        Verdict::Older { was, now } => Some((read_notice(state).map_or(was, |earlier| earlier.was.max(was)), now)),
+        Verdict::Changed => Some((0, 0)),
+        Verdict::Fine => None,
+    };
+    if let Some((was, now)) = notice {
         let notice = [was.to_le_bytes(), now.to_le_bytes()].concat();
         let _ = std::fs::write(state.dir.join(NOTICE_FILE), notice);
     }
@@ -35,8 +43,8 @@ pub(crate) fn check(state: &mut State) {
 /// On unlock and lock.
 pub(crate) fn remember(state: &State) {
     let Some(vault) = &state.vault else { return };
-    let Ok(writes) = vault.writes() else { return };
-    let _ = std::fs::write(state.dir.join(MARK_FILE), encode(vault.header().vault_id, writes));
+    let Ok(sequence) = vault.state_sequence() else { return };
+    let _ = std::fs::write(state.dir.join(MARK_FILE), encode(vault.header().vault_id, sequence));
 }
 
 /// Resets the mark for a vault set up, replaced or removed on purpose.

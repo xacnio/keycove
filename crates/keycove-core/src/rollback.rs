@@ -2,31 +2,56 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Detects a vault file put back to an older copy (restored backup, rewound sync, swapped file).
-//! The device's mark (vault id + write count) can only lag, so normal use never trips it.
+//! The device's mark holds the vault's sealed sequence (`vault::state_seal`). It can only lag, so
+//! normal use never trips it, and without the vault key nobody can raise the file's sequence.
 
 use crate::VaultId;
+use crate::vault::StateSeal;
 
-/// Vault id, then the change count (little-endian).
+/// Older marks: vault id, then the plain change count (little-endian).
 pub const MARK_LEN: usize = 16 + 8;
+const MARK_MAGIC: &[u8; 4] = b"KCM2";
+/// Vault id, then the sealed sequence (`vault::state_seal`).
+const SEALED_MARK_LEN: usize = 4 + 16 + 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
     Fine,
-    /// The file has `now` changes; this device saw `was` of them.
+    /// The file is at change `now`; this device saw `was`.
     Older { was: u64, now: u64 },
+    /// The file's rows changed without Keycove, or its record was replaced.
+    Changed,
 }
 
-pub fn encode(vault: VaultId, writes: u64) -> Vec<u8> {
-    [&vault.as_bytes()[..], &writes.to_le_bytes()[..]].concat()
+/// The mark to keep after an unlock or lock: the sealed sequence.
+pub fn encode(vault: VaultId, sequence: u64) -> Vec<u8> {
+    [&MARK_MAGIC[..], &vault.as_bytes()[..], &sequence.to_le_bytes()[..]].concat()
 }
 
-pub fn judge(mark: Option<&[u8]>, vault: VaultId, writes: u64) -> Verdict {
-    let Some(mark) = mark.filter(|mark| mark.len() == MARK_LEN) else {
+/// `writes` is the plain change count, for marks made before the sealed record.
+pub fn judge(mark: Option<&[u8]>, vault: VaultId, seal: StateSeal, writes: u64) -> Verdict {
+    if seal == StateSeal::Broken {
+        return Verdict::Changed;
+    }
+    let Some(mark) = mark else {
         return Verdict::Fine;
     };
-    let (id, was) = mark.split_at(16);
+    let (id, was) = match mark.len() {
+        SEALED_MARK_LEN if mark.starts_with(MARK_MAGIC) => mark[4..].split_at(16),
+        MARK_LEN => mark.split_at(16),
+        _ => return Verdict::Fine,
+    };
+    if id != vault.as_bytes() {
+        return Verdict::Fine;
+    }
     let was = u64::from_le_bytes(was.try_into().unwrap_or_default());
-    if id == vault.as_bytes() && writes < was { Verdict::Older { was, now: writes } } else { Verdict::Fine }
+    let now = match (mark.len(), seal) {
+        (SEALED_MARK_LEN, StateSeal::Sealed(sequence)) => sequence,
+        // A sealed mark but no record: the record was taken out.
+        (SEALED_MARK_LEN, _) => return Verdict::Changed,
+        _ => writes,
+    };
+    if now < was { Verdict::Older { was, now } } else { Verdict::Fine }
 }
 
 #[cfg(test)]
@@ -38,14 +63,25 @@ mod tests {
     }
 
     #[test]
-    fn only_an_older_file_of_the_same_vault_is_noticed() {
-        let mark = encode(id(1), 40);
-        assert_eq!(judge(None, id(1), 3), Verdict::Fine);
-        assert_eq!(judge(Some(&mark), id(1), 40), Verdict::Fine);
-        assert_eq!(judge(Some(&mark), id(1), 55), Verdict::Fine);
-        assert_eq!(judge(Some(&mark), id(1), 39), Verdict::Older { was: 40, now: 39 });
-        // Another vault starts over; a damaged mark says nothing.
-        assert_eq!(judge(Some(&mark), id(2), 1), Verdict::Fine);
-        assert_eq!(judge(Some(&mark[..10]), id(1), 1), Verdict::Fine);
+    fn legacy_marks_compare_plain_counts() {
+        let mark = [&id(1).as_bytes()[..], &40u64.to_le_bytes()[..]].concat();
+        let missing = StateSeal::Missing;
+        assert_eq!(judge(None, id(1), missing, 3), Verdict::Fine);
+        assert_eq!(judge(Some(&mark), id(1), missing, 40), Verdict::Fine);
+        assert_eq!(judge(Some(&mark), id(1), missing, 39), Verdict::Older { was: 40, now: 39 });
+        assert_eq!(judge(Some(&mark), id(2), missing, 1), Verdict::Fine);
+        assert_eq!(judge(Some(&mark[..10]), id(1), missing, 1), Verdict::Fine);
+    }
+
+    #[test]
+    fn sealed_marks_compare_sealed_sequences() {
+        let mark = encode(id(1), 7);
+        // A raised plain count changes nothing.
+        assert_eq!(judge(Some(&mark), id(1), StateSeal::Sealed(6), 9999), Verdict::Older { was: 7, now: 6 });
+        assert_eq!(judge(Some(&mark), id(1), StateSeal::Sealed(7), 0), Verdict::Fine);
+        assert_eq!(judge(Some(&mark), id(1), StateSeal::Sealed(9), 0), Verdict::Fine);
+        assert_eq!(judge(Some(&mark), id(1), StateSeal::Missing, 50), Verdict::Changed);
+        assert_eq!(judge(None, id(1), StateSeal::Broken, 50), Verdict::Changed);
+        assert_eq!(judge(Some(&mark), id(2), StateSeal::Sealed(1), 0), Verdict::Fine);
     }
 }

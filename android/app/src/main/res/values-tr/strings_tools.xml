@@ -174,7 +174,7 @@
     <string name="tools_emails_credit">Sızıntı verisi:</string>
     <string name="tools_emails_load_failed">Adresler listelenemedi: %1$s</string>
     <string name="tools_emails_breach_title">Adresler sızıntılarda aransın mı?</string>
-    <string name="tools_emails_breach_explain">Sorgulamak için her adres tek tek XposedOrNot\'a gönderilir. Başka hiçbir şey gönderilmez.</string>
+    <string name="tools_emails_breach_explain">Her adres XposedOrNot’a olduğu gibi, tek tek gönderilir ve IP adresini görür. E-postalar anonim olarak kontrol edilemiyor. Başka hiçbir şey gönderilmez.</string>
     <string name="tools_emails_check_rest">Kalan %1$d adresi kontrol et</string>
     <string name="tools_emails_check_again">Yeniden kontrol et</string>
     <plurals name="tools_emails_checked_clean">

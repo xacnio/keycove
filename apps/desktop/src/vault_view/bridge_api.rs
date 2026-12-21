@@ -127,6 +127,9 @@ impl VaultView {
                 if !is_web(&url) {
                     return Response::error(ErrorCode::BadRequest, t("Invalid URL"));
                 }
+                if !self.settings.fill_on_load {
+                    return Response::error(ErrorCode::NotFound, t("Filling on page load is off"));
+                }
                 // Several accounts may fit: take the first in menu order (exact URL, subdomain, site, then user
                 // order, last used, favourite). Picking another makes it last used. Autofill-off logins are
                 // filled from the menu only.
@@ -150,6 +153,13 @@ impl VaultView {
                     Ok(id) => id,
                     Err(response) => return response,
                 };
+                let Some(vault) = self.vault.as_mut() else {
+                    return Response::error(ErrorCode::Locked, t("Keycove is locked"));
+                };
+                // Offered by its name only: from now on it belongs to this site's address.
+                if let Ok(true) = keycove_core::linking::bind_named_code(vault, id, &[url.as_str()]) {
+                    cx.notify();
+                }
                 let Some(vault) = self.vault.as_ref() else {
                     return Response::error(ErrorCode::Locked, t("Keycove is locked"));
                 };

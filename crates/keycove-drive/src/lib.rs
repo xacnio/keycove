@@ -382,7 +382,7 @@ impl GoogleDrive {
         }
     }
 
-    /// Resumable upload (`docs/sync.md`): creates `name` or replaces `existing`. Returns file JSON.
+    /// Resumable upload: creates `name` or replaces `existing`. Returns file JSON.
     fn upload_resumable(&mut self, name: &str, existing: Option<&str>, bytes: &[u8], progress: &mut dyn FnMut(u64)) -> Result<Vec<u8>> {
         let fields = urlencode("id,name,modifiedTime,size");
         let (url, metadata) = match existing {

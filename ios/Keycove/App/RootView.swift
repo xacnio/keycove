@@ -63,15 +63,20 @@ private struct VaultStack: View {
         .onAppear { router.setRegular(regular) }
         .onChangeCompat(of: regular) { _, now in router.setRegular(now) }
         .vaultConflictSheet()
-        // The unlocked vault is older than the last one seen here (rollback warning).
+        // The unlocked vault is older than the last one seen here (rollback warning), or was changed
+        // outside Keycove (both counts 0).
         .alert(
-            L("older_vault_title"),
+            L(session.olderVault.map { $0.was == 0 && $0.now == 0 } == true ? "changed_vault_title" : "older_vault_title"),
             isPresented: Binding(get: { session.olderVault != nil }, set: { if !$0 { session.olderVault = nil } }),
             presenting: session.olderVault
         ) { _ in
             Button(L("older_vault_dismiss"), role: .cancel) { session.olderVault = nil }
         } message: { older in
-            Text(L("older_vault_text") + "\n\n" + L("older_vault_counts", String(older.now), String(older.was)) + "\n\n" + L("older_vault_advice"))
+            if older.was == 0 && older.now == 0 {
+                Text(L("changed_vault_text") + "\n\n" + L("older_vault_advice"))
+            } else {
+                Text(L("older_vault_text") + "\n\n" + L("older_vault_counts", String(older.now), String(older.was)) + "\n\n" + L("older_vault_advice"))
+            }
         }
     }
 

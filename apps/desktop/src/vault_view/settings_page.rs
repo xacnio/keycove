@@ -1129,7 +1129,32 @@ impl VaultView {
             .to_string()
             .trim_start_matches(r"\\?\")
             .to_owned();
-        let mut body = div().flex().flex_col().gap(px(10.));
+        let fill_on_load = self.settings.fill_on_load;
+        let mut body = div().flex().flex_col().gap(px(10.)).child(
+            theme::tabbable(div().id("fill-on-load"))
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .py(px(6.))
+                .rounded(px(6.))
+                .cursor_pointer()
+                .child(toggle(fill_on_load))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child(t("Fill logins when a page opens")))
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(rgb(MUTE))
+                                .child(t("Fills the first login for the site without a click. A harmful script on that site could then read it.")),
+                        ),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.set_setting(cx, |settings| settings.fill_on_load = !settings.fill_on_load);
+                })),
+        );
         if browsers.is_empty() {
             body = body.child(
                 div()
@@ -1560,21 +1585,29 @@ impl VaultView {
     /// The vault file is older than this device last saw (see `rollback.rs`).
     fn render_older_vault(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (was, now) = self.older_vault?;
+        // (0, 0): the file's rows or its sealed record changed outside Keycove.
+        let changed = (was, now) == (0, 0);
         Some(section(
             "Alert",
-            t("This vault is older than before"),
-            t("The vault file on this device has fewer changes than the last time you opened it here. That happens when a backup is put back, or when a sync folder goes back in time. It also happens if someone swapped the file for an old copy, which can bring back a password you deleted or an old master password."),
+            if changed { t("This vault was changed outside Keycove") } else { t("This vault is older than before") },
+            if changed {
+                t("The vault file on this device holds items or deletions that Keycove didn’t write, or its seal was replaced. Someone may have edited the file or mixed in parts of an old copy, which can bring back a password you deleted.")
+            } else {
+                t("The vault file on this device has fewer changes than the last time you opened it here. That happens when a backup is put back, or when a sync folder goes back in time. It also happens if someone swapped the file for an old copy, which can bring back a password you deleted or an old master password.")
+            },
             div()
                 .flex()
                 .flex_col()
                 .gap(px(10.))
                 .max_w(px(480.))
-                .child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(rgb(DIM))
-                        .child(tr!("Changes now: {now}. Changes last seen on this device: {was}.", now, was)),
-                )
+                .when(!changed, |body| {
+                    body.child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(DIM))
+                            .child(tr!("Changes now: {now}. Changes last seen on this device: {was}.", now, was)),
+                    )
+                })
                 .child(div().text_size(px(12.)).child(t("If you didn’t put an older copy back, change your master password and check your accounts for changes you didn’t make.")))
                 .child(
                     div().flex().child(

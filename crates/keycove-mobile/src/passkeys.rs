@@ -228,11 +228,20 @@ pub fn find_one_time_codes(web_domain: Option<String>, package_name: Option<Stri
 /// Current TOTP to fill; records the use. `None` when the item has none.
 #[uniffi::export]
 pub fn fill_one_time_code(id: String) -> Result<Option<String>> {
+    fill_one_time_code_on(id, Vec::new())
+}
+
+/// [`fill_one_time_code`] for a code picked on `pages`: an addressless authenticator that matched one
+/// by name is bound to it, so look-alike sites stop getting it.
+#[uniffi::export]
+pub fn fill_one_time_code_on(id: String, pages: Vec<String>) -> Result<Option<String>> {
     let id = parse_id(&id)?;
     with_vault(|vault| {
         let details = vault.details(id)?;
         let Some(totp) = details.totp else { return Ok(None) };
         let code = totp.code_now()?.to_string();
+        let pages: Vec<&str> = pages.iter().map(String::as_str).collect();
+        let _ = keycove_core::linking::bind_named_code(vault, id, &pages);
         let _ = vault.edit_overview_quietly(id, |overview| overview.used_at = Some(keycove_core::now_ms()));
         Ok(Some(code))
     })

@@ -104,7 +104,7 @@ targets:
         keychain-access-groups:
           - $(AppIdentifierPrefix)dev.xacnio.keycove
         com.apple.developer.authentication-services.autofill-credential-provider: true
-        # iCloud sync (docs/sync.md), app only. Always Production so TestFlight, App Store and the other
+        # iCloud sync, app only. Always Production so TestFlight, App Store and the other
         # platforms share one database.
         com.apple.developer.icloud-container-identifiers:
           - iCloud.dev.xacnio.keycove

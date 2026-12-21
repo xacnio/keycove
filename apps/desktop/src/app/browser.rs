@@ -17,7 +17,7 @@ use crate::store;
 use keycove_bridge::{ErrorCode, Request, Response, VaultState};
 use keycove_core::SecretString;
 use keycove_crypto::SecretBytes;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub(super) struct PendingPair {
     client: String,
@@ -27,30 +27,63 @@ pub(super) struct PendingPair {
     serial: u64,
 }
 
-/// After a few free tries each wait doubles, up to 15 minutes. The app's own unlock screen
-/// is not throttled: whoever sits at it can already see the window.
+/// Failed master passwords from the unlock screen, the browser and the quick window. After a few
+/// free tries each wait doubles, up to 15 minutes. Kept per profile in a file sealed with the device
+/// key, so restarting the app doesn't start over.
 #[derive(Default)]
-pub(super) struct Attempts {
-    failures: u32,
-    wait_until: Option<Instant>,
-}
+pub(super) struct Attempts;
 
 const FREE_TRIES: u32 = 3;
 const FIRST_WAIT: Duration = Duration::from_secs(30);
 const LONGEST_WAIT: Duration = Duration::from_secs(15 * 60);
+const ATTEMPTS_MAGIC: &[u8] = b"KCUA1";
 
 impl Attempts {
-    fn blocked(&self) -> Option<Duration> {
-        self.wait_until.and_then(|until| until.checked_duration_since(Instant::now()))
+    fn path() -> std::path::PathBuf {
+        store::profile_dir().join("unlock-attempts.sealed")
     }
 
-    fn failed(&mut self) {
-        self.failures += 1;
-        if self.failures >= FREE_TRIES {
-            let doublings = (self.failures - FREE_TRIES).min(8);
-            let wait = (FIRST_WAIT * 2u32.pow(doublings)).min(LONGEST_WAIT);
-            self.wait_until = Some(Instant::now() + wait);
+    /// Failures and the end of the wait (Unix ms). A file that doesn't open counts as used-up free tries.
+    fn read() -> (u32, i64) {
+        let Ok(sealed) = std::fs::read(Self::path()) else {
+            return (0, 0);
+        };
+        let plain = crate::platform::unprotect(&sealed).ok();
+        let body = plain.as_ref().and_then(|plain| plain.expose().strip_prefix(ATTEMPTS_MAGIC));
+        match body {
+            Some(body) if body.len() == 12 => (
+                u32::from_le_bytes(body[..4].try_into().unwrap_or_default()),
+                i64::from_le_bytes(body[4..].try_into().unwrap_or_default()),
+            ),
+            _ => (FREE_TRIES, 0),
         }
+    }
+
+    pub(super) fn blocked(&self) -> Option<Duration> {
+        let (_, until) = Self::read();
+        let left = until.saturating_sub(keycove_core::now_ms());
+        // A clock turned back can't stretch a wait past the longest one.
+        (left > 0).then(|| Duration::from_millis(left as u64).min(LONGEST_WAIT))
+    }
+
+    pub(super) fn failed(&mut self) {
+        let (failures, mut until) = Self::read();
+        let failures = failures.saturating_add(1);
+        if failures >= FREE_TRIES {
+            let doublings = (failures - FREE_TRIES).min(8);
+            let wait = (FIRST_WAIT * 2u32.pow(doublings)).min(LONGEST_WAIT);
+            until = keycove_core::now_ms() + wait.as_millis() as i64;
+        }
+        let mut plain = ATTEMPTS_MAGIC.to_vec();
+        plain.extend_from_slice(&failures.to_le_bytes());
+        plain.extend_from_slice(&until.to_le_bytes());
+        if let Ok(sealed) = crate::platform::protect(&plain) {
+            let _ = store::write_private(&Self::path(), &sealed);
+        }
+    }
+
+    pub(super) fn succeeded(&mut self) {
+        let _ = std::fs::remove_file(Self::path());
     }
 }
 
@@ -64,6 +97,7 @@ impl Keycove {
             return;
         }
         let (sender, mut receiver) = mpsc::unbounded::<Incoming>();
+        bridge::forget_legacy_pairings();
         bridge::start(sender);
         cx.spawn_in(window, async move |this, cx| {
             while let Some(incoming) = receiver.next().await {
@@ -121,8 +155,12 @@ impl Keycove {
 
     fn on_browser(&mut self, incoming: Incoming, window: &mut Window, cx: &mut Context<Self>) {
         let Incoming { envelope, reply, system } = incoming;
-        // System AutoFill only asks for the focused field, so it needs no pairing.
+        // System AutoFill only asks for the focused field, so it needs no pairing, and may ask nothing else.
         let paired = system || bridge::is_paired(&envelope);
+        if system && !system_may_ask(&envelope.request) {
+            let _ = reply.send(Response::error(ErrorCode::Denied, t("Not available to the system’s AutoFill")));
+            return;
+        }
         let response = match envelope.request {
             Request::Status => {
                 // Popup unlock is only for a paired browser.
@@ -208,7 +246,7 @@ impl Keycove {
             let _ = reply.send(Response::Ok);
             return;
         }
-        if let Some(wait) = self.browser_unlock.blocked() {
+        if let Some(wait) = self.unlock_attempts.blocked() {
             return refuse(reply, ErrorCode::TryLater, tr!("Too many failed attempts. Try again in {seconds} {seconds|second|seconds}.", seconds = wait.as_secs() + 1));
         }
         if password.is_empty() || password.len() > 1024 {
@@ -238,7 +276,6 @@ impl Keycove {
                 this.busy = false;
                 let answer = match result {
                     Ok(vault) => {
-                        this.browser_unlock = Attempts::default();
                         this.open(vault, window, cx);
                         Response::Ok
                     }
@@ -248,7 +285,7 @@ impl Keycove {
                             *vault = Some(*failed.vault);
                         }
                         if wrong {
-                            this.browser_unlock.failed();
+                            this.unlock_attempts.failed();
                             Response::error(ErrorCode::WrongPassword, t("Incorrect master password."))
                         } else {
                             Response::error(ErrorCode::Failed, failed.error.to_string())
@@ -418,4 +455,22 @@ impl Keycove {
             SharedString::from(format!("pair-backdrop-{serial}")),
         ))
     }
+}
+
+/// What the macOS AutoFill extension sends: status, the list for the focused field, one fill, a code,
+/// unlocking and passkeys. Saving, copying, pairing and the rest need a paired browser.
+fn system_may_ask(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::Status
+            | Request::Unlock
+            | Request::UnlockPassword { .. }
+            | Request::List { .. }
+            | Request::CodeList { .. }
+            | Request::Fill { .. }
+            | Request::Totp { .. }
+            | Request::PasskeyList { .. }
+            | Request::PasskeyAssert { .. }
+            | Request::PasskeyCreate { .. }
+    )
 }

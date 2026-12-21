@@ -69,8 +69,8 @@ fn main() {
             gpui_component::init(cx);
             theme::apply_component_theme(cx);
             // Wipe a copied secret still pending however the app ends.
-            cx.on_app_quit(|_| {
-                platform::clear_pending_clipboard();
+            cx.on_app_quit(|cx| {
+                platform::clear_pending_clipboard(cx);
                 async {}
             })
             .detach();

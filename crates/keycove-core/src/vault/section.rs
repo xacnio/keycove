@@ -296,8 +296,14 @@ impl UnlockedVault {
     }
 
     /// Re-wraps the technical items in or out as new revisions so they sync. All or none.
+    ///
+    /// Going in, an item also gets a new key, and its files are sealed again under new file ids:
+    /// an older copy of the vault holds the old key under the vault key alone, and must not open
+    /// what the item holds from now on. An item whose files haven't all arrived keeps its key.
     fn move_items(&mut self, into: bool) -> Result<usize> {
         let mut rows = Vec::new();
+        let mut new_files: Vec<([u8; 16], ItemId, Vec<u8>)> = Vec::new();
+        let mut old_files: Vec<[u8; 16]> = Vec::new();
         for entry in &self.entries {
             if !entry.overview.kind.has_values() {
                 continue;
@@ -308,7 +314,15 @@ impl UnlockedVault {
             }
             let plaintext = open(&item_key, &sealed_details, &self.content_context("details", entry.id, revision))
                 .map_err(|_| Error::Corrupt(t("item details do not open")))?;
-            let details: crate::Details = from_secret_json(&plaintext)?;
+            let mut details: crate::Details = from_secret_json(&plaintext)?;
+            let mut item_key = item_key;
+            if into && let Some((key, files)) = self.rekey_files(entry.id, &item_key, &mut details)? {
+                item_key = key;
+                for (old, new, sealed) in files {
+                    old_files.push(old);
+                    new_files.push((new, entry.id, sealed));
+                }
+            }
             let mut overview = entry.overview.clone();
             overview.updated_at = crate::now_ms().max(overview.updated_at + 1);
             let revision = revision + 1;
@@ -324,8 +338,49 @@ impl UnlockedVault {
                 params![&id.as_bytes()[..], revision, key, overview, protected_overview, details],
             )?;
         }
+        for (file, item, sealed) in &new_files {
+            tx.execute("INSERT INTO files (id, item, data) VALUES (?1, ?2, ?3)", params![&file[..], &item.as_bytes()[..], sealed])?;
+        }
+        for file in &old_files {
+            tx.execute("DELETE FROM files WHERE id = ?1", params![&file[..]])?;
+        }
         tx.commit()?;
+        self.seal_state()?;
         Ok(rows.len())
+    }
+
+    /// A new key for `id`, with each of its files sealed under it as a new file id, and `details`
+    /// pointing at those. `None` when a file's bytes aren't here yet (sync is behind).
+    #[allow(clippy::type_complexity)]
+    fn rekey_files(
+        &self,
+        id: ItemId,
+        old_key: &Key,
+        details: &mut crate::Details,
+    ) -> Result<Option<(Key, Vec<([u8; 16], [u8; 16], Vec<u8>)>)>> {
+        let new_key = Key::generate()?;
+        let mut files = Vec::with_capacity(details.files.len());
+        for attachment in &details.files {
+            let Some(old) = super::files::parse_id(&attachment.id) else {
+                return Ok(None);
+            };
+            let data: Option<Vec<u8>> = self
+                .conn
+                .query_row("SELECT data FROM files WHERE id = ?1 AND item = ?2", params![&old[..], &id.as_bytes()[..]], |row| row.get(0))
+                .optional()?;
+            let Some(data) = data else {
+                return Ok(None);
+            };
+            let bytes = open(old_key, &data, &super::files::file_context(&self.header, id, &old))
+                .map_err(|_| Error::Corrupt(t("a file does not open")))?;
+            let new: [u8; 16] = keycove_crypto::random_array()?;
+            let sealed = seal(&new_key, bytes.expose(), &super::files::file_context(&self.header, id, &new))?;
+            files.push((old, new, sealed));
+        }
+        for (attachment, (_, new, _)) in details.files.iter_mut().zip(&files) {
+            attachment.id = super::files::to_hex(new);
+        }
+        Ok(Some((new_key, files)))
     }
 
     pub(super) fn wrap_item_key(&self, id: ItemId, item_key: &Key, protected: bool) -> Result<Vec<u8>> {
@@ -440,6 +495,30 @@ mod tests {
         for needle in [b"Prod sunucusu".as_slice(), b"srv-secret-1"] {
             assert!(!bytes.windows(needle.len()).any(|window| window == needle));
         }
+    }
+
+    #[test]
+    fn moving_in_gives_a_new_key_and_new_file_ids() {
+        let (_dir, mut vault, secret_key) = setup();
+        let (overview, details) = server("Prod", "srv-secret-1");
+        let id = vault.add(overview, &details).unwrap();
+        let attachment = vault.attach(id, "id_ed25519", b"private key bytes").unwrap();
+        let (old_key, ..) = vault.load_item(id).unwrap();
+
+        vault.create_section(&SectionPassword::fast(&password("ikinci"), &secret_key).unwrap()).unwrap();
+        let (new_key, revision, sealed, protected) = vault.load_item(id).unwrap();
+        assert!(protected);
+        // What the item holds now doesn't open with the key an older copy of the vault has.
+        assert!(open(&old_key, &sealed, &vault.content_context("details", id, revision)).is_err());
+        assert!(open(&new_key, &sealed, &vault.content_context("details", id, revision)).is_ok());
+
+        let details = vault.details(id).unwrap();
+        assert_eq!(details.password.unwrap().expose(), "srv-secret-1");
+        assert_eq!(details.files.len(), 1);
+        assert_ne!(details.files[0].id, attachment.id);
+        assert_eq!(details.files[0].name, attachment.name);
+        assert!(!vault.has_file(id, &attachment.id));
+        assert_eq!(vault.file(id, &details.files[0].id).unwrap().expose(), b"private key bytes");
     }
 
     #[test]

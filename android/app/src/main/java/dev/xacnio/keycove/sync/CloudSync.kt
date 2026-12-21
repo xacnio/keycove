@@ -58,7 +58,7 @@ import uniffi.keycove_mobile.findVaults as findVaultsIn
 import uniffi.keycove_mobile.syncTiming
 
 /**
- * Schedules rounds of the shared Rust `SyncEngine` (docs/sync.md) and keeps its state and session.
+ * Schedules rounds of the shared Rust `SyncEngine` and keeps its state and session.
  * Rounds need the vault key, so they run only while unlocked. Every engine and store call blocks
  * (the store calls back into [PlayTokens] and [LookBridge]) and runs on [worker].
  */

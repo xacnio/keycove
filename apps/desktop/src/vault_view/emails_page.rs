@@ -28,6 +28,10 @@ pub(super) struct State {
     expanded: HashSet<String>,
     uses_open: HashSet<String>,
     checking: Option<(usize, usize)>,
+    /// Addresses waiting for the person to agree to send them to XposedOrNot.
+    pending: Option<Vec<String>>,
+    /// Agreed once while unlocked; locking asks again.
+    agreed: bool,
     /// Bumped on lock; a running check sees it and stops.
     run: u64,
 }
@@ -58,6 +62,13 @@ impl VaultView {
         if self.emails_page.checking.is_some() || addresses.is_empty() {
             return;
         }
+        // XposedOrNot has no lookup by hash: say so before any address leaves.
+        if !self.emails_page.agreed {
+            self.emails_page.pending = Some(addresses);
+            cx.notify();
+            return;
+        }
+        self.emails_page.pending = None;
         let run = self.emails_page.run;
         let total = addresses.len();
         self.emails_page.checking = Some((0, total));
@@ -218,7 +229,43 @@ impl VaultView {
                     .child(div().text_color(rgb(LINK)).child("XposedOrNot"))
                     .on_click(|_, _, cx| cx.open_url("https://xposedornot.com")),
             );
-        let mut body = div().max_w(px(960.)).flex().flex_col().gap(px(12.)).pb(px(12.)).child(header).child(note);
+        let consent = page.pending.as_ref().map(|pending| {
+            let count = pending.len();
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .px(px(12.))
+                .py(px(10.))
+                .rounded(px(8.))
+                .bg(alpha(WARN, 0.10))
+                .child(icon("Globe", WARN, 15.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(12.))
+                        .child(tr!("Send {count} {count|address|addresses} to XposedOrNot? It sees each address as written, and your IP address. It can't be checked anonymously.", count)),
+                )
+                .child(
+                    theme::secondary_button("email-consent-cancel")
+                        .child(t("Cancel"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.emails_page.pending = None;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    theme::primary_button("email-consent-send", t("Send and check"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.emails_page.agreed = true;
+                            if let Some(addresses) = this.emails_page.pending.take() {
+                                this.check_emails(addresses, cx);
+                            }
+                        })),
+                )
+        });
+        let mut body = div().max_w(px(960.)).flex().flex_col().gap(px(12.)).pb(px(12.)).child(header).child(note).children(consent);
         if let Some(error) = &page.error {
             body = body.child(div().text_size(px(12.)).text_color(rgb(DANGER)).child(error.clone()));
         }

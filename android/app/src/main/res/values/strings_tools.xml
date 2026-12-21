@@ -174,7 +174,7 @@
     <string name="tools_emails_credit">Breach data:</string>
     <string name="tools_emails_load_failed">Couldn’t list the addresses: %1$s</string>
     <string name="tools_emails_breach_title">Check addresses for breaches?</string>
-    <string name="tools_emails_breach_explain">Each address is sent to XposedOrNot, one at a time, to look it up. Nothing else is sent.</string>
+    <string name="tools_emails_breach_explain">Each address is sent to XposedOrNot as written, one at a time, and it sees your IP address. Emails can’t be checked anonymously. Nothing else is sent.</string>
     <string name="tools_emails_check_rest">Check the other %1$d</string>
     <string name="tools_emails_check_again">Check again</string>
     <plurals name="tools_emails_checked_clean">

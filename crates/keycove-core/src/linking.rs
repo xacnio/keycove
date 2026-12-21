@@ -88,6 +88,33 @@ pub fn link(vault: &mut UnlockedVault, login: ItemId, authenticator: ItemId) -> 
     Ok(title)
 }
 
+/// A code without an address, used on a page it matched only by name (`GitHub` on github.com), gets
+/// that page's origin. From then on it fits by address alone, so a look-alike site (`github.evil`)
+/// no longer gets it. True when an address was added.
+pub fn bind_named_code(vault: &mut UnlockedVault, id: ItemId, pages: &[&str]) -> crate::Result<bool> {
+    use crate::matching::{Target, fit_by_name, page_of};
+    let Some(entry) = vault.entry(id) else {
+        return Ok(false);
+    };
+    if !entry.overview.urls.is_empty() {
+        return Ok(false);
+    }
+    let page = pages
+        .iter()
+        .map(|page| page_of(page))
+        .find(|page| !page.is_empty() && fit_by_name(&entry.overview, &Target::page(page)).is_some());
+    let Some(page) = page else {
+        return Ok(false);
+    };
+    let address = crate::model::page_address(&page);
+    let origin = match address.split_once("://") {
+        Some((scheme, rest)) => format!("{scheme}://{}", rest.split('/').next().unwrap_or_default()),
+        None => return Ok(false),
+    };
+    vault.edit_overview(id, |overview| overview.urls.push(origin))?;
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -108,6 +135,28 @@ mod tests {
         assert_eq!(affinity(&otp, &github), 3);
         assert_eq!(affinity(&otp, &gitlab), 0);
         assert_eq!(affinity(&otp, &same_user), 1);
+    }
+
+    #[test]
+    fn a_code_used_by_name_is_bound_to_that_site() {
+        use crate::matching::{Options, Target, Want, rank};
+        let dir = tempfile::tempdir().unwrap();
+        let password = keycove_crypto::SecretBytes::from_slice(b"linking test");
+        let (mut vault, _) =
+            crate::vault::Vault::create_with(&dir.path().join("v.keycove"), &password, keycove_crypto::KdfParams::MINIMUM).unwrap();
+        let mut github = Overview::new(ItemKind::Authenticator, "GitHub");
+        github.has_totp = true;
+        let id = vault.add(github, &crate::model::Details::default()).unwrap();
+        let codes = Options { want: Want::Codes, ..Options::default() };
+        assert_eq!(rank(vault.entries(), &Target::page("https://github.evil"), codes).len(), 1);
+
+        assert!(!bind_named_code(&mut vault, id, &["https://example.com"]).unwrap());
+        assert!(bind_named_code(&mut vault, id, &["https://github.com/login?x=1"]).unwrap());
+        assert_eq!(vault.entry(id).unwrap().overview.urls, ["https://github.com"]);
+        assert!(rank(vault.entries(), &Target::page("https://github.evil"), codes).is_empty());
+        assert_eq!(rank(vault.entries(), &Target::page("https://github.com/sessions/two-factor"), codes).len(), 1);
+        // Bound once: later uses change nothing.
+        assert!(!bind_named_code(&mut vault, id, &["https://github.com"]).unwrap());
     }
 
     #[test]

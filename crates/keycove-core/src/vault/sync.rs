@@ -760,6 +760,7 @@ impl UnlockedVault {
             params![&parsed.info.device.0[..], counter as i64],
         )?;
         tx.commit()?;
+        self.seal_state()?;
 
         if let Some(header) = new_header {
             self.header = header;

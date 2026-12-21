@@ -19,23 +19,27 @@ import androidx.compose.ui.unit.dp
 import dev.xacnio.keycove.R
 import dev.xacnio.keycove.Session
 
-/** The unlocked vault has fewer changes than last seen here: a restored backup or swapped file. */
+/** The unlocked vault has fewer changes than last seen here (a restored backup or swapped file), or was changed outside Keycove. */
 @Composable
 fun OlderVaultDialog() {
     val notice by Session.olderVault.collectAsState()
     val older = notice ?: return
+    // Both 0: changed outside Keycove rather than put back.
+    val changed = older.was == 0uL && older.now == 0uL
     AlertDialog(
         onDismissRequest = {},
         containerColor = Palette.Surface,
-        title = { Text(stringResource(R.string.older_vault_title)) },
+        title = { Text(stringResource(if (changed) R.string.changed_vault_title else R.string.older_vault_title)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(stringResource(R.string.older_vault_text))
-                Text(
-                    stringResource(R.string.older_vault_counts, older.now.toString(), older.was.toString()),
-                    color = Palette.Dim,
-                    style = MaterialTheme.typography.bodySmall,
-                )
+                Text(stringResource(if (changed) R.string.changed_vault_text else R.string.older_vault_text))
+                if (!changed) {
+                    Text(
+                        stringResource(R.string.older_vault_counts, older.now.toString(), older.was.toString()),
+                        color = Palette.Dim,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
                 Text(stringResource(R.string.older_vault_advice))
             }
         },

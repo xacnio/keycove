@@ -81,7 +81,6 @@ impl Keycove {
             let _ = open.update(cx, |_, window, _| window.remove_window());
         }
         crate::identity_store::replace(Vec::new());
-        self.browser_unlock = Default::default();
     }
 
     pub(super) fn enter_profile(&mut self, offer_hello: bool, window: &mut Window, cx: &mut Context<Self>) {

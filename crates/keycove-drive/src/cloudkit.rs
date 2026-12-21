@@ -20,6 +20,9 @@ const RECORD_TYPE: &str = "KCFile";
 /// The API token's callback is `http://localhost:53682/cloudkit`.
 const CALLBACK: &str = "127.0.0.1:53682";
 const CALLBACK_PATH: &str = "/cloudkit";
+/// The API token's https sign-in callback. Opened first with `#state=…&go=…`: it keeps the state in the
+/// tab's session storage, goes on to Apple, and hands the state back with the token.
+const CALLBACK_PAGE: &str = "https://xacnio.github.io/keycove-auth/cloudkit/";
 const NEXT_TOKEN: &str = "X-Apple-CloudKit-Web-Auth-Token";
 
 pub(crate) fn configured() -> bool {
@@ -53,6 +56,9 @@ pub fn authorize(open_browser: impl FnOnce(String), cancel: &AtomicBool) -> std:
 pub struct SignIn {
     listener: TcpListener,
     page: String,
+    /// Only the browser tab this sign-in opened knows it, so another program can't hand in a token
+    /// of its own account.
+    state: Zeroizing<String>,
 }
 
 impl SignIn {
@@ -74,7 +80,12 @@ impl SignIn {
             redirect: Option<String>,
         }
         match serde_json::from_slice::<Redirect>(&body) {
-            Ok(Redirect { redirect: Some(page) }) if status == 421 => Ok(SignIn { listener, page }),
+            Ok(Redirect { redirect: Some(apple) }) if status == 421 => {
+                let random = keycove_crypto::random_array::<16>().map_err(|error| AuthError::Failed(error.to_string()))?;
+                let state = Zeroizing::new(crate::oauth::base64url(&random));
+                let page = format!("{CALLBACK_PAGE}#state={}&go={}", state.as_str(), urlencode(&apple));
+                Ok(SignIn { listener, page, state })
+            }
             _ => Err(api_error(status, &body).into()),
         }
     }
@@ -89,6 +100,10 @@ impl SignIn {
             let Some(token) = param(query, "ckWebAuthToken").filter(|token| !token.is_empty()) else {
                 return Answer::Ignore;
             };
+            let state = param(query, "kcstate").unwrap_or_default();
+            if !same_bytes(state.as_bytes(), self.state.as_bytes()) {
+                return Answer::Ignore;
+            }
             let mut store = CloudKit::new(SecretString::new(&token));
             match store.get("/private/users/current") {
                 Ok(_) => Answer::Done(Ok(store)),
@@ -431,8 +446,12 @@ impl Store for CloudKit {
         Zeroizing::new(serde_json::to_vec(&self.session).unwrap_or_default())
     }
 
-    /// Web apps cannot revoke a token; forgetting it ends the session.
+    /// CloudKit Web Services has no way to revoke a web token; forgetting it ends the session here.
     fn disconnect(self: Box<Self>) {}
+}
+
+fn same_bytes(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
 #[cfg(test)]

@@ -144,6 +144,18 @@ pub fn apply_capture_protection(window: &Window) {
             let _ = SetWindowDisplayAffinity(hwnd, affinity);
         }
     }
+    #[cfg(target_os = "macos")]
+    if let Some(ns_window) = ns_window(window) {
+        use objc::{msg_send, sel, sel_impl};
+        // NSWindowSharingNone keeps the window out of screenshots, recordings and screen sharing.
+        const SHARING_NONE: u64 = 0;
+        const SHARING_READ_ONLY: u64 = 1;
+        let sharing = if crate::capture::allowed() { SHARING_READ_ONLY } else { SHARING_NONE };
+        // SAFETY: AppKit call on the main thread for a window this app owns.
+        unsafe {
+            let () = msg_send![ns_window, setSharingType: sharing];
+        }
+    }
     let _ = window;
 }
 
@@ -1021,6 +1033,21 @@ pub fn harden_process() {
     }
     #[cfg(windows)]
     block_injection();
+    #[cfg(unix)]
+    {
+        let none = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        // SAFETY: plain calls about this process. No core files, which would hold decrypted memory.
+        // Linux stays dumpable: keycove-host checks this app through /proc/<pid>/exe.
+        unsafe {
+            let _ = libc::setrlimit(libc::RLIMIT_CORE, &none);
+        }
+        // No debugger can attach to a release build.
+        #[cfg(all(target_os = "macos", not(debug_assertions)))]
+        // SAFETY: PT_DENY_ATTACH takes no address or data.
+        unsafe {
+            let _ = libc::ptrace(libc::PT_DENY_ATTACH, 0, std::ptr::null_mut(), 0);
+        }
+    }
 }
 
 /// Blocks code injection: no hook/AppInit/LSP/legacy IME DLLs, and DLLs load only from System32
@@ -1226,13 +1253,14 @@ pub fn is_unprotected(data: &[u8]) -> bool {
     }
 }
 
-/// Linux seals with a device key in the desktop keyring. Without one, file permissions only.
+/// Linux seals with a device key in the desktop keyring. Without one nothing is kept: the Secret Key
+/// is typed at each unlock and sync signs in again, rather than lying on disk in the clear.
 #[cfg(all(unix, not(target_os = "macos")))]
 pub fn protect(data: &[u8]) -> Result<Vec<u8>, String> {
     if crate::keychain::available() {
         crate::keychain::protect(data)
     } else {
-        Ok(data.to_vec())
+        Err(keycove_i18n::t("No desktop keyring is running, so Keycove keeps nothing secret on this computer").into())
     }
 }
 
@@ -1241,44 +1269,154 @@ pub fn unprotect(data: &[u8]) -> Result<keycove_crypto::SecretBytes, String> {
     crate::keychain::unprotect(data)
 }
 
-/// Copies a secret excluded from clipboard history and cloud clipboard. Returns a wipe token.
+/// Copies a secret excluded from clipboard history and cloud clipboard (Windows) or marked concealed
+/// for clipboard managers (macOS). Returns a wipe token.
 pub fn copy_secret(text: &str, cx: &mut gpui::App) -> u32 {
     #[cfg(windows)]
-    if let Some(sequence) = windows_clipboard::copy(text) {
-        PENDING_CLIPBOARD.store(sequence, std::sync::atomic::Ordering::SeqCst);
-        return sequence;
+    {
+        if let Some(sequence) = windows_clipboard::copy(text) {
+            PENDING_CLIPBOARD.store(sequence, std::sync::atomic::Ordering::SeqCst);
+            return sequence;
+        }
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_owned()));
+        0
     }
-    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_owned()));
-    0
+    #[cfg(not(windows))]
+    {
+        #[cfg(target_os = "macos")]
+        {
+            let _ = &cx;
+            mac_pasteboard::copy(text);
+        }
+        #[cfg(not(target_os = "macos"))]
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_owned()));
+        let token = NEXT_COPY.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if let Ok(mut pending) = PENDING_COPY.lock() {
+            *pending = Some((token, copy_digest(text)));
+        }
+        token
+    }
 }
 
 /// Token of the last unwiped secret copy (0: none).
 #[cfg(windows)]
 static PENDING_CLIPBOARD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
+/// The last unwiped copy: its token and a digest of the text, to tell it is still on the clipboard.
+#[cfg(not(windows))]
+static PENDING_COPY: std::sync::Mutex<Option<(u32, [u8; 32])>> = std::sync::Mutex::new(None);
+#[cfg(not(windows))]
+static NEXT_COPY: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+
+#[cfg(not(windows))]
+fn copy_digest(text: &str) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(text.as_bytes()).into()
+}
+
+/// Empties the clipboard if it still holds the copy `digest` was made from.
+#[cfg(not(windows))]
+fn clear_if_holds(digest: [u8; 32], cx: &mut gpui::App) -> bool {
+    let current = cx.read_from_clipboard().and_then(|item| item.text());
+    let holds = current.as_deref().is_some_and(|text| copy_digest(text) == digest);
+    if let Some(mut text) = current {
+        zeroize::Zeroize::zeroize(&mut text);
+    }
+    if !holds {
+        return false;
+    }
+    #[cfg(target_os = "macos")]
+    mac_pasteboard::clear();
+    #[cfg(not(target_os = "macos"))]
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()));
+    true
+}
+
 /// Empties the clipboard if it still holds our copy. Returns whether it did.
 pub fn clear_clipboard_if_unchanged(token: u32, cx: &mut gpui::App) -> bool {
-    let _ = cx;
     #[cfg(windows)]
     if token != 0 {
         use std::sync::atomic::Ordering;
         let _ = PENDING_CLIPBOARD.compare_exchange(token, 0, Ordering::SeqCst, Ordering::SeqCst);
         return windows_clipboard::clear_if(token);
     }
-    let _ = token;
+    #[cfg(not(windows))]
+    {
+        let digest = match PENDING_COPY.lock() {
+            Ok(mut pending) => match *pending {
+                Some((pending_token, digest)) if pending_token == token => {
+                    *pending = None;
+                    Some(digest)
+                }
+                _ => None,
+            },
+            Err(_) => None,
+        };
+        if let Some(digest) = digest {
+            return clear_if_holds(digest, cx);
+        }
+    }
+    let _ = (token, cx);
     false
 }
 
 /// Wipes the last copied secret if still on the clipboard. Used on lock and quit.
-pub fn clear_pending_clipboard() -> bool {
+pub fn clear_pending_clipboard(cx: &mut gpui::App) -> bool {
     #[cfg(windows)]
     {
+        let _ = cx;
         let token = PENDING_CLIPBOARD.swap(0, std::sync::atomic::Ordering::SeqCst);
         if token != 0 {
             return windows_clipboard::clear_if(token);
         }
     }
+    #[cfg(not(windows))]
+    {
+        let digest = PENDING_COPY.lock().ok().and_then(|mut pending| pending.take()).map(|(_, digest)| digest);
+        if let Some(digest) = digest {
+            return clear_if_holds(digest, cx);
+        }
+    }
     false
+}
+
+/// The general pasteboard, with the nspasteboard.org markers clipboard managers honour.
+#[cfg(target_os = "macos")]
+mod mac_pasteboard {
+    use objc::runtime::{BOOL, Object};
+    use objc::{class, msg_send, sel, sel_impl};
+    use zeroize::Zeroize;
+
+    /// Autoreleased.
+    unsafe fn ns_string(text: &str) -> *mut Object {
+        let mut bytes: Vec<u8> = text.bytes().filter(|byte| *byte != 0).collect();
+        bytes.push(0);
+        // SAFETY: a NUL-terminated buffer that outlives the call; NSString copies it.
+        let string: *mut Object = unsafe { msg_send![class!(NSString), stringWithUTF8String: bytes.as_ptr()] };
+        bytes.zeroize();
+        string
+    }
+
+    pub fn copy(text: &str) {
+        // SAFETY: AppKit calls on the main thread; every object is autoreleased or owned by AppKit.
+        unsafe {
+            let board: *mut Object = msg_send![class!(NSPasteboard), generalPasteboard];
+            let _: isize = msg_send![board, clearContents];
+            let _: BOOL = msg_send![board, setString: ns_string(text) forType: ns_string("public.utf8-plain-text")];
+            // Clipboard managers skip concealed and transient items instead of keeping them.
+            for marker in ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"] {
+                let _: BOOL = msg_send![board, setString: ns_string("") forType: ns_string(marker)];
+            }
+        }
+    }
+
+    pub fn clear() {
+        // SAFETY: AppKit call on the main thread.
+        unsafe {
+            let board: *mut Object = msg_send![class!(NSPasteboard), generalPasteboard];
+            let _: isize = msg_send![board, clearContents];
+        }
+    }
 }
 
 #[cfg(windows)]

@@ -131,7 +131,7 @@ impl StoreError {
     }
 }
 
-/// A signed-in provider account holding sealed files (`docs/sync.md`). Every method blocks.
+/// A signed-in provider account holding sealed files. Every method blocks.
 #[uniffi::export(with_foreign)]
 pub trait RemoteStore: Send + Sync {
     fn provider(&self) -> SyncProvider;

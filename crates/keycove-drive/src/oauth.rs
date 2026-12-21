@@ -73,7 +73,7 @@ pub fn authorize(
          &code_challenge_method=S256&state={state}&access_type=offline&prompt=select_account%20consent",
         urlencode(&client.id),
         urlencode(&redirect),
-        urlencode(&format!("{SCOPE} email")),
+        urlencode(SCOPE),
     ));
 
     let code = wait_for_code(&listener, &state, cancel)?;
@@ -137,7 +137,7 @@ fn wait_for_code(listener: &TcpListener, state: &str, cancel: &AtomicBool) -> Re
     })
 }
 
-fn base64url(bytes: &[u8]) -> String {
+pub(crate) fn base64url(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {

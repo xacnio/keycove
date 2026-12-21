@@ -33,6 +33,8 @@ Open-source licenses, from [`android/app/src/main/assets/open_source.json`](andr
 | [subtle](https://github.com/dalek-cryptography/subtle) | subtle | BSD-3-Clause |
 | [getrandom](https://github.com/rust-random/getrandom) | getrandom | MIT OR Apache-2.0 |
 | [rust-url](https://github.com/servo/rust-url) | url | MIT OR Apache-2.0 |
+| [psl](https://github.com/addr-rs/psl) | psl, psl-types | MIT OR Apache-2.0 |
+| [Public Suffix List](https://publicsuffix.org) | data compiled into psl | MPL-2.0 |
 | [rust-base64](https://github.com/marshallpierce/rust-base64) | base64 | MIT OR Apache-2.0 |
 | [flate2](https://github.com/rust-lang/flate2-rs) | flate2 | MIT OR Apache-2.0 |
 | [miniz_oxide](https://github.com/Frommi/miniz_oxide) | miniz_oxide | MIT OR Zlib OR Apache-2.0 |

@@ -9,3 +9,6 @@ extension/key.pem
 
 /scripts/icongen/target
 __pycache__/
+
+# Private design notes, kept out of git
+/notes/

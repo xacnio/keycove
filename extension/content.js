@@ -474,7 +474,7 @@
   addEventListener("resize", place);
 
   // ---------------------------------------------------------------------------------------
-  // Filling by itself: only when Keycove has exactly one login here that allows it. Fills only empty,
+  // Filling by itself: only when turned on in Keycove, with the first login here that allows it. Fills only empty,
   // visible fields, without moving focus. Never sign-up or password change forms.
 
   const autoFilled = new WeakSet();

@@ -150,6 +150,9 @@ pub struct Settings {
     pub theme: crate::theme::ThemeChoice,
     /// Off by default: fetching contacts every site in the vault. Browser-provided icons still arrive.
     pub fetch_icons: bool,
+    /// Fill a login by itself when a page opens. Off by default: it gives the password to the page
+    /// without a click, so a script injected into the right site could read it.
+    pub fill_on_load: bool,
     /// Minutes away before the protected section locks. 0 = with the vault.
     pub section_lock_minutes: u32,
     /// Hidden sidebar entries. Technical kinds start hidden.
@@ -220,6 +223,7 @@ impl Default for Settings {
             motion: crate::motion::Motion::default(),
             theme: crate::theme::ThemeChoice::default(),
             fetch_icons: false,
+            fill_on_load: false,
             section_lock_minutes: keycove_core::settings::SECTION_LOCK_MINUTES,
             hidden_nav: keycove_core::look::default_hidden(),
             hide_empty_kinds: false,

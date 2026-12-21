@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Keycove's crypto: Argon2id, HKDF-SHA-512, XChaCha20-Poly1305 and X-Wing. No new primitives.
-//! Design: `docs/security.md`.
 
 mod error;
 pub mod kdf;

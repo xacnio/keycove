@@ -196,13 +196,8 @@ impl Overview {
     }
 }
 
-const SECOND_LEVEL: &[&str] = &[
-    "co", "com", "org", "net", "gov", "edu", "ac", "gen", "web", "biz", "info", "k12", "bel", "av", "dr",
-    "pol", "tsk", "name", "tv",
-];
-
-/// Hosting suffixes from the PSL private section: `alice.github.io` and `evil.github.io` are
-/// different sites, so a login for one is never offered on the other.
+/// Hosting suffixes kept even if the bundled Public Suffix List lacks them: `alice.github.io` and
+/// `evil.github.io` are different sites, so a login for one is never offered on the other.
 const SHARED_SUFFIXES: &[&str] = &[
     "github.io",
     "gitlab.io",
@@ -260,30 +255,54 @@ pub fn host_of(url: &str) -> String {
     host.strip_prefix("www.").map(str::to_owned).unwrap_or(host)
 }
 
-/// The part of a host that one owner controls: `accounts.google.com` → `google.com`,
-/// `giris.example.com.tr` → `example.com.tr`. IP addresses and single labels are kept whole.
+/// The port written in a URL, if any: `http://192.168.1.1:8080` → 8080.
+pub fn explicit_port(url: &str) -> Option<u16> {
+    let rest = after_scheme(url);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let authority = authority.rsplit('@').next().unwrap_or(authority);
+    let after_host = match authority.strip_prefix('[') {
+        Some(inner) => inner.split_once(']').map(|(_, after)| after).unwrap_or_default(),
+        None => authority.find(':').map_or("", |at| &authority[at..]),
+    };
+    after_host.strip_prefix(':')?.parse().ok()
+}
+
+/// The written port, else the scheme's: 443 for https, 80 for http. None without either.
+pub fn effective_port(url: &str) -> Option<u16> {
+    explicit_port(url).or_else(|| {
+        let url = url.trim_start();
+        let scheme = url.split_once("://").map(|(scheme, _)| scheme.to_ascii_lowercase());
+        match scheme.as_deref() {
+            Some("https") => Some(443),
+            Some("http") => Some(80),
+            _ => None,
+        }
+    })
+}
+
+/// The part of a host that one owner controls, by the Public Suffix List: `accounts.google.com` →
+/// `google.com`, `giris.example.com.tr` → `example.com.tr`, `alice.github.io` stays whole. IP addresses
+/// and single labels are kept whole.
 pub fn registrable_domain(url: &str) -> String {
     let host = host_of(url);
     if host.parse::<std::net::IpAddr>().is_ok() || host.starts_with('[') || !host.contains('.') {
         return host;
     }
-    let labels: Vec<&str> = host.split('.').collect();
-    let count = labels.len();
-    if let Some(suffix) = SHARED_SUFFIXES
+    let by_list = psl::domain_str(&host).unwrap_or(&host);
+    // Hosting suffixes the list may not name yet; the longer (more specific) answer wins.
+    let by_shared = SHARED_SUFFIXES
         .iter()
         .filter(|suffix| host.strip_suffix(**suffix).is_some_and(|rest| rest.ends_with('.')))
         .max_by_key(|suffix| suffix.len())
-    {
-        // One label more than the shared suffix: the tenant's own site.
-        let keep = suffix.split('.').count() + 1;
-        return labels[count.saturating_sub(keep)..].join(".");
+        .map(|suffix| {
+            let labels: Vec<&str> = host.split('.').collect();
+            let keep = suffix.split('.').count() + 1;
+            labels[labels.len().saturating_sub(keep)..].join(".")
+        });
+    match by_shared {
+        Some(tenant) if tenant.len() > by_list.len() => tenant,
+        _ => by_list.to_owned(),
     }
-    let keep = if count >= 3 && labels[count - 1].len() == 2 && SECOND_LEVEL.contains(&labels[count - 2]) {
-        3
-    } else {
-        2
-    };
-    labels[count.saturating_sub(keep)..].join(".")
 }
 
 /// Registrable domain of a login's first address, for grouping. None for other kinds.
@@ -808,7 +827,7 @@ mod field_kind_tests {
 
 #[cfg(test)]
 mod site_name_tests {
-    use super::site_name;
+    use super::{effective_port, explicit_port, registrable_domain, same_site, site_name};
 
     #[test]
     fn names_sites() {
@@ -831,6 +850,35 @@ mod site_name_tests {
         assert!(!same_site("https://notgithub.com", "https://github.com"));
         assert!(same_site("http://192.168.1.1:8080", "192.168.1.1"));
         assert!(!same_site("", ""));
+    }
+
+    #[test]
+    fn sites_follow_the_public_suffix_list() {
+        assert_eq!(registrable_domain("https://shop.alice.me.uk"), "alice.me.uk");
+        assert!(!same_site("https://alice.me.uk", "https://bob.me.uk"));
+        assert!(!same_site("https://a.ne.jp", "https://b.ne.jp"));
+        assert!(!same_site("https://alice.pythonanywhere.com", "https://bob.pythonanywhere.com"));
+        assert_eq!(registrable_domain("https://giris.example.com.tr"), "example.com.tr");
+        assert_eq!(registrable_domain("https://accounts.google.com"), "google.com");
+        assert_eq!(registrable_domain("https://alice.github.io/blog"), "alice.github.io");
+        assert_eq!(registrable_domain("https://bucket.s3.amazonaws.com"), "bucket.s3.amazonaws.com");
+        // A public suffix on its own stays whole rather than matching its tenants.
+        assert_eq!(registrable_domain("https://github.io"), "github.io");
+        assert_eq!(registrable_domain("http://192.168.1.1:8080"), "192.168.1.1");
+        assert_eq!(registrable_domain("http://localhost:3000"), "localhost");
+    }
+
+    #[test]
+    fn reads_ports() {
+        assert_eq!(explicit_port("http://192.168.1.1:8080/admin"), Some(8080));
+        assert_eq!(explicit_port("https://user:pw@example.com:8443"), Some(8443));
+        assert_eq!(explicit_port("http://[::1]:3000/"), Some(3000));
+        assert_eq!(explicit_port("localhost:3000"), Some(3000));
+        assert_eq!(explicit_port("https://example.com"), None);
+        assert_eq!(explicit_port("http://[::1]/"), None);
+        assert_eq!(effective_port("https://example.com"), Some(443));
+        assert_eq!(effective_port("http://example.com"), Some(80));
+        assert_eq!(effective_port("example.com"), None);
     }
 
     #[test]

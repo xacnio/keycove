@@ -703,6 +703,8 @@
 "notifications_group" = "Bildirimler";
 "numbers" = "Rakamlar";
 "off" = "Kapalı";
+"changed_vault_text" = "Bu cihazdaki kasa dosyasında Keycove’un yazmadığı öğeler ya da silmeler var veya mührü değiştirilmiş. Biri dosyayı düzenlemiş ya da eski bir kopyanın parçalarını karıştırmış olabilir; bu, sildiğin bir parolayı geri getirebilir.";
+"changed_vault_title" = "Bu kasa Keycove dışında değiştirilmiş";
 "older_vault_advice" = "Eski bir kopyayı sen geri koymadıysan ana parolanı değiştir ve hesaplarında yapmadığın değişiklik olup olmadığına bak.";
 "older_vault_counts" = "Şimdiki değişiklik sayısı: %1$@. Bu cihazda en son görülen: %2$@.";
 "older_vault_dismiss" = "Biliyorum, kapat";
@@ -1022,7 +1024,7 @@
 "tools_audit_unignored_toast" = "Bu giriş için uyarılar yeniden açık";
 "tools_audit_weak" = "Zayıf";
 "tools_audit_weak_hint" = "Kolay tahmin edilir";
-"tools_emails_breach_explain" = "Sorgulamak için her adres tek tek XposedOrNot'a gönderilir. Başka hiçbir şey gönderilmez.";
+"tools_emails_breach_explain" = "Her adres XposedOrNot’a olduğu gibi, tek tek gönderilir ve IP adresini görür. E-postalar anonim olarak kontrol edilemiyor. Başka hiçbir şey gönderilmez.";
 "tools_emails_breach_title" = "Adresler sızıntılarda aransın mı?";
 "tools_emails_check_again" = "Yeniden kontrol et";
 "tools_emails_check_rest" = "Kalan %1$d adresi kontrol et";
