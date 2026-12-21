@@ -1872,7 +1872,7 @@ impl VaultView {
             ));
             // TPM when available, else the Windows account (see `tpm.rs`). Only two-secret vaults
             // store a Secret Key here.
-            if needs_key { cards.push(if crate::tpm::available() {
+            if needs_key { cards.push(if tpm_available() {
                 protection(
                     "Database",
                     t("Secret Key locked in this PC’s chip"),
@@ -1969,3 +1969,10 @@ fn protection(glyph: &str, title: &'static str, text: &'static str, technical: &
         .into_any_element()
 }
 
+/// Only Windows seals the Secret Key with the TPM.
+fn tpm_available() -> bool {
+    #[cfg(windows)]
+    return crate::tpm::available();
+    #[cfg(not(windows))]
+    false
+}
