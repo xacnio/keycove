@@ -192,12 +192,15 @@ flowchart LR
     VK["Vault Key<br/>(after a password unlock)"] --> W["Windows Hello<br/>key derived from a Hello signature,<br/>session bound to this sign-in"]
     VK --> AN["Android Keystore<br/>RSA-2048 key, per-use biometric,<br/>invalidated by a new fingerprint"]
     VK --> IO["iOS Keychain<br/>this device only, biometryCurrentSet,<br/>invalidated by a new face or finger"]
-    VK --> MAC["macOS login keychain + Touch ID<br/>Linux keyring + polkit"]
+    VK --> MAC["macOS data protection keychain<br/>opened by Touch ID itself,<br/>invalidated by a new finger"]
+    VK --> LX["Linux keyring + polkit"]
 ```
 
 Biometrics never replace the master password; they hold a device-bound copy of the Vault Key that the
-password unlock made. Adding a fingerprint or face on Android and iOS destroys that copy. On Windows the
-copy lasts until you sign out or restart, then the password is needed again.
+password unlock made. Adding a fingerprint or face on Android, iOS and macOS destroys that copy. On
+macOS the system itself checks the finger before it releases the key (a local build without a signing
+team falls back to the login keychain behind a Touch ID prompt). On Windows and macOS the copy lasts
+until you sign out or restart, then the password is needed again.
 
 ### Desktop
 
@@ -212,8 +215,13 @@ copy lasts until you sign out or restart, then the password is needed again.
   blocked. On macOS release builds no debugger can attach.
 * **Clipboard.** Copied secrets are cleared after 30 seconds (configurable) if still on the clipboard,
   and when the vault locks. On Windows they carry the flags that keep them out of clipboard history,
-  cloud clipboard and clipboard monitors; on macOS they are marked concealed and transient, which
+  cloud clipboard and clipboard monitors; on macOS they are marked concealed and transient, and on Linux
+  they carry `x-kde-passwordManagerHint: secret` (X11, and Wayland with wl-copy 2.3 or newer), which
   clipboard managers honour.
+* **Renewing keys.** Settings › Credentials › Renew keys builds the vault again under a new Vault Key,
+  new item, file and section keys and a new Secret Key, with the same passwords, and shows the new
+  Emergency Kit. The old vault's copies leave the synced account; other devices sign in again with the
+  new Secret Key. Backups made before still open with the old keys.
 * **Screen capture (Windows, macOS).** Every Keycove window is excluded from screenshots and screen sharing.
   Turning that off needs the password or Hello, lasts 15 minutes, an hour, until lock or always, and is
   stored as a record authenticated with a key from the Vault Key, so editing a settings file cannot turn
@@ -418,10 +426,10 @@ Some things are left readable on purpose because a device needs them before it h
   vault file and the device's Secret Key and guess offline, where Argon2id is the defence.
 * **Filling on page load**, if you turn it on, needs no click, so a script running on the right site
   (for example through an XSS bug on that site) can receive the login.
-* **No key rotation.** Changing the master password re-wraps the same Vault Key. Someone who already
-  stole an unlocked Vault Key keeps it.
-* **Touch ID (macOS) and polkit (Linux)** guard the app, not the keychain item itself. Linux clipboard
-  managers get no hint to skip a copied secret (it is still cleared).
+* **Changing the master password re-wraps the same Vault Key.** Renew the keys (desktop) when a key or
+  the Secret Key may have leaked; a stolen key still opens copies made before.
+* **polkit (Linux)** guards the app, not the keyring item itself. The Touch ID key binding and the Linux
+  clipboard hint have not been tried on real hardware yet.
 * **Rollback detection warns**; it doesn't refuse to open the file.
 * **Watches** hold copies of TOTP secrets so that codes work offline.
 
