@@ -30,6 +30,8 @@ pub struct RoundReport {
     pub needs_sign_in: bool,
     /// The stored session no longer works.
     pub forget_session: bool,
+    /// Unsure which account is the user's: forget the kept [`crate::account_pin`] too.
+    pub forget_account: bool,
     /// Only this device's profiles were found.
     pub run_again_now: bool,
     /// See [`crate::timing`]; `None`: only when the user acts.
@@ -73,6 +75,14 @@ impl RoundReport {
                 error: Some(tr!("Your {provider} session expired. Reconnect to keep syncing.", provider = provider.name())),
                 needs_sign_in: true,
                 forget_session: true,
+                next_in,
+                ..RoundReport::default()
+            },
+            Error::OtherAccount(_) => RoundReport {
+                error: Some(error.to_string()),
+                needs_sign_in: true,
+                forget_session: true,
+                forget_account: true,
                 next_in,
                 ..RoundReport::default()
             },
@@ -132,6 +142,9 @@ mod tests {
     fn failures_say_what_to_do() {
         let signed_out = RoundReport::of(Err(Error::SignedOut(Provider::ICloud)), &[]);
         assert!(signed_out.needs_sign_in && signed_out.forget_session && signed_out.next_in.is_none());
+        assert!(!signed_out.forget_account);
+        let other = RoundReport::of(Err(Error::OtherAccount(Provider::ICloud)), &[]);
+        assert!(other.needs_sign_in && other.forget_session && other.forget_account && other.next_in.is_none());
         assert!(signed_out.error.unwrap().contains("iCloud"));
         let locked = RoundReport::of(Err(Error::Locked), &[]);
         assert_eq!(locked.error, None);

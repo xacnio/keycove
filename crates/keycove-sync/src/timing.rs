@@ -36,7 +36,7 @@ impl Outcome {
 
     pub fn of_error(error: &Error) -> Outcome {
         match error {
-            Error::SignedOut(_) | Error::NotConfigured(_) => Outcome::SignedOut,
+            Error::SignedOut(_) | Error::OtherAccount(_) | Error::NotConfigured(_) => Outcome::SignedOut,
             _ => Outcome::Failed,
         }
     }

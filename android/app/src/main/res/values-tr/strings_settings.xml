@@ -105,12 +105,16 @@
     <string name="cloud_sum_problem">%1$s · ilgilenmen gerekiyor</string>
     <string name="cloud_disconnect_text">Eşitleme durur. Bu telefonda ve %1$s içinde olanlar kalır.</string>
     <string name="cloud_switch_q">%1$s kullanılsın mı?</string>
+    <string name="cloud_other_account_q">Başka bir %1$s hesabı</string>
+    <string name="cloud_other_account_text">Bu kasanın daha önce eşitlendiği hesaptan farklı bir %1$s hesabına giriş yaptın. Hesap değiştirmek istemediysen biri sana bir giriş linki göndermiş olabilir: kullanma.</string>
+    <string name="cloud_other_account_use">Bu hesabı kullan</string>
     <string name="cloud_switch_text">Bu telefon %1$s ile eşitlemeyi bırakır. Diğer cihazların da bunu görmeye devam etmesi için geçiş yapmalı.</string>
     <string name="cloud_switch">Geçiş yap</string>
     <string name="icloud_connect">iCloud’a bağlan</string>
     <string name="icloud_connect_text">Kasan şifreli olarak iCloud’undaki Keycove’a özel alana, oradan diğer cihazlarına gider. Apple onu okuyamaz.</string>
     <string name="icloud_connect_web_text">Tarayıcıda Apple hesabınla giriş yap. Kasan şifreli olarak iCloud’undaki Keycove’a özel alana gider. Apple onu okuyamaz.</string>
     <string name="icloud_sign_in_failed">Apple’a giriş yapılamadı (%1$s).</string>
+    <string name="icloud_link_claimed">%1$s de Keycove’un iCloud giriş linkini açabildiğini söylüyor ve girişini alabilir. Onu kaldırıp yeniden dene.</string>
     <string name="icloud_no_vault">Bu iCloud hesabında Keycove kasası bulunamadı.</string>
     <string name="icloud_waiting_browser">Girişi tarayıcıda tamamla…</string>
     <string name="icloud_sign_in_again">Yeniden giriş yap</string>

@@ -71,6 +71,10 @@ pub trait Store: Send {
     fn provider(&self) -> Provider;
     /// Email to show, or empty when the provider doesn't say.
     fn account(&self) -> String;
+    /// The account's stable id, never shown; `None` when unknown. See [`account_pin`].
+    fn account_id(&self) -> Option<String> {
+        None
+    }
     fn list(&mut self, prefix: &str) -> Result<Vec<RemoteFile>>;
     fn download(&mut self, id: &str) -> Result<Vec<u8>>;
     /// Creates `name` or replaces `existing`; returns it as `list` would.
@@ -114,6 +118,9 @@ pub enum Error {
     Gone(Provider),
     /// A copy in the account doesn't match its name.
     Inconsistent(Provider),
+    /// A sign-in for another account of the provider came in right after this one's, so one of
+    /// the two wasn't the user's. The session is dropped; sign in again.
+    OtherAccount(Provider),
 }
 
 impl std::fmt::Display for Error {
@@ -134,8 +141,25 @@ impl std::fmt::Display for Error {
             Error::Inconsistent(provider) => {
                 f.write_str(&tr!("The vault file on {provider} is inconsistent", provider = provider.name()))
             }
+            Error::OtherAccount(provider) => f.write_str(&tr!(
+                "A sign-in to a different {provider} account reached Keycove, so sync stopped. If you didn’t expect it, someone may have sent you a link. Sign in again.",
+                provider = provider.name()
+            )),
         }
     }
+}
+
+/// Fingerprint of the account `store` reaches, kept to notice a later sign-in to a different one.
+/// Hashed, so the kept value says nothing about the account.
+pub fn account_pin(store: &dyn Store) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let id = store.account_id().filter(|id| !id.is_empty())?;
+    let digest = Sha256::new()
+        .chain_update(store.provider().name().as_bytes())
+        .chain_update([0])
+        .chain_update(id.as_bytes())
+        .finalize();
+    Some(digest.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 pub fn not_configured(provider: Provider) -> String {

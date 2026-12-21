@@ -256,7 +256,7 @@ pub fn round(
         progress.file_done(size);
         let bytes = match downloaded {
             Ok(bytes) => bytes,
-            Err(error @ Error::SignedOut(_)) => return Err(error),
+            Err(error @ (Error::SignedOut(_) | Error::OtherAccount(_))) => return Err(error),
             Err(_) => continue,
         };
         match vault.store_blob(&sha256, &bytes) {

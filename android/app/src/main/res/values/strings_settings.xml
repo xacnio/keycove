@@ -105,12 +105,16 @@
     <string name="cloud_sum_problem">%1$s · needs your attention</string>
     <string name="cloud_disconnect_text">Stops syncing. What’s on this phone and in %1$s stays.</string>
     <string name="cloud_switch_q">Switch to %1$s?</string>
+    <string name="cloud_other_account_q">Another %1$s account</string>
+    <string name="cloud_other_account_text">You signed in to a different %1$s account than the one this vault synced with before. If you didn’t mean to switch, someone may have sent you a sign-in link: don’t use it.</string>
+    <string name="cloud_other_account_use">Use this account</string>
     <string name="cloud_switch_text">This phone stops syncing with %1$s. Your other devices have to switch too to keep seeing this one.</string>
     <string name="cloud_switch">Switch</string>
     <string name="icloud_connect">Connect iCloud</string>
     <string name="icloud_connect_text">Your vault, sealed, goes to Keycove’s private space in your iCloud and on to your other devices. Apple can’t read it.</string>
     <string name="icloud_connect_web_text">Sign in with your Apple Account in the browser. Your vault, sealed, goes to Keycove’s private space in your iCloud. Apple can’t read it.</string>
     <string name="icloud_sign_in_failed">Couldn’t sign in to Apple (%1$s).</string>
+    <string name="icloud_link_claimed">%1$s also claims Keycove’s iCloud sign-in link and could take your sign-in. Uninstall it, then try again.</string>
     <string name="icloud_no_vault">No Keycove vault was found in this iCloud account.</string>
     <string name="icloud_waiting_browser">Finish signing in in the browser…</string>
     <string name="icloud_sign_in_again">Sign in again</string>

@@ -4,25 +4,24 @@
 //! iCloud via CloudKit Web Services: one `KCFile` record per file in the private default zone.
 //! Apple rotates the web auth token on every response; the newest one is kept.
 
-use crate::loopback::{self, Answer, param};
+use crate::loopback::{WAIT, param};
 use crate::{AuthError, agent, body, unmask, urlencode};
 use keycove_core::SecretString;
 use keycove_sync::{Error, Provider, RemoteFile, Result, Store};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::net::TcpListener;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
+use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
 const HOST: &str = "https://api.apple-cloudkit.com/database/1";
 const CONTAINER: &str = "iCloud.dev.xacnio.keycove";
 const RECORD_TYPE: &str = "KCFile";
-/// The API token's callback is `http://localhost:53682/cloudkit`.
-const CALLBACK: &str = "127.0.0.1:53682";
-const CALLBACK_PATH: &str = "/cloudkit";
-/// The API token's https sign-in callback. Opened first with `#state=…&go=…`: it keeps the state in the
-/// tab's session storage, goes on to Apple, and hands the state back with the token.
-const CALLBACK_PAGE: &str = "https://xacnio.github.io/keycove-auth/cloudkit/";
+/// The API token's sign-in callback: after sign-in Apple sends the browser to
+/// `cloudkit-icloud.dev.xacnio.keycove://cloudkit/?ckWebAuthToken=…`, and the system hands that link
+/// to Keycove, which passes it to [`deliver`]. No web page sits in between.
+pub const SCHEME: &str = "cloudkit-icloud.dev.xacnio.keycove";
 const NEXT_TOKEN: &str = "X-Apple-CloudKit-Web-Auth-Token";
 
 pub(crate) fn configured() -> bool {
@@ -36,6 +35,9 @@ fn api_token() -> Zeroizing<String> {
 #[derive(Serialize, Deserialize)]
 struct Session {
     token: SecretString,
+    /// The account's `userRecordName`, known for sessions made since it was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    user: Option<String>,
 }
 
 pub struct CloudKit {
@@ -43,6 +45,8 @@ pub struct CloudKit {
     agent: ureq::Agent,
     /// Apple issued a new token; the caller should store it.
     changed: bool,
+    /// Set when a link for another account followed this sign-in (see [`deliver`]).
+    other_account: Option<Arc<AtomicBool>>,
 }
 
 /// Blocks until a working token arrives, `cancel` is set, or five minutes pass.
@@ -52,13 +56,130 @@ pub fn authorize(open_browser: impl FnOnce(String), cancel: &AtomicBool) -> std:
     sign_in.finish(cancel)
 }
 
-/// Dropping it stops the local server.
+/// The sign-in waiting for Apple's redirect. Links arriving at any other time are dropped, and a
+/// newer sign-in takes the place of an older one.
+static WAITING: Mutex<Option<(u64, mpsc::Sender<Zeroizing<String>>)>> = Mutex::new(None);
+static NEXT_SIGN_IN: AtomicU64 = AtomicU64::new(1);
+
+/// The query of Apple's redirect to this app, if `link` is one.
+fn redirect_query(link: &str) -> Option<Zeroizing<String>> {
+    let link = link.trim();
+    let scheme = link.get(..SCHEME.len()).filter(|scheme| scheme.eq_ignore_ascii_case(SCHEME))?;
+    let rest = link[scheme.len()..].strip_prefix("://")?;
+    let query = rest.split_once('?')?.1.split('#').next()?;
+    Some(Zeroizing::new(query.to_owned()))
+}
+
+/// Whether `link` is Apple's sign-in redirect to Keycove.
+pub fn is_redirect(link: &str) -> bool {
+    redirect_query(link).is_some()
+}
+
+/// The last finished sign-in, watched for a while: in an attack someone else's link arrives while
+/// the user is still signing in, so the user's own link follows, and the other way round.
+struct Finished {
+    user: String,
+    until: Instant,
+    other_account: Arc<AtomicBool>,
+}
+
+static FINISHED: Mutex<Option<Finished>> = Mutex::new(None);
+
+/// Hands Apple's redirect to the sign-in in progress. Just after one finished, a link for a
+/// different account stops that session instead. False when `link` isn't one or nothing waits.
+pub fn deliver(link: &str) -> bool {
+    let Some(query) = redirect_query(link) else {
+        return false;
+    };
+    {
+        let waiting = WAITING.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, sender)) = waiting.as_ref()
+            && sender.send(query.clone()).is_ok()
+        {
+            return true;
+        }
+    }
+    let finished = FINISHED.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some(finished) = finished.as_ref().filter(|finished| Instant::now() < finished.until) else {
+        return false;
+    };
+    let (user, other_account) = (finished.user.clone(), finished.other_account.clone());
+    // Blocking request; callers may be on a UI thread.
+    std::thread::spawn(move || {
+        if let Some(arrived) = account_of(&query)
+            && arrived != user
+        {
+            other_account.store(true, Ordering::Relaxed);
+        }
+    });
+    true
+}
+
+/// The account a redirect's token belongs to; `None` if CloudKit doesn't take the token.
+fn account_of(query: &str) -> Option<String> {
+    let token = param(query, "ckWebAuthToken").filter(|token| !token.is_empty())?;
+    let mut store = CloudKit::new(SecretString::new(&token));
+    user_record_name(&store.get("/private/users/current").ok()?)
+}
+
+fn user_record_name(body: &[u8]) -> Option<String> {
+    #[derive(Deserialize)]
+    struct User {
+        #[serde(rename = "userRecordName")]
+        name: Option<String>,
+    }
+    serde_json::from_slice::<User>(body).ok()?.name.filter(|name| !name.is_empty())
+}
+
+/// This sign-in's place in [`WAITING`], given up when dropped.
+struct Inbox {
+    id: u64,
+    /// Behind a lock so a sign-in can be shared between threads.
+    links: Mutex<mpsc::Receiver<Zeroizing<String>>>,
+}
+
+impl Inbox {
+    fn open() -> Self {
+        let id = NEXT_SIGN_IN.fetch_add(1, Ordering::Relaxed);
+        let (sender, links) = mpsc::channel();
+        *WAITING.lock().unwrap_or_else(PoisonError::into_inner) = Some((id, sender));
+        Inbox { id, links: Mutex::new(links) }
+    }
+
+    /// The next redirect's query, until `cancel` is set, `deadline` passes or a newer sign-in starts.
+    fn next(&self, cancel: &AtomicBool, deadline: Instant) -> std::result::Result<Zeroizing<String>, AuthError> {
+        let links = self.links.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(AuthError::Cancelled);
+            }
+            if Instant::now() >= deadline {
+                return Err(AuthError::TimedOut);
+            }
+            match links.recv_timeout(Duration::from_millis(150)) {
+                Ok(query) => return Ok(query),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => return Err(AuthError::Cancelled),
+            }
+        }
+    }
+}
+
+impl Drop for Inbox {
+    fn drop(&mut self) {
+        let mut waiting = WAITING.lock().unwrap_or_else(PoisonError::into_inner);
+        if waiting.as_ref().is_some_and(|(id, _)| *id == self.id) {
+            *waiting = None;
+        }
+    }
+}
+
+/// Apple can't carry a state of ours through the redirect, so a link counts only while this sign-in
+/// waits (five minutes at most), only with a token CloudKit accepts, and only once. Dropping it
+/// stops listening.
 pub struct SignIn {
-    listener: TcpListener,
     page: String,
-    /// Only the browser tab this sign-in opened knows it, so another program can't hand in a token
-    /// of its own account.
-    state: Zeroizing<String>,
+    inbox: Inbox,
 }
 
 impl SignIn {
@@ -67,8 +188,8 @@ impl SignIn {
         if !configured() {
             return Err(AuthError::NotConfigured(Provider::ICloud));
         }
-        // Listen before the browser opens so the redirect can't arrive first.
-        let listener = loopback::listen(CALLBACK)?;
+        // Waiting before the browser opens, so the redirect can't arrive first.
+        let inbox = Inbox::open();
         let (status, body) = agent()
             .get(url("/private/users/current", None))
             .call()
@@ -80,12 +201,7 @@ impl SignIn {
             redirect: Option<String>,
         }
         match serde_json::from_slice::<Redirect>(&body) {
-            Ok(Redirect { redirect: Some(apple) }) if status == 421 => {
-                let random = keycove_crypto::random_array::<16>().map_err(|error| AuthError::Failed(error.to_string()))?;
-                let state = Zeroizing::new(crate::oauth::base64url(&random));
-                let page = format!("{CALLBACK_PAGE}#state={}&go={}", state.as_str(), urlencode(&apple));
-                Ok(SignIn { listener, page, state })
-            }
+            Ok(Redirect { redirect: Some(page) }) if status == 421 && is_apple_page(&page) => Ok(SignIn { page, inbox }),
             _ => Err(api_error(status, &body).into()),
         }
     }
@@ -96,23 +212,39 @@ impl SignIn {
 
     /// Blocks until a working token arrives, `cancel` is set, or five minutes pass.
     pub fn finish(&self, cancel: &AtomicBool) -> std::result::Result<CloudKit, AuthError> {
-        loopback::wait(&self.listener, CALLBACK_PATH, Provider::ICloud, cancel, |query| {
-            let Some(token) = param(query, "ckWebAuthToken").filter(|token| !token.is_empty()) else {
-                return Answer::Ignore;
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let query = self.inbox.next(cancel, deadline)?;
+            let Some(token) = param(&query, "ckWebAuthToken").filter(|token| !token.is_empty()) else {
+                continue;
             };
-            let state = param(query, "kcstate").unwrap_or_default();
-            if !same_bytes(state.as_bytes(), self.state.as_bytes()) {
-                return Answer::Ignore;
-            }
             let mut store = CloudKit::new(SecretString::new(&token));
             match store.get("/private/users/current") {
-                Ok(_) => Answer::Done(Ok(store)),
-                // Unknown token: someone else's request, keep waiting.
-                Err(Error::SignedOut(_)) => Answer::Ignore,
-                Err(error) => Answer::Done(Err(error.into())),
+                Ok(body) => {
+                    store.session.user = user_record_name(&body);
+                    if let Some(user) = store.session.user.clone() {
+                        let other_account = Arc::new(AtomicBool::new(false));
+                        store.other_account = Some(other_account.clone());
+                        *FINISHED.lock().unwrap_or_else(PoisonError::into_inner) =
+                            Some(Finished { user, until: Instant::now() + WAIT, other_account });
+                    }
+                    return Ok(store);
+                }
+                // Not a token CloudKit knows: keep waiting for Apple's.
+                Err(Error::SignedOut(_)) => {}
+                Err(error) => return Err(error.into()),
             }
-        })
+        }
     }
+}
+
+/// Apple's own sign-in page, over https.
+fn is_apple_page(page: &str) -> bool {
+    let Some(rest) = page.strip_prefix("https://") else {
+        return false;
+    };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or_default().to_ascii_lowercase();
+    !host.contains(['@', ':']) && (host == "apple.com" || host.ends_with(".apple.com"))
 }
 
 fn url(path: &str, token: Option<&str>) -> String {
@@ -278,12 +410,12 @@ fn rfc3339_ms(ms: i64) -> String {
 
 impl CloudKit {
     fn new(token: SecretString) -> Self {
-        Self { session: Session { token }, agent: agent(), changed: false }
+        Self { session: Session { token, user: None }, agent: agent(), changed: false, other_account: None }
     }
 
     pub fn from_session(bytes: &[u8]) -> Option<Self> {
         let session: Session = serde_json::from_slice(bytes).ok()?;
-        (!session.token.is_empty()).then(|| Self::new(session.token))
+        (!session.token.is_empty()).then(|| Self { session, agent: agent(), changed: false, other_account: None })
     }
 
     /// Legacy sessions that stored only the web auth token.
@@ -297,6 +429,14 @@ impl CloudKit {
         request: impl FnOnce(&ureq::Agent, &str) -> std::result::Result<ureq::http::Response<ureq::Body>, ureq::Error>,
         path: &str,
     ) -> Result<Vec<u8>> {
+        if self.other_account.as_ref().is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            // Saved like this, the session can't come back after a restart.
+            if !self.session.token.is_empty() {
+                self.session = Session { token: SecretString::new(""), user: None };
+                self.changed = true;
+            }
+            return Err(Error::OtherAccount(Provider::ICloud));
+        }
         let url = Zeroizing::new(url(path, Some(self.session.token.expose())));
         let response = request(&self.agent, url.as_str()).map_err(offline)?;
         if let Some(next) = response.headers().get(NEXT_TOKEN).and_then(|value| value.to_str().ok())
@@ -365,6 +505,10 @@ impl Store for CloudKit {
     /// Apple doesn't tell a web app who signed in.
     fn account(&self) -> String {
         String::new()
+    }
+
+    fn account_id(&self) -> Option<String> {
+        self.session.user.clone()
     }
 
     fn list(&mut self, prefix: &str) -> Result<Vec<RemoteFile>> {
@@ -450,14 +594,9 @@ impl Store for CloudKit {
     fn disconnect(self: Box<Self>) {}
 }
 
-fn same_bytes(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::loopback::tests::send;
 
     #[test]
     fn formats_times_like_drive() {
@@ -527,35 +666,71 @@ mod tests {
         let back = CloudKit::from_session(&store.session()).unwrap();
         assert_eq!(back.session.token.expose(), "a+b/c==");
         assert!(CloudKit::from_session(br#"{"token":""}"#).is_none());
+        assert!(back.account_id().is_none() && !String::from_utf8_lossy(&store.session()).contains("user"));
         assert_eq!(CloudKit::from_token("a+b/c==").unwrap().session(), store.session());
         assert!(CloudKit::from_token("").is_none());
         assert!(url("/p", Some("a+b/c==")).ends_with("&ckWebAuthToken=a%2Bb%2Fc%3D%3D"));
     }
 
     #[test]
-    fn callback_takes_the_token_from_its_own_path() {
-        let listener = loopback::listen("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let sender = send(
-            port,
-            vec![
-                "GET /favicon.ico HTTP/1.1\r\n\r\n".into(),
-                "GET /?ckWebAuthToken=wrong-path HTTP/1.1\r\n\r\n".into(),
-                "GET /cloudkit?other=1 HTTP/1.1\r\n\r\n".into(),
-                "GET /cloudkit?ckWebAuthToken=12_a%2Bb%2F%3D%3D HTTP/1.1\r\nHost: localhost:53682\r\n\r\n".into(),
-            ],
-        );
-        let token = loopback::wait(&listener, CALLBACK_PATH, Provider::ICloud, &AtomicBool::new(false), |query| {
-            match param(query, "ckWebAuthToken") {
-                Some(token) => Answer::Done(Ok(token)),
-                None => Answer::Ignore,
-            }
-        })
-        .unwrap();
-        assert_eq!(token.as_str(), "12_a+b/==");
-        let replies = sender.join().unwrap();
-        assert!(replies[2].starts_with("HTTP/1.1 400"));
-        assert!(replies[3].contains("Keycove is connected to iCloud"));
+    fn takes_apples_redirect_only_while_a_sign_in_waits() {
+        let link = "cloudkit-icloud.dev.xacnio.keycove://cloudkit/?ckSession=s&ckWebAuthToken=12_a%2Bb%2F%3D%3D";
+        assert!(is_redirect(link) && is_redirect(&link.to_uppercase()));
+        assert!(!deliver(link), "nobody waits yet");
+
+        let first = Inbox::open();
+        assert!(!deliver("https://evil.example/?ckWebAuthToken=x"));
+        assert!(!deliver("cloudkit-icloud.dev.xacnio.keycove.evil://cloudkit/?ckWebAuthToken=x"));
+        assert!(!deliver("cloudkit-icloud.dev.xacnio.keycove://cloudkit/"));
+        assert!(deliver(link));
+        let query = first.next(&AtomicBool::new(false), Instant::now() + WAIT).unwrap();
+        assert_eq!(param(&query, "ckWebAuthToken").unwrap().as_str(), "12_a+b/==");
+
+        // A newer sign-in takes over; the older one ends.
+        let second = Inbox::open();
+        assert!(matches!(first.next(&AtomicBool::new(false), Instant::now() + WAIT), Err(AuthError::Cancelled)));
+        drop(first);
+        assert!(deliver(link), "the older sign-in leaving doesn't close the newer one");
+        assert!(second.next(&AtomicBool::new(false), Instant::now() + WAIT).is_ok());
+        assert!(matches!(second.next(&AtomicBool::new(true), Instant::now() + WAIT), Err(AuthError::Cancelled)));
+        assert!(matches!(second.next(&AtomicBool::new(false), Instant::now()), Err(AuthError::TimedOut)));
+        drop(second);
+        assert!(!deliver(link));
+
+        // Just after a sign-in, links are checked against its account; later they're dropped.
+        let tokenless = "cloudkit-icloud.dev.xacnio.keycove://cloudkit/?ckSession=s";
+        let other_account = Arc::new(AtomicBool::new(false));
+        let watch = |until| Some(Finished { user: "_a".into(), until, other_account: other_account.clone() });
+        *FINISHED.lock().unwrap() = watch(Instant::now() + WAIT);
+        assert!(deliver(tokenless));
+        *FINISHED.lock().unwrap() = watch(Instant::now());
+        assert!(!deliver(tokenless));
+        *FINISHED.lock().unwrap() = None;
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!other_account.load(Ordering::Relaxed), "no token, no account: nothing stops");
+    }
+
+    #[test]
+    fn another_accounts_link_ends_the_session_for_good() {
+        let mut store = CloudKit::from_session(br#"{"token":"t","user":"_a"}"#).unwrap();
+        assert_eq!(store.account_id().as_deref(), Some("_a"));
+        let flag = Arc::new(AtomicBool::new(true));
+        store.other_account = Some(flag);
+        assert!(matches!(store.list("kc-"), Err(Error::OtherAccount(Provider::ICloud))));
+        assert!(store.take_session_changed());
+        assert!(CloudKit::from_session(&store.session()).is_none(), "a restart doesn't bring it back");
+        assert!(store.account_id().is_none());
+        assert!(matches!(store.download("x"), Err(Error::OtherAccount(_))));
+        assert!(!store.take_session_changed());
+    }
+
+    #[test]
+    fn opens_only_apples_sign_in_page() {
+        assert!(is_apple_page("https://idmsa.apple.com/IDMSWebAuth/auth?oauth_token=x"));
+        assert!(!is_apple_page("http://idmsa.apple.com/x"));
+        assert!(!is_apple_page("https://apple.com.evil.example/x"));
+        assert!(!is_apple_page("https://evil.example/?x=.apple.com"));
+        assert!(!is_apple_page("https://idmsa.apple.com@evil.example/x"));
     }
 
     /// `KEYCOVE_CLOUDKIT_SESSION=<path> cargo test -p keycove-drive -- --ignored live_round_trip`

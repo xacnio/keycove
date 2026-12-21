@@ -28,6 +28,7 @@ mod quick;
 mod rollback;
 mod secure_input;
 mod shell;
+mod sign_in_link;
 mod site_icon;
 mod slider;
 mod ssh_agent;
@@ -46,9 +47,17 @@ use crate::theme::px;
 
 fn main() {
     platform::harden_process();
+    // Started by the browser with Apple's sign-in link: pass it to the running copy.
+    #[cfg(not(target_os = "macos"))]
+    if let Some(link) = sign_in_link::from_arguments() {
+        sign_in_link::forward(&link);
+        return;
+    }
     let Some(launch) = shell::claim() else {
         return;
     };
+    #[cfg(not(target_os = "macos"))]
+    sign_in_link::listen(launch.sender.clone());
     platform::refresh_autostart();
     let settings = store::load_settings();
     keycove_i18n::set(settings.lang());
@@ -64,6 +73,15 @@ fn main() {
     application.on_reopen(move |_| {
         let _ = reopen.unbounded_send(shell::Command::Show);
     });
+    #[cfg(target_os = "macos")]
+    {
+        let links = launch.sender.clone();
+        application.on_open_urls(move |urls| {
+            for url in urls {
+                sign_in_link::deliver(&url, &links);
+            }
+        });
+    }
     application
         .run(move |cx: &mut App| {
             gpui_component::init(cx);

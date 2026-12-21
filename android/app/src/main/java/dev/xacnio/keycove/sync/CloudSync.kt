@@ -6,7 +6,9 @@ package dev.xacnio.keycove.sync
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
@@ -31,6 +33,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import uniffi.keycove_mobile.CloudKitSignIn
+import uniffi.keycove_mobile.icloudAccountPin
 import uniffi.keycove_mobile.LegacySyncPrefs
 import uniffi.keycove_mobile.LookHost
 import uniffi.keycove_mobile.PendingUpload
@@ -100,6 +103,8 @@ object CloudSync {
     private const val PROVIDER = "cloud_provider"
     private const val ACCOUNT = "cloud_account"
     private const val STATE = "cloud_state"
+    /** `keycove_sync::account_pin` of the account last synced with; kept past an expired session. */
+    private const val ACCOUNT_PIN = "cloud_account_pin"
 
     /** Pre-engine keys, migrated once then removed. */
     private val LEGACY = listOf(
@@ -214,6 +219,8 @@ object CloudSync {
                 nextIn = if (report.runAgainNow) 0L else report.nextIn?.toLong()
                 // Play services keeps handing out a dead token; iCloud's store survives, so re-sign-in resumes.
                 if (report.forgetSession && provider == Provider.Google) tokens?.forgetLast()
+                // Unsure which of two accounts was the user's.
+                if (report.forgetAccount) prefs().edit().remove(ACCOUNT_PIN).apply()
             }
             val error = if (report == null) failure else report.error
             handler.post {
@@ -384,10 +391,15 @@ object CloudSync {
     }
 
     /**
-     * Apple's page in a browser tab; the session returns to a one-shot local server.
+     * Apple's page in a browser tab; the session returns through [ICloudReturnActivity].
      * Callbacks run on main, never after cancel.
      */
     fun signInApple(context: Context, onSignedIn: (Account) -> Unit, onError: (String) -> Unit): () -> Unit {
+        val rival = rivalForICloudLink()
+        if (rival != null) {
+            handler.post { onError(app.getString(R.string.icloud_link_claimed, rival)) }
+            return {}
+        }
         val cancelled = AtomicBoolean(false)
         val running = AtomicReference<CloudKitSignIn?>(null)
         signer.execute {
@@ -427,11 +439,36 @@ object CloudSync {
         }
     }
 
+    /** Another app that could be handed Apple's sign-in link instead of Keycove, by name. */
+    private fun rivalForICloudLink(): String? {
+        val link = Intent(Intent.ACTION_VIEW, Uri.parse("cloudkit-icloud.dev.xacnio.keycove://cloudkit/"))
+            .addCategory(Intent.CATEGORY_BROWSABLE)
+        val packages = app.packageManager
+        val handlers = if (Build.VERSION.SDK_INT >= 33) {
+            packages.queryIntentActivities(link, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL.toLong()))
+        } else {
+            @Suppress("DEPRECATION")
+            packages.queryIntentActivities(link, PackageManager.MATCH_ALL)
+        }
+        val rival = handlers.map { it.activityInfo.applicationInfo }.firstOrNull { it.packageName != app.packageName } ?: return null
+        return packages.getApplicationLabel(rival).toString().ifBlank { rival.packageName }
+    }
+
     private fun open(context: Context, url: String) {
         val intent = CustomTabsIntent.Builder().build()
         if (context !is Activity) intent.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         intent.launchUrl(context, Uri.parse(url))
     }
+
+    /** True when [account] reaches another account than the one this vault last synced with. */
+    fun isOtherAccount(account: Account): Boolean {
+        val kept = prefs().getString(ACCOUNT_PIN, null) ?: return false
+        val now = pinOf(account) ?: return false
+        return kept != now
+    }
+
+    private fun pinOf(account: Account): String? =
+        if (account.provider == Provider.ICloud) account.store.session()?.let { icloudAccountPin(it) } else null
 
     /** One provider at a time: any other is disconnected first. Syncs at once. */
     fun connect(account: Account, onDone: (String?) -> Unit) {
@@ -454,10 +491,12 @@ object CloudSync {
             // Fresh state: re-add the other profiles' vaults.
             engine.keepAlongside(Profiles.siblings())
             tokens = account.tokens
+            val pin = pinOf(account)
             prefs().edit()
                 .putString(PROVIDER, account.provider.id)
                 .putString(ACCOUNT, email)
                 .putString(STATE, Base64.encodeToString(engine.state(), Base64.NO_WRAP))
+                .apply { if (pin != null) putString(ACCOUNT_PIN, pin) else remove(ACCOUNT_PIN) }
                 .apply()
             // At once, so a round already queued uses the new provider.
             _status.value = Status(provider = account.provider, account = email)
@@ -486,7 +525,7 @@ object CloudSync {
     }
 
     private fun forget() {
-        prefs().edit().remove(PROVIDER).remove(ACCOUNT).remove(STATE).apply()
+        prefs().edit().remove(PROVIDER).remove(ACCOUNT).remove(STATE).remove(ACCOUNT_PIN).apply()
         Keys.clearSyncSession()
     }
 

@@ -75,6 +75,7 @@ import dev.xacnio.keycove.Look
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import dev.xacnio.keycove.R
+import dev.xacnio.keycove.sync.Account
 import dev.xacnio.keycove.sync.CloudSync
 import dev.xacnio.keycove.sync.GoogleAuth
 import dev.xacnio.keycove.sync.Provider
@@ -97,6 +98,7 @@ fun SyncPanel(toast: (String) -> Unit) {
     val progress by CloudSync.progress.collectAsState()
     var connecting by remember { mutableStateOf<Provider?>(null) }
     var switching by remember { mutableStateOf<Provider?>(null) }
+    var otherAccount by remember { mutableStateOf<Account?>(null) }
     var cancelApple by remember { mutableStateOf<(() -> Unit)?>(null) }
     DisposableEffect(Unit) {
         onDispose { cancelApple?.invoke() }
@@ -120,7 +122,7 @@ fun SyncPanel(toast: (String) -> Unit) {
             context,
             onSignedIn = { account ->
                 cancelApple = null
-                CloudSync.connect(account, done)
+                if (CloudSync.isOtherAccount(account)) otherAccount = account else CloudSync.connect(account, done)
             },
             onError = { message ->
                 cancelApple = null
@@ -237,6 +239,26 @@ fun SyncPanel(toast: (String) -> Unit) {
         Panel {
             ConnectRow(other, connecting == other, canTap(other)) { tap(other) }
         }
+    }
+
+    otherAccount?.let { account ->
+        val refuse = {
+            otherAccount = null
+            connecting = null
+        }
+        AlertDialog(
+            onDismissRequest = refuse,
+            containerColor = Palette.Surface,
+            title = { Text(stringResource(R.string.cloud_other_account_q, stringResource(account.provider.label))) },
+            text = { Text(stringResource(R.string.cloud_other_account_text, stringResource(account.provider.label))) },
+            confirmButton = {
+                QuietButton(stringResource(R.string.cloud_other_account_use), {
+                    otherAccount = null
+                    CloudSync.connect(account, done)
+                })
+            },
+            dismissButton = { QuietButton(stringResource(R.string.cancel), refuse, color = Palette.Dim) },
+        )
     }
 
     switching?.let { target ->

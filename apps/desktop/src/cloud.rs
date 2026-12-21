@@ -62,6 +62,32 @@ pub fn forget(dir: &Path) {
     let _ = std::fs::remove_file(state_path(dir));
 }
 
+/// Fingerprint of the account last synced with (`keycove_sync::account_pin`). Outlives an expired
+/// session, so signing in again can notice another account; disconnecting drops it.
+fn pin_path(dir: &Path) -> PathBuf {
+    dir.join("account.pin")
+}
+
+pub fn load_pin(dir: &Path) -> Option<String> {
+    std::fs::read_to_string(pin_path(dir)).ok().map(|pin| pin.trim().to_owned()).filter(|pin| !pin.is_empty())
+}
+
+pub fn save_pin(dir: &Path, pin: &str) {
+    let _ = crate::store::write_private(&pin_path(dir), pin.as_bytes());
+}
+
+pub fn forget_pin(dir: &Path) {
+    let _ = std::fs::remove_file(pin_path(dir));
+}
+
+/// True when `store` reaches another account than the one last synced with.
+pub fn is_other_account(dir: &Path, store: &dyn Store) -> bool {
+    match (load_pin(dir), keycove_sync::account_pin(store)) {
+        (Some(kept), Some(now)) => kept != now,
+        _ => false,
+    }
+}
+
 pub fn label(provider: Provider, account: &str) -> String {
     if account.is_empty() {
         provider.name().to_owned()

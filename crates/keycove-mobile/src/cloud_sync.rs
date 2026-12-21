@@ -89,6 +89,8 @@ pub enum StoreError {
     Offline { reason: String },
     /// `detail`, not `message`: Kotlin exceptions already have a `message`.
     Api { status: u16, detail: String },
+    /// A sign-in for another account came in right after this one's; sign in again.
+    OtherAccount,
 }
 
 impl std::fmt::Display for StoreError {
@@ -97,6 +99,7 @@ impl std::fmt::Display for StoreError {
             StoreError::SignedOut => f.write_str("signed out"),
             StoreError::Offline { reason } => write!(f, "offline: {reason}"),
             StoreError::Api { status, detail } => write!(f, "{status}: {detail}"),
+            StoreError::OtherAccount => f.write_str("another account signed in"),
         }
     }
 }
@@ -114,6 +117,7 @@ impl From<Error> for StoreError {
     fn from(error: Error) -> Self {
         match error {
             Error::SignedOut(_) => StoreError::SignedOut,
+            Error::OtherAccount(_) => StoreError::OtherAccount,
             Error::Offline(_, reason) => StoreError::Offline { reason },
             Error::Api(_, status, message) => StoreError::Api { status, detail: message },
             other => StoreError::Api { status: 0, detail: other.to_string() },
@@ -127,6 +131,7 @@ impl StoreError {
             StoreError::SignedOut => Error::SignedOut(provider),
             StoreError::Offline { reason } => Error::Offline(provider, reason),
             StoreError::Api { status, detail } => Error::Api(provider, status, detail),
+            StoreError::OtherAccount => Error::OtherAccount(provider),
         }
     }
 }
@@ -354,7 +359,8 @@ pub fn icloud_session_from_token(token: String) -> Option<Vec<u8>> {
 }
 
 /// iCloud sign-in without Apple's frameworks: [`CloudKitSignIn::page`] opens in a browser and
-/// Apple redirects to `http://127.0.0.1:53682/cloudkit`, served one-shot here.
+/// Apple sends it back to `cloudkit-icloud.dev.xacnio.keycove://`, which the app passes to
+/// [`cloudkit_deliver`].
 #[derive(uniffi::Object)]
 pub struct CloudKitSignIn {
     sign_in: SignIn,
@@ -363,7 +369,7 @@ pub struct CloudKitSignIn {
 
 #[uniffi::export]
 impl CloudKitSignIn {
-    /// Starts the local server and requests the sign-in page. Blocking.
+    /// Requests the sign-in page. Blocking.
     #[uniffi::constructor]
     pub fn new() -> Result<Arc<Self>, SyncError> {
         Ok(Arc::new(CloudKitSignIn { sign_in: SignIn::start()?, cancel: AtomicBool::new(false) }))
@@ -385,6 +391,18 @@ impl CloudKitSignIn {
     }
 }
 
+/// [`keycove_sync::account_pin`] of an iCloud session; `None` when it doesn't know its account.
+#[uniffi::export]
+pub fn icloud_account_pin(session: Vec<u8>) -> Option<String> {
+    CloudKit::from_session(&session).and_then(|store| keycove_sync::account_pin(&store))
+}
+
+/// Hands Apple's sign-in link to the waiting [`CloudKitSignIn`]. False when it isn't one or none waits.
+#[uniffi::export]
+pub fn cloudkit_deliver(link: String) -> bool {
+    keycove_drive::cloudkit::deliver(&link)
+}
+
 #[derive(Debug, uniffi::Error)]
 pub enum SyncError {
     /// This build lacks the CloudKit API token.
@@ -399,6 +417,8 @@ pub enum SyncError {
     Gone { provider: SyncProvider },
     /// A copy in the account doesn't match its name.
     Inconsistent { provider: SyncProvider },
+    /// A sign-in for another account came in right after this one's; sign in again.
+    OtherAccount { provider: SyncProvider },
     NotConnected,
     Cancelled,
     /// No browser redirect within five minutes.
@@ -427,6 +447,7 @@ impl From<Error> for SyncError {
             Error::Vault(other) => SyncError::Failed { detail: other.to_string() },
             Error::Gone(provider) => SyncError::Gone { provider: provider.into() },
             Error::Inconsistent(provider) => SyncError::Inconsistent { provider: provider.into() },
+            Error::OtherAccount(provider) => SyncError::OtherAccount { provider: provider.into() },
         }
     }
 }
@@ -647,6 +668,9 @@ pub struct SyncRoundReport {
     /// Delete the session the app keeps (a Google token). The engine keeps its store, so iCloud
     /// works again after a later sign-in without reconnecting.
     pub forget_session: bool,
+    /// Unsure which account is the user's: forget the kept account pin too.
+    #[uniffi(default = false)]
+    pub forget_account: bool,
     /// Only this device's other profiles were found (now kept alongside): run again now.
     pub run_again_now: bool,
     /// Seconds until the next automatic round; `None` until the user acts.
@@ -680,6 +704,7 @@ pub fn sync_error_text(error: SyncError) -> String {
         SyncError::WrongCredentials => keycove_core::Error::WrongCredentials.to_string(),
         SyncError::Gone { provider } => Error::Gone(provider.into()).to_string(),
         SyncError::Inconsistent { provider } => Error::Inconsistent(provider.into()).to_string(),
+        SyncError::OtherAccount { provider } => Error::OtherAccount(provider.into()).to_string(),
         SyncError::NotConnected => t("Sync isn’t connected. Connect it again in Settings.").to_owned(),
         SyncError::Cancelled => String::new(),
         SyncError::TimedOut => AuthError::TimedOut.to_string(),
@@ -943,6 +968,7 @@ impl SyncEngine {
                 error,
                 needs_sign_in: true,
                 forget_session: false,
+                forget_account: false,
                 run_again_now: false,
                 next_in: None,
                 devices: None,
@@ -969,6 +995,7 @@ impl SyncEngine {
             error: report.error,
             needs_sign_in: report.needs_sign_in,
             forget_session: report.forget_session,
+            forget_account: report.forget_account,
             run_again_now: report.run_again_now,
             next_in: report.next_in.map(|wait| wait.as_secs()),
             devices: report.devices.map(|devices| devices as u32),

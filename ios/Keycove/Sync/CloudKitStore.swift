@@ -144,6 +144,7 @@ private extension SyncError {
         case .SignedOut: self = .SignedOut(provider: .iCloud)
         case .Offline(let reason): self = .Offline(provider: .iCloud, reason: reason)
         case .Api(let status, let detail): self = .Api(provider: .iCloud, status: status, detail: detail)
+        case .OtherAccount: self = .OtherAccount(provider: .iCloud)
         }
     }
 }

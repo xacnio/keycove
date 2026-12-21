@@ -438,6 +438,12 @@ pub fn place(placement: Placement, activate: bool) {
 
 #[cfg(windows)]
 pub fn set_registry_default(key: &str, value: &str) -> Result<(), String> {
+    set_registry_value(key, "", value)
+}
+
+/// A string value under HKCU; an empty `name` sets the key's default value.
+#[cfg(windows)]
+pub fn set_registry_value(key: &str, name: &str, value: &str) -> Result<(), String> {
     use windows::Win32::System::Registry::{
         HKEY, HKEY_CURRENT_USER, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ, RegCloseKey, RegCreateKeyExW,
         RegSetValueExW,
@@ -462,7 +468,9 @@ pub fn set_registry_default(key: &str, value: &str) -> Result<(), String> {
         }
         let wide: Vec<u16> = value.encode_utf16().chain([0]).collect();
         let bytes = std::slice::from_raw_parts(wide.as_ptr().cast::<u8>(), wide.len() * 2);
-        let status = RegSetValueExW(handle, PCWSTR::null(), 0, REG_SZ, Some(bytes));
+        let name = HSTRING::from(name);
+        let value_name = if name.is_empty() { PCWSTR::null() } else { PCWSTR(name.as_ptr()) };
+        let status = RegSetValueExW(handle, value_name, 0, REG_SZ, Some(bytes));
         let _ = RegCloseKey(handle);
         if status.is_err() {
             return Err(tr!("Registry: {key}", key));

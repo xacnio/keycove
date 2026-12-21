@@ -180,8 +180,13 @@ flowchart LR
 * **Google Drive** uses the `drive.appdata` scope: Keycove cannot see your other files, and its own are
   hidden in Drive; no other permission is asked for. Sign-in goes through the system browser with PKCE
   and a `state` check; the refresh token is sealed with the device's key (below). **iCloud** uses your
-  private CloudKit database. Its web sign-in (desktop, Android) is bound to a random state that only the
-  browser tab Keycove opened knows, so another program can't slip in a token for its own account.
+  private CloudKit database. Its web sign-in (desktop, Android) comes straight back to the app through
+  Apple's `cloudkit-icloud.dev.xacnio.keycove://` link, with no web page in between. The link counts only
+  while a sign-in started in Keycove waits for it, only once, and only with a token CloudKit accepts. On
+  Windows and Linux the copy the browser starts passes it on over a channel only your account can open
+  and only Keycove's own executable may use. Apple can't carry a state of Keycove's, so two more checks
+  stand in for it: a link for a different iCloud account arriving just after a sign-in stops that
+  session, and signing in again to a different account than the vault last synced with asks first.
 * **A new device** downloads a snapshot and opens it with the master password and the Secret Key. Neither
   is ever uploaded; the snapshot alone is useless.
 
@@ -516,7 +521,8 @@ KEYCOVE_GOOGLE_CLIENT_SECRET=...
 ```
 
 iCloud sync on the desktop and Android uses CloudKit Web Services with an API token of the app's CloudKit
-container whose sign-in callback is `http://localhost:53682/cloudkit`. It goes in the same `.env`; the
+container whose URL Redirect is the custom scheme `cloudkit-icloud.dev.xacnio.keycove://cloudkit`. It goes in
+the same `.env`; the
 environment defaults to `production`:
 
 ```

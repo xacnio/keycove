@@ -64,6 +64,13 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
     <key>CFBundleDevelopmentRegion</key><string>en</string>
     <key>CFBundleLocalizations</key><array><string>en</string><string>tr</string></array>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key><string>dev.xacnio.keycove.icloud-sign-in</string>
+            <key>CFBundleURLSchemes</key><array><string>cloudkit-icloud.dev.xacnio.keycove</string></array>
+        </dict>
+    </array>
 </dict>
 </plist>
 PLIST

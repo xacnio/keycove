@@ -14,6 +14,11 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
+        <!-- Other apps claiming the iCloud sign-in link (sync/CloudSync.kt). -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="cloudkit-icloud.dev.xacnio.keycove" />
+        </intent>
     </queries>
 
     <application
@@ -230,6 +235,21 @@
             android:taskAffinity=""
             android:theme="@style/Theme.Keycove.Sheet"
             android:windowSoftInputMode="adjustResize" />
+
+        <!-- Apple's iCloud sign-in comes back through this link (sync/CloudSync.kt). -->
+        <activity
+            android:name=".sync.ICloudReturnActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="cloudkit-icloud.dev.xacnio.keycove" />
+            </intent-filter>
+        </activity>
 
         <!-- Opened from the accessibility floating button. -->
         <activity

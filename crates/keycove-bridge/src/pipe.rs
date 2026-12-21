@@ -25,6 +25,11 @@ pub fn sibling(name: &str) -> Option<PathBuf> {
     std::env::current_exe().ok()?.parent().map(|dir| dir.join(name))
 }
 
+/// True if `path` is this running program.
+pub fn is_this_program(path: &Path) -> bool {
+    std::env::current_exe().is_ok_and(|exe| same_path(path, &exe))
+}
+
 #[cfg_attr(not(any(windows, unix)), allow(dead_code))]
 fn same_path(a: &Path, b: &Path) -> bool {
     let normalize = |path: &Path| {
@@ -207,18 +212,22 @@ mod imp {
     }
 
     pub fn connect() -> std::io::Result<File> {
+        connect_named(&pipe_name()?)
+    }
+
+    /// Another pipe of the Keycove app, checked like `connect`.
+    pub fn connect_named(name: &str) -> std::io::Result<File> {
         use std::os::windows::fs::OpenOptionsExt;
         // SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION: server may identify, not impersonate.
         const SECURITY_IDENTIFICATION: u32 = 0x0001_0000 | 0x0010_0000;
         const ERROR_FILE_NOT_FOUND: i32 = 2;
         const ERROR_PIPE_BUSY: i32 = 231;
-        let name = pipe_name()?;
         let open = || {
             std::fs::OpenOptions::new()
                 .read(true)
                 .write(true)
                 .security_qos_flags(SECURITY_IDENTIFICATION)
-                .open(&name)
+                .open(name)
         };
         // Between clients the app briefly has no free instance (busy or missing name); retry.
         let mut attempt = 0;
@@ -253,7 +262,7 @@ mod imp {
 }
 
 #[cfg(windows)]
-pub use imp::{Server, connect, pipe_name};
+pub use imp::{Server, connect, connect_named, pipe_name};
 #[cfg(windows)]
 pub use imp::user_sid;
 
@@ -415,6 +424,11 @@ mod unix {
         connect_to(&socket_path()?)
     }
 
+    /// Another socket of the Keycove app, checked like `connect`.
+    pub fn connect_named(name: &str) -> std::io::Result<UnixStream> {
+        connect_to(Path::new(name))
+    }
+
     fn connect_to(path: &Path) -> std::io::Result<UnixStream> {
         let stream = UnixStream::connect(path)?;
         let server = identify(&stream)?;
@@ -465,4 +479,4 @@ mod unix {
 }
 
 #[cfg(unix)]
-pub use unix::{Server, connect, socket_path};
+pub use unix::{Server, connect, connect_named, socket_path};

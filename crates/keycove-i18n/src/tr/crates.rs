@@ -250,6 +250,7 @@ pub(crate) const ENTRIES: &[(&str, &str)] = &[
     ("Field", "Alan"),
     ("Archived", "Arşivlenmiş"),
     ("Sign in to your Apple Account again", "Apple hesabına yeniden giriş yapın"),
+    ("A sign-in to a different {provider} account reached Keycove, so sync stopped. If you didn’t expect it, someone may have sent you a link. Sign in again.", "Keycove'a farklı bir {provider} hesabının girişi geldi, bu yüzden eşitleme durdu. Beklemiyorsan biri sana bir link göndermiş olabilir. Yeniden giriş yap."),
     // keycove-core listing.
     ("Recently changed", "Son değiştirilen"),
     ("Custom order", "Özel sıralama"),

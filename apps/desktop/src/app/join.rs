@@ -158,6 +158,13 @@ impl Keycove {
         if cancel.is_some() {
             return;
         }
+        if provider == Provider::ICloud
+            && let Err(error) = crate::sign_in_link::register()
+        {
+            self.error = Some(error.into());
+            cx.notify();
+            return;
+        }
         let flag = Arc::new(AtomicBool::new(false));
         *cancel = Some(flag.clone());
         self.error = None;
