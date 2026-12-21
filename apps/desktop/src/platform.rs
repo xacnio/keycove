@@ -1288,8 +1288,11 @@ pub fn copy_secret(text: &str, cx: &mut gpui::App) -> u32 {
             let _ = &cx;
             mac_pasteboard::copy(text);
         }
+        // With the hint clipboard managers honour where the session allows it; else as plain text.
         #[cfg(not(target_os = "macos"))]
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_owned()));
+        if !linux_clipboard::copy(text) {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_owned()));
+        }
         let token = NEXT_COPY.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         if let Ok(mut pending) = PENDING_COPY.lock() {
             *pending = Some((token, copy_digest(text)));
@@ -1378,6 +1381,142 @@ pub fn clear_pending_clipboard(cx: &mut gpui::App) -> bool {
         }
     }
     false
+}
+
+/// The clipboard with `x-kde-passwordManagerHint: secret`, which Klipper and other clipboard
+/// managers take as "keep out of the history". GPUI can't add a type, so: `wl-copy --sensitive`
+/// (wl-clipboard 2.3+) on Wayland, and a selection owner of our own on X11. Reading and clearing
+/// stay with GPUI; taking the clipboard back ends either.
+#[cfg(all(unix, not(target_os = "macos")))]
+mod linux_clipboard {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    const HINT: &str = "x-kde-passwordManagerHint";
+
+    /// `false` when neither way is open; the caller copies plainly then.
+    pub fn copy(text: &str) -> bool {
+        if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+            return wayland(text);
+        }
+        #[cfg(target_os = "linux")]
+        if std::env::var_os("DISPLAY").is_some() {
+            return x11::copy(text);
+        }
+        false
+    }
+
+    /// Asked once: older wl-copy builds don't know the flag.
+    fn sensitive_wl_copy() -> bool {
+        static KNOWN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *KNOWN.get_or_init(|| {
+            Command::new("wl-copy").arg("--help").stdin(Stdio::null()).output().is_ok_and(|output| {
+                let said = [output.stdout, output.stderr].concat();
+                String::from_utf8_lossy(&said).contains("--sensitive")
+            })
+        })
+    }
+
+    fn wayland(text: &str) -> bool {
+        if !sensitive_wl_copy() {
+            return false;
+        }
+        let Ok(mut child) =
+            Command::new("wl-copy").arg("--sensitive").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
+        else {
+            return false;
+        };
+        let written = child.stdin.take().is_some_and(|mut stdin| stdin.write_all(text.as_bytes()).is_ok());
+        // It serves the clipboard from a forked copy; this one returns once it has the text.
+        let done = child.wait().is_ok_and(|status| status.success());
+        written && done
+    }
+
+    #[cfg(target_os = "linux")]
+    mod x11 {
+        use super::HINT;
+        use x11rb::connection::Connection;
+        use x11rb::protocol::Event;
+        use x11rb::protocol::xproto::{
+            AtomEnum, ConnectionExt as _, CreateWindowAux, EventMask, PropMode, SELECTION_NOTIFY_EVENT, SelectionNotifyEvent,
+            WindowClass,
+        };
+        use x11rb::wrapper::ConnectionExt as _;
+        use x11rb::{COPY_DEPTH_FROM_PARENT, CURRENT_TIME, NONE};
+        use zeroize::Zeroizing;
+
+        const TEXT_TYPES: [&str; 4] = ["UTF8_STRING", "STRING", "TEXT", "text/plain;charset=utf-8"];
+
+        /// Owns CLIPBOARD from a hidden window on a thread of its own until another owner takes it.
+        pub fn copy(text: &str) -> bool {
+            let text = Zeroizing::new(text.as_bytes().to_vec());
+            let Ok((conn, screen)) = x11rb::connect(None) else {
+                return false;
+            };
+            let atom = |name: &str| conn.intern_atom(false, name.as_bytes()).ok()?.reply().ok().map(|reply| reply.atom);
+            let (Some(clipboard), Some(targets), Some(hint), Some(utf8)) = (atom("CLIPBOARD"), atom("TARGETS"), atom(HINT), atom("UTF8_STRING"))
+            else {
+                return false;
+            };
+            let Some(text_types) = TEXT_TYPES.iter().map(|name| atom(name)).collect::<Option<Vec<_>>>() else {
+                return false;
+            };
+            let root = conn.setup().roots[screen].root;
+            let Ok(window) = conn.generate_id() else {
+                return false;
+            };
+            let made = conn
+                .create_window(COPY_DEPTH_FROM_PARENT, window, root, 0, 0, 1, 1, 0, WindowClass::INPUT_ONLY, 0, &CreateWindowAux::new())
+                .is_ok();
+            let owned = made
+                && conn.set_selection_owner(window, clipboard, CURRENT_TIME).is_ok()
+                && conn.get_selection_owner(clipboard).ok().and_then(|cookie| cookie.reply().ok()).is_some_and(|reply| reply.owner == window);
+            if !owned {
+                let _ = conn.destroy_window(window);
+                let _ = conn.flush();
+                return false;
+            }
+            std::thread::spawn(move || {
+                while let Ok(event) = conn.wait_for_event() {
+                    match event {
+                        Event::SelectionRequest(request) => {
+                            // Old clients leave the property out: the target names it then.
+                            let property = if request.property == NONE { request.target } else { request.property };
+                            let answered = if request.target == targets {
+                                let mut offered = vec![targets, hint];
+                                offered.extend(&text_types);
+                                conn.change_property32(PropMode::REPLACE, request.requestor, property, AtomEnum::ATOM, &offered).is_ok()
+                            } else if request.target == hint {
+                                conn.change_property8(PropMode::REPLACE, request.requestor, property, utf8, b"secret").is_ok()
+                            } else if text_types.contains(&request.target) {
+                                let kind = if request.target == text_types[1] { AtomEnum::STRING.into() } else { utf8 };
+                                conn.change_property8(PropMode::REPLACE, request.requestor, property, kind, &text).is_ok()
+                            } else {
+                                false
+                            };
+                            let notify = SelectionNotifyEvent {
+                                response_type: SELECTION_NOTIFY_EVENT,
+                                sequence: 0,
+                                time: request.time,
+                                requestor: request.requestor,
+                                selection: request.selection,
+                                target: request.target,
+                                property: if answered { property } else { NONE },
+                            };
+                            let _ = conn.send_event(false, request.requestor, EventMask::NO_EVENT, notify);
+                            let _ = conn.flush();
+                        }
+                        // Someone else copied (or our own clear did): the text goes with this thread.
+                        Event::SelectionClear(_) => break,
+                        _ => {}
+                    }
+                }
+                let _ = conn.destroy_window(window);
+                let _ = conn.flush();
+            });
+            true
+        }
+    }
 }
 
 /// The general pasteboard, with the nspasteboard.org markers clipboard managers honour.
