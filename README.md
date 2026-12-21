@@ -33,7 +33,7 @@
 <p>
   <img src="design/badges/microsoft-store.svg" height="40" alt="Get it from Microsoft (coming soon)">
   &nbsp;
-  <img src="design/badges/google-play.png" height="58" alt="Get it on Google Play (coming soon)">
+  <img src="design/badges/google-play.png" height="40" alt="Get it on Google Play (coming soon)">
   &nbsp;
   <img src="design/badges/app-store.svg" height="40" alt="Download on the App Store (coming soon)">
 </p>
