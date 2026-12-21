@@ -25,13 +25,13 @@ Thanks for helping. Bug reports, translations, fixes and ideas are all welcome.
 ## Licensing of contributions
 
 Keycove is under two licenses, by folder: the core in `crates/` under the GPL-3.0-or-later, the
-apps and everything else under the PolyForm Strict License (see [LICENSE.md](LICENSE.md)). By sending
-a contribution (a pull request, a patch or a translation) you agree that:
+apps and everything else under the PolyForm Strict License (see [LICENSE.md](LICENSE.md)). So that
+the maintainer can publish your contribution under these licenses and in the app stores, every
+contributor signs the [Contributor License Agreement](CLA.md) once:
 
-1. it is your own work, or you otherwise have the right to submit it under these terms;
-2. it is licensed under the license of the folder it goes into; and
-3. you also grant Alperen Çetin (xacnio), Keycove's maintainer, a perpetual, worldwide,
-   non-exclusive, royalty-free and irrevocable license to use, modify, sublicense and distribute
-   your contribution under other terms as well.
+* Open your pull request. The CLA bot comments on it and asks you to sign.
+* Post the sentence it asks for. You keep your copyright; the agreement gives the maintainer a license
+  to use your contribution.
 
-You keep your copyright.
+Pull requests can't be merged until the CLA is signed. Issues need no CLA, but don't paste code you
+want included in an issue: send it as a pull request.

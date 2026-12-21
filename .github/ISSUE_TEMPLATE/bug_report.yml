@@ -1,0 +1,73 @@
+name: Bug report
+description: Something in Keycove doesn't work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. **Security problems don't go here**: report them privately through
+        [Report a vulnerability](https://github.com/xacnio/keycove/security/advisories/new).
+
+        **Never paste real passwords, Secret Keys, vault files or sync files.** Use a test vault.
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      multiple: true
+      options:
+        - Windows
+        - macOS
+        - Linux
+        - Android
+        - Wear OS
+        - iPhone or iPad
+        - Apple Watch
+        - Browser extension
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Keycove version
+      description: Settings › About shows it.
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System version
+      description: For example Windows 11 24H2, Android 15 (Pixel 8), iOS 18.2, Ubuntu 24.04 (Wayland), Chrome 131.
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open …
+        2. Click …
+        3. See …
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots or logs
+      description: Remove any personal data first.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send it
+      options:
+        - label: This is not a security vulnerability (those go through private reporting).
+          required: true
+        - label: I removed passwords, Secret Keys and other personal data from this report.
+          required: true

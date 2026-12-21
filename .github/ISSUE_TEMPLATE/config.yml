@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/xacnio/keycove/security/advisories/new
+    about: Privately. Never as a public issue.
+  - name: Email
+    url: mailto:keycove@xacnio.dev
+    about: Questions that are not bugs or ideas.

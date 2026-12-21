@@ -1,0 +1,47 @@
+name: Feature request
+description: An idea for Keycove.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What would you like to do?
+      description: The problem or situation, more than the solution. What are you trying to do, and what gets in the way?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+      description: How you imagine it working.
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platforms
+      multiple: true
+      options:
+        - All
+        - Windows
+        - macOS
+        - Linux
+        - Android
+        - Wear OS
+        - iPhone or iPad
+        - Apple Watch
+        - Browser extension
+    validations:
+      required: true
+  - type: textarea
+    id: other
+    attributes:
+      label: Anything else
+      description: Other apps that do it well, links, sketches.
+  - type: checkboxes
+    id: code
+    attributes:
+      label: Code
+      options:
+        - label: I understand that code for Keycove is accepted only as a pull request with a signed CLA, not in an issue.
+          required: true
