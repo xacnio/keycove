@@ -125,7 +125,7 @@ private fun scoreColor(level: String): Color = when (level) {
 
 /** [startOnRenewals] opens on the due reminders (a renewal notification's tap). */
 @Composable
-fun AuditScreen(onBack: () -> Unit, onOpen: (String) -> Unit, startOnRenewals: Boolean = false) {
+fun AuditScreen(onBack: () -> Unit, onOpen: (String) -> Unit, startOnRenewals: Boolean = false, startFilter: String? = null) {
     val context = LocalContext.current
     val toast = rememberToast(context)
     val scope = rememberCoroutineScope()
@@ -137,7 +137,10 @@ fun AuditScreen(onBack: () -> Unit, onOpen: (String) -> Unit, startOnRenewals: B
     var asking by remember { mutableStateOf(false) }
     var progress by remember { mutableIntStateOf(0) }
     var total by remember { mutableIntStateOf(0) }
-    var filterName by rememberSaveable { mutableStateOf((if (startOnRenewals) Filter.Renewal else Filter.All).name) }
+    // [startFilter]: a filter key, e.g. `weak` from the `audit:weak` route.
+    var filterName by rememberSaveable {
+        mutableStateOf((Filter.entries.firstOrNull { it.key == startFilter } ?: if (startOnRenewals) Filter.Renewal else Filter.All).name)
+    }
     val filter = Filter.valueOf(filterName)
     // Due now or within a week, soonest first. Off the main thread: it reads secrets.
     var renewalsDue by remember { mutableStateOf<List<RenewalItem>>(emptyList()) }

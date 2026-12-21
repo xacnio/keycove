@@ -901,7 +901,8 @@ fun UnlockScreen(
         keyboard?.show()
     }
     LaunchedEffect(biometricAvailable) {
-        if (biometricAvailable) onBiometric(fallback) else focus.requestFocus()
+        // The store demo's shot has no keyboard over it.
+        if (biometricAvailable) onBiometric(fallback) else if (!dev.xacnio.keycove.StoreDemo.active) focus.requestFocus()
     }
     val body: @Composable () -> Unit = {
         Column(

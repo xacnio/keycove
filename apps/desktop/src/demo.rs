@@ -25,6 +25,24 @@ pub fn quiet() -> bool {
     enabled() && std::env::var_os("KEYCOVE_OFFSCREEN").is_some()
 }
 
+/// Store screenshots: `KEYCOVE_DEMO_SAMPLE=en|tr` seeds [`keycove_core::sample`] in that language
+/// instead of the developer's test items, and shows the app in that language.
+pub fn sample_lang() -> Option<String> {
+    let lang = std::env::var("KEYCOVE_DEMO_SAMPLE").ok()?;
+    (enabled() && (lang == "en" || lang == "tr")).then_some(lang)
+}
+
+/// `KEYCOVE_DEMO_SIZE=1280x800`: window size in logical pixels.
+pub fn size() -> Option<(f32, f32)> {
+    let text = std::env::var("KEYCOVE_DEMO_SIZE").ok().filter(|_| enabled())?;
+    let (width, height) = text.split_once('x')?;
+    Some((width.trim().parse().ok()?, height.trim().parse().ok()?))
+}
+
+fn password() -> &'static str {
+    if sample_lang().is_some() { keycove_core::sample::PASSWORD } else { PASSWORD }
+}
+
 /// `setup`, `lock`, or a vault page (`all`, `otp`, `generator`, `card`).
 pub fn screen() -> String {
     std::env::var("KEYCOVE_DEMO").unwrap_or_default()
@@ -32,14 +50,17 @@ pub fn screen() -> String {
 
 pub fn open() -> Option<UnlockedVault> {
     let path = crate::store::vault_path();
-    let password = SecretBytes::from_slice(PASSWORD.as_bytes());
+    let password = SecretBytes::from_slice(password().as_bytes());
     if path.exists() {
         let key = crate::store::load_secret_key()?;
         return Vault::open(&path).ok()?.unlock(&password, &key).ok();
     }
     let (mut vault, key) = Vault::create_with(&path, &password, KdfParams::MINIMUM).ok()?;
     crate::store::save_secret_key(&key).ok()?;
-    seed(&mut vault);
+    match sample_lang() {
+        Some(lang) => keycove_core::sample::seed(&mut vault, &lang),
+        None => seed(&mut vault),
+    }
     Some(vault)
 }
 

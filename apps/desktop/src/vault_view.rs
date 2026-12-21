@@ -538,6 +538,10 @@ impl VaultView {
                 }
             }
             "audit" => self.set_category(Category::Audit, cx),
+            "item" => {
+                let found = self.vault().entries().iter().find(|entry| entry.overview.title == "GitHub").map(|entry| entry.id);
+                self.select(found, cx);
+            }
             "organize-start" => {
                 self.demo_organize(page, window, cx);
                 self.demo_start_screen(cx);

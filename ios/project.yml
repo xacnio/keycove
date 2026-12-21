@@ -53,6 +53,19 @@ schemes:
         - KeycoveTests
     archive:
       config: Release
+  # App Store screenshots only (scripts/store-screens/ios.sh). Kept out of the Keycove scheme so its
+  # tests, the GitHub workflow and Xcode Cloud never run them.
+  KeycoveScreenshots:
+    build:
+      targets:
+        Keycove: all
+        KeycoveUITests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - KeycoveUITests
 
 targets:
   Keycove:
@@ -328,3 +341,18 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         TEST_HOST: $(BUILT_PRODUCTS_DIR)/Keycove.app/Keycove
         BUNDLE_LOADER: $(TEST_HOST)
+
+  # UI test that takes the raw App Store screenshots from the debug-only store demo
+  # (Shared/StoreDemo.swift). Only the KeycoveScreenshots scheme builds it.
+  KeycoveUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: KeycoveUITests
+    dependencies:
+      - target: Keycove
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.xacnio.keycove.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Keycove

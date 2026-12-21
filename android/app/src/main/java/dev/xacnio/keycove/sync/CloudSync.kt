@@ -182,7 +182,7 @@ object CloudSync {
 
     /** Coalesced with other requests. */
     fun soon() {
-        if (!connected) return
+        if (!connected || dev.xacnio.keycove.StoreDemo.active) return
         handler.removeCallbacks(roundLater)
         handler.postDelayed(roundLater, SOON_MS)
     }

@@ -136,6 +136,7 @@ object Session {
         prefs = context.getSharedPreferences("keycove", Context.MODE_PRIVATE)
         val screenOff = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
+                if (StoreDemo.active) return
                 if (isUnlocked() && shouldLock(policy(), LockEvent.ScreenOff)) lock()
             }
         }
@@ -158,6 +159,11 @@ object Session {
 
     fun prefs(): SharedPreferences = prefs
 
+    /** [StoreDemo] only: its own prefs, so the real ones are never read or written. */
+    fun useStoreDemoPrefs(demo: SharedPreferences) {
+        if (BuildConfig.DEBUG) prefs = demo
+    }
+
     fun refresh() {
         _state.value = when {
             isUnlocked() -> VaultState.Unlocked
@@ -167,6 +173,12 @@ object Session {
         LockTileService.refresh(app)
         if (_state.value == VaultState.Unlocked) {
             takeRollbackNotice()?.let { _olderVault.value = it }
+            // The store demo's sample vault stays out of profiles, Keystore and sync.
+            if (StoreDemo.active) {
+                reload()
+                ScreenCapture.refresh()
+                return
+            }
             // Lets the other profiles' sync keep this vault alongside.
             runCatching { Profiles.noteVault() }
             reload()
@@ -204,6 +216,12 @@ object Session {
         }
         _items.value = every.filterNot { it.archived }
         _revision.value++
+        // No hints, watch, reminders or network for the store demo's sample vault.
+        if (StoreDemo.active) {
+            renewalsSoon(every)
+            LoginAppIcons.soon(app)
+            return
+        }
         // A sync may have merged another device's list; also refreshes the locked-state hints.
         NeverSave.refresh()
         ExcludedApps.refresh()
@@ -218,7 +236,7 @@ object Session {
 
     /** The library runs one round at a time; the list reloads when icons arrive. */
     fun siteIconsSoon() {
-        if (!fetchSiteIcons || !isUnlocked()) return
+        if (!fetchSiteIcons || !isUnlocked() || StoreDemo.active) return
         thread(name = "keycove-site-icons", isDaemon = true) {
             val given = try {
                 uniffi.keycove_mobile.fetchSiteIcons()
@@ -257,6 +275,7 @@ object Session {
     fun touch() {
         lastUse = SystemClock.elapsedRealtime()
         handler.removeCallbacks(idleCheck)
+        if (StoreDemo.active) return
         val minutes = lockMinutes
         if (minutes > 0 && isUnlocked()) handler.postDelayed(idleCheck, minutes * 60_000L)
     }
@@ -275,7 +294,7 @@ object Session {
 
     private fun left() {
         handler.removeCallbacks(leaveCheck)
-        if (!isUnlocked() || awaitingResult) return
+        if (!isUnlocked() || awaitingResult || StoreDemo.active) return
         leftAt = SystemClock.elapsedRealtime()
         checkLeft()
     }

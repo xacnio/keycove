@@ -8,12 +8,16 @@ import KeycoveCore
 /// entitlement (no team) both fall back to the app's own folder.
 enum Shared {
     static let appGroup = "group.dev.xacnio.keycove"
-    static let keychainService = "dev.xacnio.keycove"
+    /// The store demo (debug only) keeps its own Keychain items, settings and folder.
+    static var keychainService: String {
+        StoreDemo.active ? StoreDemo.keychainService : "dev.xacnio.keycove"
+    }
 
-    static let defaults: UserDefaults = UserDefaults(suiteName: appGroup) ?? .standard
+    static let defaults: UserDefaults = UserDefaults(suiteName: StoreDemo.active ? StoreDemo.defaultsSuite : appGroup) ?? .standard
 
     static var container: URL {
-        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup)
+        if let demo = StoreDemo.folder { return demo }
+        return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup)
             ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     }
 

@@ -12,3 +12,7 @@ __pycache__/
 
 # Private design notes, kept out of git
 /notes/
+
+# Store screenshots, art and listings: kept locally
+/design/store/
+/docs/store/

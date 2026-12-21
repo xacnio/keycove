@@ -79,7 +79,12 @@ fun FragmentActivity.keycoveWindow() {
 class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         keycoveWindow()
-        super.onCreate(savedInstanceState)
+        // Debug: `keycove-demo://store?lang=..&screen=..` opens the store screenshot demo (StoreDemo).
+        val storeLink = StoreDemo.link(intent)?.takeIf { savedInstanceState == null || StoreDemo.restart }
+        StoreDemo.restart = false
+        if (storeLink != null) StoreDemo.start(this, storeLink) else if (StoreDemo.active) StoreDemo.applyLocale(this)
+        // A demo link starts with fresh screens, not the ones saved before it.
+        super.onCreate(if (storeLink != null) null else savedInstanceState)
         // Debug: `--es demo conflict` shows the vault conflict screen.
         if (BuildConfig.DEBUG && intent?.getStringExtra("demo") == "conflict") dev.xacnio.keycove.sync.CloudSync.demoConflict()
         Shortcuts.handle(this, intent)
@@ -92,6 +97,12 @@ class MainActivity : FragmentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (StoreDemo.link(intent) != null) {
+            setIntent(intent)
+            StoreDemo.restart = true
+            recreate()
+            return
+        }
         Shortcuts.handle(this, intent)
     }
 
@@ -156,13 +167,15 @@ private fun Root(activity: FragmentActivity) {
 
 /**
  * Routes: `home`, `list:<category>`, `detail:<id>`, `edit:<id>`, `new:<kind>`, `newfav:<kind>`,
- * `trash`, `archive`, `settings`, `audit`, `section`, `generator`, `onboard`,
+ * `trash`, `archive`, `settings`, `audit`, `audit:<filter>`, `section`, `generator`, `onboard`,
  * `tab:<home|search|generator|settings>` (swaps the root).
  */
 @Composable
 private fun Vault() {
     val context = LocalContext.current
-    var stack by rememberSaveable { mutableStateOf(if (Onboarding.pending) listOf("home", "onboard") else listOf("home")) }
+    var stack by rememberSaveable {
+        mutableStateOf(StoreDemo.takeStack() ?: if (Onboarding.pending) listOf("home", "onboard") else listOf("home"))
+    }
     val screens = rememberSaveableStateHolder()
     var resumed by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) {
@@ -292,6 +305,7 @@ private fun Screen(
         top.startsWith("settings:") -> SettingsScreen(onBack = pop, onOpen = push, start = top.removePrefix("settings:"))
         top == "audit" -> AuditScreen(onBack = pop, onOpen = open)
         top == Shortcuts.RENEWALS -> AuditScreen(onBack = pop, onOpen = open, startOnRenewals = true)
+        top.startsWith("audit:") -> AuditScreen(onBack = pop, onOpen = open, startFilter = top.removePrefix("audit:"))
         top == "emails" -> EmailsScreen(onBack = pop, onOpen = open)
         top == "section" -> SectionScreen(onBack = pop, onOpen = open)
         top == "onboard" -> OnboardScreen(onClose = pop)

@@ -64,6 +64,14 @@ object Profiles {
 
     private fun activeFolder(): String = _active.value?.folder ?: root
 
+    /** [StoreDemo] only: one unnamed profile, so nothing reads or notes the real list. */
+    fun enterStoreDemo() {
+        if (!BuildConfig.DEBUG) return
+        _list.value = emptyList()
+        _active.value = null
+        _setupBack.value = null
+    }
+
     fun read() {
         val all = uniffi.keycove_mobile.profiles(root)
         _list.value = all
@@ -90,6 +98,7 @@ object Profiles {
 
     /** Lets the other profiles' sync keep this vault alongside. */
     fun noteVault() {
+        if (StoreDemo.active) return
         val id = vaultId() ?: return
         if (_active.value?.vaultId == id) return
         noteProfileVault(root, activeId, id)

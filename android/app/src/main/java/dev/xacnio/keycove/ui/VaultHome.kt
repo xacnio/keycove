@@ -283,7 +283,7 @@ fun VaultHome(
                         Text("Keycove", style = MaterialTheme.typography.titleLarge.copy(shadow = TextLift))
                     }
                 }
-                SyncButton(onSettings = { onNavigate("settings:sync") })
+                if (!dev.xacnio.keycove.StoreDemo.active) SyncButton(onSettings = { onNavigate("settings:sync") })
                 IconButton(onClick = { Session.lock() }) {
                     Icon(Icons.Outlined.Lock, contentDescription = stringResource(R.string.lock), tint = Palette.Dim)
                 }

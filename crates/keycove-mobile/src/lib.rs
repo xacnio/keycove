@@ -214,6 +214,26 @@ pub fn create_vault_password_only(password: Vec<u8>) -> Result<()> {
     })
 }
 
+/// Store screenshots only: fills an empty data folder with the sample vault
+/// ([`keycove_core::sample`], master password [`keycove_core::sample::PASSWORD`], no Secret Key) and
+/// leaves it unlocked. Debug builds call it with a data folder of their own; it never touches a
+/// folder that already holds a vault.
+#[uniffi::export]
+pub fn create_sample_vault(language: String) -> Result<()> {
+    let password = secret(keycove_core::sample::PASSWORD.as_bytes().to_vec());
+    with_state(|state| {
+        if vault_path(state).exists() {
+            return Err(KeycoveError::Failed("a vault already exists here".into()));
+        }
+        std::fs::create_dir_all(&state.dir).map_err(|error| KeycoveError::Failed(error.to_string()))?;
+        let mut vault = Vault::create_password_only(&vault_path(state), &password, keycove_crypto::KdfParams::MINIMUM)?;
+        keycove_core::sample::seed(&mut vault, &language);
+        state.vault = Some(vault);
+        rollback::forget(state);
+        Ok(())
+    })
+}
+
 /// False for a password-only vault.
 #[uniffi::export]
 pub fn vault_needs_secret_key() -> bool {

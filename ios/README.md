@@ -55,6 +55,21 @@ xcodebuild test -project Keycove.xcodeproj -scheme Keycove   -destination 'platf
 
 (or Product › Test in Xcode). Each vault test derives keys, about a second each.
 
+## App Store screenshots
+
+`scripts/store-screens/ios.sh` (on a Mac, Xcode 16+) takes the raw screenshots for iPhone 6.9" (iPhone 17 Pro Max) and
+iPad 13" (newest iPad Pro 13-inch) in English and Turkish, into `design/store/raw/ios-iphone/<lang>/` and
+`design/store/raw/ios-ipad/<lang>/`. It builds the Rust vault if needed, generates the project, overrides the status bar
+(9:41, full battery) and runs the `KeycoveScreenshots` scheme: the UI test `KeycoveUITests/StoreScreenshots` launches
+the Debug app once per screen (`01-vault`, `02-item`, `03-generator`, `04-codes`, `05-check`, `06-cards`, `07-lock`).
+`LANGS=tr`, `DEVICES=iphone`, `SCREENS="02-item 05-check"`, `IPHONE_SIM` / `IPAD_SIM` narrow it down.
+
+The screens come from a debug-only store demo (`Shared/StoreDemo.swift`, `Keycove/App/StoreDemoMode.swift`): started with
+`-KeycoveStoreDemo en|tr -KeycoveStoreScreen <id>`, the app uses its own folder (`Caches/store-demo/<lang>`), settings
+suite and Keychain service, wipes them, creates the sample vault (`createSampleVault`, master password
+`keycove-store-demo`), skips onboarding, Face ID, site icons, sync, AutoFill and Spotlight updates, and opens the screen.
+Release builds don't contain it. The `Keycove` scheme (and so CI and Xcode Cloud) never builds the UI test target.
+
 ## CI
 
 `.github/workflows/ios.yml` runs on a macOS runner for pull requests and pushes that touch `ios/`, `crates/`, the iOS scripts or the

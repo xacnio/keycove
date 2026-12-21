@@ -122,6 +122,9 @@ final class Session: ObservableObject {
 
     func start() {
         Shared.startVault()
+        #if DEBUG
+        StoreDemo.seed()
+        #endif
         refresh()
         WatchSync.shared.update()
     }
@@ -172,8 +175,11 @@ final class Session: ObservableObject {
         archived = items.filter(\.archived)
         all = items.filter { !$0.archived }
         HomeSiteIcons.prepare(all)
-        AutofillIdentities.refresh()
-        SpotlightIndex.refresh(items: all)
+        // The store demo's sample items stay out of the system's AutoFill list and Spotlight.
+        if !StoreDemo.active {
+            AutofillIdentities.refresh()
+            SpotlightIndex.refresh(items: all)
+        }
         WatchSync.shared.update()
         siteIconsSoon()
         RenewalNotifications.shared.scheduleSoon()

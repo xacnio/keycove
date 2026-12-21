@@ -61,6 +61,10 @@ fn main() {
     platform::refresh_autostart();
     let settings = store::load_settings();
     keycove_i18n::set(settings.lang());
+    #[cfg(debug_assertions)]
+    if let Some(lang) = demo::sample_lang().and_then(|lang| keycove_i18n::Lang::from_code(&lang)) {
+        keycove_i18n::set(lang);
+    }
     theme::set_accent(&settings.accent);
     theme::set_choice(settings.theme);
     theme::set_backdrop(&settings.backdrop);
@@ -97,6 +101,10 @@ fn main() {
             }
             // Grown with text size, capped at the screen's work area.
             let (mut window_size, mut min_size) = (size(px(1080.), px(700.)), size(px(860.), px(560.)));
+            #[cfg(debug_assertions)]
+            if let Some((width, height)) = demo::size() {
+                window_size = size(px(width), px(height));
+            }
             if let Some(screen) = cx.primary_display().map(|display| display.bounds().size) {
                 let fit = |wanted: gpui::Pixels, room: gpui::Pixels| if wanted > room { room } else { wanted };
                 window_size = size(fit(window_size.width, screen.width * 0.94), fit(window_size.height, screen.height * 0.86));

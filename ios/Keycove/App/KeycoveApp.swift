@@ -16,6 +16,10 @@ struct KeycoveApp: App {
     @Environment(\.scenePhase) private var phase
 
     init() {
+        #if DEBUG
+        // Store screenshots: empties the demo's own folder and settings before anything reads them.
+        StoreDemo.reset()
+        #endif
         LegacyAppearance.apply()
         SearchFieldLook.apply()
         Session.shared.start()
@@ -36,6 +40,8 @@ struct KeycoveApp: App {
                 .background(SystemSchemeReader())
                 .font(.kcBody)
                 .modifier(ToastHost())
+                // Store screenshots (debug builds started with -KeycoveStoreDemo); nothing otherwise.
+                .modifier(StoreDemoHook(router: router, session: session))
                 // App switcher, system prompts and screen capture (unless allowed) hide the vault.
                 .overlay { if phase != .active || capture.covers { PrivacyCover().ignoresSafeArea() } }
                 .onOpenURL { url in quick.handle(url: url) }

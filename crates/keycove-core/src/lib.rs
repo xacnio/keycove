@@ -32,6 +32,7 @@ pub mod passkey;
 pub mod profiles;
 pub mod site_icons;
 pub mod rollback;
+pub mod sample;
 pub mod settings;
 pub mod strength;
 mod secret_string;
