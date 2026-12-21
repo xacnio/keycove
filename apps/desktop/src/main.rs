@@ -2,6 +2,7 @@
 
 mod app;
 mod app_icon;
+mod autotype;
 mod bridge;
 mod capture;
 mod card_art;

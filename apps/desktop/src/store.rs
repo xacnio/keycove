@@ -184,6 +184,9 @@ pub struct Settings {
     pub quick_shortcut: crate::global_key::Shortcut,
     /// Where on the screen quick search opens. Kept on this device only.
     pub quick_position: crate::quick::Position,
+    /// Auto-type (Ctrl+Enter in quick search) presses Enter after the login. On by default;
+    /// kept on this device only.
+    pub quick_type_enter: bool,
     /// The shortcut has been through `move_old_shortcut`: an older Keycove's default
     /// (Ctrl+Alt+X) became the new one once. False in settings from before, true in new ones.
     #[serde(default)]
@@ -256,6 +259,7 @@ impl Default for Settings {
             quick_search: true,
             quick_shortcut: crate::global_key::Shortcut::default(),
             quick_position: crate::quick::Position::default(),
+            quick_type_enter: true,
             quick_shortcut_moved: true,
             language: String::new(),
             accent: keycove_core::look::DEFAULT_ACCENT.to_owned(),
@@ -551,5 +555,14 @@ mod tests {
         let newer = load_settings_from(Some(br#"{"quick_position":"middle","auto_lock_minutes":1}"#.to_vec()));
         assert_eq!(newer.quick_position, Position::TopCenter);
         assert_eq!(newer.auto_lock_minutes, 1);
+    }
+
+    #[test]
+    fn auto_type_presses_enter_unless_turned_off() {
+        assert!(load_settings_from(Some(b"{}".to_vec())).quick_type_enter);
+        assert!(load_settings_from(None).quick_type_enter);
+        let settings = Settings { quick_type_enter: false, ..Settings::default() };
+        let json = settings_json(&settings).unwrap();
+        assert!(!load_settings_from(Some(json)).quick_type_enter);
     }
 }

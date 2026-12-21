@@ -3,6 +3,7 @@
 
 use keycove_i18n::{t, tr};
 use super::VaultView;
+use crate::autotype::{self, Step};
 use gpui::Context;
 use keycove_core::ItemId;
 use keycove_core::apps::{self, AppLink, Focus, Reason};
@@ -106,6 +107,32 @@ impl VaultView {
         }
         cx.notify();
         Ok(())
+    }
+
+    /// What auto-type types for the login (`field` none: the username and the password; else
+    /// that field alone), and the field it ends on, which quick search keeps ready next.
+    pub fn quick_type_steps(&self, id: ItemId, field: Option<QuickField>, enter: bool) -> Result<(Vec<Step>, QuickField), String> {
+        let (steps, last) = match field {
+            Some(field) => (autotype::field_steps(self.quick_secret(id, field)?, enter), field),
+            None => {
+                let username = self.quick_secret(id, QuickField::Username).ok();
+                let password = self.quick_secret(id, QuickField::Password).ok();
+                let last = if password.is_some() { QuickField::Password } else { QuickField::Username };
+                (autotype::login_steps(username, password, enter), last)
+            }
+        };
+        if steps.is_empty() {
+            return Err(t("This login has nothing to type").into());
+        }
+        Ok((steps, last))
+    }
+
+    /// Notes a use, as a copy does: auto-type calls it once the login was typed.
+    pub fn quick_used(&mut self, id: ItemId, cx: &mut Context<Self>) {
+        if let Some(vault) = self.vault.as_mut() {
+            let _ = vault.record_use(id);
+        }
+        cx.notify();
     }
 
     /// Notes that a login is used in a program, so it comes first there next time.

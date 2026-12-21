@@ -5,6 +5,9 @@
 //! The window the shortcut was pressed in decides what comes first: a login linked to that
 //! program, or whose site the browser is showing. A login copied from a moment ago stays at the
 //! top with its next field ready: username, then password, then the 2FA code.
+//!
+//! On Windows, Ctrl+Enter (or the keyboard button) types the login into that window instead:
+//! see `autotype`. The 2FA code's copy moves to Alt+Enter there.
 
 use keycove_i18n::{t, tr};
 use crate::app::Keycove;
@@ -212,8 +215,9 @@ pub struct QuickView {
     selected: usize,
     /// The list's scroll, kept on the selected row.
     scroll: gpui::ScrollHandle,
-    /// The rows as last drawn, for the keyboard: each login and the field Enter copies.
-    shown: Vec<(ItemId, QuickField)>,
+    /// The rows as last drawn, for the keyboard: each login, the field Enter copies and whether
+    /// it is a login (auto-type types its username and password, else its code).
+    shown: Vec<(ItemId, QuickField, bool)>,
     error: Option<SharedString>,
     busy: bool,
     /// Set once the window had the focus; only then does losing it close the window.
@@ -334,6 +338,55 @@ impl QuickView {
         }
     }
 
+    /// Types the login (`field` none: username, Tab, password) or one field into the window the
+    /// shortcut was pressed in: quick search closes, hands that window the focus back, and a
+    /// thread of its own types once it is in front again. A refusal known beforehand shows here
+    /// and the window stays, so the person can still copy; one found later is a toast.
+    fn type_in(&mut self, id: ItemId, field: Option<QuickField>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.view(cx) else {
+            return;
+        };
+        if let Err(refusal) = crate::autotype::check(self.target) {
+            self.error = Some(refusal.message().into());
+            cx.notify();
+            return;
+        }
+        let enter = view.read(cx).settings().quick_type_enter;
+        let (steps, last) = match view.read(cx).quick_type_steps(id, field, enter) {
+            Ok(plan) => plan,
+            Err(error) => {
+                self.error = Some(error.into());
+                cx.notify();
+                return;
+            }
+        };
+        let target = self.target;
+        self.close(true, window);
+        let (done, typed) = oneshot::channel();
+        let started = std::thread::Builder::new().name("keycove-autotype".into()).spawn(move || {
+            let result = crate::autotype::run(target, &steps);
+            // The secrets are wiped (`Zeroizing`) as soon as they are typed.
+            drop(steps);
+            let _ = done.send(result);
+        });
+        view.update(cx, |_, cx| {
+            cx.spawn(async move |view, cx| {
+                let result = match started {
+                    Ok(_) => typed.await.unwrap_or(Err(crate::autotype::Refusal::Blocked)),
+                    Err(_) => Err(crate::autotype::Refusal::Blocked),
+                };
+                let _ = view.update(cx, |view, cx| match result {
+                    Ok(()) => {
+                        view.quick_used(id, cx);
+                        *LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Last { id, field: last, at: Instant::now() });
+                    }
+                    Err(refusal) => view.notify_toast(refusal.message(), cx),
+                });
+            })
+            .detach();
+        });
+    }
+
     fn link(&mut self, id: ItemId, cx: &mut Context<Self>) {
         let (Some(view), Some(focus)) = (self.view(cx), self.focus.clone()) else {
             return;
@@ -417,18 +470,15 @@ impl QuickView {
         }
         match key {
             "enter" => {
-                let Some(&(id, suggested)) = self.shown.get(self.selected.min(self.shown.len() - 1)) else {
+                let Some(&(id, suggested, login)) = self.shown.get(self.selected.min(self.shown.len() - 1)) else {
                     return;
                 };
-                let field = if modifiers.shift {
-                    QuickField::Username
-                } else if modifiers.control || modifiers.platform {
-                    QuickField::Code
-                } else {
-                    suggested
-                };
                 cx.stop_propagation();
-                self.copy(id, field, window, cx);
+                match enter_action(modifiers.shift, modifiers.control, modifiers.alt, modifiers.platform, crate::autotype::SUPPORTED) {
+                    Enter::Type => self.type_in(id, typed_field(login), window, cx),
+                    Enter::Copy(Some(field)) => self.copy(id, field, window, cx),
+                    Enter::Copy(None) => self.copy(id, suggested, window, cx),
+                }
             }
             _ => {}
         }
@@ -454,6 +504,33 @@ fn step(selected: usize, count: usize, key: &str, page: usize) -> usize {
         "pageup" => selected.saturating_sub(page.max(1)),
         _ => selected.min(last),
     }
+}
+
+/// What Enter does with the selected row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Enter {
+    /// Copies this field, or (none) the suggested one.
+    Copy(Option<QuickField>),
+    Type,
+}
+
+/// Enter alone copies the suggestion, Shift+Enter the username. Where auto-type is supported
+/// Ctrl+Enter types and Alt+Enter copies the 2FA code; elsewhere Ctrl (Cmd) + Enter copies it.
+fn enter_action(shift: bool, control: bool, alt: bool, platform: bool, can_type: bool) -> Enter {
+    if shift {
+        Enter::Copy(Some(QuickField::Username))
+    } else if can_type && control {
+        Enter::Type
+    } else if (can_type && alt) || (!can_type && (control || platform)) {
+        Enter::Copy(Some(QuickField::Code))
+    } else {
+        Enter::Copy(None)
+    }
+}
+
+/// What auto-type types for a row: a login's username and password (none), else its code.
+fn typed_field(login: bool) -> Option<QuickField> {
+    (!login).then_some(QuickField::Code)
 }
 
 const ROW_HEIGHT: f32 = 44.;
@@ -554,7 +631,7 @@ impl QuickView {
             .iter()
             .map(|row| {
                 let copied = pinned.filter(|(id, _)| *id == row.id).map(|(_, field)| field);
-                (row.id, suggested(row, copied))
+                (row.id, suggested(row, copied), row.overview.kind == ItemKind::Login)
             })
             .collect();
         self.selected = self.selected.min(rows.len().saturating_sub(1));
@@ -611,6 +688,7 @@ impl QuickView {
                 .when(!done, |button| button.on_click(cx.listener(move |this, _, _, cx| this.link(id, cx))))
         });
 
+        let crowded = link_button.is_some();
         div()
             .size_full()
             .flex()
@@ -652,8 +730,12 @@ impl QuickView {
                     .when(self.error.is_none(), |footer| {
                         footer
                             .child(hint("↵", t("Copy")))
-                            .child(hint("⇧↵", t("Username")))
-                            .child(hint(if cfg!(target_os = "macos") { "Cmd ↵" } else { "Ctrl ↵" }, "2FA"))
+                            // Four hints and the pairing button do not fit side by side.
+                            .when(!(crate::autotype::SUPPORTED && crowded), |footer| footer.child(hint("⇧↵", t("Username"))))
+                            .when(crate::autotype::SUPPORTED, |footer| footer.child(hint("Ctrl ↵", t("Auto-type"))).child(hint("Alt ↵", "2FA")))
+                            .when(!crate::autotype::SUPPORTED, |footer| {
+                                footer.child(hint(if cfg!(target_os = "macos") { "Cmd ↵" } else { "Ctrl ↵" }, "2FA"))
+                            })
                     })
                     .child(div().flex_1())
                     .children(link_button),
@@ -680,7 +762,7 @@ impl QuickView {
     fn render_row(&self, index: usize, row: &QuickRow, is_pinned: bool, view: &Entity<VaultView>, cx: &mut Context<Self>) -> AnyElement {
         let on = index == self.selected;
         let id = row.id;
-        let &(_, suggested_field) = self.shown.get(index).unwrap_or(&(id, QuickField::Password));
+        let &(_, suggested_field, login) = self.shown.get(index).unwrap_or(&(id, QuickField::Password, true));
         let mut actions = div().flex().items_center().gap(px(4.)).flex_shrink_0();
         for field in fields(row).into_iter().filter(|_| on) {
             let highlighted = on && field == suggested_field;
@@ -729,6 +811,28 @@ impl QuickView {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         this.copy(id, field, window, cx);
+                    })),
+            );
+        }
+        if on && crate::autotype::SUPPORTED && !fields(row).is_empty() {
+            actions = actions.child(
+                div()
+                    .id(SharedString::from(format!("type-{index}")))
+                    .size(px(26.))
+                    .rounded_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .bg(theme::raised())
+                    .border_1()
+                    .border_color(theme::edge())
+                    .hover(|style| style.bg(theme::hover()))
+                    .child(icon("Keyboard", MUTE, 13.))
+                    .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new(t("Auto-type")).build(window, cx))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.type_in(id, typed_field(login), window, cx);
                     })),
             );
         }
@@ -906,6 +1010,22 @@ mod tests {
         let authenticator = row(ItemKind::Authenticator, true);
         assert_eq!(suggested(&authenticator, None), QuickField::Code);
         assert_eq!(fields(&authenticator), vec![QuickField::Code]);
+    }
+
+    #[test]
+    fn ctrl_enter_types_where_typing_is_supported() {
+        // Windows: Ctrl+Enter types, Alt+Enter copies the code.
+        assert_eq!(enter_action(false, true, false, false, true), Enter::Type);
+        assert_eq!(enter_action(false, false, true, false, true), Enter::Copy(Some(QuickField::Code)));
+        assert_eq!(enter_action(true, true, false, false, true), Enter::Copy(Some(QuickField::Username)));
+        assert_eq!(enter_action(false, false, false, false, true), Enter::Copy(None));
+        // Elsewhere nothing types: Ctrl or Cmd + Enter copies the code as before.
+        assert_eq!(enter_action(false, true, false, false, false), Enter::Copy(Some(QuickField::Code)));
+        assert_eq!(enter_action(false, false, false, true, false), Enter::Copy(Some(QuickField::Code)));
+        assert_eq!(enter_action(false, false, true, false, false), Enter::Copy(None));
+        // A login types its username and password; a 2FA-only item its code.
+        assert_eq!(typed_field(true), None);
+        assert_eq!(typed_field(false), Some(QuickField::Code));
     }
 
     #[test]

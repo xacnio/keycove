@@ -208,6 +208,7 @@ impl VaultView {
                 .when(on, |column| column.child(recorder))
                 .children(warning)
                 .when(on, |column| column.child(self.render_quick_position(cx)))
+                .when(on && crate::autotype::SUPPORTED, |column| column.child(self.render_type_enter(cx)))
                 .children(page.shortcut_error.clone().or_else(|| match &system {
                     Some(SystemKeys::Failed(error)) if on => Some(error.clone().into()),
                     _ => None,
@@ -226,7 +227,12 @@ impl VaultView {
                             .text_color(rgb(MUTE))
                             .child(hint("Enter", t("copy suggestion")))
                             .child(hint("Shift + Enter", t("username")))
-                            .child(hint(if cfg!(target_os = "macos") { "Command + Enter" } else { "Ctrl + Enter" }, t("2FA code")))
+                            .when(crate::autotype::SUPPORTED, |hints| {
+                                hints.child(hint("Ctrl + Enter", t("type into the window"))).child(hint("Alt + Enter", t("2FA code")))
+                            })
+                            .when(!crate::autotype::SUPPORTED, |hints| {
+                                hints.child(hint(if cfg!(target_os = "macos") { "Command + Enter" } else { "Ctrl + Enter" }, t("2FA code")))
+                            })
                             .child(hint("Esc", t("close"))),
                     )
                 })
@@ -236,6 +242,36 @@ impl VaultView {
 }
 
 impl VaultView {
+    /// Auto-type's Enter after the login: on by default, kept on this device.
+    fn render_type_enter(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.settings.quick_type_enter;
+        theme::tabbable(div().id("quick-type-enter-toggle"))
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .py(px(4.))
+            .rounded(px(6.))
+            .cursor_pointer()
+            .child(toggle(on))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child(t("Press Enter after typing")))
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(MUTE))
+                            .child(t("Ctrl + Enter in the search window types the username, Tab and the password into the window you were in.")),
+                    ),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                crate::motion::flipped();
+                this.set_setting(cx, |settings| settings.quick_type_enter = !on);
+            }))
+            .into_any_element()
+    }
+
     /// Where the window opens: six cells laid out like the screen, the chosen one in the accent.
     /// It counts from the next time the window opens.
     fn render_quick_position(&self, cx: &mut Context<Self>) -> AnyElement {
