@@ -3,7 +3,7 @@ name = "keycove"
 description = "Keycove password manager and authenticator"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license = "LicenseRef-PolyForm-Strict-1.0.0"
 publish.workspace = true
 
 [dependencies]

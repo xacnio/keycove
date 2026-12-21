@@ -3,7 +3,7 @@ name = "keycove-host"
 description = "Keycove native messaging host: relays the browser extension to the Keycove app"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license = "LicenseRef-PolyForm-Strict-1.0.0"
 publish.workspace = true
 
 [dependencies]

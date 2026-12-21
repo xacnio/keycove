@@ -60,6 +60,30 @@ Open-source licenses, from [`android/app/src/main/assets/open_source.json`](andr
 | [Java Native Access](https://github.com/java-native-access/jna) | jna | Apache-2.0 OR LGPL-2.1 |
 | [ZXing](https://github.com/zxing/zxing) | zxing core | Apache-2.0 |
 
+## Desktop app and browser host (Rust)
+
+The vault engine above, plus the projects below. `cargo metadata` lists every crate in the build with
+its license; all of them are under permissive or weak-copyleft licenses compatible with the GPL.
+
+| Project | Crates | License |
+| --- | --- | --- |
+| [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui) (vendored in `vendor/gpui`, with changes) | gpui | Apache-2.0 |
+| [GPUI Component](https://github.com/longbridge/gpui-component) (vendored in `vendor/gpui-component`, with changes) | gpui-component | Apache-2.0 |
+| [xattr](https://github.com/Stebalien/xattr) (vendored in `vendor/xattr`) | xattr | MIT OR Apache-2.0 |
+| [windows-rs](https://github.com/microsoft/windows-rs) | windows | MIT OR Apache-2.0 |
+| [tray-icon](https://github.com/tauri-apps/tray-icon) | tray-icon | MIT OR Apache-2.0 |
+| [rustls](https://github.com/rustls/rustls) | rustls | Apache-2.0 OR ISC OR MIT |
+| [AWS-LC](https://github.com/aws/aws-lc-rs) | aws-lc-rs, aws-lc-sys | ISC AND Apache-2.0 (and others, see the project) |
+| [webpki-roots](https://github.com/rustls/webpki-roots) | webpki-roots | CDLA-Permissive-2.0 |
+| [ureq](https://github.com/algesten/ureq) | ureq | MIT OR Apache-2.0 |
+| [qrcode-rust](https://github.com/kennytm/qrcode-rust) | qrcode | MIT OR Apache-2.0 |
+| [include_dir](https://github.com/Michael-F-Bryan/include_dir) | include_dir | MIT |
+| [dirs](https://github.com/dirs-dev/dirs-rs) | dirs | MIT OR Apache-2.0 |
+| [futures-rs](https://github.com/rust-lang/futures-rs) | futures | MIT OR Apache-2.0 |
+| [security-framework](https://github.com/kornelski/rust-security-framework) (macOS) | security-framework | MIT OR Apache-2.0 |
+| [secret-service](https://github.com/hwchen/secret-service-rs), [zbus](https://github.com/dbus2/zbus), [ksni](https://github.com/iovxw/ksni), [x11rb](https://github.com/psychon/x11rb) (Linux) | secret-service, zbus, ksni, x11rb | MIT OR Apache-2.0, MIT, Unlicense |
+| [embed-resource](https://github.com/nabijaczleweli/rust-embed-resource) (build) | embed-resource | MIT |
+
 ## Fonts
 
 - **Geist and Geist Mono** by Vercel — <https://github.com/vercel/geist-font>
