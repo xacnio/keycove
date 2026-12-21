@@ -923,6 +923,20 @@ impl VaultView {
                     )
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_autostart(cx))),
                 )
+                .when(page.autostart, |column| {
+                    column.child(
+                        row(
+                            "unlock-at-startup",
+                            self.settings.unlock_at_startup,
+                            t("Ask for the master password at startup"),
+                            t("A small window by the clock asks for it. The Keycove window stays closed."),
+                        )
+                        .pl(px(44.))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.set_setting(cx, |settings| settings.unlock_at_startup = !settings.unlock_at_startup)
+                        })),
+                    )
+                })
                 .children(page.autostart_error.as_ref().map(|error| {
                     div().pt(px(4.)).text_size(px(12.)).text_color(rgb(DANGER)).child(error.clone())
                 }))

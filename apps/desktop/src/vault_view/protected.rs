@@ -7,7 +7,8 @@
 use keycove_i18n::{t, tr};
 use super::{Category, VaultView, settings_page::section};
 use crate::hello::Slot;
-use crate::secure_input::{SecureInput, SecureInputEvent};
+use crate::secure_input::{SecureInput, SecureInputEvent, Typed};
+use futures::channel::oneshot;
 use crate::store;
 use crate::theme::{self, accent_text, DANGER, DIM, MUTE, SUCCESS, TEXT, WARN, icon, primary_button, toggle};
 use gpui::prelude::*;
@@ -165,15 +166,32 @@ impl VaultView {
         } else {
             None
         };
-        let (Some(params), None) = (self.vault().section_params(), message) else {
+        let (Some(_), None) = (self.vault().section_params(), message) else {
             self.protected.unlock_message = message.map(Into::into);
             cx.notify();
             return;
         };
-        let Some(secret_key) = store::load_secret_key() else {
+        let typed = self.protected.password.update(cx, |field, _| field.take_typed());
+        self.open_section(typed, None, cx);
+    }
+
+    /// For the corner window: opens the section with `typed`; `reply` hears the outcome.
+    pub fn unlock_section_from(&mut self, typed: Typed, reply: oneshot::Sender<Result<(), SharedString>>, cx: &mut Context<Self>) {
+        if self.protected.busy {
+            let _ = reply.send(Err(t("Keycove is unlocking.").into()));
+            return;
+        }
+        self.open_section(typed, Some(reply), cx);
+    }
+
+    /// `reply` set: the outcome goes there instead of under the section's own field.
+    fn open_section(&mut self, typed: Typed, reply: Option<oneshot::Sender<Result<(), SharedString>>>, cx: &mut Context<Self>) {
+        let (Some(params), Some(secret_key)) = (self.vault().section_params(), store::load_secret_key()) else {
+            if let Some(reply) = reply {
+                let _ = reply.send(Err(t("Secret Key not found on this device.").into()));
+            }
             return;
         };
-        let typed = self.protected.password.update(cx, |field, _| field.take_typed());
         self.protected.busy = true;
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -209,10 +227,20 @@ impl VaultView {
                     }
                     other => other,
                 });
-                match opened {
-                    Ok(()) => this.section_opened(cx),
-                    Err(Error::WrongCredentials) => this.protected.unlock_message = Some(t("Incorrect password.").into()),
-                    Err(error) => this.protected.unlock_message = Some(tr!("Couldn’t open: {error}", error).into()),
+                let outcome = match opened {
+                    Ok(()) => {
+                        this.section_opened(cx);
+                        Ok(())
+                    }
+                    Err(Error::WrongCredentials) => Err(SharedString::from(t("Incorrect password."))),
+                    Err(error) => Err(tr!("Couldn’t open: {error}", error).into()),
+                };
+                match (reply, outcome) {
+                    (Some(reply), outcome) => {
+                        let _ = reply.send(outcome);
+                    }
+                    (None, Err(message)) => this.protected.unlock_message = Some(message),
+                    (None, Ok(())) => {}
                 }
                 cx.notify();
             });
@@ -221,7 +249,23 @@ impl VaultView {
     }
 
     fn unlock_section_with_hello(&mut self, cx: &mut Context<Self>) {
+        self.section_hello(None, cx);
+    }
+
+    /// Hello can open the section now.
+    pub fn section_hello_ready(&self) -> bool {
+        self.protected.hello_ready
+    }
+
+    pub fn unlock_section_with_hello_from(&mut self, reply: oneshot::Sender<Result<(), SharedString>>, cx: &mut Context<Self>) {
+        self.section_hello(Some(reply), cx);
+    }
+
+    fn section_hello(&mut self, reply: Option<oneshot::Sender<Result<(), SharedString>>>, cx: &mut Context<Self>) {
         if self.protected.busy {
+            if let Some(reply) = reply {
+                let _ = reply.send(Err(t("Keycove is unlocking.").into()));
+            }
             return;
         }
         let vault_id = self.vault().header().vault_id;
@@ -238,15 +282,24 @@ impl VaultView {
                 let Some(vault) = this.vault.as_mut() else {
                     return;
                 };
-                match key.map(|key| vault.unlock_section_with_key(key)) {
-                    Ok(Ok(())) => this.section_opened(cx),
-                    // The section was recreated elsewhere: this copy of its key is stale.
-                    Ok(Err(Error::WrongCredentials)) => {
-                        this.protected.unlock_message =
-                            Some(crate::hello::say(t("The section was recreated on another device. Unlock it with your password and set up Windows Hello again.")).into())
+                let outcome = match key.map(|key| vault.unlock_section_with_key(key)) {
+                    Ok(Ok(())) => {
+                        this.section_opened(cx);
+                        Ok(())
                     }
-                    Ok(Err(error)) => this.protected.unlock_message = Some(tr!("Couldn’t open: {error}", error).into()),
-                    Err(error) => this.protected.unlock_message = Some(error.into()),
+                    // The section was recreated elsewhere: this copy of its key is stale.
+                    Ok(Err(Error::WrongCredentials)) => Err(SharedString::from(crate::hello::say(t(
+                        "The section was recreated on another device. Unlock it with your password and set up Windows Hello again.",
+                    )))),
+                    Ok(Err(error)) => Err(tr!("Couldn’t open: {error}", error).into()),
+                    Err(error) => Err(error.into()),
+                };
+                match (reply, outcome) {
+                    (Some(reply), outcome) => {
+                        let _ = reply.send(outcome);
+                    }
+                    (None, Err(message)) => this.protected.unlock_message = Some(message),
+                    (None, Ok(())) => {}
                 }
                 cx.notify();
             });

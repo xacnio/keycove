@@ -953,6 +953,28 @@ pub fn refresh_autostart() {
     }
 }
 
+/// Gives memory back while nothing is shown: free heap blocks are released and the working set
+/// is emptied, so pages come back only when used. Locked pages (secrets) stay in RAM.
+pub fn trim_memory() {
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Memory::{GetProcessHeap, HeapCompact, HEAP_FLAGS};
+        use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
+        // SAFETY: the process heap and pseudo-handle are always valid; (-1, -1) empties the working set.
+        unsafe {
+            if let Ok(heap) = GetProcessHeap() {
+                HeapCompact(heap, HEAP_FLAGS(0));
+            }
+            let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+        }
+    }
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: glibc call with no pointers.
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
 /// True while the lock screen is up (Win+L, screen saver lock, user switch).
 pub fn session_locked() -> bool {
     #[cfg(windows)]

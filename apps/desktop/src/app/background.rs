@@ -7,6 +7,10 @@ use super::{Keycove, Phase};
 use crate::shell::{Command, Launch, ProfileMenu, Tray};
 use futures::StreamExt;
 use gpui::{Context, Window};
+use std::time::Duration;
+
+/// Wait after hiding or locking before trimming, so closing animations and freed buffers settle.
+const TRIM_AFTER: Duration = Duration::from_secs(2);
 
 impl Keycove {
     pub(super) fn start_background(&mut self, launch: Launch, window: &mut Window, cx: &mut Context<Self>) {
@@ -43,6 +47,9 @@ impl Keycove {
         #[cfg(all(unix, not(target_os = "macos")))]
         if hidden && self.tray.is_some() {
             crate::platform::hide(window);
+        }
+        if hidden && self.tray.is_some() {
+            self.trim_soon(window, cx);
         }
         let this = cx.entity().downgrade();
         window.on_window_should_close(cx, move |window, cx| {
@@ -115,11 +122,26 @@ impl Keycove {
     fn on_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.tray.is_some() && self.close_to_tray(cx) && crate::platform::hide(window) {
             crate::platform::show_in_dock(false);
+            self.trim_soon(window, cx);
             return false;
         }
         // Lock first so the vault is wiped from memory and the last change syncs.
         self.lock(window, cx);
         true
+    }
+
+    /// In the tray, memory the hidden window held goes back once things settle.
+    pub(super) fn trim_soon(&self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(TRIM_AFTER).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let corner_open = this.corner_window.is_some_and(|corner| corner.update(cx, |_, _, _| ()).is_ok());
+                if crate::platform::is_hidden(window) && !corner_open {
+                    crate::platform::trim_memory();
+                }
+            });
+        })
+        .detach();
     }
 
     fn close_to_tray(&self, cx: &Context<Self>) -> bool {

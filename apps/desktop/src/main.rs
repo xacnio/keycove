@@ -10,6 +10,7 @@ mod capture;
 mod card_art;
 mod cards;
 mod cloud;
+mod corner;
 #[cfg(debug_assertions)]
 mod demo;
 mod editor;

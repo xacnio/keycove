@@ -143,6 +143,8 @@ pub struct Settings {
     /// Lock when the OS locks or the computer sleeps.
     pub lock_with_system: bool,
     pub close_to_tray: bool,
+    /// A sign-in start asks for the master password in a small window by the clock.
+    pub unlock_at_startup: bool,
     /// Legacy device-local never-save list. Moved into the vault at next unlock
     /// (`VaultView::move_never_save_into_vault`), then emptied.
     pub never_save: Vec<String>,
@@ -219,6 +221,7 @@ impl Default for Settings {
             reveal_seconds: core_settings::REVEAL_SECONDS,
             lock_with_system: true,
             close_to_tray: true,
+            unlock_at_startup: true,
             never_save: Vec::new(),
             motion: crate::motion::Motion::default(),
             theme: crate::theme::ThemeChoice::default(),

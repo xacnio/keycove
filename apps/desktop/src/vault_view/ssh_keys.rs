@@ -3,8 +3,7 @@
 
 //! SSH agent's view of the vault: offered keys, and a key's secret once a signature is allowed.
 
-use super::{Category, VaultView};
-use gpui::Context;
+use super::VaultView;
 use keycove_core::ItemId;
 use keycove_core::model::ItemKind;
 use zeroize::Zeroizing;
@@ -52,12 +51,5 @@ impl VaultView {
             private_key: Zeroizing::new(private_key.to_owned()),
             passphrase: details.password.as_ref().map(|password| Zeroizing::new(password.expose().to_owned())),
         })
-    }
-
-    /// Shows the SSH keys (a locked section asks for its password). Leaves an open form alone.
-    pub fn show_ssh_keys(&mut self, cx: &mut Context<Self>) {
-        if self.editor.is_none() {
-            self.set_category(Category::Kind(ItemKind::SshKey), cx);
-        }
     }
 }

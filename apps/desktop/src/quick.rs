@@ -159,11 +159,17 @@ pub fn open(root: WeakEntity<Keycove>, asks: UnboundedSender<QuickAsk>, pressed:
             },
         )
         .ok()?;
-    // GPUI opens pop-ups at the default size and sees resizes only outside updates: place from a task.
     let handle: gpui::AnyWindowHandle = handle.into();
+    show_placed(handle, spot, !quiet, cx);
+    Some(handle)
+}
+
+/// Places and shows a pop-up opened hidden. GPUI opens pop-ups at the default size and sees
+/// resizes only outside updates, so this runs from a task.
+pub(crate) fn show_placed(handle: gpui::AnyWindowHandle, spot: crate::platform::Spot, activate: bool, cx: &mut App) {
     cx.spawn(async move |cx| {
         if let Ok(Some(placement)) = cx.update_window(handle, |_, window, _| crate::platform::placement(window, spot)) {
-            crate::platform::place(placement, !quiet);
+            crate::platform::place(placement, activate);
         }
         // X11 leaves a hidden window unmapped until shown; Wayland maps it anyway.
         #[cfg(target_os = "linux")]
@@ -178,7 +184,7 @@ pub fn open(root: WeakEntity<Keycove>, asks: UnboundedSender<QuickAsk>, pressed:
                 global_key::linux::prepare_x11(x11);
             }
             window.set_window_shown(true);
-            if quiet {
+            if !activate {
                 return;
             }
             // X11: activated as the shortcut press so the WM allows the focus steal. Wayland: portal token.
@@ -189,7 +195,6 @@ pub fn open(root: WeakEntity<Keycove>, asks: UnboundedSender<QuickAsk>, pressed:
         });
     })
     .detach();
-    Some(handle)
 }
 
 pub struct QuickView {

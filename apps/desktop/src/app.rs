@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 
 mod background;
 mod browser;
+mod corner_host;
 mod join;
 pub(crate) mod lock_screen;
 mod profiles;
@@ -72,6 +73,8 @@ pub struct Keycove {
     /// Consecutive wrong passwords from the browser; they slow the next tries.
     unlock_attempts: browser::Attempts,
     quick_window: Option<gpui::AnyWindowHandle>,
+    /// The small window by the clock (`crate::corner`).
+    corner_window: Option<gpui::AnyWindowHandle>,
     /// Hello is on and the password opened the vault since boot. Read when the lock screen shows.
     hello_ready: bool,
     /// New vault without a Secret Key. Off by default.
@@ -125,6 +128,7 @@ impl Keycove {
             pair_serial: 0,
             unlock_attempts: browser::Attempts::default(),
             quick_window: None,
+            corner_window: None,
             hello_ready: false,
             setup_password_only: false,
             quick_asks: None,
@@ -170,10 +174,13 @@ impl Keycove {
                     app.show_reset(window, cx);
                     return app;
                 }
-                if screen == "lock" || screen.starts_with("profile-") || screen == "ssh-wait" || screen == "quick-locked" || screen.starts_with("browser-unlock") {
+                if screen == "lock" || screen.starts_with("profile-") || screen == "ssh-wait" || screen == "corner-lock" || screen == "quick-locked" || screen.starts_with("browser-unlock") {
                     app.show_unlock(Some(vault.lock()), window, cx);
                     if screen == "ssh-wait" {
                         app.demo_ssh_wait();
+                    }
+                    if screen == "ssh-wait" || screen == "corner-lock" {
+                        app.open_corner(cx);
                     }
                     if screen == "profile-menu" {
                         app.profile_switcher.toggle();
@@ -223,6 +230,8 @@ impl Keycove {
                     // Offer Hello at launch, but not after an idle lock or a hidden start.
                     if !hidden {
                         app.unlock_with_hello(window, cx);
+                    } else if app.settings.unlock_at_startup && app.tray.is_some() {
+                        app.open_corner(cx);
                     }
                 }
                 Err(error) => app.phase = Phase::Broken(error.to_string().into()),
@@ -561,6 +570,10 @@ impl Keycove {
         crate::capture::reapply(cx);
         self.show_unlock(vault, window, cx);
         self.sync_tray();
+        // Locked in the tray: the vault's memory was just freed.
+        if crate::platform::is_hidden(window) {
+            self.trim_soon(window, cx);
+        }
         cx.notify();
     }
 
@@ -577,6 +590,15 @@ impl Keycove {
                 let alive = this.update_in(cx, |this, window, cx| {
                     this.sync_tray();
                     this.ssh_tick(cx);
+                    // The corner window closed while the Keycove window is in the tray.
+                    if let Some(corner) = this.corner_window
+                        && corner.update(cx, |_, _, _| ()).is_err()
+                    {
+                        this.corner_window = None;
+                        if crate::platform::is_hidden(window) {
+                            this.trim_soon(window, cx);
+                        }
+                    }
                     if let Phase::Open(view) = &this.phase {
                         // `keycove_core::lock` rules; on desktop only idle and system lock count.
                         let policy = view.update(cx, |view, cx| {
@@ -715,7 +737,6 @@ impl Render for Keycove {
             .children(self.render_new_profile(cx))
             .children(self.render_ssh_waiting())
             .children(self.render_pairing(cx))
-            .children(self.render_ssh_request(cx))
     }
 }
 

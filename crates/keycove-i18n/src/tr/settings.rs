@@ -530,4 +530,6 @@ pub(crate) const ENTRIES: &[(&str, &str)] = &[
     ("Your other devices stop syncing until you enter your master password and the new Secret Key on each.", "Diğer cihazların, her birine ana parolanı ve yeni Gizli Anahtar'ı girene kadar eşitlenmez."),
     ("Backups made before keep opening with the old keys. Delete the ones you no longer need.", "Önceden alınan yedekler eski anahtarlarla açılmaya devam eder. Artık gerekmeyenleri sil."),
     ("Incorrect section password.", "Bölüm parolası yanlış."),
+    ("Ask for the master password at startup", "Açılışta ana parolayı sor"),
+    ("A small window by the clock asks for it. The Keycove window stays closed.", "Saatin yanındaki küçük bir pencere sorar. Keycove penceresi kapalı kalır."),
 ];

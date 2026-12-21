@@ -4,15 +4,15 @@
 //! SSH agent requests. Keys are listed once the vault and section are open; each signature asks.
 
 use keycove_i18n::{t, tr};
-use super::{Keycove, Phase, centered};
+use super::{Keycove, Phase};
+use crate::corner::{Need, SignCard};
 use crate::ssh_agent::{self, Ask, Client, Incoming};
-use crate::theme::{self, accent_text, DIM, MONO, MUTE, icon, primary_button};
+use crate::theme::{self, accent_text, icon};
 use crate::vault_view::ssh_keys::Offer;
 use futures::StreamExt;
 use futures::channel::{mpsc, oneshot};
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div};
-use crate::theme::rgb;
+use gpui::{AnyElement, App, Context, SharedString, Window, div};
 use crate::theme::px;
 use keycove_core::ItemId;
 use keycove_ssh::agent::{self, Purpose};
@@ -117,19 +117,62 @@ impl Keycove {
                     asked: now,
                     serial: self.ssh.serial,
                 });
-                self.raise(window, cx);
+                self.open_corner(cx);
                 cx.notify();
             }
         }
     }
 
-    fn ask_for_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.raise(window, cx);
-        match &self.phase {
-            Phase::Open(view) => view.update(cx, |view, cx| view.show_ssh_keys(cx)),
-            Phase::Unlock { .. } => self.unlock_with_hello(window, cx),
-            _ => {}
+    /// The corner window asks for the vault or section password; the Keycove window stays as it is.
+    fn ask_for_keys(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.open_corner(cx);
+        cx.notify();
+    }
+
+    /// What the corner window should ask about SSH, if anything waits.
+    pub(super) fn ssh_need(&self, cx: &App) -> Option<Need> {
+        if let Some(pending) = self.ssh.queue.front() {
+            let (what, detail) = describe(&pending.purpose);
+            return Some(Need::Sign(SignCard {
+                serial: pending.serial,
+                app: pending.client.name(),
+                path: pending.client.path.display().to_string(),
+                title: pending.title.to_string(),
+                what,
+                detail,
+                waiting: self.ssh.queue.len() - 1,
+                remember: self.ssh.remember,
+            }));
         }
+        let (client, _, _) = self.ssh.waiting.first()?;
+        match &self.phase {
+            Phase::Open(view) if matches!(view.read(cx).ssh_offer(), Offer::Locked) => {
+                Some(Need::Section { hello: view.read(cx).section_hello_ready(), app: Some(client.name()) })
+            }
+            // Answered on the next tick.
+            Phase::Open(_) => Some(Need::Nothing),
+            _ => None,
+        }
+    }
+
+    /// The app asking for keys, while any wait.
+    pub(super) fn ssh_asker(&self) -> Option<String> {
+        self.ssh.waiting.first().map(|(client, _, _)| client.name())
+    }
+
+    /// The corner window was closed: nothing waits for an answer any more.
+    pub(super) fn dismiss_ssh(&mut self, cx: &mut Context<Self>) {
+        for pending in self.ssh.queue.drain(..) {
+            let _ = pending.reply.send(agent::failure());
+        }
+        for (_, reply, _) in self.ssh.waiting.drain(..) {
+            let _ = reply.send(identities(&[]));
+        }
+        cx.notify();
+    }
+
+    pub(super) fn toggle_ssh_remember(&mut self, cx: &mut Context<Self>) {
+        self.ssh.remember = !self.ssh.remember;
         cx.notify();
     }
 
@@ -174,7 +217,7 @@ impl Keycove {
         self.ssh.allowed.clear();
     }
 
-    fn answer_sign(&mut self, allow: bool, cx: &mut Context<Self>) {
+    pub(super) fn answer_sign(&mut self, allow: bool, cx: &mut Context<Self>) {
         let Some(pending) = self.ssh.queue.pop_front() else {
             return;
         };
@@ -246,6 +289,7 @@ impl Keycove {
             asked: Instant::now(),
             serial: self.ssh.serial,
         });
+        self.open_corner(cx);
     }
 
     #[cfg(debug_assertions)]
@@ -253,130 +297,6 @@ impl Keycove {
         let (reply, _) = oneshot::channel();
         let client = Client { path: r"C:\Windows\System32\OpenSSH\ssh.exe".into() };
         self.ssh.waiting.push((client, reply, Instant::now()));
-    }
-
-    pub(super) fn render_ssh_request(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.pending_pair.is_some() {
-            return None;
-        }
-        let pending = self.ssh.queue.front()?;
-        let (what, detail) = match &pending.purpose {
-            Purpose::Login { user } => (t("sign in to a server"), tr!("User: {user}", user)),
-            Purpose::Signature { namespace } if namespace == "git" => (t("sign a Git commit"), t("Signature namespace: git").to_owned()),
-            Purpose::Signature { namespace } => (t("sign a file"), tr!("Signature namespace: {namespace}", namespace)),
-            Purpose::Unknown => (t("create a signature"), String::new()),
-        };
-        let remember = self.ssh.remember;
-        let waiting = self.ssh.queue.len() - 1;
-        let dialog = theme::float_pane()
-            .w(px(420.))
-            .rounded(px(12.))
-            .p(px(24.))
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(10.))
-            .child(
-                div()
-                    .size(px(44.))
-                    .rounded(px(10.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(rgb(theme::RAISED))
-                    .border_1()
-                    .border_color(rgb(theme::LINE))
-                    .child(icon("Terminal", DIM, 20.)),
-            )
-            .child(div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).child(t("Use SSH key?")))
-            .child(
-                div()
-                    .text_center()
-                    .text_size(px(12.))
-                    .text_color(rgb(DIM))
-                    .child(tr!("{app} wants to use this key to {what}.", app = pending.client.name(), what)),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .my(px(4.))
-                    .px(px(14.))
-                    .py(px(10.))
-                    .rounded(px(8.))
-                    .bg(theme::field())
-                    .border_1()
-                    .border_color(rgb(theme::LINE))
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(icon("Key", accent_text(), 14.))
-                            .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(pending.title.clone())),
-                    )
-                    .when(!detail.is_empty(), |card| card.child(div().text_size(px(11.5)).text_color(rgb(DIM)).child(detail)))
-                    .child(
-                        div()
-                            .text_size(px(10.5))
-                            .font_family(MONO)
-                            .text_color(rgb(MUTE))
-                            .child(pending.client.path.display().to_string()),
-                    ),
-            )
-            .child(
-                theme::tabbable(div().id("ssh-remember"))
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .cursor_pointer()
-                    .child(theme::toggle(remember))
-                    .child(div().text_size(px(12.)).text_color(rgb(DIM)).child(t("Allow this program to use this key for 10 minutes without asking")))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.ssh.remember = !this.ssh.remember;
-                        cx.notify();
-                    })),
-            )
-            .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(if waiting > 0 {
-                tr!("Decline if you didn’t initiate this. {waiting} more {waiting|request|requests} waiting.", waiting)
-            } else {
-                t("Decline if you didn’t initiate this.").to_owned()
-            }))
-            .child(
-                div()
-                    .mt(px(6.))
-                    .w_full()
-                    .flex()
-                    .gap(px(8.))
-                    .child(
-                        theme::secondary_button("ssh-deny")
-                            .flex_1()
-                            .h(px(40.))
-                            .justify_center()
-                            .child(t("Decline"))
-                            .on_click(cx.listener(|this, _, _, cx| this.answer_sign(false, cx))),
-                    )
-                    .child(
-                        primary_button("ssh-allow", t("Allow"))
-                            .flex_1()
-                            .on_click(cx.listener(|this, _, _, cx| this.answer_sign(true, cx))),
-                    ),
-            );
-        let serial = pending.serial;
-        let dialog = crate::motion::enter(dialog, SharedString::from(format!("ssh-dialog-{serial}")), 12.);
-        Some(
-            div()
-                .id("ssh-request")
-                .absolute()
-                .inset_0()
-                .occlude()
-                .child(theme::veil(false))
-                .child(centered(dialog))
-                .into_any_element(),
-        )
     }
 
     pub(super) fn render_ssh_waiting(&self) -> Option<AnyElement> {
@@ -406,6 +326,16 @@ impl Keycove {
                 )
                 .into_any_element(),
         )
+    }
+}
+
+/// What a signature is for, and a detail line (may be empty).
+fn describe(purpose: &Purpose) -> (&'static str, String) {
+    match purpose {
+        Purpose::Login { user } => (t("sign in to a server"), tr!("User: {user}", user)),
+        Purpose::Signature { namespace } if namespace == "git" => (t("sign a Git commit"), t("Signature namespace: git").to_owned()),
+        Purpose::Signature { namespace } => (t("sign a file"), tr!("Signature namespace: {namespace}", namespace)),
+        Purpose::Unknown => (t("create a signature"), String::new()),
     }
 }
 
