@@ -76,6 +76,7 @@
     <string name="tile_lock">Keycove\'u kilitle</string>
     <string name="tile_open">Kilidi açık</string>
     <string name="tile_locked">Kilitli</string>
+    <string name="quick_pick_unlock">Parola seçmek için kilidi aç</string>
     <!-- An older copy of the vault (the desktop's rollback warning) -->
     <string name="older_vault_title">Bu kasa öncekinden daha eski</string>
     <string name="older_vault_text">Bu cihazdaki kasa dosyası, burada en son açtığından daha az değişiklik içeriyor. Bir yedek geri konduğunda ya da eşitleme klasörü geriye gittiğinde böyle olur. Biri dosyayı eski bir kopyayla değiştirdiyse de olur; bu, sildiğin bir parolayı ya da eski ana parolayı geri getirebilir.</string>

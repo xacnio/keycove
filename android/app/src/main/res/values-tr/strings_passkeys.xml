@@ -13,4 +13,13 @@
     <string name="otp_fill_title">Tek kullanımlık kod doldur</string>
     <string name="otp_unlock_to_fill">%1$s için kod doldurmak üzere kilidi aç</string>
     <string name="otp_none">%1$s için henüz kayıtlı tek kullanımlık kod yok.</string>
+    <string name="password_create_description">%1$s için bir giriş, Keycove kasanda saklanır</string>
+    <string name="password_fill_failed">Parola kullanılamadı.</string>
+    <string name="password_save_failed">Parola kaydedilemedi.</string>
+    <string name="password_never_save">%1$s kaydetme sorulmayan siteler arasında, Keycove orada yeni giriş kaydetmez.</string>
+    <string name="share_unlock">%1$s girişlerini görmek için kilidi aç</string>
+    <string name="share_logins_title">%1$s girişleri</string>
+    <string name="share_logins_subtitle">Keycove’da açmak için birine dokun</string>
+    <string name="share_none">%1$s için henüz kayıtlı giriş yok.</string>
+    <string name="share_no_site">Paylaşılan metinde web adresi ya da uygulama bağlantısı yok.</string>
 </resources>

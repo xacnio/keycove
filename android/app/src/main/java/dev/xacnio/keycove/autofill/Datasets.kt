@@ -134,6 +134,8 @@ object Datasets {
         val chip = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) inline.next(reserve = 1)?.let { inline(context, it, item.title, subtitle) } else null
         return Dataset.Builder().apply {
             put(form, loginValues(filled), presentation, chip)
+            // Picked in an app, it fills without Keycove running: the id lets the next request link it.
+            AppLinking.datasetId(context, form, item)?.let { setId(it) }
         }.build()
     }
 
@@ -149,6 +151,7 @@ object Datasets {
         val chip = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) inline.next(reserve = 1)?.let { inline(context, it, item.title, subtitle) } else null
         return Dataset.Builder().apply {
             put(form, { slot -> if (slot == Slot.Code) AutofillValue.forText(code) else null }, presentation, chip)
+            AppLinking.datasetId(context, form, item)?.let { setId(it) }
         }.build()
     }
 

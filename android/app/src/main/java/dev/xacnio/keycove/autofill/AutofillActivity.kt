@@ -73,6 +73,8 @@ class AutofillActivity : FragmentActivity() {
 
     private fun pick(item: Item) {
         val dataset: Dataset = Datasets.picked(this, form, item)
+        // Picked for an app: the login remembers it.
+        AppLinking.remember(this, item.id, form.packageName, form.pages.firstOrNull())
         setResult(RESULT_OK, Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, dataset))
         finish()
     }

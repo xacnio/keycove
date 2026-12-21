@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="apppick_search">Uygulama ara</string>
+    <string name="apppick_manual">Paket adını elle gir</string>
+    <string name="apppick_linked">Zaten bağlı</string>
+</resources>

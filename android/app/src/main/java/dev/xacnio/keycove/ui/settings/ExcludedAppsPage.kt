@@ -173,12 +173,12 @@ private fun AppRow(app: ListedApp, info: ExcludedAppInfo?, expanded: Boolean, on
  * An app on the page: its package as installed (or as the vault keeps it, lowercase, when it isn't
  * [installed] or visible), its name (the package then), and [key], the vault's spelling.
  */
-private class ListedApp(val packageName: String, val label: String, val installed: Boolean) {
+internal class ListedApp(val packageName: String, val label: String, val installed: Boolean) {
     val key: String = packageName.lowercase(Locale.ROOT)
 }
 
-/** The launcher's apps Keycove may see, once each, without Keycove. */
-private fun launcherApps(context: Context): List<ListedApp> {
+/** The launcher’s apps Keycove may see, once each, without Keycove (also the editor’s app picker). */
+internal fun launcherApps(context: Context): List<ListedApp> {
     val manager = context.packageManager
     val found = runCatching {
         manager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
@@ -234,7 +234,7 @@ private val iconLoading = Dispatchers.IO.limitedParallelism(3)
 
 /** The app's icon at [size]; the generic Android one while it loads, or for no [packageName] or icon. */
 @Composable
-private fun AppIcon(packageName: String?, size: Dp) {
+internal fun AppIcon(packageName: String?, size: Dp) {
     val context = LocalContext.current
     val px = with(LocalDensity.current) { size.roundToPx() }
     val icon by produceState(packageName?.let { AppIconCache.peek("$it@$px") }, packageName, px) {

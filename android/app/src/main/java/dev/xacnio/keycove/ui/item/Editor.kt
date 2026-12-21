@@ -172,6 +172,26 @@ private fun readPicked(context: Context, uri: Uri): Pair<String, ByteArray?> {
     return name to bytes
 }
 
+/** What [saveForm] did: saved (the item's id), or refused for a field the library names. */
+internal sealed interface SaveOutcome {
+    data class Saved(val id: String) : SaveOutcome
+    data class Refused(val problem: FormProblem) : SaveOutcome
+}
+
+/**
+ * Saves an item form as the editor does: the library checks it first (`itemProblem`, so the
+ * failing field can be marked), then saves it (linking a site icon another login has, no
+ * network) and the list is read again. Throws [KeycoveException] when saving fails. The
+ * floating tab's quick "Add login" sheet saves through this too.
+ */
+internal suspend fun saveForm(form: ItemInput): SaveOutcome {
+    val refused = Session.work { itemProblem(form) }
+    if (refused != null) return SaveOutcome.Refused(refused)
+    val saved = Session.work { saveItem(form) }
+    Session.reload()
+    return SaveOutcome.Saved(saved)
+}
+
 /**
  * The editor for every kind, driven by the kind's `EditorField`s as the desktop's form is:
  * a new item of [kind] when [id] is null, otherwise the saved item.
@@ -285,18 +305,14 @@ internal fun ItemEditor(
         problem = null
         scope.launch {
             try {
-                // Asked first, so the failing field is marked as well as named.
-                val refused = Session.work { itemProblem(current) }
-                if (refused != null) {
-                    problem = refused
-                    error = refused.message
-                    busy = false
-                    return@launch
+                when (val outcome = saveForm(current)) {
+                    is SaveOutcome.Refused -> {
+                        problem = outcome.problem
+                        error = outcome.problem.message
+                        busy = false
+                    }
+                    is SaveOutcome.Saved -> onDone(outcome.id)
                 }
-                // The library links a site icon another login has (no network) as it saves.
-                val saved = Session.work { saveItem(current) }
-                Session.reload()
-                onDone(saved)
             } catch (failed: KeycoveException) {
                 error = failed.message
                 busy = false
@@ -383,9 +399,9 @@ internal fun ItemEditor(
                     close()
                 }
             }
-            "app" -> BottomSheet(onClosed = { sheet = null }) { close ->
-                AddAppForm(platforms) { link ->
-                    form = form?.let { it.copy(apps = it.apps + link) }
+            "app" -> BottomSheet(onClosed = { sheet = null }, height = 0.85f) { close ->
+                AddAppSheet(form?.apps.orEmpty(), platforms) { link ->
+                    form = form?.withApp(link)
                     close()
                 }
             }

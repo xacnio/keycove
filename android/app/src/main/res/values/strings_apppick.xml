@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="apppick_search">Search apps</string>
+    <string name="apppick_manual">Enter package name manually</string>
+    <string name="apppick_linked">Already linked</string>
+</resources>

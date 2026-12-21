@@ -159,6 +159,7 @@
     <string name="edge_none">Henüz kayıtlı giriş yok.</string>
     <string name="edge_no_username">Bu girişte kullanıcı adı yok.</string>
     <string name="edge_add_login">%1$s için giriş ekle</string>
+    <string name="add_login_more_fields">Tüm alanlar</string>
     <string name="edge_tab_add">Giriş ekle</string>
     <plurals name="edge_tab_logins">
         <item quantity="one">Keycove, %d giriş</item>

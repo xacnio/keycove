@@ -78,6 +78,7 @@
     <string name="tile_lock">Lock Keycove</string>
     <string name="tile_open">Unlocked</string>
     <string name="tile_locked">Locked</string>
+    <string name="quick_pick_unlock">Unlock to pick a password</string>
     <!-- An older copy of the vault (the desktop's rollback warning) -->
     <string name="older_vault_title">This vault is older than before</string>
     <string name="older_vault_text">The vault file on this device has fewer changes than the last time you opened it here. That happens when a backup is put back, or when a sync folder goes back in time. It also happens if someone swapped the file for an old copy, which can bring back a password you deleted or an old master password.</string>

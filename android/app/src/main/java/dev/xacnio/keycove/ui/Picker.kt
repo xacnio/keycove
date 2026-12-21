@@ -72,6 +72,9 @@ fun PickerScreen(
     onClose: () -> Unit,
     pickable: (Item) -> Boolean = { it.kind == "login" },
     initialQuery: String = "",
+    /** A button under the list, e.g. "Add login for <app>" (prominent while nothing matches). */
+    addLabel: String? = null,
+    onAdd: (() -> Unit)? = null,
 ) {
     BackHandler(onBack = onClose)
     val all by Session.itemList.collectAsState()
@@ -131,6 +134,15 @@ fun PickerScreen(
             }
         }
         FastScroller(listState)
+        }
+        if (addLabel != null && onAdd != null) {
+            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                if (matches.isEmpty()) {
+                    PrimaryButton(addLabel, onAdd, Modifier.fillMaxWidth())
+                } else {
+                    QuietButton(addLabel, onAdd, Modifier.fillMaxWidth())
+                }
+            }
         }
     }
 }

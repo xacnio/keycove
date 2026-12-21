@@ -16,10 +16,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.credentials.CreatePasswordRequest
+import androidx.credentials.CreatePasswordResponse
 import androidx.credentials.CreatePublicKeyCredentialRequest
 import androidx.credentials.CreatePublicKeyCredentialResponse
 import androidx.credentials.GetCredentialResponse
 import androidx.credentials.GetPublicKeyCredentialOption
+import androidx.credentials.PasswordCredential
 import androidx.credentials.PublicKeyCredential
 import androidx.credentials.exceptions.CreateCredentialCancellationException
 import androidx.credentials.exceptions.CreateCredentialUnknownException
@@ -28,22 +31,26 @@ import androidx.credentials.exceptions.GetCredentialUnknownException
 import androidx.credentials.exceptions.domerrors.InvalidStateError
 import androidx.credentials.exceptions.domerrors.NotSupportedError
 import androidx.credentials.exceptions.publickeycredential.CreatePublicKeyCredentialDomException
-import androidx.credentials.provider.BeginGetPublicKeyCredentialOption
 import androidx.credentials.provider.PendingIntentHandler
 import androidx.fragment.app.FragmentActivity
 import dev.xacnio.keycove.R
 import dev.xacnio.keycove.Session
+import dev.xacnio.keycove.autofill.Capture
+import dev.xacnio.keycove.autofill.appLabel
 import dev.xacnio.keycove.keycoveWindow
 import dev.xacnio.keycove.ui.BottomSheet
 import dev.xacnio.keycove.ui.KeycoveTheme
 import dev.xacnio.keycove.ui.UnlockedOr
 import uniffi.keycove_mobile.PasskeyRequest
+import uniffi.keycove_mobile.SaveResult
+import uniffi.keycove_mobile.credentials
 import uniffi.keycove_mobile.passkeyAssert
 import uniffi.keycove_mobile.passkeyRegister
 
 /**
  * What a Credential Manager entry of Keycove opens: unlocks the vault when needed, then signs in
- * with the passkey picked, saves a new passkey, or (after "Unlock Keycove") lists the passkeys.
+ * with the passkey picked, saves a new passkey, hands over the password of the login picked,
+ * saves a password, or (after "Unlock Keycove") lists the passkeys and passwords.
  * The answer goes back to the system through [PendingIntentHandler].
  */
 @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
@@ -56,8 +63,9 @@ class PasskeyActivity : FragmentActivity() {
         val action = intent.getStringExtra(EXTRA_ACTION)
         val site = intent.getStringExtra(EXTRA_SITE).orEmpty()
         val heading = when (action) {
-            ACTION_GET -> getString(R.string.passkey_unlock_to_sign_in, site)
+            ACTION_GET, ACTION_PASSWORD_GET -> getString(R.string.passkey_unlock_to_sign_in, site)
             ACTION_CREATE -> getString(R.string.passkey_unlock_to_save, site)
+            ACTION_PASSWORD_CREATE -> getString(R.string.unlock_to_save, site)
             else -> getString(R.string.passkey_sign_in_title)
         }
         setContent {
@@ -68,6 +76,8 @@ class PasskeyActivity : FragmentActivity() {
                             when (action) {
                                 ACTION_GET -> signIn()
                                 ACTION_CREATE -> register()
+                                ACTION_PASSWORD_GET -> fillPassword()
+                                ACTION_PASSWORD_CREATE -> savePassword()
                                 else -> unlocked()
                             }
                         }
@@ -80,13 +90,13 @@ class PasskeyActivity : FragmentActivity() {
         }
     }
 
-    /** After "Unlock Keycove": the passkeys the request can use, now that the vault is open. */
+    /** After "Unlock Keycove": the passkeys and passwords the request can use, now that the vault is open. */
     private fun unlocked() {
         val request = PendingIntentHandler.retrieveBeginGetCredentialRequest(intent)
         val result = Intent()
         if (request != null) {
-            val options = request.beginGetCredentialOptions.filterIsInstance<BeginGetPublicKeyCredentialOption>()
-            PendingIntentHandler.setBeginGetCredentialResponse(result, Passkeys.entries(this, options))
+            Session.touch()
+            PendingIntentHandler.setBeginGetCredentialResponse(result, Passkeys.entries(this, request))
             answer(result)
         } else {
             cancel()
@@ -155,6 +165,76 @@ class PasskeyActivity : FragmentActivity() {
         answer(result)
     }
 
+    /**
+     * A login picked in the system's sheet: its username and password go back to the app. The
+     * secret is read only now, and only for a login the caller would be offered (the entry names
+     * the login, the request the caller, and they must still agree).
+     */
+    private fun fillPassword() {
+        val result = Intent()
+        try {
+            val request = PendingIntentHandler.retrieveProviderGetCredentialRequest(intent) ?: error("no request")
+            val itemId = intent.getStringExtra(EXTRA_ITEM) ?: error("no login")
+            val caller = Passwords.caller(this, request.callingAppInfo) ?: error("untrusted caller")
+            if (Passwords.logins(caller).none { it.id == itemId }) error("not a login for ${caller.packageName}")
+            val login = credentials(itemId, true)
+            if (login.password.isEmpty()) error("no password")
+            Session.touch()
+            // Picked for an app (not a browser speaking for a page): the login remembers it.
+            dev.xacnio.keycove.autofill.AppLinking.remember(this, itemId, caller.packageName, caller.page)
+            PendingIntentHandler.setGetCredentialResponse(result, GetCredentialResponse(PasswordCredential(login.username, login.password)))
+        } catch (failed: Exception) {
+            Log.w("Keycove", "password sign-in failed", failed)
+            PendingIntentHandler.setGetCredentialException(result, GetCredentialUnknownException(getString(R.string.password_fill_failed)))
+        }
+        answer(result)
+    }
+
+    /**
+     * "Keycove" picked to save a password an app made or changed: by the library's capture rules,
+     * as autofill's save screen saves ([Capture]): the login for the site or app with the same
+     * username (trimmed, any case) gets the new password, else a new login is added; the same
+     * password writes nothing. The person chose Keycove in the system's sheet, so nothing more
+     * is asked; a new login on a never-save site is still refused, as the library decides.
+     */
+    private suspend fun savePassword() {
+        val result = Intent()
+        try {
+            val request = PendingIntentHandler.retrieveProviderCreateCredentialRequest(intent) ?: error("no request")
+            val asked = request.callingRequest as? CreatePasswordRequest ?: error("not a password")
+            val caller = Passwords.caller(this, request.callingAppInfo) ?: error("untrusted caller")
+            val capture = Capture(caller.pages, caller.packageName, appLabel(this, caller.packageName))
+            val saved = Session.work { capture.save("", asked.id, asked.password) }
+            if (saved.action == "refused") {
+                val site = runCatching { capture.offer(asked.id, asked.password).site }.getOrNull() ?: caller.place(this)
+                Toast.makeText(this, getString(R.string.password_never_save, site), Toast.LENGTH_LONG).show()
+                PendingIntentHandler.setCreateCredentialException(result, CreateCredentialCancellationException())
+            } else {
+                // Saved for an app (no page): it takes the app's icon.
+                if (caller.page == null && saved.action == "added") dev.xacnio.keycove.LoginAppIcons.saved(this, caller.packageName)
+                Session.reload()
+                Session.touch()
+                PendingIntentHandler.setCreateCredentialResponse(result, CreatePasswordResponse())
+                savedMessage(saved)?.let { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() }
+            }
+        } catch (failed: Exception) {
+            Log.w("Keycove", "password save failed", failed)
+            PendingIntentHandler.setCreateCredentialException(result, CreateCredentialUnknownException(getString(R.string.password_save_failed)))
+        }
+        answer(result)
+    }
+
+    /** What the save did, as autofill's save screen says it; null when nothing was written. */
+    private fun savedMessage(saved: SaveResult): String? {
+        val title = saved.title.ifBlank { null } ?: return null
+        return when (saved.action) {
+            "added" -> getString(R.string.save_done_added, title)
+            "updated" -> getString(R.string.save_done_updated, title)
+            "unchanged" -> getString(R.string.save_done_unchanged, title)
+            else -> null
+        }
+    }
+
     private fun answer(result: Intent) {
         if (answered) return
         answered = true
@@ -168,8 +248,8 @@ class PasskeyActivity : FragmentActivity() {
         answered = true
         val result = Intent()
         when (intent.getStringExtra(EXTRA_ACTION)) {
-            ACTION_GET -> PendingIntentHandler.setGetCredentialException(result, GetCredentialCancellationException())
-            ACTION_CREATE -> PendingIntentHandler.setCreateCredentialException(result, CreateCredentialCancellationException())
+            ACTION_GET, ACTION_PASSWORD_GET -> PendingIntentHandler.setGetCredentialException(result, GetCredentialCancellationException())
+            ACTION_CREATE, ACTION_PASSWORD_CREATE -> PendingIntentHandler.setCreateCredentialException(result, CreateCredentialCancellationException())
             else -> {
                 setResult(RESULT_CANCELED)
                 finish()
@@ -187,6 +267,8 @@ class PasskeyActivity : FragmentActivity() {
         private const val ACTION_UNLOCK = "unlock"
         private const val ACTION_GET = "get"
         private const val ACTION_CREATE = "create"
+        private const val ACTION_PASSWORD_GET = "password-get"
+        private const val ACTION_PASSWORD_CREATE = "password-create"
 
         private fun base(context: Context, action: String) =
             Intent(context, PasskeyActivity::class.java).putExtra(EXTRA_ACTION, action)
@@ -197,5 +279,11 @@ class PasskeyActivity : FragmentActivity() {
             base(context, ACTION_GET).putExtra(EXTRA_ITEM, itemId).putExtra(EXTRA_SITE, site)
 
         fun create(context: Context, site: String): Intent = base(context, ACTION_CREATE).putExtra(EXTRA_SITE, site)
+
+        /** A login's entry: [place] (the site's host or the app's name) only names it while unlocking. */
+        fun passwordGet(context: Context, itemId: String, place: String): Intent =
+            base(context, ACTION_PASSWORD_GET).putExtra(EXTRA_ITEM, itemId).putExtra(EXTRA_SITE, place)
+
+        fun passwordCreate(context: Context, place: String): Intent = base(context, ACTION_PASSWORD_CREATE).putExtra(EXTRA_SITE, place)
     }
 }

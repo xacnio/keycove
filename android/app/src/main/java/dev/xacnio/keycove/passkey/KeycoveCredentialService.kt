@@ -15,9 +15,11 @@ import androidx.credentials.exceptions.GetCredentialUnknownException
 import androidx.credentials.provider.AuthenticationAction
 import androidx.credentials.provider.BeginCreateCredentialRequest
 import androidx.credentials.provider.BeginCreateCredentialResponse
+import androidx.credentials.provider.BeginCreatePasswordCredentialRequest
 import androidx.credentials.provider.BeginCreatePublicKeyCredentialRequest
 import androidx.credentials.provider.BeginGetCredentialRequest
 import androidx.credentials.provider.BeginGetCredentialResponse
+import androidx.credentials.provider.BeginGetPasswordOption
 import androidx.credentials.provider.BeginGetPublicKeyCredentialOption
 import androidx.credentials.provider.CreateEntry
 import androidx.credentials.provider.CredentialProviderService
@@ -31,10 +33,12 @@ import java.time.Instant
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Keycove as a passkey provider in Android's Credential Manager (Android 14+: Settings ›
- * Passwords, passkeys & accounts). Offers the vault's passkeys when a site or app asks to sign
- * in, and "Save in Keycove" when one makes a new passkey. Locked, it offers "Unlock Keycove",
- * after which the passkeys are listed. The signing happens in [PasskeyActivity].
+ * Keycove as a provider in Android's Credential Manager (Android 14+: Settings › Passwords,
+ * passkeys & accounts). Offers the vault's passkeys when a site or app asks to sign in, and
+ * "Save in Keycove" when one makes a new passkey; likewise its logins as passwords
+ * ([Passwords]) for apps that sign in or save a password through the system's sheet. Locked, it
+ * offers "Unlock Keycove", after which the entries are listed. The signing, filling and saving
+ * happen in [PasskeyActivity].
  */
 @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
 class KeycoveCredentialService : CredentialProviderService() {
@@ -44,20 +48,28 @@ class KeycoveCredentialService : CredentialProviderService() {
         callback: OutcomeReceiver<BeginGetCredentialResponse, GetCredentialException>,
     ) {
         try {
-            val options = request.beginGetCredentialOptions.filterIsInstance<BeginGetPublicKeyCredentialOption>()
-            if (options.isEmpty()) {
+            val passkeys = request.beginGetCredentialOptions.filterIsInstance<BeginGetPublicKeyCredentialOption>()
+            val passwords = request.beginGetCredentialOptions.filterIsInstance<BeginGetPasswordOption>()
+            if (passkeys.isEmpty() && passwords.isEmpty()) {
                 callback.onResult(BeginGetCredentialResponse.Builder().build())
                 return
             }
             if (!isUnlocked()) {
+                // Passkeys always offer to unlock (their site is in the request); passwords only
+                // where unlocking may find one, as autofill does.
+                val caller = Passwords.caller(this, request.callingAppInfo)
+                if (passkeys.isEmpty() && !Passwords.worthUnlocking(caller, passwords)) {
+                    callback.onResult(BeginGetCredentialResponse.Builder().build())
+                    return
+                }
                 val unlock = AuthenticationAction(getString(R.string.autofill_unlock), Passkeys.unlockIntent(this))
                 callback.onResult(BeginGetCredentialResponse.Builder().addAuthenticationAction(unlock).build())
                 return
             }
             Session.touch()
-            callback.onResult(Passkeys.entries(this, options))
+            callback.onResult(Passkeys.entries(this, request))
         } catch (failed: Exception) {
-            Log.w("Keycove", "passkey list failed", failed)
+            Log.w("Keycove", "credential list failed", failed)
             callback.onError(GetCredentialUnknownException(failed.message.orEmpty()))
         }
     }
@@ -68,8 +80,22 @@ class KeycoveCredentialService : CredentialProviderService() {
         callback: OutcomeReceiver<BeginCreateCredentialResponse, CreateCredentialException>,
     ) {
         try {
+            if (request is BeginCreatePasswordCredentialRequest) {
+                // A password an app saves through the system's sheet: a login for its site or
+                // app, saved (or a saved one updated) once "Keycove" is picked.
+                val caller = Passwords.caller(this, request.callingAppInfo)
+                if (caller == null) {
+                    callback.onResult(BeginCreateCredentialResponse.Builder().build())
+                    return
+                }
+                val place = caller.place(this)
+                val entry = CreateEntry.Builder(getString(R.string.app_name), Passwords.createIntent(this, place))
+                    .setDescription(getString(R.string.password_create_description, place))
+                    .build()
+                callback.onResult(BeginCreateCredentialResponse.Builder().addCreateEntry(entry).build())
+                return
+            }
             if (request !is BeginCreatePublicKeyCredentialRequest) {
-                // Passwords are saved through the autofill service.
                 callback.onResult(BeginCreateCredentialResponse.Builder().build())
                 return
             }
@@ -79,7 +105,7 @@ class KeycoveCredentialService : CredentialProviderService() {
                 .build()
             callback.onResult(BeginCreateCredentialResponse.Builder().addCreateEntry(entry).build())
         } catch (failed: Exception) {
-            Log.w("Keycove", "passkey create offer failed", failed)
+            Log.w("Keycove", "credential create offer failed", failed)
             callback.onError(CreateCredentialUnknownException(failed.message.orEmpty()))
         }
     }
@@ -99,8 +125,11 @@ class KeycoveCredentialService : CredentialProviderService() {
 object Passkeys {
     private val requestCodes = AtomicInteger(1)
 
-    /** The system adds the request to these intents, so they must stay mutable. */
-    private fun pending(context: Context, intent: android.content.Intent): PendingIntent =
+    /**
+     * The system adds the request to these intents, so they must stay mutable. Every entry opens
+     * [PasskeyActivity] (passwords' too, [Passwords]), so each takes its own request code.
+     */
+    fun pending(context: Context, intent: android.content.Intent): PendingIntent =
         PendingIntent.getActivity(
             context, requestCodes.getAndIncrement(), intent,
             PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
@@ -110,9 +139,22 @@ object Passkeys {
 
     fun createIntent(context: Context, site: String): PendingIntent = pending(context, PasskeyActivity.create(context, site))
 
-    /** The vault's passkeys for every sign-in request among [options] (the vault is open). */
-    fun entries(context: Context, options: List<BeginGetPublicKeyCredentialOption>): BeginGetCredentialResponse {
+    /**
+     * Everything Keycove offers for a sign-in request (the vault is open): the passkeys for its
+     * passkey options, then the logins for its password options.
+     */
+    fun entries(context: Context, request: BeginGetCredentialRequest): BeginGetCredentialResponse {
         val response = BeginGetCredentialResponse.Builder()
+        addEntries(context, request.beginGetCredentialOptions.filterIsInstance<BeginGetPublicKeyCredentialOption>(), response)
+        val passwords = request.beginGetCredentialOptions.filterIsInstance<BeginGetPasswordOption>()
+        if (passwords.isNotEmpty()) {
+            Passwords.addEntries(context, Passwords.caller(context, request.callingAppInfo), passwords, response)
+        }
+        return response.build()
+    }
+
+    /** The vault's passkeys for every sign-in request among [options]. */
+    private fun addEntries(context: Context, options: List<BeginGetPublicKeyCredentialOption>, response: BeginGetCredentialResponse.Builder) {
         for (option in options) {
             val wanted = WebAuthn.getOptions(option.requestJson) ?: continue
             // The core keeps only the site's `allowCredentials` (any when empty) and sorts them.
@@ -128,6 +170,5 @@ object Passkeys {
                 response.addCredentialEntry(entry)
             }
         }
-        return response.build()
     }
 }

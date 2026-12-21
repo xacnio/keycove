@@ -23,6 +23,9 @@ import uniffi.keycove_mobile.isUnlocked
  */
 class KeycoveAutofillService : AutofillService() {
     override fun onFillRequest(request: FillRequest, cancellationSignal: CancellationSignal, callback: FillCallback) {
+        // A login picked from the last response for an app is linked to it (before this request
+        // replaces that response's history).
+        linkPicked()
         try {
             val form = Form.parse(request.fillContexts.map { it.structure })
             if (form.isEmpty || skipped(form.packageName)) {
@@ -78,6 +81,7 @@ class KeycoveAutofillService : AutofillService() {
     }
 
     override fun onSaveRequest(request: SaveRequest, callback: SaveCallback) {
+        linkPicked()
         val form = savedForm(request.fillContexts.map { it.structure })
         if (form.password.isNullOrEmpty() || skipped(form.packageName)) {
             callback.onSuccess()
@@ -110,6 +114,24 @@ class KeycoveAutofillService : AutofillService() {
         } else {
             startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             callback.onSuccess()
+        }
+    }
+
+    /**
+     * The system lets go of the service a little after a form is done: a dataset picked there
+     * (filled without Keycove running) is linked now rather than at the next form.
+     */
+    override fun onDisconnected() {
+        linkPicked()
+        super.onDisconnected()
+    }
+
+    /** Links the logins picked from the last response to their apps ([AppLinking.fromHistory]). */
+    private fun linkPicked() {
+        try {
+            AppLinking.fromHistory(this, fillEventHistory)
+        } catch (failed: Exception) {
+            Log.w("Keycove", "fill history failed", failed)
         }
     }
 

@@ -188,3 +188,40 @@ class LockTileService : TileService() {
         }
     }
 }
+
+/**
+ * Quick Settings ("Keycove", with the mark): the password list as a bottom sheet over the app in front
+ * ([dev.xacnio.keycove.accessibility.QuickPickActivity]), for forms autofill doesn't reach.
+ */
+class PasswordsTileService : TileService() {
+    override fun onStartListening() {
+        super.onStartListening()
+        val tile = qsTile ?: return
+        tile.state = Tile.STATE_INACTIVE
+        // Keycove's name and mark, not a generic "Passwords" key that reads like the system's own.
+        tile.label = getString(R.string.app_name)
+        if (Build.VERSION.SDK_INT >= 29) tile.subtitle = null
+        tile.icon = Icon.createWithResource(this, R.drawable.ic_logo)
+        tile.updateTile()
+    }
+
+    override fun onClick() {
+        super.onClick()
+        // On the lock screen the phone is unlocked first; the vault asks for itself in the sheet.
+        if (isLocked) unlockAndRun { open() } else open()
+    }
+
+    @android.annotation.SuppressLint("StartActivityAndCollapseDeprecated")
+    private fun open() {
+        val intent = dev.xacnio.keycove.accessibility.QuickPickActivity.intent(this)
+        if (Build.VERSION.SDK_INT >= 34) {
+            val pending = android.app.PendingIntent.getActivity(
+                this, 0, intent, android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            startActivityAndCollapse(pending)
+        } else {
+            @Suppress("DEPRECATION")
+            startActivityAndCollapse(intent)
+        }
+    }
+}

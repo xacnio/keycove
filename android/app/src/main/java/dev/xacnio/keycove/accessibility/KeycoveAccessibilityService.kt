@@ -35,6 +35,7 @@ import android.widget.Toast
 import dev.xacnio.keycove.Features
 import dev.xacnio.keycove.R
 import dev.xacnio.keycove.Session
+import dev.xacnio.keycove.autofill.AppLinking
 import dev.xacnio.keycove.autofill.ExcludedApps
 import dev.xacnio.keycove.autofill.LoginHints
 import dev.xacnio.keycove.autofill.pageOf
@@ -59,7 +60,7 @@ import uniffi.keycove_mobile.formFieldKind
  * password, with the login just picked on top, and in a one-time code field the code.
  * "All logins" opens a bottom sheet with every login and a search; a locked vault is unlocked
  * in that sheet first. The tab shows how many logins the vault has for the form; with none it
- * is a plus, and a tap (or the list's "Add login for <site>") opens the login editor for a new
+ * is a plus, and a tap (or the list's "Add login for <site>") opens a quick sheet for a new
  * one ([AddLoginActivity]), typed into the form once saved. A long press on the tab offers
  * "Don't show in this app" (Settings › Autofill › Excluded apps); in an excluded app it never shows.
  *
@@ -116,8 +117,11 @@ class KeycoveAccessibilityService : AccessibilityService() {
 
     private class Pick(val target: Target, val itemId: String, val at: Long)
 
-    /** A login picked in [PickerActivity], to type into the form once it is back in front. */
-    private class Pending(val target: Target, val itemId: String, val at: Long)
+    /**
+     * A login picked in [PickerActivity] or [QuickPickActivity], to type into the form once it is
+     * back in front. [copyUnfilled]: a form it can't type into gets the password on the clipboard.
+     */
+    private class Pending(val target: Target, val itemId: String, val at: Long, val copyUnfilled: Boolean = false)
 
     /** The vault was unlocked in [PickerActivity]: open the list again by the form. */
     private class Reopen(val target: Target, val at: Long)
@@ -179,6 +183,7 @@ class KeycoveAccessibilityService : AccessibilityService() {
             null
         }
         val app = root?.packageName?.toString()
+        if (root != null && app != null) noteFront(root, app)
         if (root == null || app == null || ignored(app)) {
             // Keycove itself in front (its sheet) hides the tab; a plan to fill waits in pending.
             hideBubble()
@@ -189,7 +194,7 @@ class KeycoveAccessibilityService : AccessibilityService() {
                 pending = null
             } else if (waiting.target.packageName == app) {
                 pending = null
-                fill(root, waiting.itemId)
+                fill(root, waiting.target, waiting.itemId, waiting.copyUnfilled)
                 return
             }
         }
@@ -430,7 +435,26 @@ class KeycoveAccessibilityService : AccessibilityService() {
 
     // ---- Filling ----
 
-    private fun fill(root: AccessibilityNodeInfo, itemId: String) {
+    /**
+     * Notes the app in front (and its site, in a browser) for the Quick Settings tile
+     * ([QuickPickActivity]): the shade and Keycove's own screens leave it as it was, the home
+     * screen clears it.
+     */
+    private fun noteFront(root: AccessibilityNodeInfo, app: String) {
+        if (app in homePackages) {
+            front = null
+            return
+        }
+        if (ignored(app)) return
+        val page = Browsers.urlBars[app]
+            ?.firstNotNullOfOrNull { id -> root.findAccessibilityNodeInfosByViewId("$app:id/$id").firstOrNull() }
+            ?.text?.toString()?.let(::pageOf)
+        // A browser whose address can't be read now keeps the site it showed a moment ago.
+        val kept = front?.takeIf { it.packageName == app && page == null && Browsers.isBrowser(app) }
+        front = kept ?: Target(app, page)
+    }
+
+    private fun fill(root: AccessibilityNodeInfo, at: Target, itemId: String, copyUnfilled: Boolean = false) {
         val login = try {
             credentials(itemId, true)
         } catch (failed: KeycoveException) {
@@ -453,11 +477,19 @@ class KeycoveAccessibilityService : AccessibilityService() {
             // A field Keycove could not place: it gets the password if it is one, else the username.
             filled = setText(focused, if (focused.isPassword) login.password else login.username)
         }
+        // Typed into an app: the login remembers it.
+        if (filled) AppLinking.remember(this, itemId, at.packageName, at.page)
         login.totp?.let {
             Clipboard.copy(this, "Code", it, secret = true)
             Toast.makeText(this, R.string.code_copied, Toast.LENGTH_SHORT).show()
         }
-        if (!filled) Toast.makeText(this, R.string.could_not_fill, Toast.LENGTH_SHORT).show()
+        if (!filled && copyUnfilled && login.password.isNotEmpty()) {
+            // No field to type into (the tile was used away from a form): ready to paste instead.
+            Clipboard.copy(this, "Password", login.password, secret = true)
+            Toast.makeText(this, R.string.password_copied, Toast.LENGTH_SHORT).show()
+        } else if (!filled) {
+            Toast.makeText(this, R.string.could_not_fill, Toast.LENGTH_SHORT).show()
+        }
         hideBubble()
     }
 
@@ -851,7 +883,7 @@ class KeycoveAccessibilityService : AccessibilityService() {
         startActivity(PickerActivity.intent(this, at.packageName, at.page).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
-    /** "Add login for <site>": the login editor, the username already typed into the form filled in. */
+    /** "Add login for <site>": a bottom sheet over the app, the username already typed into the form filled in. */
     private fun openAdd() {
         val at = target ?: return
         val username = typedUsername()
@@ -1112,6 +1144,8 @@ class KeycoveAccessibilityService : AccessibilityService() {
         }
         val pick = Pick(at, item.id, SystemClock.elapsedRealtime())
         lastPick = pick
+        // Picked for an app: the login remembers it.
+        AppLinking.remember(this, item.id, at.packageName, at.page)
         // Offered already for this field: the next password field gets it on its own.
         if (want != Want.Username) offered = pick
         if (want == Want.Password) {
@@ -1125,6 +1159,8 @@ class KeycoveAccessibilityService : AccessibilityService() {
     companion object {
         private var instance: KeycoveAccessibilityService? = null
         private var pending: Pending? = null
+        /** The app last in front, other than Keycove, the shade and the home screen ([noteFront]). */
+        private var front: Target? = null
         private var reopen: Reopen? = null
 
         private const val TAB_WIDTH = 46
@@ -1140,9 +1176,15 @@ class KeycoveAccessibilityService : AccessibilityService() {
             instance?.counted = null
         }
 
-        /** Called by [PickerActivity]: type this login into the form once it is back. */
-        fun fillWhenBack(packageName: String, page: String?, itemId: String) {
-            pending = Pending(Target(packageName, page), itemId, SystemClock.elapsedRealtime())
+        /** Whether the service is on: Keycove can see the app in front and type into it. */
+        val running: Boolean get() = instance != null
+
+        /** The app in front when the shade was pulled down (null: the home screen, or the service is off). */
+        fun inFront(): Target? = if (instance != null) front else null
+
+        /** Called by [PickerActivity] and [QuickPickActivity]: type this login into the form once it is back. */
+        fun fillWhenBack(packageName: String, page: String?, itemId: String, copyUnfilled: Boolean = false) {
+            pending = Pending(Target(packageName, page), itemId, SystemClock.elapsedRealtime(), copyUnfilled)
             instance?.let { service ->
                 service.handler.removeCallbacks(service.check)
                 service.checkAt = SystemClock.uptimeMillis() + 350

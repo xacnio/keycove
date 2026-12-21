@@ -244,13 +244,24 @@
             android:theme="@style/Theme.Keycove.Overlay"
             android:windowSoftInputMode="adjustResize" />
 
-        <!-- The floating button's "Add login for <site>": the login editor, then back to the form. -->
+        <!-- The floating button's "Add login for <site>": a bottom sheet over the app (or the full
+             login editor, from its "More fields"), then back to the form. -->
         <activity
             android:name=".accessibility.AddLoginActivity"
             android:exported="false"
             android:excludeFromRecents="true"
-            android:taskAffinity=""
-            android:theme="@style/Theme.Keycove.Sheet"
+            android:taskAffinity="dev.xacnio.keycove.addlogin"
+            android:theme="@style/Theme.Keycove.Overlay"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- The "Passwords" Quick Settings tile's sheet, over the app in front. -->
+        <activity
+            android:name=".accessibility.QuickPickActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance"
+            android:taskAffinity="dev.xacnio.keycove.picker"
+            android:theme="@style/Theme.Keycove.Overlay"
             android:windowSoftInputMode="adjustResize" />
 
         <!-- "Keycove" in any app's text-selection context menu: opens the password list. -->
@@ -265,6 +276,22 @@
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+
+        <!-- Share › Keycove: the logins for a shared page or Play Store link, or "Add login for <site>". -->
+        <activity
+            android:name=".share.ShareActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:label="@string/app_name"
+            android:taskAffinity="dev.xacnio.keycove.share"
+            android:theme="@style/Theme.Keycove.Overlay"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
@@ -328,6 +355,17 @@
             android:exported="true"
             android:icon="@drawable/ic_tile_lock"
             android:label="@string/tile_lock"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <!-- Quick Settings: "Keycove" with the mark, the password list over the app in front. -->
+        <service
+            android:name=".PasswordsTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_logo"
+            android:label="@string/app_name"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />

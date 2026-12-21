@@ -152,6 +152,8 @@ fun KcField(
     onDone: (() -> Unit)? = null,
     trailing: @Composable (() -> Unit)? = null,
     error: String? = null,
+    /** A secret field's own buttons, after its eye (a generator's, say). */
+    actions: @Composable (() -> Unit)? = null,
 ) {
     var shown by rememberSaveable { mutableStateOf(false) }
     // A pane of glass like the cards behind the outline, which sits below the floating label's
@@ -181,12 +183,15 @@ fun KcField(
             trailing != null -> trailing
             secret -> {
                 {
-                    IconButton(onClick = { shown = !shown }) {
-                        Icon(
-                            if (shown) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                            contentDescription = stringResource(if (shown) R.string.hide else R.string.show),
-                            tint = Palette.Dim,
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { shown = !shown }) {
+                            Icon(
+                                if (shown) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                contentDescription = stringResource(if (shown) R.string.hide else R.string.show),
+                                tint = Palette.Dim,
+                            )
+                        }
+                        actions?.invoke()
                     }
                 }
             }
