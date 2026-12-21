@@ -36,8 +36,11 @@ keycove-pdf.workspace = true
 embed-resource = "3"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-# The device key that seals the Secret Key lives in the login keychain.
-security-framework = "3"
+# The device key that seals the Secret Key lives in the login keychain; Touch ID's key in the data
+# protection keychain, under a biometry access control (10.15 for the watch and that keychain).
+security-framework = { version = "3", features = ["OSX_10_15"] }
+security-framework-sys = { version = "2.17", features = ["OSX_10_15"] }
+core-foundation = "0.10"
 # Hiding the window buttons of the small windows that draw their own.
 objc = "0.2"
 # The menu-bar icon.

@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Alperen Çetin (xacnio)
 // SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 
-//! Windows Hello unlock (Touch ID and polkit at the end). A TPM key signs a random challenge;
+//! Windows Hello unlock (Touch ID and polkit at the end; Touch ID's key opens only after Touch ID). A TPM key signs a random challenge;
 //! the deterministic PKCS#1 v1.5 signature goes through HKDF into the Hello key. `hello.key`
 //! keeps it sealed by the vault key; `hello.session` (CryptProtectMemory SAME_LOGON) keeps the
 //! vault key sealed by it, so the password is needed once per sign-in. Signing blocks the caller.
@@ -405,12 +405,16 @@ mod platform {
     }
 }
 
-/// Touch ID. The secret is 32 random bytes in the login keychain, released after
-/// LocalAuthentication succeeds. The session file is sealed with the device key bound to the boot
-/// session id, so a reboot requires the master password.
+/// Touch ID. The secret is 32 random bytes in the data protection keychain under a biometry access
+/// control: the system releases it only after Touch ID (or a paired watch) on this Mac, with the
+/// fingers enrolled when it was set up. A local build without a team can't use that keychain and
+/// keeps the secret in the login keychain behind a LocalAuthentication prompt instead; one set up
+/// that way, or by an older build, moves over at its next use. The session file is sealed with the
+/// device key bound to the boot session id, so a reboot requires the master password.
 #[cfg(target_os = "macos")]
 mod platform {
     use super::SecretBytes;
+    use crate::keychain::biometric::{self, Problem};
     use block::ConcreteBlock;
     use keycove_i18n::t;
     use objc::runtime::{BOOL, Object, YES};
@@ -419,7 +423,10 @@ mod platform {
     #[link(name = "LocalAuthentication", kind = "framework")]
     unsafe extern "C" {}
 
+    /// Login keychain, behind the prompt only: older builds and unsigned local ones.
     const SERVICE: &str = "Keycove Touch ID";
+    /// Data protection keychain, opened by Touch ID itself.
+    const BOUND_SERVICE: &str = "Keycove Touch ID key";
     /// Touch ID or watch, login password as fallback.
     const POLICY_OWNER: isize = 2;
     const POLICY_BIOMETRICS_OR_WATCH: isize = 4;
@@ -439,8 +446,12 @@ mod platform {
     }
 
     /// Debug builds accept the login password alone with `KEYCOVE_TOUCH_ID_PASSWORD=1` (no sensor).
+    fn password_allowed() -> bool {
+        cfg!(debug_assertions) && std::env::var_os("KEYCOVE_TOUCH_ID_PASSWORD").is_some()
+    }
+
     pub fn available() -> bool {
-        if cfg!(debug_assertions) && std::env::var_os("KEYCOVE_TOUCH_ID_PASSWORD").is_some() {
+        if password_allowed() {
             return can_evaluate(POLICY_OWNER);
         }
         can_evaluate(POLICY_BIOMETRICS_OR_WATCH)
@@ -497,24 +508,55 @@ mod platform {
         }
     }
 
+    fn said(problem: Problem) -> String {
+        match problem {
+            Problem::Canceled => t("Canceled").to_owned(),
+            Problem::NotFound => t("Touch ID setup not found. Set it up again.").to_owned(),
+            Problem::Failed | Problem::Unsigned => t("Touch ID failed").to_owned(),
+            Problem::Other(error) => error,
+        }
+    }
+
+    /// Under Touch ID's own lock when the build may use it; otherwise behind the prompt.
+    fn keep(name: &str, secret: &[u8]) -> Result<(), String> {
+        match biometric::write(BOUND_SERVICE, name, secret, password_allowed()) {
+            Ok(()) => {
+                crate::keychain::remove(SERVICE, name);
+                Ok(())
+            }
+            Err(Problem::Unsigned) => crate::keychain::write(SERVICE, name, secret),
+            Err(problem) => Err(said(problem)),
+        }
+    }
+
     /// Replaces any existing secret.
     pub fn create_and_sign(name: &str, _challenge: &[u8]) -> Result<SecretBytes, String> {
         confirm()?;
         let secret: zeroize::Zeroizing<[u8; 32]> =
             zeroize::Zeroizing::new(keycove_crypto::random_array().map_err(|error| error.to_string())?);
-        crate::keychain::write(SERVICE, name, secret.as_slice())?;
+        keep(name, secret.as_slice())?;
         Ok(SecretBytes::from_slice(secret.as_slice()))
     }
 
     /// Same every time, like Hello's signature.
     pub fn sign(name: &str, _challenge: &[u8]) -> Result<SecretBytes, String> {
-        // Missing setup shows before the prompt.
-        read_secret(name)?;
-        confirm()?;
-        read_secret(name)
+        match biometric::read(BOUND_SERVICE, name, t("unlock your vault")) {
+            Ok(secret) => Ok(SecretBytes::from_slice(&secret)),
+            // Set up behind the prompt (older or unsigned build): confirm, then move it under Touch ID.
+            Err(Problem::NotFound | Problem::Unsigned) => {
+                // Missing setup shows before the prompt.
+                read_secret(name)?;
+                confirm()?;
+                let secret = read_secret(name)?;
+                let _ = keep(name, secret.expose());
+                Ok(secret)
+            }
+            Err(problem) => Err(said(problem)),
+        }
     }
 
     pub fn delete(name: &str) {
+        biometric::remove(BOUND_SERVICE, name);
         crate::keychain::remove(SERVICE, name);
     }
 

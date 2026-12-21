@@ -117,6 +117,92 @@ mod store {
     }
 }
 
+/// Items in the data protection keychain that open only after Touch ID (or a paired watch) on this
+/// Mac: the system checks the finger before it hands the bytes out, so code running as the user
+/// can't read them without it. Needs a signed build with the app's identifier (`macos-app.sh`).
+#[cfg(target_os = "macos")]
+pub mod biometric {
+    use core_foundation::base::{CFType, CFTypeRef, TCFType};
+    use core_foundation::string::CFString;
+    use objc::runtime::Object;
+    use objc::{class, msg_send, sel, sel_impl};
+    use security_framework::access_control::{ProtectionMode, SecAccessControl};
+    use security_framework::passwords::{
+        AccessControlOptions, PasswordOptions, delete_generic_password_options, generic_password,
+        set_generic_password_options,
+    };
+    use security_framework_sys::item::kSecUseAuthenticationContext;
+    use zeroize::Zeroizing;
+
+    pub enum Problem {
+        NotFound,
+        Canceled,
+        Failed,
+        /// Not signed for the data protection keychain (a local build without a team).
+        Unsigned,
+        Other(String),
+    }
+
+    fn problem(error: security_framework::base::Error) -> Problem {
+        match error.code() {
+            -25300 => Problem::NotFound,
+            // User canceled; interaction not allowed.
+            -128 | -25308 => Problem::Canceled,
+            -25293 => Problem::Failed,
+            // errSecMissingEntitlement.
+            -34018 => Problem::Unsigned,
+            _ => Problem::Other(error.to_string()),
+        }
+    }
+
+    fn options(service: &str, account: &str) -> PasswordOptions {
+        let mut options = PasswordOptions::new_generic_password(service, account);
+        options.use_protected_keychain();
+        options
+    }
+
+    /// Replaces any existing value. `presence` also takes the login password (debug, no sensor).
+    pub fn write(service: &str, account: &str, secret: &[u8], presence: bool) -> Result<(), Problem> {
+        let _ = delete_generic_password_options(options(service, account));
+        let flags = if presence {
+            AccessControlOptions::USER_PRESENCE
+        } else {
+            // Fingers enrolled now: one added later doesn't open it.
+            AccessControlOptions::BIOMETRY_CURRENT_SET | AccessControlOptions::OR | AccessControlOptions::WATCH
+        };
+        let control = SecAccessControl::create_with_protection(Some(ProtectionMode::AccessibleWhenPasscodeSetThisDeviceOnly), flags.bits())
+            .map_err(|error| Problem::Other(error.to_string()))?;
+        let mut options = options(service, account);
+        options.set_access_control(control);
+        set_generic_password_options(secret, options).map_err(problem)
+    }
+
+    /// Shows the system's Touch ID prompt with `reason`. Blocks until it is answered.
+    pub fn read(service: &str, account: &str, reason: &str) -> Result<Zeroizing<Vec<u8>>, Problem> {
+        let mut options = options(service, account);
+        let reason = std::ffi::CString::new(reason).unwrap_or_default();
+        // SAFETY: a fresh LAContext (+1) handed to the query, which releases it; NSString is
+        // autoreleased and copied by the setter.
+        unsafe {
+            let context: *mut Object = msg_send![class!(LAContext), new];
+            if !context.is_null() {
+                let text: *mut Object = msg_send![class!(NSString), stringWithUTF8String: reason.as_ptr()];
+                let _: () = msg_send![context, setLocalizedReason: text];
+                #[allow(deprecated)]
+                options.query.push((
+                    CFString::wrap_under_get_rule(kSecUseAuthenticationContext),
+                    CFType::wrap_under_create_rule(context as CFTypeRef),
+                ));
+            }
+        }
+        generic_password(options).map(Zeroizing::new).map_err(problem)
+    }
+
+    pub fn remove(service: &str, account: &str) {
+        let _ = delete_generic_password_options(options(service, account));
+    }
+}
+
 /// Secret Service API. Items carry `application=keycove`; locked keyrings use the desktop prompt.
 #[cfg(not(target_os = "macos"))]
 mod store {
