@@ -1182,6 +1182,22 @@ pub fn mark_used(id: String) -> Result<()> {
     record_use(id)
 }
 
+/// Remembers that login `id` is used in app `app_id` on `platform` (`android` or `ios`), named
+/// `name` (the app's label): the person just filled that app with it, so next time it fits by the
+/// link instead of a guess from the package's words. Quiet like [`record_use`]: a new revision
+/// that syncs; the item's "last changed" stays. Returns `false` (nothing changed) for a blank
+/// `app_id`, an item that is not a login, or one already linked to the app (any case, trimmed).
+/// No sync is scheduled (the app does when it returns `true`).
+#[uniffi::export]
+pub fn link_app(id: String, platform: String, app_id: String, name: String) -> Result<bool> {
+    let platform = catalog::platform_of(&platform.trim().to_ascii_lowercase())
+        .ok_or_else(|| KeycoveError::Failed(format!("Unknown platform: {platform}")))?;
+    let id = parse_id(&id)?;
+    with_vault(|vault| {
+        Ok(keycove_core::apps::link_app(vault, id, AppLink { platform, id: app_id, title: String::new(), name })?)
+    })
+}
+
 /// Marks a two-factor backup code used (or not used again). Returns when it was marked, ms.
 #[uniffi::export]
 pub fn set_backup_code_used(id: String, index: u32, used: bool) -> Result<Option<i64>> {

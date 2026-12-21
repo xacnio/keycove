@@ -11,6 +11,8 @@
 //! * Bitwarden JSON exports, plain or "password protected" (see `bitwarden`).
 //! * 1Password `.1pux` exports, with their files (see `onepassword`).
 //! * KeePass KDBX 3.1 and 4.x databases opened with their password (see `keepass`).
+//! * Credential Exchange (FIDO CXF): what another app hands over without a file, through
+//!   [`read_exchange`] (see `credential_exchange`).
 //!
 //! Apps call [`read_path`]: it tells the formats apart by their content, not the file name, and
 //! says when a password is needed. Plaintext exports should be deleted afterwards. The file is
@@ -25,6 +27,7 @@ use keycove_crypto::SecretBytes;
 use zeroize::Zeroizing;
 
 mod bitwarden;
+mod credential_exchange;
 pub mod kaspersky_vault;
 mod keepass;
 mod loose;
@@ -44,6 +47,8 @@ pub enum Format {
     OnePassword,
     /// A KeePass KDBX database.
     Keepass,
+    /// Handed over by another app through Credential Exchange (FIDO CXF), not read from a file.
+    CredentialExchange,
 }
 
 pub struct Imported {
@@ -89,12 +94,14 @@ impl Format {
             Self::BitwardenEncrypted => t("Bitwarden password-protected export"),
             Self::OnePassword => t("1Password export (.1pux)"),
             Self::Keepass => t("KeePass database"),
+            Self::CredentialExchange => t("Another app (Credential Exchange)"),
         }
     }
 
-    /// Whether the file it came from was readable by anyone (then deleting it is offered).
+    /// Whether the file it came from was readable by anyone (then deleting it is offered). A
+    /// Credential Exchange leaves no file behind.
     pub fn plaintext(self) -> bool {
-        !matches!(self, Self::KasperskyVault | Self::BitwardenEncrypted | Self::Keepass)
+        !matches!(self, Self::KasperskyVault | Self::BitwardenEncrypted | Self::Keepass | Self::CredentialExchange)
     }
 }
 
@@ -226,6 +233,12 @@ pub fn read_bytes(bytes: &SecretBytes, password: Option<&[u8]>) -> Result<Import
         };
     }
     parse(text).ok_or(OpenError::Unrecognised)
+}
+
+/// What another app handed over through Credential Exchange, as CXF JSON (a CXF header, a list of
+/// accounts or one account): on iOS 26 the app encodes the `ASImportableAccount`s it received.
+pub fn read_exchange(json: &SecretBytes) -> Result<Imported, OpenError> {
+    credential_exchange::read(json.expose())
 }
 
 /// An export's text, in protected memory: UTF-8 (with or without BOM), or UTF-16 with a BOM,

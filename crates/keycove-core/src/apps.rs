@@ -7,7 +7,8 @@
 //! browser shows the page's title (`Instagram`), many programs their own name.
 
 use keycove_i18n::t;
-use crate::model::{Overview, registrable_domain};
+use crate::model::{ItemKind, Overview, registrable_domain};
+use crate::{ItemId, Result, UnlockedVault};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -99,6 +100,36 @@ impl AppLink {
         let title_ok = self.title.is_empty() || focus.title.to_lowercase().contains(&self.title.to_lowercase());
         id_ok && title_ok
     }
+}
+
+/// Remembers that login `id` is used in app `link.id` on `link.platform`: the person just filled
+/// that app with it ("link on pick"), so next time it fits by the link ([`Reason::App`],
+/// `matching::Reason::App`) instead of a guess from the package's words. The link keeps only the
+/// platform, the id and the name (no window title). Quiet, like recording a use: a new revision
+/// that syncs, but the item keeps its "last changed" time. Returns `false` and changes nothing
+/// for a blank id, an item that is not a login (or is locked away in a closed section), or one
+/// already linked to the app (ids compare trimmed, ignoring case, as matching does).
+pub fn link_app(vault: &mut UnlockedVault, id: ItemId, link: AppLink) -> Result<bool> {
+    let app_id = link.id.trim().to_owned();
+    if app_id.is_empty() {
+        return Ok(false);
+    }
+    let Some(entry) = vault.entry(id) else { return Err(crate::Error::NotFound) };
+    if entry.locked || entry.overview.kind != ItemKind::Login {
+        return Ok(false);
+    }
+    let linked = |overview: &Overview| {
+        overview
+            .apps
+            .iter()
+            .any(|have| have.platform == link.platform && have.id.trim().eq_ignore_ascii_case(&app_id))
+    };
+    if linked(&entry.overview) {
+        return Ok(false);
+    }
+    let added = AppLink { platform: link.platform, id: app_id, title: String::new(), name: link.name.trim().to_owned() };
+    vault.edit_overview_quietly(id, |overview| overview.apps.push(added))?;
+    Ok(true)
 }
 
 /// The window the person was in when they asked for Keycove.
@@ -342,6 +373,48 @@ mod tests {
         assert_eq!(app_stem("discord"), "discord");
         assert!(contains_word("giriş: instagram'da", "instagram"));
         assert!(!contains_word("instagramlar", "instagram"));
+    }
+
+    #[test]
+    fn linking_an_app_on_pick_adds_it_once_and_quietly() {
+        use crate::matching::{Reason as Fits, Target, fit};
+        use crate::model::Details;
+        let dir = tempfile::tempdir().unwrap();
+        let (mut vault, _) = crate::Vault::create_with(
+            &dir.path().join("v"),
+            &keycove_crypto::SecretBytes::from_slice(b"pw"),
+            keycove_crypto::KdfParams::MINIMUM,
+        )
+        .unwrap();
+        let mut overview = login("Instagram", "https://instagram.com");
+        overview.updated_at = 1234;
+        let id = vault.add(overview, &Details::default()).unwrap();
+        let note = vault.add(Overview::new(ItemKind::Note, "Instagram"), &Details::default()).unwrap();
+        let target = Target { page: None, app: Some((Platform::Android, "com.instagram.android")) };
+        assert_eq!(fit(&vault.entry(id).unwrap().overview, &target).map(|fit| fit.reason), Some(Fits::AppName));
+
+        let (before, revision) = (vault.entry(id).unwrap().overview.updated_at, vault.entry(id).unwrap().revision);
+        let link = |app: &str, name: &str| AppLink { platform: Platform::Android, id: app.into(), title: "ignored".into(), name: name.into() };
+        assert!(link_app(&mut vault, id, link(" com.instagram.android ", "Instagram")).unwrap());
+        let entry = vault.entry(id).unwrap();
+        assert_eq!(
+            entry.overview.apps,
+            [AppLink { platform: Platform::Android, id: "com.instagram.android".into(), title: String::new(), name: "Instagram".into() }]
+        );
+        assert_eq!(entry.revision, revision + 1, "a new revision, so it syncs");
+        assert_eq!(entry.overview.updated_at, before, "quiet: last changed stays");
+        assert_eq!(fit(&entry.overview, &target).map(|fit| fit.reason), Some(Fits::App));
+
+        // Once: any case, any spacing; nothing changes the second time.
+        assert!(!link_app(&mut vault, id, link("COM.Instagram.Android", "")).unwrap());
+        assert_eq!(vault.entry(id).unwrap().revision, revision + 1);
+        // The same id on another platform is another app.
+        assert!(link_app(&mut vault, id, AppLink { platform: Platform::Ios, ..link("com.instagram.android", "") }).unwrap());
+        // Not for a blank id or an item that is not a login.
+        assert!(!link_app(&mut vault, id, link("  ", "x")).unwrap());
+        assert!(!link_app(&mut vault, note, link("com.instagram.android", "")).unwrap());
+        assert!(vault.entry(note).unwrap().overview.apps.is_empty());
+        assert!(link_app(&mut vault, ItemId::generate().unwrap(), link("a.b", "")).is_err());
     }
 
     #[test]

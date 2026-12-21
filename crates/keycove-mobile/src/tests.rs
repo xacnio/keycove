@@ -1,6 +1,7 @@
 use super::*;
 use keycove_core::apps::AppLink;
 
+mod app_linking;
 mod cloud_sync;
 mod excluded_apps;
 mod generator_prefs;

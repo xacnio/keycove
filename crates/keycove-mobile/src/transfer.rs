@@ -2,7 +2,8 @@
 //! the master password.
 //!
 //! An import is read in two steps so its secrets never cross to Kotlin or Swift: [`import_open`]
-//! reads the file into memory here and hands back only counts for the preview, and
+//! reads the file (or [`import_exchange`] what another app handed over) into memory here and
+//! hands back only counts for the preview, and
 //! [`import_commit`] adds what was read. [`import_cancel`] wipes it.
 
 use crate::{KeycoveError, Result, secret, with_vault};
@@ -89,6 +90,32 @@ pub fn import_open(path: String, password: Option<Vec<u8>>) -> Result<ImportStep
     if imported.items.is_empty() {
         return Err(KeycoveError::Failed(t("Nothing to import in this file.").into()));
     }
+    Ok(ImportStep::Ready { preview: hold(imported)? })
+}
+
+/// Reads what another app handed over through Credential Exchange (iOS 26's
+/// `ASCredentialImportManager`): its accounts as CXF JSON. Like [`import_open`], only counts come
+/// back; then [`import_commit`] or [`import_cancel`].
+#[uniffi::export]
+pub fn import_exchange(json: Vec<u8>) -> Result<ImportPreview> {
+    *pending() = None;
+    let json = keycove_crypto::SecretBytes::from_vec(json);
+    let nothing = || KeycoveError::Failed(t("The other app sent nothing Keycove can import.").into());
+    let imported = match import::read_exchange(&json) {
+        Ok(imported) => imported,
+        // Not CXF: the file import's "unrecognized file" would not fit.
+        Err(OpenError::Unrecognised) => return Err(nothing()),
+        Err(error) => return Err(KeycoveError::Failed(error.to_string())),
+    };
+    drop(json);
+    if imported.items.is_empty() {
+        return Err(nothing());
+    }
+    hold(imported)
+}
+
+/// Keeps what was read for [`import_commit`] and counts it for the preview.
+fn hold(imported: Imported) -> Result<ImportPreview> {
     let duplicates = with_vault(|vault| {
         let existing: Vec<_> = vault
             .entries()
@@ -124,7 +151,7 @@ pub fn import_open(path: String, password: Option<Vec<u8>>) -> Result<ImportStep
         lost_files: imported.files as u32,
     };
     *pending() = Some(Pending { imported, duplicates });
-    Ok(ImportStep::Ready { preview })
+    Ok(preview)
 }
 
 fn asking(locked: Locked, wrong: bool) -> ImportStep {
@@ -293,6 +320,15 @@ mod tests {
         std::fs::write(&path, [0u8, 159, 146, 150]).unwrap();
         assert!(import_open(path.to_string_lossy().into_owned(), None).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_exchange_that_is_not_cxf_is_refused() {
+        assert!(import_exchange(b"not json".to_vec()).is_err());
+        assert!(import_exchange(br#"{"name": "x"}"#.to_vec()).is_err());
+        // CXF, but nothing Keycove keeps: refused before the vault is asked.
+        let wifi = br#"{"items": [{"id": "aQ", "title": "Home", "credentials": [{"type": "wifi"}]}]}"#;
+        assert!(import_exchange(wifi.to_vec()).is_err());
     }
 }
 
