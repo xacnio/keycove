@@ -1157,13 +1157,6 @@ impl VaultView {
 
     fn render_browsers(&self, cx: &mut Context<Self>) -> AnyElement {
         let browsers = crate::bridge::paired();
-        let folder = crate::bridge::extension_dir();
-        let folder_text = std::fs::canonicalize(&folder)
-            .unwrap_or(folder)
-            .display()
-            .to_string()
-            .trim_start_matches(r"\\?\")
-            .to_owned();
         let fill_on_load = self.settings.fill_on_load;
         let mut body = div().flex().flex_col().gap(px(10.)).child(
             theme::tabbable(div().id("fill-on-load"))
@@ -1230,19 +1223,21 @@ impl VaultView {
         body = body.child(
             div()
                 .flex()
-                .flex_col()
-                .gap(px(4.))
-                .text_size(px(11.5))
-                .text_color(rgb(DIM))
-                .child(t("To install, open chrome://extensions (edge://extensions in Edge), turn on Developer mode, click Load unpacked, and select this folder:"))
+                .items_center()
+                .gap(px(12.))
                 .child(
                     div()
-                        .font_family(MONO)
-                        .text_size(px(11.))
-                        .text_color(rgb(TEXT))
-                        .child(folder_text),
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(11.5))
+                        .text_color(rgb(DIM))
+                        .child(t("Add Keycove from the Chrome Web Store; Edge and Brave install it from there too. Then click the Keycove icon in the toolbar, choose Connect, and confirm the code shown here.")),
                 )
-                .child(t("Then click the Keycove icon in the toolbar, choose Connect, and confirm the code shown here.")),
+                .child(
+                    theme::secondary_button("get-extension")
+                        .child(t("Get the extension"))
+                        .on_click(cx.listener(|_, _, _, cx| cx.open_url(&crate::bridge::store_url()))),
+                ),
         );
         section(
             "Globe",

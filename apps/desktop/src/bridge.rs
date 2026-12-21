@@ -152,12 +152,9 @@ pub fn pair(client: &str, browser: &str) -> Result<String, String> {
     Ok(token)
 }
 
-/// Next to the executable (`Contents/Resources/extension` on macOS), else the source tree.
-pub fn extension_dir() -> std::path::PathBuf {
-    sibling("extension")
-        .filter(|dir| dir.join("manifest.json").exists())
-        .or_else(|| sibling("../Resources/extension").filter(|dir| dir.join("manifest.json").exists()))
-        .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("extension"))
+/// The extension's Chrome Web Store page; Edge and Brave install from it too.
+pub fn store_url() -> String {
+    format!("https://chromewebstore.google.com/detail/{}", EXTENSION_ID.trim())
 }
 
 pub fn unpair(client: &str) {
