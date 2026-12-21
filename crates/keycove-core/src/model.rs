@@ -236,9 +236,19 @@ const SHARED_SUFFIXES: &[&str] = &[
     "no-ip.org",
 ];
 
+/// What follows the scheme, or the whole text when it has none. Only the first `://` counts:
+/// `https://evil.example/?u=https://bank.com` is on `evil.example`.
+pub fn after_scheme(url: &str) -> &str {
+    let url = url.trim();
+    match url.find("://") {
+        Some(at) if !url[..at].contains(['/', '?', '#', '@']) => &url[at + 3..],
+        _ => url,
+    }
+}
+
 /// The host of a URL, lowercased, without `www.`, port or credentials.
 pub fn host_of(url: &str) -> String {
-    let rest = url.trim().split("://").last().unwrap_or(url);
+    let rest = after_scheme(url);
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
     let authority = authority.rsplit('@').next().unwrap_or(authority);
     let host = if authority.starts_with('[') {
@@ -821,6 +831,17 @@ mod site_name_tests {
         assert!(!same_site("https://notgithub.com", "https://github.com"));
         assert!(same_site("http://192.168.1.1:8080", "192.168.1.1"));
         assert!(!same_site("", ""));
+    }
+
+    #[test]
+    fn reads_the_host_before_any_embedded_url() {
+        use super::{host_of, same_site};
+        assert_eq!(host_of("https://evil.example/?next=https://github.com"), "evil.example");
+        assert_eq!(host_of("https://evil.example/#https://github.com"), "evil.example");
+        assert_eq!(host_of("https://evil.example/r/https://github.com/login"), "evil.example");
+        assert_eq!(host_of("evil.example/?u=https://github.com"), "evil.example");
+        assert_eq!(host_of("https://user@evil.example/https://github.com"), "evil.example");
+        assert!(!same_site("https://evil.example/?x=https://github.com", "https://github.com"));
     }
 
     #[test]

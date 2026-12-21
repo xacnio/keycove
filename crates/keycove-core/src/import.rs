@@ -809,9 +809,7 @@ pub fn mark_duplicates(existing: &[(Overview, Option<String>)], imported: &[(Ove
 }
 
 fn host(url: &str) -> &str {
-    url.split("://")
-        .last()
-        .unwrap_or(url)
+    crate::model::after_scheme(url)
         .split(['/', '?', '#'])
         .next()
         .unwrap_or_default()

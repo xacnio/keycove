@@ -466,10 +466,7 @@ pub fn audit(vault: &UnlockedVault, now_ms: i64) -> Result<Report> {
 }
 
 fn offers_totp(url: &str) -> bool {
-    let host = url
-        .split("://")
-        .last()
-        .unwrap_or(url)
+    let host = crate::model::after_scheme(url)
         .split(['/', '?', '#', ':'])
         .next()
         .unwrap_or_default()
