@@ -6,7 +6,8 @@ Keycove holds people's passwords, so security reports get priority over everythi
 
 **Please do not open a public issue.** Report it privately through GitHub:
 [Report a vulnerability](https://github.com/xacnio/keycove/security/advisories/new)
-(the repository's *Security* tab, *Report a vulnerability*).
+(the repository's *Security* tab, *Report a vulnerability*). If that doesn't work for you, email
+[keycove@xacnio.dev](mailto:keycove@xacnio.dev) with "Security" in the subject.
 
 Helpful to include:
 
