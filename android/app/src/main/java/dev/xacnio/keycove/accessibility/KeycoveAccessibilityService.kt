@@ -40,7 +40,6 @@ import dev.xacnio.keycove.R
 import dev.xacnio.keycove.Session
 import dev.xacnio.keycove.autofill.AppLinking
 import dev.xacnio.keycove.autofill.ExcludedApps
-import dev.xacnio.keycove.autofill.LoginHints
 import dev.xacnio.keycove.autofill.pageOf
 import dev.xacnio.keycove.autofill.placeOf
 import dev.xacnio.keycove.ui.Clipboard
@@ -215,11 +214,7 @@ class KeycoveAccessibilityService : AccessibilityService() {
         if (page == null && !Browsers.isBrowser(app) && inWebView(focused)) {
             page = chromeHost(root)
         }
-        // Username-first logins (Google, Microsoft) count, but a saved app login alone doesn't make
-        // any field a sign-in (chat box, search, note).
-        if (Features.bubbleOnlyLogins && !focused.isPassword && !hasPassword(root) &&
-            !looksLikeUsername(focused) && !(couldBeSignIn(focused) && hasSavedLogin(Target(app, page)))
-        ) {
+        if (Features.bubbleOnlyLogins && !isLoginField(root, focused)) {
             hideBubble()
             return
         }
@@ -283,7 +278,21 @@ class KeycoveAccessibilityService : AccessibilityService() {
 
     private var counted: Counted? = null
 
-    private fun hasPassword(root: AccessibilityNodeInfo): Boolean = editables(root).any { it.isPassword }
+    /**
+     * Decided by the form's shape, as Bitwarden's overlay does: a password field, the field right
+     * before the first password field (its username), or a one-line field whose type or id/hint
+     * says username (username-first pages). Whether a login is saved for the app never counts, so
+     * post and chat boxes stay clear.
+     */
+    private fun isLoginField(root: AccessibilityNodeInfo, focused: AccessibilityNodeInfo): Boolean {
+        if (focused.isPassword) return true
+        val fields = editables(root)
+        val password = fields.indexOfFirst { it.isPassword }
+        if (password > 0 && fields[password - 1] == focused) return true
+        val type = focused.inputType
+        val multiLine = focused.isMultiLine || type and (InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_IME_MULTI_LINE) != 0
+        return !multiLine && looksLikeUsername(focused)
+    }
 
     private fun inWebView(node: AccessibilityNodeInfo?): Boolean {
         var current = node
@@ -331,55 +340,6 @@ class KeycoveAccessibilityService : AccessibilityService() {
             .lowercase(Locale.ROOT)
         return formFieldKind(described) == "username"
     }
-
-    /**
-     * One-line plain text, phone or number field, unless its words name it as something else. Text that
-     * gets sentence capitals or autocorrect is writing (a post box that grows without being multi-line,
-     * as X's), never a sign-in name.
-     */
-    private fun couldBeSignIn(node: AccessibilityNodeInfo): Boolean {
-        val type = node.inputType
-        if (node.isMultiLine || type and InputType.TYPE_TEXT_FLAG_MULTI_LINE != 0 || type and InputType.TYPE_TEXT_FLAG_IME_MULTI_LINE != 0) return false
-        val textClass = type and InputType.TYPE_MASK_CLASS
-        if (textClass == InputType.TYPE_CLASS_TEXT) {
-            if (type and (InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT) != 0) return false
-            val notSignIn = setOf(
-                InputType.TYPE_TEXT_VARIATION_SHORT_MESSAGE,
-                InputType.TYPE_TEXT_VARIATION_LONG_MESSAGE,
-                InputType.TYPE_TEXT_VARIATION_EMAIL_SUBJECT,
-                InputType.TYPE_TEXT_VARIATION_FILTER,
-                InputType.TYPE_TEXT_VARIATION_PERSON_NAME,
-                InputType.TYPE_TEXT_VARIATION_POSTAL_ADDRESS,
-                InputType.TYPE_TEXT_VARIATION_URI,
-            )
-            if (type and InputType.TYPE_MASK_VARIATION in notSignIn) return false
-        } else if (textClass != InputType.TYPE_CLASS_PHONE && textClass != InputType.TYPE_CLASS_NUMBER && textClass != 0) {
-            return false
-        }
-        val described = listOfNotNull(node.hintText, node.viewIdResourceName, node.contentDescription, node.text.takeIf { node.isShowingHintText })
-            .joinToString(" ")
-            .lowercase(Locale.ROOT)
-        return NOT_SIGN_IN_WORDS.none { it in described }
-    }
-
-    /** Checked once a minute per form. Locked, uses [LoginHints]; no hints counts as no. */
-    private fun hasSavedLogin(at: Target): Boolean {
-        val open = isUnlocked()
-        val now = SystemClock.elapsedRealtime()
-        val cached = if (open) savedLogins else hintedLogins
-        cached?.let { (target, found, time) -> if (target == at && now - time < 60_000) return found }
-        val found = if (open) {
-            runCatching { findLogins(at.page, at.packageName).isNotEmpty() }.getOrDefault(false)
-        } else {
-            LoginHints.hinted(listOfNotNull(at.page), at.packageName) == true
-        }
-        if (open) savedLogins = Triple(at, found, now) else hintedLogins = Triple(at, found, now)
-        return found
-    }
-
-    private var savedLogins: Triple<Target, Boolean, Long>? = null
-    /** Kept separate so unlocking queries the vault. */
-    private var hintedLogins: Triple<Target, Boolean, Long>? = null
 
     /** In screen order, depth-limited. */
     private fun editables(root: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
@@ -1105,12 +1065,3 @@ class KeycoveAccessibilityService : AccessibilityService() {
         }
     }
 }
-
-private val NOT_SIGN_IN_WORDS = listOf(
-    "message", "mesaj", "chat", "sohbet", "comment", "yorum", "reply", "yanıt", "yanit", "caption", "açıklama",
-    "compose", "entry", "status", "durum", "note", "not ekle", "search", "arama", "query", "subject", "konu",
-    "emoji", "sticker", "gif", "translate", "çevir",
-    // Posting: X's "What's happening?" box (tweet_text), threads, stories.
-    "tweet", "post", "gönderi", "paylaş", "share", "what's happening", "what’s happening", "neler oluyor",
-    "thread", "story", "hikaye", "write", "description",
-)
