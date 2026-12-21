@@ -57,7 +57,7 @@ struct SettingsScreen: View {
                     topic("protected", L("ios_settings_protected"), nil, "lock.shield", PrefHue.security)
                     PrefDivider()
                     topic(
-                        "sync", L("manage_sync"), syncValue, "arrow.triangle.2.circlepath.icloud", PrefHue.sync,
+                        "sync", L("manage_sync"), syncValue, Symbols.sync, PrefHue.sync,
                         valueColor: syncTrouble ? Palette.warn : Palette.dim
                     )
                     PrefDivider()
@@ -67,7 +67,7 @@ struct SettingsScreen: View {
                 }
                 PrefDivider()
                 Group {
-                    topic("autofill", L("settings_autofill"), autofillValue, "key.viewfinder", PrefHue.autofill)
+                    topic("autofill", L("settings_autofill"), autofillValue, Symbols.autofill, PrefHue.autofill)
                     PrefDivider()
                     topic("appearance", L("section_appearance"), prefAccentName(look.choice.accent), "paintpalette", PrefHue.appearance)
                     PrefDivider()

@@ -3,6 +3,19 @@ import UIKit.UIGestureRecognizerSubclass
 import UIKit
 import KeycoveCore
 
+/// SF Symbols that only newer systems have. On an older iOS an unknown name draws nothing at
+/// all, so these fall back to an older symbol the system does know.
+enum Symbols {
+    /// [name] when this system has it, else [fallback].
+    static func newer(_ name: String, or fallback: String) -> String {
+        UIImage(systemName: name) != nil ? name : fallback
+    }
+
+    static let sync = newer("arrow.triangle.2.circlepath.icloud", or: "arrow.triangle.2.circlepath")
+    static let autofill = newer("key.viewfinder", or: "key.fill")
+    static let masterPassword = newer("key.horizontal", or: "key")
+}
+
 let cardRadius: CGFloat = 16
 let fieldRadius: CGFloat = 12
 

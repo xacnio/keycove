@@ -81,6 +81,10 @@ private struct PathLink<Value: Hashable, Destination: View>: View {
     let destination: (Value) -> Destination
     /// The screen this level last showed, kept while it slides away after the path got shorter.
     @State private var last: Value?
+    /// Whether the screen this link sits behind has finished sliding in. `NavigationView` drops a link turned on while
+    /// its screen is still being pushed: a path that grew by two at once (a login opened inside its site's grid) showed
+    /// the second screen and slid straight back to the first. A deeper level waits for its screen to settle.
+    @State private var settled = false
 
     private var current: Value? { level < path.count ? path[level] : nil }
 
@@ -95,13 +99,21 @@ private struct PathLink<Value: Hashable, Destination: View>: View {
             EmptyView()
         }
         .hidden()
-        .onAppear { if let current { last = current } }
+        .onAppear {
+            if let current { last = current }
+            // The root's link has no push to wait for; a deeper one waits out the push of the screen it sits behind.
+            if level == 0 {
+                settled = true
+            } else if !settled {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { settled = true }
+            }
+        }
         .onChangeCompat(of: current) { _, new in if let new { last = new } }
     }
 
     private var active: Binding<Bool> {
         Binding(
-            get: { level < path.count },
+            get: { level < path.count && settled },
             set: { on in if !on, level < path.count { path.removeSubrange(level...) } }
         )
     }

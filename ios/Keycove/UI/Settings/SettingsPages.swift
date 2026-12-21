@@ -509,7 +509,7 @@ struct MasterPasswordSettingsPage: View {
                 PrefRow(
                     title: L("change_master_password"),
                     subtitle: L("change_master_password_text"),
-                    symbol: "key.horizontal",
+                    symbol: Symbols.masterPassword,
                     tint: PrefHue.security,
                     action: { changingPassword = true }
                 ) {
