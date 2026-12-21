@@ -6,99 +6,182 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Keycove Privacy Policy</title>
-  <style>
-    :root { color-scheme: dark; --bg: #0b0b0d; --text: #ededf0; --dim: #a1a1aa; --accent: #a99fff; }
-    * { box-sizing: border-box; }
-    body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.65 "Segoe UI", system-ui, sans-serif; }
-    main { max-width: 760px; margin: 0 auto; padding: 48px 22px 72px; }
-    h1 { font-size: 28px; margin: 0 0 4px; }
-    h2 { font-size: 18px; margin: 32px 0 8px; }
-    p, li { color: var(--dim); }
-    strong { color: var(--text); font-weight: 600; }
-    a { color: var(--accent); }
-    .date { font-size: 13px; color: var(--dim); }
-  </style>
+  <meta name="description" content="How Keycove handles your data: your vault stays encrypted on your devices, with no account and no Keycove server.">
+  <meta name="theme-color" content="#0b0b10">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='10' y1='10' x2='54' y2='54' gradientUnits='userSpaceOnUse'%3E%3Cstop offset='0' stop-color='%23B4ACFF'/%3E%3Cstop offset='.36' stop-color='%237262FF'/%3E%3Cstop offset='.72' stop-color='%23B462FF'/%3E%3Cstop offset='1' stop-color='%23D7ACFF'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M21 10H42V20H34L24 30V40H10V21Z M43 54H22V44H30L40 34V24H54V43Z' fill='url(%23g)'/%3E%3C/svg%3E">
+  <link rel="preload" href="../fonts/sora-600.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="../assets/site.css">
+  <script src="../assets/site.js" defer></script>
 </head>
 <body>
-<main>
-  <h1>Keycove Privacy Policy</h1>
-  <p class="date">Last updated: December 21, 2026</p>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <clipPath id="tile"><rect width="512" height="512" rx="112"/></clipPath>
+      <linearGradient id="field" gradientUnits="userSpaceOnUse" x1="51" y1="52" x2="456" y2="490"><stop offset="0" stop-color="#20202D"/><stop offset="0.39" stop-color="#161621"/><stop offset="1" stop-color="#0D0D14"/></linearGradient>
+      <linearGradient id="current" gradientUnits="userSpaceOnUse" x1="10" y1="10" x2="54" y2="54"><stop offset="0" stop-color="#B4ACFF"/><stop offset="0.36" stop-color="#7262FF"/><stop offset="0.72" stop-color="#B462FF"/><stop offset="1" stop-color="#D7ACFF"/></linearGradient>
+      <linearGradient id="edge" gradientUnits="userSpaceOnUse" x1="23" y1="23" x2="485" y2="481"><stop offset="0" stop-color="#45405E"/><stop offset="0.54" stop-color="#282838"/><stop offset="1" stop-color="#1D1B29"/></linearGradient>
+      <symbol id="logo" viewBox="0 0 512 512">
+        <g clip-path="url(#tile)">
+          <rect width="512" height="512" fill="url(#field)"/>
+          <rect x="3" y="3" width="506" height="506" rx="109" fill="none" stroke="url(#edge)" stroke-width="6"/>
+          <g transform="translate(32 32) scale(7)"><path d="M21 10H42V20H34L24 30V40H10V21Z M43 54H22V44H30L40 34V24H54V43Z" fill="url(#current)"/></g>
+        </g>
+      </symbol>
+      <symbol id="github" viewBox="0 0 24 24"><path fill="currentColor" d="M12 .3a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2c-3.3.7-4-1.6-4-1.6-.6-1.4-1.4-1.8-1.4-1.8-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1.1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.8-1.6-2.7-.3-5.5-1.3-5.5-5.9 0-1.3.5-2.4 1.2-3.2-.1-.3-.5-1.5.1-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0C17.3 4.7 18.3 5 18.3 5c.6 1.7.2 2.9.1 3.2.8.8 1.2 1.9 1.2 3.2 0 4.6-2.8 5.6-5.5 5.9.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .3"/></symbol>
+      <symbol id="key" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M15.5 7.5a3 3 0 1 1 0 .01M21 2l-9.6 9.6M7.5 21a5.5 5.5 0 1 1 0-11 5.5 5.5 0 0 1 0 11zM15.5 7.5l3 3L22 7l-3-3"/></symbol>
+      <symbol id="person" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0"/></symbol>
+      <symbol id="apple" viewBox="0 0 24 24"><path d="M12.15 6.9c-.95 0-2.42-1.08-3.96-1.04-2.04.03-3.91 1.18-4.96 3.01-2.12 3.68-.55 9.1 1.52 12.09 1.01 1.45 2.2 3.09 3.79 3.04 1.52-.07 2.09-.99 3.94-.99 1.83 0 2.35.99 3.96.95 1.64-.03 2.68-1.48 3.68-2.95 1.16-1.69 1.64-3.33 1.66-3.42-.04-.01-3.18-1.22-3.22-4.86-.03-3.04 2.48-4.49 2.6-4.56-1.43-2.09-3.62-2.32-4.39-2.38-2-.16-3.68 1.09-4.62 1.09zm3.38-3.07c.84-1.01 1.4-2.43 1.25-3.83-1.21.05-2.66.8-3.53 1.82-.78.9-1.46 2.34-1.27 3.71 1.34.1 2.71-.69 3.55-1.7"/></symbol>
+      <symbol id="arrow" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 4v12m0 0-5-5m5 5 5-5M5 20h14"/></symbol>
+    </defs>
+  </svg>
 
-  <p>Keycove is a password manager by Alperen Çetin (xacnio). This policy covers the Keycove apps for Windows, macOS,
-    Linux, Android, iPhone and iPad, and the Keycove browser extension.</p>
-  <p><strong>Keycove has no account and no servers of its own. The developer never receives your vault or any other data
-    about you.</strong> There are no analytics, no advertising and no tracking.</p>
+  <div class="backdrop" aria-hidden="true">
+    <div class="glow"><i></i><i></i><i></i></div>
+    <div class="grid"></div>
+    <div class="grain"></div>
+  </div>
 
-  <h2>Your vault</h2>
-  <p>Your logins, notes, one-time code keys, passkeys and files are kept in a vault on your device, encrypted with keys
-    that come from your master password and, where you use one, your Secret Key. Neither is ever sent anywhere. Nobody,
-    including the developer, can read your vault or recover it without them.</p>
+  <header>
+    <div class="wrap">
+      <div class="bar glass">
+        <a class="brand" href="../#top"><svg><use href="#logo"/></svg>Keycove</a>
+        <nav id="site-nav">
+          <a href="../#features">Features</a>
+          <a href="../#autofill">Autofill</a>
+          <a href="../#sync">Sync</a>
+          <a href="../#developers">Developers</a>
+          <a href="../#security">Security</a>
+          <a href="../#download">Download</a>
+        </nav>
+        <div class="actions">
+          <a class="btn btn-ghost" href="https://github.com/xacnio/keycove"><svg><use href="#github"/></svg><span>GitHub</span></a>
+          <button class="menu-btn" aria-label="Menu" aria-expanded="false" aria-controls="site-nav"><span></span><span></span></button>
+        </div>
+      </div>
+    </div>
+  </header>
 
-  <h2>Sync, if you turn it on</h2>
-  <p>You can sync your vault between your devices through your own <strong>Google Drive</strong> (in Keycove's private app
-    folder, which other apps and Drive's file list can't see) or your own <strong>iCloud</strong>. Only the encrypted vault
-    is uploaded; Google and Apple can't read it. Their own privacy policies apply to their services. Apple's iCloud sign-in page
-    returns straight to the Keycove app; no Keycove web page or server is involved.</p>
+  <main class="legal">
+    <div class="wrap">
+      <div class="legal-head reveal">
+        <div class="eyebrow">Keycove</div>
+        <h1>Privacy Policy</h1>
+        <p class="date">Last updated: December 21, 2026</p>
+        <div class="tabs glass legal-tabs" role="navigation" aria-label="Legal pages">
+          <a href="../privacy/" aria-current="page">Privacy</a>
+          <a href="../terms/">Terms</a>
+        </div>
+      </div>
+      <div class="legal-grid">
+        <aside class="toc glass">
+          <small>On this page</small>
+          <a href="#your-vault">Your vault</a>
+          <a href="#sync-if-you-turn-it-on">Sync, if you turn it on</a>
+          <a href="#optional-features-that-contact-other-services">Optional features that contact other services</a>
+          <a href="#device-features">Device features</a>
+          <a href="#browser-extension">Browser extension</a>
+          <a href="#sharing">Sharing</a>
+          <a href="#your-control">Your control</a>
+          <a href="#children">Children</a>
+          <a href="#changes-and-contact">Changes and contact</a>
+        </aside>
+        <article class="doc glass">
+      <p>Keycove is a password manager by Alperen Çetin (xacnio). This policy covers the Keycove apps for Windows, macOS,
+        Linux, Android, iPhone and iPad, and the Keycove browser extension.</p>
+      <p><strong>Keycove has no account and no servers of its own. The developer never receives your vault or any other data
+        about you.</strong> There are no analytics, no advertising and no tracking.</p>
 
-  <h2>Optional features that contact other services</h2>
-  <p>These run only when you turn them on or ask for them:</p>
-  <ul>
-    <li><strong>Site icons.</strong> Keycove downloads a site's icon from that site itself, so no icon service learns which
-      sites are in your vault. For apps, only the app's identifier is sent to Apple's App Store lookup.</li>
-    <li><strong>Password breach check.</strong> Only the first 5 characters of each password's SHA-1 hash are sent to Have I
-      Been Pwned. Your passwords and their full hashes never leave your device.</li>
-    <li><strong>Email breach check.</strong> Each email address you choose to check is sent to XposedOrNot, which sees the
-      address and your IP address. Keycove asks before sending.</li>
-  </ul>
+      <h2 id="your-vault">Your vault</h2>
+      <p>Your logins, notes, one-time code keys, passkeys and files are kept in a vault on your device, encrypted with keys
+        that come from your master password and, where you use one, your Secret Key. Neither is ever sent anywhere. Nobody,
+        including the developer, can read your vault or recover it without them.</p>
 
-  <h2>Device features</h2>
-  <ul>
-    <li><strong>Face ID, Touch ID, Windows Hello and fingerprint unlock</strong> are handled by your device. Keycove never
-      receives biometric data.</li>
-    <li><strong>Camera and photos</strong>, if you scan a QR code or pick a background picture, are processed on your
-      device only.</li>
-    <li><strong>Android Autofill and the Keycove accessibility service</strong>, if you turn them on, read the fields of the
-      app or web page in front of you to find sign-in fields and the app or site they belong to, and fill the login you
-      choose. What they read stays on your device and isn't stored.</li>
-    <li><strong>Clipboard.</strong> What Keycove copies is kept out of clipboard history where the system allows it and
-      cleared after a while.</li>
-  </ul>
+      <h2 id="sync-if-you-turn-it-on">Sync, if you turn it on</h2>
+      <p>You can sync your vault between your devices through your own <strong>Google Drive</strong> (in Keycove's private app
+        folder, which other apps and Drive's file list can't see) or your own <strong>iCloud</strong>. Only the encrypted vault
+        is uploaded; Google and Apple can't read it. Their own privacy policies apply to their services. Apple's iCloud sign-in page
+        returns straight to the Keycove app; no Keycove web page or server is involved.</p>
 
-  <h2>Browser extension</h2>
-  <p>The extension connects your browser to the Keycove app on the same computer and sends nothing anywhere else.</p>
-  <ul>
-    <li>It gives the app <strong>the address of the page you are on</strong>, so the app can find the logins and one-time
-      codes saved for that site.</li>
-    <li>It receives <strong>usernames, passwords and one-time codes</strong> from the app when you choose a login, or, if
-      you turn it on in the app, when a sign-in page opens. They are filled only into pages of the site the login belongs
-      to and aren't kept by the extension.</li>
-    <li>It hands <strong>logins you type</strong> on sign-in and sign-up forms, and <strong>two-factor setup keys and
-      backup codes</strong> you copy, to the app, which asks you before saving them.</li>
-    <li>It reads <strong>site icons</strong> from your browser's own icon cache, without contacting the site.</li>
-    <li>It stores a random identifier and the pairing token the app gave it, which web pages can't read, plus your
-      password generator settings. On sign-ins that ask for the username first, it keeps the username in memory for at
-      most five minutes.</li>
-  </ul>
-  <p>The use of information received by the extension adheres to the
-    <a href="https://developer.chrome.com/docs/webstore/program-policies/policies">Chrome Web Store User Data Policy</a>,
-    including the Limited Use requirements.</p>
+      <h2 id="optional-features-that-contact-other-services">Optional features that contact other services</h2>
+      <p>These run only when you turn them on or ask for them:</p>
+      <ul>
+        <li><strong>Site icons.</strong> Keycove downloads a site's icon from that site itself, so no icon service learns which
+          sites are in your vault. For apps, only the app's identifier is sent to Apple's App Store lookup.</li>
+        <li><strong>Password breach check.</strong> Only the first 5 characters of each password's SHA-1 hash are sent to Have I
+          Been Pwned. Your passwords and their full hashes never leave your device.</li>
+        <li><strong>Email breach check.</strong> Each email address you choose to check is sent to XposedOrNot, which sees the
+          address and your IP address. Keycove asks before sending.</li>
+      </ul>
 
-  <h2>Sharing</h2>
-  <p>No data is sold, shared with third parties, used for advertising, used to determine creditworthiness, or read by
-    people. Data goes to the services above only when you use the features that need them.</p>
+      <h2 id="device-features">Device features</h2>
+      <ul>
+        <li><strong>Face ID, Touch ID, Windows Hello and fingerprint unlock</strong> are handled by your device. Keycove never
+          receives biometric data.</li>
+        <li><strong>Camera and photos</strong>, if you scan a QR code or pick a background picture, are processed on your
+          device only.</li>
+        <li><strong>Android Autofill and the Keycove accessibility service</strong>, if you turn them on, read the fields of the
+          app or web page in front of you to find sign-in fields and the app or site they belong to, and fill the login you
+          choose. What they read stays on your device and isn't stored.</li>
+        <li><strong>Clipboard.</strong> What Keycove copies is kept out of clipboard history where the system allows it and
+          cleared after a while.</li>
+      </ul>
 
-  <h2>Your control</h2>
-  <p>Everything Keycove keeps is on your devices and, if you sync, in your own cloud storage. Deleting the app or the
-    vault removes it from a device. Disconnecting sync signs Keycove out of the service; the encrypted files it uploaded
-    stay in your cloud storage until you delete them in your Google or Apple account settings. Removing the browser
-    extension deletes everything it stored.</p>
+      <h2 id="browser-extension">Browser extension</h2>
+      <p>The extension connects your browser to the Keycove app on the same computer and sends nothing anywhere else.</p>
+      <ul>
+        <li>It gives the app <strong>the address of the page you are on</strong>, so the app can find the logins and one-time
+          codes saved for that site.</li>
+        <li>It receives <strong>usernames, passwords and one-time codes</strong> from the app when you choose a login, or, if
+          you turn it on in the app, when a sign-in page opens. They are filled only into pages of the site the login belongs
+          to and aren't kept by the extension.</li>
+        <li>It hands <strong>logins you type</strong> on sign-in and sign-up forms, and <strong>two-factor setup keys and
+          backup codes</strong> you copy, to the app, which asks you before saving them.</li>
+        <li>It reads <strong>site icons</strong> from your browser's own icon cache, without contacting the site.</li>
+        <li>It stores a random identifier and the pairing token the app gave it, which web pages can't read, plus your
+          password generator settings. On sign-ins that ask for the username first, it keeps the username in memory for at
+          most five minutes.</li>
+      </ul>
+      <p>The use of information received by the extension adheres to the
+        <a href="https://developer.chrome.com/docs/webstore/program-policies/policies">Chrome Web Store User Data Policy</a>,
+        including the Limited Use requirements.</p>
 
-  <h2>Children</h2>
-  <p>Keycove isn't directed at children and collects no data from anyone.</p>
+      <h2 id="sharing">Sharing</h2>
+      <p>No data is sold, shared with third parties, used for advertising, used to determine creditworthiness, or read by
+        people. Data goes to the services above only when you use the features that need them.</p>
 
-  <h2>Changes and contact</h2>
-  <p>Changes to this policy are published on this page with a new date. Questions:
-    <a href="mailto:keycove@xacnio.dev">keycove@xacnio.dev</a>.</p>
-</main>
+      <h2 id="your-control">Your control</h2>
+      <p>Everything Keycove keeps is on your devices and, if you sync, in your own cloud storage. Deleting the app or the
+        vault removes it from a device. Disconnecting sync signs Keycove out of the service; the encrypted files it uploaded
+        stay in your cloud storage until you delete them in your Google or Apple account settings. Removing the browser
+        extension deletes everything it stored.</p>
+
+      <h2 id="children">Children</h2>
+      <p>Keycove isn't directed at children and collects no data from anyone.</p>
+
+      <h2 id="changes-and-contact">Changes and contact</h2>
+      <p>Changes to this policy are published on this page with a new date. Questions:
+        <a href="mailto:keycove@xacnio.dev">keycove@xacnio.dev</a>.</p>
+        </article>
+      </div>
+    </div>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <div class="row">
+        <a class="brand" href="../"><svg width="26" height="26"><use href="#logo"/></svg>Keycove</a>
+        <div class="links">
+          <a href="https://github.com/xacnio/keycove">GitHub</a>
+          <a href="https://github.com/xacnio/keycove/blob/master/SECURITY.md">Report a vulnerability</a>
+          <a href="../privacy/">Privacy</a>
+          <a href="../terms/">Terms</a>
+          <a href="mailto:keycove@xacnio.dev">keycove@xacnio.dev</a>
+        </div>
+      </div>
+      <p class="fine">Keycove is early software, built by one developer with the help of AI tools, and has not had an
+        independent security audit yet. It is provided as is, without warranty; keep a backup of your vault.
+        © 2026 Alperen Çetin.</p>
+    </div>
+  </footer>
 </body>
 </html>

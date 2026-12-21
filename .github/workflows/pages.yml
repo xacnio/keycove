@@ -1,13 +1,14 @@
 name: pages
 
-# Publishes pages/ (home page, privacy policy) to GitHub Pages, served at keycove.xacnio.dev. The custom
-# domain is set in the repository's Pages settings.
+# Publishes pages/ to GitHub Pages at keycove.xacnio.dev, with HTML, CSS and JS minified. The custom domain
+# is set in the repository's Pages settings.
 
 on:
   push:
     branches: [master]
     paths:
       - "pages/**"
+      - "scripts/pages-build.mjs"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -29,11 +30,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Minify
+        run: |
+          npm install --no-save --no-audit --no-fund esbuild@0.25 html-minifier-terser@7
+          node scripts/pages-build.mjs _site
+
       - uses: actions/configure-pages@v5
 
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: pages
+          path: _site
 
       - id: deployment
         uses: actions/deploy-pages@v4
