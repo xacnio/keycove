@@ -132,6 +132,11 @@ pub(super) struct State {
     pub(super) strength_level: Option<usize>,
     pub(super) strength_password: Entity<SecureInput>,
     pub(super) strength_message: Option<(SharedString, bool)>,
+    /// Key renewal form shown, its fields and its last problem.
+    pub(super) rotate_open: bool,
+    pub(super) rotate_password: Entity<SecureInput>,
+    pub(super) rotate_section: Entity<SecureInput>,
+    pub(super) rotate_message: Option<SharedString>,
     pub(super) hello_available: Option<bool>,
     hello_enabled: bool,
     pub(super) scroll: gpui::ScrollHandle,
@@ -211,6 +216,20 @@ impl State {
                 }
             }
         }));
+        let mut rotate_field = |placeholder: &'static str, cx: &mut Context<VaultView>| {
+            let field = cx.new(|cx| SecureInput::new(placeholder, cx));
+            subscriptions.push(cx.subscribe_in(&field, window, |this, _, event, _, cx| match event {
+                SecureInputEvent::Submit => this.rotate_keys(cx),
+                SecureInputEvent::Changed => {
+                    if this.settings_page.rotate_message.take().is_some() {
+                        cx.notify();
+                    }
+                }
+            }));
+            field
+        };
+        let rotate_password = rotate_field(t("Master password"), cx);
+        let rotate_section = rotate_field(t("Section password"), cx);
         VaultView::watch_system_keys(cx);
         let shortcut_focus = cx.focus_handle();
         // Clicking elsewhere while recording restores the old shortcut.
@@ -238,6 +257,10 @@ impl State {
                 strength_level: None,
                 strength_password,
                 strength_message: None,
+                rotate_open: false,
+                rotate_password,
+                rotate_section,
+                rotate_message: None,
                 hello_available: None,
                 hello_enabled: crate::hello::is_enabled(crate::hello::Slot::Vault),
                 scroll: gpui::ScrollHandle::new(),
@@ -265,7 +288,18 @@ impl State {
         self.reading = None;
         self.kit_message = None;
         self.strength_message = None;
-        for field in [&self.current, &self.new, &self.confirm, &self.locked_password, &self.kit_password, &self.strength_password] {
+        self.rotate_open = false;
+        self.rotate_message = None;
+        for field in [
+            &self.current,
+            &self.new,
+            &self.confirm,
+            &self.locked_password,
+            &self.kit_password,
+            &self.strength_password,
+            &self.rotate_password,
+            &self.rotate_section,
+        ] {
             field.update(cx, |field, _| field.clear());
         }
     }
@@ -630,6 +664,7 @@ impl VaultView {
                 Some(self.render_password(cx)),
                 self.render_strength(cx),
                 self.vault.as_ref().map(|v| v.needs_secret_key()).unwrap_or(true).then(|| self.render_secret_key(cx)),
+                self.render_rotate_keys(cx),
             ]
             .into_iter()
             .flatten()

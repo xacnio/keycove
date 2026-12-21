@@ -21,6 +21,7 @@ use std::path::Path;
 
 pub mod files;
 pub mod prefs;
+pub mod rotate;
 pub mod screen_capture;
 pub mod section;
 pub mod shared;

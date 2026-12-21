@@ -265,4 +265,6 @@ pub(crate) const ENTRIES: &[(&str, &str)] = &[
     // keycove_core::vault::screen_capture, keycove-mobile.
     ("Screen capture can only be allowed until a time within the next 24 hours", "Ekran yakalamaya yalnızca önümüzdeki 24 saat içindeki bir zamana kadar izin verilebilir"),
     ("Unknown screen capture setting", "Bilinmeyen ekran yakalama ayarı"),
+    ("Some attached files haven’t downloaded yet. Sync, then try again.", "Eklenmiş bazı dosyalar henüz inmedi. Eşitle, sonra yeniden dene."),
+    ("bad file id", "dosya kimliği geçersiz"),
 ];

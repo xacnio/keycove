@@ -63,6 +63,7 @@ mod value_rows;
 mod vault_conflict;
 mod wifi_qr;
 mod kit_page;
+mod rotate_keys;
 mod strength_page;
 mod select;
 mod start_screen;
@@ -77,9 +78,18 @@ pub enum VaultEvent {
         /// `None` for a password-only vault.
         secret_key: Option<keycove_crypto::AccountSecretKey>,
     },
+    /// Renew every key with these checked passwords (`rotate_keys`). Taken out once.
+    RotateKeys(std::cell::RefCell<Option<RotateRequest>>),
     SwitchProfile(String),
     /// Ask for a new profile's name, then lock and set it up.
     AddProfile,
+}
+
+/// Passwords already checked against the vault.
+pub struct RotateRequest {
+    pub password: keycove_crypto::SecretBytes,
+    /// Given when the vault has a protected section.
+    pub section_password: Option<keycove_crypto::SecretBytes>,
 }
 
 impl gpui::EventEmitter<VaultEvent> for VaultView {}

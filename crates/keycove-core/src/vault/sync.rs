@@ -257,7 +257,7 @@ fn vault_files(path: &Path) -> [std::path::PathBuf; 3] {
 }
 
 /// Staging path for a vault replacing the one at `path`.
-fn incoming_path(path: &Path) -> std::path::PathBuf {
+pub(super) fn incoming_path(path: &Path) -> std::path::PathBuf {
     path.with_extension("incoming")
 }
 

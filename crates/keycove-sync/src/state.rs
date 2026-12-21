@@ -64,6 +64,9 @@ pub struct SyncState {
     /// Unix ms of the last blob GC.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) last_gc: Option<i64>,
+    /// Vaults this one replaced with new keys: the next round deletes their files.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) retired: BTreeSet<String>,
     /// A round this run found no other vault, so a pre-lock upload may go alone. Not persisted:
     /// another vault may appear meanwhile.
     #[serde(skip)]
@@ -103,10 +106,17 @@ impl SyncState {
     pub(crate) fn bind(&mut self, provider: Provider, vault: VaultId) {
         let (provider, vault) = (provider.id().to_owned(), vault.to_string());
         if self.provider.as_ref().is_some_and(|known| *known != provider) || self.vault.as_ref().is_some_and(|known| *known != vault) {
-            *self = SyncState::default();
+            // A vault that replaced its old self still clears the old one's files.
+            let retired = std::mem::take(&mut self.retired);
+            *self = SyncState { retired, ..SyncState::default() };
         }
         self.provider = Some(provider);
         self.vault = Some(vault);
+    }
+
+    /// The next round deletes `vault`'s files from the account: this vault replaced it.
+    pub fn retire(&mut self, vault: VaultId) {
+        self.retired.insert(vault.to_string());
     }
 
     /// Rounds no longer stop for `vault`.

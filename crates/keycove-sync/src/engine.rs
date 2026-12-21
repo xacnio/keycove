@@ -160,6 +160,13 @@ pub fn round(
     let vault_id = vault.vault_id()?;
     let own = names::snapshot(vault_id, vault.device_id()?);
     state.bind(store.provider(), vault_id);
+    // Old copies of this vault under its previous keys go first, so they never count as another vault.
+    for retired in state.retired.clone() {
+        if let Some(old) = names::parse_vault_id(&retired).filter(|old| *old != vault_id) {
+            remove_vault(store, old)?;
+        }
+        state.retired.remove(&retired);
+    }
     // The whole account, so another vault in it shows up.
     let everything = store.list(names::ALL)?;
     let mut others = other_vaults(&everything, vault_id);

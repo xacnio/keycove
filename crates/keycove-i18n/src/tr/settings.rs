@@ -519,4 +519,12 @@ pub(crate) const ENTRIES: &[(&str, &str)] = &[
     ("Use Windows Hello", "Windows Hello'yu kullan"),
     ("Hide empty categories", "Boş türleri gizle"),
     ("Categories with no items stay out of the list until you add one.", "Öğesi olmayan türler, bir öğe ekleyene kadar listede görünmez."),
+    ("Renew keys…", "Anahtarları yenile…"),
+    ("Renew keys", "Anahtarları yenile"),
+    ("Encrypts everything again under new keys. Use it if a device, a backup or your Emergency Kit may have fallen into the wrong hands. Your passwords stay the same.", "Her şeyi yeni anahtarlarla yeniden şifreler. Bir cihaz, bir yedek ya da Acil Durum Kitin yanlış ellere geçmiş olabilirse kullan. Parolaların aynı kalır."),
+    ("You get a new Secret Key and Emergency Kit. The old Secret Key stops working.", "Yeni bir Gizli Anahtar ve Acil Durum Kiti alırsın. Eski Gizli Anahtar artık çalışmaz."),
+    ("Windows Hello turns off. Turn it on again afterwards.", "Windows Hello kapanır. Sonra yeniden aç."),
+    ("Your other devices stop syncing until you enter your master password and the new Secret Key on each.", "Diğer cihazların, her birine ana parolanı ve yeni Gizli Anahtar'ı girene kadar eşitlenmez."),
+    ("Backups made before keep opening with the old keys. Delete the ones you no longer need.", "Önceden alınan yedekler eski anahtarlarla açılmaya devam eder. Artık gerekmeyenleri sil."),
+    ("Incorrect section password.", "Bölüm parolası yanlış."),
 ];

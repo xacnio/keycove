@@ -194,4 +194,9 @@ pub(crate) const ENTRIES: &[(&str, &str)] = &[
     ("No passkey for this site", "Bu site için geçiş anahtarı yok"),
     ("Passkeys are offered only through the system’s AutoFill", "Geçiş anahtarları yalnızca sistemin Otomatik Doldurma özelliğiyle sunulur"),
     ("Sign in with iCloud", "iCloud ile giriş yap"),
+    ("Encrypting your vault again under new keys…", "Kasan yeni anahtarlarla yeniden şifreleniyor…"),
+    ("Couldn’t renew the keys: {error}", "Anahtarlar yenilenemedi: {error}"),
+    ("Your new Emergency Kit", "Yeni Acil Durum Kitin"),
+    ("Your keys were renewed. This new Secret Key and your master password now open your vault; the old Secret Key no longer does. Enter them on your other devices to sync again.", "Anahtarların yenilendi. Kasanı artık bu yeni Gizli Anahtar ve ana parolan açar; eski Gizli Anahtar açmaz. Yeniden eşitlemek için bunları diğer cihazlarına gir."),
+    ("Your keys were renewed. Set up your other devices again with your master password.", "Anahtarların yenilendi. Diğer cihazlarını ana parolanla yeniden kur."),
 ];

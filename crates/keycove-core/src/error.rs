@@ -23,6 +23,8 @@ pub enum Error {
     NewPassword(crate::strength::PasswordProblem),
     /// A screen capture allowance that ends in the past or too far ahead.
     InvalidAllowance,
+    /// Attached files another device added haven't downloaded yet.
+    FilesNotDownloaded,
     Crypto(keycove_crypto::Error),
     Storage(rusqlite::Error),
 }
@@ -43,6 +45,7 @@ impl std::fmt::Display for Error {
             Self::FileTooLarge => f.write_str(t("The file is too large. Files can be up to 10 MB.")),
             Self::NewPassword(problem) => f.write_str(&problem.message()),
             Self::InvalidAllowance => f.write_str(t("Screen capture can only be allowed until a time within the next 24 hours")),
+            Self::FilesNotDownloaded => f.write_str(t("Some attached files haven’t downloaded yet. Sync, then try again.")),
             Self::Crypto(error) => error.fmt(f),
             Self::Storage(reason) => f.write_str(&tr!("Storage: {reason}", reason)),
         }

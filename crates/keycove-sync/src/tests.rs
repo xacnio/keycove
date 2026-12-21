@@ -373,6 +373,50 @@ fn another_vault_stops_the_round_until_one_is_chosen() {
 }
 
 #[test]
+fn a_vault_with_new_keys_clears_its_old_self_and_the_others_take_it_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let account = Memory::default();
+    let password = SecretBytes::from_slice(b"correct horse");
+    let path = dir.path().join("a.keycove");
+    let (mut vault, secret_key) = Vault::create_with(&path, &password, KdfParams::MINIMUM).unwrap();
+    let joined = Vault::join(&dir.path().join("b.keycove"), &vault.export_snapshot_as(4).unwrap(), &password, &secret_key).unwrap();
+    let device = |vault| Device { vault, look: Looks::new("rose", "plain", 1), store: account.clone(), state: SyncState::default() };
+    let (mut a, mut b) = (device(vault), device(joined));
+    a.add("kept");
+    a.round();
+    b.round();
+    let old = a.vault.header().vault_id;
+
+    // A gets new keys, as the app does it: staged, swapped in, the old vault retired.
+    let rotation = a.vault.stage_rotation(&path, &password, Some(&secret_key), None).unwrap();
+    let new_secret = rotation.secret_key.unwrap();
+    let placeholder = Vault::create_password_only(&dir.path().join("x.keycove"), &password, KdfParams::MINIMUM).unwrap();
+    drop(std::mem::replace(&mut a.vault, placeholder));
+    a.vault = Vault::finish_replacement(&path, rotation.vault_key).unwrap();
+    let new = a.vault.header().vault_id;
+    a.state.retire(old);
+    // Survives a save and the reset a new vault id brings.
+    a.state = SyncState::from_bytes(&a.state.to_bytes());
+    assert!(a.round().others.is_empty());
+    assert!(account.names().iter().all(|name| !name.contains(&old.to_string())));
+    assert!(a.round().others.is_empty());
+
+    // B still holds the old vault: it stops, then takes the new one over with the new Secret Key.
+    let stopped = b.round();
+    assert_eq!(stopped.others.iter().map(|other| other.vault).collect::<Vec<_>>(), [new]);
+    let staged = engine::take_over(
+        &mut b.store,
+        old,
+        new,
+        |snapshot| Vault::join(&dir.path().join("b-new.keycove"), snapshot, &password, &new_secret).map_err(Error::Vault),
+        || {},
+    )
+    .unwrap();
+    assert_eq!(staged.header().vault_id, new);
+    assert_eq!(staged.entries().iter().map(|entry| entry.overview.title.as_str()).collect::<Vec<_>>(), ["kept"]);
+}
+
+#[test]
 fn a_vault_kept_alongside_is_no_conflict() {
     let dir = tempfile::tempdir().unwrap();
     let account = Memory::default();

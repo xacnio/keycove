@@ -1,20 +1,23 @@
 // Copyright (C) 2026 Alperen Çetin (xacnio)
 // SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 
-//! Resets this computer's vault data, or swaps in another vault from the synced account.
+//! Resets this computer's vault data, swaps in another vault from the synced account, or renews
+//! the vault's keys.
 
 use keycove_i18n::t;
 use super::{Keycove, Phase, card};
 use crate::cloud;
 use crate::store;
 use crate::theme::{self, DANGER, DIM, icon};
-use crate::vault_view::{VaultEvent, VaultView};
+use crate::vault_view::{RotateRequest, VaultEvent, VaultView};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, Window, div};
 use crate::theme::rgb;
 use crate::theme::px;
 use gpui_component::input::{Input, InputEvent, InputState};
 use keycove_core::vault::Vault;
+use keycove_core::vault::rotate::Rotation;
+use keycove_core::UnlockedVault;
 
 impl Keycove {
     pub(super) fn show_reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -119,6 +122,11 @@ impl Keycove {
                 });
                 this.replace_vault(vault_key.try_clone(), secret_key, window, cx)
             }
+            VaultEvent::RotateKeys(request) => {
+                if let Some(request) = request.borrow_mut().take() {
+                    this.rotate_keys(request, window, cx);
+                }
+            }
             VaultEvent::SwitchProfile(id) => this.switch_profile(id.clone(), window, cx),
             VaultEvent::AddProfile => this.ask_new_profile(window, cx),
         }));
@@ -170,6 +178,104 @@ impl Keycove {
                 }
                 Err(_) => self.phase = Phase::Broken(error.to_string().into()),
             },
+        }
+        cx.notify();
+    }
+}
+
+impl Keycove {
+    /// Builds the vault again under new keys off the UI thread, swaps it in and shows the new
+    /// Emergency Kit. The passwords were checked by the vault view.
+    fn rotate_keys(&mut self, request: RotateRequest, window: &mut Window, cx: &mut Context<Self>) {
+        let Phase::Open(view) = &self.phase else {
+            return;
+        };
+        let view = view.clone();
+        self.settings = view.read(cx).settings().clone();
+        let Some(mut vault) = view.update(cx, |view, cx| view.take_vault(cx)) else {
+            return;
+        };
+        self.phase = Phase::Working(t("Encrypting your vault again under new keys…").into());
+        cx.notify();
+        let secret_key = store::load_secret_key();
+        let path = store::vault_path();
+        cx.spawn_in(window, async move |this, cx| {
+            let (vault, result) = cx
+                .background_executor()
+                .spawn(async move {
+                    let result =
+                        vault.stage_rotation(&path, &request.password, secret_key.as_ref(), request.section_password.as_ref());
+                    (vault, result)
+                })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| this.finish_rotation(vault, result, window, cx));
+        })
+        .detach();
+    }
+
+    fn finish_rotation(
+        &mut self,
+        vault: UnlockedVault,
+        result: keycove_core::Result<Rotation>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let rotation = match result {
+            Ok(rotation) => rotation,
+            Err(error) => {
+                // Nothing changed: the vault opens again as it was.
+                self.open(vault, window, cx);
+                if let Phase::Open(view) = &self.phase {
+                    view.update(cx, |view, cx| view.notify_toast(keycove_i18n::tr!("Couldn’t renew the keys: {error}", error), cx));
+                }
+                return;
+            }
+        };
+        let old = vault.header().vault_id;
+        drop(vault);
+        let path = store::vault_path();
+        let renewed = match Vault::finish_replacement(&path, rotation.vault_key) {
+            Ok(renewed) => renewed,
+            Err(error) => {
+                match Vault::open(&path) {
+                    Ok(old) => {
+                        Vault::cancel_replacement(&path);
+                        self.show_unlock(Some(old), window, cx);
+                        self.error = Some(error.to_string().into());
+                    }
+                    Err(_) => self.phase = Phase::Broken(error.to_string().into()),
+                }
+                cx.notify();
+                return;
+            }
+        };
+        self.error = None;
+        if let Some(secret_key) = &rotation.secret_key
+            && let Err(error) = store::save_secret_key(secret_key)
+        {
+            self.error = Some(keycove_i18n::tr!("Couldn’t save your Secret Key: {error}", error).into());
+        }
+        // The old vault's keys and marks go; its copies leave the synced account in the next round.
+        crate::rollback::forget();
+        crate::hello::disable(crate::hello::Slot::Vault);
+        crate::hello::disable(crate::hello::Slot::Section);
+        let dir = store::profile_dir();
+        let connected = cloud::load(&dir).is_some();
+        let mut state = cloud::load_state(&dir, connected);
+        state.retire(old);
+        cloud::save_state(&dir, &state);
+        match rotation.secret_key {
+            Some(secret_key) => {
+                self.phase = Phase::Kit { secret_key, vault: Some(renewed), confirmed: [false; 3], renewed: true };
+            }
+            None => {
+                self.open(renewed, window, cx);
+                if let Phase::Open(view) = &self.phase {
+                    view.update(cx, |view, cx| {
+                        view.notify_toast(t("Your keys were renewed. Set up your other devices again with your master password."), cx)
+                    });
+                }
+            }
         }
         cx.notify();
     }

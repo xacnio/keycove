@@ -73,6 +73,11 @@ impl SectionPassword {
         Self::with(params.kdf, params.salt, password, secret_key)
     }
 
+    /// A fresh salt at the cost of the section being renewed.
+    pub(super) fn renew(params: SectionParams, password: &SecretBytes, secret_key: Option<&AccountSecretKey>) -> Result<Self> {
+        Self::with(params.kdf, keycove_crypto::random_array()?, password, secret_key)
+    }
+
     #[cfg(test)]
     pub(crate) fn fast(password: &SecretBytes, secret_key: &AccountSecretKey) -> Result<Self> {
         Self::with(KdfParams::MINIMUM, keycove_crypto::random_array()?, password, Some(secret_key))
@@ -242,10 +247,20 @@ impl UnlockedVault {
 
     /// Opens the section with its password. A wrong one is `WrongCredentials`.
     pub fn unlock_section(&mut self, password: &SectionPassword) -> Result<()> {
-        let header = self.section.as_ref().ok_or(Error::NotFound)?;
-        let key = open_key(&password.unlock_key, &header.wrapped_key, &key_context(self.header.vault_id, &header.kdf, &header.salt))
-            .map_err(|_| Error::WrongCredentials)?;
+        let key = self.section_key_for(password)?;
         self.unlock_section_with_key(key)
+    }
+
+    /// Whether `password` opens the section. Changes nothing.
+    pub fn section_password_fits(&self, password: &SectionPassword) -> bool {
+        self.section_key_for(password).is_ok()
+    }
+
+    /// The section key `password` opens, without opening the section. A wrong one is `WrongCredentials`.
+    pub(super) fn section_key_for(&self, password: &SectionPassword) -> Result<Key> {
+        let header = self.section.as_ref().ok_or(Error::NotFound)?;
+        open_key(&password.unlock_key, &header.wrapped_key, &key_context(self.header.vault_id, &header.kdf, &header.salt))
+            .map_err(|_| Error::WrongCredentials)
     }
 
     /// Opens the section with a key released by Windows Hello.

@@ -46,6 +46,8 @@ enum Phase {
         vault: Option<UnlockedVault>,
         /// Copied, stored safely, understands it can't be recovered. "Go to vault" needs all three.
         confirmed: [bool; 3],
+        /// Shown after the keys were renewed, not at setup.
+        renewed: bool,
     },
     Join(join::Stage),
     /// The locked vault waits behind it for a way back.
@@ -54,6 +56,8 @@ enum Phase {
         word: Entity<InputState>,
     },
     Open(Entity<VaultView>),
+    /// The vault is away in a background task (key renewal); nothing can lock or open it.
+    Working(SharedString),
     Broken(SharedString),
 }
 
@@ -324,6 +328,7 @@ impl Keycove {
                             secret_key,
                             vault: Some(vault),
                             confirmed: [false; 3],
+                            renewed: false,
                         };
                     }
                     Err(error) => this.error = Some(error.to_string().into()),
@@ -522,6 +527,10 @@ impl Keycove {
     }
 
     pub fn lock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The vault is in a background task; it comes back open or as it was.
+        if matches!(self.phase, Phase::Working(_)) {
+            return;
+        }
         // Copied secrets don't outlive the vault on the clipboard.
         crate::platform::clear_pending_clipboard(cx);
         self.cancel_pairing();
@@ -614,10 +623,19 @@ impl Render for Keycove {
                 secret_key,
                 ..
             } => self.render_unlock(password, secret_key.as_ref(), cx),
-            Phase::Kit { secret_key, confirmed, .. } => self.render_kit(secret_key, *confirmed, cx),
+            Phase::Kit { secret_key, confirmed, renewed, .. } => self.render_kit(secret_key, *confirmed, *renewed, cx),
             Phase::Join(stage) => self.render_join(stage, cx),
             Phase::Reset { word, .. } => self.render_reset(word, cx),
             Phase::Open(view) => view.clone().into_any_element(),
+            Phase::Working(message) => centered(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(14.))
+                    .child(theme::logo_tile(48.))
+                    .child(div().text_color(rgb(theme::DIM)).child(message.clone())),
+            ),
             Phase::Broken(error) => centered(
                 div()
                     .text_color(rgb(DANGER))
@@ -642,6 +660,7 @@ impl Render for Keycove {
             Phase::Join(_) => "screen-join",
             Phase::Reset { .. } => "screen-reset",
             Phase::Open(_) => "screen-open",
+            Phase::Working(_) => "screen-working",
             Phase::Broken(_) => "screen-broken",
         };
         let bar = titlebar(
@@ -845,7 +864,7 @@ impl Keycove {
         ).into_any_element())
     }
 
-    fn render_kit(&self, secret_key: &AccountSecretKey, confirmed: [bool; 3], cx: &mut Context<Self>) -> AnyElement {
+    fn render_kit(&self, secret_key: &AccountSecretKey, confirmed: [bool; 3], renewed: bool, cx: &mut Context<Self>) -> AnyElement {
         let text = secret_key.to_display();
         let shown: SharedString = text.as_str().to_owned().into();
         let all_confirmed = confirmed.iter().all(|&c| c);
@@ -875,9 +894,20 @@ impl Keycove {
                 }
             }))
         };
+        let (title, about) = if renewed {
+            (
+                t("Your new Emergency Kit"),
+                t("Your keys were renewed. This new Secret Key and your master password now open your vault; the old Secret Key no longer does. Enter them on your other devices to sync again."),
+            )
+        } else {
+            (
+                t("Emergency Kit"),
+                t("You need this Secret Key and your master password to open your vault on a new device or if this computer fails. Print it or write it down and keep it safe. No one can recover it if you lose it."),
+            )
+        };
         card(
-            t("Emergency Kit"),
-            t("You need this Secret Key and your master password to open your vault on a new device or if this computer fails. Print it or write it down and keep it safe. No one can recover it if you lose it."),
+            title,
+            about,
             div()
                 .w_full()
                 .flex()
