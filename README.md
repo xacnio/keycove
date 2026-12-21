@@ -19,8 +19,34 @@
 > **Early software.** The design below has not had an outside security review yet. Keep an export of
 > your vault somewhere safe while that is the case.
 
+## Download
+
+| Platform | Download |
+|---|---|
+| **Windows** 10 and 11 | [x64](https://github.com/xacnio/keycove/releases/latest/download/Keycove-windows-x64.zip) · [Arm64](https://github.com/xacnio/keycove/releases/latest/download/Keycove-windows-arm64.zip) (zip: unpack and run `keycove.exe`) |
+| **macOS** 13 or later | [Apple silicon and Intel](https://github.com/xacnio/keycove/releases/latest/download/Keycove-macos-universal.dmg) (dmg) |
+| **Linux** x86_64 | [.deb](https://github.com/xacnio/keycove/releases/latest/download/keycove-linux-amd64.deb) · [.rpm](https://github.com/xacnio/keycove/releases/latest/download/keycove-linux-x86_64.rpm) · [.tar.gz](https://github.com/xacnio/keycove/releases/latest/download/keycove-linux-x86_64.tar.gz) |
+| **Linux** aarch64 | [.deb](https://github.com/xacnio/keycove/releases/latest/download/keycove-linux-arm64.deb) · [.rpm](https://github.com/xacnio/keycove/releases/latest/download/keycove-linux-aarch64.rpm) · [.tar.gz](https://github.com/xacnio/keycove/releases/latest/download/keycove-linux-aarch64.tar.gz) |
+| **Android** 8 or later | [Phone apk](https://github.com/xacnio/keycove/releases/latest/download/Keycove-android.apk) · [Wear OS apk](https://github.com/xacnio/keycove/releases/latest/download/Keycove-wear-os.apk) |
+| **Chrome, Edge, Brave** | [Chrome Web Store](https://chromewebstore.google.com/detail/gipdfhcecibdpdohkjchbhdhjnpcdppn) (needs the desktop app) |
+
+<p>
+  <img src="design/badges/google-play.png" height="58" alt="Get it on Google Play (coming soon)">
+  &nbsp;
+  <img src="design/badges/app-store.svg" height="40" alt="Download on the App Store (coming soon)">
+</p>
+
+Google Play and the App Store (iPhone, iPad, Apple Watch) are coming soon. Every file is in
+[Releases](https://github.com/xacnio/keycove/releases), with `SHA256SUMS.txt`.
+
+* The builds are not code-signed yet. On Windows, SmartScreen may say "Windows protected your PC": choose
+  *More info* › *Run anyway*. On macOS, if it says the app is damaged, run `xattr -cr /Applications/Keycove.app`.
+* Linux: `sudo apt install ./keycove-linux-amd64.deb` or `sudo dnf install ./keycove-linux-x86_64.rpm`.
+  The packages add the launcher and unlocking with your system password (polkit); the tar.gz runs as is.
+
 ## Contents
 
+- [Download](#download)
 - [Why Keycove](#why-keycove)
 - [Platforms](#platforms)
 - [Security](#security)
@@ -472,18 +498,28 @@ cargo test
 cargo run -p keycove
 ```
 
-A release folder (app, native host and extension side by side) and a zip:
+A release folder (app and native host side by side) and `target/dist/Keycove-windows-x64.zip`
+(`-Arch arm64` for Windows on Arm):
 
 ```
 powershell -File scripts/package.ps1
 ```
 
 On macOS, `Keycove.app` with the native host inside it (signed ad hoc, or with
-`KEYCOVE_SIGN_IDENTITY="Developer ID Application: …"`):
+`KEYCOVE_SIGN_IDENTITY="Developer ID Application: …"`; `universal` for Apple silicon and Intel together):
 
 ```
 scripts/macos-app.sh
 ```
+
+On Linux, the tar.gz, .deb and .rpm for this machine's architecture (needs `dpkg-dev` and `rpm`):
+
+```
+scripts/linux-package.sh
+```
+
+The [release workflow](.github/workflows/release.yml) builds all of them, and the Android apks, on GitHub
+Actions.
 
 The app tells Chrome, Edge, Brave, Chromium, Vivaldi and Arc where its host is when it starts.
 
@@ -502,7 +538,9 @@ cd android
 ./gradlew :app:assembleDebug
 ```
 
-`-PskipCargo` skips the Rust step when nothing under `crates/` changed.
+`-PskipCargo` skips the Rust step when nothing under `crates/` changed. Release builds are debug-signed
+unless `KEYCOVE_ANDROID_KEYSTORE` names a keystore, with `KEYCOVE_ANDROID_KEYSTORE_PASSWORD`,
+`KEYCOVE_ANDROID_KEY_ALIAS` and `KEYCOVE_ANDROID_KEY_PASSWORD`; the phone and Wear OS apps use the same key.
 
 ### iPhone, iPad and Apple Watch
 
@@ -529,6 +567,11 @@ environment defaults to `production`:
 KEYCOVE_CLOUDKIT_API_TOKEN=...
 KEYCOVE_CLOUDKIT_ENV=development
 ```
+
+Only the builds that use them carry them: the Google client only the desktop app (the phones sign in to
+Google through the system), the CloudKit token the desktop app and Android (iOS uses CloudKit directly).
+They are stored shuffled and masked with a per-build key, so `strings` finds nothing; this is obfuscation,
+not secrecy.
 
 If you publish your own build, use your own OAuth client, CloudKit container, bundle ids and package
 name, and a name other than Keycove (see [Trademark](#trademark)).

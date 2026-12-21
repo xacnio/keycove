@@ -21,10 +21,23 @@ android {
         versionName = "0.1.0"
     }
 
+    // A release key from KEYCOVE_ANDROID_KEYSTORE (a .jks path) and its passwords, as CI sets them;
+    // without it the release is debug-signed. The phone and watch apps must share it.
+    signingConfigs {
+        val keystore = System.getenv("KEYCOVE_ANDROID_KEYSTORE")?.takeIf { it.isNotBlank() }?.let { file(it) }
+        if (keystore != null && keystore.isFile) {
+            create("release") {
+                storeFile = keystore
+                storePassword = System.getenv("KEYCOVE_ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEYCOVE_ANDROID_KEY_ALIAS")
+                keyPassword = System.getenv("KEYCOVE_ANDROID_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // The phone's release is debug-signed too; the Data Layer needs matching keys.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))

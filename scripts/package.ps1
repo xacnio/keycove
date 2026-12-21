@@ -1,21 +1,25 @@
-# Release build into target\dist\Keycove (keycove.exe, keycove-host.exe, unpacked extension\), then zipped.
-# extension\key.pem is never copied.
-param([switch]$NoZip)
+# Release build into target\dist\Keycove (keycove.exe, keycove-host.exe), then zipped as
+# target\dist\Keycove-windows-<arch>.zip. -Arch arm64 cross-builds for Windows on Arm. The browser extension
+# comes from the Chrome Web Store.
+param([switch]$NoZip, [ValidateSet("x64", "arm64")][string]$Arch = "x64")
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
 Push-Location $root
 try {
-    cargo build --release -p keycove -p keycove-host
+    if ($Arch -eq "arm64") {
+        cargo build --release --target aarch64-pc-windows-msvc -p keycove -p keycove-host
+        $out = "target\aarch64-pc-windows-msvc\release"
+    } else {
+        cargo build --release -p keycove -p keycove-host
+        $out = "target\release"
+    }
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
     $dist = Join-Path $root "target\dist\Keycove"
     if (Test-Path $dist) { Remove-Item $dist -Recurse -Force }
-    New-Item -ItemType Directory -Force "$dist\extension" | Out-Null
-    Copy-Item "target\release\keycove.exe", "target\release\keycove-host.exe" $dist
-    Copy-Item "extension\*" "$dist\extension" -Recurse -Exclude "key.pem"
-    if (Test-Path "$dist\extension\key.pem") { throw "the extension key must not be packaged" }
+    New-Item -ItemType Directory -Force $dist | Out-Null
+    Copy-Item "$out\keycove.exe", "$out\keycove-host.exe" $dist
     if (-not $NoZip) {
-        $version = (Select-String -Path "Cargo.toml" -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
-        $zip = Join-Path $root "target\dist\Keycove-$version-windows-x64.zip"
+        $zip = Join-Path $root "target\dist\Keycove-windows-$Arch.zip"
         if (Test-Path $zip) { Remove-Item $zip -Force }
         Compress-Archive -Path $dist -DestinationPath $zip
         Write-Output "packaged $zip"

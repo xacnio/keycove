@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Builds target/dist/Keycove.app (app, native messaging host, unpacked extension). `debug` for a debug build.
-# KEYCOVE_SIGN_IDENTITY="Developer ID Application: …" signs for notarization; otherwise ad hoc (this Mac
-# only). extension/key.pem is never copied.
+# Builds target/dist/Keycove.app (app, native messaging host). `debug` for a debug build, `universal` for
+# Apple silicon and Intel together. The browser
+# extension comes from the Chrome Web Store. KEYCOVE_SIGN_IDENTITY="Developer ID Application: …" signs
+# for notarization; otherwise ad hoc (this Mac only).
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
@@ -20,7 +21,18 @@ features=()
 # No working Metal compiler (Command Line Tools only, or Xcode 26+ before its Metal Toolchain download):
 # GPUI compiles its shaders at startup instead.
 if ! xcrun metal --version >/dev/null 2>&1; then features=(--features gpui/runtime_shaders); fi
-if [ "$profile" = "release" ]; then
+if [ "$profile" = "universal" ]; then
+    # Apple silicon and Intel in one app.
+    profile="release"
+    out="target/universal-apple-darwin/release"
+    mkdir -p "$out"
+    for target in aarch64-apple-darwin x86_64-apple-darwin; do
+        cargo build --release --target "$target" -p keycove -p keycove-host ${features[@]+"${features[@]}"}
+    done
+    for binary in keycove keycove-host; do
+        lipo -create -output "$out/$binary" "target/aarch64-apple-darwin/release/$binary" "target/x86_64-apple-darwin/release/$binary"
+    done
+elif [ "$profile" = "release" ]; then
     cargo build --release -p keycove -p keycove-host ${features[@]+"${features[@]}"}
     out="target/release"
 else
@@ -31,10 +43,8 @@ fi
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
 app="target/dist/Keycove.app"
 rm -rf "$app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/extension"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$out/keycove" "$out/keycove-host" "$app/Contents/MacOS/"
-rsync -a --exclude key.pem extension/ "$app/Contents/Resources/extension/"
-if [ -e "$app/Contents/Resources/extension/key.pem" ]; then echo "the extension key must not be packaged" >&2; exit 1; fi
 
 # Every icon size macOS asks for, from the 1024 px picture.
 iconset="$(mktemp -d)/Keycove.iconset"
