@@ -198,7 +198,7 @@ function whileVisible(element, start, stop) {
 }
 
 function tapOn(target) {
-  const tap = target.closest(".mock, .term, .screen")?.querySelector(".tap");
+  const tap = target.closest(".mock, .term, .screen, .look-panel, .pc-scene")?.querySelector(".tap");
   if (!tap) return;
   const box = target.getBoundingClientRect(), frame = tap.offsetParent.getBoundingClientRect();
   tap.style.left = `${box.left - frame.left + box.width / 2}px`;
@@ -588,6 +588,143 @@ if (section) {
   whileVisible(section, () => { if (!running) { running = true; run(); } },
     () => { running = false; cancel(); clearInterval(clock); });
   run();
+}
+
+const lookPanel = document.querySelector(".look-panel");
+if (lookPanel) {
+  const shots = [...document.querySelectorAll(".look-shot .window img")];
+  const dock = document.querySelector(".look-dock");
+  const dockIcon = dock.querySelector("img");
+  const looks = [
+    { bg: "violet", accent: "indigo", theme: "dark", icon: "violet" },
+    { bg: "aurora", accent: "green", theme: "dark", icon: "aurora" },
+    { bg: "ocean", accent: "blue", theme: "light", icon: "blue" },
+    { bg: "photo-nebula", accent: "pink", theme: "dark", icon: "pink" },
+    { bg: "sunset", accent: "orange", theme: "dark", icon: "orange" },
+    { bg: "photo-dusk", accent: "amber", theme: "light", icon: "amber" },
+  ];
+  const control = (kind, value) => lookPanel.querySelector(`[data-${kind}="${value}"]`);
+  const mark = (kind, value) => lookPanel.querySelectorAll(`[data-${kind}]`).forEach((el) => el.classList.toggle("on", el.dataset[kind] === value));
+  function setIcon(name, hop) {
+    dockIcon.src = `assets/img/look/icon-${name}.webp`;
+    if (!hop) return;
+    dock.classList.remove("swap");
+    void dock.offsetWidth;
+    dock.classList.add("swap");
+  }
+  let current = 0, cancel = () => {}, running = false;
+  for (const kind of ["bg", "accent", "theme", "icon"]) mark(kind, looks[0][kind]);
+
+  function next() {
+    const from = looks[current], to = (current + 1) % looks.length, look = looks[to];
+    const steps = [];
+    let at = 500;
+    for (const kind of ["bg", "accent", "theme", "icon"]) {
+      if (from[kind] === look[kind]) continue;
+      steps.push([at, () => {
+        tapOn(control(kind, look[kind]));
+        mark(kind, look[kind]);
+        if (kind === "icon") setIcon(look.icon, true);
+      }]);
+      at += 520;
+    }
+    steps.push([at - 300, () => { current = to; shots.forEach((shot, index) => shot.classList.toggle("on", index === to)); }]);
+    steps.push([at + 2400, () => {}]);
+    cancel = timeline(steps, () => running && next());
+  }
+  if (!calm) {
+    whileVisible(lookPanel, () => { if (!running) { running = true; next(); } }, () => { running = false; cancel(); });
+  }
+}
+
+const pc = document.querySelector(".pc-scene");
+if (pc) {
+  const stage = pc.closest(".perf-stage");
+  const seconds = pc.querySelector(".pc-sec");
+  const state = stage.querySelector(".tm-state");
+  const memory = stage.querySelector(".tm-mem");
+  const line = stage.querySelector(".tm-line");
+  const area = stage.querySelector(".tm-area");
+  const OPEN = 25.4, TRAY = 1.4, TOP = 32, SAMPLES = 70;
+  let samples = [], value = 0, target = 0, cancel = () => {}, running = false, sampler = 0, stopwatch = 0;
+
+  function draw() {
+    const points = samples.map((v, i) => `${(i / (SAMPLES - 1)) * 300},${(86 - (v / TOP) * 76).toFixed(1)}`);
+    line.setAttribute("d", points.length ? `M${points.join(" L")}` : "");
+    const end = ((samples.length - 1) / (SAMPLES - 1)) * 300;
+    area.setAttribute("d", points.length ? `M0,90 L${points.join(" L")} L${end},90 Z` : "");
+  }
+  function sample() {
+    value += (target - value) * 0.22;
+    if (Math.abs(target - value) < 0.05) value = target;
+    samples.push(value);
+    if (samples.length > SAMPLES) samples.shift();
+    memory.textContent = `${value.toFixed(1)} MB`;
+    draw();
+  }
+  function reset() {
+    pc.classList.remove("pc-open", "pc-tucked");
+    clearInterval(stopwatch);
+    samples = []; value = 0; target = 0;
+    seconds.textContent = "0.00";
+    state.textContent = "Not running";
+    memory.textContent = "0.0 MB";
+    draw();
+  }
+  function run() {
+    cancel();
+    reset();
+    cancel = timeline([
+      [700, () => {
+        tapOn(pc.querySelector(".pc-app"));
+        state.textContent = "Starting";
+        const start = performance.now();
+        stopwatch = setInterval(() => {
+          const ms = Math.min(600, performance.now() - start);
+          seconds.textContent = (ms / 1000).toFixed(2);
+          if (ms >= 600) clearInterval(stopwatch);
+        }, 16);
+      }],
+      [1300, () => { pc.classList.add("pc-open"); state.textContent = "Running"; target = OPEN; }],
+      [5200, () => { tapOn(pc.querySelector(".pc-x")); }],
+      [5450, () => { pc.classList.add("pc-tucked"); state.textContent = "In the tray"; }],
+      [6100, () => { target = TRAY; }],
+      [10500, () => {}],
+    ], () => running && run());
+  }
+  if (calm) {
+    pc.classList.add("pc-open");
+    seconds.textContent = "0.60";
+    state.textContent = "Running";
+    samples = Array(SAMPLES).fill(OPEN); value = target = OPEN;
+    memory.textContent = `${OPEN} MB`;
+    draw();
+  } else {
+    reset();
+    whileVisible(stage, () => {
+      if (running) return;
+      running = true;
+      sampler = setInterval(sample, 100);
+      run();
+    }, () => { running = false; cancel(); clearInterval(sampler); clearInterval(stopwatch); });
+  }
+
+  const counts = [...document.querySelectorAll(".perf-stats .count")];
+  if (!calm) {
+    counts.forEach((count) => { count.textContent = "0"; });
+    new IntersectionObserver(([entry], observer) => {
+      if (!entry.isIntersecting) return;
+      observer.disconnect();
+      const start = performance.now();
+      const tick = () => {
+        const t = Math.min(1, (performance.now() - start) / 1300);
+        const eased = 1 - (1 - t) ** 3;
+        counts.forEach((count) => { count.textContent = (Number(count.dataset.to) * eased).toFixed(Number(count.dataset.dec)); });
+        if (t < 1) requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    }, { threshold: 0.4 }).observe(document.querySelector(".perf-stats"));
+  }
 }
 
 const toc = document.querySelector(".toc");

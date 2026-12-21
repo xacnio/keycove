@@ -53,12 +53,12 @@
         <nav id="site-nav">
           <a href="#features">Features</a>
           <a href="#autofill">Autofill</a>
-          <a href="#sync">Sync</a>
-          <a href="#developers">Developers</a>
+          <a href="#performance">Performance</a>
           <a href="#security">Security</a>
-          <a href="#download">Download</a>
+          <a class="nav-dl" href="#download">Download</a>
         </nav>
         <div class="actions">
+          <a class="btn btn-primary nav-cta" href="#download"><svg><use href="#arrow"/></svg><span>Download</span></a>
           <a class="btn btn-ghost" href="https://github.com/xacnio/keycove"><svg><use href="#github"/></svg><span>GitHub</span></a>
           <button class="menu-btn" aria-label="Menu" aria-expanded="false" aria-controls="site-nav"><span></span><span></span></button>
         </div>
@@ -71,7 +71,14 @@
       <div class="aurora" aria-hidden="true"></div>
       <div class="wrap">
         <div class="hero-text reveal">
-          <span class="pill glass"><b>Free</b> Windows · macOS · Linux · Android · iPhone</span>
+          <div class="platforms" aria-label="Free on Windows, macOS, Linux, Android and iPhone">
+            <span class="free">Free on</span>
+            <span><svg viewBox="0 0 24 24"><path d="M0 3.45 9.75 2.1v9.45H0m10.95-9.6L24 0v11.4H10.95M0 12.6h9.75v9.45L0 20.7m10.95-8.1H24V24l-13.05-1.8"/></svg>Windows</span>
+            <span><svg viewBox="0 0 24 24"><path d="M12.15 6.9c-.95 0-2.42-1.08-3.96-1.04-2.04.03-3.91 1.18-4.96 3.01-2.12 3.68-.55 9.1 1.52 12.09 1.01 1.45 2.2 3.09 3.79 3.04 1.52-.07 2.09-.99 3.94-.99 1.83 0 2.35.99 3.96.95 1.64-.03 2.68-1.48 3.68-2.95 1.16-1.69 1.64-3.33 1.66-3.42-.04-.01-3.18-1.22-3.22-4.86-.03-3.04 2.48-4.49 2.6-4.56-1.43-2.09-3.62-2.32-4.39-2.38-2-.16-3.68 1.09-4.62 1.09zm3.38-3.07c.84-1.01 1.4-2.43 1.25-3.83-1.21.05-2.66.8-3.53 1.82-.78.9-1.46 2.34-1.27 3.71 1.34.1 2.71-.69 3.55-1.7"/></svg>macOS</span>
+            <span><svg viewBox="0 0 24 24" class="line"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m7 10 3 2-3 2M13 15h4"/></svg>Linux</span>
+            <span><svg viewBox="0 0 24 24"><path d="M17.52 15.34a1 1 0 1 1 0-2 1 1 0 0 1 0 2m-11.04 0a1 1 0 1 1 0-2 1 1 0 0 1 0 2m11.4-6.02 2-3.47a.42.42 0 0 0-.72-.42l-2.03 3.52A12.6 12.6 0 0 0 12 7.88c-1.88 0-3.66.4-5.14 1.07L4.83 5.44a.42.42 0 0 0-.72.42l2 3.47C2.67 11.2.34 14.65 0 18.76h24c-.34-4.11-2.67-7.55-6.12-9.44"/></svg>Android</span>
+            <span><svg viewBox="0 0 24 24"><path d="M12.15 6.9c-.95 0-2.42-1.08-3.96-1.04-2.04.03-3.91 1.18-4.96 3.01-2.12 3.68-.55 9.1 1.52 12.09 1.01 1.45 2.2 3.09 3.79 3.04 1.52-.07 2.09-.99 3.94-.99 1.83 0 2.35.99 3.96.95 1.64-.03 2.68-1.48 3.68-2.95 1.16-1.69 1.64-3.33 1.66-3.42-.04-.01-3.18-1.22-3.22-4.86-.03-3.04 2.48-4.49 2.6-4.56-1.43-2.09-3.62-2.32-4.39-2.38-2-.16-3.68 1.09-4.62 1.09zm3.38-3.07c.84-1.01 1.4-2.43 1.25-3.83-1.21.05-2.66.8-3.53 1.82-.78.9-1.46 2.34-1.27 3.71 1.34.1 2.71-.69 3.55-1.7"/></svg>iPhone</span>
+          </div>
           <h1>Your passwords.<br>Your devices. <span class="shine">No server.</span></h1>
           <p class="lead">Keycove is a password manager and authenticator that keeps your vault encrypted on your
             devices and syncs it through storage you already have.</p>
@@ -79,7 +86,11 @@
             <a class="btn btn-primary" href="#download"><svg><use href="#arrow"/></svg>Download Keycove</a>
             <a class="btn btn-ghost" href="https://github.com/xacnio/keycove"><svg><use href="#github"/></svg>View on GitHub</a>
           </div>
-          <div class="facts"><span>No account</span><span>End-to-end encrypted</span><span>No ads or tracking</span></div>
+          <ul class="facts">
+            <li><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7 1.3 0 2.5.3 3.6.7M17 17l4 4m0-4-4 4"/></svg><span><b>No account</b>Nothing to sign up for</span></li>
+            <li><svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14.5v2"/></svg><span><b>End-to-end encrypted</b>Sealed before it syncs</span></li>
+            <li><svg viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c5 0 9 4.5 10 7-.4 1-1.2 2.3-2.4 3.5M6.3 6.4C4.3 7.7 2.7 9.8 2 12c1 2.5 5 7 10 7 1.9 0 3.6-.6 5.1-1.5M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg><span><b>No tracking</b>No ads, no analytics</span></li>
+          </ul>
         </div>
 
         <div class="stage reveal" style="--d:.15s">
@@ -128,6 +139,11 @@
             <h3>Free and private</h3>
             <p>No ads, no analytics, no telemetry. Paid extras may come later, but every security feature stays free.</p>
           </article>
+        </div>
+        <div class="more-links reveal">
+          <a href="#sync">How sync works<svg viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></a>
+          <a href="#developers">For developers<svg viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></a>
+          <a href="#appearance">Make it yours<svg viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></a>
         </div>
       </div>
     </section>
@@ -421,6 +437,90 @@
           <span class="chip">Certificates with their chain</span>
           <span class="chip">Wallets, licenses, Wi-Fi</span>
         </div>
+      </div>
+    </section>
+
+    <section id="appearance">
+      <div class="wrap">
+        <div class="section-head reveal">
+          <div class="eyebrow">Make it yours</div>
+          <h2>Your colours, your backdrop, your icon</h2>
+          <p>Dark, light or the system's theme. Eight accent colours, soft backdrops or a photo of your own, and an app
+            icon to match. Your look follows you to your other devices.</p>
+        </div>
+        <div class="look-grid">
+          <div class="look-shot reveal">
+            <div class="window glass">
+            <img src="assets/img/look/1-violet.webp" width="1536" height="864" alt="Keycove: Violet backdrop with the indigo accent, dark theme" loading="lazy" class="on">
+            <img src="assets/img/look/2-aurora.webp" width="1536" height="864" alt="Keycove: Aurora backdrop with the green accent" loading="lazy">
+            <img src="assets/img/look/3-light.webp" width="1536" height="864" alt="Keycove: Light theme with the ocean backdrop and the blue accent" loading="lazy">
+            <img src="assets/img/look/4-nebula.webp" width="1536" height="864" alt="Keycove: Nebula photo, blurred and dimmed, with the pink accent" loading="lazy">
+            <img src="assets/img/look/5-sunset.webp" width="1536" height="864" alt="Keycove: Sunset backdrop with the orange accent" loading="lazy">
+            <img src="assets/img/look/6-dusk.webp" width="1536" height="864" alt="Keycove: Light theme over the dusk photo with the amber accent" loading="lazy">
+            </div>
+            <div class="look-dock glass"><img src="assets/img/look/icon-violet.webp" alt="" width="96" height="96"><span>Keycove</span></div>
+          </div>
+          <div class="look-panel glass reveal" style="--d:.1s">
+            <div class="lp-head"><b>Appearance</b><small>Settings</small></div>
+            <div class="lp-row"><small>Theme</small><div class="seg"><span data-theme="dark">Dark</span><span data-theme="light">Light</span><span data-theme="system">System</span></div></div>
+            <div class="lp-row"><small>Accent colour</small><div class="dots"><i data-accent="indigo" style="--c:#7262ff"></i><i data-accent="blue" style="--c:#3b82f6"></i><i data-accent="cyan" style="--c:#06b6d4"></i><i data-accent="green" style="--c:#22c55e"></i><i data-accent="amber" style="--c:#f59e0b"></i><i data-accent="orange" style="--c:#f97316"></i><i data-accent="pink" style="--c:#ec4899"></i><i data-accent="red" style="--c:#ef4444"></i></div></div>
+            <div class="lp-row"><small>Background</small><div class="thumbs"><i class="bd-violet" data-bg="violet"></i><i class="bd-aurora" data-bg="aurora"></i><i class="bd-ocean" data-bg="ocean"></i><i class="bd-sunset" data-bg="sunset"></i><i class="bd-forest" data-bg="forest"></i><i class="bd-plain" data-bg="plain"></i></div><div class="thumbs photos"><i data-bg="photo-nebula"><img src="assets/img/look/photo-nebula.webp" alt="" loading="lazy"></i><i data-bg="photo-dusk"><img src="assets/img/look/photo-dusk.webp" alt="" loading="lazy"></i><i data-bg="photo-ocean"><img src="assets/img/look/photo-ocean.webp" alt="" loading="lazy"></i><i data-bg="photo-aurora"><img src="assets/img/look/photo-aurora.webp" alt="" loading="lazy"></i></div></div>
+            <div class="lp-row"><small>App icon</small><div class="icons"><i data-icon="violet"><img src="assets/img/look/icon-violet.webp" alt="" loading="lazy"></i><i data-icon="aurora"><img src="assets/img/look/icon-aurora.webp" alt="" loading="lazy"></i><i data-icon="blue"><img src="assets/img/look/icon-blue.webp" alt="" loading="lazy"></i><i data-icon="pink"><img src="assets/img/look/icon-pink.webp" alt="" loading="lazy"></i><i data-icon="orange"><img src="assets/img/look/icon-orange.webp" alt="" loading="lazy"></i><i data-icon="amber"><img src="assets/img/look/icon-amber.webp" alt="" loading="lazy"></i><i data-icon="cove"><img src="assets/img/look/icon-cove.webp" alt="" loading="lazy"></i><i data-icon="night"><img src="assets/img/look/icon-night.webp" alt="" loading="lazy"></i><i data-icon="mono"><img src="assets/img/look/icon-mono.webp" alt="" loading="lazy"></i></div></div>
+            <i class="tap"></i>
+          </div>
+        </div>
+        <div class="chips look-chips reveal">
+          <span class="chip">Dark, light or follow the system</span>
+          <span class="chip">8 accent colours</span>
+          <span class="chip">6 backdrops, 4 photos or your own picture</span>
+          <span class="chip">Blur and dim for photos</span>
+          <span class="chip">15 app icons</span>
+          <span class="chip">Your look syncs to your other devices</span>
+        </div>
+      </div>
+    </section>
+
+    <section id="performance">
+      <div class="wrap">
+        <div class="section-head reveal">
+          <div class="eyebrow">Native · Rust &amp; GPUI</div>
+          <h2>Quick to open, light in the background</h2>
+          <p>Keycove is written in Rust and drawn by your graphics card with GPUI. No browser inside, no runtime to
+            install, and in the tray it hands its memory back.</p>
+        </div>
+        <div class="perf-stage glass reveal">
+          <div class="pc-scene">
+            <div class="pc-desk">
+              <div class="pc-win">
+                <div class="pc-bar"><img src="assets/img/look/icon-violet.webp" alt="" width="96" height="96"><b>Keycove</b><span class="pc-x">×</span></div>
+                <div class="pc-body"><i></i><i></i><i></i><i></i><i></i></div>
+              </div>
+              <div class="pc-timer mono"><span class="pc-sec">0.00</span> s</div>
+            </div>
+            <div class="pc-task">
+              <span class="pc-start"></span>
+              <span class="pc-app"><img src="assets/img/look/icon-violet.webp" alt="" width="96" height="96"></span>
+              <span class="pc-tray"><img src="assets/img/look/icon-violet.webp" alt="" width="96" height="96"></span>
+              <span class="pc-clock mono">09:41</span>
+            </div>
+            <i class="tap"></i>
+          </div>
+          <div class="tm">
+            <div class="tm-head"><b>Task Manager</b><small>Processes</small></div>
+            <div class="tm-row tm-cols"><span>Name</span><span>Status</span><span>Memory</span></div>
+            <div class="tm-row tm-app"><span><img src="assets/img/look/icon-violet.webp" alt="" width="96" height="96">Keycove</span><span class="tm-state">Not running</span><span class="tm-mem mono">0 MB</span></div>
+            <svg class="tm-graph" viewBox="0 0 300 90" preserveAspectRatio="none"><path class="tm-area" d=""/><path class="tm-line" d=""/></svg>
+            <small class="tm-note">Memory over time</small>
+          </div>
+        </div>
+        <div class="perf-stats">
+          <div class="stat glass reveal"><b><span class="count" data-to="0.6" data-dec="1">0.6</span> s</b><small>from click to window</small></div>
+          <div class="stat glass reveal" style="--d:.06s"><b><span class="count" data-to="25" data-dec="0">25</span> MB</b><small>with the window open</small></div>
+          <div class="stat glass reveal" style="--d:.12s"><b>&lt;<span class="count" data-to="2" data-dec="0">2</span> MB</b><small>waiting in the tray</small></div>
+          <div class="stat glass reveal" style="--d:.18s"><b>Native</b><small>no Electron, no web view</small></div>
+        </div>
+        <p class="perf-note">Measured on Windows 11 (x64) with the sample vault: the time until the window shows, before
+          unlocking, and the memory Task Manager shows.</p>
       </div>
     </section>
 
