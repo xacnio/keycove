@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! OS calls GPUI lacks: backdrop, capture exclusion, crash-dump opt-out, DPAPI, secret clipboard.
 
 use keycove_i18n::{t, tr};

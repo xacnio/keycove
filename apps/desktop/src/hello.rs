@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Windows Hello unlock (Touch ID and polkit at the end). A TPM key signs a random challenge;
 //! the deterministic PKCS#1 v1.5 signature goes through HKDF into the Hello key. `hello.key`
 //! keeps it sealed by the vault key; `hello.session` (CryptProtectMemory SAME_LOGON) keeps the

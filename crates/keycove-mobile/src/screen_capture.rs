@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Screen capture allowances, sealed by the unlocked vault so rewriting app prefs can't disable
 //! the protection. Missing or invalid bytes mean protection on. "Until lock" is never sealed.
 

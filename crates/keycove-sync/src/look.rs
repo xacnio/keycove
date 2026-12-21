@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The vault's look, sealed and shared by its devices. Newest `changed_at` wins, except a joining
 //! device adopts the shared look. The picture is uploaded before the look that names it.
 

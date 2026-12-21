@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! "Keep this two-factor key?" window for a setup key or `otpauth://` link seen on a page.
 //! Shows the next code so setup needs no phone. Backup codes copied on the site join the offer.
 

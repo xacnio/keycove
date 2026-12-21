@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Item editor. Fields are plain GPUI inputs, so typed values live in their buffers until the
 //! form closes; only the master password gets stricter handling.
 

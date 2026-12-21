@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use keycove_i18n::{t, tr};
 
 /// No secret material; a failed open never says whether key, data or context was wrong.

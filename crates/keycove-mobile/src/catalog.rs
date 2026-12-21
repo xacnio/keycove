@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Kind and editor field metadata so the phone forms match the desktop.
 
 use crate::{kind_key, parse_kind};

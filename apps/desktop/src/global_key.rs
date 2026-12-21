@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Global quick search shortcut and the focused window's program and title. Windows uses
 //! `RegisterHotKey`, macOS Carbon (no Accessibility permission), Linux see `global_key/linux.rs`.
 

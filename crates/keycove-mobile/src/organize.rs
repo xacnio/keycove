@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Tag tree, archive, renewal reminders and bulk edits (`keycove_core::organize`).
 
 use crate::{KeycoveError, Result, item_of, parse_id, with_vault, Item};

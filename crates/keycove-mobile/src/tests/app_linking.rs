@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! "Link on pick": a login filled into an app remembers the app.
 
 use super::serial;

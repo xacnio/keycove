@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Reads pasted PEM certificates and checks that a private key belongs to them.
 
 use keycove_i18n::t;

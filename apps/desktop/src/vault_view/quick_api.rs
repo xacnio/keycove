@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Open-vault queries for quick search: logins for a window and query, secrets, app links.
 
 use keycove_i18n::{t, tr};

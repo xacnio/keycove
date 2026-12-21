@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! SSH agent protocol (draft-miller-ssh-agent): list and sign only; add/remove/lock are refused.
 //! Framing: u32 big-endian length, type byte, contents.
 

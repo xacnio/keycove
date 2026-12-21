@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Colours and shared building blocks. GPUI can't blur behind an element; only the OS backdrop can.
 
 use gpui::prelude::*;

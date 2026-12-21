@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Auto-lock rules shared by every app: idle, leaving the app, screen off or system lock.
 //! Apps keep their own timers and ask [`Policy::should_lock`] what an event means.
 

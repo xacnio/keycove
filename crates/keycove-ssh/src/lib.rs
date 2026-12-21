@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! SSH keys in the vault: inspect, generate, and serve as an agent. Private keys leave this crate
 //! only as signatures; no disk or network access.
 

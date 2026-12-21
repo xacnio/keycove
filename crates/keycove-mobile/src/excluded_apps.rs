@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Android apps Keycove stays out of, per feature (save offer, floating button, autofill). Synced.
 //! Locked-state checks use keyed hints the app keeps, as for never-save sites.
 

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Theme colours, backdrops, bundled pictures and hidden kinds for the phones (`keycove_core::look`).
 //! Colours come as rounded `0xRRGGBB` (Android, desktop) and unrounded 0–1 channels (iOS).
 

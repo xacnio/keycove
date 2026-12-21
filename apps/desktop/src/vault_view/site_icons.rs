@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Fills in missing login icons: from another login on the same host or, if allowed, fetched
 //! from the site (`keycove_drive::favicon`). Selection rules: `keycove_core::site_icons`.
 

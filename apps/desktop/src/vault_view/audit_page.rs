@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Security audit: passwords grouped into breached, weak, reused and strong, plus due renewals.
 
 use keycove_i18n::{t, tr};

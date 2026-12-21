@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Moves a standalone authenticator's code into its login so the extension can fill it.
 
 use keycove_i18n::{t, tr};

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! PDF rendering (hayro, pure Rust) with per-character boxes for text selection. In memory only.
 
 use hayro::hayro_interpret::{Context as PdfContext, InterpreterCache, InterpreterSettings, TransformExt, interpret_page};

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! On-disk layout: [`app_dir`] for shared files, [`profile_dir`] per profile.
 //! The first profile's folder is the app folder itself.
 

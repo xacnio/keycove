@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Translations. English source text is the catalog key; missing entries fall back to English.
 //! Use [`t`] for fixed text and [`tr!`] for text with values.
 

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Item read/save records for the phones over `keycove_core::editor` and `keycove_core::detail`.
 //! Saving starts from the stored item, so fields the form doesn't show are kept.
 

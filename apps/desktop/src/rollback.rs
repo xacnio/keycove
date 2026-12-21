@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Detects a vault file rolled back to an older copy. Last seen change count lives in `vault.mark`.
 
 use keycove_core::VaultId;

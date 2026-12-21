@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Site icons fetched from the site itself (no icon service learns the vault's sites). https with
 //! a domain name only, never IPs or local names. Blocking; call off the UI thread.
 

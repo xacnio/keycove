@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! PDF rendering with the desktop's reader, so every Android version renders alike. Includes char
 //! boxes for text selection. The file stays in memory and is wiped on drop.
 

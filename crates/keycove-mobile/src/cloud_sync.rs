@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Cloud sync for the phones: the desktop's `keycove_sync` engine over an app-provided store.
 //! Every call blocks: run the engine on one background thread, never on the main thread.
 

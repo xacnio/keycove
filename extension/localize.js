@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 document.documentElement.lang = chrome.i18n.getUILanguage();
 for (const element of document.querySelectorAll("[data-i18n]")) {
   const emphasis = element.querySelector("b");

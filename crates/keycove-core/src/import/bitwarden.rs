@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Bitwarden JSON exports, plain and "password protected" (per Bitwarden's `export-vault-core`):
 //! key = PBKDF2-HMAC-SHA256 (`kdfType` 0) or Argon2id over SHA-256(salt) (`kdfType` 1), the salt
 //! being the `salt` text's UTF-8 bytes; enc/mac keys = HKDF-Expand-SHA256(key, "enc"/"mac");

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Screenshot protection and the user's temporary opt-out. The opt-out is sealed by the vault;
 //! a file it didn't seal or voided opens as nothing. Always on before unlock.
 

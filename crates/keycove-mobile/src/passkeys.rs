@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Passkeys and TOTP for the system AutoFill (iOS credential provider, Android Credential Manager).
 //! Signing happens in `keycove_core::passkey`; the private key never crosses the FFI.
 

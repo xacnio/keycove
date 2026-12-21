@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Item form as a modal. Only its buttons and Esc close it: an outside click may target one
 //! of its menus.
 

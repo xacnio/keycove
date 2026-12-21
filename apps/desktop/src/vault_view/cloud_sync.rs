@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Background sync rounds for the open vault (`keycove_sync::engine`).
 //! A round reaches the vault and settings through a `ViewLink` on the main thread.
 

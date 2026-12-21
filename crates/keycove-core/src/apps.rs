@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! A login's apps, and finding the logins that fit the focused window.
 
 use keycove_i18n::t;

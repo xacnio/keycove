@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Writes every platform's app icons from the drawings in `design/app-icons`.
 //! A drawing is a 512 × 512 rounded tile: background, optional rim (`fill="none"`), then the mark
 //! in `<g transform="translate(32 32) scale(7)">`.

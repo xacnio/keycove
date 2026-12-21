@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! SSH agent's view of the vault: offered keys, and a key's secret once a signature is allowed.
 
 use super::{Category, VaultView};

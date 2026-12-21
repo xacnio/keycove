@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! "Save this login?" in Keycove's own window. The extension only reports what was typed; it
 //! draws nothing on the page, and nothing is stored until the user agrees.
 

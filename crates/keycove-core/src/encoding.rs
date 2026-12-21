@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! JSON in and out of protected memory. Serialising measures first and writes into an exact-size
 //! [`SecretBytes`], so no growing `Vec` leaves plaintext in freed heap. Known gap: serde_json's
 //! unwiped scratch buffer for strings with escapes.

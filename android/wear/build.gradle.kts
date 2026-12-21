@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 // Wear OS app. Same application id and signing key as the phone app: the Data Layer requires it.
 plugins {
     id("com.android.application")

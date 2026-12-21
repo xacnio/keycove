@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! KeePass KDBX 3.1 and 4.x via the `keepass` crate. Databases needing a key file or YubiKey
 //! fail as a wrong password. The Recycle Bin is skipped; the group path becomes a tag.
 

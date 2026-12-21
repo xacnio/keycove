@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Classifies form fields (username, password, one-time code) from their id, name, hint, label.
 //! Lowercase substring match, Turkish and English. Field type and platform hints decide first.
 

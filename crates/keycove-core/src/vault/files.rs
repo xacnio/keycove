@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Files attached to items, sealed with the item's key and bound to vault, item and file id.
 //!
 //! ```text

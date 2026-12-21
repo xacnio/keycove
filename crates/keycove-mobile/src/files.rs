@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Item attachments, sealed with the item's key and carried in sync snapshots.
 
 use crate::{Result, parse_id, with_vault};

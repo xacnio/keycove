@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 // Page script: Keycove button and menu in login and code fields, filling, and handing typed logins to
 // Keycove. The UI is in a closed shadow root and reacts only to trusted clicks. Secrets are dropped after use.
 

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Desktop side of look sync (accent, background, custom picture). Policy is in `keycove_sync`.
 
 use super::VaultView;

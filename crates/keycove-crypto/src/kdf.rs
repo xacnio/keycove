@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! AUK = HKDF-SHA-512(salt, Argon2id(NFKD(password)) || HKDF-SHA-512(salt, secret_key,
 //! "keycove/v1/secret-key")). The AUK only wraps vault keys; a password change re-wraps one key.
 

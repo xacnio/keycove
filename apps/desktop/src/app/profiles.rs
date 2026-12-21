@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Switching and adding profiles. The way back from a new profile's setup is kept in
 //! `profiles.json` (`Profiles::setup`) so it survives a restart.
 

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Tag paths, the archive and renewal reminders. Kept in overview extras, so older devices pass
 //! them on unchanged.
 

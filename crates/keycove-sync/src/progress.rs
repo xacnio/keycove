@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Attachment transfer progress of a round. The app polls [`SyncProgress::view`]; nothing calls
 //! back. Only blobs count; snapshot, look and label are small and not shown.
 

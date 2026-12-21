@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! iCloud via CloudKit Web Services: one `KCFile` record per file in the private default zone.
 //! Apple rotates the web auth token on every response; the newest one is kept.
 

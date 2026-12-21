@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Maps tag icon ids (`organize::TAG_ICONS`) to our SVGs and draws them in the tag's colour.
 
 use crate::theme;

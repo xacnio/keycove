@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! When rounds run: shortly after a change (bursts go up once), every few minutes while open, and
 //! sooner after a failure. Rounds that need the user (signed out, conflict) schedule none.
 

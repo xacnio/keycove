@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Root view: setup, unlock, Emergency Kit and the open vault.
 
 use keycove_i18n::{t, tr};

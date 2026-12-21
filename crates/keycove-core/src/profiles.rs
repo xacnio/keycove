@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Profiles: separate vaults on one device, each with its own password, items, sync and look.
 //! The first profile is the data folder itself; others live in `profiles/<id>/`.
 

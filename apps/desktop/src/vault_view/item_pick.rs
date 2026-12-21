@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Picker for adding existing items to the open tag; a site's logins group under one row.
 
 use super::organizing::{Check, check_box};

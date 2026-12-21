@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Time-based one-time passwords (RFC 6238) and `otpauth://` setup links.
 
 use keycove_i18n::t;

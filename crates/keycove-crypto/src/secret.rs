@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Secret memory: each [`SecretBytes`] owns whole pages, locked into RAM when allowed and wiped
 //! before free. Hidden from `Debug`; copied only via `try_clone`. Not a defense against malware.
 

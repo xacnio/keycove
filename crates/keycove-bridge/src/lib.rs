@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Browser bridge: extension <-> native host <-> app, JSON envelopes over a user-only channel.
 //! Requests need a pairing token; the app stores only its SHA-256.
 

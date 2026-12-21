@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Small vault-wide blobs (e.g. the look), sealed by the vault key under a label.
 //!
 //! ```text

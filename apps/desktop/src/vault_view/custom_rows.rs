@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Custom fields in the detail view, drawn by kind (secret, multiline, address).
 
 use keycove_i18n::tr;

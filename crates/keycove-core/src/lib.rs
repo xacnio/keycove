@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The Keycove vault: items, encrypted storage, and tools such as TOTP and the password generator.
 
 pub mod apps;

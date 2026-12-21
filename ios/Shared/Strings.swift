@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 import Foundation
 
 /// Localizable.strings, generated from the Android resources by scripts/ios_strings.py (Android key

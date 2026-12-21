@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Detects a vault file rolled back to an older copy (`keycove_core::rollback`). The mark is
 //! unsealed; the app sandbox protects it like the vault file.
 

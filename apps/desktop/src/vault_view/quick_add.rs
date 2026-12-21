@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Small window for adding a login from the browser. No secret passes through the extension.
 
 use keycove_i18n::{t, tr};

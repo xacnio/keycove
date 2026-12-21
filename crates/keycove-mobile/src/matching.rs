@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Logins that fit a page or app, ranked by `keycove_core::matching` (shared with the extension).
 
 use crate::{Item, Result, item_of, with_vault};

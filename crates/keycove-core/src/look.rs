@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Look maths shared by every platform: accent palettes, backdrop clouds, bundled photos, the
 //! picture veil and hidden kinds. Colours are unrounded `f64`; [`Rgb::hex`] rounds to 8 bits.
 

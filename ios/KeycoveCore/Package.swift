@@ -1,4 +1,7 @@
 // swift-tools-version:5.9
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 import PackageDescription
 
 // The Rust vault (crates/keycove-mobile) as a Swift module. scripts/ios-rust.sh generates the

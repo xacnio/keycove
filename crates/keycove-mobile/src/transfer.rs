@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Import, CSV export and unlock cost. Imports are held here between [`import_open`] and
 //! [`import_commit`] so their secrets never cross to Kotlin or Swift; only counts do.
 

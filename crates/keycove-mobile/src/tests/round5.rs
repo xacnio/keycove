@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use super::serial;
 use crate::*;
 use crate::organize::{bulk_apply, delete_tag, folded_tags, import_folded_tags, moved_tag_path, rename_tag, set_folded_tags, tags_of_items, toggle_folded_tag};

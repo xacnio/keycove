@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Drive resumable upload: 1 MiB pieces, resumed from where Drive says it stands. The protocol is
 //! separate from the network ([`Transport`]) so it can be tested offline.
 

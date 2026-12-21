@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Synced vault-wide settings (never-save sites, generator history and templates, tag icons,
 //! colours, orders and made tags, excluded apps), sealed in `meta.prefs` and merged per entry.
 //!

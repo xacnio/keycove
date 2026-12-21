@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! JSON tree that wipes its text on drop. `serde_json::Value` would leave secrets in freed memory.
 
 use crate::SecretString;

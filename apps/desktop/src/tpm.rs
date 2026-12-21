@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Windows: device key wrapped by a non-exportable TPM RSA key (`device-tpm.key`), so copied
 //! device files are useless elsewhere. Unlike DPAPI, stealing the files does not steal the key.
 //! No TPM: DPAPI. Cleared TPM or moved profile: the Secret Key must be entered again.

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Profile pill and switch list, on the lock screen and sidebar when there are several profiles.
 
 use crate::theme::{self, DIM, MUTE, TEXT, icon, px, rgb};

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Detects a vault file put back to an older copy (restored backup, rewound sync, swapped file).
 //! The device's mark (vault id + write count) can only lag, so normal use never trips it.
 

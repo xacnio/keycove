@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Wi-Fi join QR code. It holds the password, so it stays folded and refolds after a while.
 
 use keycove_i18n::t;

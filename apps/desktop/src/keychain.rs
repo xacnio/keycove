@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! DPAPI equivalent for macOS and Linux: secret files are sealed with a per-device key kept
 //! in the OS keychain (Secret Service on Linux), so a copied data folder is useless elsewhere.
 

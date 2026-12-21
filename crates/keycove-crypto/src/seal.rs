@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! XChaCha20-Poly1305, 256-bit keys.
 //! Layout: `version (1) | suite (1) | nonce (24) | ciphertext | tag (16)`.
 //! Random 192-bit nonces: no cross-device counter, negligible reuse risk. Version and suite are

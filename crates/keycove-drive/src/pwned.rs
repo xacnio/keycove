@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! HIBP password range API (k-anonymity): only 5 hex digits of each SHA-1 leave the device;
 //! answers are padded. Fails at the first missing range so a partial run never says "none found".
 

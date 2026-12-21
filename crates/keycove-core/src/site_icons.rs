@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Picks which logins share a site icon (host of first address) or app icon (first app link).
 
 use crate::apps::Platform;

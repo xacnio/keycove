@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Google desktop sign-in: system browser, loopback redirect and PKCE (RFC 8252).
 
 use keycove_i18n::t;

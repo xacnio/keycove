@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 // Service worker: relays the popup, pairing window and page scripts to Keycove via the native host.
 // Secrets only pass through. Only the pairing token is stored on disk; a two-step sign-in username
 // stays in `chrome.storage.session` for a few minutes.

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! File kinds for icons and previews, by extension, then by first bytes.
 //! HEIC and TIFF need a system decoder; the desktop shows them as plain files.
 

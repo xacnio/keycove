@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Setting defaults and choices shared by every app. Each app stores them under its own keys.
 
 /// Minutes idle before the vault locks; 0 = only on leave or by hand.

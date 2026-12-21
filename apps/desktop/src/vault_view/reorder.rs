@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! List sort button, and custom order for tag lists and Favorites by dragging rows
 //! (`listing::{Sort::Custom, move_in_order}`, synced via `UnlockedVault::list_order`).
 

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Links a standalone authenticator to its login: the code moves into the login.
 
 use crate::model::{ItemKind, Overview};

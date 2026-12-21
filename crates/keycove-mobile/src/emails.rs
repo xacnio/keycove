@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Email addresses in the vault and their XposedOrNot breaches. Requests are paced to the free
 //! tier (2/s, 25/h, 100/day) and stop at the first limit.
 

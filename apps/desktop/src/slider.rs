@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Stepped slider: click, drag, or arrows / Page Up/Down / Home / End once focused.
 
 use crate::theme::{self, TEXT, accent, px, rgb};

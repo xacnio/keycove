@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Credential Exchange (FIDO CXF 1.0). iOS 26 re-encodes received `ASImportableAccount`s as CXF
 //! JSON, so the mapping lives here once. Unsupported credential types count as skipped.
 

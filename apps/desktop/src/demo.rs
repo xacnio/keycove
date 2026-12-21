@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Dev only: a sample vault for screenshots. Needs `KEYCOVE_DATA_DIR` so no real vault is touched.
 
 use keycove_core::model::{Card, CustomField, Details, FieldKind, Identity, ItemKind, Overview};

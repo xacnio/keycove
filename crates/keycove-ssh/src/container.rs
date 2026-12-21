@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! OpenSSH private key file (`PROTOCOL.key`) for key types ssh-key 0.6 can't name (it requires
 //! `name@domain` for unknown algorithms). Private section: two check ints, key type, key fields,
 //! comment, then padding 1, 2, 3… to the cipher block size.

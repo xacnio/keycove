@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! X-Wing KEM (ML-KEM-768 + X25519): secure while either half holds (harvest-now-decrypt-later).
 //! [`seal_to`]: X-Wing encap, HKDF-SHA-512 to a one-time key, then [`crate::seal`] binding the
 //! recipient key and KEM ciphertext. Layout: `version (1) | X-Wing ciphertext (1120) | sealed`.

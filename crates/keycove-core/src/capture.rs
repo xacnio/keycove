@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! "Save this login?": what to offer after a password sign-in, and saving it.
 //! One rule for the browser extension and the phones' autofill.
 

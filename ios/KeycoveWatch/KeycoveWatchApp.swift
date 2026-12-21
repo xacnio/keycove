@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 import SwiftUI
 
 /// Shows the codes the iPhone sent, computed locally. The vault stays on the iPhone.

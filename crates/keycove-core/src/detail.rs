@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! An item's detail view, row by row, the same on every app.
 //! Secret rows are masked and cleared from the clipboard after a copy.
 

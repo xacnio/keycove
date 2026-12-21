@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Certificate validity and key-match rows, read from the PEM each time it is shown.
 
 use keycove_i18n::t;

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The item editor's form, shared by every app, and building an item from it.
 //! Building starts from the original item and overwrites only what the form owns.
 

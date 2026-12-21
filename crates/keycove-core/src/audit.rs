@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Offline password audit: weak, reused and old passwords, missing 2FA.
 //! The opt-in breach check (HIBP range API) sends only the first five hex digits of each SHA-1.
 

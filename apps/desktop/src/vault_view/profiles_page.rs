@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Settings > Profiles and the sidebar switcher. Switching and adding go through the root
 //! view, which locks this vault first.
 

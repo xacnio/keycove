@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! What the app does after a round, the same on every platform. This device's other profiles
 //! are kept alongside, not a conflict. A vault that locked mid-round reports nothing.
 

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Switchable app icon for the window, tray and app. The exe's own icon stays the default.
 
 use gpui::{Image, ImageFormat};

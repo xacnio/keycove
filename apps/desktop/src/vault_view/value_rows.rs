@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Desktop rendering of an item's value rows (`keycove_core::detail::rows`).
 
 use keycove_i18n::{t, tr};

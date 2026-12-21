@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 package dev.xacnio.keycove.accessibility
 
 /** Browser address bar view ids, to tell which site a form belongs to. */

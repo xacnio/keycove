@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Item lists and category counts from `keycove_core::listing`. Whole lists cross the FFI at once.
 
 use crate::{Item, Result, item_of, organize::TagNode, with_vault};

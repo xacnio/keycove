@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Account file names (ids are 32 lowercase hex): `kc-<vault>-<device>.kcsnap` (each device's own
 //! snapshot), `-look.kclook`, `-picture.kcpic`, `-label.kclabel` (plaintext, `crate::label`) and
 //! `-blob-<sha256>.kcblob` (a sealed attachment, named by the hash of the sealed bytes, written

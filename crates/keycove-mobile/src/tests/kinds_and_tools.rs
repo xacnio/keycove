@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use crate::*;
 
 const EC_CERT: &str = include_str!("../../../keycove-cert/testdata/ec.crt");

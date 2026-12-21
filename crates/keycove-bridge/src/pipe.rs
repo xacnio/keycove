@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Host <-> app channel. Windows: named pipe carrying the user's SID, DACL for user and SYSTEM,
 //! no remote clients, first instance exclusive against squatting. Unix: 0600 socket in a 0700
 //! folder. Each end checks the other is the Keycove executable from the same folder.

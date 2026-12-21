@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Ranks the logins that fit a page or app. Shared by the extension and both phones' autofill.
 //! An https login is never offered on an http page.
 

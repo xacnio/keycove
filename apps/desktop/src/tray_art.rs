@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Tray icon: app icon when open, with a padlock badge when locked.
 
 use image::{Rgba, RgbaImage, imageops};

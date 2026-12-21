@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Turkish for renewal notifications (`keycove_core::organize::renewal_alert_text`). One entry per
 //! line: the catalog tests parse it. Turkish takes no plural after a number.
 

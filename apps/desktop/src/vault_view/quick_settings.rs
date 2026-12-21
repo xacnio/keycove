@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Quick search settings: on/off, the shortcut (recorded by pressing it) and window position.
 
 use keycove_i18n::{t, tr};

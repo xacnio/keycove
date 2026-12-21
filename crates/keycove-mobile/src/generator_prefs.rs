@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Generator history (expiring) and templates, synced with the vault. Need the vault unlocked.
 
 use crate::tools::{PasswordOptions, options_of, rules_of};

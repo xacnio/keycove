@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Auto-type into the window that was in front when the shortcut was pressed (Windows only).
 //! Explicit action only. The target must be in front again and the keys released; the foreground
 //! is rechecked before every character. Captionless full-screen and elevated targets are refused.

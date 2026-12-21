@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Plain CSV export readable by Keycove, Bitwarden, 1Password and browsers.
 //! Built in a wiping buffer. Callers confirm the master password and warn before writing it.
 

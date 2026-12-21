@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Sync providers (Google Drive here, iCloud in [`cloudkit`]), breach checks and site icons.
 //! Drive uses only the hidden app folder (`drive.appdata`) and stores sealed data. Blocking calls.
 

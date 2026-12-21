@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Sealed screen-capture allowances: only the unlocked vault can make or read one, so rewriting
 //! the app's settings files can't switch the protection off. Anything invalid means protection on.
 //!

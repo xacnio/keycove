@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Publishes logins, passkeys and codes to macOS's credential identity store (no secrets).
 //! Safari asks a provider for codes only if this store has some.
 

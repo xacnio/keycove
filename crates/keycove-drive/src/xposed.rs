@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! XposedOrNot email breach lookup; the address itself is sent (no hashed lookup). Credit required.
 //! Free tier: 2/s, 25/h, 100/day per IP; pace with [`PAUSE`] and stop at [`Error::Limited`].
 

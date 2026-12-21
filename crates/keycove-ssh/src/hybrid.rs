@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! `ssh-mldsa44-ed25519` (draft-ietf-sshm-composite-sigs, OpenSSH 10.6+): holds if either half does.
 //! Public: ML-DSA (1312) || Ed25519 (32). Private: the two 32-byte seeds, ML-DSA first.
 //! Signature: both sign `M' = Prefix || Label || 0 || SHA-512(M)` (ML-DSA with Label as context);

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Linux shortcut. Wayland goes through the GlobalShortcuts portal, where the desktop has the
 //! last word on the keys ([`status`]) and doesn't share the focused window. X11 uses `XGrabKey`
 //! on the root window and `_NET_ACTIVE_WINDOW`.

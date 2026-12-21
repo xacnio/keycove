@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Tag tree, archive, renewal reminders and multi-select (see `keycove_core::organize`).
 
 use super::item_pick::ItemPick;

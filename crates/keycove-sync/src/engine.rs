@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Sync rounds, shared by every platform and provider. Blocking: run off the UI thread.
 //! Version-5 snapshots reference blobs; a device writes v5 only once every peer's latest is v5,
 //! else v4 with files inline ([`SyncState::snapshot_version`]).

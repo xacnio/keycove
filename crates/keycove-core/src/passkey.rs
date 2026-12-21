@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! WebAuthn passkeys signed by Keycove itself: one ES256 key pair per site and account.
 //! The private key never leaves the vault. Legacy Kaspersky imports keep the data as custom fields.
 

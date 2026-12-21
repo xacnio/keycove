@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Device-local profile prefs that reveal vault contents (e.g. tags), so sealed with the vault key.
 //! JSON in [`FILE`]; unknown fields are kept for newer apps.
 

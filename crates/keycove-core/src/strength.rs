@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Password strength estimated from real patterns (words, years, walks, repeats), not pool size.
 //! Works on a wiped scratch copy and keeps no other copies, unlike zxcvbn.
 

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Item lists shared by every app: category membership, search, sort order and counts.
 //! Search needs every word, folded. Secrets and notes are never searched (not decrypted for lists).
 

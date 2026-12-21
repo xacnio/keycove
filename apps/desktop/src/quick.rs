@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Quick search: a global-shortcut window to copy or auto-type a login, then return focus.
 //! Logins matching the pressed-in window's app or page come first.
 

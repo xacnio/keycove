@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Links a standalone authenticator to its login (`keycove_core::linking`).
 
 use crate::{Item, KeycoveError, Result, item_of, parse_id, with_vault};

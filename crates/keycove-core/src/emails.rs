@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Every email address in the vault with the items that use it, for the "Email addresses" page.
 
 use crate::id::ItemId;

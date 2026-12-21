@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Lock screen. Nothing of the vault is drawn behind: the app is sketched in blurred shapes.
 
 use crate::theme::{self, px};

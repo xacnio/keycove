@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Account Secret Key: 128 random bits mixed into key derivation, kept on devices and the
 //! Emergency Kit, never in the synced vault. Text: `K1-` + 28 Crockford base32 chars in groups
 //! of four, encoding 16 key bytes plus one checksum byte so typos fail before an expensive unlock.

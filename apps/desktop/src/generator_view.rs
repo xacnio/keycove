@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Password generator page. Fits the window without scrolling; tiles open the rest in a sheet.
 
 use keycove_i18n::{t, tr};

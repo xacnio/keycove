@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Rounds between real vaults through an in-memory account.
 
 use crate::engine::{self, LocalLook};

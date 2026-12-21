@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Draws site icons. Stored re-encoded as small PNGs inside the sealed overview; SVG is refused.
 
 use crate::theme::{self, px};

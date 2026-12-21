@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Email addresses in the vault, the items using them, and optional XposedOrNot breach checks.
 
 use super::{Category, VaultView};

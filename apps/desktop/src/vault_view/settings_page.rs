@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Settings: security timers, importing from other managers, changing the master password.
 
 use keycove_i18n::{t, tr};

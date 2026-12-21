@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Turkish for password analysis. Shared texts match the phones' `strings_tools.xml`.
 
 pub(crate) const ENTRIES: &[(&str, &str)] = &[

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Random passwords from the OS CSPRNG, built directly in protected memory.
 
 use keycove_i18n::t;

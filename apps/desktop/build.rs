@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Embeds the exe icon, switchable app icons (`assets/app-icons`) and build info for About.
 
 use std::fmt::Write as _;

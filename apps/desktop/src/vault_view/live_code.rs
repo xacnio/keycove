@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! One-time code with a smooth countdown. Own view, so it redraws every frame without
 //! redrawing the vault view, which ticks once a second.
 

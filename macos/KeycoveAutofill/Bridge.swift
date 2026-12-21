@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 import Foundation
 
 /// Connection to the running app's AutoFill socket in the App Group folder. Same messages as the browser

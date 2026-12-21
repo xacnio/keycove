@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! SSH agent requests. Keys are listed once the vault and section are open; each signature asks.
 
 use keycove_i18n::{t, tr};

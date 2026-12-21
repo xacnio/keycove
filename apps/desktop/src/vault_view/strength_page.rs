@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Argon2id cost setting. Stored in the vault header, so every device derives with it.
 
 use super::VaultView;

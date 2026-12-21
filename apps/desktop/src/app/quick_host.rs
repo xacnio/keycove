@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Main window's side of quick search: listens for the shortcut and unlocks for the window.
 
 use super::{Keycove, Phase};

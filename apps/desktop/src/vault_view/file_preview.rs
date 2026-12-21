@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! In-memory file preview (images, PDF, text). Decrypted bytes never touch disk and are
 //! dropped when the selection changes.
 

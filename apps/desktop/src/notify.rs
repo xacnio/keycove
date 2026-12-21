@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Renewal reminders as system notifications. Alerts carry counts and generic words only,
 //! never item titles, usernames or sites.
 

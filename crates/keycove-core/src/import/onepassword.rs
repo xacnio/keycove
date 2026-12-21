@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! 1Password `.1pux` exports (a ZIP with `export.data` JSON and `files/<documentId>__<name>`).
 //! Every category is kept; unknown fields become custom fields. Trashed items are skipped.
 

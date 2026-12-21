@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! The open vault: sidebar, item list, details, authenticator grid and generator.
 
 use keycove_i18n::{t, tr};

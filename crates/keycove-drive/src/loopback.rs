@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! One-shot loopback redirect server (RFC 8252). Answers everything, takes the first request the
 //! caller accepts and ignores the rest (favicons, port probes, stray redirects).
 

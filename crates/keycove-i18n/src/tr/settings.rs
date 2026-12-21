@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Turkish for settings texts.
 
 pub(crate) const ENTRIES: &[(&str, &str)] = &[

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Resets this computer's vault data, or swaps in another vault from the synced account.
 
 use keycove_i18n::t;

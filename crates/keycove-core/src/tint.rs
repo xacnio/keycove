@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Item-derived colours (title hue, card background), shared so every app tints alike.
 
 /// The hues a title can get, spread around the wheel (0.0 – 1.0).

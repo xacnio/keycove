@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Items split into [`Overview`] (decrypted at unlock, for lists and matching) and [`Details`]
 //! (secrets, decrypted per item and wiped). Unknown fields round-trip through `extra`.
 

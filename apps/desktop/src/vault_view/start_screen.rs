@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Where the vault opens after unlock: a chosen list or the last place, both device-local.
 //! Keys: `all`, `fav`, `kind:<id>` (`kind:otp` is Authenticator), `archive`, `trash`,
 //! `generator`, `audit`, `emails`, `tag:<path>`, and `last` for the setting.

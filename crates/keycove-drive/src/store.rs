@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Provider sign-in and session restore for the desktop. Provider API: `keycove_sync::Store`.
 
 use crate::AuthError;

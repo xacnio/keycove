@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Card networks (IIN ranges) and issuers (`data/cards.bin`, from `scripts/build_card_data.py`).
 //! Offline: nothing about a card leaves the device.
 

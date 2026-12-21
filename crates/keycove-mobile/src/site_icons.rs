@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Missing login icons: borrowed from a login on the same host, fetched from the site itself (when
 //! enabled, no icon service), or for app-only logins from the installed app or the App Store.
 //! Icons are shrunk to small PNGs and synced. The vault is never held during a fetch.

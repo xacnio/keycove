@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Argon2id cost levels offered by every app. The level is stored in the vault header.
 
 use keycove_crypto::KdfParams;

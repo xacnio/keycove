@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Separate vaults on one phone (`keycove_core::profiles`). `root` is the app's data folder.
 //! To switch: lock, [`switch_profile`], then `start` with the profile's `folder`.
 

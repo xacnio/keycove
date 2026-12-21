@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! `testdata/` certificates and keys were made with openssl for these tests only.
 
 use super::*;

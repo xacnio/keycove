@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Sets up this device from an existing vault in the sync account or a backup file.
 
 use keycove_i18n::{t, tr};

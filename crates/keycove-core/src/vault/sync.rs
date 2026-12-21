@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Vault sync through sealed snapshots: any transport only ever carries ciphertext.
 //!
 //! ```text

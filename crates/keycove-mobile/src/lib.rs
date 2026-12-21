@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Vault API for the Keycove phone apps. One process-wide vault shared by the app, autofill and
 //! accessibility services. Secrets cross to Kotlin/Swift only when shown, copied or filled.
 

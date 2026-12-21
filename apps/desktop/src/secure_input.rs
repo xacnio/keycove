@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Master password field backed by [`SecretBytes`]; text reaches GPUI only per character while
 //! revealed. Hidden: no copy/cut and word jumps go to the ends, as in Windows password boxes.
 

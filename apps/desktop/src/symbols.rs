@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Symbol picker for generated passwords. Some sites reject quotes, slashes or URL-breaking chars.
 
 use keycove_i18n::{t, tr};

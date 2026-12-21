@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Native messaging host: relays the extension's stdin/stdout messages to the running app over
 //! the bridge pipe (Unix socket on macOS/Linux). Holds no keys; every frame is wiped once relayed.
 

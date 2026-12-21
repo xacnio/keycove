@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Reads other password managers' exports: Kaspersky (text and `.edb`), browser/manager CSV,
 //! otpauth lists, Bitwarden, 1Password, KeePass and Credential Exchange. Input stays in
 //! protected memory; values copy straight into [`SecretString`]s.

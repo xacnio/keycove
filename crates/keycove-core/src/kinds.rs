@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Kinds kept as named values (servers, SSH keys, wallets, API keys, licences, Wi-Fi). Username,
 //! password and address stay in their usual fields; the rest live in `Details::values`.
 

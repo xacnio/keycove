@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Generator history and templates, kept in the vault's synced prefs.
 
 use keycove_i18n::{t, tr};

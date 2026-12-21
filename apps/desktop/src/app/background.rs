@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Tray icon, close-to-tray and requests from the tray or a second launch.
 
 use super::{Keycove, Phase};

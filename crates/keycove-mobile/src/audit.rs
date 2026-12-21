@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Security audit: weak, reused, old, missing-2FA and breached passwords.
 //! The breach check sends only the first five hex digits of each SHA-1 to HIBP's range API.
 

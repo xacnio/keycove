@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Vault label: masked profile name and colour, so a joining device can tell vaults apart.
 //! Plaintext JSON readable without the vault key (`names::label`); the name is masked before
 //! upload so the account never holds it whole. Last writer wins.

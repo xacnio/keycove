@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Vault-free helpers: card info, Wi-Fi codes, certificates, SSH keys, BIP39 phrases, generator.
 
 use crate::{KeycoveError, Result};

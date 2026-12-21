@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! "Save this login?" after an autofill sign-in. Same rules on both phones and the desktop bridge.
 
 use crate::{KeycoveError, Result, with_vault};

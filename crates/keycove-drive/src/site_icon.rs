@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Icons are re-encoded as small PNGs inside the sealed overview, so no file outside the vault
 //! reveals its sites. SVG (can carry scripts) is never accepted.
 

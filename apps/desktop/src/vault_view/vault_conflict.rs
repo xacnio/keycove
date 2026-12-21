@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+
 //! Another vault in the synced account: sync stops until the user picks one. Each vault syncs
 //! its own `kc-<vault id>-…` files, so two would never see each other (e.g. after a reset).
 

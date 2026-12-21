@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Embeds the Google OAuth client and CloudKit token from `.env`, XOR-masked with a per-build pad
 //! so `strings` finds nothing. Obfuscation only: desktop client secrets are public anyway (PKCE).
 

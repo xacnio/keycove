@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Alperen Çetin (xacnio)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Kaspersky Password Manager `.edb` vault backups (SQLite), opened with the main password.
 //! Format of KPM 26.0:
 //! key = PBKDF2-HMAC-SHA256(password, `CryptoInfo.salt`, `rounds`, 32); each value is base64 of
