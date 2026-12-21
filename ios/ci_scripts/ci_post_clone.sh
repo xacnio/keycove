@@ -1,8 +1,9 @@
 #!/bin/sh
 # Xcode Cloud post-clone: generate the Xcode project (XcodeGen) and build the Rust vault.
 # Secret env vars (App Store Connect › Xcode Cloud):
-#   KEYCOVE_GOOGLE_CLIENT_ID, KEYCOVE_GOOGLE_CLIENT_SECRET, KEYCOVE_CLOUDKIT_API_TOKEN  read by keycove-drive's build.rs
-#   GOOGLE_IOS_CLIENT_ID_PREFIX (Google sign-in), KEYCOVE_CLOUDKIT_ENV (optional, default production)
+#   GOOGLE_IOS_CLIENT_ID_PREFIX (Google sign-in)
+# The iOS build embeds neither the desktop Google client nor the CloudKit Web Services token: it signs
+# in to Google with its own client and uses CloudKit directly.
 set -eu
 cd "$CI_PRIMARY_REPOSITORY_PATH"
 

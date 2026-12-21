@@ -5,7 +5,7 @@
 //! Apple rotates the web auth token on every response; the newest one is kept.
 
 use crate::loopback::{WAIT, param};
-use crate::{AuthError, agent, body, unmask, urlencode};
+use crate::{AuthError, agent, body, urlencode};
 use keycove_core::SecretString;
 use keycove_sync::{Error, Provider, RemoteFile, Result, Store};
 use serde::{Deserialize, Serialize};
@@ -25,11 +25,11 @@ pub const SCHEME: &str = "cloudkit-icloud.dev.xacnio.keycove";
 const NEXT_TOKEN: &str = "X-Apple-CloudKit-Web-Auth-Token";
 
 pub(crate) fn configured() -> bool {
-    !crate::CLOUDKIT_TOKEN_MASKED.is_empty()
+    crate::CLOUDKIT_TOKEN.1 != 0
 }
 
-fn api_token() -> Zeroizing<String> {
-    unmask(&crate::CLOUDKIT_TOKEN_PAD, &crate::CLOUDKIT_TOKEN_MASKED)
+pub(crate) fn api_token() -> Zeroizing<String> {
+    crate::reveal(crate::CLOUDKIT_TOKEN)
 }
 
 #[derive(Serialize, Deserialize)]

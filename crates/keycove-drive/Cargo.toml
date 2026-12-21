@@ -7,11 +7,13 @@ license.workspace = true
 publish.workspace = true
 
 [features]
-default = ["aws-lc"]
+default = ["aws-lc", "google-client"]
 # aws-lc-rs: rustls' provider with the hybrid post-quantum key exchange (X25519MLKEM768).
 aws-lc = ["rustls/aws_lc_rs", "rustls/prefer-post-quantum"]
 # ring: no extra build tools, for the phones (Android NDK, iOS).
 ring = ["rustls/ring"]
+# Embeds the Google OAuth client from `.env`; the desktop signs in with it, the phones through the system.
+google-client = []
 
 [dependencies]
 keycove-sync.workspace = true

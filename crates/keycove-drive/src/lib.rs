@@ -7,6 +7,7 @@
 pub mod cloudkit;
 pub mod favicon;
 mod loopback;
+mod mask;
 mod oauth;
 pub mod pwned;
 mod resumable;
@@ -42,22 +43,35 @@ pub(crate) struct ClientId {
     pub(crate) secret: Zeroizing<String>,
 }
 
-/// `black_box` keeps the optimiser from folding the two constant arrays into the plain text.
-fn unmask(pad: &[u8], masked: &[u8]) -> Zeroizing<String> {
-    let pad = std::hint::black_box(pad);
-    let bytes: Zeroizing<Vec<u8>> = Zeroizing::new(pad.iter().zip(masked).map(|(key, byte)| key ^ byte).collect());
+/// One value of the build's blob, `(offset, length)` from `credentials.rs`. `black_box` keeps the
+/// optimiser from working the constants out at compile time.
+fn reveal(part: (usize, usize)) -> Zeroizing<String> {
+    reveal_from(*std::hint::black_box(&SEED), std::hint::black_box(&BLOB[..]), part)
+}
+
+fn reveal_from(parts: [u64; 2], blob: &[u8], (offset, len): (usize, usize)) -> Zeroizing<String> {
+    let seed = mask::seed(parts);
+    let order = mask::order(seed, blob.len());
+    let mut stream = mask::Stream::new(seed);
+    let mut bytes = Zeroizing::new(Vec::with_capacity(len));
+    for index in 0..offset + len {
+        let key = stream.next() as u8;
+        if index >= offset {
+            bytes.push(blob[order[index]] ^ key);
+        }
+    }
     Zeroizing::new(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 pub(crate) fn client() -> Option<ClientId> {
     configured().then(|| ClientId {
-        id: unmask(&CLIENT_ID_PAD, &CLIENT_ID_MASKED),
-        secret: unmask(&CLIENT_SECRET_PAD, &CLIENT_SECRET_MASKED),
+        id: reveal(CLIENT_ID),
+        secret: reveal(CLIENT_SECRET),
     })
 }
 
 pub(crate) fn configured() -> bool {
-    !CLIENT_ID_MASKED.is_empty()
+    CLIENT_ID.1 != 0
 }
 
 /// Store it encrypted (DPAPI on Windows).
@@ -692,9 +706,23 @@ mod tests {
             Ok(expected) if configured() => assert_eq!(client().unwrap().id.as_str(), expected),
             _ => {}
         }
-        let pad = [0x5a, 0x01, 0xff];
-        let masked: Vec<u8> = b"abc".iter().zip(pad).map(|(byte, key)| byte ^ key).collect();
-        assert_eq!(unmask(&pad, &masked).as_str(), "abc");
+        match std::env::var("KEYCOVE_CLOUDKIT_API_TOKEN") {
+            Ok(expected) if cloudkit::configured() => assert_eq!(cloudkit::api_token().as_str(), expected),
+            _ => {}
+        }
+        // Masked the way build.rs does: "abc" after two filler bytes, then one more.
+        let parts = [0x0123_4567_89ab_cdef, 0x0fed_cba9_8765_4321];
+        let seed = mask::seed(parts);
+        let plain = b"xyabcz";
+        let order = mask::order(seed, plain.len());
+        let mut stream = mask::Stream::new(seed);
+        let mut blob = vec![0u8; plain.len()];
+        for (index, byte) in plain.iter().enumerate() {
+            blob[order[index]] = byte ^ stream.next() as u8;
+        }
+        assert_ne!(&blob[2..5], b"abc");
+        assert_eq!(reveal_from(parts, &blob, (2, 3)).as_str(), "abc");
+        assert_eq!(reveal_from(parts, &blob, (2, 0)).as_str(), "");
     }
 
     #[test]
