@@ -10,19 +10,17 @@ struct KeycoveWatchApp: App {
 
     var body: some Scene {
         WindowGroup {
-            NavigationView {
-                CodeList()
-            }
-            .environmentObject(store)
-            .tint(store.accent)
-            .preferredColorScheme(.dark)
+            CodeList()
+                .environmentObject(store)
+                .tint(store.accent)
+                .preferredColorScheme(.dark)
         }
     }
 }
 
 struct CodeList: View {
     @EnvironmentObject private var store: CodeStore
-    @State private var opened: String? = CodeList.openAtLaunch
+    @State private var path: [String] = CodeList.openAtLaunch.map { [$0] } ?? []
 
     /// Debug only: `-KeycoveOpen <id>` opens that code at launch (simulator testing).
     private static var openAtLaunch: String? {
@@ -34,6 +32,18 @@ struct CodeList: View {
     }
 
     var body: some View {
+        NavigationStack(path: $path) {
+            content
+                .navigationDestination(for: String.self) { id in
+                    if let code = store.codes.first(where: { $0.id == id }) {
+                        CodeDetail(code: code)
+                    }
+                }
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
         Group {
             if store.codes.isEmpty {
                 EmptyCodes()
@@ -44,7 +54,7 @@ struct CodeList: View {
                         // The heading keeps the first code clear of the clock.
                         Section(header: Text("Keycove").font(.footnote).foregroundColor(store.accent)) {
                             ForEach(store.codes) { code in
-                                NavigationLink(destination: CodeDetail(code: code), tag: code.id, selection: $opened) {
+                                NavigationLink(value: code.id) {
                                     CodeRow(code: code, now: context.date)
                                 }
                             }

@@ -364,7 +364,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
             switch identifier.type {
             case .domain: site = identifier.identifier
             case .URL: site = URL(string: identifier.identifier)?.host == nil ? nil : identifier.identifier
-            @unknown default: site = nil
+            default: site = nil
             }
             if let site, !site.isEmpty, !sites.contains(site) { sites.append(site) }
         }
