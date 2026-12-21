@@ -1,0 +1,106 @@
+<!doctype html>
+<!-- Copyright (C) 2026 Alperen Çetin (xacnio)
+     SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0 -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Keycove — coming soon</title>
+  <meta name="description" content="Keycove is a password manager with no account and no servers. Coming soon.">
+  <meta name="theme-color" content="#0b0b10">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='10' y1='10' x2='54' y2='54' gradientUnits='userSpaceOnUse'%3E%3Cstop offset='0' stop-color='%23B4ACFF'/%3E%3Cstop offset='.36' stop-color='%237262FF'/%3E%3Cstop offset='.72' stop-color='%23B462FF'/%3E%3Cstop offset='1' stop-color='%23D7ACFF'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M21 10H42V20H34L24 30V40H10V21Z M43 54H22V44H30L40 34V24H54V43Z' fill='url(%23g)'/%3E%3C/svg%3E">
+  <link rel="preload" href="fonts/sora-600.woff2" as="font" type="font/woff2" crossorigin>
+  <style>
+    @font-face { font-family: "Sora"; font-weight: 400; font-display: swap; src: url("fonts/sora-400.woff2") format("woff2"); }
+    @font-face { font-family: "Sora"; font-weight: 600; font-display: swap; src: url("fonts/sora-600.woff2") format("woff2"); }
+
+    :root { color-scheme: dark; --bg: #0b0b10; --text: #ededf0; --dim: #9b9aab; --accent: #a99fff; }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body {
+      margin: 0; background: var(--bg); color: var(--text); overflow: hidden;
+      font-family: "Sora", "Segoe UI", system-ui, sans-serif;
+      display: grid; place-items: center; text-align: center;
+    }
+
+    /* Background: slow drifting glows, a faint grid and grain. */
+    .glow { position: fixed; inset: -20%; z-index: -3; filter: blur(80px); opacity: .55; }
+    .glow i { position: absolute; border-radius: 50%; animation: drift 26s ease-in-out infinite alternate; }
+    .glow i:nth-child(1) { width: 46vmax; height: 46vmax; left: 18%; top: 8%; background: radial-gradient(circle, #6a58ff 0%, transparent 65%); }
+    .glow i:nth-child(2) { width: 40vmax; height: 40vmax; right: 12%; top: 30%; background: radial-gradient(circle, #a856ff 0%, transparent 65%); animation-duration: 32s; animation-delay: -8s; }
+    .glow i:nth-child(3) { width: 34vmax; height: 34vmax; left: 34%; bottom: 0; background: radial-gradient(circle, #2f6bff 0%, transparent 65%); opacity: .6; animation-duration: 38s; animation-delay: -16s; }
+    @keyframes drift {
+      0%   { transform: translate(0, 0) scale(1); }
+      50%  { transform: translate(6vmax, -4vmax) scale(1.12); }
+      100% { transform: translate(-5vmax, 5vmax) scale(.94); }
+    }
+    .grid {
+      position: fixed; inset: 0; z-index: -2;
+      background-image:
+        linear-gradient(rgba(255,255,255,.035) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255,255,255,.035) 1px, transparent 1px);
+      background-size: 56px 56px;
+      -webkit-mask-image: radial-gradient(ellipse 70% 60% at 50% 45%, #000 20%, transparent 75%);
+              mask-image: radial-gradient(ellipse 70% 60% at 50% 45%, #000 20%, transparent 75%);
+    }
+    .grain {
+      position: fixed; inset: 0; z-index: -1; opacity: .07; pointer-events: none;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    }
+
+    main { padding: 24px; animation: rise 1.1s cubic-bezier(.2,.7,.2,1) both; }
+    @keyframes rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+
+    .logo { width: 132px; height: 132px; display: block; margin: 0 auto 30px; filter: drop-shadow(0 18px 50px rgba(114, 98, 255, .45)); }
+    .name { font-weight: 600; font-size: 15px; letter-spacing: .42em; text-transform: uppercase; color: var(--dim); margin: 0 0 10px; padding-left: .42em; }
+    h1 {
+      margin: 0; font-weight: 600; font-size: clamp(64px, 14vw, 148px); line-height: 1; letter-spacing: -.04em;
+      background: linear-gradient(100deg, #d7d2ff 0%, #a99fff 30%, #b462ff 55%, #d7acff 75%, #d7d2ff 100%);
+      background-size: 220% 100%;
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+      animation: sheen 9s linear infinite;
+    }
+    @keyframes sheen { to { background-position: -220% 0; } }
+    .tag { margin: 22px auto 0; max-width: 30em; text-wrap: balance; color: var(--dim); font-size: 15.5px; line-height: 1.65; }
+
+    footer { position: fixed; bottom: 22px; left: 0; right: 0; font-size: 13px; color: #6e6d7e; }
+    footer a { color: var(--dim); text-decoration: none; }
+    footer a:hover { color: var(--accent); }
+    footer span { margin: 0 10px; opacity: .5; }
+
+    @media (prefers-reduced-motion: reduce) {
+      .glow i, h1, main { animation: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="glow" aria-hidden="true"><i></i><i></i><i></i></div>
+  <div class="grid" aria-hidden="true"></div>
+  <div class="grain" aria-hidden="true"></div>
+
+  <main>
+    <svg class="logo" viewBox="0 0 512 512" role="img" aria-label="Keycove logo">
+      <defs>
+        <clipPath id="tile"><rect width="512" height="512" rx="112"/></clipPath>
+        <linearGradient id="field" gradientUnits="userSpaceOnUse" x1="51" y1="52" x2="456" y2="490"><stop offset="0" stop-color="#20202D"/><stop offset="0.39" stop-color="#161621"/><stop offset="1" stop-color="#0D0D14"/></linearGradient>
+        <linearGradient id="current" gradientUnits="userSpaceOnUse" x1="10" y1="10" x2="54" y2="54"><stop offset="0" stop-color="#B4ACFF"/><stop offset="0.36" stop-color="#7262FF"/><stop offset="0.72" stop-color="#B462FF"/><stop offset="1" stop-color="#D7ACFF"/></linearGradient>
+        <linearGradient id="edge" gradientUnits="userSpaceOnUse" x1="23" y1="23" x2="485" y2="481"><stop offset="0" stop-color="#45405E"/><stop offset="0.54" stop-color="#282838"/><stop offset="1" stop-color="#1D1B29"/></linearGradient>
+      </defs>
+      <g clip-path="url(#tile)">
+        <rect width="512" height="512" fill="url(#field)"/>
+        <rect x="3" y="3" width="506" height="506" rx="109" fill="none" stroke="url(#edge)" stroke-width="6"/>
+        <g transform="translate(32 32) scale(7)">
+          <path d="M21 10H42V20H34L24 30V40H10V21Z M43 54H22V44H30L40 34V24H54V43Z" fill="url(#current)"/>
+        </g>
+      </g>
+    </svg>
+    <p class="name">Keycove</p>
+    <h1>Soon</h1>
+    <p class="tag">A password manager with no account and no servers. Your vault stays on your devices.</p>
+  </main>
+
+  <footer>
+    <a href="privacy/">Privacy</a><span>·</span><a href="mailto:keycove@xacnio.dev">keycove@xacnio.dev</a>
+  </footer>
+</body>
+</html>
