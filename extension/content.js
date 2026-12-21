@@ -1,15 +1,12 @@
 // Copyright (C) 2026 Alperen Çetin (xacnio)
 // SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 
-// Page script: Keycove button and menu in login and code fields, filling, and handing typed logins to
-// Keycove. The UI is in a closed shadow root and reacts only to trusted clicks. Secrets are dropped after use.
+// Page script: the Keycove button and menu in login and code fields, filling, and offering typed
+// logins to save. The UI lives in a closed shadow root and reacts only to trusted input.
 
 (() => {
-  // HTML only: XML, feeds and standalone SVG have no forms and cannot host the button.
   if (!(document instanceof HTMLDocument) || !(document.documentElement instanceof HTMLElement)) return;
 
-  // One script per extension run. After a reload the old one loses `chrome.runtime.id` and a new
-  // one is injected beside it.
   const run = chrome.runtime.id + ":" + chrome.runtime.getManifest().version;
   if (window.__keycove === run) return;
   window.__keycove = run;
@@ -30,7 +27,6 @@
     return reply?.same === true;
   }
 
-  /** False once the extension reloads. */
   const connected = () => {
     try {
       return Boolean(chrome.runtime?.id);
@@ -55,15 +51,11 @@
     }
   }
 
-  /** Stands down after an extension reload; a fresh script takes over. */
   function retire() {
     retired = true;
     host?.remove();
   }
   let retired = false;
-
-  // ---------------------------------------------------------------------------------------
-  // Fields
 
   // Hand copy of `crates/keycove-core/src/forms.rs` (`classify` and its word lists): keep in sync.
   const CODE_WORDS = [
@@ -85,7 +77,6 @@
 
   const anyWord = (described, words) => words.some((word) => described.includes(word));
 
-  /** "username", "password", "code" or "other", as `forms::classify`. */
   function classify(described) {
     described = described.toLowerCase();
     const notSearch = !anyWord(described, NOT_USERNAME_WORDS);
@@ -124,7 +115,6 @@
     return [...root.querySelectorAll("input[type=password]")].filter(visible);
   }
 
-  /** The username field that belongs to a password field (or a lone username step). */
   function usernameFor(password) {
     const scope = password?.form || document;
     const inputs = [...scope.querySelectorAll("input")].filter((el) => textual(el) && visible(el) && !isOtpField(el));
@@ -139,7 +129,6 @@
     );
   }
 
-  /** What kind of field this is, for the menu: "login", "new-password", "otp" or null. */
   function roleOf(el) {
     if (!(el instanceof HTMLInputElement) || !visible(el)) return null;
     if (el.type === "password") return el.autocomplete === "new-password" ? "new-password" : "login";
@@ -171,11 +160,11 @@
     (password || username)?.focus({ preventScroll: true });
   }
 
-  // ---------------------------------------------------------------------------------------
-  // UI
-
   const host = document.createElement("keycove-ui");
-  host.style.cssText = "all: initial; position: fixed; inset: 0 auto auto 0; z-index: 2147483647; pointer-events: none;";
+  // Inline !important beats the page's style sheets (`keycove-ui { opacity: 0 !important }`).
+  host.style.cssText =
+    "all: initial !important; position: fixed !important; inset: 0 auto auto 0 !important; z-index: 2147483647 !important; " +
+    "pointer-events: none !important; opacity: 1 !important; visibility: visible !important; display: block !important;";
   const shadow = host.attachShadow({ mode: "closed" });
   shadow.innerHTML = `<style>
     :host { all: initial; }
@@ -241,7 +230,6 @@
     menu.style.bottom = fitsBelow ? "auto" : `${innerHeight - rect.top + 6}px`;
   }
 
-  // Pages move fields after they appear: follow the field every frame while the button shows.
   let tracking = 0;
   let lastRect = "";
 
@@ -378,15 +366,46 @@
     });
   }
 
+  // Clickjacking guard: a page can hide the button and menu or cover them while clicks pass through.
+  // A click counts only after IntersectionObserver v2 has seen the element fully visible for a moment.
+  const SEEN_FOR_MS = 300;
+  const visibleSince = new Map();
+  const watcher =
+    typeof IntersectionObserverEntry !== "undefined" && "isVisible" in IntersectionObserverEntry.prototype
+      ? new IntersectionObserver(
+          (entries) => {
+            for (const entry of entries) {
+              if (entry.isVisible) {
+                if (!visibleSince.has(entry.target)) visibleSince.set(entry.target, performance.now());
+              } else {
+                visibleSince.delete(entry.target);
+              }
+            }
+          },
+          { trackVisibility: true, delay: 100, threshold: [0, 1] },
+        )
+      : null;
+  watcher?.observe(button);
+  watcher?.observe(menu);
+
+  function plainlyShown(el) {
+    if (!watcher) {
+      const style = getComputedStyle(host);
+      return Number(style.opacity) === 1 && style.visibility === "visible" && style.filter === "none";
+    }
+    const since = visibleSince.get(el);
+    return since !== undefined && performance.now() - since >= SEEN_FOR_MS;
+  }
+
   button.addEventListener("mousedown", (event) => event.preventDefault());
   button.addEventListener("click", (event) => {
-    if (!event.isTrusted) return;
+    if (!event.isTrusted || !plainlyShown(button)) return;
     if (menu.style.display === "block") menu.style.display = "none";
     else openMenu();
   });
   menu.addEventListener("mousedown", (event) => event.preventDefault());
   menu.addEventListener("click", (event) => {
-    if (!event.isTrusted) return;
+    if (!event.isTrusted || !plainlyShown(menu)) return;
     const action = event.target.closest("[data-act]")?.dataset.act;
     if (action === "unlock") {
       send({ op: "unlock" });
@@ -398,14 +417,14 @@
     if (id) choose(id);
   });
   menu.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && event.target.dataset?.id) choose(event.target.dataset.id);
+    if (!event.isTrusted) return;
+    if (event.key === "Enter" && event.target.dataset?.id && plainlyShown(menu)) choose(event.target.dataset.id);
     if (event.key === "Escape") {
       menu.style.display = "none";
       field?.focus();
     }
   });
 
-  // Keycove's logins or codes for this page, re-asked once in a while rather than on every focus.
   const known = { list: { at: 0, reply: null }, codeList: { at: 0, reply: null } };
 
   function whatIsKnown(kind) {
@@ -417,13 +436,11 @@
     return known[op].reply;
   }
 
-  /** Room for the button: it sits inside the field, so a small box (one digit of a code) gets none. */
   function roomy(el) {
     const rect = el.getBoundingClientRect();
     return rect.width >= 110 && rect.height >= 26 && !(el.maxLength > 0 && el.maxLength <= 2);
   }
 
-  /** A login or code for this page, or a locked app to open. */
   function worthShowing(reply, kind) {
     if (reply.error) return reply.error === "locked";
     return reply.items.length > 0;
@@ -443,8 +460,6 @@
         if (el !== host) hideAll();
         return;
       }
-      // New-password fields (or a form with several) always offer the generator; elsewhere the button
-      // shows only when Keycove has something for this page.
       const makesPassword = kind === "new-password" || (kind === "login" && el.type === "password" && passwordFields(el.form || document).length > 1);
       if (!makesPassword) {
         hideAll();
@@ -473,9 +488,8 @@
   addEventListener("scroll", place, true);
   addEventListener("resize", place);
 
-  // ---------------------------------------------------------------------------------------
-  // Filling by itself: only when turned on in Keycove, with the first login here that allows it. Fills only empty,
-  // visible fields, without moving focus. Never sign-up or password change forms.
+  // Fill on page load: only when turned on in Keycove, only empty and plainly visible fields, never
+  // sign-up or password change forms.
 
   const autoFilled = new WeakSet();
   let autoPage = "";
@@ -484,26 +498,23 @@
   let autoBusy = false;
   let autoTimer = 0;
 
-  /** The username field of a page that asks for the username first, with no password field. */
   function loneUsername() {
     const inputs = [...document.querySelectorAll("input")].filter((el) => textual(el) && visible(el) && !isOtpField(el));
     const named = inputs.filter(
       (el) =>
         /\busername\b|\bemail\b/.test(el.autocomplete) ||
-        // A search box named "q" says nothing `forms.rs` knows; it is still no username.
         ((el.type === "email" || kindOf(el) === "username") &&
           !anyWord(describe(el).toLowerCase(), NOT_USERNAME_WORDS) &&
           !/\bq\b/i.test(describe(el))),
     );
     if (named.length !== 1) return null;
     const field = named[0];
-    // Alone in its form: a newsletter box next to other fields is not a sign-in step.
     const scope = field.form || document;
     const others = [...scope.querySelectorAll("input")].filter((el) => el !== field && textual(el) && visible(el));
     return others.length === 0 ? field : null;
   }
 
-  /** Stricter than `visible`: on the page and not in anything transparent or hidden (harvesting forms). */
+  /** Stricter than `visible`, against hidden harvesting forms. */
   function plainlyVisible(el) {
     if (!el || !visible(el)) return false;
     if (el.checkVisibility && !el.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true })) {
@@ -523,14 +534,12 @@
     const username = password ? usernameFor(password) : loneUsername();
     if ((password && !plainlyVisible(password)) || (username && !plainlyVisible(username))) return {};
     const open = (el) => (el && !el.value && !autoFilled.has(el) ? el : null);
-    // `typed`: a username already in the field, from the user or the page.
     return { username: open(username), password: open(password), typed: username?.value || "" };
   }
 
   async function autoFill() {
     if (retired || autoStopped || autoBusy || document.visibilityState !== "visible") return;
     if (location.href !== autoPage) {
-      // A new page in a single-page site: ask again.
       autoPage = location.href;
       autoStopped = false;
       autoAsks = 0;
@@ -542,11 +551,9 @@
     const reply = await send({ op: "autofill" });
     autoBusy = false;
     if (reply.error) {
-      // No single login allows it, or Keycove is locked: stay quiet on this page.
       autoStopped = true;
       return;
     }
-    // Fields may have changed while Keycove answered: look again, still only empty ones.
     const now = autoTargets();
     // Another account's name is in the field: its password is not this one.
     if (now.typed && !now.username && reply.username && now.typed.trim().toLowerCase() !== reply.username.trim().toLowerCase()) {
@@ -571,7 +578,6 @@
   scheduleAutoFill(150);
   new MutationObserver(() => scheduleAutoFill()).observe(document.documentElement, { childList: true, subtree: true });
   document.addEventListener("visibilitychange", () => scheduleAutoFill(100));
-  // Locked when the page opened: retry when the user returns.
   addEventListener("focus", () => {
     if (autoStopped && autoAsks < 6) {
       autoStopped = false;
@@ -579,12 +585,8 @@
     }
   });
 
-  // ---------------------------------------------------------------------------------------
-  // Saving logins typed by hand
-
   let lastCaptured = "";
 
-  /** On sign-up and change forms (current, new, again), the new password. */
   function chosenPassword(root) {
     const filled = passwordFields(root).filter((el) => el.value);
     return filled.find((el) => el.autocomplete === "new-password") || filled[filled.length - 1];
@@ -600,7 +602,6 @@
     true,
   );
 
-  /** Two-step sign-in username page: the extension keeps it briefly for the password page. */
   function rememberUsername() {
     if (retired || passwordFields().length) return;
     const value = loneUsername()?.value.trim() || "";
@@ -618,7 +619,7 @@
     send({ op: "captured", username: username?.value || "", password: password.value, url: typedOn || at });
   }
 
-  // Trusted events only: a page cannot trigger a save prompt by faking a submit.
+  // Trusted events only, so a page cannot raise a save prompt by itself.
   document.addEventListener(
     "submit",
     (event) => {
@@ -628,7 +629,6 @@
     },
     true,
   );
-  // Leaving the field (or the page moving on) after typing a username on its own page.
   document.addEventListener("change", (event) => event.isTrusted && textual(event.target) && rememberUsername(), true);
   document.addEventListener(
     "click",
@@ -658,26 +658,21 @@
     true,
   );
 
-  // ---------------------------------------------------------------------------------------
-  // Two-factor setup: offered only after a trusted copy of the key or open of its `otpauth://` link.
+  // Two-factor setup: offered only after a trusted copy of the key or a click on its otpauth:// link.
 
   const SETUP_HINT =
     /authenticator|two.?factor|\b2fa\b|\bmfa\b|\btotp\b|iki.?(adım|faktör|aşama)|doğrulayıcı|doğrulama uygulama|setup key|secret key|gizli anahtar|kurulum anahtar|can.?t scan|unable to scan|tarayamıyor|manually|elle gir/i;
-  // Codes that look alike but are not a setup key.
   const OTHER_CODE = /recovery|backup|yedek|kurtarma|api.?key|access.?key|licen[cs]e|lisans|\btoken\b|serial|seri no/i;
   const COPY_CONTROL = /\bcopy\b|kopyala|clipboard|pano/i;
-  // Backup codes: words that name them, and one code ("a1b2c3d4", "1234 5678", "abcde-12345").
   const CODES_HINT = /recovery|backup|yedek|kurtarma/i;
   const ONE_CODE = /^[a-z0-9]{3,12}(?:[ -][a-z0-9]{3,12}){0,3}$/i;
   const OTPAUTH = /otpauth:\/\/totp\/[^\s"'<>]+/i;
-  // Keys to type are base32, often in groups: "JBSW Y3DP EHPK 3PXP" or "jbsw-y3dp-…".
   const KEY_TEXT = /^[a-z2-7]{2,8}(?:[\s -]+[a-z2-7]{2,8}){2,15}=*$|^[a-z2-7]{16,64}=*$/i;
   const BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
-  const handed = new Set(); // links and keys already given to Keycove
+  const handed = new Set();
   let lastClick = { el: null, at: 0 };
 
-  /** The key in `text`, if all of it is one, normalised; otherwise "". */
   function keyIn(text) {
     const value = (text || "").trim();
     if (value.length < 16 || value.length > 120 || !KEY_TEXT.test(value)) return "";
@@ -690,20 +685,17 @@
     return key;
   }
 
-  /** Whether the text around `el` is about 2FA setup, not recovery codes or other keys. */
   function aboutSetup(el) {
     let about = SETUP_HINT.test(document.title);
     for (let node = el; node && node !== document.documentElement; node = node.parentElement) {
       const text = node.textContent || "";
       if (text.length > 3000) break;
-      // The words right around the key say what it is.
       if (text.length <= 300 && OTHER_CODE.test(text)) return false;
       if (SETUP_HINT.test(text) || SETUP_HINT.test(node.getAttribute("aria-label") || "")) about = true;
     }
     return about;
   }
 
-  /** Backup codes in `text`, one per line (numbering and bullets dropped), or "". */
   function codesIn(text) {
     let items = (text || "")
       .split(/\r?\n/)
@@ -724,7 +716,6 @@
     return CODES_HINT.test(document.title);
   }
 
-  /** The backup codes listed near `el` (a copy button's surroundings), or "". */
   function codesNear(el) {
     for (let node = el.parentElement, depth = 0; node && depth < 4; node = node.parentElement, depth++) {
       if ((node.textContent || "").length > 3000) break;
@@ -751,13 +742,11 @@
   function offerSetup(found, ...places) {
     const value = found.uri || found.secret;
     if (retired || window !== window.top || handed.has(value)) return;
-    // A setup link says what it is; a key needs words about two-factor setup around it.
     if (found.secret && !places.some((place) => place?.isConnected && aboutSetup(place))) return;
     handed.add(value);
     send({ op: "totpSetup", ...found });
   }
 
-  /** The one key shown near `el` (a copy button's surroundings), or "". */
   function keyNear(el) {
     for (let node = el.parentElement, depth = 0; node && depth < 4; node = node.parentElement, depth++) {
       if ((node.textContent || "").length > 600) break;
@@ -771,7 +760,6 @@
         const key = keyIn(text.nodeValue);
         if (key) keys.add(key);
       }
-      // A key split into one element per group.
       for (const child of node.children) {
         const key = keyIn(child.textContent);
         if (key) keys.add(key);
@@ -783,7 +771,6 @@
   }
 
   if (window === window.top) {
-    // Copied with the keyboard or the menu, or by a copy button that selects the text.
     document.addEventListener(
       "copy",
       (event) => {
@@ -800,7 +787,6 @@
           const node = selection?.rangeCount ? selection.getRangeAt(0).commonAncestorContainer : null;
           anchor = node instanceof Element ? node : node?.parentElement;
         }
-        // A copy button that copies through a hidden field of its own: the button's place counts.
         const button = Date.now() - lastClick.at < 1000 ? lastClick.el : null;
         const key = keyIn(text);
         if (key) {
@@ -841,9 +827,6 @@
       true,
     );
   }
-
-  // ---------------------------------------------------------------------------------------
-  // From the extension
 
   chrome.runtime.onMessage.addListener((message, sender, respond) => {
     if (retired || sender.id !== chrome.runtime.id) return false;

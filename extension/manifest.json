@@ -1,9 +1,11 @@
 {
   "manifest_version": 3,
   "name": "__MSG_extensionName__",
+  "short_name": "Keycove",
   "default_locale": "en",
   "version": "0.1.0",
   "description": "__MSG_extensionDescription__",
+  "homepage_url": "https://keycove.xacnio.dev/",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtZVPq5spvTM2Q+MrZR/NaGPu027rbXP+SFWjSgka0EMaOSrZnmTkWdrVDZisy5AGARXqfSWNiKzdFm6QXFp+ENkJI4XbQ2hi7vHN+22tjzjoOe3DKqUt06OdGN05GrTLpML+/CyB/XmZPrd+iB3kzngxj+514uPvvHuU5bbhYiWmcf27bCL1dEv+KKRuMcIMKT5EozhY8KBz7u/NWk/TLQ/Rh/Aty9SzBkKFoSVIZmnbfSnpEHeeI2Ur7l/mJCFehNEbuok3U0ha7Le5KtQbsTs/Mm0tqSNWJY5MMLzdKi2tk9R/7Ksg/rrxFKyPMcQlTZgzKR1SsXzQSXBUhbcbBQIDAQAB",
   "minimum_chrome_version": "116",
   "icons": {
@@ -27,14 +29,15 @@
   "permissions": [
     "nativeMessaging",
     "storage",
-    "activeTab",
-    "tabs",
     "favicon",
     "scripting"
   ],
   "host_permissions": [
     "<all_urls>"
   ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+  },
   "content_scripts": [
     {
       "matches": [

@@ -3,7 +3,7 @@
     "message": "Keycove"
   },
   "extensionDescription": {
-    "message": "Keycove password manager: fill and save logins and get one-time codes."
+    "message": "Fill and save logins and one-time codes from the Keycove password manager app on your computer."
   },
   "fillCommand": {
     "message": "Fill the login on this page"

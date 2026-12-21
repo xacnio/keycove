@@ -41,8 +41,7 @@ function pollUntil(predicate) {
   }, 1200);
 }
 
-// ---------------------------------------------------------------------------------------------
-// Unlocking: the master password goes straight to Keycove and is not kept in the extension.
+// The master password goes straight to Keycove and is not kept in the extension.
 
 function unlockView(status) {
   showTabs(false);
@@ -93,7 +92,6 @@ function unlockView(status) {
   document.getElementById("unlock-hello")?.addEventListener("click", async () => {
     busy(true);
     error.hidden = true;
-    // Windows shows its own prompt; the popup may close meanwhile, and Keycove unlocks anyway.
     const reply = await send({ op: "unlockHello" });
     if (reply.ok) return render();
     failed(reply);
@@ -104,9 +102,6 @@ function unlockView(status) {
   });
 }
 
-// ---------------------------------------------------------------------------------------------
-// Tabs
-
 function showTabs(visible) {
   tabs.hidden = !visible;
   if (!visible) {
@@ -115,14 +110,12 @@ function showTabs(visible) {
   }
 }
 
-/** Restarts a CSS entrance animation. */
 function replay(element, name) {
   element.classList.remove(name);
   void element.offsetWidth;
   element.classList.add(name);
 }
 
-/** Keycove's animation setting (sent with its status), or the system's. */
 const reduced = () =>
   document.documentElement.classList.contains("reduce-motion") || matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -139,9 +132,6 @@ tabs.addEventListener("click", (event) => {
   const name = event.target.closest("[data-tab]")?.dataset.tab;
   if (name) selectTab(name);
 });
-
-// ---------------------------------------------------------------------------------------------
-// Logins for the page
 
 let host = "";
 
@@ -214,7 +204,6 @@ async function render() {
     main.innerHTML = `<p class="note">${escape(chrome.i18n.getMessage("siteHint"))}</p>`;
     return;
   }
-  // `wide` adds the site's logins for other subdomains or paths, marked `nearby`.
   const list = await send({ op: "list", wide: true });
   if (list.error) {
     main.innerHTML = `<p class="note">${escape(list.message || chrome.i18n.getMessage("listFailed"))}</p>`;
@@ -250,7 +239,6 @@ function initialOf(title) {
   return first ? [...first.toUpperCase()][0] : "•";
 }
 
-/** Keycove's PNG icon, else a white letter on `keycove_core::tint::tile_color`. */
 function avatar(item, hue, letter) {
   if (typeof item.icon === "string" && /^[A-Za-z0-9+/]+={0,2}$/.test(item.icon)) {
     const look = item.icon_style === "light" || item.icon_style === "full" ? ` ${item.icon_style}` : "";
@@ -259,13 +247,10 @@ function avatar(item, hue, letter) {
   return `<div class="avatar" style="background:hsl(${hue} 70% 52%);color:#fff">${escape(letter)}</div>`;
 }
 
-/** One login; `index` staggers its entrance, and -1 shows it without one. */
 const loginRow = (item, index = -1) => {
   const title = item.title || chrome.i18n.getMessage("untitled");
-  // From the title as saved (no title, no letter).
   const letter = initialOf(item.title);
   const hue = hueOf(item.title || "");
-  // For another subdomain the address says more than the username, so it comes first.
   const user = item.username ? escape(item.username) : "";
   const sub = item.nearby && item.host
     ? `<span class="host">${escape(item.host)}</span>${user ? ` · ${user}` : ""}`
@@ -286,7 +271,6 @@ const loginRow = (item, index = -1) => {
   </div>`;
 };
 
-/** `animate`: the whole list rises in (first show), only the other logins (opened later), or none. */
 function showLogins(animate = "all") {
   let html = "";
   if (here.length) {
@@ -331,7 +315,6 @@ main.addEventListener("click", async (event) => {
   }
 });
 
-// A new login is typed and saved in Keycove's own window: nothing secret passes through here.
 async function addInKeycove() {
   const reply = await send({ op: "add" });
   if (reply.ok) {
@@ -343,20 +326,15 @@ async function addInKeycove() {
 }
 addButton.addEventListener("click", addInKeycove);
 
-// The app copies: it keeps secrets out of clipboard history and wipes them after its timeout.
-// Without the app, fall back to the browser clipboard.
+// The app keeps copied secrets out of clipboard history and clears them; the browser is the fallback.
 async function copyText(text) {
   const reply = await send({ op: "copy", text });
   if (!reply.ok) await navigator.clipboard.writeText(text);
 }
 
-// ---------------------------------------------------------------------------------------------
-// Generator
-
 const ALL_SYMBOLS = "!@#$%^&*()-_=+[]{};:,.?/~'\"`\\|<>";
 const PRESETS = {
   default: "!@#$%^&*()-_=+[]{};:,.?/~",
-  // Survive URLs, form encoding, SQL quoting and shells without escaping.
   safe: "!@#$*-_.",
   all: ALL_SYMBOLS,
 };
@@ -373,9 +351,8 @@ const CLASSES = ["uppercase", "lowercase", "digits", "symbols"];
 /** The core's `PasswordRules` length limits. */
 const MIN_LENGTH = 4;
 const MAX_LENGTH = 128;
-/** A length within the limits, whole; the default for anything unreadable. */
 const clampLength = (value) => Math.min(MAX_LENGTH, Math.max(MIN_LENGTH, Math.round(Number(value) || DEFAULT_RULES.length)));
-/** What the decode animation flickers through; decoration only, never the password. */
+/** Decoration for the reveal animation only, never part of the password. */
 const GLYPHS = { lowercase: "abcdefghijkmnopqrstuvwxyz", uppercase: "ABCDEFGHJKLMNPQRSTUVWXYZ", digits: "23456789" };
 
 let rules = { ...DEFAULT_RULES };
@@ -383,7 +360,6 @@ let current = "";
 let serial = 0;
 let animation = 0;
 
-/** Only punctuation Keycove knows, each once. */
 const cleanSymbols = (text) => [...new Set([...String(text)].filter((c) => ALL_SYMBOLS.includes(c)))].join("");
 
 async function loadGenerator() {
@@ -440,7 +416,6 @@ function regenerateSoon() {
 const charSpan = (ch) =>
   /[0-9]/.test(ch) ? `<span class="d">${ch}</span>` : /[A-Za-z]/.test(ch) ? ch : `<span class="s">${escape(ch)}</span>`;
 
-/** Lets the password settle out of random glyphs, left to right. */
 function decode(text) {
   cancelAnimationFrame(animation);
   if (reduced()) {
@@ -489,7 +464,6 @@ lengthNumber.addEventListener("change", () => setLength(lengthNumber.value));
 for (const box of document.querySelectorAll("[data-class]")) {
   box.addEventListener("change", () => {
     const name = box.dataset.class;
-    // At least one kind of character stays on.
     if (!box.checked && CLASSES.filter((other) => rules[other]).length === 1) {
       box.checked = true;
       return;

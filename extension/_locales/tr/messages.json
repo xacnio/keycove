@@ -3,7 +3,7 @@
     "message": "Keycove"
   },
   "extensionDescription": {
-    "message": "Keycove parola yöneticisi: girişleri doldurur, kaydeder, doğrulayıcı kodlarını getirir."
+    "message": "Bilgisayarınızdaki Keycove parola yöneticisinden girişleri ve doğrulama kodlarını doldurur, yeni girişleri kaydeder."
   },
   "fillCommand": {
     "message": "Bu sayfadaki girişi doldur"

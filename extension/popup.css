@@ -1,3 +1,6 @@
+/* Copyright (C) 2026 Alperen Çetin (xacnio)
+   SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0 */
+
 body { width: 360px; min-height: 120px; font-size: 13px; }
 
 svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
