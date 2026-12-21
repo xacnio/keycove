@@ -14,10 +14,7 @@ You sign it once, by posting the sentence the CLA bot asks for on your pull requ
    terms and the terms of app stores, and to transfer this license with the Keycove project.
 
    Each of these rights is granted separately, for every country, every medium and every form of
-   exploitation. Under Turkish law (Law No. 5846 on Intellectual and Artistic Works, Articles 21 to 25
-   and 52) they are, each one separately: the right of adaptation (işleme), the right of reproduction
-   (çoğaltma), the right of distribution (yayma), the right of performance (temsil) and the right of
-   communication to the public, including making available online (umuma iletim).
+   exploitation, including making your Contributions available to the public online.
 
 3. **Patents.** You grant the Maintainer and everyone who receives Keycove from the Maintainer a
    perpetual, worldwide, non-exclusive, no-charge, royalty-free and irrevocable patent license to make,
