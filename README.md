@@ -82,7 +82,8 @@ The Microsoft Store, Google Play and the App Store (iPhone, iPad, Apple Watch) a
   in a protected section with its own password.
 * **Everywhere, with the same rules.** One Rust core decides matching, sync and encryption for every app,
   so a login offered first on the desktop is offered first on the phone.
-* **Free.** Every feature, on every platform. No analytics, no telemetry, no ads.
+* **Free, with security that stays free.** No analytics, no telemetry, no ads. Paid extras may come
+  later, but encryption, locking and unlocking and every protection of your vault will always be free.
 
 ## Platforms
 
