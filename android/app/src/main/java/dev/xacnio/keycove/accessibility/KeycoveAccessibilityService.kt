@@ -332,12 +332,17 @@ class KeycoveAccessibilityService : AccessibilityService() {
         return formFieldKind(described) == "username"
     }
 
-    /** One-line plain text, phone or number field, unless its words name it as something else. */
+    /**
+     * One-line plain text, phone or number field, unless its words name it as something else. Text that
+     * gets sentence capitals or autocorrect is writing (a post box that grows without being multi-line,
+     * as X's), never a sign-in name.
+     */
     private fun couldBeSignIn(node: AccessibilityNodeInfo): Boolean {
         val type = node.inputType
         if (node.isMultiLine || type and InputType.TYPE_TEXT_FLAG_MULTI_LINE != 0 || type and InputType.TYPE_TEXT_FLAG_IME_MULTI_LINE != 0) return false
         val textClass = type and InputType.TYPE_MASK_CLASS
         if (textClass == InputType.TYPE_CLASS_TEXT) {
+            if (type and (InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT) != 0) return false
             val notSignIn = setOf(
                 InputType.TYPE_TEXT_VARIATION_SHORT_MESSAGE,
                 InputType.TYPE_TEXT_VARIATION_LONG_MESSAGE,
@@ -1105,4 +1110,7 @@ private val NOT_SIGN_IN_WORDS = listOf(
     "message", "mesaj", "chat", "sohbet", "comment", "yorum", "reply", "yanıt", "yanit", "caption", "açıklama",
     "compose", "entry", "status", "durum", "note", "not ekle", "search", "arama", "query", "subject", "konu",
     "emoji", "sticker", "gif", "translate", "çevir",
+    // Posting: X's "What's happening?" box (tweet_text), threads, stories.
+    "tweet", "post", "gönderi", "paylaş", "share", "what's happening", "what’s happening", "neler oluyor",
+    "thread", "story", "hikaye", "write", "description",
 )
