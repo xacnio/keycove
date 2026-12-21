@@ -38,6 +38,8 @@ struct RootView: View {
         .onChangeCompat(of: session.state) { _, state in
             if state != .unlocked { onboarding.vaultLocked() }
         }
+        // Logins another app (Passwords, another manager) hands over: read once the vault is open, then the import preview.
+        .credentialExchange()
     }
 }
 

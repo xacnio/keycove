@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="apppick_manual">Enter bundle ID manually</string>
+    <string name="apppick_store_search">Search the App Store</string>
+    <string name="apppick_store_hint">App name</string>
+    <string name="apppick_store_note">Your search is sent to Apple’s App Store.</string>
+    <string name="apppick_store_offline">You’re offline. Connect to search the App Store.</string>
+    <string name="apppick_store_failed">Couldn’t search the App Store. Try again.</string>
+</resources>

@@ -165,6 +165,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         options: UIScene.ConnectionOptions
     ) -> UISceneConfiguration {
         if let item = options.shortcutItem { QuickActions.take(item) }
+        // A Credential Exchange that started the app (SwiftUI's `onContinueUserActivity` may also see it; taken once).
+        for activity in options.userActivities { CredentialExchange.take(activity) }
         let configuration = UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
         configuration.delegateClass = SceneDelegate.self
         return configuration

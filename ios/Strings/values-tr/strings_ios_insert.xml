@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ios_insert_title">Keycove\'dan ekle</string>
+    <string name="ios_insert_unlock">Kullanıcı adı, parola ya da tek kullanımlık kod eklemek için kilidi aç</string>
+    <string name="ios_insert_no_logins">Henüz kayıtlı giriş yok.</string>
+    <string name="ios_insert_choose">%1$s girişinden ne eklensin?</string>
+    <string name="ios_insert_username">Kullanıcı adı (%1$s)</string>
+    <string name="ios_insert_password">Parola</string>
+    <string name="ios_insert_code">Tek kullanımlık kod</string>
+    <string name="ios_insert_nothing">Bu girişte eklenecek kullanıcı adı, parola ya da tek kullanımlık kod yok.</string>
+    <string name="ios_exchange_unlock">Diğer uygulamanın gönderdiklerini görmek için Keycove\'un kilidini aç.</string>
+    <string name="ios_exchange_failed">Diğer uygulamadan içe aktarma tamamlanamadı: %1$s</string>
+</resources>

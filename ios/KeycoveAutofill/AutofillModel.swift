@@ -15,6 +15,30 @@ enum AutofillTarget {
     case passkeys(rpId: String, domains: [String], allowed: [Data])
     /// A one-time code field (iOS 18): the logins and authenticators with a code for these sites.
     case codes(domains: [String])
+    /// "AutoFill › Passwords" in any text field's menu (iOS 18): every login; the person picks one, then what of it goes
+    /// into the field (its username, password or current one-time code).
+    case insert
+}
+
+/// What can go into the field from the login picked for "AutoFill › Passwords" (`AutofillTarget.insert`), when it holds
+/// more than one of them.
+struct TextChoice {
+    /// The login's item id.
+    let id: String
+    let title: String
+    let options: [TextOption]
+}
+
+struct TextOption: Identifiable {
+    enum Part: Hashable { case username, password, code }
+
+    let part: Part
+    let label: String
+    /// The username or password; nil for the one-time code, which is read again as it goes in (it changes every 30 seconds
+    /// or so, and the person may take a moment to choose).
+    let text: String?
+
+    var id: Part { part }
 }
 
 /// The state behind the AutoFill sheet: unlock (Face ID / Touch ID, else the master password), then the logins for the site.
@@ -41,6 +65,10 @@ final class AutofillModel: ObservableObject {
     @Published private(set) var needsSecretKey = false
     /// The passkeys for the site, for a passkey sign-in.
     @Published private(set) var passkeys: [PasskeyEntry] = []
+    /// The login picked for "AutoFill › Passwords" and what of it can go in, while the person chooses.
+    @Published var textChoice: TextChoice?
+    /// The login picked for "AutoFill › Passwords" holds nothing to put in the field.
+    @Published var nothingToInsert = false
 
     let target: AutofillTarget
     /// What the unlock screen says, instead of "Unlock to fill <site>".
@@ -49,6 +77,8 @@ final class AutofillModel: ObservableObject {
     private let pick: (String) -> Void
     /// The passkey chosen, for a passkey sign-in.
     private let pickPasskey: (PasskeyEntry) -> Void
+    /// Puts the text chosen into the field, for "AutoFill › Passwords".
+    private let insert: (String) -> Void
     private let cancel: () -> Void
 
     init(
@@ -56,12 +86,14 @@ final class AutofillModel: ObservableObject {
         heading: String? = nil,
         pick: @escaping (String) -> Void,
         pickPasskey: @escaping (PasskeyEntry) -> Void = { _ in },
+        insert: @escaping (String) -> Void = { _ in },
         cancel: @escaping () -> Void
     ) {
         self.target = target
         self.heading = heading
         self.pick = pick
         self.pickPasskey = pickPasskey
+        self.insert = insert
         self.cancel = cancel
     }
 
@@ -75,10 +107,24 @@ final class AutofillModel: ObservableObject {
             }
         case .passkeys(let rpId, _, _):
             return rpId
-        case .record:
+        case .record, .insert:
             break
         }
         return L("ios_autofill_any_site")
+    }
+
+    /// The sheet's title.
+    var title: String {
+        if isCodes { return L("otp_fill_title") }
+        if isInsert { return L("ios_insert_title") }
+        return L("fill_with_keycove")
+    }
+
+    /// What the list says when there is nothing in it.
+    var emptyText: String {
+        if isCodes { return L("otp_none", place) }
+        if isInsert { return L("ios_insert_no_logins") }
+        return L("ios_autofill_no_logins", place)
     }
 
     var isCodes: Bool {
@@ -91,9 +137,20 @@ final class AutofillModel: ObservableObject {
         return false
     }
 
+    var isInsert: Bool {
+        if case .insert = target { return true }
+        return false
+    }
+
     func dismiss() { cancel() }
 
-    func choose(_ item: Item) { pick(item.id) }
+    func choose(_ item: Item) {
+        if isInsert {
+            offerText(item)
+        } else {
+            pick(item.id)
+        }
+    }
 
     func choose(_ passkey: PasskeyEntry) { pickPasskey(passkey) }
 
@@ -108,6 +165,45 @@ final class AutofillModel: ObservableObject {
 
     /// Matches were found for the site (otherwise the list is every login, under a hint).
     var hasMatches: Bool { !matches.isEmpty }
+
+    // MARK: Text for any field
+
+    /// What of the login picked can go into the field: its username, its password, its one-time code when it has one. The
+    /// secrets are read now, for this login only. One goes in at once; more are offered to choose from.
+    private func offerText(_ item: Item) {
+        guard let found = try? KeycoveCore.credentials(id: item.id, markUsed: true) else {
+            nothingToInsert = true
+            return
+        }
+        var options: [TextOption] = []
+        if !found.username.isEmpty {
+            options.append(TextOption(part: .username, label: L("ios_insert_username", found.username), text: found.username))
+        }
+        if !found.password.isEmpty {
+            options.append(TextOption(part: .password, label: L("ios_insert_password"), text: found.password))
+        }
+        if found.totp != nil {
+            options.append(TextOption(part: .code, label: L("ios_insert_code"), text: nil))
+        }
+        switch options.count {
+        case 0: nothingToInsert = true
+        case 1: put(options[0], from: item.id)
+        default: textChoice = TextChoice(id: item.id, title: item.title, options: options)
+        }
+    }
+
+    /// Puts what was chosen into the field: the login's username or password as read when it was picked, or its one-time
+    /// code as it is now.
+    func put(_ option: TextOption, from id: String) {
+        textChoice = nil
+        if let text = option.text {
+            insert(text)
+        } else if let code = try? KeycoveCore.fillOneTimeCode(id: id) {
+            insert(code)
+        } else {
+            nothingToInsert = true
+        }
+    }
 
     // MARK: Starting and unlocking
 
@@ -192,6 +288,10 @@ final class AutofillModel: ObservableObject {
             everything = (try? KeycoveCore.findOneTimeCodes(webDomain: nil, packageName: nil)) ?? []
             let pages = Self.pages(of: domains)
             matches = pages.isEmpty ? [] : (try? KeycoveCore.findOneTimeCodesOn(pages: pages, packageName: nil)) ?? []
+            phase = .unlocked
+        case .insert:
+            // Any text field, so no site to match: every login, A–Z, and the search.
+            everything = Self.logins()
             phase = .unlocked
         }
     }

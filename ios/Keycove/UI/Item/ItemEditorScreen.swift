@@ -79,9 +79,13 @@ struct ItemEditorScreen: View {
                         sheet = nil
                     }
                 case .app:
-                    AddAppSheet(platforms: model.platforms) { link in
+                    AddAppSheet(platforms: model.platforms, linked: model.form?.apps ?? []) { link in
                         if var next = model.form {
                             next.apps.append(link)
+                            // A login without a title yet takes the app's name, as one saved in that app does.
+                            if next.title.trimmingCharacters(in: .whitespaces).isEmpty, !link.name.isEmpty {
+                                next.title = link.name
+                            }
                             model.set(next)
                         }
                     }

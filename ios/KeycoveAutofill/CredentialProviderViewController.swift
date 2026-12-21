@@ -53,6 +53,17 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         show(.codes(domains: Self.sites(of: serviceIdentifiers)), pick: { [weak self] id in self?.completeCode(id) })
     }
 
+    // MARK: Text for any field (iOS 18)
+
+    /// "AutoFill › Passwords" in a text field's menu, in any app (the capability `ProvidesTextToInsert`): every login,
+    /// searchable; the person picks one, then its username, password or current one-time code goes into the field
+    /// (`AutofillModel.offerText`). No secret is read before the pick.
+    @available(iOSApplicationExtension 18.0, *)
+    override func prepareInterfaceForUserChoosingTextToInsert() {
+        Shared.startVault()
+        show(.insert, heading: L("ios_insert_unlock"), insert: { [weak self] text in self?.completeInsert(text) })
+    }
+
     // MARK: The system asks for one login, passkey or code (a suggestion above the keyboard)
 
     @available(iOSApplicationExtension 17.0, *)
@@ -269,6 +280,13 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         }
     }
 
+    /// Puts text the person chose into the field (iOS 18).
+    @available(iOSApplicationExtension 18.0, *)
+    private func completeInsert(_ text: String) {
+        extensionContext.completeRequest(withTextToInsert: text, completionHandler: nil)
+        KeycoveCore.lock()
+    }
+
     /// Fills a one-time code (iOS 18).
     private func completeCode(_ id: String) {
         guard #available(iOSApplicationExtension 18.0, *) else {
@@ -317,18 +335,21 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
 
     // MARK: The screen
 
-    /// `pick` defaults to filling the login picked; `passkey` runs for a passkey picked in a passkey sign-in.
+    /// `pick` defaults to filling the login picked; `passkey` runs for a passkey picked in a passkey sign-in; `insert` puts
+    /// text into the field, for "AutoFill › Passwords".
     private func show(
         _ target: AutofillTarget,
         heading: String? = nil,
         pick: ((String) -> Void)? = nil,
-        passkey: ((PasskeyEntry) -> Void)? = nil
+        passkey: ((PasskeyEntry) -> Void)? = nil,
+        insert: ((String) -> Void)? = nil
     ) {
         let model = AutofillModel(
             target: target,
             heading: heading,
             pick: pick ?? { [weak self] id in self?.complete(id) },
             pickPasskey: passkey ?? { _ in },
+            insert: insert ?? { _ in },
             cancel: { [weak self] in self?.fail(.userCanceled) }
         )
         host(AnyView(AutofillRoot(model: model)))

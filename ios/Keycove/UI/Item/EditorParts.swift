@@ -355,12 +355,43 @@ struct AppsEditor: View {
     }
 }
 
-/// The sheet that adds an app link: platform, its app ID, a window title (desktop), a name.
+/// The sheet that adds an app link. iOS lists no installed apps, so the App Store is searched by name
+/// (`AppStorePicker`, only when the person submits a search); the manual form takes any platform's ID. The apps
+/// already in `linked` are marked and can't be picked again.
 struct AddAppSheet: View {
     let platforms: [PlatformInfo]
+    var linked: [AppLinkInput] = []
     let onAdd: (AppLinkInput) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @State private var manual = false
+
+    var body: some View {
+        Group {
+            if manual {
+                ManualAppForm(platforms: platforms) { add($0) }
+            } else {
+                AppStorePicker(linked: linked, onPick: { app in
+                    // As an iOS app link is kept: the bundle ID, no window title, the app's name.
+                    add(AppLinkInput(platform: "ios", id: app.bundleId, title: "", name: app.name))
+                }, onManual: { manual = true })
+            }
+        }
+        .background(Palette.surface)
+        .sheetLook([.large], indicator: true)
+    }
+
+    private func add(_ link: AppLinkInput) {
+        onAdd(link)
+        dismiss()
+    }
+}
+
+/// The manual form for an app link: platform, its app ID, a window title (desktop), a name.
+struct ManualAppForm: View {
+    let platforms: [PlatformInfo]
+    let onAdd: (AppLinkInput) -> Void
+
     @State private var platform: PlatformInfo?
     @State private var id = ""
     @State private var title = ""
@@ -394,8 +425,6 @@ struct AddAppSheet: View {
             }
             .padding(20)
         }
-        .background(Palette.surface)
-        .sheetLook([.large], indicator: true)
         .onAppear {
             if platform == nil { platform = platforms.first { $0.key == "ios" } ?? platforms.first }
         }
@@ -416,7 +445,6 @@ struct AddAppSheet: View {
             title: windows ? title.trimmingCharacters(in: .whitespaces) : "",
             name: name.trimmingCharacters(in: .whitespaces)
         ))
-        dismiss()
     }
 }
 

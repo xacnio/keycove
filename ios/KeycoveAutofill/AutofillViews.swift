@@ -34,7 +34,7 @@ struct AutofillRoot: View {
                 }
             }
             .background(Style.background.ignoresSafeArea())
-            .navigationTitle(L(model.isCodes ? "otp_fill_title" : "fill_with_keycove"))
+            .navigationTitle(model.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -164,10 +164,11 @@ private struct AutofillList: View {
                 }
                 if model.everything.isEmpty {
                     if passkeys.isEmpty {
-                        Message(text: L(model.isCodes ? "otp_none" : "ios_autofill_no_logins", model.place))
+                        Message(text: model.emptyText)
                     }
                 } else {
-                    if !model.hasMatches && model.query.isEmpty {
+                    // Text for any field has no site to match, so no hint that nothing matched.
+                    if !model.hasMatches && model.query.isEmpty && !model.isInsert {
                         Text(L("no_match_here"))
                             .font(.footnote).foregroundStyle(Style.mute)
                             .padding(.horizontal, 20).padding(.vertical, 12)
@@ -180,6 +181,22 @@ private struct AutofillList: View {
             }
         }
         .searchable(text: $model.query, placement: .navigationBarDrawer(displayMode: .always), prompt: L("autofill_search"))
+        // "AutoFill › Passwords": what of the login picked goes into the field, when it holds more than one.
+        .confirmationDialog(
+            L("ios_insert_choose", model.textChoice?.title ?? ""),
+            isPresented: Binding(get: { model.textChoice != nil }, set: { if !$0 { model.textChoice = nil } }),
+            titleVisibility: .visible
+        ) {
+            if let choice = model.textChoice {
+                ForEach(choice.options) { option in
+                    Button(option.label) { model.put(option, from: choice.id) }
+                }
+            }
+            Button(L("cancel"), role: .cancel) {}
+        }
+        .alert(L("ios_insert_nothing"), isPresented: $model.nothingToInsert) {
+            Button(L("close"), role: .cancel) {}
+        }
     }
 }
 

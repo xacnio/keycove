@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="apppick_manual">Paket kimliğini elle gir</string>
+    <string name="apppick_store_search">App Store’da ara</string>
+    <string name="apppick_store_hint">Uygulama adı</string>
+    <string name="apppick_store_note">Arama Apple’ın App Store’una gönderilir.</string>
+    <string name="apppick_store_offline">Çevrimdışısın. App Store’da aramak için bağlan.</string>
+    <string name="apppick_store_failed">App Store’da aranamadı. Tekrar dene.</string>
+</resources>

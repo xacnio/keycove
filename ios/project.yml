@@ -161,6 +161,12 @@ targets:
             CFBundleURLSchemes:
               - keycove
         NSFaceIDUsageDescription: Unlock your Keycove vault with Face ID.
+        # Credential Exchange (iOS 26): Passwords or another manager hands its logins over and the system opens the app
+        # with this activity (Core/CredentialExchange.swift). Apple's guide names the first; the SDK's constant
+        # `ASCredentialExchangeActivity` is the second; both listed, an older iOS ignores them.
+        NSUserActivityTypes:
+          - ASCredentialExchangeActivityType
+          - ASCredentialExchangeActivity
         NSCameraUsageDescription: Scan a QR code to add a one-time code.
         NSPhotoLibraryUsageDescription: Choose a picture for the background.
 
@@ -219,6 +225,13 @@ targets:
               # iOS 26.2+: lets the system offer new passwords to Keycove. The key's name and place come from a third-party
               # implementation, not Apple's docs; an older iOS ignores it. See README "Save password".
               SupportsSavePasswordCredentials: true
+              # iOS 18+: "AutoFill › Passwords" in any text field's menu (prepareInterfaceForUserChoosingTextToInsert).
+              ProvidesTextToInsert: true
+              # iOS 26+: Keycove is offered as a destination when Passwords or another manager exports (Credential
+              # Exchange); the import itself runs in the app.
+              SupportsCredentialExchange: true
+              SupportedCredentialExchangeVersions:
+                - "1.0"
 
   # "Add to Keycove" in the share sheet: saves a login from Safari or any app that shares a link or text (iOS 15+).
   KeycoveShare:

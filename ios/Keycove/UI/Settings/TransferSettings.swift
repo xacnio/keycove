@@ -352,8 +352,9 @@ private struct FilePasswordSheet: View {
     }
 }
 
-/// What the file holds, before anything is added.
-private struct ImportPreviewSheet: View {
+/// What the file holds, before anything is added. Also what another app sent through Credential Exchange
+/// (`CredentialExchange.swift`).
+struct ImportPreviewSheet: View {
     let preview: ImportPreview
     let onImport: (Bool) async throws -> Void
     @Environment(\.dismiss) private var dismiss
