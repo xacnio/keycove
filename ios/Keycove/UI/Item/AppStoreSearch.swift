@@ -1,4 +1,5 @@
 import SwiftUI
+import KeycoveCore
 
 /// An app found on the App Store: what an iOS app link keeps (bundle ID, name) and what the list shows.
 struct StoreApp: Identifiable {
