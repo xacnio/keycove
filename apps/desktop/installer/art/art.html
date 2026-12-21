@@ -1,0 +1,81 @@
+<!doctype html>
+<!-- Copyright (C) 2026 Alperen Çetin (xacnio)
+     SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+     The setup wizard's pictures; scripts/installer_art.py renders it with ?kind=sidebar|back|small. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face { font-family: "Sora"; font-weight: 600; src: url("../../../../pages/fonts/sora-600.woff2") format("woff2"); }
+  @font-face { font-family: "Sora"; font-weight: 400; src: url("../../../../pages/fonts/sora-400.woff2") format("woff2"); }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; }
+  body { background: #0d0d14; font-family: "Sora", sans-serif; color: #ededf0; position: relative; }
+  .glow { position: absolute; border-radius: 50%; filter: blur(var(--blur)); }
+  .grid {
+    position: absolute; inset: 0;
+    background-image:
+      linear-gradient(rgba(255,255,255,.04) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255,255,255,.04) 1px, transparent 1px);
+    background-size: var(--cell) var(--cell);
+  }
+  .grain {
+    position: absolute; inset: 0; opacity: .06;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+
+  /* Welcome and finish pages: the tall picture on the left. */
+  body.sidebar { --blur: 34px; --cell: 22px; }
+  .sidebar .g1 { width: 150%; height: 60%; left: -40%; top: -8%; background: radial-gradient(circle, #6a58ff 0%, transparent 62%); opacity: .85; }
+  .sidebar .g2 { width: 130%; height: 55%; right: -55%; top: 34%; background: radial-gradient(circle, #a856ff 0%, transparent 62%); opacity: .7; }
+  .sidebar .g3 { width: 140%; height: 50%; left: -50%; bottom: -14%; background: radial-gradient(circle, #2f6bff 0%, transparent 62%); opacity: .55; }
+  .sidebar .grid {
+    -webkit-mask-image: linear-gradient(180deg, #000 0%, transparent 70%);
+            mask-image: linear-gradient(180deg, #000 0%, transparent 70%);
+  }
+  .sidebar .brand { position: absolute; left: 0; right: 0; top: 30%; text-align: center; }
+  .sidebar .brand svg { width: 37%; filter: drop-shadow(0 6px 18px rgba(114, 98, 255, .55)); }
+  .sidebar .name { margin-top: 9%; font-weight: 600; font-size: 7.4vw; letter-spacing: .34em; padding-left: .34em; }
+  .sidebar .line { margin: 6% auto 0; width: 16%; height: 2px; border-radius: 2px; background: linear-gradient(90deg, #7262ff, #d7acff); }
+
+  /* Inner pages: a quiet background that keeps the text readable. */
+  body.back { --blur: 50px; --cell: 28px; }
+  .back .g1 { width: 70%; height: 90%; right: -30%; bottom: -45%; background: radial-gradient(circle, #6a58ff 0%, transparent 65%); opacity: .55; }
+  .back .g2 { width: 60%; height: 80%; left: -28%; bottom: -50%; background: radial-gradient(circle, #2f6bff 0%, transparent 65%); opacity: .45; }
+  .back .g3 { width: 44%; height: 60%; right: 18%; bottom: -42%; background: radial-gradient(circle, #a856ff 0%, transparent 65%); opacity: .35; }
+  .back .grid {
+    -webkit-mask-image: radial-gradient(ellipse 80% 60% at 50% 100%, #000 0%, transparent 75%);
+            mask-image: radial-gradient(ellipse 80% 60% at 50% 100%, #000 0%, transparent 75%);
+  }
+  .back .grain { opacity: .04; }
+
+  /* Top right corner of the inner pages: the logo alone. */
+  body.small { background: transparent; }
+  .small svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<script>
+  const kind = new URLSearchParams(location.search).get("kind") || "sidebar";
+  document.body.className = kind;
+  const logo = `<svg viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <clipPath id="tile"><rect width="512" height="512" rx="112"/></clipPath>
+      <linearGradient id="field" gradientUnits="userSpaceOnUse" x1="51" y1="52" x2="456" y2="490"><stop offset="0" stop-color="#20202D"/><stop offset="0.39" stop-color="#161621"/><stop offset="1" stop-color="#0D0D14"/></linearGradient>
+      <linearGradient id="current" gradientUnits="userSpaceOnUse" x1="10" y1="10" x2="54" y2="54"><stop offset="0" stop-color="#B4ACFF"/><stop offset="0.36" stop-color="#7262FF"/><stop offset="0.72" stop-color="#B462FF"/><stop offset="1" stop-color="#D7ACFF"/></linearGradient>
+      <linearGradient id="edge" gradientUnits="userSpaceOnUse" x1="23" y1="23" x2="485" y2="481"><stop offset="0" stop-color="#45405E"/><stop offset="0.54" stop-color="#282838"/><stop offset="1" stop-color="#1D1B29"/></linearGradient>
+    </defs>
+    <g clip-path="url(#tile)">
+      <rect width="512" height="512" fill="url(#field)"/>
+      <rect x="3" y="3" width="506" height="506" rx="109" fill="none" stroke="url(#edge)" stroke-width="6"/>
+      <g transform="translate(32 32) scale(7)"><path d="M21 10H42V20H34L24 30V40H10V21Z M43 54H22V44H30L40 34V24H54V43Z" fill="url(#current)"/></g>
+    </g>
+  </svg>`;
+  if (kind === "small") {
+    document.body.innerHTML = logo;
+  } else {
+    document.body.innerHTML = `<i class="glow g1"></i><i class="glow g2"></i><i class="glow g3"></i><div class="grid"></div><div class="grain"></div>`
+      + (kind === "sidebar" ? `<div class="brand">${logo}<div class="name">KEYCOVE</div><div class="line"></div></div>` : "");
+  }
+</script>
+</body>
+</html>

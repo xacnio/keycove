@@ -1,6 +1,6 @@
 name: release
 
-# Manual run. Builds the desktop app for Windows (x64, arm64), macOS (universal dmg, ad hoc signed) and
+# Manual run. Builds the desktop app for Windows (x64, arm64: setup and zip), macOS (universal dmg, ad hoc signed) and
 # Linux (x86_64, aarch64: tar.gz, deb, rpm), and the Android phone and Wear OS apks, after the tests.
 # The files stay on the run's page; with "publish" they also go to a draft release v<version> (publish it
 # on GitHub; the README's download links point at the latest release).
@@ -56,6 +56,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: test
+          cache-on-failure: true
 
       - name: Test
         run: cargo test --workspace --locked
@@ -81,6 +82,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: windows-${{ matrix.arch }}
+          cache-on-failure: true
 
       # arm64: MSVC's arm64 libraries and tools; the C dependencies build with clang-cl.
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
@@ -88,16 +90,24 @@ jobs:
         with:
           arch: amd64_arm64
 
+      # 6.6 or later: the wizard's dark style and background pictures.
+      - name: Inno Setup
+        run: choco upgrade innosetup -y --no-progress
+
       - name: Package
         env:
           CC_aarch64_pc_windows_msvc: C:\Program Files\LLVM\bin\clang-cl.exe
           AR_aarch64_pc_windows_msvc: C:\Program Files\LLVM\bin\llvm-lib.exe
-        run: ./scripts/package.ps1 -Arch ${{ matrix.arch }}
+        run: |
+          ./scripts/package.ps1 -Arch ${{ matrix.arch }}
+          ./scripts/windows-installer.ps1 -Arch ${{ matrix.arch }}
 
       - uses: actions/upload-artifact@v4
         with:
           name: windows-${{ matrix.arch }}
-          path: target/dist/Keycove-windows-${{ matrix.arch }}.zip
+          path: |
+            target/dist/Keycove-windows-${{ matrix.arch }}-setup.exe
+            target/dist/Keycove-windows-${{ matrix.arch }}.zip
           if-no-files-found: error
 
   linux:
@@ -124,6 +134,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.runner }}
+          cache-on-failure: true
 
       - name: Package
         run: bash scripts/linux-package.sh
@@ -154,6 +165,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: macos-universal
+          cache-on-failure: true
 
       # No Apple developer team here: ad hoc signed, without the AutoFill extension.
       - name: Package
@@ -189,6 +201,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: android
+          cache-on-failure: true
 
       - uses: taiki-e/install-action@v2
         with:

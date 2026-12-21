@@ -23,7 +23,7 @@
 
 | Platform | Download |
 |---|---|
-| **Windows** 10 and 11 | [x64](https://github.com/xacnio/keycove/releases/latest/download/Keycove-windows-x64.zip) · [Arm64](https://github.com/xacnio/keycove/releases/latest/download/Keycove-windows-arm64.zip) (zip: unpack and run `keycove.exe`) |
+| **Windows** 10 and 11 | Installer: [x64](https://github.com/xacnio/keycove/releases/latest/download/Keycove-windows-x64-setup.exe) · [Arm64](https://github.com/xacnio/keycove/releases/latest/download/Keycove-windows-arm64-setup.exe) — portable zip: [x64](https://github.com/xacnio/keycove/releases/latest/download/Keycove-windows-x64.zip) · [Arm64](https://github.com/xacnio/keycove/releases/latest/download/Keycove-windows-arm64.zip) |
 | **macOS** 13 or later | [Apple silicon and Intel](https://github.com/xacnio/keycove/releases/latest/download/Keycove-macos-universal.dmg) (dmg) |
 | **Linux** x86_64 | [.deb](https://github.com/xacnio/keycove/releases/latest/download/keycove-linux-amd64.deb) · [.rpm](https://github.com/xacnio/keycove/releases/latest/download/keycove-linux-x86_64.rpm) · [.tar.gz](https://github.com/xacnio/keycove/releases/latest/download/keycove-linux-x86_64.tar.gz) |
 | **Linux** aarch64 | [.deb](https://github.com/xacnio/keycove/releases/latest/download/keycove-linux-arm64.deb) · [.rpm](https://github.com/xacnio/keycove/releases/latest/download/keycove-linux-aarch64.rpm) · [.tar.gz](https://github.com/xacnio/keycove/releases/latest/download/keycove-linux-aarch64.tar.gz) |
@@ -31,12 +31,14 @@
 | **Chrome, Edge, Brave** | [Chrome Web Store](https://chromewebstore.google.com/detail/gipdfhcecibdpdohkjchbhdhjnpcdppn) (needs the desktop app) |
 
 <p>
+  <img src="design/badges/microsoft-store.svg" height="40" alt="Get it from Microsoft (coming soon)">
+  &nbsp;
   <img src="design/badges/google-play.png" height="58" alt="Get it on Google Play (coming soon)">
   &nbsp;
   <img src="design/badges/app-store.svg" height="40" alt="Download on the App Store (coming soon)">
 </p>
 
-Google Play and the App Store (iPhone, iPad, Apple Watch) are coming soon. Every file is in
+The Microsoft Store, Google Play and the App Store (iPhone, iPad, Apple Watch) are coming soon. Every file is in
 [Releases](https://github.com/xacnio/keycove/releases), with `SHA256SUMS.txt`.
 
 * The builds are not code-signed yet. On Windows, SmartScreen may say "Windows protected your PC": choose
@@ -499,11 +501,15 @@ cargo run -p keycove
 ```
 
 A release folder (app and native host side by side) and `target/dist/Keycove-windows-x64.zip`
-(`-Arch arm64` for Windows on Arm):
+(`-Arch arm64` for Windows on Arm), then the setup from that folder with
+[Inno Setup](https://jrsoftware.org/isinfo.php) 6.6 or later:
 
 ```
 powershell -File scripts/package.ps1
+powershell -File scripts/windows-installer.ps1
 ```
+
+The setup's pictures are rendered from `apps/desktop/installer/art/art.html` by `scripts/installer_art.py`.
 
 On macOS, `Keycove.app` with the native host inside it (signed ad hoc, or with
 `KEYCOVE_SIGN_IDENTITY="Developer ID Application: …"`; `universal` for Apple silicon and Intel together):
