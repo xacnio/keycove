@@ -7,7 +7,7 @@
 use crate::ItemId;
 use crate::apps::Platform;
 use crate::listing::fold;
-use crate::model::{ItemKind, Overview, UrlMatch, page_address, registrable_domain, same_site, site_name};
+use crate::model::{ItemKind, Overview, UrlMatch, host_of, page_address, registrable_domain, same_site, site_name};
 use crate::vault::Entry;
 use std::cmp::{Ordering, Reverse};
 
@@ -449,11 +449,20 @@ pub fn system_identities(vault: &crate::UnlockedVault) -> Vec<SystemIdentity> {
     identities
 }
 
-/// What the browser may fill on load: the first ranked login here that allows autofill.
+/// What the browser may fill on load, with no click: the first ranked login here that allows
+/// autofill and was saved on this very host. One saved on `example.com` still fills on
+/// `forum.example.com` from the menu, never by itself, so a script on another subdomain (injected,
+/// or on a host someone took over) can't collect it unseen.
 pub fn autofill_choice<'a>(entries: &'a [Entry], page: &str) -> Option<&'a Entry> {
+    let host = host_of(page);
     rank(entries, &Target::page(page), Options::default())
         .into_iter()
-        .find(|ranked| ranked.fit.reason == Reason::Page && ranked.entry.overview.autofill())
+        .find(|ranked| {
+            ranked.fit.reason == Reason::Page
+                && ranked.entry.overview.autofill()
+                && !host.is_empty()
+                && ranked.entry.overview.urls.iter().any(|saved| host_of(saved) == host)
+        })
         .map(|ranked| ranked.entry)
 }
 
@@ -555,6 +564,15 @@ mod tests {
         assert_eq!(reason(&bare, &Target::page("https://example.com:8443")), Some(Reason::Page));
         let tls = login("https://example.com:443", UrlMatch::Domain);
         assert_eq!(reason(&tls, &Target::page("https://example.com")), Some(Reason::Page));
+    }
+
+    #[test]
+    fn fills_by_itself_only_on_the_saved_host() {
+        let entries = vec![entry(login("https://example.com/login", UrlMatch::Domain))];
+        assert!(autofill_choice(&entries, "https://www.example.com/login").is_some());
+        // Listed on the subdomain, but filled there only from the menu.
+        assert_eq!(rank(&entries, &Target::page("https://forum.example.com"), Options::default()).len(), 1);
+        assert!(autofill_choice(&entries, "https://forum.example.com/login").is_none());
     }
 
     #[test]
