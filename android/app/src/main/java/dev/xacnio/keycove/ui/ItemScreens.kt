@@ -22,38 +22,26 @@ import dev.xacnio.keycove.ui.item.ItemDetail
 import dev.xacnio.keycove.ui.item.ItemEditor
 import dev.xacnio.keycove.ui.item.PasswordGeneratorSheet
 
-/**
- * One item: its card, rows, codes and history, with favorite, archive, trash and edit. Every
- * kind. [onTag] opens the list of a tag tapped on it.
- */
+/** [onTag] opens the list of a tapped tag. */
 @Composable
 fun ItemDetailScreen(id: String, onBack: () -> Unit, onEdit: () -> Unit, onTag: (String) -> Unit = {}) = ItemDetail(id, onBack, onEdit, onTag)
 
-/**
- * Adds ([id] null, a new item of [kind], a kind key like "card"; the kind can still be changed)
- * or edits any kind of item. A new item started from a tag's list carries [tag]. Calls [onDone]
- * with the saved item's id, or null when the person backed out.
- */
+/** [id] null adds a [kind]; from a tag list it carries [tag]. [onDone] gets null on back-out. */
 @Composable
 fun EditItemScreen(id: String?, kind: String?, tag: String? = null, favorite: Boolean = false, onDone: (String?) -> Unit) =
     ItemEditor(id, kind, onDone, tag = tag, favorite = favorite)
 
-/** A new login for [site], its name and address filled in: another account of a site already kept. */
+/** Another account for a site already kept. */
 @Composable
 fun NewSiteLoginScreen(site: String, onDone: (String?) -> Unit) = ItemEditor(null, "login", onDone, site)
 
-/**
- * A new login started from [preset] (its title, address, app and username already filled in):
- * the floating tab's "Add login for <site>".
- */
+/** The floating tab's "Add login for <site>". */
 @Composable
 fun NewLoginScreen(preset: uniffi.keycove_mobile.ItemInput, onDone: (String?) -> Unit) = ItemEditor(null, "login", onDone, preset = preset)
 
-/** Adds a login (id null) or edits an item: the general editor. */
 @Composable
 fun EditLoginScreen(id: String?, onDone: (String?) -> Unit) = ItemEditor(id, if (id == null) "login" else null, onDone)
 
-/** The password generator, as a sheet over whatever screen opened it. */
 @Composable
 fun GeneratorDialog(onDismiss: () -> Unit, onUse: (String) -> Unit) = PasswordGeneratorSheet(onDismiss, onUse)
 

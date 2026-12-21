@@ -1,12 +1,5 @@
-//! Keycove as an SSH agent. On Windows it serves `\\.\pipe\openssh-ssh-agent`, the pipe the
-//! system's `ssh`, `git` and `scp` look for. On macOS and Linux it is a socket in Keycove's own
-//! folder, which `IdentityAgent` in `~/.ssh/config` points `ssh` at.
-//!
-//! * The pipe or socket takes only this user (and SYSTEM on Windows), never a remote client.
-//! * Listing keys and signing are answered on the UI thread: keys only while the vault (and
-//!   the protected section, where SSH keys live) is open, and every signature only after the
-//!   person allows it, seeing which program asked.
-//! * Adding, removing and locking keys from the outside are refused.
+//! SSH agent: `\.\pipe\openssh-ssh-agent` on Windows, a socket for `IdentityAgent` elsewhere.
+//! Same user only. Keys listed only while unlocked, each signature needs approval, adding refused.
 
 use keycove_i18n::t;
 use futures::channel::{mpsc, oneshot};
@@ -20,7 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(windows)]
 const PIPE: &str = r"\\.\pipe\openssh-ssh-agent";
 
-/// Where the agent listens: Windows' OpenSSH pipe, or a socket beside the browser's.
+/// Windows' OpenSSH pipe, or a socket beside the browser's.
 pub fn address() -> Option<String> {
     #[cfg(windows)]
     return Some(PIPE.to_owned());
@@ -30,7 +23,6 @@ pub fn address() -> Option<String> {
         .and_then(|bridge| Some(bridge.parent()?.join("ssh-agent.sock").to_string_lossy().into_owned()));
 }
 
-/// A program connected to the agent.
 #[derive(Clone, Debug)]
 pub struct Client {
     pub path: PathBuf,
@@ -47,7 +39,7 @@ pub enum Ask {
     Sign { key: Vec<u8>, data: Vec<u8>, flags: u32 },
 }
 
-/// A request handed to the UI thread; the answer is the framed reply.
+/// A request for the UI thread; the answer is the framed reply.
 pub struct Incoming {
     pub client: Client,
     pub ask: Ask,
@@ -58,14 +50,14 @@ pub struct Incoming {
 pub enum Status {
     Off,
     Running,
-    /// Another agent has the pipe, most likely Windows' "OpenSSH Authentication Agent" service.
+    /// Another agent has the pipe, usually Windows' "OpenSSH Authentication Agent" service.
     Taken,
     Failed(String),
 }
 
 static STATUS: Mutex<Status> = Mutex::new(Status::Off);
 static SENDER: Mutex<Option<mpsc::UnboundedSender<Incoming>>> = Mutex::new(None);
-/// Bumped to stop the running server: a server whose generation is gone leaves.
+/// Bumped to stop the running server.
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 pub fn status() -> Status {
@@ -78,14 +70,13 @@ fn set_status(status: Status) {
     }
 }
 
-/// Where requests go; set once by the root view.
+/// Set once by the root view.
 pub fn connect(sender: mpsc::UnboundedSender<Incoming>) {
     if let Ok(mut slot) = SENDER.lock() {
         *slot = Some(sender);
     }
 }
 
-/// Starts or stops serving the pipe.
 pub fn set_running(on: bool) {
     let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     let was_running = status() == Status::Running;
@@ -94,7 +85,7 @@ pub fn set_running(on: bool) {
         return;
     };
     if was_running {
-        // The server waits for a client: knock once so it sees it is no longer wanted.
+        // Wake the waiting server so it sees it is no longer wanted.
         #[cfg(windows)]
         let _ = std::fs::OpenOptions::new().read(true).write(true).open(&address);
         #[cfg(unix)]
@@ -122,7 +113,7 @@ fn serve(name: &str, generation: u64, sender: mpsc::UnboundedSender<Incoming>) {
             return;
         }
     };
-    // Running unless creating the pipe fails right away, which it does when the name is taken.
+    // Pipe creation fails right away when the name is taken.
     set_status(Status::Running);
     let mut failures = 0u32;
     loop {
@@ -140,7 +131,7 @@ fn serve(name: &str, generation: u64, sender: mpsc::UnboundedSender<Incoming>) {
                     .spawn(move || answer(connection, client, sender));
             }
             Err(_) if !server.owns_name() => {
-                // Waiting a little covers our own previous server letting go of the name.
+                // Our own previous server may still be releasing the name.
                 failures += 1;
                 if failures > 10 {
                     set_status(Status::Taken);
@@ -185,7 +176,7 @@ mod tests {
     use futures::StreamExt;
     use std::io::Read;
 
-    /// Serves `name` with one made-up key, signing every request, as an allowed request would be.
+    /// Serves one test key, approving every signature.
     fn serve_test_key(name: &str) -> String {
         let (sender, mut receiver) = mpsc::unbounded::<Incoming>();
         let generation = GENERATION.load(Ordering::SeqCst);
@@ -193,7 +184,7 @@ mod tests {
         std::thread::spawn(move || serve(&pipe, generation, sender));
         let (private, info) = keycove_ssh::generate(keycove_ssh::NewKey::Ed25519, "test", None).unwrap();
         let blob = keycove_ssh::public_blob(&info.public_key).unwrap();
-        // A post-quantum key listed first: clients older than OpenSSH 10.6 must skip it.
+        // Post-quantum key listed first: clients older than OpenSSH 10.6 must skip it.
         let (hybrid, hybrid_info) = keycove_ssh::generate(keycove_ssh::NewKey::PostQuantum, "pq", None).unwrap();
         let hybrid_blob = keycove_ssh::public_blob(&hybrid_info.public_key).unwrap();
         std::thread::spawn(move || {
@@ -232,17 +223,15 @@ mod tests {
         pipe.write_all(&[0, 0, 0, 1, 11]).unwrap();
         let list = agent::read_message(&mut pipe).unwrap();
         assert_eq!((list[0], &list[1..5]), (12, &2u32.to_be_bytes()[..]));
-        // Something the agent does not do (adding a key) is refused, and the pipe stays usable.
+        // Unsupported request (add key) is refused; the pipe stays usable.
         pipe.write_all(&[0, 0, 0, 1, 17]).unwrap();
         assert_eq!(agent::read_message(&mut pipe).unwrap(), vec![5]);
-        // A malformed length ends the connection.
         pipe.write_all(&[0xff, 0xff, 0xff, 0xff]).unwrap();
         let mut rest = Vec::new();
         assert_eq!(pipe.read_to_end(&mut rest).map(|_| rest.len()).unwrap_or(0), 0);
     }
 
-    /// With Windows' own OpenSSH: `ssh-add` lists the key and `ssh-keygen` signs through the
-    /// agent. Run by hand: `cargo test -p keycove -- --ignored real_openssh`.
+    /// Against Windows' OpenSSH. Run by hand: `cargo test -p keycove -- --ignored real_openssh`.
     #[test]
     #[ignore]
     fn real_openssh() {

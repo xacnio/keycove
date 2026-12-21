@@ -1,5 +1,4 @@
-//! A Wi-Fi network as the QR code phones join from their camera. It holds the password, so it
-//! stays folded like one and folds itself again after a while.
+//! Wi-Fi join QR code. It holds the password, so it stays folded and refolds after a while.
 
 use keycove_i18n::t;
 use super::{VaultView, row};
@@ -13,8 +12,7 @@ use std::time::Instant;
 const KEY: &str = "wifi-qr";
 
 impl VaultView {
-    /// The Wi-Fi row of `keycove_core::detail::rows`: its value is the text the code holds
-    /// (`keycove_core::kinds::wifi_qr_text`).
+    /// Its value is the QR payload (`keycove_core::kinds::wifi_qr_text`).
     pub(super) fn wifi_qr_row(&self, payload: &str, cx: &mut Context<Self>) -> AnyElement {
         let revealed = self.revealed.as_ref().is_some_and(|(shown, _)| shown.as_ref() == KEY);
         let toggle = theme::secondary_button(SharedString::from("reveal-wifi-qr"))
@@ -33,7 +31,7 @@ impl VaultView {
         let code = qr(payload).map_or_else(
             || div().text_size(px(12.)).text_color(rgb(theme::WARN)).child(t("Couldn’t generate a QR code for this network.")).into_any_element(),
             |code| {
-                // A light margin all around: cameras look for it.
+                // Quiet zone: cameras need it.
                 div().flex().child(div().p(px(14.)).rounded(px(10.)).bg(gpui::white()).child(code)).into_any_element()
             },
         );
@@ -41,7 +39,7 @@ impl VaultView {
     }
 }
 
-/// The code drawn square by square, each square a whole number of pixels so no seams show.
+/// Whole-pixel squares so no seams show.
 fn qr(text: &str) -> Option<impl IntoElement> {
     let code = QrCode::new(text.as_bytes()).ok()?;
     let width = code.width();

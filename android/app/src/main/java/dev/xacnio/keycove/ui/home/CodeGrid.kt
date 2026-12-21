@@ -54,12 +54,7 @@ import uniffi.keycove_mobile.TotpCode
 import uniffi.keycove_mobile.totpCode
 import uniffi.keycove_mobile.groupCode
 
-/**
- * One authenticator in the Authenticator category's grid: who it is, a star, the live code big
- * enough to read at a glance and its countdown. A tap copies the code (a check shows for a
- * moment); a long press or the chevron opens the item. Every line keeps its height, title and
- * subtitle one line each, so the cards of a row line up.
- */
+/** Authenticator grid card. One-line title and subtitle so cards in a row line up. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun CodeCard(item: Item, actions: RowActions, modifier: Modifier = Modifier) {
@@ -68,7 +63,7 @@ fun CodeCard(item: Item, actions: RowActions, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(16.dp)
     val label = stringResource(R.string.one_time_code)
     var code by remember(item.id) { mutableStateOf<TotpCode?>(null) }
-    // When the code was last copied; the check shows until 1.2 s after.
+    // Last copy time; the check mark shows for 1.2 s after.
     var copiedAt by remember { mutableLongStateOf(0L) }
     LaunchedEffect(item.id) {
         while (true) {
@@ -127,7 +122,7 @@ fun CodeCard(item: Item, actions: RowActions, modifier: Modifier = Modifier) {
         }
         Row(Modifier.heightIn(min = 26.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                // A space when there is none, so the line keeps its height.
+                // Keeps the line height when empty.
                 item.subtitle.ifBlank { " " },
                 color = Palette.Mute,
                 fontSize = 12.sp,
@@ -147,7 +142,7 @@ fun CodeCard(item: Item, actions: RowActions, modifier: Modifier = Modifier) {
         val low = current != null && current.remaining.toInt() <= 5
         Row(Modifier.heightIn(min = 34.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                // The line's height before the first code arrives.
+                // Invisible placeholder keeps the height before the first code.
                 Text("000 000", fontFamily = GeistMono, fontSize = 24.sp, maxLines = 1, modifier = Modifier.alpha(0f))
                 if (copiedAt != 0L) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -160,7 +155,7 @@ fun CodeCard(item: Item, actions: RowActions, modifier: Modifier = Modifier) {
                         groupCode(current.code),
                         fontFamily = GeistMono,
                         fontWeight = FontWeight.Medium,
-                        // Eight digits take a size down to keep to one line on a narrow card.
+                        // Eight digits step down a size to fit one line.
                         fontSize = if (eight) 19.sp else 24.sp,
                         color = if (low) Palette.Danger else Palette.Text,
                         maxLines = 1,

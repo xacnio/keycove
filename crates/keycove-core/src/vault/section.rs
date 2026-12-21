@@ -1,5 +1,4 @@
-//! The protected section: a vault inside the vault for the technical kinds (servers, SSH keys,
-//! wallets, API keys, licences, Wi-Fi), opened with a password of its own.
+//! The protected section: a vault inside the vault for technical kinds, with its own password.
 //!
 //! ```text
 //! meta:  section = kdf | salt | section key (sealed by its own unlock key) | check (sealed by section key)
@@ -7,11 +6,8 @@
 //!        overview = seal(vault key, stub: kind and times only)
 //!        protected_overview = seal(section key, the real overview)
 //! ```
-//!
-//! The section key is derived from the section password and the account's Secret Key, like the
-//! vault key, and is never wrapped by the vault key: the master password alone opens no item of
-//! the section. An item's key is wrapped twice, so both keys are needed. The stub left under the
-//! vault key carries only what syncing needs to pick the newer copy of an item.
+//! The section key comes from the section password and Secret Key and is never wrapped by the
+//! vault key, so the master password alone opens no section item.
 
 use keycove_i18n::t;
 use super::{UnlockedVault, context};
@@ -40,14 +36,13 @@ pub enum SectionState {
     Open,
 }
 
-/// What deriving the section's unlock key needs, read from the vault.
 #[derive(Debug, Clone, Copy)]
 pub struct SectionParams {
     kdf: KdfParams,
     salt: [u8; SALT_LEN],
 }
 
-/// The section password turned into a key (up to about a second on a phone: do it off the UI thread).
+/// Derived section password (up to about a second on a phone: off the UI thread).
 pub struct SectionPassword {
     kdf: KdfParams,
     salt: [u8; SALT_LEN],
@@ -55,17 +50,17 @@ pub struct SectionPassword {
 }
 
 impl SectionPassword {
-    /// For a new section or a new password: a fresh salt.
+    /// Fresh salt, for a new section or password.
     pub fn new(password: &SecretBytes, secret_key: &AccountSecretKey) -> Result<Self> {
         Self::with(KdfParams::RECOMMENDED, keycove_crypto::random_array()?, password, Some(secret_key))
     }
 
-    /// For a new section in a password-only vault: no account Secret Key.
+    /// Password-only vault: no Secret Key.
     pub fn new_opt(password: &SecretBytes, secret_key: Option<&AccountSecretKey>) -> Result<Self> {
         Self::with(KdfParams::RECOMMENDED, keycove_crypto::random_array()?, password, secret_key)
     }
 
-    /// For opening the section as it is.
+    /// For opening the existing section.
     pub fn derive(params: SectionParams, password: &SecretBytes, secret_key: &AccountSecretKey) -> Result<Self> {
         Self::with(params.kdf, params.salt, password, Some(secret_key))
     }
@@ -113,7 +108,6 @@ impl SectionHeader {
         })
     }
 
-    /// Whether `key` is this section's key.
     pub(super) fn fits(&self, vault_id: VaultId, key: &Key) -> bool {
         open(key, &self.check, &check_context(vault_id)).is_ok()
     }
@@ -171,7 +165,7 @@ pub(super) fn changed_at(conn: &Connection) -> Result<i64> {
     Ok(bytes.and_then(|bytes| bytes.try_into().ok()).map(i64::from_le_bytes).unwrap_or(0))
 }
 
-/// Stores the section (or its removal) and when that happened, for other devices to follow.
+/// Stores the section (or its removal) with a timestamp for other devices to follow.
 pub(super) fn write(conn: &Connection, header: Option<&SectionHeader>, at: i64) -> Result<()> {
     match header {
         Some(header) => conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('section', ?1)", params![header.encode()])?,
@@ -200,8 +194,7 @@ impl UnlockedVault {
         })
     }
 
-    /// Whether an item of this kind is kept in the section: every technical kind, once there is
-    /// a section. Errors when it is locked, since nothing can go in then.
+    /// Every technical kind, once a section exists. Errors while locked.
     pub(super) fn protects(&self, kind: crate::model::ItemKind) -> Result<bool> {
         if self.section.is_none() || !kind.has_values() {
             Ok(false)
@@ -212,9 +205,8 @@ impl UnlockedVault {
         }
     }
 
-    /// A new section password the person typed twice, checked against the rule every app shares
-    /// ([`crate::strength::check_new_section`]) and against the master password (the same one
-    /// would make the second lock open with the first), then derived. Takes about a second.
+    /// Checks with [`crate::strength::check_new_section`] and against the master password,
+    /// then derives (about a second).
     pub fn new_section_password(&self, password: &SecretBytes, confirm: &SecretBytes, secret_key: Option<&AccountSecretKey>) -> Result<SectionPassword> {
         crate::strength::check_new_section(password.expose(), confirm.expose()).map_err(Error::NewPassword)?;
         if self.verify_password_opt(password, secret_key).unwrap_or(false) {
@@ -300,8 +292,7 @@ impl UnlockedVault {
         Ok(moved)
     }
 
-    /// Re-wraps the technical items into the section (or out of it), as new revisions so other
-    /// devices take them over. All of them or none.
+    /// Re-wraps the technical items in or out as new revisions so they sync. All or none.
     fn move_items(&mut self, into: bool) -> Result<usize> {
         let mut rows = Vec::new();
         for entry in &self.entries {
@@ -358,7 +349,6 @@ impl UnlockedVault {
         open(&self.vault_key, sealed, &self.protected_item_key_context(id)).is_ok()
     }
 
-    /// Seals the real overview of a protected item under the section key.
     pub(super) fn seal_protected_overview(&self, id: ItemId, revision: i64, overview: &crate::Overview) -> Result<Vec<u8>> {
         let section_key = self.section_key.as_ref().ok_or(Error::SectionLocked)?;
         let json = to_secret_json(overview)?;

@@ -1,12 +1,11 @@
-# The Apple Watch app, included by project.yml (it needs Xcode's watchOS platform installed).
-# Lists here are added to project.yml's: the iPhone app embeds the watch app and its scheme builds it.
+# Apple Watch app, included by project.yml. Lists here are appended to project.yml's.
 
 schemes:
   Keycove:
     build:
       targets:
         KeycoveWatch: all
-  # The Apple Watch app alone, for the watchOS simulator.
+  # Watch app alone, for the watchOS simulator.
   KeycoveWatch:
     build:
       targets:
@@ -19,13 +18,12 @@ schemes:
 targets:
   Keycove:
     dependencies:
-      # The Apple Watch app goes inside the iPhone app (Watch/), so TestFlight and the App Store carry both.
+      # Embedded in the iPhone app (Watch/) so TestFlight and the App Store carry both.
       - target: KeycoveWatch
         embed: true
 
-  # The Apple Watch app (watchOS 9+, the oldest Xcode 27 builds for; armv7k left out): the codes the iPhone
-  # sends over WatchConnectivity (Keycove/Core/WatchSync.swift), made on the watch from their otpauth:// links.
-  # No Rust here. The texts are the app's string tables, read with the same L().
+  # watchOS 9+ (the oldest Xcode 27 builds for; no armv7k). Shows the codes the iPhone sends over
+  # WatchConnectivity (Keycove/Core/WatchSync.swift). No Rust.
   KeycoveWatch:
     type: application
     platform: watchOS
@@ -43,7 +41,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.xacnio.keycove.watchkitapp
-        # The project's base says iPhone and iPad; this one is the watch.
+        # Overrides the project's iPhone/iPad family: 4 = watch.
         TARGETED_DEVICE_FAMILY: "4"
         WATCHOS_DEPLOYMENT_TARGET: "9.0"
         "EXCLUDED_ARCHS[sdk=watchos*]": armv7k
@@ -54,7 +52,7 @@ targets:
       properties:
         CFBundleDisplayName: Keycove
         CFBundleLocalizations: [en, tr]
-        # From the build settings, so a build number given to xcodebuild reaches every bundle.
+        # From build settings so an xcodebuild build number reaches every bundle.
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         WKApplication: true

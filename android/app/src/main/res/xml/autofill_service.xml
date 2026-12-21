@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Browsers that do not hand forms to autofill services themselves are read through their
-     accessibility tree (compatibility mode). Chrome, Edge, Brave, Firefox and WebView apps
-     support autofill directly. -->
+<!-- Compatibility mode for browsers without native autofill (read via accessibility). Chrome, Edge,
+     Brave, Firefox and WebView support autofill directly. -->
 <autofill-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:settingsActivity="dev.xacnio.keycove.MainActivity"
     android:supportsInlineSuggestions="true">

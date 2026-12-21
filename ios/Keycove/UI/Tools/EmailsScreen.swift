@@ -1,20 +1,19 @@
 import SwiftUI
 import KeycoveCore
 
-/// What the breach check found for one address. `nil` breaches: it couldn't be checked.
+/// nil breaches: couldn't be checked.
 private struct EmailOutcome {
     let breaches: [BreachInfo]?
 }
 
-/// The answers of the checks so far, as the library keeps them while the app runs and the same vault is open
-/// (`emailResults`), so a check stopped by the hourly limit goes on later from where it stopped.
+/// The library keeps answers per vault while running, so a check stopped by the hourly limit resumes.
 @MainActor
 private final class EmailChecks: ObservableObject {
     static let shared = EmailChecks()
 
     @Published private(set) var results: [String: EmailOutcome] = [:]
 
-    /// Reads the answers again (after each address, and when the screen shows: another vault starts empty).
+    /// After each address and on show (another vault starts empty).
     func refresh() {
         var next: [String: EmailOutcome] = [:]
         for result in KeycoveCore.emailResults() { next[result.address] = EmailOutcome(breaches: result.breaches) }
@@ -24,13 +23,12 @@ private final class EmailChecks: ObservableObject {
     }
 }
 
-/// Told by the library after each address of a check (on the check's thread); asks it to stop once the screen is gone.
+/// Called on the check's thread after each address; stops the check once the screen is gone.
 private final class EmailRunProgress: EmailProgress, @unchecked Sendable {
     private let lock = NSLock()
     private var stopped = false
     private let report: (Int, Int) -> Void
 
-    /// `report(done, total)` runs on the check's thread.
     init(report: @escaping (Int, Int) -> Void) {
         self.report = report
     }
@@ -49,7 +47,6 @@ private final class EmailRunProgress: EmailProgress, @unchecked Sendable {
     }
 }
 
-/// Every email address in the vault, the items using each, and (when asked) their breaches.
 @MainActor
 struct EmailsScreen: View {
     @EnvironmentObject private var session: Session
@@ -64,7 +61,6 @@ struct EmailsScreen: View {
     @State private var progress = (done: 0, total: 0)
     @State private var asking: [String]?
     @State private var expanded: Set<String> = []
-    /// The check under way, to stop when the screen goes.
     @State private var running: EmailRunProgress?
 
     private func load() async {
@@ -78,9 +74,8 @@ struct EmailsScreen: View {
         }
     }
 
-    /// Checks `addresses` by the library's loop (`emailCheckRun`): one at a time with the pause XposedOrNot's free tier
-    /// asks for, stopping at its limit (the wait it gives, at most a day). Each address itself is sent: there is no hashed
-    /// lookup for emails.
+    /// One address at a time with XposedOrNot's free-tier pause, stopping at its limit.
+    /// Addresses are sent in clear: there's no hashed lookup for emails.
     private func check(_ addresses: [String]) {
         guard !checking, !addresses.isEmpty else { return }
         checking = true
@@ -102,9 +97,7 @@ struct EmailsScreen: View {
             checking = false
             running = nil
             checks.refresh()
-            // The core's words, translated and with their plurals, shown as they are: a problem (XposedOrNot's limit
-            // and its wait, an address that couldn't be checked) where errors go; "none of your addresses…" as a toast.
-            // Anything else says what the list shows already.
+            // The core's localized message: problems go to errors, "none of your addresses…" to a toast.
             if run.problem, let message = run.message {
                 error = message
             } else if run.noneFound, let message = run.message {
@@ -116,7 +109,7 @@ struct EmailsScreen: View {
     var body: some View {
         let shown = list ?? []
         let results = checks.results
-        // Never asked about, or couldn't be checked: "Check the rest"; none left: "Check again" with all of them.
+        // Unchecked left: "Check the rest"; none: "Check again" for all.
         let unchecked = KeycoveCore.emailRemaining(addresses: shown.map(\.address))
         let checked = shown.count - unchecked.count
         let breached = shown.filter { !(results[$0.address]?.breaches ?? []).isEmpty }.count

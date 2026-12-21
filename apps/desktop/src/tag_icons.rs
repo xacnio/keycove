@@ -1,13 +1,10 @@
-//! The icons a tag can have (`keycove_core::organize::TAG_ICONS`), drawn with our own SVGs: the
-//! one place that says which picture each id is. Also how a tag's icon is drawn: that picture in
-//! the tag's colour (`keycove_core::organize::TAG_COLORS`), if it has one.
+//! Maps tag icon ids (`organize::TAG_ICONS`) to our SVGs and draws them in the tag's colour.
 
 use crate::theme;
 use keycove_core::organize::{self, TAG_ICONS, TagColor};
 use std::collections::BTreeMap;
 
-/// How a tag's icon is drawn: its picture, and the colour chosen for it (none: the colour the
-/// place drawing it uses for icons).
+/// Tag icon and optional colour (none: the caller's icon colour).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Look {
     pub glyph: &'static str,
@@ -15,29 +12,25 @@ pub struct Look {
 }
 
 impl Look {
-    /// From the ids the vault keeps; unknown ones draw as the defaults.
+    /// Unknown ids fall back to the defaults.
     pub fn of(icon: Option<&str>, color: Option<&str>) -> Self {
         Self { glyph: glyph(icon), color: color.and_then(organize::tag_color_of) }
     }
 
-    /// The tag's own colour on the current theme, if it has one.
     pub fn own(&self) -> Option<u32> {
         self.color.map(|color| color.value(!theme::is_light()))
     }
 
-    /// The icon's colour on the current theme: the tag's own, else `usual`.
     pub fn tint(&self, usual: u32) -> u32 {
         self.own().unwrap_or(usual)
     }
 
-    /// The icon, `size` big, in the tag's colour or else `usual`.
     pub fn icon(&self, usual: u32, size: f32) -> gpui::Svg {
         theme::icon(self.glyph, self.tint(usual), size)
     }
 }
 
-/// Every tag's icon and colour, by tag path as compared (`organize::tag_key`): for drawing
-/// several tags at once.
+/// Looks per tag, keyed by `organize::tag_key`.
 #[derive(Clone, Debug, Default)]
 pub struct Looks {
     icons: BTreeMap<String, String>,
@@ -49,20 +42,17 @@ impl Looks {
         Self { icons, colors }
     }
 
-    /// How the tag `path` (any case) is drawn.
     pub fn of(&self, path: &str) -> Look {
         let key = organize::tag_key(path);
         Look::of(self.icons.get(&key).map(String::as_str), self.colors.get(&key).map(String::as_str))
     }
 }
 
-/// The glyph drawn for a tag: its chosen icon, or the tag glyph when it has none or an id this
-/// build doesn't know (one from a newer version).
+/// Falls back to the tag glyph for none or ids from a newer version.
 pub fn glyph(icon: Option<&str>) -> &'static str {
     icon.and_then(known_glyph).unwrap_or("Tag")
 }
 
-/// The picture of an icon id, if this build knows it.
 fn known_glyph(id: &str) -> Option<&'static str> {
     Some(match id {
         "tag" => "Tag",
@@ -108,7 +98,6 @@ fn known_glyph(id: &str) -> Option<&'static str> {
     })
 }
 
-/// The icons the picker offers, in order, each with its glyph.
 pub fn choices() -> impl Iterator<Item = (&'static str, &'static str)> {
     TAG_ICONS.into_iter().filter_map(|id| Some((id, known_glyph(id)?)))
 }

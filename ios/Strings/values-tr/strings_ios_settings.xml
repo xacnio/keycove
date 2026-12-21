@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Settings categories, as the desktop names them (the others reuse existing keys). -->
+    <!-- Settings categories, named as on desktop -->
     <string name="ios_settings_general">Genel</string>
     <string name="ios_settings_protected">Korumalı ve teknik</string>
     <string name="ios_settings_about">Hakkında</string>
-    <!-- Screen recording protection: the warning while it is off, and the master password ask. -->
+    <!-- Screen recording protection -->
     <string name="ios_capture_off_warning">Ekran kaydı koruması kapalı</string>
     <string name="ios_capture_password_text">Ekran kaydı korumasını kapatmak için ana parolanı gir.</string>
 </resources>

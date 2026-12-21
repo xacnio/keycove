@@ -1,21 +1,11 @@
-//! Writes the app icons for every platform from the drawings in `design/app-icons`:
-//!
-//! - desktop: `apps/desktop/assets/app-icons/<id>.ico` (window, taskbar, tray) and `<id>.png`
-//!   (in the app), and `apps/desktop/assets/keycove.ico`, the exe's own icon (the default);
-//! - Android: an adaptive icon per drawing (`mipmap-anydpi-v26/app_icon_<id>.xml` over a
-//!   full-bleed background and the mark on its own, both in `drawable-nodpi`) and a preview tile;
-//! - iPhone: `ios/Keycove/Resources/Assets.xcassets`, a 1024 px square icon set per drawing (the default is
-//!   `AppIcon`, the others `AppIcon-<id>`) and a small `Preview-<id>` picture for the picker;
-//! - the browser extension: `extension/icons/icon<size>.png` (the default).
-//!
-//! A drawing is a 512 × 512 rounded tile: a background, maybe a rim (`fill="none"`), and the mark
-//! last in `<g transform="translate(32 32) scale(7)">`.
+//! Writes every platform's app icons from the drawings in `design/app-icons`.
+//! A drawing is a 512 × 512 rounded tile: background, optional rim (`fill="none"`), then the mark
+//! in `<g transform="translate(32 32) scale(7)">`.
 
 use resvg::{tiny_skia, usvg};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// The icon the app starts with.
 const DEFAULT: &str = "violet";
 /// Desktop icon sizes: the notification area and title bar up to large taskbar and Explorer icons.
 const ICO_SIZES: [u32; 9] = [16, 20, 24, 32, 40, 48, 64, 128, 256];
@@ -70,7 +60,6 @@ fn write_text(path: &Path, text: &str) {
     fs::write(path, text).unwrap();
 }
 
-/// The drawing at `side` × `side` pixels.
 fn png(svg: &str, side: u32) -> Vec<u8> {
     let tree = usvg::Tree::from_str(svg, &usvg::Options::default()).expect("a valid drawing");
     let mut pixmap = tiny_skia::Pixmap::new(side, side).unwrap();
@@ -158,7 +147,7 @@ fn background(tile: &str) -> String {
         .replace("M512 0V512H0Z", "M896 -384V896H-384Z")
 }
 
-/// Android's foreground layer: the mark alone, the same size over the same 108 dp.
+/// Android's foreground layer: the mark alone, same scale over 108 dp.
 fn mark(tile: &str) -> String {
     let defs = tile.find("<defs>").map(|start| &tile[start..tile.find("</defs>").unwrap() + 7]).unwrap_or("");
     let start = tile.find(MARK_START).expect("the mark");
@@ -233,8 +222,8 @@ fn write_ios(catalog: &Path, id: &str, tile: &str) {
     );
 }
 
-/// The tile without corners or rim, edge to edge: the background layer with the mark over it, cropped
-/// to the 512 units the tile covers (the layers are 768 wide). Opaque, as the App Store wants.
+/// Background layer plus mark, cropped to the tile's 512 units (layers are 768 wide). Opaque for the
+/// App Store.
 fn square(tile: &str, side: u32) -> Vec<u8> {
     let whole = side * 3 / 2;
     let layer = |svg: &str| {

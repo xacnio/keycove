@@ -58,7 +58,7 @@ import uniffi.keycove_mobile.LookVeil
 import uniffi.keycove_mobile.lookVeil
 
 object Palette {
-    /** The light theme is in use ([Look.light]); reading any colour in a composable redraws on change. */
+    /** Reading it in a composable recomposes on change. */
     val light: Boolean get() = Look.light
     val Background get() = if (light) Color(0xFFF1F1F6) else Color(0xFF0D0D14)
     val Surface get() = if (light) Color(0xFFFBFBFD) else Color(0xFF161621)
@@ -69,9 +69,9 @@ object Palette {
     val Dim get() = if (light) Color(0xFF3C3C4F) else Color(0xFFACACC0)
     val Mute get() = if (light) Color(0xFF5C5C70) else Color(0xFF77778E)
 
-    /** A tint that stands out from the surface: light on the dark theme, dark on the light one (edges, faint marks). */
+    /** Light on dark, dark on light (edges, faint marks). */
     fun ink(alpha: Float): Color = if (light) Color.Black.copy(alpha = alpha * 0.7f) else Color.White.copy(alpha = alpha)
-    /** The chosen accent ([Look]); reading it in a composable redraws on change. */
+    /** Reading it in a composable recomposes on change. */
     val Accent: Color get() = Look.accent
     val AccentEnd: Color get() = Look.accentEnd
     val AccentText: Color get() = Look.accentText
@@ -142,7 +142,7 @@ fun KeycoveTheme(content: @Composable () -> Unit) {
     val systemDark = isSystemInDarkTheme()
     if (Look.systemLight == systemDark) Look.systemLight = !systemDark
     val light = Palette.light
-    // The status and navigation bars' icons: dark on the light theme.
+    // System bar icons: dark on the light theme.
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
@@ -156,10 +156,6 @@ fun KeycoveTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = colors(), typography = typography, content = content)
 }
 
-/**
- * The window background, as chosen in [Look]: colour clouds over a dark glow from the top left,
- * or a picture under a dark veil so text stays readable.
- */
 @Composable
 fun Backdrop(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
     val wallpaper = Look.wallpaper
@@ -167,11 +163,9 @@ fun Backdrop(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> 
     val configuration = LocalConfiguration.current
     val density = LocalDensity.current
     val side = with(density) { maxOf(configuration.screenWidthDp, configuration.screenHeightDp).dp.roundToPx() }
-    // Every screen draws its own Backdrop: the decoded picture is kept, so a new screen shows it
-    // on its first frame instead of a dark flash while it decodes again.
+    // The decoded picture is cached so a new screen's first frame shows it instead of a dark flash.
     val key = BackdropKey(wallpaper, version, side, Palette.light)
-    // The picture with the key it was loaded for: while a new one loads the old one stays up, but
-    // the glass panes' blur must not be made from it (and kept as the new one's).
+    // The old picture stays up while a new one loads, but the glass blur must not be made from it.
     val loaded by produceState(BackdropCache.get(key)?.let { key to it }, key) {
         if (wallpaper is Look.Wallpaper.Clouds) {
             value = null
@@ -188,7 +182,7 @@ fun Backdrop(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> 
     }
     val picture = loaded?.second
     val current = loaded?.takeIf { it.first == key }?.second
-    // The glass panes' view of it: made small and blurred once, not blurred live behind each pane.
+    // Blurred once at low resolution, not live behind each pane.
     val clouds = (wallpaper as? Look.Wallpaper.Clouds)?.let { Look.clouds(it.backdrop) }
     val glow = Look.glow
     val dim = Look.choice.dim
@@ -222,22 +216,18 @@ fun Backdrop(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> 
     }
 }
 
-/**
- * The backdrop as glass panes see it ([glass]): a small blurred copy, drawn behind each pane
- * where the pane sits on it. The background never moves under the panes, so one blur serves
- * every pane and frame, where a live blur would redo the work for each pane in every frame.
- */
+/** One small blurred copy of the static backdrop serves every pane and frame; no live blur. */
 class Frost internal constructor(private val picture: State<ImageBitmap?>) {
     val image: ImageBitmap? get() = picture.value
-    /** The backdrop's layout, to place panes on it; its size, which the image covers. */
+    /** Panes are placed by it; the image covers its size. */
     var coordinates: androidx.compose.ui.layout.LayoutCoordinates? = null
     var size by mutableStateOf(IntSize.Zero)
 }
 
-/** The screen's background for glass panes; null outside a [Backdrop]. */
+/** Null outside a [Backdrop]. */
 val LocalFrost = staticCompositionLocalOf<Frost?> { null }
 
-/** How much smaller than the screen the blurred copy is. */
+/** Downscale factor of the blurred copy. */
 private const val FROST_SCALE = 8
 
 private data class FrostKey(
@@ -265,7 +255,7 @@ private object FrostCache {
     }
 }
 
-/** Draws the backdrop small (as [BackdropLayers] does, less the picture's own blur), then blurs it. */
+/** As [BackdropLayers] draws it, minus the picture's own blur. */
 private fun renderFrost(key: FrostKey, picture: ImageBitmap?, background: Color): ImageBitmap {
     val width = key.width.coerceAtLeast(1)
     val height = key.height.coerceAtLeast(1)
@@ -273,7 +263,7 @@ private fun renderFrost(key: FrostKey, picture: ImageBitmap?, background: Color)
     CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, androidx.compose.ui.graphics.Canvas(image), Size(width.toFloat(), height.toFloat())) {
         drawRect(background)
         if (picture != null) {
-            // Cropped to fill, as ContentScale.Crop does.
+            // Crop to fill, as ContentScale.Crop.
             val scale = maxOf(width / picture.width.toFloat(), height / picture.height.toFloat())
             val sourceWidth = (width / scale).toInt().coerceIn(1, picture.width)
             val sourceHeight = (height / scale).toInt().coerceIn(1, picture.height)
@@ -294,7 +284,7 @@ private fun renderFrost(key: FrostKey, picture: ImageBitmap?, background: Color)
     return image
 }
 
-/** The last blurred background picture, for the next screen's first frame. */
+/** For the next screen's first frame. */
 private object BlurCache {
     private var key: Any? = null
     private var image: ImageBitmap? = null
@@ -310,7 +300,7 @@ private object BlurCache {
     }
 }
 
-/** [picture] blurred by [radius] px (as Android's blur takes it): made at a quarter size, where it is quick. */
+/** [radius] as Android's blur takes it. Done at quarter size, where it is quick. */
 private fun blurPicture(picture: ImageBitmap, radius: Float): ImageBitmap {
     val scale = 4
     val source = picture.asAndroidBitmap()
@@ -326,7 +316,7 @@ private fun blurPicture(picture: ImageBitmap, radius: Float): ImageBitmap {
     return small.asImageBitmap().also { it.prepareToDraw() }
 }
 
-/** Three box blurs, close to a gaussian one; in place. */
+/** Approximates a gaussian; in place. */
 private fun boxBlur(bitmap: android.graphics.Bitmap, radius: Int) {
     val width = bitmap.width
     val height = bitmap.height
@@ -372,16 +362,12 @@ private fun blurPass(from: IntArray, to: IntArray, width: Int, height: Int, radi
     }
 }
 
-/**
- * The veil over a picture (the library's: [lookVeil]): keeps text readable on a bright one; a
- * little darker at the bottom. White on the light theme, thicker over one of the person's own.
- */
+/** The library's [lookVeil]: slightly darker at the bottom; white on the light theme. */
 private fun DrawScope.drawVeil(veil: LookVeil) {
     val shade = if (veil.shade >= 0.5) Color.White else Color.Black
     drawRect(Brush.verticalGradient(listOf(shade.copy(alpha = veil.top.toFloat()), shade.copy(alpha = veil.bottom.toFloat()))))
 }
 
-/** The colour clouds over a dark glow from the top left. */
 private fun DrawScope.drawClouds(glow: Color, clouds: List<Look.Cloud>) {
     drawRect(Brush.linearGradient(listOf(glow, Palette.Background), start = Offset.Zero, end = Offset(size.width * 0.55f, size.height * 0.55f)))
     val longer = maxOf(size.width, size.height)
@@ -398,18 +384,15 @@ private fun DrawScope.drawClouds(glow: Color, clouds: List<Look.Cloud>) {
     }
 }
 
-/** The picture under its veil, or the colour clouds. */
 @Composable
 private fun BoxScope.BackdropLayers(picture: ImageBitmap?, wallpaper: Look.Wallpaper, side: Int) {
     val shown = picture
     if (shown != null) {
         val blur = Look.choice.blur
         val dim = Look.choice.dim
-        // The desktop blurs by blur × 0.45 px on a picture 960 px long; the same share of the
-        // longer side here, as the radius Android's blur takes (σ ≈ 0.577 r + 0.5).
+        // Desktop blurs by blur × 0.45 px on a 960 px picture; same share of the longer side here.
         val radius = blur * 0.45f / 960f * side / 0.577f
-        // Blurred once into a small picture (cheap to draw), not live in every frame: a live blur
-        // of the whole screen is redone in each frame of a screen sliding in.
+        // Blurred once into a small bitmap: a live full-screen blur is redone every frame of a slide.
         val blurKey = Triple(shown, blur, side)
         val blurred by produceState(BlurCache.get(blurKey), blurKey) {
             if (blur <= 0 || value != null) return@produceState
@@ -434,7 +417,7 @@ private fun BoxScope.BackdropLayers(picture: ImageBitmap?, wallpaper: Look.Wallp
 
 private data class BackdropKey(val wallpaper: Look.Wallpaper, val version: Int, val side: Int, val light: Boolean)
 
-/** The last decoded background picture; one at a time, as only one background is in use. */
+/** One at a time: only one background is in use. */
 private object BackdropCache {
     private var key: BackdropKey? = null
     private var bitmap: ImageBitmap? = null

@@ -61,9 +61,8 @@ import dev.xacnio.keycove.ui.tools.GeneratorScreen
 import dev.xacnio.keycove.ui.tools.SectionScreen
 
 /**
- * Dark edge-to-edge window, kept out of screenshots and the recent-apps preview (debug builds
- * excepted, for testing); screenshots are let through only while the person turned the
- * protection off ([ScreenCapture]), the preview stays hidden. Call before super.onCreate.
+ * Edge-to-edge window kept out of screenshots and the recents preview (not in debug builds).
+ * [ScreenCapture] can allow screenshots; the preview stays hidden. Call before super.onCreate.
  */
 fun FragmentActivity.keycoveWindow() {
     enableEdgeToEdge(
@@ -78,7 +77,7 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         keycoveWindow()
         super.onCreate(savedInstanceState)
-        // Debug builds: `--es demo conflict` shows the vault conflict without Drive (for testing).
+        // Debug: `--es demo conflict` shows the vault conflict screen.
         if (BuildConfig.DEBUG && intent?.getStringExtra("demo") == "conflict") dev.xacnio.keycove.sync.CloudSync.demoConflict()
         Shortcuts.handle(this, intent)
         setContent {
@@ -93,7 +92,7 @@ class MainActivity : FragmentActivity() {
         Shortcuts.handle(this, intent)
     }
 
-    // A screen opened for a result (a file picker, a sign-in) is not leaving Keycove: the leave lock waits for the way back.
+    // A screen opened for a result (picker, sign-in) is not leaving the app.
     @Deprecated("Called by the activity result launchers")
     override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) {
         if (requestCode >= 0) Session.awaitingResult = true
@@ -121,8 +120,7 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onDestroy() {
-        // Closed (swiped away from Recents, or Back on the last screen): the vault locks now instead of
-        // after the "lock after leaving" wait, even when autofill keeps the app alive. Rotating isn't closing.
+        // Closed (swiped from Recents or Back on the root): lock now, even if autofill keeps the process.
         if (isFinishing && !isChangingConfigurations && Session.state.value == VaultState.Unlocked) Session.lock()
         super.onDestroy()
     }
@@ -133,14 +131,14 @@ private fun Root(activity: FragmentActivity) {
     val state by Session.state.collectAsState()
     val profile by Profiles.active.collectAsState()
     val switching by Profiles.switching.collectAsState()
-    // While a switch waits for the vault being left, nothing of it (not its fingerprint prompt).
+    // While a switch waits for the old vault to be left, show nothing of it.
     if (switching) {
         Backdrop {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Palette.Accent) }
         }
         return
     }
-    // Each profile starts its screens afresh.
+    // Each profile starts with fresh screens.
     key(profile?.id) {
         when (state) {
             VaultState.None -> SetupFlow()
@@ -154,17 +152,14 @@ private fun Root(activity: FragmentActivity) {
 }
 
 /**
- * The open vault: a small stack of screens, kept across rotation. Routes: `home`,
- * `list:<category>`, `detail:<id>`, `edit:<id>`, `new:<kind>`, `newfav:<kind>`, `trash`, `archive`, `settings`, `audit`, `section`, `generator`,
- * `onboard` (the "get ready" screen).
- * `tab:<home|search|generator|settings>` swaps the root (the floating bar). System back pops.
+ * Routes: `home`, `list:<category>`, `detail:<id>`, `edit:<id>`, `new:<kind>`, `newfav:<kind>`,
+ * `trash`, `archive`, `settings`, `audit`, `section`, `generator`, `onboard`,
+ * `tab:<home|search|generator|settings>` (swaps the root).
  */
 @Composable
 private fun Vault() {
     val context = LocalContext.current
-    // Just set up on this phone: the "get ready" screen over home, until it is closed.
     var stack by rememberSaveable { mutableStateOf(if (Onboarding.pending) listOf("home", "onboard") else listOf("home")) }
-    // Screens under the top keep their state (search, category, scroll) while another is open.
     val screens = rememberSaveableStateHolder()
     var resumed by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) {
@@ -172,13 +167,10 @@ private fun Vault() {
         onPauseOrDispose { }
     }
     val autofillOn = remember(resumed) { Features.autofillOn(context) || Features.accessibilityOn(context) }
-    // Which way the last move went: a new screen slides in from the right, back slides it away, and a
-    // tab of the floating bar swaps in place (null).
+    // true slides in from the right, false back, null swaps a tab in place.
     var forward by remember { mutableStateOf<Boolean?>(true) }
-    // Set by the floating bar's Search away from home; home puts the cursor in its search field and clears it.
     var searchPending by rememberSaveable { mutableStateOf(false) }
-    // The floating bar's own screens (home, the generator, the settings) are tabs: each is the root of
-    // the stack, swapped in place with no back arrow, and what opens from it goes over it.
+    // Floating bar tabs replace the stack root.
     fun tab(name: String) {
         val next = listOf(if (name == "search") "home" else name)
         if (name == "search") searchPending = true
@@ -191,9 +183,7 @@ private fun Vault() {
     fun push(screen: String) {
         if (screen.startsWith("tab:")) return tab(screen.removePrefix("tab:"))
         forward = true
-        // A login belongs to a site: open it inside its site's grid, so Back lands on the site's
-        // other accounts (as the desktop does) instead of jumping straight out to the list it came
-        // from. Skip it when that grid is already the screen underneath.
+        // Open a login inside its site's grid so Back lands on the site's other accounts.
         if (screen.startsWith("detail:")) {
             val id = screen.removePrefix("detail:")
             val item = Session.itemList.value.firstOrNull { it.id == id }
@@ -206,22 +196,19 @@ private fun Vault() {
         stack = stack + screen
     }
     fun pop() {
-        // Back from another tab's own screen goes home.
         if (stack.size == 1) return tab("home")
         forward = false
         val left = stack.last()
         stack = stack.dropLast(1).ifEmpty { listOf("home") }
-        // A screen that is gone for good starts fresh next time.
         if (left !in stack) screens.removeState(left)
     }
-    // A shortcut of the app icon (New login, Generator, Search), also one used while the vault was locked.
     val shortcut by Shortcuts.pending.collectAsState()
     LaunchedEffect(shortcut) {
         val route = shortcut ?: return@LaunchedEffect
         Shortcuts.consume()
         push(route)
     }
-    // Composed before the screen, so a screen's own back handling (a sheet, a dialog) comes first.
+    // Before the screen, so a screen's own back handling wins.
     BackHandler(enabled = stack != listOf("home")) { pop() }
     val top = stack.last()
     AnimatedContent(
@@ -231,10 +218,9 @@ private fun Vault() {
             if (forward == null) {
                 fadeIn(tween(180)).togetherWith(fadeOut(tween(180)))
             } else if (forward == true) {
-                // Slides only: fading a whole screen draws it offscreen in every frame.
+                // Slide only: fading draws the whole screen offscreen each frame.
                 slideInHorizontally(move) { it }.togetherWith(slideOutHorizontally(move) { -it / 4 })
             } else {
-                // Going back, the leaving screen stays on top and slides away to the right.
                 slideInHorizontally(move) { -it / 4 }.togetherWith(slideOutHorizontally(move) { it })
                     .apply { targetContentZIndex = -1f }
             }
@@ -265,8 +251,7 @@ private fun Screen(
             ItemDetailScreen(id, onBack = pop, onEdit = { push("edit:$id") }, onTag = { tag -> push("list:tag:$tag") })
         }
         top.startsWith("edit:") -> EditItemScreen(top.removePrefix("edit:").ifEmpty { null }, null) { pop() }
-        // `new:<kind>`, or `new:<kind>|<tag>` from a tag's list: the new item carries the tag.
-        // `newfav:<kind>` from Favorites: the new item starts as a favorite.
+        // `new:<kind>|<tag>` from a tag list adds the tag; `newfav:<kind>` starts as a favorite.
         top.startsWith("new:") || top.startsWith("newfav:") -> {
             val favorite = top.startsWith("newfav:")
             val kind = top.substringAfter(':').substringBefore('|').ifEmpty { "login" }
@@ -279,7 +264,6 @@ private fun Screen(
             } else {
                 EditItemScreen(null, kind, tag, favorite) { saved ->
                     pop()
-                    // A new item opens on its own page, as the desktop selects it.
                     if (saved != null) open(saved)
                 }
             }

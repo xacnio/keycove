@@ -1,49 +1,38 @@
-//! The vault's look (accent and background, a custom picture too), shared by its devices.
-//!
-//! The provider holds one look file and one picture file per vault (see `names`), each sealed by
-//! the vault key (`keycove_core::vault::shared`). Whichever side changed the look last, by
-//! `changed_at`, wins, except that a device joining the vault takes the look its devices already
-//! share. The picture goes up before the look that names it, so a device that sees the look can
-//! always find its picture.
+//! The vault's look, sealed and shared by its devices. Newest `changed_at` wins, except a joining
+//! device adopts the shared look. The picture is uploaded before the look that names it.
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-/// The largest picture taken from another device.
+/// Max picture size accepted from another device.
 pub const MAX_PICTURE: u64 = keycove_core::look::MAX_PICTURE;
-/// The accent a fresh install starts with.
 const DEFAULT_ACCENT: &str = keycove_core::look::DEFAULT_ACCENT;
-/// The background a fresh install starts with: Violet now, Aurora before it.
+/// Fresh-install backdrops: Violet, and Aurora on older builds.
 const DEFAULT_BACKDROPS: [&str; 2] = ["violet", "aurora"];
 const CUSTOM: &str = "custom:";
 
-/// The look file's JSON, the same on every platform.
+/// Look file JSON, the same on every platform.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Look {
-    /// An accent id: "indigo", "rose"…
+    /// "indigo", "rose"…
     pub accent: String,
-    /// As the settings keep it: "violet", "photo:nebula", "custom:<file name>".
+    /// "violet", "photo:nebula", "custom:<file name>".
     pub wallpaper: String,
-    /// Unix ms of the change; 0 for a look never changed since its install.
+    /// Unix ms; 0 if never changed since install.
     pub changed_at: i64,
-    /// Lowercase hex SHA-256 of the custom picture's bytes; only for a custom wallpaper.
+    /// Lowercase hex SHA-256 of the custom picture; custom wallpapers only.
     #[serde(default)]
     pub picture_sha256: Option<String>,
-    /// How much a picture is blurred and darkened, in percent. Missing from files written
-    /// before they synced: the device keeps its own then.
+    /// Percent. Absent in older files: the device keeps its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture_blur: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture_dim: Option<u8>,
-    /// Item kinds the person hid from the category/sidebar lists and the add menu (ids like
-    /// "server", "ssh_key"): the technical kinds, hidden by default so most people never see
-    /// them. `None` = never set (missing from files written before this synced); the device
-    /// keeps its own then. The items stay in All and in search.
+    /// Kind ids hidden from lists and the add menu (still in All and search). `None` = never set
+    /// or an older file: the device keeps its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hidden_kinds: Option<Vec<String>>,
-    /// Sites (registrable domains, like "bank.example") where the person never wants to be
-    /// offered to save a login. `None` = never set (missing from files written before this
-    /// synced); the device keeps its own then.
+    /// Never-save sites (registrable domains). `None` = never set or an older file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub never_save: Option<Vec<String>>,
 }
@@ -57,29 +46,23 @@ impl Look {
         serde_json::to_vec(self).unwrap_or_default()
     }
 
-    /// The look a fresh install starts with.
     pub fn is_default(&self) -> bool {
         self.accent == DEFAULT_ACCENT && DEFAULT_BACKDROPS.contains(&self.wallpaper.as_str())
     }
 
-    /// The custom picture's file name, if the background is one (and the name is safe).
+    /// Only when the name is a plain file name.
     pub fn custom_picture(&self) -> Option<&str> {
         self.wallpaper.strip_prefix(CUSTOM).filter(|name| is_plain_file_name(name))
     }
 }
 
-/// A file name without a path in it.
 fn is_plain_file_name(name: &str) -> bool {
     !name.is_empty() && !name.contains(['/', '\\', ':']) && name != "." && name != ".."
 }
 
-/// The look to keep here when taking over `remote`, another device's, given this device's
-/// `current` one (what `LocalLook::adopt` stores). Ids this build doesn't know fall back as the
-/// settings read them (an unknown accent to the first, an unknown background to the default
-/// clouds), as the desktop always did; the phones used to keep the raw id. Without its picture
-/// here (`picture_ready` false) a custom background stays as it is on this device. Fields the
-/// file doesn't carry (from before they synced) keep this device's; blur and dim are capped at
-/// 100. `changed_at` is the remote's, so the look doesn't go straight back up.
+/// Look to store when adopting `remote`. Unknown ids fall back like the settings read them;
+/// without the picture (`picture_ready` false) the custom background stays local. Missing fields
+/// keep `current`'s; blur and dim cap at 100. Keeps remote `changed_at` so it isn't re-uploaded.
 pub fn accept_remote(remote: &Look, current: &Look, picture_ready: bool) -> Look {
     use keycove_core::look::{Wallpaper, known_accent, parse_wallpaper};
     let wallpaper = match parse_wallpaper(&remote.wallpaper) {
@@ -98,17 +81,16 @@ pub fn accept_remote(remote: &Look, current: &Look, picture_ready: bool) -> Look
     }
 }
 
-/// What a round does with the look.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Decision {
-    /// The cloud's look is newer: take it over here.
+    /// The cloud's look is newer.
     Adopt,
-    /// This device's look is newer, or the cloud has none: put it up.
+    /// Ours is newer, or the cloud has none.
     Upload,
     Nothing,
 }
 
-/// Newest change wins, between this device's look and the one in the cloud.
+/// Newest change wins.
 pub fn decide(local: &Look, remote: Option<&Look>) -> Decision {
     let Some(remote) = remote else {
         return Decision::Upload;
@@ -118,8 +100,7 @@ pub fn decide(local: &Look, remote: Option<&Look>) -> Decision {
     } else if local.changed_at > remote.changed_at {
         Decision::Upload
     } else if local.changed_at == 0 && remote.is_default() && !local.is_default() {
-        // Neither side changed its look since the look started syncing: one somebody chose beats
-        // the one a fresh install starts with.
+        // Neither side changed since sync started: a chosen look beats a fresh-install default.
         Decision::Upload
     } else {
         Decision::Nothing
@@ -156,7 +137,7 @@ mod tests {
             json,
             serde_json::json!({"accent": "indigo", "wallpaper": "photo:nebula", "changed_at": 5, "picture_sha256": null})
         );
-        // Without the hash, and with fields a newer app adds.
+        // No hash, plus fields from a newer app.
         let older = Look::parse(br#"{"accent":"x","wallpaper":"aurora","changed_at":1,"extra":true}"#).unwrap();
         assert_eq!(older.picture_sha256, None);
         assert!(Look::parse(br#"{"accent":"x"}"#).is_none());
@@ -170,7 +151,7 @@ mod tests {
         let set = Look { never_save: Some(vec!["bank.example".into()]), ..unset };
         let back = Look::parse(&set.to_json()).unwrap();
         assert_eq!(back.never_save.as_deref(), Some(&["bank.example".to_owned()][..]));
-        // Files from before it synced leave this device's list alone.
+        // Older files leave this device's list alone.
         let older = Look::parse(br#"{"accent":"x","wallpaper":"aurora","changed_at":1}"#).unwrap();
         assert_eq!(older.never_save, None);
     }
@@ -193,11 +174,11 @@ mod tests {
         assert_eq!(decide(&default(9), Some(&chosen(5))), Decision::Upload);
         assert_eq!(decide(&chosen(5), Some(&chosen(5))), Decision::Nothing);
         assert_eq!(decide(&default(0), Some(&default(0))), Decision::Nothing);
-        // Never changed on either side: a chosen look beats the default one, not another chosen one.
+        // Never changed on either side: a chosen look beats the default, not another chosen one.
         assert_eq!(decide(&chosen(0), Some(&default(0))), Decision::Upload);
         assert_eq!(decide(&default(0), Some(&chosen(0))), Decision::Nothing);
         assert_eq!(decide(&chosen(0), Some(&look("blue", "ocean", 0))), Decision::Nothing);
-        // A device from before Violet still has Aurora as its untouched default.
+        // Older builds' untouched default is Aurora.
         let old_default = look(DEFAULT_ACCENT, "aurora", 0);
         assert_eq!(decide(&default(0), Some(&old_default)), Decision::Nothing);
     }
@@ -225,7 +206,7 @@ mod tests {
         assert_eq!(accept_remote(&look("red", "custom:background-2.jpg", 9), &here, true).wallpaper, "custom:background-2.jpg");
         // A pre-picture look (clouds) is taken whether or not a picture is ready.
         assert_eq!(accept_remote(&look("red", "ocean", 9), &here, false).wallpaper, "ocean");
-        // Synced values are kept in range, and win over this device's.
+        // Synced values are clamped and win over this device's.
         let set = Look { picture_blur: Some(250), picture_dim: Some(0), hidden_kinds: Some(Vec::new()), ..look("red", "ocean", 9) };
         let taken = accept_remote(&set, &here, true);
         assert_eq!((taken.picture_blur, taken.picture_dim), (Some(100), Some(0)));

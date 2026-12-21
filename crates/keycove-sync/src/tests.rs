@@ -1,4 +1,4 @@
-//! Rounds between real vaults through an account kept in memory.
+//! Rounds between real vaults through an in-memory account.
 
 use crate::engine::{self, LocalLook};
 use crate::look::{Look, sha256_hex};
@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 use zeroize::Zeroizing;
 
-/// An account: file name → (modified, bytes), with a clock that ticks on every write.
+/// File name → (modified, bytes); the clock ticks on every write.
 #[derive(Default)]
 struct Account {
     files: BTreeMap<String, (String, Vec<u8>)>,
@@ -19,7 +19,7 @@ struct Account {
     /// Every upload and download, by name.
     uploaded: Vec<String>,
     downloaded: Vec<String>,
-    /// The day new files are dated; a long past one until set, so every blob counts as old.
+    /// Date for new files; long past until set, so every blob counts as old.
     day: Option<&'static str>,
 }
 
@@ -48,7 +48,6 @@ impl Memory {
         self.0.lock().unwrap().files.remove(name);
     }
 
-    /// The blob files in the account.
     fn blobs(&self) -> Vec<String> {
         self.names().into_iter().filter(|name| name.ends_with(names::BLOB)).collect()
     }
@@ -65,7 +64,7 @@ impl Memory {
         self.0.lock().unwrap().downloaded.len()
     }
 
-    /// New files are dated `day` (`YYYY-MM-DD`) from now on.
+    /// Dates new files `day` (`YYYY-MM-DD`).
     fn date(&self, day: &'static str) {
         self.0.lock().unwrap().day = Some(day);
     }
@@ -123,12 +122,11 @@ impl Store for Memory {
     fn disconnect(self: Box<Self>) {}
 }
 
-/// A device's look settings and background pictures.
 struct Looks {
     look: Option<Look>,
     pictures: HashMap<String, Vec<u8>>,
     adopted: Vec<bool>,
-    /// The profile's name and colour, for the label; `None` as an older build.
+    /// For the label; `None` like an older build.
     profile: Option<(String, Option<u32>)>,
 }
 
@@ -209,14 +207,14 @@ impl Device {
     }
 }
 
-/// A new vault on one device and the same vault joined on another, both on `account`.
+/// A new vault on one device, joined on another.
 fn two_devices(dir: &std::path::Path, account: &Memory) -> (Device, Device) {
     let mut devices = devices(dir, account, 2);
     let b = devices.pop().unwrap();
     (devices.pop().unwrap(), b)
 }
 
-/// A new vault on one device and the same vault joined on `count - 1` more.
+/// A new vault on one device, joined on `count - 1` more.
 fn devices(dir: &std::path::Path, account: &Memory, count: usize) -> Vec<Device> {
     let password = SecretBytes::from_slice(b"correct horse");
     let (mut vault, secret_key) = Vault::create_with(&dir.join("a.keycove"), &password, KdfParams::MINIMUM).unwrap();
@@ -250,7 +248,6 @@ fn two_devices_merge_both_ways_and_share_the_look() {
     assert_eq!((b.look.accent(), b.look.look.as_ref().unwrap().changed_at), ("rose", 100));
     assert_eq!(b.look.adopted, [true]);
 
-    // The other way.
     b.add("from b");
     assert!(!b.round().changed);
     let back = a.round();
@@ -314,7 +311,7 @@ fn a_look_chosen_before_syncing_beats_the_default() {
     let (mut a, mut b) = two_devices(dir.path(), &account);
     a.look = Looks::new("indigo", "violet", 0);
     a.round();
-    // B already took the vault's look once (an older Keycove): its untouched choice goes up.
+    // B already took the vault's look once (an older build): its untouched choice goes up.
     b.state = SyncState::carried_over();
     b.look = Looks::new("rose", "photo:dusk", 0);
     b.round();
@@ -336,7 +333,7 @@ fn another_vault_stops_the_round_until_one_is_chosen() {
     // C sees A's vault and stops before uploading anything.
     assert_eq!(c.round().others.len(), 1);
     assert!(!c.state.checked());
-    // Put there by hand, as by a device of that vault before the reset.
+    // Placed by hand, as by a device of that vault before the reset.
     let snapshot = c.vault.export_snapshot().unwrap();
     let name = names::snapshot(other_id, c.vault.device_id().unwrap());
     c.store.upload(&name, None, &snapshot).unwrap();
@@ -351,7 +348,7 @@ fn another_vault_stops_the_round_until_one_is_chosen() {
     assert_eq!(only.vault, other_id);
     assert_eq!(only.devices, 1);
     assert_eq!(only.modified, found[0].modified);
-    // Read from the snapshot without its credentials: a two-secret vault of a non-empty size.
+    // Read without credentials: a two-secret vault of non-zero size.
     assert!(only.needs_secret_key);
     assert!(only.size > 0);
     assert!(!stopped.changed && !b.state.checked());
@@ -434,20 +431,20 @@ fn an_older_devices_never_save_list_lands_in_the_vault_and_the_look_stops_carryi
     // A plays an older build: its look carries the list.
     a.look.look.as_mut().unwrap().never_save = Some(vec!["bank.example".into(), "kick.com".into()]);
     a.look.change("amber", 2000);
-    // Its own round already takes the list into its vault, and the look goes up without it...
+    // Its own round imports the list into the vault and uploads the look without it...
     a.round();
     assert_eq!(a.vault.never_save(), ["bank.example", "kick.com"]);
-    // ...and B gets it with the items' snapshot, not through the look.
+    // ...and B gets it with the snapshot, not the look.
     b.round();
     assert_eq!(b.vault.never_save(), ["bank.example", "kick.com"]);
     assert_eq!(b.look.look.as_ref().unwrap().never_save, None);
-    // A device of an older build puts the look up with its list.
+    // An older build uploads the look with its list.
     let older = Look { never_save: Some(vec!["kick.com".into(), "old.example".into()]), changed_at: 3000, ..a.look.look.clone().unwrap() };
     let mut store = account.clone();
     let id = store.list("").unwrap().into_iter().find(|file| file.name == names::look(a.vault.header().vault_id)).unwrap().id;
     let sealed = a.vault.seal_shared(keycove_core::vault::shared::LOOK, &older.to_json()).unwrap();
     store.upload(&names::look(a.vault.header().vault_id), Some(&id), &sealed).unwrap();
-    // A removal on B stays, though the older device's list still names the site; its new one comes.
+    // A removal on B stays though the older device's list still names the site; its new one comes.
     b.vault.set_never_save("kick.com", false).unwrap();
     b.round();
     a.round();
@@ -456,7 +453,6 @@ fn an_older_devices_never_save_list_lands_in_the_vault_and_the_look_stops_carryi
     assert_eq!(b.vault.never_save(), ["bank.example", "old.example"]);
 }
 
-/// The label file in the account, parsed.
 fn label_in(account: &Memory, vault: VaultId) -> Option<crate::Label> {
     let account = account.0.lock().unwrap();
     account.files.get(&names::label(vault)).and_then(|(_, bytes)| crate::Label::parse(bytes))
@@ -560,7 +556,7 @@ fn a_vault_without_a_label_is_unnamed_and_older_readers_pass_labels_by() {
 // Attachments travel once, as blobs (snapshot version 5).
 
 impl Device {
-    /// Adds a file item holding `bytes`; its id and the file's.
+    /// Adds a file item holding `bytes`; returns its id and the file's.
     fn attach(&mut self, title: &str, bytes: &[u8]) -> (keycove_core::ItemId, String) {
         let id = self.vault.add(Overview::new(ItemKind::Document, title), &Details::default()).unwrap();
         (id, self.vault.attach(id, &format!("{title}.pdf"), bytes).unwrap().id)
@@ -574,8 +570,7 @@ impl Device {
         names::blob(self.vault.header().vault_id, sha)
     }
 
-    /// A round as a build from before version 5 makes it: it merges the snapshots it reads
-    /// (version 5 doesn't open for it) and puts up version 4 without saying it reads 5.
+    /// A pre-v5 build's round: merges what it can read and uploads v4 without claiming v5 reads.
     fn old_round(&mut self) {
         let own = self.snapshot_name();
         let prefix = names::prefix(self.vault.header().vault_id);
@@ -592,7 +587,7 @@ impl Device {
     }
 }
 
-/// Some file bytes no other test uses.
+/// File bytes unique per test.
 fn pdf(seed: u8, len: usize) -> Vec<u8> {
     (0..len).map(|n| (n as u32 * 7 + seed as u32) as u8).collect()
 }
@@ -704,8 +699,8 @@ fn version_4_goes_up_while_an_older_device_syncs() {
     assert_eq!(version_in(&account, &a.snapshot_name()), 4);
     assert_eq!(version_in(&account, &b.snapshot_name()), 4);
 
-    // O is updated: its version-4 snapshots from A and B say they read 5, so it writes 5 and
-    // sends its files as blobs; then A and B move on to 5 and send none again.
+    // O is updated: A's and B's v4 snapshots say they read 5, so O writes 5 and uploads blobs;
+    // then A and B move to 5 and send none again.
     old.state = SyncState::carried_over();
     old.round();
     assert_eq!(version_in(&account, &old.snapshot_name()), 5);
@@ -931,8 +926,8 @@ fn a_last_change_goes_up_as_version_4_while_an_older_device_syncs() {
     assert_eq!(old.vault.file(id, &file).unwrap().expose(), &bytes[..]);
 }
 
-/// A device's store that notes where the progress stood at every blob moving, reports each blob
-/// in two halves, and can be made to fail blob uploads.
+/// A store that records progress at each blob, reports each blob in two halves, and can fail
+/// blob uploads.
 struct Watched {
     store: Memory,
     progress: Arc<SyncProgress>,
@@ -964,7 +959,7 @@ impl Store for Watched {
     }
 
     fn upload(&mut self, name: &str, existing: Option<&str>, bytes: &[u8]) -> Result<RemoteFile> {
-        // Only the snapshot, the look and the label come this way, and nothing shows for them.
+        // Only snapshot, look and label pass here, and nothing shows for them.
         assert!(!name.ends_with(names::BLOB));
         assert_eq!(self.progress.view(), None);
         self.store.upload(name, existing, bytes)
@@ -1063,7 +1058,7 @@ fn attachments_moving_show_their_progress_and_it_ends_idle() {
     assert_eq!(store.seen[0].files_total, 1);
     assert_eq!(progress.view(), None);
 
-    // The last change before the lock: its blob shows going up, then nothing, also when it fails.
+    // The last change before lock: its blob shows going up, then nothing, also on failure.
     let prepared = engine::prepare_flush(&mut a.vault, &a.state).unwrap().unwrap();
     assert!(prepared.send(&mut store, &mut a.state, &progress).is_err());
     assert_eq!(progress.view(), None);

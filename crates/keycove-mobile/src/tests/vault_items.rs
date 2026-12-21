@@ -1,6 +1,3 @@
-//! Saving and reading every kind, the trash, backup codes, the audit and the protected section,
-//! on a vault of their own (one at a time: the vault is one per process).
-
 use super::serial;
 use crate::*;
 
@@ -10,7 +7,7 @@ const RSA_CERT: &str = include_str!("../../../keycove-cert/testdata/rsa.crt");
 const RSA_KEY: &str = include_str!("../../../keycove-cert/testdata/rsa-pkcs1.key");
 const SEED: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 
-/// A new vault in a directory of its own, unlocked. Returns its directory and Secret Key.
+/// A new unlocked vault in its own directory. Returns the directory and Secret Key.
 fn fresh_vault() -> (std::path::PathBuf, String) {
     lock();
     let dir = std::env::temp_dir().join(format!("keycove-mobile-items-{}", ItemId::generate().unwrap()));
@@ -50,7 +47,7 @@ fn error_of(result: Result<String>) -> String {
     }
 }
 
-/// Saves, reads back, and checks that saving the form as read changes nothing it shows.
+/// Saves, reads back, and checks that re-saving the read form changes nothing shown.
 fn save_and_read(input: ItemInput) -> ItemFull {
     let id = save_item(input).unwrap();
     let full = item_full(id.clone()).unwrap();
@@ -69,7 +66,6 @@ fn every_kind_saves_and_reads_back() {
     let _serial = serial();
     let (dir, _) = fresh_vault();
 
-    // Login: everything a login has.
     let mut login = input("login");
     login.username = "ada@example.com".into();
     login.password = "first-password".into();
@@ -125,7 +121,6 @@ fn every_kind_saves_and_reads_back() {
     assert!(save_item(bad).is_err());
     assert_eq!(error_of(save_item(input("note"))), "Enter a title.");
 
-    // Authenticator.
     let mut authenticator = input("authenticator");
     authenticator.title = "GitHub".into();
     authenticator.account = "ada".into();
@@ -169,7 +164,6 @@ fn every_kind_saves_and_reads_back() {
     assert_eq!(full.item.subtitle, "ada@example.com");
     assert_eq!(full.input.identity.birth_date, "1815-12-10");
 
-    // Note and other.
     let mut note = input("note");
     note.title = "Note".into();
     note.notes = "line 1\nline 2".into();
@@ -223,7 +217,6 @@ fn every_kind_saves_and_reads_back() {
     assert!(value(&full, "fingerprint").is_none(), "derived values are not part of the form");
     assert!(row(&full, "value.fingerprint").is_some());
 
-    // Wallet.
     let mut wallet = input("wallet");
     set(&mut wallet, "network", "Bitcoin");
     set(&mut wallet, "seed", SEED);
@@ -253,14 +246,12 @@ fn every_kind_saves_and_reads_back() {
     assert_eq!(full.json_key.as_ref().unwrap().project, "demo");
     assert_eq!(full.item.urls.len(), 1);
 
-    // Licence.
     let mut license = input("license");
     license.title = "Editor".into();
     set(&mut license, "license_key", "AAAA-BBBB");
     set(&mut license, "licensed_to", "Ada");
     assert_eq!(save_and_read(license).item.subtitle, "Ada");
 
-    // Wi-Fi.
     let mut wifi = input("wifi");
     assert_eq!(value(&ItemFull { input: wifi.clone(), ..dummy() }, "security"), Some("wpa"));
     set(&mut wifi, "ssid", "Home");
@@ -289,7 +280,7 @@ fn every_kind_saves_and_reads_back() {
     assert!(full.fullchain.as_ref().unwrap().contains("END CERTIFICATE-----\n-----BEGIN"));
     assert_eq!(row(&full, "value.certificate").unwrap().style, "pem");
 
-    // Every kind's list entry is there, and the old login form still works on top.
+    // Every kind is listed, and the old login form still works.
     assert_eq!(items().unwrap().len(), 14);
     let id = save_login(LoginInput {
         id: None,
@@ -307,7 +298,6 @@ fn every_kind_saves_and_reads_back() {
     done(dir);
 }
 
-/// An empty result to borrow `value` with.
 fn dummy() -> ItemFull {
     ItemFull {
         item: Item {
@@ -575,7 +565,7 @@ fn audits_logins_and_folds_in_breaches() {
     assert!(issue(&report, &fine).is_none());
     assert!(report.score < 100 && !report.score_label.is_empty());
 
-    // The range API's answer for "galatasaray", with padding around it.
+    // Range API answer for "galatasaray", with padding entries.
     let prefixes = breach_prefixes().unwrap();
     assert!(prefixes.iter().all(|prefix| prefix.len() == 5));
     let hex: String = sha1_hex("galatasaray");
@@ -588,7 +578,7 @@ fn audits_logins_and_folds_in_breaches() {
     done(dir);
 }
 
-/// The SHA-1 of a text in upper-case hex, as the range API lists it.
+/// Upper-case hex SHA-1, as the range API lists it.
 fn sha1_hex(text: &str) -> String {
     // Through the vault's own breach query: one login with this password.
     let mut input = new_item("login".into()).unwrap();
@@ -667,7 +657,7 @@ fn a_sites_logins_come_in_the_order_put_in() {
         .unwrap()
     };
     let (first, second, third) = (login("ann"), login("bob"), login("cem"));
-    // Put in order (dragged here or on the desktop): cem, ann; bob never ranked, so last.
+    // Ranked here or on desktop: cem, ann; bob is unranked, so last.
     set_site_order(vec![third.clone(), first.clone()]).unwrap();
     let found: Vec<String> = find_logins(Some("kick.com".into()), None).unwrap().into_iter().map(|item| item.id).collect();
     assert_eq!(found, [third.clone(), first, second]);
@@ -706,7 +696,7 @@ fn renewal_notifications_count_and_name_nothing() {
         }
     }
 
-    // A month and a half on, the login is late: no alert of its own, but counted in the note's.
+    // 45 days on the login is overdue: no alert of its own, but counted in the note's.
     let later = crate::organize::renewal_alerts(now + 45 * day, 180, 10).unwrap();
     assert_eq!(later.already_due, 1);
     assert_eq!(later.alerts.len(), 2);

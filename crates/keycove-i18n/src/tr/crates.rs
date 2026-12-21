@@ -1,4 +1,4 @@
-//! Turkish for the crates texts. Keys are the English source text exactly as written in the code.
+//! Turkish for crate texts.
 
 pub(crate) const ENTRIES: &[(&str, &str)] = &[
     ("Couldn’t read message", "Mesaj okunamadı"),
@@ -202,12 +202,12 @@ pub(crate) const ENTRIES: &[(&str, &str)] = &[
     ("Incorrect passphrase for this key.", "Parola cümlesi bu anahtarı açmıyor."),
     ("This key type isn’t supported.", "Bu anahtar türü desteklenmiyor."),
     ("This experimental ML-DSA key from OpenSSH 10.4 is no longer accepted by OpenSSH 10.6. Generate a new key.", "Bu, OpenSSH 10.4'ün deneysel ML-DSA anahtarı; OpenSSH 10.6 bunları artık kabul etmiyor. Yeni bir anahtar üret."),
-    // The phone app (keycove-mobile).
+    // keycove-mobile.
     ("Unknown item type", "Bilinmeyen öğe türü"),
     ("A protected section already exists.", "Korumalı bölüm zaten var."),
     ("The section was recreated on another device. Unlock it with your password and turn on fingerprint unlock again.", "Bölüm başka bir cihazda yeniden oluşturuldu. Parolanla aç ve parmak iziyle açmayı yeniden etkinleştir."),
     ("There is no protected section.", "Korumalı bölüm yok."),
-    // Kaspersky Password Manager vault backups (keycove-core import::kaspersky_vault).
+    // keycove-core import::kaspersky_vault.
     ("This isn’t a Kaspersky Password Manager vault backup.", "Bu bir Kaspersky Password Manager kasa yedeği değil."),
     ("Couldn’t open the Kaspersky backup: {reason}", "Kaspersky yedeği açılamadı: {reason}"),
     ("This Kaspersky backup uses a layout Keycove doesn’t know yet ({what}).", "Bu Kaspersky yedeği Keycove'un henüz tanımadığı bir düzende ({what})."),
@@ -247,20 +247,19 @@ pub(crate) const ENTRIES: &[(&str, &str)] = &[
     ("Field", "Alan"),
     ("Archived", "Arşivlenmiş"),
     ("Sign in to your Apple Account again", "Apple hesabına yeniden giriş yapın"),
-    // Item lists (keycove-core listing).
+    // keycove-core listing.
     ("Recently changed", "Son değiştirilen"),
     ("Custom order", "Özel sıralama"),
-    // Round 5 (keycove-core local prefs, capture, sync, emails).
+    // keycove-core local prefs, capture, sync, emails.
     ("the preferences couldn’t be saved", "tercihler kaydedilemedi"),
     ("Couldn’t check: {problem}", "Kontrol edilemedi: {problem}"),
     ("Sign in again to keep syncing.", "Eşitlemeye devam etmek için yeniden giriş yap."),
     ("Stopped after {count} {count|address|addresses}.", "{count} adresten sonra durduruldu."),
-    // Tag colours (keycove-core organize::TAG_COLORS; Red, Orange, Amber, Green, Cyan, Blue and
-    // Pink are in settings.rs with the accent colours).
+    // keycove-core organize::TAG_COLORS; the rest are in settings.rs with the accent colours.
     ("Indigo", "Çivit"),
     ("Purple", "Mor"),
     ("Gray", "Gri"),
-    // Screen capture allowances (keycove_core::vault::screen_capture, keycove-mobile).
+    // keycove_core::vault::screen_capture, keycove-mobile.
     ("Screen capture can only be allowed until a time within the next 24 hours", "Ekran yakalamaya yalnızca önümüzdeki 24 saat içindeki bir zamana kadar izin verilebilir"),
     ("Unknown screen capture setting", "Bilinmeyen ekran yakalama ayarı"),
 ];

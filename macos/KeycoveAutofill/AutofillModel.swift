@@ -1,21 +1,19 @@
 import AppKit
 import AuthenticationServices
 
-/// What the system asked the extension for.
 enum AutofillRequest {
-    /// A login for a field; `record`: the one the system suggested, filled without the list.
+    /// `record`: the system's suggestion, filled without the list.
     case password(record: String?)
-    /// A passkey sign-in for a site. `allowed`: the credential ids the site accepts (any, when empty);
-    /// `credentialID`: the passkey the system suggested, used without the list.
+    /// `allowed`: credential ids the site accepts (empty = any). `credentialID`: the system's suggestion,
+    /// used without the list.
     case passkey(rp: String, clientDataHash: Data, allowed: [Data], credentialID: Data?)
-    /// A new passkey the site wants to register. `algorithms`: the COSE algorithms the site takes (any, when
-    /// empty); `excluded`: the credential ids it already has for this account. Keycove refuses what it can't make.
+    /// `algorithms`: COSE algorithms the site accepts (empty = any). `excluded`: ids it already has
+    /// for this account.
     case register(rp: String, userName: String, displayName: String, userHandle: Data, clientDataHash: Data, algorithms: [Int], excluded: [Data])
-    /// A one-time code for a field; `record`: the login the system suggested.
+    /// `record`: the login the system suggested.
     case oneTimeCode(record: String?)
 }
 
-/// What goes back to the system.
 enum AutofillOutcome {
     case password(ASPasswordCredential)
     case assertion(Assertion)
@@ -39,7 +37,7 @@ enum AutofillOutcome {
     }
 }
 
-/// One thing in the list: a login (filled with its password, or its code) or a passkey.
+/// A login (filled with its password or code) or a passkey.
 struct Entry: Identifiable, Hashable {
     enum Kind { case login, passkey }
 
@@ -49,20 +47,15 @@ struct Entry: Identifiable, Hashable {
     let detail: String
 }
 
-/// What the sheet shows and does: asks Keycove whether it is open, unlocks it with the master password typed here,
-/// lists what fits the request and hands the chosen one back.
 @MainActor
 final class AutofillModel: ObservableObject {
     enum Phase: Equatable {
         case connecting
-        /// Keycove isn't running: offer to open it.
         case notRunning
-        /// Keycove has no vault on this Mac yet.
         case setup
-        /// `typed`: the password can be typed here (this Mac keeps the Secret Key); otherwise Keycove's window opens.
+        /// `typed`: the password can be typed here (this Mac has the Secret Key); else Keycove's window opens.
         case locked(typed: Bool)
         case list
-        /// A site asks to save a new passkey: the person says yes here.
         case confirmPasskey
     }
 
@@ -72,7 +65,6 @@ final class AutofillModel: ObservableObject {
     @Published var working = false
     @Published var problem: String?
 
-    /// The page, as Keycove matches logins against it.
     let url: String
     let request: AutofillRequest
     private let bridge = Bridge()
@@ -93,7 +85,6 @@ final class AutofillModel: ObservableObject {
         }
     }
 
-    /// The title over the sheet.
     var title: String {
         switch request {
         case .passkey: return L("mac_autofill_title_passkey")
@@ -103,7 +94,6 @@ final class AutofillModel: ObservableObject {
         }
     }
 
-    /// The account a new passkey is for.
     var registeringUser: String {
         if case .register(_, let userName, _, _, _, _, _) = request { return userName }
         return ""
@@ -144,12 +134,11 @@ final class AutofillModel: ObservableObject {
         }
     }
 
-    /// The list for the request: logins, logins with codes, or the site's passkeys and then its logins.
     private func load() async {
         var found: [Entry] = []
         do {
             if case .passkey(let rp, _, let allowed, _) = request {
-                // Keycove lists only the credentials the site accepts (any, when it named none).
+                // Keycove lists only the credentials the site accepts (all if it named none).
                 var message: [String: Any] = ["type": "passkey_list", "rp_id": rp]
                 if !allowed.isEmpty { message["allowed"] = allowed.map { $0.base64EncodedString() } }
                 let reply = try await ask(message)
@@ -191,12 +180,12 @@ final class AutofillModel: ObservableObject {
         }
     }
 
-    /// Brings Keycove's window up to unlock there (Touch ID, or the Secret Key it still needs).
+    /// Unlock in Keycove's window (Touch ID, or the Secret Key it still needs).
     func unlockInKeycove() async {
         _ = try? await ask(["type": "unlock"])
     }
 
-    /// Starts Keycove (in the menu bar), then asks again.
+    /// Launches Keycove (menu bar), then asks again.
     func openKeycove() async {
         // …/Keycove.app/Contents/PlugIns/KeycoveAutofill.appex → …/Keycove.app
         let app = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -211,7 +200,6 @@ final class AutofillModel: ObservableObject {
         await start()
     }
 
-    /// The person picked an entry.
     func choose(_ entry: Entry) async {
         switch (entry.kind, request) {
         case (.passkey, .passkey(let rp, let hash, _, _)):
@@ -262,7 +250,6 @@ final class AutofillModel: ObservableObject {
         }
     }
 
-    /// Makes the passkey the site asked for and keeps it in the vault.
     func savePasskey() async {
         guard case .register(let rp, let userName, let displayName, let userHandle, let hash, let algorithms, let excluded) = request,
               !working else { return }
@@ -278,7 +265,7 @@ final class AutofillModel: ObservableObject {
                 "user_handle": userHandle.base64EncodedString(),
                 "client_data_hash": hash.base64EncodedString(),
             ]
-            // Keycove refuses a site that takes no key it can make, or an account it already has a passkey for.
+            // Keycove refuses a site that takes no key it can make, or an account that has a passkey.
             if !algorithms.isEmpty { message["algorithms"] = algorithms }
             if !excluded.isEmpty { message["excluded"] = excluded.map { $0.base64EncodedString() } }
             let reply = try await ask(message)
@@ -294,7 +281,6 @@ final class AutofillModel: ObservableObject {
         }
     }
 
-    /// What to say when the list is empty.
     var emptyText: String {
         switch request {
         case .oneTimeCode: return L("mac_autofill_no_codes", site)
@@ -313,7 +299,7 @@ final class AutofillModel: ObservableObject {
     }
 }
 
-/// A text of the extension's own table.
+/// Localized text from the extension's own table.
 func L(_ key: String, _ arguments: CVarArg...) -> String {
     let format = Bundle.main.localizedString(forKey: key, value: nil, table: nil)
     return arguments.isEmpty ? format : String(format: format, arguments: arguments)

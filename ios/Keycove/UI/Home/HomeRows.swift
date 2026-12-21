@@ -2,9 +2,6 @@ import SwiftUI
 import UIKit
 import KeycoveCore
 
-// The rows of the lists and what lies over them. (Android's `home/HomeRow.kt`, `home/Tiles.kt`, the list parts of `VaultHome.kt`.)
-
-/// The pressed state of a list row, cut to the row's card.
 struct HomeRowButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -20,8 +17,7 @@ private struct HomeSelectedKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    /// The screen open in an iPad's detail column, for the rows to mark; nil on a phone. A value rather than the router
-    /// itself, so the rows aren't drawn again whenever a screen is pushed.
+    /// nil on a phone. A value, not the router, so rows don't redraw on every push.
     var homeSelected: Route? {
         get { self[HomeSelectedKey.self] }
         set { self[HomeSelectedKey.self] = newValue }
@@ -33,7 +29,6 @@ private struct HomeRenewalsKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    /// The items whose renewal reminder is `due` or `soon`, by id (`HomePlaces.renewals`), for the rows' clock mark.
     var homeRenewals: [String: String] {
         get { self[HomeRenewalsKey.self] }
         set { self[HomeRenewalsKey.self] = newValue }
@@ -52,17 +47,14 @@ private struct HomeSelection: ViewModifier {
 }
 
 extension View {
-    /// Tells the rows inside which screen an iPad's detail column shows (`homeSelected`), and which items are due for
-    /// renewal (`homeRenewals`).
     func homeSelection() -> some View {
         modifier(HomeSelection())
     }
 }
 
 extension Router {
-    /// Opens an item: a login lands inside its site's grid, so Back shows the site's other accounts (as the desktop
-    /// does) instead of jumping out to the list it came from; anything else opens on its own. An archived login opens on its
-    /// own too: its site's grid leaves the archive out.
+    /// Logins open inside their site's grid so Back shows sibling accounts, as on the desktop.
+    /// Archived logins open alone: the site grid excludes the archive.
     func openItem(_ item: Item, inSidebar: Bool) {
         let site = (item.kind == "login" && !item.archived ? item.site : nil).flatMap { $0.isEmpty ? nil : $0 }
         if inSidebar {
@@ -74,25 +66,20 @@ extension Router {
     }
 }
 
-/// The corner of a row's card of glass; rows stand apart by `homeRowGap`.
 let homeRowRadius: CGFloat = 14
 let homeRowGap: CGFloat = 6
 
 extension View {
-    /// A list row's card: its own rounded pane of glass, the accent's tint when it is the open one on an iPad. (Not
-    /// clipped: a clip is a mask Core Animation draws apart for every row; the pressed state is cut to the card instead.)
+    /// Not clipped: a clip is a per-row mask for Core Animation; the pressed state is cut to the card.
     func homeRowCard(tint: Color? = nil) -> some View {
         glass(RoundedRectangle(cornerRadius: homeRowRadius, style: .continuous), tint: tint)
     }
 
-    /// The list row around a card, half the gap above and below so cards stand `homeRowGap` apart.
     func homeRowInsets(leading: CGFloat = 8) -> some View {
         listRowInsets(EdgeInsets(top: homeRowGap / 2, leading: leading, bottom: homeRowGap / 2, trailing: 8))
     }
 }
 
-/// One item in a list: its picture, title and subtitle, and what it has (a star, a one-time code, a card's bank, an expiry).
-/// Tapping the row calls `onOpen`; `trailing` sits at its end and takes its own taps.
 struct HomeItemRow<Trailing: View>: View {
     let item: Item
     var subtitle: String?
@@ -113,7 +100,7 @@ struct HomeItemRow<Trailing: View>: View {
         HStack(spacing: 4) {
             Button(action: onOpen) {
                 HStack(spacing: 14) {
-                    // Every badge, cards included, is the same square, so titles line up.
+                    // Same square badge for all, so titles line up.
                     HomeItemBadge(item: item, size: 40)
                         .frame(width: 40)
                     VStack(alignment: .leading, spacing: 2) {
@@ -129,7 +116,6 @@ struct HomeItemRow<Trailing: View>: View {
             .buttonStyle(HomeRowButtonStyle())
             trailing
         }
-        // On an iPad the open item stays marked in the sidebar.
         .homeRowCard(tint: selected ? look.accent : nil)
     }
 
@@ -189,7 +175,6 @@ private struct HomeTotpMark: View {
     }
 }
 
-/// A renewal reminder that is due (red) or soon (amber).
 private struct HomeRenewalMark: View {
     let state: String
 
@@ -201,24 +186,19 @@ private struct HomeRenewalMark: View {
     }
 }
 
-/// A row in a list on home: tap opens, a long press offers copying, starring, archiving, choosing many and the trash.
-/// `codes` shows the live one-time code at the end, as the desktop's Authenticator page does. While the list is choosing
-/// (`homeChoice`), a tap chooses instead.
+/// While choosing, a tap chooses.
 struct HomeListRow: View {
     let item: Item
     var codes = false
-    /// Shown under the title instead of the item's own second line.
     var subtitle: String?
-    /// One of a site's logins, under its site's row: drawn a step in.
     var nested = false
     let onTrash: (Item) -> Void
     @Environment(\.inSidebar) private var inSidebar
     @Environment(\.homeChoice) private var choice
-    /// The menu's Add tag: the tag's name asked for.
     @State private var tagging = false
 
     var body: some View {
-        // From the iPad's sidebar an item opens in the detail column; from a list inside it, on top of that list.
+        // From the iPad sidebar items open in the detail; from a list inside it, on top of that list.
         HomeItemRow(item: item, subtitle: subtitle, onOpen: { [inSidebar, choice] in
             if let choice, choice.active {
                 choice.toggle([item.id])
@@ -232,7 +212,7 @@ struct HomeListRow: View {
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
         .homeRowInsets(leading: nested ? 30 : 8)
-        // No swipe actions: scrolling a long list set them off by mistake; the menu has them.
+        // No swipe actions: scrolling long lists triggered them by mistake.
         .contextMenu {
             let info = HomeKinds.of(item.kind)
             if info?.usesUsername == true {
@@ -272,7 +252,6 @@ struct HomeListRow: View {
                 Label(L("move_to_trash"), systemImage: "trash")
             }
         }
-        // The tags in use to pick from, or a new one typed (the choosing bar's Add tag, for this one item).
         .sheet(isPresented: $tagging) {
             HomeTagNameSheet(
                 title: L("bulk_pick_tag"),
@@ -286,7 +265,6 @@ struct HomeListRow: View {
     }
 }
 
-/// The current one-time code with its countdown; tap to copy. It follows the shared clock (`TotpTicker`).
 struct HomeLiveCode: View {
     let id: String
 
@@ -298,7 +276,6 @@ struct HomeLiveCode: View {
 
     private func content(_ current: TotpCode) -> some View {
         let low = current.remaining <= 5
-        // In even groups, as every app shows codes: "482 913", "1234 5678".
         let spaced = KeycoveCore.groupCode(code: current.code)
         return Button {
             Clipboard.copy(current.code, secret: true)
@@ -342,12 +319,11 @@ struct HomeExpiryTag: View {
     }
 }
 
-/// A card's bank and network as a small coloured chip under its title.
 struct HomeCardChip: View {
     let card: CardSummary
 
     var body: some View {
-        // The network as it spells itself ("American Express", "Mir"), whatever spelling was stored.
+        // Canonical spelling ("American Express", "Mir") regardless of what was stored.
         let network = card.network.map { KeycoveCore.cardNetworkName(network: $0) }
         let words = [card.issuer, network].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         if !words.isEmpty {
@@ -365,9 +341,8 @@ struct HomeCardChip: View {
 
 // MARK: - The item's picture
 
-/// The picture before an item's title, as the desktop draws it, always a square: the bank's tile for cards, the site's icon when there is one,
-/// the kind's glyph for technical kinds, a letter for the rest. A site icon not decoded yet is decoded off the main thread
-/// (the kind's tile shows meanwhile); `Session.reload` decodes them all ahead.
+/// Always square: bank tile, site icon, kind glyph or letter. Undecoded icons decode off the main
+/// thread (kind tile meanwhile); `Session.reload` pre-decodes them.
 struct HomeItemBadge: View {
     let item: Item
     var size: CGFloat = 40
@@ -391,7 +366,7 @@ struct HomeItemBadge: View {
         let shape = RoundedRectangle(cornerRadius: size * 0.25, style: .continuous)
         switch icon.look {
         case .full:
-            // Its corners were cut when it was decoded: no mask to draw for each row.
+            // Corners cut at decode time: no per-row mask.
             Image(uiImage: icon.image).resizable()
                 .frame(width: size, height: size)
         case .light, .inset:
@@ -406,8 +381,7 @@ struct HomeItemBadge: View {
 enum HomeSiteIconLook {
     case inset, light, full
 
-    /// The core's look for a stored icon (`siteIconLook`: one rule on every app): opaque squares fill the tile, dark
-    /// see-through logos get a light one, the rest sit inset.
+    /// Core rule (`siteIconLook`): opaque squares fill, dark see-through logos get a light tile.
     init(key: String) {
         switch key {
         case "full": self = .full
@@ -429,8 +403,7 @@ final class HomeSiteIcon {
     }
 }
 
-/// Decoded site icons, kept by item and change. Decoding (base64, the PNG itself, a look at its pixels) runs off the main
-/// thread; the picture comes out decoded, so drawing it later costs nothing.
+/// Decoded site icons by item and change. Decoding runs off the main thread so drawing costs nothing.
 enum HomeSiteIcons {
     private static let cache: NSCache<NSString, HomeSiteIcon> = {
         let cache = NSCache<NSString, HomeSiteIcon>()
@@ -441,11 +414,10 @@ enum HomeSiteIcons {
     private static var failed = Set<String>()
     private static let queue = DispatchQueue(label: "dev.xacnio.keycove.icons", qos: .userInitiated)
     private static let ahead = DispatchQueue(label: "dev.xacnio.keycove.icons.ahead", qos: .utility)
-    /// About the largest an icon is drawn (52 points at 3×).
+    /// Largest drawn size (52 pt at 3×).
     private static let maxPixels = 160
 
-    /// The item's icon's key, or nil when it has none: its id and when it last changed (and the icon's length, in case it
-    /// came without a change).
+    /// Id and last change (plus icon length, in case it changed without one); nil without an icon.
     static func key(_ item: Item) -> String? {
         guard let icon = item.icon, !icon.isEmpty else { return nil }
         return "\(item.id)|\(item.updatedAt)|\(icon.utf8.count)"
@@ -455,7 +427,6 @@ enum HomeSiteIcons {
         cache.object(forKey: key as NSString)
     }
 
-    /// The icon, decoded off the main thread; nil when it can't be read.
     static func load(_ item: Item) async -> HomeSiteIcon? {
         guard let key = key(item), let encoded = item.icon else { return nil }
         if let found = cached(key) { return found }
@@ -464,7 +435,6 @@ enum HomeSiteIcons {
         }
     }
 
-    /// Decodes every item's icon ahead, in the background, so the lists find them ready.
     static func prepare(_ items: [Item]) {
         let wanted = items.compactMap { item -> (String, String)? in
             guard item.kind != "card", let key = key(item), let icon = item.icon, cached(key) == nil else { return nil }
@@ -496,7 +466,7 @@ enum HomeSiteIcons {
         return icon
     }
 
-    /// The picture decoded now (not when first drawn, on the main thread), no larger than it is ever drawn.
+    /// Forces decoding now (not on first draw on main), capped at the largest drawn size.
     private static func decodedImage(_ data: Data) -> CGImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
         let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
@@ -514,7 +484,7 @@ enum HomeSiteIcons {
         return CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
     }
 
-    /// A square icon with the tile's corners cut (a quarter of its side), drawn once here instead of clipped on screen.
+    /// Corners (a quarter of the side) cut once here instead of clipping on screen.
     private static func rounded(_ image: CGImage) -> UIImage {
         let side = CGFloat(max(image.width, image.height))
         let format = UIGraphicsImageRendererFormat()
@@ -531,14 +501,12 @@ enum HomeSiteIcons {
 
 // MARK: - List pieces
 
-/// What the list shows and how many, and how it is sorted.
 struct HomeListHeader: View {
     let label: String
     let count: Int
     @Binding var sort: String
-    /// The sorts offered: an orderable list (Favorites, a tag's) adds "Custom order" (`HomeCategory.sortOptions(for:)`).
     var options: [String] = HomeCategory.sorts
-    /// What a pick does besides setting `sort`; without one, it becomes the lists' sort (`HomeCategory.sort`).
+    /// Without one, a pick becomes the global sort (`HomeCategory.sort`).
     var onPick: ((String) -> Void)?
 
     var body: some View {
@@ -564,7 +532,6 @@ struct HomeListHeader: View {
                     }
                 }
             } label: {
-                // On a small chip of glass, as it sits right on the backdrop.
                 HStack(spacing: 6) {
                     Image(systemName: "arrow.up.arrow.down").font(.system(size: 12)).foregroundStyle(Palette.dim)
                     Text(homeSortLabel(sort)).font(.kcLabel).foregroundStyle(Palette.text)
@@ -581,7 +548,6 @@ struct HomeListHeader: View {
     }
 }
 
-/// A small heading inside the list: a bank's name over its cards.
 struct HomeListHeading: View {
     let name: String
     let count: Int
@@ -600,7 +566,6 @@ struct HomeListHeading: View {
     }
 }
 
-/// "N technical items in the protected section · Unlock", under All while the section is locked.
 struct HomeLockedNote: View {
     let count: Int
     let action: () -> Void
@@ -627,7 +592,6 @@ struct HomeLockedNote: View {
     }
 }
 
-/// What a list shows when there is nothing to show.
 struct HomeEmptyList: View {
     let vaultEmpty: Bool
     let searching: Bool
@@ -648,7 +612,6 @@ struct HomeEmptyList: View {
         }
         .padding(.horizontal, 20).padding(.vertical, 24)
         .frame(maxWidth: .infinity)
-        // A pane of glass, so the words read on any backdrop.
         .glass(RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
         .padding(.horizontal, 4)
         .padding(.top, vaultEmpty && !searching ? 24 : 48)
@@ -659,9 +622,8 @@ struct HomeEmptyList: View {
 
 // MARK: - Overlays
 
-/// The "New item" button, over the bottom of a list: an iPad's, where the floating bar (`HomeNavBar`) is not shown.
+/// iPad only, where the floating bar is hidden.
 struct HomeAddButton: View {
-    /// ⌘N, for the one button that is the home screen's.
     var shortcut = false
     let action: () -> Void
     @Environment(\.look) private var look
@@ -682,18 +644,13 @@ struct HomeAddButton: View {
     }
 }
 
-/// The tabs of the floating bar at the bottom of home and the category lists.
 enum HomeNavTab: Hashable {
     case vault, search, generator, settings
 }
 
-/// The floating bar over the bottom of home and the category lists: the vault, search, a new item in the middle, the
-/// password generator and the settings. A capsule of glass centered above the home indicator (Liquid Glass on iOS 26,
-/// the blurred material before it); it steps aside while the keyboard is up. Phones only: an iPad has the sidebar.
+/// Phones only (an iPad has the sidebar). Liquid Glass on iOS 26, blurred material before.
 struct HomeNavBar: View {
-    /// The tab that is lit.
     let selected: HomeNavTab
-    /// ⌘N and ⌘, on the home screen's own bar.
     var shortcuts = false
     let onVault: () -> Void
     let onSearch: () -> Void
@@ -703,7 +660,6 @@ struct HomeNavBar: View {
     @State private var keyboard = false
     @State private var taps = 0
 
-    /// Room a list leaves at its bottom so its last rows can scroll out from under the bar.
     static let inset: CGFloat = 96
 
     var body: some View {
@@ -714,7 +670,7 @@ struct HomeNavBar: View {
             .allowsHitTesting(!keyboard)
             .accessibilityHidden(keyboard)
             .animation(.easeOut(duration: 0.2), value: keyboard)
-            // The bar stays where it is while the keyboard comes up (and hides), instead of riding on top of it.
+            // Stay put instead of riding on the keyboard.
             .ignoresSafeArea(.keyboard)
             .selectionFeedback(trigger: taps)
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboard = true }
@@ -779,8 +735,7 @@ struct HomeNavBar: View {
     }
 }
 
-/// The floating bar on a screen that is one of its tabs (the generator, the settings), so it stays put while moving
-/// between them. Phones only, like the bar.
+/// Bar on a tab screen (generator, settings) so it stays put between tabs. Phones only.
 private struct HomeTabBar: ViewModifier {
     let tab: HomeNavTab
     @EnvironmentObject private var router: Router
@@ -809,16 +764,13 @@ private struct HomeTabBar: ViewModifier {
 }
 
 extension View {
-    /// The floating bar under a screen that is one of its tabs.
     func homeTabBar(_ tab: HomeNavTab) -> some View {
         modifier(HomeTabBar(tab: tab))
     }
 }
 
-/// The floating bar's Search: puts the cursor in the screen's search field, which brings the search up as a tap on the
-/// field does. Setting `isPresented` instead shows the search unfocused, and on iOS 26 its close button then does
-/// nothing; that stays only for iOS 17, which has no way to focus the field. iOS 15 and 16 have neither: the field's
-/// UIKit search bar is asked for the cursor.
+/// Focuses the search field, as tapping it does. `isPresented` instead shows it unfocused and on iOS 26
+/// its close button then does nothing, so that path is for iOS 17 only. iOS 15/16 use the UIKit search bar.
 private struct HomeSearchFocus: ViewModifier {
     let request: Int
     @Binding var isPresented: Bool
@@ -837,7 +789,7 @@ private struct HomeSearchFocus: ViewModifier {
     }
 }
 
-/// Before iOS 17: gives the cursor to the search bar in this screen's window each time `request` changes.
+/// Before iOS 17: focuses the window's search bar whenever `request` changes.
 private struct SearchBarFocus: UIViewRepresentable {
     let request: Int
 
@@ -872,8 +824,7 @@ private struct SearchBarFocus: UIViewRepresentable {
     }
 }
 
-/// Before iOS 17 (no `searchable(isPresented:)`): keeps `isPresented` in step with the search field, which the views inside
-/// a `searchable` can see, and closes the field when `isPresented` is set to false.
+/// Before iOS 17 (no `searchable(isPresented:)`): mirrors the field's presence and closes it when set false.
 private struct SearchPresence: View {
     @Binding var isPresented: Bool
     @Environment(\.isSearching) private var isSearching
@@ -887,12 +838,11 @@ private struct SearchPresence: View {
 }
 
 extension View {
-    /// Focuses the search field of the `searchable` above whenever `request` changes.
     func homeSearchFocus(request: Int, isPresented: Binding<Bool>) -> some View {
         modifier(HomeSearchFocus(request: request, isPresented: isPresented))
     }
 
-    /// A search field whose presence is `isPresented` (`searchable(text:isPresented:)`, iOS 17; followed by hand before).
+    /// `searchable(text:isPresented:)` on iOS 17; tracked by hand before.
     @ViewBuilder
     func homeSearchable(text: Binding<String>, isPresented: Binding<Bool>, placement: SearchFieldPlacement, prompt: String) -> some View {
         if #available(iOS 17.0, *) {
@@ -904,7 +854,6 @@ extension View {
     }
 }
 
-/// "Moved to Trash · Undo", at the bottom of a list for a few seconds after an item was trashed.
 private struct HomeUndoBar: ViewModifier {
     @Binding var item: Item?
     @Environment(\.look) private var look
@@ -940,13 +889,11 @@ private struct HomeUndoBar: ViewModifier {
 }
 
 extension View {
-    /// The Undo bar for a list: set `item` when something was moved to the trash.
     func homeUndoBar(item: Binding<Item?>) -> some View {
         modifier(HomeUndoBar(item: item))
     }
 }
 
-/// The AutoFill hint on home while Keycove isn't an AutoFill provider yet.
 struct HomeAutofillBanner: View {
     let onOpen: () -> Void
     let onDismiss: () -> Void
@@ -987,12 +934,10 @@ struct HomeAutofillBanner: View {
 
 // MARK: Logins by site
 
-/// A list row once a site's logins are put together (`groupBySite`, as every app does): an item on its own, or the
-/// logins of one site that has more than one in the list. A site's group sits where its first login was.
+/// An item, or a site's logins (`groupBySite`); the group sits at its first login.
 enum HomeSiteEntry: Identifiable {
     case one(Item)
-    /// The site, its name (its logins' title when they all share it, the domain otherwise) and its logins in the order put
-    /// in (here or on the desktop).
+    /// Site, name (shared title or domain) and logins in their saved order.
     case site(String, String, [Item])
 
     var id: String {
@@ -1002,8 +947,6 @@ enum HomeSiteEntry: Identifiable {
         }
     }
 
-    /// The rows of `items`: with `bySite` a site with two or more logins among them is one group (a site with one stays a
-    /// plain row); without, every item is a row of its own.
     static func group(_ items: [Item], bySite: Bool = true) -> [HomeSiteEntry] {
         guard bySite else { return items.map { HomeSiteEntry.one($0) } }
         return KeycoveCore.groupBySite(items: items, keepSingle: false).compactMap { group -> HomeSiteEntry? in
@@ -1012,20 +955,17 @@ enum HomeSiteEntry: Identifiable {
         }
     }
 
-    /// One site's logins (`logins`, all of `site`) as a list's group of them has them: its name, and the logins in order.
     static func of(site: String, logins: [Item]) -> (name: String, logins: [Item]) {
         let group = KeycoveCore.groupBySite(items: logins, keepSingle: true).first { $0.site == site }
         return (group?.name ?? site, group?.items ?? logins)
     }
 }
 
-/// Which site groups are open, per list, for as long as the app runs (not kept, not synced). A group starts closed, or
-/// open in a search's results; a tap turns it the other way.
+/// Open site groups per list, in memory only. Closed by default, open in search results.
 @MainActor
 final class HomeSiteFolds: ObservableObject {
     static let shared = HomeSiteFolds()
 
-    /// Per list: the sites turned from how they start.
     @Published private var turned: [String: Set<String>] = [:]
 
     func isOpen(_ site: String, in list: String, startsOpen: Bool) -> Bool {
@@ -1039,8 +979,7 @@ final class HomeSiteFolds: ObservableObject {
     }
 }
 
-/// One row of `HomeSiteRows`: an item on its own, a site's row, or one of an open site's logins under it. One list row
-/// each, so a drag's indexes (`onMove`) are the rows'.
+/// One list row each, so `onMove` indexes are the rows'.
 private enum HomeSiteLine: Identifiable {
     case one(Item)
     case site(String, String, [Item])
@@ -1053,7 +992,6 @@ private enum HomeSiteLine: Identifiable {
         }
     }
 
-    /// The items the row stands for: a site's row, all its logins.
     var ids: [String] {
         switch self {
         case .one(let item), .login(let item, _): return [item.id]
@@ -1062,17 +1000,10 @@ private enum HomeSiteLine: Identifiable {
     }
 }
 
-/// The rows of a list with each site's logins (two or more) under one row that opens in place: its logins then follow it,
-/// a step in. `openAll` (a search) starts every group open, so what was found is in sight. `list` names the list, for the
-/// groups it keeps open (`HomeSiteFolds`).
-///
-/// With `onReorder` (Favorites or a tag's list, no search) a row is held and dragged up or down (the list's own reordering; held and let
-/// go without moving, its menu opens as before). A site's row moves all its logins as one block; one login of an open site
-/// moves alone; while choosing, a chosen row moves every chosen item. `onReorder` gets the list's ids in screen order (a
-/// site's logins where its row is), the ids moving, and the gap they go to among those ids, counted before they are taken
-/// out (the library's `moveInOrder`).
+/// Rows with each multi-login site under one expandable row; `openAll` (search) starts all open.
+/// `onReorder` (Favorites or a tag, no search) gets the ids in screen order, the moving ids and the gap
+/// index counted before removal (core `moveInOrder`). A site row moves all its logins as one block.
 struct HomeSiteRows: View {
-    /// The rows, put together by site (`HomeSiteEntry.group`): worked out once by the screen, not on every redraw.
     let entries: [HomeSiteEntry]
     var list = ""
     var openAll = false
@@ -1090,7 +1021,7 @@ struct HomeSiteRows: View {
             case .one(let item):
                 HomeListRow(item: item, codes: codes, onTrash: onTrash)
             case .site(let site, let name, let logins):
-                // While choosing, a site's row chooses all its logins; its chevron still opens it.
+                // While choosing, a site row chooses all its logins; the chevron still opens it.
                 HomeSiteRow(
                     site: site, name: name, logins: logins, open: folds.isOpen(site, in: list, startsOpen: openAll), choice: choice,
                     onTap: { [choice] in
@@ -1118,7 +1049,6 @@ struct HomeSiteRows: View {
         })
     }
 
-    /// The rows in order: each entry, and after an open site's row its logins.
     @MainActor private var lines: [HomeSiteLine] {
         var lines: [HomeSiteLine] = []
         lines.reserveCapacity(entries.count)
@@ -1136,12 +1066,11 @@ struct HomeSiteRows: View {
         return lines
     }
 
-    /// A row dropped (`onMove`: the rows `source`, put before the row at `destination`, counted before they are taken
-    /// out): told to `onReorder` in the list's ids.
+    /// Maps `onMove` rows (counted before removal) to ids for `onReorder`.
     @MainActor
     private func move(_ lines: [HomeSiteLine], from source: IndexSet, to destination: Int) {
         guard let onReorder else { return }
-        // The list's ids in screen order: a site's logins where its row is, open or not (its open rows add none).
+        // Ids in screen order: a site's logins at its row, open or not (open rows add none).
         var visible: [String] = []
         for line in lines {
             if case .login = line { continue }
@@ -1151,7 +1080,7 @@ struct HomeSiteRows: View {
         for (index, id) in visible.enumerated() where position[id] == nil { position[id] = index }
         var moving = source.filter { lines.indices.contains($0) }.flatMap { lines[$0].ids }
         guard !moving.isEmpty else { return }
-        // A chosen row carries every chosen item with it.
+        // A chosen row carries every chosen item.
         if let choice, choice.active, moving.allSatisfy(choice.ids.contains) {
             moving = visible.filter(choice.ids.contains)
         }
@@ -1164,7 +1093,6 @@ struct HomeSiteRows: View {
         withAnimation(.easeOut(duration: 0.2)) { folds.toggle(site, in: list) }
     }
 
-    /// A login's second line under its site: who it is for, and its own host when that is not the site itself.
     static func line(_ item: Item, site: String) -> String? {
         let host = KeycoveCore.hostOf(url: item.urls.first ?? "")
         let other = !host.isEmpty && host != site ? host : nil
@@ -1173,9 +1101,6 @@ struct HomeSiteRows: View {
     }
 }
 
-/// The row of a site with more than one login in the list: its picture, its name, how many logins, and a chevron that
-/// turns down while its logins are shown under it. A tap opens or closes it (while choosing, chooses them all); its menu
-/// opens the site's own screen (its logins as cards, in their order).
 private struct HomeSiteRow: View {
     let site: String
     let name: String
@@ -1248,14 +1173,12 @@ private struct HomeSiteRow: View {
 
 // MARK: - Authenticator cards
 
-/// The Authenticator category as a grid of code cards: two columns on a phone, more where there is room. Each line of cards
-/// is a row of the list, so only the lines in sight are drawn (one grid in one row would draw every card at once).
+/// One list row per line of cards so only visible lines draw (one grid row would draw every card).
 struct HomeCodeGrid: View {
     let items: [Item]
     var columns = 2
     let onTrash: (Item) -> Void
 
-    /// Room a card needs, and between cards: the list's width gives the columns.
     static let cardWidth: CGFloat = 158
     static let spacing: CGFloat = 12
 
@@ -1282,8 +1205,7 @@ struct HomeCodeGrid: View {
     }
 }
 
-/// One authenticator: who it is, a star, the live code big enough to read across the room and its countdown. A tap copies
-/// the code; holding it (or the chevron) opens the item. Every part has a fixed height, so the cards of a row line up.
+/// Tap copies; holding it (or the chevron) opens the item. Fixed part heights keep a row's cards aligned.
 private struct HomeCodeCard: View {
     let item: Item
     let onTrash: (Item) -> Void
@@ -1366,7 +1288,6 @@ private struct HomeCodeCard: View {
         Router.shared?.openItem(item, inSidebar: inSidebar)
     }
 
-    /// Copies the code; while the list is choosing, chooses the card instead.
     private func tap() {
         if let choice, choice.active {
             choice.toggle([item.id])
@@ -1387,8 +1308,7 @@ private struct HomeCodeCard: View {
     }
 }
 
-/// A card's code and its ring, on the shared clock; a check for a moment after a copy. The only part of the card that
-/// redraws as the seconds pass.
+/// The only part of the card that redraws each second.
 private struct HomeCodeLine: View {
     let id: String
     let copied: Bool
@@ -1403,7 +1323,6 @@ private struct HomeCodeLine: View {
         let low = (code?.remaining ?? 99) <= 5
         return HStack(spacing: 8) {
             ZStack(alignment: .leading) {
-                // The line's width and height before the first code arrives.
                 Text("000 000").font(.geistMono(24)).hidden()
                 if copied {
                     Label(L("copied"), systemImage: "checkmark")

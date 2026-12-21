@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The first-run "get ready" screen after setup, and its row in Settings › General (all platforms share these). -->
+<!-- First-run "get ready" screen and its Settings row (shared by all platforms). -->
 <resources>
     <string name="onboard_set_up">Kur</string>
     <string name="onboard_on">Açık</string>

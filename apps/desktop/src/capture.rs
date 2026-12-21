@@ -1,28 +1,22 @@
-//! Screenshot protection: whether Keycove's windows stay out of screenshots, recordings and screen
-//! sharing (`platform::apply_capture_protection`), and the person's choice to turn it off for a
-//! while. That choice is kept in the profile's folder sealed by the vault
-//! (`keycove_core::vault::screen_capture`): a file the vault didn't seal, or one it voided, opens
-//! as nothing and the protection stays on. Before the vault is unlocked it is always on.
+//! Screenshot protection and the user's temporary opt-out. The opt-out is sealed by the vault;
+//! a file it didn't seal or voided opens as nothing. Always on before unlock.
 
 use keycove_core::vault::UnlockedVault;
 use keycove_core::vault::screen_capture::CaptureAllowance;
 use keycove_i18n::{t, tr};
 use std::sync::Mutex;
 
-/// What is in force now, in this process.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum State {
     #[default]
     Protected,
-    /// Off until this time (ms since the Unix epoch); `minutes` is the choice it came from.
+    /// ms since the Unix epoch; `minutes` is the original choice.
     Until { until_ms: i64, minutes: u32 },
-    /// Off until the vault locks: never stored.
+    /// Never stored.
     UntilLock,
-    /// Off until the person turns it back on.
     Always,
 }
 
-/// The choices the settings offer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choice {
     On,
@@ -45,7 +39,6 @@ impl Choice {
         }
     }
 
-    /// The choice `state` came from.
     pub fn of(state: State) -> Self {
         match state {
             State::Protected => Self::On,
@@ -67,8 +60,7 @@ fn set(state: State) {
     *STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = state;
 }
 
-/// What is in force now: a timed allowance that ran out is protection again, even before the
-/// tick notices.
+/// An expired timed allowance counts as protected even before the tick notices.
 pub fn state() -> State {
     match kept() {
         State::Until { until_ms, .. } if keycove_core::now_ms() >= until_ms => State::Protected,
@@ -76,12 +68,11 @@ pub fn state() -> State {
     }
 }
 
-/// Whether screen capture may see Keycove's windows now.
 pub fn allowed() -> bool {
     state() != State::Protected
 }
 
-/// The protection's state in words: "On", "Off · 12 min left", "Off until lock", "Off".
+/// "On", "Off · 12 min left", "Off until lock", "Off".
 pub fn status(state: State) -> String {
     match state {
         State::Protected => t("On").to_owned(),
@@ -94,12 +85,11 @@ pub fn status(state: State) -> String {
     }
 }
 
-/// Whole minutes left until `until_ms`, rounded up so the last seconds still say 1.
+/// Rounded up so the last seconds still say 1.
 fn minutes_left(until_ms: i64, now_ms: i64) -> i64 {
     ((until_ms - now_ms).max(0) + 59_999) / 60_000
 }
 
-/// Where the sealed allowance is kept: the profile's folder.
 fn path() -> std::path::PathBuf {
     crate::store::profile_dir().join("capture.kcallow")
 }
@@ -108,9 +98,8 @@ fn forget_file() {
     let _ = std::fs::remove_file(path());
 }
 
-/// The kept allowance opened by `vault` (after unlocking, and before a window of the vault's
-/// opens). What doesn't open turns the protection on and its file goes. "Until lock" lives in
-/// memory only and stays. True when the state changed.
+/// Call after unlock, before any vault window opens. Unreadable files are deleted and protection
+/// turns on. Returns whether the state changed.
 pub fn load(vault: &UnlockedVault) -> bool {
     let before = kept();
     if before == State::UntilLock {
@@ -120,7 +109,6 @@ pub fn load(vault: &UnlockedVault) -> bool {
     let opened = std::fs::read(path()).ok().and_then(|sealed| vault.open_capture_allowance(&sealed, now));
     let next = match opened {
         Some(CaptureAllowance::Timed { until_ms }) => {
-            // The same choice again, or the one it must have been.
             let minutes = match before {
                 State::Until { until_ms: was, minutes } if was == until_ms => minutes,
                 _ if minutes_left(until_ms, now) > 15 => 60,
@@ -138,8 +126,7 @@ pub fn load(vault: &UnlockedVault) -> bool {
     next != before
 }
 
-/// Applies `choice`, which the person confirmed (an Off one with their master password or Windows
-/// Hello). Every change voids the allowances sealed before.
+/// `choice` was confirmed by the user (Off needs password or Hello). Voids older sealed allowances.
 pub fn choose(vault: &UnlockedVault, choice: Choice) -> Result<(), String> {
     let now = keycove_core::now_ms();
     let timed = |minutes: u32| -> Result<State, String> {
@@ -172,12 +159,11 @@ pub fn choose(vault: &UnlockedVault, choice: Choice) -> Result<(), String> {
     Ok(())
 }
 
-/// The vault locked: protection is back on until the next unlock reads the kept allowance.
 pub fn lock() {
     set(State::Protected);
 }
 
-/// A timed allowance ran out: protection is back on and its file goes. True when it just did.
+/// Returns true when it just expired.
 pub fn expire() -> bool {
     if let State::Until { until_ms, .. } = kept()
         && keycove_core::now_ms() >= until_ms
@@ -189,7 +175,7 @@ pub fn expire() -> bool {
     false
 }
 
-/// Applies the state in force to every open Keycove window, once no window is being drawn.
+/// Applied once no window is being drawn.
 pub fn reapply(cx: &mut gpui::App) {
     cx.defer(|cx| {
         for handle in cx.windows() {

@@ -3,13 +3,11 @@ import UIKit
 import PhotosUI
 import UniformTypeIdentifiers
 
-// The app's own bridges for iOS 15 and 16 (the ones the extensions share are in Shared/Compat.swift): the newer SwiftUI
-// when it is there, the nearest older way before.
+// iOS 15/16 bridges for the app (extension ones are in Shared/Compat.swift).
 
 // MARK: - Launch
 
-/// Before iOS 16 lists can't drop their background and the navigation bar can't be made see-through per screen
-/// (`keycoveScreen()`), so it is done once for the whole app.
+/// Before iOS 16 lists can't drop their background nor bars go clear per screen, so it's set app-wide.
 enum LegacyAppearance {
     static func apply() {
         guard #unavailable(iOS 16.0) else { return }
@@ -26,10 +24,8 @@ enum LegacyAppearance {
     }
 }
 
-/// The search fields the system draws for `searchable` (home, the category lists): a pane of the cards' dark glass, a shade
-/// with a light edge, instead of the light grey field that turns pale on a bright picture. iOS 26 draws its search field
-/// in Liquid Glass, which keeps itself readable, so it is left as it is. Made again when the theme changes (`Look`): the
-/// light theme's is milky white.
+/// Dark glass for system search fields; the default grey turns pale on bright pictures.
+/// iOS 26's Liquid Glass field is left alone. Rebuilt on theme change (light theme: milky white).
 enum SearchFieldLook {
     static func apply() {
         guard #unavailable(iOS 26.0) else { return }
@@ -54,12 +50,10 @@ enum SearchFieldLook {
 
 // MARK: - Sheets
 
-/// The heights a sheet can rest at (`PresentationDetent`, iOS 16).
 enum SheetHeight: Hashable {
     case medium
     case large
     case fraction(CGFloat)
-    /// A fixed height in points (a sheet as tall as its content).
     case height(CGFloat)
 
     @available(iOS 16.0, *)
@@ -105,8 +99,8 @@ private struct SheetLook: ViewModifier {
 }
 
 extension View {
-    /// A sheet's resting heights, its grabber and its background. Before iOS 16 a sheet is always full height, without the
-    /// grabber; the background is laid behind the content until iOS 16.4.
+    /// Before iOS 16 sheets are always full height without a grabber;
+    /// the background goes behind the content until iOS 16.4.
     func sheetLook(_ heights: [SheetHeight], indicator: Bool = false, background: Color? = nil) -> some View {
         modifier(SheetLook(heights: heights, indicator: indicator, background: background))
     }
@@ -115,8 +109,8 @@ extension View {
 // MARK: - Text and feedback
 
 extension View {
-    /// At most `lines` lines, and always as tall as that many (`lineLimit(_:reservesSpace:)`, iOS 16); before, a hidden text
-    /// of that many lines holds the room. Put it before `.font`, so the hidden text takes the same font.
+    /// Reserves room for `lines` (iOS 16 `lineLimit(_:reservesSpace:)`; a hidden text before).
+    /// Put it before `.font` so the hidden text matches.
     @ViewBuilder
     func reservingLines(_ lines: Int) -> some View {
         if #available(iOS 16.0, *) {
@@ -131,7 +125,7 @@ extension View {
         }
     }
 
-    /// A number that rolls its digits as it changes (iOS 16; before, it just changes).
+    /// Rolls digits on change (iOS 16+).
     @ViewBuilder
     func numericTextTransition() -> some View {
         if #available(iOS 16.0, *) {
@@ -141,7 +135,7 @@ extension View {
         }
     }
 
-    /// A light tick each time `trigger` changes (`sensoryFeedback(.selection)`, iOS 17; the UIKit generator before).
+    /// Selection haptic on change (`sensoryFeedback` iOS 17; UIKit generator before).
     @ViewBuilder
     func selectionFeedback<T: Equatable>(trigger: T) -> some View {
         if #available(iOS 17.0, *) {
@@ -151,7 +145,7 @@ extension View {
         }
     }
 
-    /// A keyboard shortcut only when one is given (the optional form is iOS 15.4's).
+    /// The optional form needs iOS 15.4.
     @ViewBuilder
     func keyboardShortcut(ifAny shortcut: KeyboardShortcut?) -> some View {
         if #available(iOS 15.4, *) {
@@ -166,9 +160,7 @@ extension View {
 
 // MARK: - Flow
 
-/// Children left to right, wrapping onto new lines: what the app's flow `Layout`s do, for iOS 15, which has no `Layout`.
-/// The children are measured first and then moved into their rows with alignment guides; the flow takes the whole width
-/// it is offered.
+/// Wrapping row for iOS 15 (no `Layout`): measures children, then places them with alignment guides.
 struct LegacyFlow<Content: View>: View {
     let spacing: CGFloat
     let lineSpacing: CGFloat
@@ -222,7 +214,7 @@ private struct FlowRows: View {
         .onPreferenceChange(FlowWidth.self) { width = $0 }
     }
 
-    /// Where each child goes, row by row in the width measured (all on one row until it is known).
+    /// All on one row until the width is known.
     private func arrange() -> [AnyHashable: CGPoint] {
         let limit = width > 0 ? width : .infinity
         var origins: [AnyHashable: CGPoint] = [:]
@@ -260,7 +252,7 @@ private struct FlowWidth: PreferenceKey {
 
 // MARK: - Sharing and photos
 
-/// Shares a text (`ShareLink`, iOS 16); before, a button that brings up the system's share sheet.
+/// `ShareLink` on iOS 16+; the system share sheet before.
 struct ShareButton<Label: View>: View {
     let item: String
     private let label: Label
@@ -285,7 +277,6 @@ struct ShareButton<Label: View>: View {
 
 private struct ActivitySheet: UIViewControllerRepresentable {
     let items: [Any]
-    /// The person shared or cancelled.
     let done: () -> Void
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
@@ -297,13 +288,11 @@ private struct ActivitySheet: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
 
-/// A picture the person chose, read when it is needed: nil when it can't be read.
 struct PickedPhoto {
     let data: () async -> Data?
 }
 
-/// Lets the person choose one picture from the library (`PhotosPicker`, iOS 16); before, a button that brings up the
-/// system's photo picker (`PHPickerViewController`). Neither needs access to the whole library.
+/// `PhotosPicker` on iOS 16+, `PHPickerViewController` before. Neither needs full library access.
 struct PhotoPickerButton<Label: View>: View {
     let onPick: (PickedPhoto) -> Void
     private let label: Label
@@ -355,7 +344,6 @@ private struct ModernPhotoPicker<Label: View>: View {
     }
 }
 
-/// The system's photo picker for one picture; `done` gets it, or nil when the person cancelled.
 private struct LegacyPhotoPicker: UIViewControllerRepresentable {
     let done: (NSItemProvider?) -> Void
 

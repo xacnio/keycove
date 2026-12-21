@@ -1,38 +1,28 @@
-//! When rounds run, the same on every platform: a few seconds after a change (so a burst of edits
-//! goes up once), every few minutes while the vault is open, and sooner again after a failed
-//! round. The app keeps the timer; this says how long to set it for.
-//!
-//! The phones used to wait the full [`EVERY`] after a failed round; the desktop's quicker retry
-//! after [`RETRY`] is the one kept: a dropped connection heals sooner, and one retry a minute
-//! asks the provider for nothing much. A round that needs the person (signed out, or another
-//! vault in the account) schedules none: the next one starts when they have answered.
+//! When rounds run: shortly after a change (bursts go up once), every few minutes while open, and
+//! sooner after a failure. Rounds that need the user (signed out, conflict) schedule none.
 
 use crate::engine::Round;
 use crate::{Error, Result};
 use std::time::Duration;
 
-/// How long a change waits before it goes up.
+/// Debounce before a change goes up.
 pub const SETTLE: Duration = Duration::from_secs(4);
-/// Between two rounds while the vault is open and nothing changes here.
+/// Between rounds while the vault is open and nothing changes here.
 pub const EVERY: Duration = Duration::from_secs(180);
-/// After a round that failed (no connection, a provider error).
+/// After a failed round (no connection, provider error).
 pub const RETRY: Duration = Duration::from_secs(60);
 
-/// How a round ended, as far as the next one is concerned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
-    /// It went through.
     Done,
-    /// It stopped at another vault in the account: the person chooses which stays.
+    /// Stopped at another vault in the account.
     Conflict,
-    /// The session ended: the person signs in again.
     SignedOut,
-    /// It failed for now: no connection, a provider error, a copy that didn't open.
+    /// Transient: no connection, a provider error, a copy that didn't open.
     Failed,
 }
 
 impl Outcome {
-    /// The outcome of a round as [`crate::engine::round`] returned it.
     pub fn of(result: &Result<Round>) -> Outcome {
         match result {
             Ok(round) if !round.others.is_empty() => Outcome::Conflict,
@@ -49,8 +39,7 @@ impl Outcome {
     }
 }
 
-/// How long until the next round after one that ended so; `None` when none should start by
-/// itself.
+/// Delay to the next automatic round; `None` when none should start by itself.
 pub fn next_round_in(outcome: Outcome) -> Option<Duration> {
     match outcome {
         Outcome::Done => Some(EVERY),
@@ -59,8 +48,8 @@ pub fn next_round_in(outcome: Outcome) -> Option<Duration> {
     }
 }
 
-/// Unix ms of a provider's `modified` time: UTC RFC 3339 (`2026-12-18T03:21:56.599Z`, the
-/// fraction optional). `None` for anything else.
+/// Unix ms of a provider `modified` time: UTC RFC 3339 (`2026-12-18T03:21:56.599Z`, fraction
+/// optional). `None` for anything else.
 pub fn unix_ms(text: &str) -> Option<i64> {
     let bytes = text.as_bytes();
     if bytes.len() < 20 || bytes[4] != b'-' || bytes[7] != b'-' || !matches!(bytes[10], b'T' | b't') || bytes[13] != b':' || bytes[16] != b':' {

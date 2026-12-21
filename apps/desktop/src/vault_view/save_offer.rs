@@ -1,6 +1,5 @@
-//! "Save this login?": asked in a small Keycove window of its own when a login is typed in the
-//! browser. The extension only reports what was typed; it draws nothing on the page, and nothing
-//! is stored until the person agrees here.
+//! "Save this login?" in Keycove's own window. The extension only reports what was typed; it
+//! draws nothing on the page, and nothing is stored until the user agrees.
 
 use keycove_i18n::{t, tr};
 use super::VaultView;
@@ -14,26 +13,21 @@ use keycove_core::SecretString;
 use keycove_core::model::{host_of, registrable_domain, site_name};
 use std::time::Duration;
 
-/// Unanswered offers close by themselves after this long.
 const OFFER_LIFETIME: Duration = Duration::from_secs(180);
-/// How long typing pauses before the offer is worked out again for the typed username.
+/// Typing pause before the offer is recomputed for the typed username.
 const RECHECK_DELAY: Duration = Duration::from_millis(250);
 
 struct SaveOffer {
     url: String,
     host: SharedString,
-    /// The page's icon, checked and shrunk; saved with the login.
+    /// Page icon, validated and downscaled; saved with the login.
     icon: Option<String>,
-    /// Updating the password of a saved login rather than adding one, as caught on the page (the
-    /// username can't be changed then).
+    /// Updating a saved login's password rather than adding one (the username is fixed then).
     update: bool,
-    /// No username was caught on the page (a password-only page, or the username typed a page
-    /// before): the person may type it, and the offer follows what they type.
+    /// No username caught (password-only page, or typed a page earlier): the user may type it.
     ask_username: bool,
-    /// What the window offers now, for the username typed so far: what saving does. Only
-    /// changes while `ask_username`.
+    /// What saving would do for the username typed so far. Only changes while `ask_username`.
     shown: SaveKind,
-    /// The pending re-check after typing; replacing it cancels the one before.
     recheck: Option<Task<()>>,
     username: Entity<InputState>,
     password: Entity<InputState>,
@@ -43,8 +37,7 @@ struct SaveOffer {
 }
 
 impl SaveOffer {
-    /// What saving the typed username and password would do now (`None` keeps what is shown:
-    /// the vault is locked, or the site is on the never-save list).
+    /// `None` keeps what is shown (vault locked, or site on the never-save list).
     fn current(&self, cx: &Context<Self>) -> Option<SaveKind> {
         let username = self.username.read(cx).value().trim().to_owned();
         let password = self.password.read(cx).value().to_string();
@@ -52,7 +45,6 @@ impl SaveOffer {
         vault.read(cx).save_kind(&self.url, &username, &password)
     }
 
-    /// Works the offer out again for what is typed. Returns whether it changed.
     fn recheck(&mut self, cx: &mut Context<Self>) -> bool {
         self.recheck = None;
         let Some(kind) = self.current(cx) else {
@@ -78,8 +70,8 @@ impl SaveOffer {
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // What is shown is what is saved: if the typed username (or the vault) now says something
-        // else, show that first and let the person press again.
+        // What is shown is what gets saved: if it changed, show that first and let the user press
+        // again.
         if self.ask_username && self.recheck(cx) {
             return;
         }
@@ -116,7 +108,7 @@ impl SaveOffer {
 
 impl Render for SaveOffer {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Everything but the close button moves the window.
+        // Everything but the close button drags the window.
         let titlebar = div()
             .h(px(36.))
             .flex_shrink_0()
@@ -282,8 +274,7 @@ impl Render for SaveOffer {
 }
 
 impl VaultView {
-    /// Asks in Keycove's own window whether to keep a login typed on `url`. A newer offer
-    /// replaces one still open.
+    /// A newer offer replaces one still open.
     pub(super) fn offer_save(
         &mut self,
         url: String,
@@ -297,7 +288,6 @@ impl VaultView {
             let _ = open.update(cx, |_, window, _| window.remove_window());
         }
         let width = px(380.);
-        // No username caught: the person may type it, with a hint under the field.
         let ask_username = !update && username.expose().trim().is_empty();
         let height = px(if update {
             304.
@@ -306,7 +296,7 @@ impl VaultView {
         } else {
             338.
         });
-        // Top right, where a browser asks about passwords, clear of the address bar.
+        // Top right, where browsers ask about passwords, clear of the address bar.
         let bounds = match cx.primary_display() {
             Some(display) => {
                 let screen = display.bounds();
@@ -329,7 +319,7 @@ impl VaultView {
             }),
             is_resizable: false,
             is_minimizable: false,
-            // Shown above the browser without taking the keyboard from the page.
+            // Above the browser without taking keyboard focus from the page.
             focus: false,
             show: true,
             ..Default::default()
@@ -345,8 +335,7 @@ impl VaultView {
                 input
             });
             if ask_username {
-                // Ready for typing once the person clicks into the window (it doesn't take the
-                // keyboard from the page by itself).
+                // Focused once the user clicks into the window; it never steals focus from the page.
                 username_input.update(cx, |field, cx| field.focus(window, cx));
             }
             let password_input = cx.new(|cx| {
@@ -363,7 +352,7 @@ impl VaultView {
                         }
                     }));
                 }
-                // Locking drops the open vault: the question goes with it.
+                // Locking drops the vault, and the question with it.
                 if let Some(vault) = vault.upgrade() {
                     subscriptions.push(cx.observe_release_in(&vault, window, |_, _, window, _| window.remove_window()));
                 }

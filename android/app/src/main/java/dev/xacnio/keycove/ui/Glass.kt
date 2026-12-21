@@ -22,24 +22,14 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
 
-/**
- * A pane of glass cut to [shape], as iOS's Liquid Glass panes are: the screen's background blurred
- * behind it (Android 12 and later, inside a [Backdrop]) under a smoky tint dark enough for light
- * text on a bright picture, a light sheen at the top and a bright edge. Before Android 12, which
- * can't blur behind a view, the tint alone lets the backdrop's colours show through. [tint]
- * colours it a little (a selected tile).
- */
+/** Blurred backdrop pane (Android 12+, inside a [Backdrop]). Older versions get the tint alone. */
 @Composable
 fun Modifier.glass(shape: Shape, tint: Color? = null): Modifier {
     val frost = LocalFrost.current
-    // On the light theme the pane is milky white with a faint dark edge.
     val light = Palette.light
     val pane = if (frost != null) {
-        // Where the pane is in the window, to draw the part of the blurred backdrop under it.
-        // Relative to the backdrop: unchanged while a whole screen slides in (the backdrop moves
-        // with it), so only a scroll redraws the pane.
-        // None in a dialog: it is a window of its own, so the backdrop is not behind it (and
-        // asking where the pane is relative to it throws).
+        // Relative to the backdrop, so a screen slide doesn't redraw the pane. Null in a dialog: its own
+        // window has no backdrop behind it (and asking throws).
         var at by remember { mutableStateOf<Offset?>(null) }
         Modifier
             .onGloballyPositioned { pane ->
@@ -93,6 +83,5 @@ fun Modifier.glass(shape: Shape, tint: Color? = null): Modifier {
         )
 }
 
-/** A soft dark shadow under text that sits right on the background, so it reads on a bright picture too. */
-/** None on the light theme, where the text is dark. */
+/** Keeps text on the background readable over bright pictures. None on the light theme. */
 val TextLift: Shadow get() = if (Palette.light) Shadow.None else Shadow(Color.Black.copy(alpha = 0.55f), blurRadius = 8f)

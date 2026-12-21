@@ -39,19 +39,13 @@ import uniffi.keycove_mobile.SaveResult
 import uniffi.keycove_mobile.saveCapturedOn
 import uniffi.keycove_mobile.saveOfferOn
 
-/**
- * "Save this login?" after a sign-in form was sent. What to offer is the library's decision
- * (`saveOfferOn`, the same rule as the iPhone and the desktop's browser bridge): a saved login for
- * the page (the top page or the sign-in frame) or app with the same username (trimmed, any case)
- * gets the new password, otherwise a new login is offered unless its site is on the vault's
- * never-save list; the same password asks nothing. What the save did shows as a toast.
- */
+/** "Save this login?" after a form was sent. The library's `saveOfferOn` decides what to offer. */
 class SaveActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         keycoveWindow()
         super.onCreate(savedInstanceState)
         val domain = intent.getStringExtra(EXTRA_DOMAIN)
-        // The top page, then the frame the fields were in: ranked together, as filling ranks them.
+        // Top page then frame, ranked together as filling does.
         val pages = listOfNotNull(pageOf(intent.getStringExtra(EXTRA_SCHEME), domain), intent.getStringExtra(EXTRA_FRAME)).distinct()
         val packageName = intent.getStringExtra(EXTRA_PACKAGE).orEmpty()
         val username = intent.getStringExtra(EXTRA_USERNAME).orEmpty()
@@ -73,20 +67,17 @@ class SaveActivity : FragmentActivity() {
         val first = remember { runCatching { capture.offer(username, password) }.getOrNull() }
         val excluded = remember { ExcludedApps.isExcluded(capture.packageName, ExcludedApps.Part.Save) }
         if (first == null || first.action in Capture.NOTHING_TO_ASK || (first.action == "add" && excluded)) {
-            // Nothing new to keep (signed in with the saved password, or a new login on a site never
-            // to save on, or in an app excluded from saving).
+            // Nothing new: same password, never-save site, or app excluded from saving.
             LaunchedEffect(Unit) { finish() }
             return
         }
-        // No username was seen (a password-only screen): the person types it, and what to offer is
-        // asked again as they type, since a username can turn a new login into an update and back.
+        // Password-only screen: re-ask the library as the user types, since a username can flip add/update.
         val live = username.isBlank()
         var offer by remember { mutableStateOf(first) }
-        // The input [offer] was asked for; while the person types it lags behind.
+        // Lags behind while typing.
         var asked by remember { mutableStateOf(username to password) }
         val update = offer.action == "update"
         val same = offer.action == "same"
-        // An update changes only the password; the login keeps its name, shown here.
         val existingTitle = offer.existingTitle
         var title by remember { mutableStateOf(first.title) }
         var titleEdited by remember { mutableStateOf(false) }
@@ -137,7 +128,6 @@ class SaveActivity : FragmentActivity() {
             }
             KcField(secret, { secret = it; error = null }, stringResource(R.string.password), secret = true, mono = true, error = error)
             if (same) {
-                // The login already has this password: nothing to save.
                 PrimaryButton(stringResource(R.string.close), { finish() }, Modifier.fillMaxWidth())
             } else {
                 PrimaryButton(
@@ -147,8 +137,7 @@ class SaveActivity : FragmentActivity() {
                         scope.launch {
                             try {
                                 if (live) {
-                                    // What is shown may lag the last keystroke: save only what the
-                                    // library offers for this input, else show that first.
+                                    // The shown offer may lag the last keystroke: save only what the library offers for this input.
                                     val now = Session.work { capture.offer(user, secret) }
                                     if (now.action != offer.action || now.id != offer.id) {
                                         offer = now
@@ -159,7 +148,7 @@ class SaveActivity : FragmentActivity() {
                                     }
                                 }
                                 val saved = Session.work { capture.save(title, user, secret) }
-                                // Saved for an app (no page): it takes the app's icon.
+                                // App-only login gets the app's icon.
                                 if (capture.pages.isEmpty()) dev.xacnio.keycove.LoginAppIcons.saved(this@SaveActivity, capture.packageName)
                                 Session.reload()
                                 savedMessage(saved)?.let { Toast.makeText(this@SaveActivity, it, Toast.LENGTH_SHORT).show() }
@@ -171,13 +160,12 @@ class SaveActivity : FragmentActivity() {
                         }
                     },
                     Modifier.fillMaxWidth(),
-                    // A new login on a never-save site (typed into an update's place) can't be saved.
+                    // A new login on a never-save site can't be saved.
                     enabled = secret.isNotEmpty() && offer.action in SAVABLE,
                     busy = busy,
                 )
             }
             QuietButton(stringResource(R.string.not_now), { finish() }, Modifier.fillMaxWidth(), color = Palette.Dim)
-            // A new login on a site: never offer to save on it again (the desktop's "Never ask on this site").
             val site = offer.site?.takeIf { it.isNotBlank() }
             if (offer.action == "add" && site != null) {
                 QuietButton(
@@ -191,8 +179,7 @@ class SaveActivity : FragmentActivity() {
                     color = Palette.Dim,
                 )
             }
-            // A new login in an app (no page): never offer to save in that app again (Settings ›
-            // Autofill › Excluded apps; its suggestions and floating button stay).
+            // Excludes saving only; suggestions and the floating button stay.
             val app = capture.packageName?.takeIf { it.isNotBlank() && capture.pages.isEmpty() }
             if (offer.action == "add" && site == null && app != null) {
                 QuietButton(
@@ -210,7 +197,7 @@ class SaveActivity : FragmentActivity() {
         }
     }
 
-    /** What the save did, as a toast; null when nothing was written. */
+    /** Null when nothing was written. */
     private fun savedMessage(saved: SaveResult): String? {
         val title = saved.title.ifBlank { null } ?: return null
         return when (saved.action) {
@@ -222,7 +209,6 @@ class SaveActivity : FragmentActivity() {
     }
 
     companion object {
-        /** Offers the save button carries out. */
         private val SAVABLE = setOf("add", "update")
         private const val EXTRA_DOMAIN = "domain"
         private const val EXTRA_SCHEME = "scheme"
@@ -242,21 +228,16 @@ class SaveActivity : FragmentActivity() {
     }
 }
 
-/**
- * Where a sign-in happened, as the library's save offer wants it: the pages (the top page, then
- * the frame the fields are in; `scheme://host` or a bare host), else the app's package and name
- * (the library counts the app only without pages). The never-save list is the vault's.
- */
+/** Pages (top, then frame) or else the app; the library counts the app only without pages. */
 internal class Capture(val pages: List<String>, val packageName: String?, private val appName: String?) {
     fun offer(username: String, password: String): SaveOffer =
         saveOfferOn(pages, packageName, appName, username, password)
 
-    /** Saves the offer (a new login named [title], blank for the offered name, or the new password). */
+    /** Blank [title] uses the offered name. */
     fun save(title: String, username: String, password: String): SaveResult =
         saveCapturedOn(pages, packageName, appName, title, username, password, null)
 
     companion object {
-        /** Offers that ask nothing: none, a new login on a never-save site, the same password. */
         val NOTHING_TO_ASK = setOf("none", "never", "same")
     }
 }

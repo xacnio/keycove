@@ -1,6 +1,5 @@
-//! Native messaging host. The browser starts it when the extension connects and talks to it
-//! over stdin/stdout; it relays each message to the running Keycove app over the bridge pipe (a Unix socket on macOS and Linux).
-//! It holds no keys and keeps nothing: every frame is wiped once relayed.
+//! Native messaging host: relays the extension's stdin/stdout messages to the running app over
+//! the bridge pipe (Unix socket on macOS/Linux). Holds no keys; every frame is wiped once relayed.
 
 use keycove_i18n::t;
 use keycove_bridge::pipe::{self, APP_EXE};
@@ -23,8 +22,7 @@ fn reply(out: &mut impl Write, id: u64, response: Response) -> std::io::Result<(
     write_frame(out, &encode(&Reply { id, response }))
 }
 
-/// Sends one frame to the app and returns its answer, reconnecting once if the pipe broke
-/// (for example because Keycove was restarted).
+/// Sends one frame and returns the answer, reconnecting once if the pipe broke (app restarted).
 fn relay(pipe: &mut Option<pipe::Stream>, frame: &[u8]) -> Option<zeroize::Zeroizing<Vec<u8>>> {
     for _ in 0..2 {
         if pipe.is_none() {
@@ -40,13 +38,12 @@ fn relay(pipe: &mut Option<pipe::Stream>, frame: &[u8]) -> Option<zeroize::Zeroi
     None
 }
 
-/// Starts Keycove in the tray, its window hidden: the extension asks for the master password
-/// itself. (`--background` is what the Windows startup entry passes too.) In a macOS app
-/// bundle the host sits beside `keycove` in `Contents/MacOS`, so the same sibling is started. With `show`, the
-/// window opens, or comes forward when Keycove already runs.
+/// Starts Keycove hidden in the tray (`--background`, as the Windows startup entry passes); the
+/// extension asks for the master password itself. `show` opens or raises the window instead.
+/// In a macOS bundle the host sits beside `keycove` in `Contents/MacOS`.
 fn launch_app(show: bool) -> bool {
-    // macOS: the app is opened through the system (`open`), as a click would, so it is not the
-    // browser's child and gets its Dock and menu-bar place. `-g` keeps it in the background.
+    // macOS: launch via `open` so the app isn't the browser's child and gets its Dock and menu
+    // bar place. `-g` keeps it in the background.
     #[cfg(target_os = "macos")]
     if let Some(bundle) = app_bundle() {
         let mut command = std::process::Command::new("/usr/bin/open");

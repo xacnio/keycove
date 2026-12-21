@@ -1,6 +1,4 @@
-//! A certificate's detail view beyond its rows from `keycove_core::detail` (names, issuer,
-//! validity, fingerprint): whether it is still valid and whether its key fits, read from the PEM
-//! each time it is shown.
+//! Certificate validity and key-match rows, read from the PEM each time it is shown.
 
 use keycove_i18n::t;
 use super::{VaultView, row};
@@ -13,8 +11,6 @@ use keycove_core::detail::Row;
 use keycove_core::model::Details;
 
 impl VaultView {
-    /// The certificate's state, which heads its rows from `keycove_core::detail`: whether it is
-    /// still valid, whether its key fits, its key type and whether it signed itself.
     pub(super) fn cert_status_row(&self, details: &Details) -> Option<AnyElement> {
         let cert = keycove_cert::read(details.value("certificate")).ok()?.into_iter().next()?;
         let now = keycove_core::now_ms() / 1000;
@@ -22,7 +18,6 @@ impl VaultView {
         let key = details.value("private_key");
         if !key.is_empty() {
             let password = details.password.as_ref().map(|password| password.expose()).unwrap_or_default();
-            // The words every app shows (`KeyCheck::label`); the look is the desktop's.
             let check = keycove_cert::check_key(&cert, key, password);
             let (glyph, color) = match check {
                 KeyCheck::Matches => ("Check", theme::SUCCESS),
@@ -39,8 +34,7 @@ impl VaultView {
         Some(row(t("Status"), div().flex().flex_wrap().gap(px(6.)).children(chips), Vec::new()))
     }
 
-    /// The PEM fields: a line each saying what is in them (`Row::display`), not the base64
-    /// itself. The certificate also copies and saves with its chain (`fullchain.pem`).
+    /// PEM fields show a summary line, not the base64. Copy and save include the chain.
     pub(super) fn cert_pem_row(&self, item: &Row, cx: &mut Context<Self>) -> AnyElement {
         let mut actions = vec![self.copy_button(item, &item.label, cx)];
         if let Some(name) = item.save_as.clone() {
@@ -59,12 +53,11 @@ impl VaultView {
     }
 }
 
-/// The certificate and its chain together, as servers take them (`fullchain.pem`).
+/// Certificate plus chain, as servers expect it (`fullchain.pem`).
 pub(super) fn fullchain(details: &Details) -> String {
     keycove_cert::fullchain(details.value("certificate"), details.value("chain"))
 }
 
-/// The validity in the words every app shows (`Validity::label`).
 fn validity_chip(validity: Validity) -> AnyElement {
     let (glyph, color) = match validity {
         Validity::Valid { .. } => ("Check", theme::SUCCESS),

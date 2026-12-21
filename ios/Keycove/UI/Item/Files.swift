@@ -5,17 +5,11 @@ import ImageIO
 import UniformTypeIdentifiers
 import KeycoveCore
 
-// Files in the vault: "new file" items, files attached to an item, and showing one inside the item
-// (Android's `Files.kt` and `FilePreview.kt`).
-
 // MARK: - Picking and importing
 
-/// What came of importing a few picked files.
 struct FileImportOutcome {
     var added = 0
-    /// The id the last one was saved as.
     var last: String?
-    /// "name: reason" of the last one that failed.
     var failed: String?
 }
 
@@ -24,7 +18,6 @@ private struct FileImportFailure: LocalizedError {
     var errorDescription: String? { text }
 }
 
-/// Reads each picked file and hands it to `add` (which returns what it was saved as), one after the other.
 @MainActor
 func importPickedFiles(_ urls: [URL], session: Session, add: @escaping (String, Data) throws -> String) async -> FileImportOutcome {
     var outcome = FileImportOutcome()
@@ -52,7 +45,6 @@ func importPickedFiles(_ urls: [URL], session: Session, add: @escaping (String, 
     return outcome
 }
 
-/// "New file": the system's picker opens at once; each picked file becomes a file item, and the last one made opens.
 @MainActor
 struct NewFilesScreen: View {
     @EnvironmentObject private var session: Session
@@ -73,7 +65,7 @@ struct NewFilesScreen: View {
         .task {
             guard !started else { return }
             started = true
-            // The screen has to be on show before the picker can come up over it.
+            // The screen must be showing before the picker can present.
             try? await Task.sleep(nanoseconds: 350_000_000)
             importing = true
         }
@@ -88,7 +80,7 @@ struct NewFilesScreen: View {
         }
         .onChangeCompat(of: importing) { _, open in
             guard !open else { return }
-            // Closing the picker without choosing gives no answer; wait a moment for one before leaving.
+            // Dismissing the picker gives no callback; wait briefly before leaving.
             Task {
                 try? await Task.sleep(nanoseconds: 700_000_000)
                 if !answered { router.pop() }
@@ -114,20 +106,17 @@ struct NewFilesScreen: View {
 
 // MARK: - The files of an item
 
-/// Adding, saving and removing an item's files.
 struct FileActions {
     let add: () -> Void
     let save: (FileInfo) -> Void
     let remove: (FileInfo) -> Void
 }
 
-/// The item's files, each to save or remove, and a row that adds more.
 struct FilesPanel: View {
     let files: [FileInfo]
     let trashed: Bool
     let actions: FileActions
     var itemId: String?
-    /// The id of a file item: its file shows at once.
     var previewOf: String?
 
     @State private var removing: FileInfo?
@@ -153,7 +142,7 @@ struct FilesPanel: View {
                 if index > 0 { RowDivider() }
                 FileRow(
                     file: file, trashed: trashed, shown: showing == file.id,
-                    // What the core tells from the name: videos and audio aren't shown here.
+                    // The core classifies by name: video and audio aren't previewed.
                     canView: itemId != nil && file.kind != "media",
                     onView: { showing = showing == file.id ? nil : file.id },
                     onSave: { actions.save(file) },
@@ -237,11 +226,9 @@ private struct FileRow: View {
 
 // MARK: - Showing a file
 
-/// How much the core needs to tell a file's kind, and how much text a preview shows (beyond it is cut, so a large log
-/// stays quick to show).
+/// Sniff size and preview text cap (longer text is cut so large logs stay quick).
 private let previewLimits = KeycoveCore.fileLimits()
 
-/// What a file shows as, once read.
 private enum Shown {
     case loading
     case picture(UIImage)
@@ -250,8 +237,7 @@ private enum Shown {
     case unsupported(String)
 }
 
-/// A file's contents inside the item: a picture, text that can be selected and copied, or a PDF's pages.
-/// Read from the vault into memory only; nothing is written out.
+/// Image, selectable text or PDF. Read into memory only; nothing is written out.
 struct FilePreview: View {
     let itemId: String
     let file: FileInfo
@@ -315,8 +301,8 @@ struct FilePreview: View {
     }
 }
 
-/// Reads a file into what it shows as; runs off the main thread. The core tells what it is (by its name, then its
-/// first bytes); ImageIO draws every picture kind the core knows, HEIC and TIFF included.
+/// Off the main thread. The core identifies the file by name, then magic bytes; ImageIO draws
+/// every image type it knows, HEIC and TIFF included.
 private func openFile(name: String, bytes: Data) -> Shown {
     let head = Data(bytes.prefix(Int(clamping: previewLimits.textSample)))
     switch KeycoveCore.fileKind(name: name, head: head) {
@@ -329,7 +315,7 @@ private func openFile(name: String, bytes: Data) -> Shown {
         if let image = decodePicture(bytes) { return .picture(image) }
         return .unsupported(L("itm_preview_unsupported"))
     case "text":
-        // A little past the limit, so the core can tell it was cut (and drops a character cut in half).
+        // Slightly past the limit so the core can tell it was cut (and drop a split character).
         let sample = Data(bytes.prefix(Int(clamping: previewLimits.maxPreviewText) + 4))
         let preview = KeycoveCore.filePreviewText(bytes: sample)
         return .text(preview.text, cut: preview.cut)
@@ -338,7 +324,7 @@ private func openFile(name: String, bytes: Data) -> Shown {
     }
 }
 
-/// A picture scaled down to about 1600 px on its long side, so a large photo stays light.
+/// Downscaled to about 1600 px on the long side so large photos stay light.
 private func decodePicture(_ bytes: Data) -> UIImage? {
     guard let source = CGImageSourceCreateWithData(bytes as CFData, nil) else { return nil }
     let options: [CFString: Any] = [
@@ -350,7 +336,6 @@ private func decodePicture(_ bytes: Data) -> UIImage? {
     return UIImage(cgImage: image)
 }
 
-/// A PDF's pages, scrolled in place; PDFKit selects and copies their text.
 private struct PdfPages: View {
     let document: PDFDocument
 
@@ -362,7 +347,6 @@ private struct PdfPages: View {
                 .font(.kcLabel).foregroundStyle(Palette.mute)
             if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 QuietButton(L("itm_copy_all_text")) {
-                    // Says it was copied and when it clears.
                     Clipboard.copy(text, secret: true)
                 }
             }

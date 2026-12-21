@@ -2,14 +2,8 @@ import SwiftUI
 import UIKit
 import KeycoveCore
 
-// The editor's building blocks (Android's `EditorParts.kt`): the text field, custom fields, tags, app links.
-
-/// The editor's text field: label above, value below, an eye for secrets, mono text, several lines, room for its own
-/// buttons (`actions`) after the eye.
-///
-/// `value` is what the form stores. What the person sees and types can differ: `show` turns the stored value into the
-/// shown text (a card number in groups) and `accept` turns typed text into the value to store, or nil to refuse it
-/// (the field goes back to what it was).
+/// `value` is what the form stores. `show` maps it to the displayed text (a grouped card number);
+/// `accept` maps typed text back, or returns nil to refuse it.
 struct EditField: View {
     let label: String
     let value: String
@@ -33,8 +27,8 @@ struct EditField: View {
     @State private var secretFocused = false
     @Environment(\.look) private var look
 
-    /// A secret is one UIKit field whose dots come and go (`SecretTextField`), so showing it never loses what was typed;
-    /// a shown secret of several lines takes the growing field.
+    /// Secrets use one UIKit field (`SecretTextField`) so revealing never loses input;
+    /// a revealed multi-line secret uses the growing field.
     private var usesSecretField: Bool { secret && (!multiline || !shown) }
     private var focused: Bool { usesSecretField ? secretFocused : plainFocused }
 
@@ -130,7 +124,6 @@ struct EditField: View {
 
 // MARK: - Custom fields
 
-/// The placeholder for a custom field's value, by its kind.
 private func valueHint(_ kind: String) -> String {
     switch kind {
     case "hidden": return L("itm_value_hidden")
@@ -143,7 +136,6 @@ private func valueHint(_ kind: String) -> String {
     }
 }
 
-/// The person's own fields: name and value each, reordered with the arrows.
 struct CustomFieldsEditor: View {
     @Binding var fields: [CustomFieldInput]
     let kinds: [FieldKindInfo]
@@ -164,7 +156,6 @@ struct CustomFieldsEditor: View {
     private func fieldCard(_ index: Int) -> some View {
         let field = fields[index]
         let info = kinds.first { $0.key == field.kind }
-        // The core's words, the same text saving fails with (nothing for an empty value).
         let problem = KeycoveCore.checkCustomField(kind: field.kind, name: field.name, value: field.value)
         return Panel {
             VStack(alignment: .leading, spacing: 4) {
@@ -209,7 +200,6 @@ struct CustomFieldsEditor: View {
     }
 }
 
-/// The "add a field" sheet's list of kinds.
 struct FieldKindPicker: View {
     let kinds: [FieldKindInfo]
     let onPick: (FieldKindInfo) -> Void
@@ -243,7 +233,6 @@ struct FieldKindPicker: View {
 
 // MARK: - Tags
 
-/// Tags as chips, with a field to add more and the vault's other tags as suggestions.
 struct TagsEditor: View {
     @Binding var tags: [String]
     let known: [String]
@@ -297,7 +286,7 @@ struct TagsEditor: View {
     private func add(_ tag: String) {
         var clean = tag.trimmingCharacters(in: .whitespaces)
         if clean.hasPrefix("#") { clean.removeFirst() }
-        // A path as the library keeps it: `Work / Servers` is `Work/Servers`.
+        // Core path form: `Work / Servers` becomes `Work/Servers`.
         clean = KeycoveCore.cleanTag(tag: clean)
         if !clean.isEmpty, !tags.contains(where: { $0.caseInsensitiveCompare(clean) == .orderedSame }) {
             tags.append(clean)
@@ -308,7 +297,6 @@ struct TagsEditor: View {
 
 // MARK: - App links
 
-/// A login's app links: listed, removed with the cross; added in a sheet.
 struct AppsEditor: View {
     @Binding var apps: [AppLinkInput]
     let platforms: [PlatformInfo]
@@ -355,9 +343,8 @@ struct AppsEditor: View {
     }
 }
 
-/// The sheet that adds an app link. iOS lists no installed apps, so the App Store is searched by name
-/// (`AppStorePicker`, only when the person submits a search); the manual form takes any platform's ID. The apps
-/// already in `linked` are marked and can't be picked again.
+/// iOS can't list installed apps, so the App Store is searched on submit (`AppStorePicker`); the manual
+/// form takes any platform's ID. Apps in `linked` are marked and can't be picked again.
 struct AddAppSheet: View {
     let platforms: [PlatformInfo]
     var linked: [AppLinkInput] = []
@@ -372,7 +359,6 @@ struct AddAppSheet: View {
                 ManualAppForm(platforms: platforms) { add($0) }
             } else {
                 AppStorePicker(linked: linked, onPick: { app in
-                    // As an iOS app link is kept: the bundle ID, no window title, the app's name.
                     add(AppLinkInput(platform: "ios", id: app.bundleId, title: "", name: app.name))
                 }, onManual: { manual = true })
             }
@@ -387,7 +373,6 @@ struct AddAppSheet: View {
     }
 }
 
-/// The manual form for an app link: platform, its app ID, a window title (desktop), a name.
 struct ManualAppForm: View {
     let platforms: [PlatformInfo]
     let onAdd: (AppLinkInput) -> Void
@@ -450,8 +435,6 @@ struct ManualAppForm: View {
 
 // MARK: - Kind picker
 
-/// Every addable kind, to change what a new item is: the new-item picker's cards (everyday, then technical), the
-/// current kind marked.
 struct KindPickerSheet: View {
     let current: String
     let onPick: (String) -> Void

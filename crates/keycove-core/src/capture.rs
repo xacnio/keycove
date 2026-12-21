@@ -1,28 +1,5 @@
-//! "Save this login?": what to offer when the person signed in somewhere with a password, and
-//! saving it. One rule for the desktop's browser extension and the phones' autofill:
-//!
-//! * **The login it is**: the first login that belongs where they signed in (the same ranking
-//!   autofill uses: [`crate::matching::rank`], never one only elsewhere on the site) whose
-//!   username is the one typed, trimmed and in any case. An empty username matches a login
-//!   without one. Desktop compared exactly, Android ignored case, the iPhone trimmed too.
-//! * **Same password**: nothing to do ([`Offer::Same`]). Otherwise [`Offer::Update`]: the new
-//!   password replaces the old, which goes to the end of the history; nothing else changes.
-//! * **No such login**: [`Offer::Add`], unless the site is on the person's never-save list
-//!   (registrable domains, any case). The list blocks new logins only: a changed password of a
-//!   login already kept is still offered (Android blocked those too; the iPhone ignored the list).
-//! * **A new login** is titled as the site's other logins are when they share a title
-//!   ([`crate::model::site_group_name`]), else after the site ([`crate::model::site_name`]); it
-//!   keeps the page's address with its scheme (`https://` for a bare host) and without query or
-//!   fragment, matched on that host only ([`UrlMatch::Host`]); an app gets a link to it.
-//! * **The never-save list** lives in the vault ([`UnlockedVault::never_save`]), synced with the
-//!   items and merged site by site (`vault::prefs`); every offer and save reads it. The list
-//!   parameters the older functions take still count too (pass an empty one).
-//! * **An excluded app** (Android, [`UnlockedVault::excluded_apps`] with `save`) is treated as a
-//!   never-save site: no new login is offered there ([`Offer::Nothing`]), a changed password is.
-//! * **Several pages** ([`Place::pages`]: the top page and a sign-in frame) are ranked together
-//!   ([`matching::rank_pages`]); a new login keeps the first. **No page and no app** (text shared
-//!   to the iPhone with no address): a login with only a name, the title the person gave
-//!   ([`Saved::NeedsTitle`] without one).
+//! "Save this login?": what to offer after a password sign-in, and saving it.
+//! One rule for the browser extension and the phones' autofill.
 
 use crate::apps::{AppLink, Platform};
 use crate::matching::{self, Options, Target, Want};
@@ -30,25 +7,21 @@ use crate::model::{Details, ItemKind, Overview, PastPassword, UrlMatch, page_add
 use crate::{ItemId, Result, SecretString, UnlockedVault};
 use keycove_i18n::t;
 
-/// What to offer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Offer {
-    /// Nothing: no password, or a new login for a site on the never-save list.
+    /// No password, or a new login for a never-save site.
     Nothing,
-    /// A new login, with what it will be called and its address (`None` for an app).
+    /// `url` is `None` for an app.
     Add { title: String, url: Option<String>, site: Option<String> },
-    /// A new password for this login.
     Update { id: ItemId },
-    /// This login already has this password.
     Same { id: ItemId },
 }
 
-/// Usernames compare trimmed and in any case.
+/// Trimmed, case-insensitive.
 fn same_username(saved: &str, typed: &str) -> bool {
     saved.trim().to_lowercase() == typed.trim().to_lowercase()
 }
 
-/// The page's address as a new login keeps it, and its site.
 fn page_parts(target: &Target) -> Option<(String, String)> {
     let page = matching::page_of(target.page?);
     if page.is_empty() {
@@ -59,30 +32,25 @@ fn page_parts(target: &Target) -> Option<(String, String)> {
     Some((url, site))
 }
 
-/// The site a never-save entry or a page stands for: its registrable domain, lowercase (`kick.com`
-/// from `https://www.Kick.com/x`, `kick.com` or `KICK.com`). Empty for nothing.
+/// Lowercase registrable domain: `https://www.Kick.com/x` -> `kick.com`. Empty for nothing.
 pub fn never_save_site(text: &str) -> String {
     registrable_domain(&matching::page_of(text)).to_lowercase()
 }
 
 impl UnlockedVault {
-    /// The sites never to offer saving a new login for: registrable domains, lowercase, sorted.
-    /// Kept in the vault and synced with it (`vault::prefs`).
+    /// Registrable domains, lowercase, sorted. Synced with the vault (`vault::prefs`).
     pub fn never_save(&self) -> Vec<String> {
         self.prefs().never_save_sites()
     }
 
-    /// Puts the site of `site_or_url` on the never-save list (`on`) or takes it off; any spelling
-    /// of the site or an address on it. Returns whether the list changed.
+    /// Adds or removes the site of `site_or_url`. Returns whether the list changed.
     pub fn set_never_save(&mut self, site_or_url: &str, on: bool) -> Result<bool> {
         let site = never_save_site(site_or_url);
         self.edit_prefs(|prefs| prefs.set_never_save(&site, on))
     }
 
-    /// Takes in a never-save list kept outside the vault (the look's, the phones' preferences,
-    /// one an older device still sends with the look): its sites the vault knows nothing about
-    /// are added. A site the vault has (on, or taken off) stays as it is, so an old list never
-    /// brings back a site removed here. Safe to repeat. Returns whether the list changed.
+    /// Merges a never-save list kept outside the vault. Only unknown sites are added, so an old
+    /// list never brings back a site removed here. Idempotent; returns whether the list changed.
     pub fn import_never_save<S: AsRef<str>>(&mut self, sites: &[S]) -> Result<bool> {
         let sites: Vec<String> = sites.iter().map(|site| never_save_site(site.as_ref())).filter(|site| !site.is_empty()).collect();
         self.edit_prefs(|prefs| {
@@ -96,22 +64,19 @@ impl UnlockedVault {
         })
     }
 
-    /// Whether `page`'s site is on the vault's never-save list.
     pub fn never_saves(&self, page: &str) -> bool {
         never_saves(&self.never_save(), page)
     }
 }
 
 
-/// Whether the site is on the never-save list. Entries are read as sites whatever they hold, so
-/// lists written before [`set_never_save`] (a whole address, another case) still work.
+/// Entries are read as sites, so whole addresses or other cases still match.
 pub fn never_saves<S: AsRef<str>>(never_save: &[S], page: &str) -> bool {
     let site = never_save_site(page);
     !site.is_empty() && never_save.iter().any(|entry| never_save_site(entry.as_ref()) == site)
 }
 
-/// The never-save list with the site of `site_or_url` added (`on`) or removed: every entry
-/// as its registrable domain in lowercase, each once, sorted. Entries that name no site go.
+/// Each entry as its lowercase registrable domain, deduped and sorted. Non-sites are dropped.
 pub fn set_never_save<S: AsRef<str>>(never_save: &[S], site_or_url: &str, on: bool) -> Vec<String> {
     let site = never_save_site(site_or_url);
     let mut list: Vec<String> = never_save
@@ -127,26 +92,19 @@ pub fn set_never_save<S: AsRef<str>>(never_save: &[S], site_or_url: &str, on: bo
     list
 }
 
-/// Where the person signed in.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Place<'a> {
-    /// The pages, ranked together (the top page, then a sign-in frame): a new login keeps the
-    /// first. Empty for an app, or for text shared without an address.
+    /// Ranked together (top page, then sign-in frame); a new login keeps the first. Empty for apps.
     pub pages: &'a [&'a str],
-    /// The app, when signing in to an app rather than a page.
     pub app: Option<(Platform, &'a str)>,
-    /// The app's name: what a new login for it is called.
     pub app_name: Option<&'a str>,
 }
 
-/// What [`offer_on`] offers, with what the asking sheet shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Offered {
     pub offer: Offer,
-    /// The site, when the offer is [`Offer::Nothing`] because it is on the never-save list (not
-    /// for an empty password): the sheet may say so.
+    /// The never-save site behind an [`Offer::Nothing`], so the sheet can say so.
     pub never: Option<String>,
-    /// The title of the login an [`Offer::Update`] or [`Offer::Same`] is about.
     pub existing_title: Option<String>,
 }
 
@@ -156,16 +114,14 @@ impl Offered {
     }
 }
 
-/// What to offer after the person signed in at `place` with `username` and `password`.
-/// `never_save`: a list kept outside the vault besides its own (empty from apps that switched).
+/// `never_save`: an extra list kept outside the vault, besides the vault's own.
 pub fn offer_on<S: AsRef<str>>(vault: &UnlockedVault, place: &Place, username: &str, password: &str, never_save: &[S]) -> Result<Offered> {
     if password.is_empty() {
         return Ok(Offered::of(Offer::Nothing));
     }
     let pages: Vec<&str> = place.pages.iter().map(|page| page.trim()).filter(|page| !page.is_empty()).collect();
     if !pages.is_empty() || place.app.is_some() {
-        // No username caught (a password-only page, the username typed a page before): a login for
-        // the place that already has this password is the one signed in with, nothing to save.
+        // No username (password-only page): a login here with this password is the one used.
         let unknown_user = username.trim().is_empty();
         let mut same_password = None;
         for ranked in matching::rank_pages(vault.entries(), &pages, place.app, Options { want: Want::Logins, wide: false }) {
@@ -188,11 +144,11 @@ pub fn offer_on<S: AsRef<str>>(vault: &UnlockedVault, place: &Place, username: &
     let first = Target { page: pages.first().copied(), app: place.app };
     let Some((url, site)) = page_parts(&first) else {
         let Some((platform, app)) = place.app else {
-            // Nothing to go by: the person names the login.
+            // Nothing to go by: the user names the login.
             return Ok(Offered::of(Offer::Add { title: String::new(), url: None, site: None }));
         };
         if platform == Platform::Android && vault.excluded_app(app).is_some_and(|excluded| excluded.save) {
-            // An app the person excluded from saving: like a never-save site, only new logins.
+            // Excluded app: like a never-save site, only new logins are blocked.
             return Ok(Offered::of(Offer::Nothing));
         }
         let title = place.app_name.map(str::trim).filter(|name| !name.is_empty()).unwrap_or(t("Login"));
@@ -213,9 +169,7 @@ pub fn offer_on<S: AsRef<str>>(vault: &UnlockedVault, place: &Place, username: &
     Ok(Offered::of(Offer::Add { title, url: Some(url), site: (!site.is_empty()).then_some(site) }))
 }
 
-/// What to offer after the person signed in at `target` with `username` and `password`.
-/// `app_name` names a new login for an app without a page. [`offer_on`] for one page; with no
-/// page and no app it offers nothing.
+/// [`offer_on`] for one page. With no page and no app, offers nothing.
 pub fn offer<S: AsRef<str>>(vault: &UnlockedVault, target: &Target, app_name: Option<&str>, username: &str, password: &str, never_save: &[S]) -> Result<Offer> {
     if target.page.is_none() && target.app.is_none() {
         return Ok(Offer::Nothing);
@@ -224,9 +178,7 @@ pub fn offer<S: AsRef<str>>(vault: &UnlockedVault, target: &Target, app_name: Op
     Ok(offer_on(vault, &Place { pages: &pages, app: target.app, app_name }, username, password, never_save)?.offer)
 }
 
-/// Saves what [`offer`] offers: adds the login (titled `title` when the person changed it) or
-/// changes its password. Returns the login, `None` when there was nothing to save. Same as
-/// [`apply_with`] without notes.
+/// Saves what [`offer`] offers. `None` when there was nothing to save.
 #[allow(clippy::too_many_arguments)]
 pub fn apply<S: AsRef<str>>(
     vault: &mut UnlockedVault,
@@ -240,19 +192,16 @@ pub fn apply<S: AsRef<str>>(
     apply_with(vault, target, app_name, Extras { title, notes: None }, username, password, never_save)
 }
 
-/// What the person added to a capture besides the username and password (the iPhone's share
-/// sheet has both).
+/// Extras from the iPhone share sheet.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Extras<'a> {
-    /// A new login's title, when the person changed the offered one.
+    /// Overrides a new login's title.
     pub title: Option<&'a str>,
-    /// A note: a new login's notes; appended to an existing login's notes (after a blank line)
-    /// when it is updated or already has this password.
+    /// A new login's notes, or appended to an existing login's notes after a blank line.
     pub notes: Option<&'a str>,
 }
 
-/// [`apply`] with [`Extras`]. An existing login gets only the new password (and the note): its
-/// addresses, title and username stay as they are.
+/// [`apply`] with [`Extras`]. An existing login only gets the new password and note.
 #[allow(clippy::too_many_arguments)]
 pub fn apply_with<S: AsRef<str>>(
     vault: &mut UnlockedVault,
@@ -272,23 +221,20 @@ pub fn apply_with<S: AsRef<str>>(
     })
 }
 
-/// What saving a capture did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Saved {
-    /// A new login.
     Added(ItemId),
-    /// The login got the new password (its old one went to the history).
+    /// The old password went to the history.
     Updated(ItemId),
-    /// The login already had this password (a note given was still added to it).
+    /// A given note was still added.
     Unchanged(ItemId),
-    /// Nothing was written: no password, or a new login on a never-save site.
+    /// No password, or a new login on a never-save site.
     Refused,
-    /// No page and no app: a login with only a name needs one. Ask for a title.
+    /// No page and no app: ask for a title.
     NeedsTitle,
 }
 
 impl Saved {
-    /// The login, when there is one.
     pub fn id(self) -> Option<ItemId> {
         match self {
             Saved::Added(id) | Saved::Updated(id) | Saved::Unchanged(id) => Some(id),
@@ -296,7 +242,6 @@ impl Saved {
         }
     }
 
-    /// `added`, `updated`, `unchanged`, `refused`, `needs_title`.
     pub fn key(self) -> &'static str {
         match self {
             Saved::Added(_) => "added",
@@ -308,10 +253,8 @@ impl Saved {
     }
 }
 
-/// Saves what [`offer_on`] offers for `place`: the matching login's new password (with the note
-/// after its own), or a new login (titled `extras.title` when given). With no page and no app,
-/// a login with only the given title, the username, password and note ([`Saved::NeedsTitle`]
-/// without a title). `never_save`: as for [`offer_on`].
+/// Saves what [`offer_on`] offers for `place`. With no page and no app, saves a name-only
+/// login ([`Saved::NeedsTitle`] without a title).
 pub fn save_on<S: AsRef<str>>(vault: &mut UnlockedVault, place: &Place, extras: Extras, username: &str, password: &str, never_save: &[S]) -> Result<Saved> {
     let offered = offer_on(vault, place, username, password, never_save)?;
     apply_offer(vault, place, offered, extras, username, password)
@@ -433,7 +376,7 @@ mod tests {
         let page = Target::page("https://kick.com/password");
         // The saved password: signed in with that login, nothing to save.
         assert_eq!(offer(&vault, &page, None, "  ", "secret", NONE).unwrap(), Offer::Same { id });
-        // Another password: a new login the person names (the username is theirs to type).
+        // Another password: a new login.
         assert!(matches!(offer(&vault, &page, None, "", "other", NONE).unwrap(), Offer::Add { .. }));
         // Typed later, it finds the login again.
         assert_eq!(offer(&vault, &page, None, "ADA", "other", NONE).unwrap(), Offer::Update { id });
@@ -469,7 +412,7 @@ mod tests {
         assert_eq!(overview.title, "My chat");
         assert!(overview.urls.is_empty());
         assert_eq!(overview.apps[0].id, "com.chat.app");
-        // Now that login is the app's.
+        // The login is linked to the app.
         assert_eq!(offer(&vault, &app, Some("Chat"), "ada", "pw", NONE).unwrap(), Offer::Same { id });
     }
 
@@ -536,7 +479,6 @@ third");
         assert_eq!(details.password.unwrap().expose(), "new");
         let overview = &vault.entry(id).unwrap().overview;
         assert_eq!((overview.title.as_str(), overview.urls.as_slice()), ("Shop", &["https://shop.example.com/a".to_owned()][..]));
-        // Nothing to save, nothing changes.
         assert_eq!(apply_with(&mut vault, &page, None, note, "bob", "", NONE).unwrap(), None);
     }
 
@@ -564,7 +506,7 @@ third");
         assert!(vault.import_never_save(&old).unwrap());
         assert_eq!(vault.never_save(), ["bank.example", "kick.com"]);
         assert!(!vault.import_never_save(&old).unwrap());
-        // Taken off here: the same old list (from an older device's look) leaves it off.
+        // Removed here: the same old list does not bring it back.
         vault.set_never_save("kick.com", false).unwrap();
         assert!(!vault.import_never_save(&old).unwrap());
         assert_eq!(vault.never_save(), ["bank.example"]);
@@ -596,7 +538,6 @@ third");
         assert!(b.merge_snapshot(&from_a).unwrap().prefs_changed);
         assert_eq!(a.never_save(), ["four.example", "three.example"]);
         assert_eq!(b.never_save(), a.never_save());
-        // Nothing new the second time.
         assert!(!a.merge_snapshot(&b.export_snapshot().unwrap()).unwrap().prefs_changed);
     }
 

@@ -6,12 +6,7 @@ import android.content.pm.PackageManager
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 
-/**
- * The app icon on the home screen, which the person can switch in the settings. Each icon is a
- * launcher entry of its own (an activity-alias of MainActivity in the manifest); only the chosen
- * one is enabled. The drawings are the desktop's (design/app-icons, written out by
- * scripts/icongen).
- */
+/** Switchable launcher icon: one activity-alias per icon, only the chosen one enabled. */
 object AppIcons {
     class Icon(val id: String, @StringRes val label: Int, @DrawableRes val preview: Int) {
         val alias: String get() = "dev.xacnio.keycove.AppIcon" + id.replaceFirstChar { it.uppercase() }
@@ -19,7 +14,6 @@ object AppIcons {
 
     const val DEFAULT = "violet"
 
-    /** As the desktop offers them: the default, the same drawing in the other accents, then the rest. */
     val ALL = listOf(
         Icon("violet", R.string.app_icon_violet, R.drawable.app_icon_violet_preview),
         Icon("blue", R.string.app_icon_blue, R.drawable.app_icon_blue_preview),
@@ -40,13 +34,12 @@ object AppIcons {
 
     private fun byId(id: String?): Icon = ALL.firstOrNull { it.id == id } ?: ALL.first()
 
-    /** The enabled launcher entry's icon: what the home screen shows. */
     fun current(context: Context): Icon = chosen ?: lookUp(context).also { chosen = it }
 
-    /** The last known choice: asking the package manager is slow, and every logo wants it. */
+    /** Cached: asking the package manager is slow. */
     @Volatile private var chosen: Icon? = null
 
-    /** One at a time, in order, off the main thread: each switch is a slow package manager call. */
+    /** Serialized off the main thread: each switch is a slow package manager call. */
     private val switcher = java.util.concurrent.Executors.newSingleThreadExecutor()
 
     private fun lookUp(context: Context): Icon {
@@ -54,17 +47,13 @@ object AppIcons {
         return ALL.firstOrNull { icon ->
             when (packages.getComponentEnabledSetting(ComponentName(context, icon.alias))) {
                 PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> true
-                // Untouched: as the manifest has it, where only the default is enabled.
                 PackageManager.COMPONENT_ENABLED_STATE_DEFAULT -> icon.id == DEFAULT
                 else -> false
             }
         } ?: byId(DEFAULT)
     }
 
-    /**
-     * Turns the chosen icon's launcher entry on and the others off. The chosen one goes first, so
-     * there is never a moment without any (the launcher would drop the app from the home screen).
-     */
+    /** Enables the chosen alias before disabling the others, or the launcher drops the app. */
     fun set(context: Context, id: String) {
         val chosen = byId(id)
         this.chosen = chosen
@@ -81,7 +70,7 @@ object AppIcons {
         )
         state(chosen, true)
         ALL.filter { it !== chosen }.forEach { state(it, false) }
-        // The system drops the dynamic shortcuts of a launcher entry turned off: they go to the new one.
+        // The system drops dynamic shortcuts of a disabled launcher entry.
         Shortcuts.publish(context)
     }
 }

@@ -1,5 +1,3 @@
-//! The generator's history and templates the vault keeps, through the exports.
-
 use super::serial;
 use crate::*;
 
@@ -28,7 +26,7 @@ fn the_history_keeps_copied_passwords_until_turned_off() {
 
     assert!(remember_generated("first".into()).unwrap());
     assert!(remember_generated("second".into()).unwrap());
-    // The newest again only moves to now.
+    // Repeating the newest only bumps its time.
     assert!(remember_generated("second".into()).unwrap());
     assert!(!remember_generated(String::new()).unwrap());
     let listed = generator_history().unwrap();
@@ -46,7 +44,7 @@ fn the_history_keeps_copied_passwords_until_turned_off() {
     unlock(b"master password".to_vec(), key).unwrap();
     assert_eq!(generator_history().unwrap().len(), 1);
 
-    // A value no choice has snaps to the default; off clears and records nothing.
+    // Unknown values snap to the default; off clears and records nothing.
     assert!(set_generator_history_hours(168).unwrap());
     assert_eq!(generator_history_hours(), 168);
     assert!(set_generator_history_hours(5).unwrap());
@@ -71,13 +69,13 @@ fn templates_save_apply_and_match() {
     let bank = save_generator_template(" Bank ".into(), options(16, "-_")).unwrap();
     let pin = save_generator_template("pin".into(), PasswordOptions { lowercase: false, uppercase: false, symbols: false, ..options(6, "") }).unwrap();
     assert!(save_generator_template("  ".into(), options(16, "")).is_err());
-    // The same name in any case saves over it.
+    // Same name in any case overwrites.
     assert_eq!(save_generator_template("BANK".into(), options(18, "_-")).unwrap(), bank);
     let listed = generator_templates().unwrap();
     assert_eq!(listed.iter().map(|template| template.name.as_str()).collect::<Vec<_>>(), ["BANK", "pin"]);
     assert_eq!((listed[0].options.length, listed[0].options.symbol_chars.as_str()), (18, "-_"));
 
-    // Chosen when the options make the same passwords, symbols in any order.
+    // Matches when the options yield the same passwords, symbols in any order.
     assert_eq!(generator_template_matching(options(18, "_-")), Some(bank.clone()));
     assert_eq!(generator_template_matching(options(19, "_-")), None);
     assert_eq!(

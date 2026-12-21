@@ -1,5 +1,4 @@
-//! Putting existing items into a tag: the open tag's picker, every item the lists show with a
-//! site's logins under one row (as the item list groups them), chosen with boxes.
+//! Picker for adding existing items to the open tag; a site's logins group under one row.
 
 use super::organizing::{Check, check_box};
 use super::{SITE_INDENT, VaultView, item_badge};
@@ -14,28 +13,24 @@ use keycove_i18n::{t, tr};
 use std::collections::HashSet;
 use std::rc::Rc;
 
-/// The picker's state while it is open.
 pub(super) struct ItemPick {
-    /// The tag the chosen items get, as its whole path.
     tag: String,
     input: Entity<InputState>,
     pub(super) picked: HashSet<ItemId>,
-    /// The site groups opened by hand; while searching, every group with matches starts open
-    /// and `folded` holds the ones closed.
+    /// Groups opened by hand. While searching, groups with matches start open and `folded`
+    /// holds the closed ones.
     open: HashSet<String>,
     folded: HashSet<String>,
     scroll: gpui::UniformListScrollHandle,
     _subscription: Subscription,
 }
 
-/// One line of the picker.
 enum PickLine {
     Site { site: String, ids: Vec<ItemId>, open: bool },
     Item { id: ItemId, member: bool },
 }
 
 impl ItemPick {
-    /// Development: a site's group shown open.
     #[cfg(debug_assertions)]
     pub(super) fn open_site(&mut self, site: String) {
         self.open.insert(site);
@@ -46,7 +41,6 @@ const PICK_ROW: f32 = 46.;
 const PICK_BADGE: f32 = 28.;
 
 impl VaultView {
-    /// Opens the picker of existing items for the open tag.
     pub(super) fn ask_pick_items(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tag) = self.organize.tag.clone() else { return };
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(t("Search sites, users, notes…")));
@@ -71,13 +65,11 @@ impl VaultView {
         self.open_item_pick(pick, cx);
     }
 
-    /// Whether an item is in the tag's list already (the tag or one under it).
     fn already_tagged(&self, tag: &listing::Category, id: ItemId) -> bool {
         self.vault().entry(id).is_some_and(|entry| tag.takes(&entry.overview))
     }
 
-    /// The picker's lines: what the lists show (not the trash, the archive or a locked section),
-    /// in the list's order, matching the search, a site's logins under its row.
+    /// Same items and order as the lists (no trash, archive or locked section), searched.
     fn pick_lines(&self, pick: &ItemPick, cx: &Context<Self>) -> Vec<PickLine> {
         let vault = self.vault();
         let typed = pick.input.read(cx).value().trim().to_lowercase();
@@ -99,7 +91,6 @@ impl VaultView {
         lines
     }
 
-    /// The picker's body: the tag, the search, the items, and its buttons.
     pub(super) fn render_item_pick(&self, pick: &ItemPick, cx: &mut Context<Self>) -> AnyElement {
         let lines = Rc::new(self.pick_lines(pick, cx));
         let count = pick.picked.len();
@@ -177,8 +168,7 @@ impl VaultView {
             .into_any_element()
     }
 
-    /// One line of the picker: a site's row (its box chooses all its logins, a click opens it),
-    /// or an item (a click chooses it; one already in the tag stays ticked).
+    /// Site row: its box picks all its logins, a click expands it. Tagged items stay ticked.
     fn pick_row(&self, line: &PickLine, cx: &Context<Self>) -> Option<AnyElement> {
         let pick = self.item_pick()?;
         let tag = listing::Category::Tag(pick.tag.clone());
@@ -271,7 +261,6 @@ impl VaultView {
         })
     }
 
-    /// Chooses `ids` in the picker, or lets them go when all already are.
     fn toggle_picked(&mut self, ids: Vec<ItemId>, cx: &mut Context<Self>) {
         if let Some(pick) = self.item_pick_mut() {
             if ids.iter().all(|id| pick.picked.contains(id)) {
@@ -285,7 +274,6 @@ impl VaultView {
         cx.notify();
     }
 
-    /// Opens or closes a site's group in the picker.
     fn toggle_pick_site(&mut self, site: &str, cx: &mut Context<Self>) {
         let searching = self.item_pick().is_some_and(|pick| !pick.input.read(cx).value().trim().is_empty());
         if let Some(pick) = self.item_pick_mut() {
@@ -297,8 +285,6 @@ impl VaultView {
         cx.notify();
     }
 
-    /// The picker's Add: the tag goes on the chosen items (the shared `organize::add_tag`, synced
-    /// like any edit).
     pub(super) fn add_picked(&mut self, pick: &ItemPick, cx: &mut Context<Self>) {
         let ids: Vec<ItemId> = pick.picked.iter().copied().collect();
         let Some(vault) = self.vault.as_mut() else { return };

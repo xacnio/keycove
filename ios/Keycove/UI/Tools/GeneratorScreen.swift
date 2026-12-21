@@ -1,22 +1,20 @@
 import SwiftUI
 import KeycoveCore
 
-/// The length's bounds, the same on every app.
 private let limits = KeycoveCore.generatorLimits()
 private var minLength: Int { Int(limits.min) }
 private var maxLength: Int { Int(limits.max) }
 
-/// The generator's choices, remembered between visits for each profile by the core (they hold no secret): the tools'
-/// generator, the editor's sheet and the Share sheet all start from them and keep what was changed.
+/// Per-profile generator options, kept by the core (no secrets). Shared by every generator.
 enum GeneratorPrefs {
-    /// Read back through the shared rule: the length within range, at least one kind of character, some symbols.
+    /// Normalized by the shared rule.
     static func load() -> PasswordOptions {
-        // The choices from before the core kept them go to the profile in use, once.
+        // One-time move of pre-core options to the active profile.
         Shared.moveGeneratorOptions()
         return KeycoveCore.generatorOptions()
     }
 
-    /// Keeps `options` (normalized by the core) and returns them as kept.
+    /// Returns the options as normalized by the core.
     @discardableResult
     static func save(_ options: PasswordOptions) -> PasswordOptions {
         (try? KeycoveCore.setGeneratorOptions(options: options)) ?? options
@@ -27,19 +25,16 @@ private func generate(_ options: PasswordOptions) -> String {
     (try? KeycoveCore.generatePasswordWith(options: options)) ?? ""
 }
 
-/// The password generator on its own, like the desktop's.
 @MainActor
 struct GeneratorScreen: View {
     @State private var options: PasswordOptions
     @State private var password: String
     @State private var copied = false
-    /// When the current password started settling out of random glyphs.
     @State private var scrambleStart: Date?
-    /// The sheet over the lower half, if one is up. The password stays in sight above it and changes as the choices do.
+    /// The password stays visible above the sheet and updates live.
     @State private var sheet: GeneratorSheetKind?
-    /// The symbols field as typed (in the order typed); the choice itself is `options.symbolChars`.
+    /// As typed; the actual choice is options.symbolChars.
     @State private var typedSymbols: String
-    /// The vault's history of copied passwords and its saved templates.
     @ObservedObject private var kept = GeneratorKept.shared
     private let symbols: String
     private let presets: [SymbolPreset]
@@ -65,7 +60,6 @@ struct GeneratorScreen: View {
         var next = options
         edit(&next)
         next.length = UInt32(min(max(Int(next.length), minLength), maxLength))
-        // At least one kind of character, and at least one symbol when symbols are on.
         if !(next.lowercase || next.uppercase || next.digits || next.symbols) { return }
         if next.symbols && next.symbolChars.isEmpty { return }
         if next == options { return }
@@ -83,13 +77,11 @@ struct GeneratorScreen: View {
         let rating = self.rating
         let color = toolsScoreColor(Int(rating.score))
         ToolsForm(L("tools_gen_title"), scrolls: false) {
-            // The password, decoding out of random glyphs after each change, with its length under it. The whole page
-            // fits on the screen: the choices that take room open in sheets.
+            // The whole page fits one screen; roomy choices open in sheets.
             Panel {
                 VStack(spacing: 12) {
                     ScrambledPassword(password: password, start: scrambleStart, options: options)
-                    // "84 bits · centuries": the time a leaked fast hash gives it up, on the bits' line so the page
-                    // still fits without scrolling.
+                    // Crack time shares the bits line so the page fits without scrolling.
                     HStack(spacing: 10) {
                         ToolsMeter(fraction: Double(rating.fraction), color: color).frame(minWidth: 32)
                         Text(rating.label).font(.kcLabel).foregroundStyle(color).lineLimit(1)
@@ -113,7 +105,6 @@ struct GeneratorScreen: View {
                 .padding(16)
             }
 
-            // Two by two, then the checker: the whole page fits without scrolling.
             Panel {
                 tileLine(
                     GeneratorOpenRow(title: L("tools_gen_characters"), shown: charactersSummary) { sheet = .characters },
@@ -153,7 +144,6 @@ struct GeneratorScreen: View {
         }
     }
 
-    /// "Length 20" and the common lengths over the slider, with a step either way at its ends.
     private var lengthControls: some View {
         VStack(spacing: 2) {
             HStack(spacing: 8) {
@@ -196,7 +186,6 @@ struct GeneratorScreen: View {
         }
     }
 
-    /// Two tiles side by side, as tall as the taller, with a thin rule between them.
     private func tileLine<Left: View, Right: View>(_ left: Left, _ right: Right) -> some View {
         HStack(spacing: 0) {
             left.frame(maxWidth: .infinity)
@@ -206,24 +195,19 @@ struct GeneratorScreen: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    /// "84 bits · centuries", or only the bits when the core gave no time.
     private func bitsAndCrackTime(_ rating: Rating) -> String {
         let bits = Lp("tools_gen_bits", Int(rating.bits.rounded()))
         return rating.crackTime.isEmpty ? bits : bits + " · " + rating.crackTime
     }
 
-    /// The kinds of character on, in short: "a–z · A–Z · 0–9 · !@#".
     private var charactersSummary: String { generatorCharactersSummary(options) }
 
-    /// The template the choices are, else "Custom".
     private var templatesSummary: String { kept.matching(options)?.name ?? L("tools_gen_template_custom") }
 
-    /// "3 passwords", or "Off" while the history keeps nothing.
     private var historySummary: String {
         kept.hours == 0 ? generatorKeepLabel(0) : Lp("tools_gen_history_count", kept.history.count)
     }
 
-    /// The symbol set's name when it is one of the presets, and how many symbols are on.
     private var symbolsSummary: String {
         let chosen = Set(options.symbolChars)
         let preset = presets.first { Set($0.chars) == chosen }?.name
@@ -248,7 +232,7 @@ struct GeneratorScreen: View {
 
     private var symbolsPanel: some View {
         let chosen = Set(options.symbolChars)
-        // The chosen symbols side by side, to edit by typing: anything else typed is dropped.
+        // Edit by typing; anything but symbols is dropped.
         let typed = Binding<String>(
             get: { typedSymbols },
             set: { text in
@@ -283,13 +267,11 @@ struct GeneratorScreen: View {
     }
 }
 
-/// The generator's sheets.
 private enum GeneratorSheetKind: String, Identifiable {
     case characters, symbols, check, templates, history
     var id: String { rawValue }
 }
 
-/// A row that opens one of the generator's sheets: its title, what is chosen under it, a chevron.
 private struct GeneratorOpenRow: View {
     let title: String
     let shown: String
@@ -319,8 +301,7 @@ private struct SheetContentHeight: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
-/// A sheet only as tall as its content (iOS 16; before, a sheet is always full height), so the password above it stays
-/// readable while the choices in it change.
+/// Content-height sheet (iOS 16+, full height before) so the password above stays readable.
 private struct GeneratorSheet<Content: View>: View {
     let title: String
     @ViewBuilder let content: Content
@@ -363,17 +344,16 @@ private struct SymbolKey: View {
     }
 }
 
-/// How long a password of `length` characters takes to settle, as on the desktop (seconds).
+/// Settle time in seconds, as on desktop.
 private func scrambleSeconds(_ length: Int) -> Double {
     min(0.16 + 0.01 * Double(length), 0.56)
 }
 
-/// The password in big type: digits in the accent, symbols in amber, settling left to right.
 private struct ScrambledPassword: View {
     let password: String
     let start: Date?
     let options: PasswordOptions
-    /// The animation that finished (so it stops redrawing).
+    /// Stops redrawing once finished.
     @State private var finished: Date?
     @Environment(\.look) private var look
 
@@ -389,7 +369,7 @@ private struct ScrambledPassword: View {
                 render(elapsed: total, total: total)
             }
         }
-        // A fixed height: the type shrinks to fit a longer password instead of the box growing.
+        // Fixed height: long passwords shrink instead.
         .frame(maxWidth: .infinity, minHeight: 64, maxHeight: 64, alignment: .leading)
         .padding(.horizontal, 14).padding(.vertical, 10)
         .background(RoundedRectangle(cornerRadius: fieldRadius, style: .continuous).fill(Palette.background.opacity(0.6)))
@@ -447,7 +427,7 @@ private func glyphPool(_ options: PasswordOptions) -> String {
     return pool.isEmpty ? "#" : pool
 }
 
-/// A throwaway glyph for position `index` at `frame`: decoration only, never the password.
+/// Decoration only, never the password.
 private func glyph(_ pool: [Character], index: Int, frame: UInt64) -> Character {
     var x = (frame << 20) ^ (UInt64(index) &* 0x9E37_79B9_7F4A_7C15) ^ 0xD1B5_4A32_D192_ED03
     x ^= x >> 30
@@ -458,7 +438,7 @@ private func glyph(_ pool: [Character], index: Int, frame: UInt64) -> Character 
     return pool[Int(x % UInt64(pool.count))]
 }
 
-/// Where the breach check of the typed password stands. It runs only when asked ("Check breaches"), never as one types.
+/// Runs only on request, never while typing.
 private enum BreachCheck: Equatable {
     case idle
     case checking
@@ -467,13 +447,11 @@ private enum BreachCheck: Equatable {
     case failed(String)
 }
 
-/// Rates a password typed in, the way the vault rates saved ones: how strong, how long it takes to crack, what gives it
-/// away, whether the vault already uses it and (on request) whether it is in known breaches.
 @MainActor
 private struct PasswordChecker: View {
     @State private var typed = ""
     @State private var analysis: PasswordAnalysis?
-    /// How many of the vault's logins use the typed password (nil until counted).
+    /// Nil until counted.
     @State private var uses: UInt32?
     @State private var breach: BreachCheck = .idle
     @State private var breachTask: Task<Void, Never>?
@@ -523,19 +501,17 @@ private struct PasswordChecker: View {
             let result = await Task.detached(priority: .userInitiated) { KeycoveCore.passwordAnalysis(password: text) }.value
             if Task.isCancelled { return }
             analysis = result
-            // Opens every login to compare: off the main thread too.
+            // Opens every login to compare: off the main thread.
             let count = await Task.detached(priority: .userInitiated) { KeycoveCore.passwordUseCount(password: text) }.value
             if !Task.isCancelled { uses = count }
         }
         .onDisappear { breachTask?.cancel() }
     }
 
-    /// A small title over a section.
     private func sectionTitle(_ text: String) -> some View {
         Text(text).font(.kcLabel).foregroundStyle(Palette.mute)
     }
 
-    /// "Time to crack": each attack on the left, how long it takes on the right.
     private func crackTimes(_ analysis: PasswordAnalysis) -> some View {
         Panel {
             VStack(alignment: .leading, spacing: 8) {
@@ -559,7 +535,6 @@ private struct PasswordChecker: View {
         }
     }
 
-    /// "What to improve": the core's findings as bullets, most important first.
     private func findings(_ list: [String]) -> some View {
         Panel {
             VStack(alignment: .leading, spacing: 8) {
@@ -585,7 +560,6 @@ private struct PasswordChecker: View {
         }
     }
 
-    /// "Risk check": whether the vault already uses it (counted here), and known breaches (only on request).
     private var riskCheck: some View {
         Panel {
             VStack(alignment: .leading, spacing: 10) {
@@ -633,15 +607,13 @@ private struct PasswordChecker: View {
         .foregroundStyle(color)
     }
 
-    /// "Seen 1,234,567 times in known data breaches": the plural picked by the count, its digits grouped.
     private func breachFoundText(_ count: UInt64) -> String {
         let number = Int(clamping: count)
         return Lp("tools_gen_breach_found", number)
             .replacingOccurrences(of: String(number), with: toolsNumber(Int64(clamping: count)))
     }
 
-    /// Looks the typed password up in known breaches (only its hash's first five characters leave the phone), off the
-    /// main thread; the answer is dropped if the password changed meanwhile.
+    /// Only the hash's first five characters leave the phone. Stale answers are dropped.
     private func checkBreaches() {
         let text = typed
         guard !text.isEmpty, breach != .checking else { return }
@@ -654,7 +626,6 @@ private struct PasswordChecker: View {
                 }.value
                 outcome = count == 0 ? .clear : .found(count)
             } catch {
-                // No network, a refused request, or no permission to go online.
                 outcome = .failed(describe(error))
             }
             if Task.isCancelled || typed != text { return }

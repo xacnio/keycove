@@ -103,7 +103,6 @@ import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import java.io.ByteArrayOutputStream
 import uniffi.keycove_mobile.passwordRating
 
-/** The app icon chosen in the settings, as the home screen shows it. */
 @Composable
 fun Logo(size: Int = 64) {
     val context = LocalContext.current
@@ -111,7 +110,7 @@ fun Logo(size: Int = 64) {
     Image(painterResource(icon.preview), contentDescription = null, modifier = Modifier.size(size.dp))
 }
 
-/** Like [FormScreen], but its content is a lazy list: for long lists, composed as they scroll in. */
+/** [FormScreen] with lazy content for long lists. */
 @Composable
 fun LazyFormScreen(
     title: String,
@@ -153,7 +152,6 @@ fun LazyFormScreen(
     }
 }
 
-/** A screen with a title, scrolling content, above the keyboard. */
 @Composable
 fun FormScreen(title: String, onBack: (() -> Unit)?, scrollable: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
     onBack?.let { BackHandler(onBack = it) }
@@ -187,7 +185,6 @@ fun FormScreen(title: String, onBack: (() -> Unit)?, scrollable: Boolean = true,
                     Spacer(Modifier.height(24.dp + LocalBarRoom.current))
                 }
             } else {
-                // Fills the screen down to the floating bar; the content lays itself out in it.
                 Column(
                     Modifier
                         .fillMaxSize()
@@ -206,7 +203,7 @@ fun SetupFlow() {
     var secretKey by rememberSaveable { mutableStateOf("") }
     when (step) {
         "create" -> CreateScreen(onBack = { step = "welcome" }, onCreated = { key ->
-            // A password-only vault has no Secret Key to show: straight into the vault.
+            // Password-only vaults have no Secret Key to show.
             if (key == null) {
                 Onboarding.setupFinished()
                 Session.refresh()
@@ -252,7 +249,6 @@ private fun WelcomeScreen(onCreate: () -> Unit, onRestore: () -> Unit) {
             PrimaryButton(stringResource(R.string.create_vault), onCreate, Modifier.fillMaxWidth())
             Spacer(Modifier.height(10.dp))
             QuietButton(stringResource(R.string.have_keycove), onRestore, Modifier.fillMaxWidth())
-            // A new profile's setup can be given up, back to the profile it was added from.
             CancelSetupButton(Modifier.fillMaxWidth().padding(top = 4.dp))
         }
     }
@@ -264,11 +260,10 @@ private fun CreateScreen(onBack: () -> Unit, onCreated: (String?) -> Unit) {
     var again by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    // Default to the strongest: a Secret Key plus the password. "Password only" is the opt-in.
+    // Default to Secret Key plus password; "Password only" is opt-in.
     var passwordOnly by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    // The library's rules for a new master password (at least 10 characters; with no Secret Key
-    // also at least a fair one) and its words for what is wrong; creating checks them again.
+    // Library rules (min 10 chars; without a Secret Key also at least fair); create checks again.
     val problem = remember(password, passwordOnly) { checkNewMasterPassword(password.toByteArray(), password.toByteArray(), passwordOnly) }
     val blocked = problem != null
     val mismatch = again.isNotEmpty() && again != password
@@ -346,7 +341,6 @@ private fun CreateScreen(onBack: () -> Unit, onCreated: (String?) -> Unit) {
     }
 }
 
-/** A tappable radio option: a title, a hint, and a filled dot when it is the one chosen. */
 @Composable
 private fun ChoiceRow(selected: Boolean, title: String, hint: String, onClick: () -> Unit) {
     Row(
@@ -370,7 +364,6 @@ private fun ChoiceRow(selected: Boolean, title: String, hint: String, onClick: (
     }
 }
 
-/** A tappable confirmation: a checkbox and a line the person must tick to go on. */
 @Composable
 private fun ConfirmRow(checked: Boolean, text: String, onToggle: () -> Unit) {
     Row(
@@ -390,7 +383,7 @@ private fun ConfirmRow(checked: Boolean, text: String, onToggle: () -> Unit) {
     }
 }
 
-/** Draws the Secret Key onto a plain card and returns it as PNG bytes, to save as an image. */
+/** PNG of the Secret Key, to save as an image. */
 private fun secretKeyImage(secretKey: String): ByteArray {
     val width = 1080
     val margin = 72f
@@ -405,7 +398,6 @@ private fun secretKeyImage(secretKey: String): ByteArray {
         textSize = 58f
         typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
     }
-    // The key wraps onto as many lines as it needs at this width.
     val maxLineWidth = width - margin * 2
     val lines = mutableListOf<String>()
     var line = StringBuilder()
@@ -436,7 +428,6 @@ private fun secretKeyImage(secretKey: String): ByteArray {
     return out.toByteArray()
 }
 
-/** Where the person is in a setup: a bar per step, the ones done lit, and "Step 2 of 3". */
 @Composable
 private fun StepDots(step: Int, total: Int) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -463,11 +454,10 @@ private fun StepDots(step: Int, total: Int) {
 private fun SecretKeyScreen(secretKey: String, onDone: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    // Three confirmations: this key is critical, so a deliberate acknowledgement before the vault.
+    // The key is critical: three deliberate acknowledgements before the vault.
     var confirmed by rememberSaveable { mutableStateOf(listOf(false, false, false)) }
     val savedFailed = stringResource(R.string.key_image_failed)
     val savedOk = stringResource(R.string.key_image_saved)
-    // The person picks where the PNG goes; the key waits here meanwhile.
     val saveImage = rememberLauncherForActivityResult(CreateDocument("image/png")) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
@@ -527,12 +517,12 @@ private fun SecretKeyScreen(secretKey: String, onDone: () -> Unit) {
 @Composable
 private fun RestoreScreen(onBack: () -> Unit) {
     val context = LocalContext.current
-    // 1: where the vault is; 2: the password and Secret Key that open it.
+    // 1: where the vault is; 2: the secrets that open it.
     var stage by rememberSaveable { mutableStateOf(1) }
     var file by remember { mutableStateOf<ByteArray?>(null) }
-    // From a sync provider: every vault in the account, newest first (file is the first one's).
+    // Newest first (file is the first one's).
     var vaults by remember { mutableStateOf<List<CloudSync.Found>>(emptyList()) }
-    // The one picked among them (the newest at first): tried first, the others after it.
+    // Tried first, the others after it.
     var chosen by remember { mutableStateOf(0) }
     var fileName by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -557,7 +547,7 @@ private fun RestoreScreen(onBack: () -> Unit) {
             error = notBackup
         }
     }
-    // The account the vault was found in, to keep syncing with once joined.
+    // Kept to continue syncing once joined.
     var source by remember { mutableStateOf<Account?>(null) }
     var finding by remember { mutableStateOf<Provider?>(null) }
     var cancelApple by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -566,7 +556,7 @@ private fun RestoreScreen(onBack: () -> Unit) {
     }
     val noVault = stringResource(R.string.drive_no_vault)
     val noAppleVault = stringResource(R.string.icloud_no_vault)
-    // [open] signs in (off the main thread); the account is searched on the sync thread.
+    // [open] signs in off the main thread; the account is searched on the sync thread.
     val look: (Provider, suspend () -> Account) -> Unit = { provider, open ->
         finding = provider
         scope.launch {
@@ -624,9 +614,9 @@ private fun RestoreScreen(onBack: () -> Unit) {
             },
         )
     }
-    // Several vaults in the account: the person picks one (masked names), the others stay a fallback.
+    // Several vaults: the user picks one (masked names); the others stay a fallback.
     val picking = source != null && vaults.size > 1
-    // The vaults to try, the chosen one first, each with whether a Secret Key protects it.
+    // Chosen first, each with whether it needs a Secret Key.
     val tries: List<Pair<ByteArray, Boolean>> = remember(file, vaults, chosen, source) {
         if (source != null && vaults.isNotEmpty()) {
             val first = vaults.getOrElse(chosen) { vaults.first() }
@@ -635,8 +625,7 @@ private fun RestoreScreen(onBack: () -> Unit) {
             listOfNotNull(file?.let { it to backupNeedsSecretKey(it) })
         }
     }
-    // The key field shows when the chosen vault needs one (without a picker: when any of them does);
-    // it may stay empty while some vault opens with the password alone.
+    // Without a picker, shown if any vault needs a key; it may stay empty for password-only ones.
     val needsKey = if (picking) tries.first().second else tries.isEmpty() || tries.any { it.second }
     val keyRequired = tries.isEmpty() || tries.all { it.second }
     val restore = restore@{
@@ -652,10 +641,9 @@ private fun RestoreScreen(onBack: () -> Unit) {
         busy = true
         scope.launch {
             try {
-                // A two-secret vault needs its key; a password-only one is opened by the password alone.
                 var failure: KeycoveException? = null
                 val usedKey: Boolean? = Session.work {
-                    // The first vault these credentials open; wrong for all of them: the last error.
+                    // First vault these credentials open; if none, the last error.
                     for ((candidate, needs) in candidates) {
                         if (needs && key == null) continue
                         try {
@@ -735,7 +723,6 @@ private fun RestoreScreen(onBack: () -> Unit) {
                 stringResource(if (needsKey) R.string.restore_creds_intro else R.string.restore_creds_intro_simple),
                 color = Palette.Dim, style = MaterialTheme.typography.bodyMedium.copy(shadow = TextLift),
             )
-            // What was found, a tap goes back to choose again.
             CloudSourceRow(
                 when (source?.provider) {
                     Provider.Google -> Icons.Outlined.CloudSync
@@ -778,18 +765,14 @@ private fun RestoreScreen(onBack: () -> Unit) {
     }
 }
 
-/** "3 hours ago" for an RFC 3339 time; empty when it can't be read. */
+/** RFC 3339 → "3 hours ago"; empty if unparseable. */
 private fun syncedAgo(modified: String): String = runCatching {
     android.text.format.DateUtils.getRelativeTimeSpanString(
         java.time.Instant.parse(modified).toEpochMilli(), System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS,
     ).toString()
 }.getOrDefault("")
 
-/**
- * One vault found in the account, to pick when there are several: its profile's colour, its
- * masked name ("Unnamed vault" when no device wrote one), when it last synced and on how many
- * devices, and whether it needs a Secret Key.
- */
+/** Masked name ("Unnamed vault" when none was written). */
 @Composable
 private fun VaultPickRow(vault: CloudSync.Found, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
     Row(
@@ -839,7 +822,6 @@ private fun VaultPickRow(vault: CloudSync.Found, selected: Boolean, enabled: Boo
     }
 }
 
-/** A sync provider to set up from: its name and a hint, or what was found there once [chosen]. */
 @Composable
 private fun CloudSourceRow(
     icon: ImageVector,
@@ -869,19 +851,14 @@ private fun CloudSourceRow(
     }
 }
 
-/**
- * The lock screen. Offers the fingerprint right away when it is set up.
- *
- * [onBiometric] starts the system prompt and calls back when the person turns to the master
- * password instead (with a message after an error); the password field then takes the focus.
- */
+/** [onBiometric] calls back on fallback to the password, with a message after an error. */
 @Composable
 fun UnlockScreen(
     biometricAvailable: Boolean,
     onBiometric: (onFallback: (String?) -> Unit) -> Unit,
     subtitle: String? = null,
     onUnlocked: () -> Unit = { Session.refresh() },
-    /** Inside a [BottomSheet]: no backdrop or status bar room of its own. */
+    /** Inside a [BottomSheet]: no backdrop or status bar inset. */
     compact: Boolean = false,
 ) {
     var password by remember { mutableStateOf("") }
@@ -890,7 +867,6 @@ fun UnlockScreen(
     var resetting by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val noKey = stringResource(R.string.secret_key_missing)
-    // A password-only vault is opened by the password alone; a two-secret one needs its key too.
     val needsKey = remember { vaultNeedsSecretKey() }
     val unlock = unlock@{
         if (password.isEmpty() || busy) return@unlock
@@ -936,7 +912,6 @@ fun UnlockScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Spacer(Modifier.height(if (compact) 8.dp else 72.dp))
-            // With more than one profile: which vault this is, and the way to another.
             if (!compact) ProfileSwitcher(Modifier.padding(bottom = 20.dp))
             Logo(if (compact) 54 else 68)
             Spacer(Modifier.height(if (compact) 14.dp else 20.dp))

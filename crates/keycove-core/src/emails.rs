@@ -1,6 +1,4 @@
-//! Every email address the vault holds, each with the items that use it: login usernames,
-//! identities, email fields and the named values of the other kinds. The list behind the
-//! "Email addresses" page, and what its breach check asks about.
+//! Every email address in the vault with the items that use it, for the "Email addresses" page.
 
 use crate::id::ItemId;
 use crate::kinds;
@@ -9,24 +7,22 @@ use crate::vault::UnlockedVault;
 use crate::Result;
 use keycove_i18n::t;
 
-/// One place an address is used.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EmailUse {
     pub item: ItemId,
-    /// Which value of the item holds it: "Username", "Email", a field's name.
+    /// The value holding it: "Username", "Email", a field's name.
     pub place: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EmailAddress {
-    /// Trimmed and lower-cased: two spellings of one address are one address.
+    /// Trimmed and lowercased, so two spellings are one address.
     pub address: String,
-    /// In the vault's order; an item once per place.
+    /// In vault order; an item once per place.
     pub uses: Vec<EmailUse>,
 }
 
-/// Whether `text` is an email address: one `@`, something before it, a dotted domain after it,
-/// no spaces. Loose on purpose; it only decides what is listed.
+/// Loose on purpose: one `@`, a dotted domain, no spaces. Only decides what is listed.
 pub fn is_email(text: &str) -> bool {
     let text = text.trim();
     if text.len() > 254 || text.chars().any(|c| c.is_whitespace() || c.is_control()) {
@@ -44,13 +40,11 @@ pub fn is_email(text: &str) -> bool {
         && !domain.contains([',', ';', '<', '>', '(', ')', '[', ']', '"', '\'', '/', '\\'])
 }
 
-/// The address as it is kept in the list.
 pub fn normalize(text: &str) -> String {
     text.trim().to_lowercase()
 }
 
-/// Each email address in the vault, the most used first (then alphabetically). Trashed items
-/// are left out. Opens every item's details one at a time: run it off the main thread.
+/// Most used first, then alphabetical; trash excluded. Opens every item: run off the main thread.
 pub fn collect(vault: &UnlockedVault) -> Result<Vec<EmailAddress>> {
     let mut list: Vec<EmailAddress> = Vec::new();
     for entry in vault.entries() {
@@ -78,7 +72,6 @@ pub fn collect(vault: &UnlockedVault) -> Result<Vec<EmailAddress>> {
     Ok(list)
 }
 
-/// The values of an item that may hold an address, with what to call each.
 fn places(details: &Details, kind: crate::model::ItemKind) -> Vec<(String, String)> {
     let mut out = Vec::new();
     if let Some(username) = &details.username {
@@ -88,7 +81,7 @@ fn places(details: &Details, kind: crate::model::ItemKind) -> Vec<(String, Strin
         out.push((t("Email").to_owned(), email.expose().to_owned()));
     }
     for field in &details.fields {
-        // A hidden field is a secret; an address in one is not listed.
+        // Hidden fields are secrets: addresses in them are not listed.
         if matches!(field.kind, FieldKind::Hidden | FieldKind::MultilineHidden) {
             continue;
         }
@@ -103,32 +96,29 @@ fn places(details: &Details, kind: crate::model::ItemKind) -> Vec<(String, Strin
     out
 }
 
-/// A breach an address was found in, as XposedOrNot describes it.
+/// A breach as XposedOrNot describes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Breach {
     pub name: String,
     pub domain: String,
-    /// The year it happened, as the service gives it ("2015"); empty when unknown.
+    /// As the service gives it ("2015"); empty when unknown.
     pub year: String,
-    /// What leaked: "Email addresses", "Passwords", …
+    /// "Email addresses", "Passwords", …
     pub data: Vec<String>,
-    /// How many accounts it held, 0 when unknown.
+    /// Accounts affected; 0 when unknown.
     pub records: u64,
-    /// How the leaked passwords were kept: `plaintext`, `easytocrack`, `hardtocrack`, `unknown`.
+    /// `plaintext`, `easytocrack`, `hardtocrack`, `unknown`.
     pub password_risk: String,
 }
 
 impl Breach {
-    /// Whether passwords leaked in a form that is easy to read.
     pub fn exposes_passwords(&self) -> bool {
         matches!(self.password_risk.as_str(), "plaintext" | "easytocrack")
     }
 }
 
-/// The breaches in an answer of XposedOrNot's breach analytics
-/// (`https://api.xposedornot.com/v1/breach-analytics?email=…`), newest first. An address it
-/// doesn't know comes back with `ExposedBreaches: null`: no breaches. `None` when the answer
-/// isn't one.
+/// Parses XposedOrNot breach analytics (`/v1/breach-analytics?email=…`), newest first.
+/// `ExposedBreaches: null` means no breaches. `None` for an invalid answer.
 pub fn parse_breaches(json: &str) -> Option<Vec<Breach>> {
     let value: serde_json::Value = serde_json::from_str(json).ok()?;
     let object = value.as_object()?;

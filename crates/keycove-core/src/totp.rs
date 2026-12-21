@@ -87,18 +87,13 @@ impl Totp {
         }
     }
 
-    /// The `otpauth://` setup link, for moving the secret to another app (see [`Totp::link`]),
-    /// with no title to stand in for a missing issuer.
+    /// Setup link without the title fallback for the issuer (see [`Totp::link`]).
     pub fn to_uri(&self) -> Zeroizing<String> {
         self.link("")
     }
 
-    /// The `otpauth://` setup link every app shows, puts in a QR code and fills the editor with:
-    /// `otpauth://totp/Issuer:account?secret=…&issuer=Issuer&algorithm=SHA1&digits=6&period=30`.
-    ///
-    /// The item's `title` stands in for a missing issuer (authenticator apps group codes by it).
-    /// The algorithm, digits and period are always written, even the defaults: some apps read a
-    /// missing one wrongly. Text is percent-encoded but for the RFC 3986 unreserved characters.
+    /// `otpauth://` setup link. `title` stands in for a missing issuer (apps group codes by it).
+    /// Algorithm, digits and period are always written: some apps misread missing defaults.
     pub fn link(&self, title: &str) -> Zeroizing<String> {
         let issuer = self
             .issuer
@@ -218,12 +213,8 @@ impl Totp {
     }
 }
 
-/// A code as every screen shows it, in groups to read at a glance: two for 5 to 8 characters
-/// (`482 913`, `123 4567`, `1234 5678`), three for 9 or more (`123 456 789`, `123 456 7890`).
-/// The groups are as even as they can be, the longer ones last; a code of 4 or fewer stays whole.
-///
-/// The lists used to cut every 3 (4 for 8 digits), leaving a lone digit at 7 and 10; the detail
-/// views and the watches cut in half. Both agreed for 6 and 8 digits, the usual lengths.
+/// Splits a code into even groups, longer ones last: two for 5-8 chars, three for 9+.
+/// Codes of 4 or fewer stay whole. E.g. `482 913`, `123 4567`, `123 456 7890`.
 pub fn group_code(code: &str) -> String {
     let chars: Vec<char> = code.chars().collect();
     let count = chars.len();

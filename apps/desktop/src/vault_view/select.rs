@@ -1,5 +1,4 @@
-//! A select for the settings: the current choice with a ▾, and under it, on a click, the list of
-//! choices (a pane like the site's "Sort" menu). A long list scrolls and stays inside the window.
+//! Settings dropdown. A long list scrolls and stays inside the window.
 
 use super::VaultView;
 use crate::theme::{self, DIM, MUTE, TEXT, icon, px};
@@ -10,14 +9,12 @@ use crate::theme::rgb;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-/// Width of the button and of its list.
 const WIDTH: f32 = 170.;
 
-/// The tallest the list gets before it scrolls: the window is never shorter than 560.
+/// Max list height before scrolling; the window is never shorter than 560.
 const LIST_HEIGHT: f32 = 320.;
 
-/// One choice of a select: its value and label, with an icon before the label (in its own colour,
-/// a tag's, when given) and a line above it (the start of a group) when asked.
+/// Value and label, with an optional icon (own tint, e.g. a tag's) and a group divider above.
 pub(super) struct Choice<T> {
     value: T,
     label: SharedString,
@@ -36,13 +33,12 @@ impl<T> Choice<T> {
         self
     }
 
-    /// The icon's own colour, kept chosen or not (`None`: the list's usual grey).
+    /// Icon colour, picked or not (`None`: the list's default grey).
     pub(super) fn tint(mut self, tint: Option<u32>) -> Self {
         self.tint = tint;
         self
     }
 
-    /// A line above this choice, when `divider`.
     pub(super) fn divider(mut self, divider: bool) -> Self {
         self.divider = divider;
         self
@@ -50,7 +46,6 @@ impl<T> Choice<T> {
 }
 
 impl super::settings_page::State {
-    /// Opens the select `key`'s list, scrolled to its choice.
     pub(super) fn open_select(&mut self, key: &'static str) {
         self.select_open = Some(key);
         self.select_scroll = gpui::ScrollHandle::new();
@@ -59,7 +54,6 @@ impl super::settings_page::State {
 }
 
 impl VaultView {
-    /// `choices` are (value, label); `pick` runs with the value chosen.
     pub(super) fn select_field<T: Copy + PartialEq + 'static>(
         &self,
         key: &'static str,
@@ -72,7 +66,7 @@ impl VaultView {
         self.select_with(key, choices, current, WIDTH, pick, cx)
     }
 
-    /// [`Self::select_field`] with icons and groups in the list, `width` wide.
+    /// `select_field` with icons and groups, `width` wide.
     pub(super) fn select_with<T: Copy + PartialEq + 'static>(
         &self,
         key: &'static str,
@@ -99,7 +93,6 @@ impl VaultView {
             .rounded(px(7.))
             .bg(theme::raised())
             .border_1()
-            // A glass edge: a light line on the dark theme, a soft dark one on the light theme.
             .border_color(theme::ink(if open { 0.26 } else { 0.16 }))
             .cursor_pointer()
             .text_size(px(12.))
@@ -111,7 +104,7 @@ impl VaultView {
             .child(icon("ChevronDown", MUTE, 12.))
             .on_click(cx.listener(move |this, _, _, cx| {
                 let page = &mut this.settings_page;
-                // The press that closed the list (outside it, on this button) doesn't open it again.
+                // The press that closed the list (on this button) doesn't reopen it.
                 let just_closed = page
                     .select_closed
                     .is_some_and(|(closed, at)| closed == key && at.elapsed() < Duration::from_millis(300));
@@ -125,8 +118,7 @@ impl VaultView {
             }));
         let pick = Rc::new(pick);
         let menu = open.then(|| {
-            // Just opened: the list scrolls to the choice in force, once it has been laid out
-            // (the scroll needs to know where the list is: one frame later).
+            // Just opened: scroll to the current choice a frame later, once the list is laid out.
             if page.select_reveal.get() {
                 if page.select_scroll.bounds().size.height > px(0.) {
                     page.select_reveal.set(false);
@@ -137,7 +129,7 @@ impl VaultView {
                     cx.notify();
                 }
             }
-            // One child per choice (its line inside it), so the scroll finds a choice by its index.
+            // One child per choice so the scroll can find a choice by index.
             let options = choices.into_iter().enumerate().map(|(index, choice)| {
                 let pick = pick.clone();
                 let value = choice.value;
@@ -169,7 +161,7 @@ impl VaultView {
             });
             gpui::deferred(
                 div().absolute().top(px(34.)).left_0().child(
-                    // Kept inside the window: near its bottom the list moves up as far as it must.
+                    // Kept inside the window: near the bottom the list moves up as needed.
                     gpui::anchored().snap_to_window_with_margin(px(8.)).child(
                         theme::menu_pane()
                             .id(SharedString::from(format!("select-{key}-list")))

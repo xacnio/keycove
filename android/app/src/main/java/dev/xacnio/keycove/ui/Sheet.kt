@@ -39,11 +39,7 @@ import androidx.compose.ui.unit.min
 
 private val SheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
 
-/**
- * A window over the app the person was in: rises from the bottom to 70% of the screen ([height],
- * a fraction of it), and goes away with a tap on the dimmed part above it or the back gesture.
- * [content] gets the function that closes it (sliding down first, then [onClosed]).
- */
+/** [height]: screen fraction. [content] gets a close function (slides down, then [onClosed]). */
 @Composable
 fun BottomSheet(onClosed: () -> Unit, height: Float = 0.7f, content: @Composable (close: () -> Unit) -> Unit) {
     val shown = remember { MutableTransitionState(false).apply { targetState = true } }
@@ -76,7 +72,7 @@ fun BottomSheet(onClosed: () -> Unit, height: Float = 0.7f, content: @Composable
                         .height(tall)
                         .clip(SheetShape)
                         .border(1.dp, Palette.Line, SheetShape)
-                        // Taps inside the sheet must not reach the dimmed part behind it.
+                        // Keep taps inside the sheet from reaching the scrim.
                         .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
                 ) {
                     Backdrop {

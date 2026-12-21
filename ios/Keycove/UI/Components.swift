@@ -3,10 +3,8 @@ import UIKit.UIGestureRecognizerSubclass
 import UIKit
 import KeycoveCore
 
-/// SF Symbols that only newer systems have. On an older iOS an unknown name draws nothing at
-/// all, so these fall back to an older symbol the system does know.
+/// Newer SF Symbols with fallbacks: an unknown name draws nothing on older iOS.
 enum Symbols {
-    /// [name] when this system has it, else [fallback].
     static func newer(_ name: String, or fallback: String) -> String {
         UIImage(systemName: name) != nil ? name : fallback
     }
@@ -21,7 +19,6 @@ let fieldRadius: CGFloat = 12
 
 // MARK: - Buttons
 
-/// The gradient button for the one main action of a screen.
 struct PrimaryButton: View {
     let title: String
     var busy = false
@@ -46,14 +43,12 @@ struct PrimaryButton: View {
             .primaryButtonFace(active: active, gradient: look.gradient)
         }
         .buttonStyle(.plain)
-        // Not `disabled`: that fades the whole button, glass and all, to a pale grey on a light picture.
+        // Not `disabled`: that fades the whole button, glass and all, to pale grey on a light picture.
         .allowsHitTesting(active)
     }
 }
 
 extension View {
-    /// The main button's face: the accent's gradient when it can be pressed, a pane of glass (as the fields around it)
-    /// while it can't.
     @ViewBuilder
     fileprivate func primaryButtonFace(active: Bool, gradient: LinearGradient) -> some View {
         let shape = RoundedRectangle(cornerRadius: fieldRadius, style: .continuous)
@@ -65,7 +60,6 @@ extension View {
     }
 }
 
-/// A text button for a secondary action.
 struct QuietButton: View {
     let title: String
     var color: Color?
@@ -89,7 +83,6 @@ struct QuietButton: View {
 
 // MARK: - Panels
 
-/// A rounded panel holding related rows.
 struct Panel<Content: View>: View {
     private let content: Content
 
@@ -105,15 +98,13 @@ struct Panel<Content: View>: View {
     }
 }
 
-/// A thin line between the rows of a panel.
 struct RowDivider: View {
     var body: some View {
         Rectangle().fill(Palette.line).frame(height: 1)
     }
 }
 
-/// A small label over a panel, right on the backdrop: brighter than the dim text inside panes, with a soft shadow, so it
-/// reads on a bright picture too.
+/// Brighter than in-pane text, with a soft shadow, so it reads on bright pictures.
 struct SectionLabel: View {
     let text: String
     var color: Color = Palette.onBackdropText
@@ -136,7 +127,6 @@ struct SectionLabel: View {
     }
 }
 
-/// An error or hint line under a field.
 struct Note: View {
     let text: String
     var color: Color = Palette.dim
@@ -148,7 +138,6 @@ struct Note: View {
 
 // MARK: - Fields
 
-/// The pane behind a text field: the cards' glass, outlined in the accent only while it has the cursor (red on an error).
 private struct FieldGlass: ViewModifier {
     let focused: Bool
     let error: Bool
@@ -172,7 +161,7 @@ extension View {
     }
 }
 
-/// What a field's return key says: SwiftUI's `SubmitLabel` for the plain fields, UIKit's for the secret one.
+/// SwiftUI's `SubmitLabel` for plain fields, UIKit's for the secret one.
 enum KcSubmit {
     case next, go, done
 
@@ -193,8 +182,7 @@ enum KcSubmit {
     }
 }
 
-/// A text field in Keycove's look: the label above, the value below, an eye for secrets. A secret is one UIKit field
-/// whose dots come and go (`SecretTextField`), so showing it never loses what was typed.
+/// Secrets use one UIKit field whose dots toggle (`SecretTextField`), so revealing never loses input.
 struct KcField: View {
     let label: String
     @Binding var text: String
@@ -207,7 +195,6 @@ struct KcField: View {
     var error: String?
     var submitLabel: KcSubmit = .next
     var onSubmit: (() -> Void)?
-    /// Takes the cursor when it appears (the next step of a form).
     var autofocus = false
 
     @State private var shown = false
@@ -245,7 +232,7 @@ struct KcField: View {
         }
         .task {
             guard autofocus else { return }
-            // After the screen has settled, or the field would not take the cursor.
+            // Wait for the screen to settle or the field won't take focus.
             try? await Task.sleep(nanoseconds: 350_000_000)
             if secret { secretFocused = true } else { plainFocused = true }
         }
@@ -294,12 +281,9 @@ struct KcField: View {
 
 // MARK: - Tiles and meters
 
-/// A coloured square with an initial or a symbol, for an item: its colour and letter as the core works them out for every
-/// app (`Item.tileColor`, `Item.initial`: by kind, else by title), the letter in white.
+/// Colour and letter come from the core (`Item.tileColor`, `Item.initial`), same on every app.
 struct ItemTile: View {
-    /// 0xRRGGBB.
     let color: UInt32
-    /// The title's first letter or digit; nil when it has none ("?").
     let initial: String?
     var size: CGFloat = 42
     var symbol: String?
@@ -330,7 +314,6 @@ struct ItemTile: View {
     }
 }
 
-/// The SF Symbol of an item kind.
 func kindSymbol(_ kind: String) -> String {
     switch kind {
     case "login": return "key.horizontal.fill"
@@ -351,8 +334,6 @@ func kindSymbol(_ kind: String) -> String {
     }
 }
 
-/// A password's strength (`passwordRating`): five steps for its score (0 – 4) and the library's word for it, "Very
-/// common" too, in the app's language.
 struct StrengthBar: View {
     let rating: Rating
 
@@ -379,7 +360,6 @@ struct StrengthBar: View {
 
 // MARK: - Toast and clipboard
 
-/// A short message at the bottom of the screen.
 @MainActor
 final class Toaster: ObservableObject {
     static let shared = Toaster()
@@ -418,12 +398,10 @@ struct ToastHost: ViewModifier {
 }
 
 enum Clipboard {
-    /// The in-app wipe of the last secret copied, while it waits.
     @MainActor private static var wipe: Task<Void, Never>?
 
-    /// Copies. A secret stays on this device only (no Universal Clipboard) and the system clears it after the time set in
-    /// Settings → Security (30 seconds unless changed). While the app is in front at that moment it is also cleared here,
-    /// if nothing was copied since (the pasteboard's change count, which reads nothing), and the app says so.
+    /// Secrets are local-only (no Universal Clipboard) and expire after the Settings → Security delay.
+    /// If the app is in front then, it also clears them unless something was copied since (change count).
     @MainActor
     static func copy(_ text: String, secret: Bool, toast: Bool = true) {
         wipe?.cancel()
@@ -451,7 +429,6 @@ enum Clipboard {
     }
 }
 
-/// A centred column for short screens (setup, empty states).
 struct Centered<Content: View>: View {
     private let content: Content
 
@@ -469,9 +446,8 @@ struct Centered<Content: View>: View {
 
 // MARK: - Touch watch
 
-/// Calls `action` on every touch in the window without taking part in it. A SwiftUI gesture over the whole app, even a
-/// simultaneous one, keeps UIKit's own controls from their taps: the search field's clear and close buttons stop
-/// working. A recognizer on the window that fails at once sees each touch and leaves it to everything else.
+/// Reports every touch without joining it. A SwiftUI gesture over the app, even simultaneous, breaks UIKit
+/// controls (the search field's clear and close buttons); a window recognizer that fails at once does not.
 struct TouchWatch: UIViewRepresentable {
     let action: () -> Void
 

@@ -29,7 +29,7 @@ async function start() {
     not_running: chrome.i18n.getMessage("notRunning"),
     no_host: chrome.i18n.getMessage("notFound"),
   };
-  // Keycove says why it refused (rejected, or nobody answered in time).
+  // Why Keycove refused (rejected, or timed out).
   const told = reply?.error === "denied" && reply?.message ? `${reply.message}.` : "";
   status.textContent = told || messages[reply?.error] || reply?.message || chrome.i18n.getMessage("connectFailed");
   retry.hidden = false;

@@ -1,22 +1,10 @@
-//! Renewal reminders as system notifications.
-//!
-//! The open vault works out when its reminders fall due (`keycove_core::organize::renewal_schedule`)
-//! and hands the alerts here; each one replaces every alert handed over before. An alert carries a
-//! count and generic words only, never an item's title, username or site, so nothing of the vault
-//! leaves it.
-//!
-//! - Windows: scheduled toasts. Windows shows them at their time even when Keycove is closed;
-//!   clicking one starts Keycove (or reaches the running copy) through the `keycove:` link, which
-//!   opens the reminders' list.
-//! - Linux: a notification over D-Bus while Keycove runs (the tray too). The alerts are kept in a
-//!   small file, so a start at sign-in still shows them before the vault is opened.
-//! - macOS: not yet.
+//! Renewal reminders as system notifications. Alerts carry counts and generic words only,
+//! never item titles, usernames or sites.
 
 use crate::shell::Command;
 use futures::channel::mpsc::UnboundedSender;
 use serde::{Deserialize, Serialize};
 
-/// One notification and when to show it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Alert {
     pub at_ms: i64,
@@ -24,36 +12,33 @@ pub struct Alert {
     pub body: String,
 }
 
-/// Whether this system shows the notifications.
 pub const SUPPORTED: bool = cfg!(any(windows, all(unix, not(target_os = "macos"))));
 
-/// Gets the notifications ready; `commands` hears when one is clicked.
+/// `commands` hears clicks.
 pub fn start(commands: UnboundedSender<Command>) {
     imp::start(commands);
 }
 
-/// Replaces every renewal notification still to come with `alerts` (none: cancels them all).
+/// Empty `alerts` cancels them all.
 pub fn replace(alerts: Vec<Alert>) {
     imp::replace(alerts);
 }
 
-/// The local clock's offset from UTC at `at_ms`, in minutes, east positive (Istanbul is 180).
+/// Minutes, east positive (Istanbul is 180).
 pub fn utc_offset_minutes(at_ms: i64) -> i32 {
     offset::at(at_ms).unwrap_or(0)
 }
 
-/// `at_ms`, worked out with the offset in force now (`offset_now`), moved so it keeps its local
-/// hour when daylight saving time has started or ended by then.
+/// Keeps `at_ms`'s local hour across a DST change, given the offset in force now.
 pub fn keep_local_hour(at_ms: i64, offset_now: i32) -> i64 {
     at_ms + i64::from(offset_now - utc_offset_minutes(at_ms)) * 60_000
 }
 
-/// How late a missed alert may still be shown (the computer was asleep or off at its time).
+/// How late a missed alert (computer asleep or off) may still show.
 #[cfg(any(test, all(unix, not(target_os = "macos"))))]
 const LATE_MS: i64 = 12 * 60 * 60 * 1000;
 
-/// Takes the alerts whose time has come out of `alerts` (sorted by time) and returns the one to
-/// show: the latest, as its counts are the newest, unless it is too late to matter.
+/// Removes due alerts (sorted by time) and returns the latest unless too late.
 #[cfg(any(test, all(unix, not(target_os = "macos"))))]
 fn take_due(alerts: &mut Vec<Alert>, now_ms: i64) -> Option<Alert> {
     let due = alerts.iter().take_while(|alert| alert.at_ms <= now_ms).count();
@@ -65,15 +50,14 @@ mod offset {
     use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
     use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTime};
 
-    /// From 1601 (Windows' epoch) to 1970, in milliseconds.
+    /// 1601 (Windows' epoch) to 1970.
     pub(super) const EPOCH_MS: i64 = 11_644_473_600_000;
 
     pub(super) fn at(at_ms: i64) -> Option<i32> {
         let ticks = (at_ms + EPOCH_MS).checked_mul(10_000)?;
         let file = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
         let (mut utc, mut local, mut local_file) = (SYSTEMTIME::default(), SYSTEMTIME::default(), FILETIME::default());
-        // SAFETY: every pointer is to a local that outlives the call. No zone given: the
-        // system's, with its daylight saving rules for that date.
+        // SAFETY: every pointer is to a local outliving the call. No zone: system DST rules apply.
         unsafe {
             FileTimeToSystemTime(&file, &mut utc).ok()?;
             SystemTimeToTzSpecificLocalTime(None, &utc, &mut local).ok()?;
@@ -104,7 +88,7 @@ mod offset {
     }
 }
 
-/// Windows: toasts Windows itself shows at their time, Keycove running or not.
+/// Windows: scheduled toasts shown by Windows even when Keycove isn't running.
 #[cfg(windows)]
 mod imp {
     use super::{Alert, Command};
@@ -116,21 +100,20 @@ mod imp {
     use windows::UI::Notifications::{ScheduledToastNotification, ToastNotificationManager};
     use windows::core::HSTRING;
 
-    /// Every renewal toast is in this group, so a new schedule can take the old one away.
+    /// Shared group so a new schedule can remove the old one.
     const GROUP: &str = "renewal";
 
-    /// The name Windows shows the toasts under. Development builds keep apart from an installed
-    /// copy, as the single-instance lock does.
+    /// Dev builds use their own id, as the single-instance lock does.
     pub(super) fn app_id() -> &'static str {
         if cfg!(debug_assertions) { "dev.xacnio.Keycove.Dev" } else { "dev.xacnio.Keycove" }
     }
 
-    /// The link a click opens; it starts Keycove with `RENEWALS_ARGUMENT`.
+    /// Starts Keycove with `RENEWALS_ARGUMENT`.
     pub(super) fn scheme() -> &'static str {
         if cfg!(debug_assertions) { "keycove-dev" } else { "keycove" }
     }
 
-    /// The worker that talks to Windows: registering takes a moment, and so does a schedule.
+    /// Worker thread: registering and scheduling are slow.
     static WORK: OnceLock<Sender<Vec<Alert>>> = OnceLock::new();
 
     pub fn start(_: UnboundedSender<Command>) {
@@ -141,11 +124,9 @@ mod imp {
         let (sender, plans) = channel::<Vec<Alert>>();
         let started = std::thread::Builder::new().name("keycove-notify".into()).spawn(move || {
             while let Ok(mut alerts) = plans.recv() {
-                // Only the newest schedule counts.
                 while let Ok(newer) = plans.try_recv() {
                     alerts = newer;
                 }
-                // Turned off (or nothing due): nothing is registered for it, only taken away.
                 let quiet = alerts.is_empty();
                 if !quiet && let Err(error) = register() {
                     eprintln!("keycove: notifications not registered: {error}");
@@ -168,8 +149,7 @@ mod imp {
         }
     }
 
-    /// The release is a plain folder, with no Start menu shortcut to name the app: the toasts'
-    /// name and icon are registered for this user, and so is the link a click opens.
+    /// No Start menu shortcut names the app, so register name, icon and link for this user.
     fn register() -> Result<(), String> {
         let exe = std::env::current_exe().map_err(|error| error.to_string())?;
         let icon = crate::store::app_dir().join("notification-icon.png");
@@ -187,20 +167,19 @@ mod imp {
         let link = format!(r"Software\Classes\{}", scheme());
         set_string(&link, None, "URL:Keycove")?;
         set_string(&link, Some("URL Protocol"), "")?;
-        // The link's address is left out: whatever it says, it only opens the reminders.
+        // The link's address is ignored: any click only opens the reminders.
         let command = format!("\"{}\" {}", exe.display(), crate::shell::RENEWALS_ARGUMENT);
         set_string(&format!(r"{link}\shell\open\command"), None, &command)
     }
 
-    /// A string value under HKEY_CURRENT_USER (`name` none: the key's default value).
+    /// `name` `None` sets the key's default value.
     fn set_string(key: &str, name: Option<&str>, value: &str) -> Result<(), String> {
         use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegSetKeyValueW};
         use windows::core::PCWSTR;
         let key = HSTRING::from(key);
         let name = name.map(HSTRING::from);
         let wide: Vec<u16> = value.encode_utf16().chain([0]).collect();
-        // SAFETY: the buffer and its byte length describe the same NUL-terminated string; the
-        // names outlive the call.
+        // SAFETY: buffer and byte length match the NUL-terminated string; names outlive the call.
         let status = unsafe {
             RegSetKeyValueW(
                 HKEY_CURRENT_USER,
@@ -224,7 +203,7 @@ mod imp {
                 notifier.RemoveFromSchedule(&toast)?;
             }
         }
-        // Windows refuses a time already past.
+        // Windows refuses times already past.
         for (index, alert) in alerts.iter().filter(|alert| alert.at_ms > now_ms + 5_000).enumerate() {
             let content = XmlDocument::new()?;
             content.LoadXml(&HSTRING::from(toast_xml(alert)))?;
@@ -237,7 +216,6 @@ mod imp {
         Ok(())
     }
 
-    /// The toast: the title and the count, and a click that opens the reminders' list.
     pub(super) fn toast_xml(alert: &Alert) -> String {
         format!(
             r#"<toast launch="{}:renewals" activationType="protocol"><visual><binding template="ToastGeneric"><text>{}</text><text>{}</text></binding></visual></toast>"#,
@@ -264,8 +242,7 @@ mod imp {
             assert!(XmlDocument::new().unwrap().LoadXml(&HSTRING::from(xml)).is_ok());
         }
 
-        /// Puts two toasts on Windows' schedule a year ahead under a test name, reads them back
-        /// and takes them away again. Run by hand: it writes to this user's registry.
+        /// Writes to this user's registry: run by hand.
         #[test]
         #[ignore]
         fn windows_keeps_the_schedule() {
@@ -298,7 +275,7 @@ mod imp {
     }
 }
 
-/// Linux: a timer in a thread of its own and a notification over D-Bus, while Keycove runs.
+/// Linux: timer thread plus D-Bus notification while running. Alerts persist for a sign-in start.
 #[cfg(all(unix, not(target_os = "macos")))]
 mod imp {
     use super::{Alert, Command, take_due};
@@ -313,14 +290,14 @@ mod imp {
 
     const SERVICE: &str = "org.freedesktop.Notifications";
     const PATH: &str = "/org/freedesktop/Notifications";
-    /// Keycove's desktop entry, which names the notification and gives it its icon.
+    /// Names the notification and gives its icon.
     const DESKTOP_ENTRY: &str = "keycove";
 
     static WORK: OnceLock<Sender<Vec<Alert>>> = OnceLock::new();
-    /// The notification last shown, so a click on it (and only it) opens the reminders.
+    /// Only a click on the last shown notification opens the reminders.
     static SHOWN: AtomicU32 = AtomicU32::new(0);
 
-    /// Where the alerts still to come are kept: counts and generic words only.
+    /// Counts and generic words only.
     fn saved_path() -> std::path::PathBuf {
         crate::store::app_dir().join("renewal-alerts.json")
     }
@@ -363,7 +340,7 @@ mod imp {
                 if alerts.len() != before {
                     save(&alerts);
                 }
-                // A minute at most: the clock is read again after a sleep of the computer.
+                // At most a minute, so the clock is reread after sleep.
                 let wait = alerts.first().map_or(60_000, |alert| (alert.at_ms - now).clamp(0, 60_000));
                 match plans.recv_timeout(Duration::from_millis(wait as u64)) {
                     Ok(newer) => alerts = newer,
@@ -404,7 +381,6 @@ mod imp {
         }
     }
 
-    /// Waits for clicks on the notification last shown.
     fn listen(bus: &Connection, commands: &UnboundedSender<Command>) {
         let rule = match zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).interface(SERVICE).and_then(|rule| rule.path(PATH)) {
             Ok(rule) => rule.build(),
@@ -423,7 +399,7 @@ mod imp {
                 continue;
             }
             match member.as_deref() {
-                // Sent just before the click: on Wayland only it lets the window come forward.
+                // Sent just before the click; on Wayland only it lets the window come forward.
                 Some("ActivationToken") => gpui::set_activation_token(value),
                 Some("ActionInvoked") if value == "default" => {
                     let _ = commands.unbounded_send(Command::Renewals);
@@ -434,7 +410,7 @@ mod imp {
     }
 }
 
-/// Elsewhere (macOS for now): no notifications.
+/// macOS: no notifications yet.
 #[cfg(not(any(windows, all(unix, not(target_os = "macos")))))]
 mod imp {
     use super::{Alert, Command};
@@ -461,7 +437,7 @@ mod tests {
         assert_eq!(take_due(&mut alerts, 3 * hour), Some(alert(2 * hour)));
         assert_eq!(alerts, [alert(30 * hour)]);
         assert_eq!(take_due(&mut alerts, 3 * hour), None);
-        // Asleep past it by more than half a day: dropped without a word.
+        // Asleep more than half a day past it: dropped silently.
         assert_eq!(take_due(&mut alerts, 43 * hour), None);
         assert!(alerts.is_empty());
     }
@@ -471,7 +447,6 @@ mod tests {
         let now = keycove_core::now_ms();
         let offset = utc_offset_minutes(now);
         assert!((-14 * 60..=14 * 60).contains(&offset));
-        // Now is never moved: the offset now is the offset now.
         assert_eq!(keep_local_hour(now, offset), now);
     }
 }

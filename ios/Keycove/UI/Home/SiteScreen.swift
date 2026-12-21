@@ -2,29 +2,24 @@ import SwiftUI
 import UniformTypeIdentifiers
 import KeycoveCore
 
-/// One site's logins as a grid of cards, as the desktop shows a site: each card copies its username and password in a tap,
-/// shows its live one-time code, and stars on its own. The order (sorted from the menu, or a card held and dragged onto
-/// another) is the site's everywhere: here, AutoFill, the desktop and the browser extension. (Android's `SiteScreen`.)
+/// The order (sorted or dragged) is shared with AutoFill, the desktop and the extension.
 struct SiteScreen: View {
     let site: String
     @EnvironmentObject private var session: Session
     @EnvironmentObject private var router: Router
     @Environment(\.horizontalSizeClass) private var sizeClass
-    /// The order while a card is being dragged; nil: the saved one.
     @State private var dragOrder: [Item]?
     @State private var dragging: String?
 
-    /// The site's logins in the order put in, and its name, as its row in a list has them.
     private var group: (name: String, logins: [Item]) {
         HomeSiteEntry.of(site: site, logins: session.all.filter { $0.site == site && !$0.trashed })
     }
     private var saved: [Item] { group.logins }
     private var logins: [Item] { dragOrder ?? saved }
     private var name: String { group.name }
-    /// When one login of the site has a code, every card keeps room for one, so the cards stay the same height.
+    /// Reserve code room on every card when any has one, so heights match.
     private var codeSlot: Bool { saved.contains(where: \.hasTotp) }
-    /// One card per row on a phone: side by side the username and buttons are too cramped to read. An iPad, with
-    /// room to spare, keeps two or more.
+    /// One column on a phone: side by side is too cramped. iPads get two or more.
     private var columns: [GridItem] {
         sizeClass == .regular ? [GridItem(.adaptive(minimum: 220), spacing: 12)] : [GridItem(.flexible(), spacing: 12)]
     }
@@ -60,7 +55,7 @@ struct SiteScreen: View {
                 Text(name).font(.geist(17, .semibold)).foregroundStyle(Palette.text).lineLimit(1)
             }
             ToolbarItem(placement: .topBarTrailing) { sortMenu }
-            // At the top, within reach: a long list of accounts would bury it at the bottom.
+            // Top placement: a long account list would bury it.
             ToolbarItem(placement: .topBarTrailing) {
                 Button { router.push(.newForSite(site)) } label: {
                     Image(systemName: "plus")
@@ -69,7 +64,6 @@ struct SiteScreen: View {
             }
         }
         .onChangeCompat(of: saved.isEmpty) { _, empty in
-            // The last login moved to the trash: nothing left to show.
             if empty { router.pop() }
         }
     }
@@ -91,7 +85,6 @@ struct SiteScreen: View {
 
     private var sortMenu: some View {
         Menu {
-            // The core's sorts (`siteSorts()`: name, username, recent, favorites), each with its words and symbol.
             ForEach(KeycoveCore.siteSorts(), id: \.self) { key in
                 Button { sort(key) } label: { Label(L(Self.sortLabel(key)), systemImage: Self.sortSymbol(key)) }
             }
@@ -119,7 +112,6 @@ struct SiteScreen: View {
         }
     }
 
-    /// Puts the logins in order once, by the core's rule (the same on every app); dragging fine-tunes it from there.
     private func sort(_ key: String) {
         save(KeycoveCore.sortSiteItems(items: saved, sort: key))
     }
@@ -134,7 +126,6 @@ struct SiteScreen: View {
     }
 }
 
-/// A card dragged over another takes its place; dropping keeps the order.
 private struct SiteDrop: DropDelegate {
     let target: Item
     @Binding var order: [Item]?
@@ -160,12 +151,10 @@ private struct SiteDrop: DropDelegate {
     }
 }
 
-/// One login of a site: who it is, a star, the username and password a tap away, and the live code when it has one.
 private struct SiteCard: View {
     let item: Item
     let site: String
     var codeSlot = false
-    /// Full width (a phone's one column): everything on one line, as tall as its content.
     var compact = false
     var dimmed = false
     @EnvironmentObject private var router: Router
@@ -185,8 +174,6 @@ private struct SiteCard: View {
         .accessibilityAddTraits(.isButton)
     }
 
-    /// Full width: the title, the username and the sub-host each get their own line so none is clipped,
-    /// and the copy buttons sit under them. No reserved lines or a fixed height — as tall as its content.
     private var compactContent: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 12) {
@@ -218,7 +205,6 @@ private struct SiteCard: View {
         }
     }
 
-    /// The tall card for a roomy multi-column layout (an iPad).
     private var fullContent: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 10) {
@@ -230,11 +216,11 @@ private struct SiteCard: View {
                         Text(host).font(.kcCaption).foregroundStyle(Palette.dim).lineLimit(1)
                     }
                 }
-                // Room for the host line, so a card with one is no taller than one without.
+                // Reserve room for the host line so cards match in height.
                 .frame(maxWidth: .infinity, minHeight: 32, alignment: .topLeading)
                 favoriteButton
             }
-            // The whole username, on two lines when it is long: the reason to tell the cards apart.
+            // Full username, wrapping to two lines: what tells the cards apart.
             Text(item.subtitle.isEmpty ? "—" : item.subtitle)
                 .reservingLines(2).truncationMode(.middle)
                 .font(.geist(15, .medium)).foregroundStyle(Palette.text)
@@ -245,7 +231,7 @@ private struct SiteCard: View {
             }
             if item.hasTotp || codeSlot {
                 ZStack(alignment: .leading) {
-                    // The code's height, held before the first code arrives and on cards without one.
+                    // Holds the code's height before it arrives and on cards without one.
                     Text("000 000").font(.geistMono(17)).padding(.vertical, 6).hidden()
                     if item.hasTotp { HomeLiveCode(id: item.id) }
                 }
@@ -258,7 +244,6 @@ private struct SiteCard: View {
 
     private var selected: Bool { router.regular && router.current == .detail(item.id) }
 
-    /// The login's own host, when it isn't the site itself.
     private var host: String {
         let own = KeycoveCore.hostOf(url: item.urls.first ?? "")
         return own.isEmpty || own == site ? "" : own
@@ -276,7 +261,6 @@ private struct SiteCard: View {
         .accessibilityLabel(L(item.favorite ? "home_unfavorite" : "home_add_favorite"))
     }
 
-    /// A copy button with only its glyph, big enough to hit without looking: a person for the username, a key for the password.
     private func copyButton(symbol: String, what: HomeActions.Copy) -> some View {
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         return Button { HomeActions.copy(what, of: item) } label: {

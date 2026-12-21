@@ -40,7 +40,7 @@ import dev.xacnio.keycove.Session
 import dev.xacnio.keycove.VaultState
 import uniffi.keycove_mobile.Item
 
-/** The vault's lock screen first when it is locked, then [content]. */
+/** Shows the lock screen first when locked. */
 @Composable
 fun UnlockedOr(activity: FragmentActivity, subtitle: String?, compact: Boolean = false, content: @Composable () -> Unit) {
     val state by Session.state.collectAsState()
@@ -58,11 +58,7 @@ fun UnlockedOr(activity: FragmentActivity, subtitle: String?, compact: Boolean =
     }
 }
 
-/**
- * Choosing a login to fill: the ones for this site or app first, then a search through all.
- * Shown inside a [BottomSheet]. [pickable] says which items are offered besides the matches
- * (logins; for a one-time code field, the items with a code).
- */
+/** Matches first, then search over all. [pickable] filters the rest (code items for codes). */
 @Composable
 fun PickerScreen(
     title: String,
@@ -72,7 +68,7 @@ fun PickerScreen(
     onClose: () -> Unit,
     pickable: (Item) -> Boolean = { it.kind == "login" },
     initialQuery: String = "",
-    /** A button under the list, e.g. "Add login for <app>" (prominent while nothing matches). */
+    /** Prominent while nothing matches. */
     addLabel: String? = null,
     onAdd: (() -> Unit)? = null,
 ) {
@@ -80,7 +76,7 @@ fun PickerScreen(
     val all by Session.itemList.collectAsState()
     var query by remember { mutableStateOf(initialQuery) }
     val logins = remember(all) { all.filter(pickable) }
-    // The library's search over the offered items, in one call per keystroke, off the main thread.
+    // Search off the main thread.
     val found by androidx.compose.runtime.produceState(emptyList<Item>(), logins, query) {
         if (query.isBlank()) {
             value = emptyList()
@@ -147,7 +143,6 @@ fun PickerScreen(
     }
 }
 
-/** A login in the picker, on its own pane of glass so it reads over any wallpaper. */
 @Composable
 private fun PickerRow(item: Item, onPick: (Item) -> Unit) {
     Box(

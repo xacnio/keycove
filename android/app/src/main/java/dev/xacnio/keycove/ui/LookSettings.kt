@@ -86,11 +86,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlin.math.roundToInt
 import kotlinx.coroutines.withContext
 
-/**
- * Where the vault syncs: Google Drive or iCloud to pick from, and once one is connected, its
- * account, when it last synced, sync now and disconnect. Picking the other one asks first: a
- * phone syncs through one provider at a time.
- */
+/** One provider at a time: switching asks first. */
 @Composable
 fun SyncPanel(toast: (String) -> Unit) {
     val context = LocalContext.current
@@ -110,7 +106,7 @@ fun SyncPanel(toast: (String) -> Unit) {
         onToken = { token -> CloudSync.connectGoogle(token, done) },
         onError = { message -> done(message) },
     )
-    // [pick]: the person chooses the Google account (a new connection, or another account).
+    // [pick]: let the user choose the Google account.
     fun signIn(provider: Provider, pick: Boolean = true) {
         connecting = provider
         if (provider == Provider.Google) {
@@ -130,7 +126,7 @@ fun SyncPanel(toast: (String) -> Unit) {
         )
     }
 
-    // Tapped again while the browser waits: stop waiting. Google's own sheet cannot be.
+    // Only Apple's browser wait can be cancelled; Google's sheet can't.
     fun stopApple() {
         cancelApple?.invoke()
         cancelApple = null
@@ -175,7 +171,6 @@ fun SyncPanel(toast: (String) -> Unit) {
                 detail = line,
                 detailColor = if (problem) Palette.Warn else Palette.Mute,
             )
-            // Attachments going up or coming down: how far, under the line above.
             if (moving != null) {
                 Column(
                     Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
@@ -258,7 +253,6 @@ fun SyncPanel(toast: (String) -> Unit) {
     }
 }
 
-/** A provider to connect, and what happens to the vault there; [waiting] while its sign-in runs. */
 @Composable
 private fun ConnectRow(provider: Provider, waiting: Boolean, enabled: Boolean, onClick: () -> Unit) {
     val apple = provider == Provider.ICloud
@@ -278,7 +272,6 @@ private fun ConnectRow(provider: Provider, waiting: Boolean, enabled: Boolean, o
     ) { if (waiting) Spinner() else Chevron() }
 }
 
-/** One line for the settings home and the sync button: where the vault syncs and when it last did. */
 @Composable
 fun syncSummary(): String {
     val status by CloudSync.status.collectAsState()
@@ -287,7 +280,6 @@ fun syncSummary(): String {
     val moving = progress
     return when {
         name == null -> stringResource(R.string.cloud_sum_off)
-        // Attachments moving: the library's words, with how far.
         moving != null -> moving.text
         status.busy -> stringResource(R.string.cloud_sum_syncing, name)
         status.error != null -> stringResource(R.string.cloud_sum_problem, name)
@@ -299,7 +291,6 @@ fun syncSummary(): String {
 private fun relativeTime(time: Long): String =
     DateUtils.getRelativeTimeSpanString(time, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString()
 
-/** The accent colours, the desktop's, with the chosen one named under them. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AccentPanel() {
@@ -327,7 +318,6 @@ fun AccentPanel() {
     }
 }
 
-/** Dark (the default), light, or as the system: three choices side by side. */
 @Composable
 fun ThemePanel() {
     val current = Look.theme
@@ -363,7 +353,6 @@ fun ThemePanel() {
     }
 }
 
-/** The home screen icon: the desktop's drawings, the chosen one named under them. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AppIconPanel() {
@@ -397,7 +386,6 @@ fun AppIconPanel() {
     }
 }
 
-/** The backgrounds: colour clouds, the pictures that come with Keycove, or one of the person's own. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BackgroundPanel(toast: (String) -> Unit) {
@@ -435,7 +423,7 @@ fun BackgroundPanel(toast: (String) -> Unit) {
                 }
             }
         }
-        // A picture can be blurred and darkened, as on the desktop; the clouds have neither.
+        // Clouds have no blur or dim.
         if (Look.wallpaper !is Look.Wallpaper.Clouds) {
             RowDivider()
             LevelRow(stringResource(R.string.picture_blur), choice.blur) { value, done -> Look.setPictureLook(value, Look.choice.dim, done) }
@@ -444,7 +432,7 @@ fun BackgroundPanel(toast: (String) -> Unit) {
     }
 }
 
-/** A 0–100 % slider; the background follows it as it moves, and it syncs once let go. */
+/** The background follows live; syncs on release. */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun LevelRow(label: String, value: Int, onChange: (Int, Boolean) -> Unit) {
@@ -458,7 +446,7 @@ private fun LevelRow(label: String, value: Int, onChange: (Int, Boolean) -> Unit
             onValueChange = { onChange(it.roundToInt(), false) },
             onValueChangeFinished = { onChange(value, true) },
             valueRange = 0f..100f,
-            // The desktop's slider: a white knob with an accent dot on a thin track.
+            // Matches the desktop slider.
             thumb = {
                 Box(
                     Modifier.size(22.dp).shadow(4.dp, CircleShape).background(Color.White, CircleShape),
@@ -481,7 +469,6 @@ private fun LevelRow(label: String, value: Int, onChange: (Int, Boolean) -> Unit
     }
 }
 
-/** Whether the look goes to the vault's other devices. */
 @Composable
 fun LookSyncPanel() {
     var sync by remember { mutableStateOf(Look.sync) }
@@ -493,7 +480,7 @@ fun LookSyncPanel() {
     }
 }
 
-/** "Indigo · Aurora": the accent and the background, for the settings home. */
+/** e.g. "Indigo · Aurora". */
 @Composable
 fun lookSummary(): String {
     val choice = Look.choice
@@ -565,7 +552,7 @@ private fun CloudsPreview(backdrop: String) {
     )
 }
 
-/** Decoded previews, kept while the app runs so the page opens at once the next time. */
+/** Kept for the process so the page opens instantly next time. */
 private object Previews {
     private val pictures = android.util.LruCache<String, ImageBitmap>(16)
 
@@ -575,7 +562,7 @@ private object Previews {
         pictures.get(key) ?: withContext(Dispatchers.IO) { decode() }?.also { pictures.put(key, it) }
 }
 
-/** A drawable picture decoded off the main thread; blank for the moment it takes. */
+/** Decoded off the main thread; blank meanwhile. */
 @Composable
 private fun IconPreview(@androidx.annotation.DrawableRes id: Int, contentDescription: String, modifier: Modifier) {
     val context = LocalContext.current

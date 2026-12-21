@@ -1,15 +1,5 @@
-//! Keycove's networking: the sync providers behind [`keycove_sync::Store`] (Google Drive here,
-//! iCloud in [`cloudkit`]), and the breach checks and site icons.
-//!
-//! Google Drive is used as a dumb mailbox for sealed vault snapshots. Only the hidden app folder
-//! is used (`drive.appdata` scope): Keycove cannot see the user's files, and the user does not see
-//! Keycove's in their Drive. Everything put there is already sealed by the vault key; Google holds
-//! ciphertext and a refresh token's worth of trust.
-//!
-//! TLS is rustls with one of two crypto providers, by feature: `aws-lc` (the default, with the
-//! hybrid post-quantum key exchange) or `ring` (builds for Android and iOS without extra tools).
-//!
-//! Every call blocks. Run them off the UI thread.
+//! Sync providers (Google Drive here, iCloud in [`cloudkit`]), breach checks and site icons.
+//! Drive uses only the hidden app folder (`drive.appdata`) and stores sealed data. Blocking calls.
 
 pub mod cloudkit;
 pub mod favicon;
@@ -43,14 +33,13 @@ const MAX_DOWNLOAD: u64 = 256 * 1024 * 1024;
 
 include!(concat!(env!("OUT_DIR"), "/credentials.rs"));
 
-/// The OAuth client built into this copy of Keycove, unmasked for one use and wiped after.
+/// Unmasked for one use and wiped after.
 pub(crate) struct ClientId {
     pub(crate) id: Zeroizing<String>,
     pub(crate) secret: Zeroizing<String>,
 }
 
-/// XORs the pad back off. `black_box` keeps the optimiser from folding the two constant arrays
-/// into the plain text at compile time.
+/// `black_box` keeps the optimiser from folding the two constant arrays into the plain text.
 fn unmask(pad: &[u8], masked: &[u8]) -> Zeroizing<String> {
     let pad = std::hint::black_box(pad);
     let bytes: Zeroizing<Vec<u8>> = Zeroizing::new(pad.iter().zip(masked).map(|(key, byte)| key ^ byte).collect());
@@ -64,17 +53,16 @@ pub(crate) fn client() -> Option<ClientId> {
     })
 }
 
-/// Whether this build can talk to Google Drive at all.
 pub(crate) fn configured() -> bool {
     !CLIENT_ID_MASKED.is_empty()
 }
 
-/// What the app keeps between runs. Store it encrypted (DPAPI on Windows).
+/// Store it encrypted (DPAPI on Windows).
 #[derive(Serialize, Deserialize)]
 pub struct Tokens {
     access: SecretString,
     refresh: SecretString,
-    /// Unix seconds when `access` stops working (a minute early).
+    /// Unix seconds, a minute early.
     expires_at: i64,
     pub email: String,
 }
@@ -95,7 +83,6 @@ impl Tokens {
     }
 }
 
-/// A file as Drive's JSON describes it.
 #[derive(Deserialize)]
 struct DriveFile {
     id: String,
@@ -134,10 +121,7 @@ pub(crate) fn agent() -> ureq::Agent {
         .into()
 }
 
-/// The breach checks' connection, one policy on every platform (the phones used to ask with
-/// their own timeouts and a User-Agent naming the platform): a generic User-Agent that says
-/// nothing about the device or the person, no cookies, 10 s to connect and 20 s for a whole
-/// answer (a range is a few kilobytes; a stuck request fails rather than hang the check).
+/// Same on every platform: generic User-Agent, no cookies, 10 s connect, 20 s per answer.
 pub(crate) fn check_agent() -> ureq::Agent {
     use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
     let tls = TlsConfig::builder()
@@ -155,17 +139,14 @@ pub(crate) fn check_agent() -> ureq::Agent {
         .into()
 }
 
-/// The breach checks' User-Agent: the app's name only.
 pub const CHECK_USER_AGENT: &str = "Keycove";
 const CHECK_CONNECT: Duration = Duration::from_secs(10);
 const CHECK_ANSWER: Duration = Duration::from_secs(20);
 
-/// The rustls crypto provider the build chose.
 pub(crate) fn crypto() -> Arc<rustls::crypto::CryptoProvider> {
     #[cfg(feature = "aws-lc")]
     return Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-    // rustls marks ring as lacking the post-quantum key exchange; the phones take classic
-    // X25519 for a build without extra tools.
+    // ring lacks the post-quantum key exchange; phones accept classic X25519 to avoid extra tools.
     #[cfg(not(feature = "aws-lc"))]
     #[allow(deprecated)]
     return Arc::new(rustls::crypto::ring::default_provider());
@@ -182,14 +163,13 @@ pub(crate) fn offline(error: ureq::Error) -> Error {
     Error::Offline(Provider::Google, error.to_string())
 }
 
-/// A response's status and body, at most [`MAX_DOWNLOAD`] of it.
+/// Body capped at [`MAX_DOWNLOAD`].
 pub(crate) fn body(mut response: ureq::http::Response<ureq::Body>) -> std::result::Result<(u16, Vec<u8>), ureq::Error> {
     let status = response.status().as_u16();
     let body = response.body_mut().with_config().limit(MAX_DOWNLOAD).read_to_vec()?;
     Ok((status, body))
 }
 
-/// Reads a response, turning Google's error JSON into [`Error::Api`].
 pub(crate) fn read(response: ureq::http::Response<ureq::Body>) -> Result<Vec<u8>> {
     let (status, body) = body(response).map_err(offline)?;
     if (200..300).contains(&status) {
@@ -198,7 +178,7 @@ pub(crate) fn read(response: ureq::http::Response<ureq::Body>) -> Result<Vec<u8>
     Err(api_error(status, &body))
 }
 
-/// Google's error JSON (or the start of whatever came) as [`Error::Api`].
+/// Google's error JSON, or the start of the body.
 fn api_error(status: u16, body: &[u8]) -> Error {
     #[derive(Deserialize)]
     struct Wrapper {
@@ -223,8 +203,7 @@ fn api_error(status: u16, body: &[u8]) -> Error {
     Error::Api(Provider::Google, status, message)
 }
 
-/// Reads a successful response's body a piece at a time (at most [`MAX_DOWNLOAD`]), telling
-/// `progress` the bytes received so far; an error answer as [`read`] does.
+/// Capped at [`MAX_DOWNLOAD`], reporting bytes received to `progress`.
 fn read_with(response: ureq::http::Response<ureq::Body>, progress: &mut dyn FnMut(u64)) -> Result<Vec<u8>> {
     use std::io::Read;
     if !response.status().is_success() {
@@ -264,27 +243,22 @@ pub(crate) fn urlencode(text: &str) -> String {
     out
 }
 
-/// Hands out Google access tokens where the system keeps the Google sign-in (the phones' Play
-/// services and Google Sign-In), so Keycove keeps no refresh token there.
+/// Tokens from the system's Google sign-in (Play services, Google Sign-In); no refresh token kept.
 pub trait AccessTokens: Send {
-    /// A token for Drive. `refused` is one Google just turned down: hand out a fresh one.
-    /// [`Error::SignedOut`] when the person has to sign in again.
+    /// `refused` was just rejected by Google: return a fresh one. [`Error::SignedOut`] if gone.
     fn token(&mut self, refused: Option<&str>) -> Result<String>;
 }
 
-/// How a [`GoogleDrive`] gets its access tokens.
 enum Auth {
-    /// Keycove's own sign-in (the desktop): refreshed with the refresh token it keeps.
+    /// Desktop sign-in with a kept refresh token.
     Refresh(Tokens),
-    /// From the system, the latest one kept.
     Provided { source: Box<dyn AccessTokens>, current: Option<SecretString>, email: String },
 }
 
-/// A signed-in Google Drive account.
 pub struct GoogleDrive {
     auth: Auth,
     agent: ureq::Agent,
-    /// Set when the access token was refreshed, so the caller can store the new tokens.
+    /// Access token was refreshed; the caller should store the new tokens.
     refreshed: bool,
 }
 
@@ -293,12 +267,10 @@ impl GoogleDrive {
         Self { auth: Auth::Refresh(tokens), agent: agent(), refreshed: false }
     }
 
-    /// An account the system signed in to, `email` as [`GoogleDrive::email`] found it.
     pub fn with_access_tokens(source: Box<dyn AccessTokens>, email: String) -> Self {
         Self { auth: Auth::Provided { source, current: None, email }, agent: agent(), refreshed: false }
     }
 
-    /// Asks Google for the signed-in account's address.
     pub fn email(&mut self) -> Result<String> {
         #[derive(Deserialize)]
         struct About {
@@ -334,7 +306,7 @@ impl GoogleDrive {
         Ok(format!("Bearer {token}"))
     }
 
-    /// A new access token: refreshed, or a fresh one from the system for the one Google refused.
+    /// Refreshes, or asks the system to replace the token Google refused.
     fn renew(&mut self) -> Result<()> {
         let tokens = match &mut self.auth {
             Auth::Refresh(tokens) => tokens,
@@ -372,7 +344,7 @@ impl GoogleDrive {
         Ok(())
     }
 
-    /// Sends a request, renewing the access token once if Google says it expired early.
+    /// Renews the access token once if Google says it expired early.
     fn call(
         &mut self,
         send: impl Fn(&ureq::Agent, &str) -> std::result::Result<ureq::http::Response<ureq::Body>, ureq::Error>,
@@ -380,8 +352,7 @@ impl GoogleDrive {
         read(self.respond(send)?)
     }
 
-    /// Sends a request and gives its answer unread, renewing the access token once if Google
-    /// says it expired early.
+    /// Unread answer; renews the access token once if Google says it expired early.
     fn respond(
         &mut self,
         send: impl Fn(&ureq::Agent, &str) -> std::result::Result<ureq::http::Response<ureq::Body>, ureq::Error>,
@@ -400,8 +371,7 @@ impl GoogleDrive {
         Ok(response)
     }
 
-    /// The error for a token refused again after renewing it: a fresh token from the system
-    /// refused too means the grant is gone.
+    /// A fresh system token refused too means the grant is gone.
     fn refused_twice(&self, error: Option<Error>) -> Error {
         match self.auth {
             Auth::Provided { .. } => Error::SignedOut(Provider::Google),
@@ -409,8 +379,7 @@ impl GoogleDrive {
         }
     }
 
-    /// Uploads `bytes` through a resumable session (`docs/sync.md`): created as `name` in the
-    /// app folder, or replacing the file `existing`. Returns Drive's answer, the file's JSON.
+    /// Resumable upload (`docs/sync.md`): creates `name` or replaces `existing`. Returns file JSON.
     fn upload_resumable(&mut self, name: &str, existing: Option<&str>, bytes: &[u8], progress: &mut dyn FnMut(u64)) -> Result<Vec<u8>> {
         let fields = urlencode("id,name,modifiedTime,size");
         let (url, metadata) = match existing {
@@ -428,17 +397,14 @@ impl GoogleDrive {
     }
 }
 
-/// One resumable upload's requests, through the drive's connection and tokens.
 struct DriveSession<'a> {
     drive: &'a mut GoogleDrive,
-    /// Where the session opens.
     url: String,
-    /// The new file's metadata (POST); `None` replaces the file the URL names (PATCH).
+    /// `None` replaces the file the URL names (PATCH).
     metadata: Option<String>,
     total: u64,
 }
 
-/// A response as the resumable protocol reads it.
 fn answer(response: ureq::http::Response<ureq::Body>) -> Result<resumable::Answer> {
     let header = |name: &str| response.headers().get(name).and_then(|value| value.to_str().ok()).map(str::to_owned);
     let (range, location) = (header("range"), header("location"));
@@ -467,7 +433,7 @@ impl resumable::Transport for DriveSession<'_> {
 
     fn put(&mut self, session: &str, range: &str, chunk: &[u8]) -> Result<resumable::Answer> {
         let bearer = self.drive.bearer()?;
-        // 308 is Drive's "resume incomplete", not a redirect to follow.
+        // 308 is Drive's "resume incomplete", not a redirect.
         let response = self
             .drive
             .agent
@@ -511,7 +477,7 @@ impl Store for GoogleDrive {
         std::mem::take(&mut self.refreshed)
     }
 
-    /// The tokens; nothing when the system keeps the sign-in.
+    /// Empty when the system keeps the sign-in.
     fn session(&self) -> Zeroizing<Vec<u8>> {
         match &self.auth {
             Auth::Refresh(tokens) => tokens.to_json(),
@@ -519,7 +485,6 @@ impl Store for GoogleDrive {
         }
     }
 
-    /// Files in the app folder whose names start with `prefix`.
     fn list(&mut self, prefix: &str) -> Result<Vec<RemoteFile>> {
         #[derive(Deserialize)]
         struct Page {
@@ -554,20 +519,19 @@ impl Store for GoogleDrive {
         self.download_with(id, &mut |_| {})
     }
 
-    /// Read in 64 KiB pieces, each one reported.
+    /// 64 KiB pieces, each reported.
     fn download_with(&mut self, id: &str, progress: &mut dyn FnMut(u64)) -> Result<Vec<u8>> {
         let url = format!("{API}/files/{}?alt=media", urlencode(id));
         let response = self.respond(|agent, bearer| agent.get(&url).header("Authorization", bearer).call())?;
         read_with(response, progress)
     }
 
-    /// Creates `name`, or overwrites the file `existing` in place.
+    /// Overwrites `existing` in place.
     fn upload(&mut self, name: &str, existing: Option<&str>, bytes: &[u8]) -> Result<RemoteFile> {
         self.upload_with(name, existing, bytes, &mut |_| {})
     }
 
-    /// A file over 4 MiB goes up in 1 MiB pieces through a resumable session, each piece
-    /// reported; a smaller one in one request, reported once it is up.
+    /// Over 4 MiB: resumable session in 1 MiB pieces. Smaller: one request.
     fn upload_with(&mut self, name: &str, existing: Option<&str>, bytes: &[u8], progress: &mut dyn FnMut(u64)) -> Result<RemoteFile> {
         let fields = urlencode("id,name,modifiedTime,size");
         let body = match existing {
@@ -616,7 +580,7 @@ impl Store for GoogleDrive {
         }
     }
 
-    /// Withdraws Keycove's access at Google: revoking either token ends the whole grant.
+    /// Revoking either token ends the whole grant.
     fn disconnect(mut self: Box<Self>) {
         let token = match &mut self.auth {
             Auth::Refresh(tokens) => tokens.refresh.expose().to_owned(),
@@ -720,7 +684,7 @@ mod tests {
 
     #[test]
     fn unmasks_what_the_build_masked() {
-        // Compared with the environment at run time, so the test binary holds no plain copy.
+        // Compared at run time so the test binary holds no plain copy.
         match std::env::var("KEYCOVE_GOOGLE_CLIENT_ID") {
             Ok(expected) if configured() => assert_eq!(client().unwrap().id.as_str(), expected),
             _ => {}

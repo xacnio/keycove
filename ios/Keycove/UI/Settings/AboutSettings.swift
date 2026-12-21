@@ -1,7 +1,6 @@
 import SwiftUI
 import UIKit
 
-/// Who makes Keycove and where to find it. The same on Android (`AppInfo` in `settings/AboutPage.kt`).
 enum AppInfo {
     static let developer = "Alperen Çetin"
     static let handle = "xacnio"
@@ -14,7 +13,6 @@ enum AppInfo {
     static var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "" }
 }
 
-/// Settings › About Keycove: the app, its developer, links, and the facts a bug report needs.
 struct AboutSettingsPage: View {
     @Environment(\.openURL) private var openURL
     @EnvironmentObject private var router: Router
@@ -82,10 +80,9 @@ struct AboutSettingsPage: View {
         }
     }
 
-    /// A value to read, and to copy with a long press.
     private func fact(_ title: String, _ value: String, _ symbol: String) -> some View {
         PrefRow(title: title, symbol: symbol, tint: PrefHue.app) {
-            // One line at its full width: on narrow phones the title's priority squeezed it into a column of digits.
+            // Full width: title priority squeezed it into a column on narrow phones.
             Text(value).font(.geistMono(14)).foregroundStyle(Palette.dim)
                 .lineLimit(1).minimumScaleFactor(0.7).fixedSize(horizontal: true, vertical: false)
                 .textSelection(.enabled)
@@ -93,7 +90,7 @@ struct AboutSettingsPage: View {
     }
 }
 
-/// One open-source project inside the app, from `open_source.json` (the Android app's asset, bundled here too).
+/// From open_source.json (the Android asset, bundled here too).
 struct OpenSourceProject: Decodable, Identifiable {
     let group: String
     let name: String
@@ -102,7 +99,7 @@ struct OpenSourceProject: Decodable, Identifiable {
     let license: String
     var id: String { url }
 
-    /// The projects this app carries: the shared vault and the fonts and data, not the Android-only ones.
+    /// Excludes Android-only projects.
     static let all: [OpenSourceProject] = {
         struct File: Decodable { let projects: [OpenSourceProject] }
         guard let url = Bundle.main.url(forResource: "open_source", withExtension: "json"),
@@ -112,7 +109,6 @@ struct OpenSourceProject: Decodable, Identifiable {
     }()
 }
 
-/// Settings › About › Open-source licenses: every project Keycove is built on, its license, and a link to it.
 struct OpenSourceSettingsPage: View {
     @Environment(\.openURL) private var openURL
     private let groups = [("vault", "oss_group_vault"), ("assets", "oss_group_assets")]

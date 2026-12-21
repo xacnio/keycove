@@ -1,6 +1,3 @@
-//! The rules every app shares through here: the look's maths, hidden kinds, the generator's
-//! limits, the settings' defaults, file names, code grouping, site grouping and the watch's codes.
-
 use super::serial;
 use crate::*;
 use keycove_core::totp::{Algorithm, Totp};
@@ -68,7 +65,7 @@ fn hidden_kinds_agree_with_the_desktop() {
     assert!(kind_hidden(None, "ssh_key".into()));
     assert!(!kind_hidden(None, "login".into()));
     assert!(kind_hidden(Some(vec!["otp".into()]), "authenticator".into()));
-    // The desktop's list with only servers hidden: the switch shows "on", servers stay hidden.
+    // Desktop list with only servers hidden: the switch shows "on", servers stay hidden.
     let some = Some(vec!["server".into(), "fav".into()]);
     assert!(!technical_hidden(some.clone()));
     assert!(kind_hidden(some.clone(), "server".into()));
@@ -120,7 +117,7 @@ fn small_rules_are_the_cores() {
     assert_eq!(autofill_hint_kind("xyz".into()), None);
     assert_eq!(sync_timing(), SyncTiming { settle_seconds: 4, every_seconds: 180, retry_seconds: 60 });
     assert_eq!(keycove_drive::xposed::PAUSE.as_millis(), 700);
-    // Refused before anything goes out: no network here.
+    // Refused before any network call.
     assert!(breach_ranges(vec!["not hex".into()], None).is_err());
     assert!(breach_ranges(Vec::new(), None).unwrap().is_empty());
 }
@@ -164,7 +161,7 @@ fn sites_group_as_each_app_shows_them() {
     assert_eq!((desktop[0].site.as_deref(), desktop[0].name.as_str()), (None, "GitHub"));
     let kick = &desktop[1];
     assert_eq!((kick.site.as_deref(), kick.name.as_str()), (Some("kick.com"), "Kick"));
-    // In the order put in.
+    // In the stored order.
     assert_eq!(kick.items.iter().map(|item| item.id.clone()).collect::<Vec<_>>(), [second, first]);
 
     let phones = group_by_site(listed, true);
@@ -191,7 +188,7 @@ fn the_watch_gets_only_codes_it_reads_as_the_core_does() {
     };
     with_vault(|vault| {
         vault.add(good, &Details { totp: Some(totp(6)), ..Details::default() })?;
-        // Stored from an old import: four digits, which the watches used to read differently.
+        // Four digits: watches would read this link differently.
         vault.add(odd, &Details { totp: Some(totp(4)), ..Details::default() })?;
         Ok(())
     })

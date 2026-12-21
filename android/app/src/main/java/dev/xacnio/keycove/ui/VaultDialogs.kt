@@ -57,11 +57,7 @@ import uniffi.keycove_mobile.vaultNeedsSecretKey
 
 private enum class ConflictStep { Choose, Keep, TakeOver }
 
-/**
- * Drive holds a different vault than this phone's: sync stops until the person picks one.
- * Keeping this vault deletes the other one from Drive; using the other vault opens it with its
- * master password and Secret Key and puts it in this one's place.
- */
+/** The account holds a different vault: sync stops until the user picks one. */
 @Composable
 fun VaultConflictDialog() {
     val status by CloudSync.status.collectAsState()
@@ -85,7 +81,7 @@ fun VaultConflictDialog() {
         }
     }
     val takeOver = takeOver@{
-        // A two-secret vault needs its key; a password-only one opens with the password alone.
+        // Password-only vaults open without a Secret Key.
         val key = if (other.needsSecretKey) {
             val parsed = normalizeSecretKey(secretKey)
             if (parsed == null) {
@@ -149,7 +145,7 @@ fun VaultConflictDialog() {
                             step = ConflictStep.Keep
                             error = null
                         }
-                        // The other vault may be another profile's (here or on another phone): both stay.
+                        // The other vault may be another profile's: both stay.
                         ChoiceRow(Icons.AutoMirrored.Outlined.CallSplit, Palette.AccentText, stringResource(R.string.sync_keep_both), stringResource(R.string.sync_keep_both_text), !busy) {
                             busy = true
                             error = null
@@ -220,10 +216,7 @@ private fun ChoiceRow(icon: ImageVector, tint: Color, title: String, text: Strin
     }
 }
 
-/**
- * Forgot the master password or the Secret Key: deletes Keycove's vault on this phone (after
- * typing the confirmation word) and starts over from setup. Other devices and Drive keep theirs.
- */
+/** Deletes the local vault after typed confirmation, then setup. Other devices keep theirs. */
 @Composable
 fun ResetDialog(onDismiss: () -> Unit) {
     var typed by remember { mutableStateOf("") }
@@ -254,7 +247,7 @@ fun ResetDialog(onDismiss: () -> Unit) {
     )
 }
 
-/** Shows the Secret Key again (for a new device) after the master password checks out. */
+/** After the master password checks out. */
 @Composable
 fun SecretKeyDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
@@ -329,11 +322,7 @@ fun SecretKeyDialog(onDismiss: () -> Unit) {
     )
 }
 
-/**
- * Changes the vault's master password. Asks for the current one and the new one twice; the Secret
- * Key (for a two-secret vault) comes from this device, so it is not asked for. The new password
- * reaches the other devices on the next sync.
- */
+/** The Secret Key comes from this device. Other devices get the new password on the next sync. */
 @Composable
 fun ChangePasswordDialog(onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
@@ -347,8 +336,7 @@ fun ChangePasswordDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
     val submit = submit@{
         if (current.isEmpty() || next.isEmpty() || busy) return@submit
-        // The library's rules for a new master password (at least 10 characters, a fair one without
-        // a Secret Key, both entries the same) in its words; changing checks them again.
+        // Library rules (min 10 chars, fair without a Secret Key, entries match); change checks again.
         val problem = checkNewMasterPassword(next.toByteArray(), confirm.toByteArray(), !vaultNeedsSecretKey())
         if (problem != null) {
             error = problem.message

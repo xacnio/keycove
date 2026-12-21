@@ -1,5 +1,4 @@
-//! Development only: a sample vault for looking at the interface without typing.
-//! Compiled out of release builds; needs `KEYCOVE_DATA_DIR` so it never touches a real vault.
+//! Dev only: a sample vault for screenshots. Needs `KEYCOVE_DATA_DIR` so no real vault is touched.
 
 use keycove_core::model::{Card, CustomField, Details, FieldKind, Identity, ItemKind, Overview};
 use keycove_core::totp::Totp;
@@ -13,18 +12,17 @@ pub fn enabled() -> bool {
     std::env::var_os("KEYCOVE_DEMO").is_some() && std::env::var_os("KEYCOVE_DATA_DIR").is_some()
 }
 
-/// Demo runs are screenshots beside a real copy: no tray and no single-instance claim, unless
-/// `KEYCOVE_DEMO_SHELL` asks to test exactly those.
+/// No tray or single-instance claim unless `KEYCOVE_DEMO_SHELL` is set.
 pub fn isolated() -> bool {
     enabled() && std::env::var_os("KEYCOVE_DEMO_SHELL").is_none()
 }
 
-/// Off screen and never taking the foreground (or sending the input GPUI uses to take it).
+/// Off screen, never taking the foreground (nor sending the input GPUI uses to take it).
 pub fn quiet() -> bool {
     enabled() && std::env::var_os("KEYCOVE_OFFSCREEN").is_some()
 }
 
-/// Which screen to start on: `setup`, `lock`, or a vault page (`all`, `otp`, `generator`, `card`).
+/// `setup`, `lock`, or a vault page (`all`, `otp`, `generator`, `card`).
 pub fn screen() -> String {
     std::env::var("KEYCOVE_DEMO").unwrap_or_default()
 }
@@ -42,8 +40,7 @@ pub fn open() -> Option<UnlockedVault> {
     Some(vault)
 }
 
-/// A made-up site icon for demo screens, drawn here (nothing is fetched): `dark` is a black mark
-/// on a see-through background, `blue`, `blurple` and `quad` are coloured ones.
+/// Drawn locally, nothing fetched. `dark` is black on transparent; the others are coloured.
 pub fn icon_named(name: &str) -> Option<String> {
     let image = image::RgbaImage::from_fn(64, 64, |x, y| {
         let (dx, dy) = (x as f32 - 31.5, y as f32 - 31.5);
@@ -74,7 +71,6 @@ pub fn icon_named(name: &str) -> Option<String> {
     crate::site_icon::normalize(&png)
 }
 
-/// The icon the browser would send with the demo's save offer.
 pub fn icon() -> Option<String> {
     icon_named("blue")
 }
@@ -110,7 +106,7 @@ fn noted_login(
 }
 
 fn seed(vault: &mut UnlockedVault) {
-    // KEYCOVE_DEMO_BULK=n: n more made-up logins, to see how long lists behave.
+    // KEYCOVE_DEMO_BULK=n adds n made-up logins.
     let bulk: usize = std::env::var("KEYCOVE_DEMO_BULK").ok().and_then(|n| n.parse().ok()).unwrap_or(0);
     for n in 0..bulk {
         login(vault, &format!("Site {n:04}"), &format!("user{n}"), &format!("site{n}.example.com"), "demo-password", None, n % 37 == 0);
@@ -133,7 +129,6 @@ fn seed(vault: &mut UnlockedVault) {
     login(vault, "Apple ID", "alperen@icloud.com", "idmsa.apple.com", "Apple-Pass-42!", None, false);
     login(vault, "Cloudflare", "alperen@example.com", "dash.cloudflare.com", "cf_Token!2026xyz", Some("NBSWY3DPEB3W64TMMQQQ"), false);
     login(vault, "Discord", "alperen@example.com", "discord.com", "D1sc0rd!Strong#Pass", Some("OBQXG43XN5ZGIZLSMVZXG4Q"), true);
-    // Discord is used in its desktop program and on the phone too.
     let discord = vault.entries().iter().find(|entry| entry.overview.title == "Discord").map(|entry| entry.id);
     if let Some(id) = discord {
         use keycove_core::apps::{AppLink, Platform};
@@ -143,7 +138,7 @@ fn seed(vault: &mut UnlockedVault) {
         });
     }
 
-    // Made-up numbers on real Turkish BINs, valid for the Luhn check only.
+    // Made-up numbers on real BINs, valid for the Luhn check only.
     for (title, number, expiry) in [
         ("Bonus Kart", "5570 2300 0000 0002", "08/29"),
         ("Axess", "4796 8000 0000 0003", "11/28"),
@@ -168,8 +163,7 @@ fn seed(vault: &mut UnlockedVault) {
             },
         );
     }
-    // An identity as Kaspersky's import leaves it: a second email and the phone's country code
-    // as fields of their own.
+    // Shaped like Kaspersky's import: second email and country code as separate fields.
     let mut identity = Overview::new(ItemKind::Identity, "Ev adresi");
     identity.subtitle = "alperen@example.com".into();
     let _ = vault.add(
@@ -192,7 +186,7 @@ fn seed(vault: &mut UnlockedVault) {
             ..Default::default()
         },
     );
-    // Codes kept apart from their logins, for linking.
+    // Standalone codes, for linking.
     for (title, account, secret) in [("Apple", "alperen@icloud.com", "JBSWY3DPEHPK3PXQ"), ("Steam", "xacnio", "KRSXG5DSNFXGOIDB")] {
         let mut overview = Overview::new(ItemKind::Authenticator, title);
         overview.subtitle = account.into();
@@ -233,13 +227,11 @@ fn seed(vault: &mut UnlockedVault) {
             ..Default::default()
         },
     );
-    // Two files on it: the membership contract and a photo of the card.
     let gym = vault.entries().iter().find(|entry| entry.overview.title == "Spor salonu").map(|entry| entry.id);
     if let Some(id) = gym {
         let _ = vault.attach(id, "Üyelik sözleşmesi.pdf", &vec![b'%'; 182_400]);
         let _ = vault.attach(id, "Üye kartı.jpg", &vec![0xff; 48_120]);
     }
-    // The Files category: a photo and a document.
     use crate::vault_view::file_rows::add_file_item;
     let _ = add_file_item(vault, "Tapu fotoğrafı", "Tapu fotoğrafı.jpg", include_bytes!("../assets/backgrounds/aurora.jpg"), None);
     let _ = add_file_item(
@@ -267,8 +259,7 @@ Kullanıcı: admin
 }
 
 
-/// An item of the kinds kept as named values, made up: documentation addresses, the BIP39 test
-/// phrase.
+/// Made-up values: documentation addresses, the BIP39 test phrase.
 fn valued(
     vault: &mut UnlockedVault,
     kind: ItemKind,
@@ -291,7 +282,6 @@ fn valued(
 
 fn seed_technical(vault: &mut UnlockedVault) {
     seed_certificates(vault);
-    // A service account's shape with a made-up key.
     let json = r#"{
   "type": "service_account",
   "project_id": "keycove-demo",
@@ -309,7 +299,7 @@ fn seed_technical(vault: &mut UnlockedVault) {
         None,
         &[("json", json)],
     );
-    // Real keys, made for the demo vault only: a classic one and a post-quantum one.
+    // Real keys made for the demo only: classic and post-quantum.
     let keys = [
         (keycove_ssh::NewKey::Ed25519, "GitHub deploy anahtarı", "alperen@laptop"),
         (keycove_ssh::NewKey::PostQuantum, "Yedek sunucu (kuantum sonrası)", "alperen@backup"),
@@ -403,8 +393,7 @@ fn seed_technical(vault: &mut UnlockedVault) {
     );
 }
 
-/// Two certificates made for the tests of `keycove-cert`: one with its key and years left, one
-/// running out within the month. Only in debug builds, so no test key ships.
+/// Test certificates from `keycove-cert`. Debug builds only, so no test key ships.
 fn seed_certificates(vault: &mut UnlockedVault) {
     #[cfg(debug_assertions)]
     for (pem, key, title) in [

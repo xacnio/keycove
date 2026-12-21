@@ -1,14 +1,12 @@
-//! How costly guessing the master password is: the Argon2id levels every app offers, with the
-//! words that describe them. The level lives in the vault's header, so every device derives with
-//! it.
+//! Argon2id cost levels offered by every app. The level is stored in the vault header.
 
 use keycove_crypto::KdfParams;
 use keycove_i18n::{t, tr};
 
-/// The levels offered, from the cheapest.
+/// Cheapest first.
 pub const LEVELS: [KdfParams; 3] = [KdfParams::RECOMMENDED, KdfParams::STRONG, KdfParams::MAX_COST];
 
-/// The levels a phone may switch to: the costliest needs more memory than many phones can spare.
+/// Levels a phone may pick: the costliest needs more memory than many phones have.
 pub const PHONE_LEVELS: usize = 2;
 
 pub fn name(level: usize) -> &'static str {
@@ -27,7 +25,6 @@ pub fn about(level: usize) -> &'static str {
     }
 }
 
-/// The level whose settings are `kdf`, if it is one of them.
 pub fn level_of(kdf: KdfParams) -> Option<usize> {
     LEVELS.iter().position(|level| *level == kdf)
 }

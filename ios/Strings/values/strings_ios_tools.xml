@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The iPhone's own texts for the tools (generator, security check, emails, protected section). -->
+<!-- iOS texts for the tools (generator, security check, emails, protected section). -->
 <resources>
     <string name="tools_section_fingerprint">Unlock with Face ID or Touch ID</string>
     <string name="tools_section_fingerprint_changed">Your Face ID or Touch ID changed. Unlock with your section password; it comes back by itself.</string>

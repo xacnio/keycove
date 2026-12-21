@@ -3,7 +3,7 @@ package dev.xacnio.keycove.ui.item
 import uniffi.keycove_mobile.ItemInput
 import uniffi.keycove_mobile.NamedValue
 
-/** The value an `EditorField.key` names in the form. */
+/** Value at an `EditorField.key`. */
 internal fun ItemInput.read(key: String): String = when {
     key == "title" -> title
     key == "username" -> username
@@ -37,7 +37,6 @@ internal fun ItemInput.read(key: String): String = when {
     else -> ""
 }
 
-/** The form with [value] in the place [key] names. */
 internal fun ItemInput.write(key: String, value: String): ItemInput = when {
     key == "title" -> copy(title = value)
     key == "username" -> copy(username = value)
@@ -84,7 +83,7 @@ internal fun ItemInput.write(key: String, value: String): ItemInput = when {
     else -> this
 }
 
-/** The form as it is saved, and compared for unsaved changes: no blank addresses, bare card digits. */
+/** As saved and compared: no blank addresses, bare card digits. */
 internal fun ItemInput.tidy(): ItemInput = copy(
     urls = urls.map { it.trim() }.filter { it.isNotEmpty() },
     card = card.copy(number = card.number.filter { it.isDigit() }),

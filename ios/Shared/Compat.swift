@@ -1,8 +1,7 @@
 import SwiftUI
 import UIKit
 
-// The app and its extensions run from iOS 15. Where SwiftUI only has the newer way, these use it when it is there and the
-// nearest older one before, so iOS 16 and later behave as they always did.
+// The apps support iOS 15. Newer SwiftUI APIs are used when available, the nearest older one before.
 
 // MARK: - Changes
 
@@ -14,14 +13,14 @@ private struct ChangeOf<Value: Equatable>: ViewModifier {
         if #available(iOS 17.0, *) {
             content.onChange(of: value) { old, new in action(old, new) }
         } else {
-            // The capture list keeps the value this body was made with: the one before the change.
+            // The capture list keeps the pre-change value.
             content.onChange(of: value) { [value] new in action(value, new) }
         }
     }
 }
 
 extension View {
-    /// `onChange(of:)` with the old and the new value on every iOS (the two-value form is iOS 17's).
+    /// Two-value onChange on every iOS (that form is iOS 17+).
     func onChangeCompat<Value: Equatable>(of value: Value, _ action: @escaping (_ old: Value, _ new: Value) -> Void) -> some View {
         modifier(ChangeOf(value: value, action: action))
     }
@@ -29,7 +28,7 @@ extension View {
 
 // MARK: - Navigation
 
-/// A navigation stack without a path: `NavigationStack`, or before iOS 16 `NavigationView` as a stack (on the iPad too).
+/// NavigationStack, or NavigationView as a stack before iOS 16 (iPad too).
 struct StackNavigation<Content: View>: View {
     private let content: Content
 
@@ -46,9 +45,8 @@ struct StackNavigation<Content: View>: View {
     }
 }
 
-/// A navigation stack driven by `path`: `NavigationStack(path:)` with `navigationDestination(for:)`. Before iOS 16 a
-/// `NavigationView` with one hidden link per level, each active while the path reaches that deep; the system's back (button
-/// or swipe) cuts the path to the level it went back to.
+/// Before iOS 16: NavigationView with one hidden link per level, active while the path reaches it;
+/// the system back trims the path.
 struct PathNavigation<Value: Hashable, Root: View, Destination: View>: View {
     @Binding var path: [Value]
     private let root: Root
@@ -74,16 +72,15 @@ struct PathNavigation<Value: Hashable, Root: View, Destination: View>: View {
     }
 }
 
-/// The hidden link of one level of `PathNavigation` before iOS 16; the next level's link sits behind its screen.
+/// One level's hidden link before iOS 16; the next level's sits behind its screen.
 private struct PathLink<Value: Hashable, Destination: View>: View {
     @Binding var path: [Value]
     let level: Int
     let destination: (Value) -> Destination
-    /// The screen this level last showed, kept while it slides away after the path got shorter.
+    /// Kept while it slides away after the path shrinks.
     @State private var last: Value?
-    /// Whether the screen this link sits behind has finished sliding in. `NavigationView` drops a link turned on while
-    /// its screen is still being pushed: a path that grew by two at once (a login opened inside its site's grid) showed
-    /// the second screen and slid straight back to the first. A deeper level waits for its screen to settle.
+    /// NavigationView drops a link activated while its screen is still pushing: a path that grew
+    /// by two at once slid straight back. Deeper levels wait for their screen to settle.
     @State private var settled = false
 
     private var current: Value? { level < path.count ? path[level] : nil }
@@ -101,7 +98,7 @@ private struct PathLink<Value: Hashable, Destination: View>: View {
         .hidden()
         .onAppear {
             if let current { last = current }
-            // The root's link has no push to wait for; a deeper one waits out the push of the screen it sits behind.
+            // The root's link has no push to wait for.
             if level == 0 {
                 settled = true
             } else if !settled {
@@ -122,8 +119,7 @@ private struct PathLink<Value: Hashable, Destination: View>: View {
 // MARK: - Toolbar
 
 extension View {
-    /// A toolbar item shown only while `condition` holds. A toolbar takes an `if` from iOS 16; before, the item stays and
-    /// its view comes and goes.
+    /// Toolbars take `if` only from iOS 16; before, the item stays and its view comes and goes.
     @ViewBuilder
     func toolbarItem<Content: View>(
         _ placement: ToolbarItemPlacement,
@@ -153,7 +149,6 @@ extension View {
         }
     }
 
-    /// No navigation bar on this screen.
     @ViewBuilder
     func hidesNavigationBar() -> some View {
         if #available(iOS 16.0, *) {
@@ -167,7 +162,7 @@ extension View {
 // MARK: - Scrolling
 
 extension View {
-    /// Dragging the content down takes the keyboard away with it (iOS 16; before, the keyboard stays).
+    /// Interactive keyboard dismissal (iOS 16+; before, the keyboard stays).
     @ViewBuilder
     func dismissesKeyboardOnScroll() -> some View {
         if #available(iOS 16.0, *) {
@@ -177,8 +172,7 @@ extension View {
         }
     }
 
-    /// Lists and forms without their own background, so what is behind shows. Before iOS 16 the app clears the table
-    /// views once at launch instead (`LegacyAppearance`).
+    /// Clears list/form backgrounds. Before iOS 16 LegacyAppearance clears table views at launch.
     @ViewBuilder
     func hidesScrollBackground() -> some View {
         if #available(iOS 16.0, *) {
@@ -188,7 +182,7 @@ extension View {
         }
     }
 
-    /// Bounces only when the content is taller than the screen (iOS 16.4; before, it always bounces).
+    /// Bounces only when content overflows (iOS 16.4+; before, always).
     @ViewBuilder
     func bouncesOnlyWhenScrollable() -> some View {
         if #available(iOS 16.4, *) {
@@ -201,14 +195,13 @@ extension View {
 
 // MARK: - Text
 
-/// A text field that grows from `lines.lowerBound` to `lines.upperBound` lines as the text gets longer, then scrolls
-/// (`TextField(axis: .vertical)`). Before iOS 16 a `TextEditor` as tall as a hidden copy of its text, with the prompt laid
-/// over it while it is empty.
+/// TextField(axis: .vertical). Before iOS 16: a TextEditor sized by a hidden copy of the text,
+/// with the prompt overlaid while empty.
 struct GrowingTextField: View {
     @Binding var text: String
     var prompt: Text?
     let lines: ClosedRange<Int>
-    /// Before iOS 16: the height of the hidden copy, which the editor takes.
+    /// Before iOS 16: the hidden copy's height.
     @State private var height: CGFloat = 0
 
     init(text: Binding<String>, prompt: Text? = nil, lines: ClosedRange<Int>) {
@@ -216,7 +209,7 @@ struct GrowingTextField: View {
         self.prompt = prompt
         self.lines = lines
         if #unavailable(iOS 16.0) {
-            // The editor is a UITextView; without this it paints its own background over the field's.
+            // TextEditor is a UITextView; without this it paints its own background.
             UITextView.appearance().backgroundColor = .clear
         }
     }
@@ -235,7 +228,7 @@ struct GrowingTextField: View {
                     .opacity(0)
                     .accessibilityHidden(true)
                 TextEditor(text: $text)
-                    // The text view's own insets, taken back so the text lines up with the other fields.
+                    // Undo the text view's insets so the text aligns with other fields.
                     .padding(.horizontal, -5)
                     .padding(.vertical, -8)
                     .frame(height: height)
@@ -247,10 +240,10 @@ struct GrowingTextField: View {
         }
     }
 
-    /// The text, with empty lines added up to `lines.lowerBound`.
+    /// Padded with empty lines up to `lines.lowerBound`.
     private var measured: String {
         let count = text.split(separator: "\n", omittingEmptySubsequences: false).count
-        // A last empty line still takes room in the editor, so it gets a space to take room here too.
+        // A trailing empty line takes room in the editor; a space makes it take room here too.
         let shown = text.hasSuffix("\n") ? text + " " : text
         return shown + String(repeating: "\n ", count: max(lines.lowerBound - count, 0))
     }

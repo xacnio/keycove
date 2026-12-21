@@ -1,26 +1,22 @@
 import SwiftUI
 import KeycoveCore
 
-/// The generator's history and templates, kept in the vault (sealed, synced with it, the same on every device): what the
-/// generator page and the editor's sheet show. Read again after every change here, when the vault opens, and after a sync
-/// merged another device's (`SyncRoundReport.prefsChanged`); emptied when the vault locks.
+/// Generator history and templates, sealed in the vault and synced. Reloaded after changes,
+/// unlock and sync merges (prefsChanged); emptied on lock.
 @MainActor
 final class GeneratorKept: ObservableObject {
     static let shared = GeneratorKept()
 
-    /// Copied or used passwords, newest first; the core leaves out the expired ones (and all of them while it is off).
+    /// Newest first; the core drops expired ones.
     @Published private(set) var history: [GeneratedPassword] = []
-    /// The saved templates, by name.
     @Published private(set) var templates: [GeneratorTemplate] = []
-    /// How long the history keeps a password, in hours; 0 = off.
+    /// Hours; 0 = off.
     @Published private(set) var hours: UInt32 = Session.settingChoices.generatorHistoryHours
 
-    /// The choices offered, in the order shown: 1 hour, 24 hours, 7 days, 30 days, off (0).
     nonisolated static let hourChoices = Session.settingChoices.generatorHistoryChoices
 
     private init() {}
 
-    /// Reads the lists from the vault again; empty while it is locked.
     func load() {
         guard KeycoveCore.isUnlocked() else {
             empty()
@@ -31,14 +27,13 @@ final class GeneratorKept: ObservableObject {
         hours = KeycoveCore.generatorHistoryHours()
     }
 
-    /// The vault locked: no password stays behind in memory.
+    /// No password stays in memory after lock.
     func empty() {
         history = []
         templates = []
     }
 
-    /// A generated password was copied or used: it goes into the history (nothing while the history is off). A password
-    /// equal to the newest one only moves that one's time.
+    /// No-op while off. A repeat of the newest only bumps its time.
     func remember(_ password: String) {
         guard !password.isEmpty else { return }
         edit(quiet: true) { try KeycoveCore.rememberGenerated(password: password) }
@@ -52,13 +47,12 @@ final class GeneratorKept: ObservableObject {
         edit { try KeycoveCore.clearGenerated() }
     }
 
-    /// One of `hourChoices`; off (0) also empties the history.
+    /// Off (0) also empties the history.
     func setHours(_ hours: UInt32) {
         edit { try KeycoveCore.setGeneratorHistoryHours(hours: hours) }
     }
 
-    /// Keeps `options` as a template called `name` (trimmed by the core; one of the same name in any case is
-    /// overwritten). Throws the core's reason: no name, too many templates.
+    /// The core trims the name; the same name in any case overwrites. Throws: no name, too many.
     func saveTemplate(_ name: String, _ options: PasswordOptions) throws {
         _ = try KeycoveCore.saveGeneratorTemplate(name: name, options: options)
         CloudSync.shared.soon()
@@ -69,13 +63,13 @@ final class GeneratorKept: ObservableObject {
         edit { try KeycoveCore.deleteGeneratorTemplate(id: id) }
     }
 
-    /// The template these options are (symbol order aside), if any.
+    /// Ignores symbol order.
     func matching(_ options: PasswordOptions) -> GeneratorTemplate? {
         guard !templates.isEmpty, let id = KeycoveCore.generatorTemplateMatching(options: options) else { return nil }
         return templates.first { $0.id == id }
     }
 
-    /// A change to the vault's settings: the other devices learn it with the next sync, the lists are read again.
+    /// Changes vault settings, schedules a sync, reloads.
     private func edit(quiet: Bool = false, _ change: () throws -> Bool) {
         do {
             if try change() { CloudSync.shared.soon() }
@@ -108,10 +102,9 @@ func generatorCharactersSummary(_ options: PasswordOptions) -> String {
     return parts.joined(separator: " · ")
 }
 
-/// The generator's history: each password masked until tapped, to copy or remove; how long they are kept; clearing.
 struct GeneratorHistoryPanel: View {
     @ObservedObject private var kept = GeneratorKept.shared
-    /// The ids shown in clear; each hides again after the time set in Settings → Security.
+    /// Each hides again after the Settings → Security delay.
     @State private var shown: Set<String> = []
     @Environment(\.look) private var look
 
@@ -151,7 +144,7 @@ struct GeneratorHistoryPanel: View {
             Text(L("tools_gen_history_note")).font(.kcCaption).foregroundStyle(Palette.mute)
         }
         .task {
-            // The times move on and expired passwords leave while the sheet is up.
+            // Ticks so times advance and expired passwords drop.
             while !Task.isCancelled {
                 kept.load()
                 try? await Task.sleep(nanoseconds: 30_000_000_000)
@@ -164,7 +157,7 @@ struct GeneratorHistoryPanel: View {
         return HStack(spacing: 0) {
             Button { reveal(entry.id) } label: {
                 VStack(alignment: .leading, spacing: 2) {
-                    // Masked with a fixed number of dots, so the length doesn't show either.
+                    // Fixed dot count hides the length too.
                     Text(open ? entry.password : String(repeating: "•", count: 12))
                         .font(.geistMono(15))
                         .foregroundStyle(Palette.text)
@@ -203,9 +196,7 @@ struct GeneratorHistoryPanel: View {
     }
 }
 
-/// The saved templates: one tap applies one, the bin deletes it; the current choices are saved under a name.
 struct GeneratorTemplatesPanel: View {
-    /// The choices in use: the template they match is ticked, and they are what "Save as template" keeps.
     let options: PasswordOptions
     let onApply: (GeneratorTemplate) -> Void
 

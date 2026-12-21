@@ -1,5 +1,3 @@
-//! Screen capture allowances through the exports.
-
 use super::serial;
 use crate::*;
 
@@ -52,7 +50,7 @@ fn allowances_seal_open_and_are_voided() {
     unlock_with_key(key).unwrap();
     assert_eq!(open_capture_allowance(permanent.clone()), opened);
 
-    // Turned back on: the copy kept of the permanent one no longer opens.
+    // Turned back on: the stored permanent allowance no longer opens.
     revoke_capture_allowances().unwrap();
     assert_eq!(open_capture_allowance(permanent.clone()), None);
 

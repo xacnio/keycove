@@ -1,15 +1,5 @@
-//! Putting items in order beyond their kind, the same on every device:
-//!
-//! * **Tags as paths.** A tag may hold `/` (`Work/Servers`): the lists show tags as a tree, and a
-//!   tag takes in the items of the tags under it. Folders and groups brought in from other
-//!   password managers become such paths, so their shape is kept.
-//! * **The archive.** An archived item is kept, but left out of the lists, search, autofill and
-//!   the audit until it is brought back.
-//! * **Renewal reminders.** An item may ask to be renewed every so many days (a password changed,
-//!   a key rotated); once due it is listed, until it is renewed.
-//!
-//! All of it lives in the overview (tags) or its extra values (archive, reminders), which every
-//! Keycove version keeps and syncs, so devices that don't know them yet pass them on unchanged.
+//! Tag paths, the archive and renewal reminders. Kept in overview extras, so older devices pass
+//! them on unchanged.
 
 use crate::model::{Details, Overview};
 use crate::vault::UnlockedVault;
@@ -23,10 +13,10 @@ const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// A reminder this many days ahead counts as soon.
 pub const RENEWAL_SOON_DAYS: i64 = 7;
 
-/// The intervals offered for renewal reminders, in days.
+/// Renewal intervals offered, in days.
 pub const RENEWAL_CHOICES: [u32; 6] = [30, 60, 90, 180, 365, 730];
 
-/// A tag as kept: each level trimmed, empty levels left out (`" Work / /Servers "` is `Work/Servers`).
+/// Each level trimmed, empty levels dropped: `" Work / /Servers "` → `Work/Servers`.
 pub fn clean_tag(tag: &str) -> String {
     tag.split(TAG_SEPARATOR)
         .map(str::trim)
@@ -35,7 +25,7 @@ pub fn clean_tag(tag: &str) -> String {
         .join("/")
 }
 
-/// Tags as kept: cleaned, the empty ones and repeats (in any case) left out, in their order.
+/// Cleaned, without empties and case-insensitive repeats, order kept.
 pub fn clean_tags<S: AsRef<str>>(tags: &[S]) -> Vec<String> {
     let mut kept: Vec<String> = Vec::new();
     for tag in tags {
@@ -47,14 +37,12 @@ pub fn clean_tags<S: AsRef<str>>(tags: &[S]) -> Vec<String> {
     kept
 }
 
-/// A tag path as compared, in any case: cleaned ([`clean_tag`]) and lowercase. What the tag icons
-/// are kept by ([`UnlockedVault::tag_icons`]).
+/// Case-insensitive key of a tag path; tag icons are kept by it.
 pub fn tag_key(path: &str) -> String {
     clean_tag(path).to_lowercase()
 }
 
-/// The icons a tag can have, in the order the pickers show them. `tag` is the default glyph. The
-/// vault keeps ids it doesn't know too (from a newer build): show the default glyph for those.
+/// In picker order; `tag` is the default glyph. Unknown ids (newer builds) show the default.
 pub const TAG_ICONS: [&str; 39] = [
     "tag", "star", "heart", "home", "user", "family", "work", "school", "bank", "wallet", "card", "cart", "gift",
     "game", "music", "film", "camera", "book", "chat", "mail", "phone", "globe", "cloud", "server", "code",
@@ -62,37 +50,32 @@ pub const TAG_ICONS: [&str; 39] = [
     "crypto", "folder", "archive",
 ];
 
-/// A colour a tag's icon can be drawn in ([`TAG_COLORS`]), with a shade for each theme: `dark` on
-/// the dark (glass) backgrounds, `light` on the light ones. Both as `0xRRGGBB`.
+/// A tag icon colour with a shade per theme, both `0xRRGGBB`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TagColor {
-    /// What the vault keeps ([`UnlockedVault::tag_color`]): `red`, `blue`…
+    /// Stored id: `red`, `blue`…
     pub id: &'static str,
-    /// Its name in English; [`TagColor::name`] is the one to show.
+    /// Show [`TagColor::name`] instead.
     pub english: &'static str,
-    /// The shade on dark backgrounds: a light tint, at least 5:1 against `#14121c`.
+    /// Light tint, at least 5:1 against `#14121c`.
     pub dark: u32,
-    /// The shade on light backgrounds: a deep tone, at least 5:1 against `#f4f3f8`.
+    /// Deep tone, at least 5:1 against `#f4f3f8`.
     pub light: u32,
 }
 
 impl TagColor {
-    /// Its name in the language set ([`keycove_i18n::set`]): for tooltips and screen readers.
+    /// Localized, for tooltips and screen readers.
     pub fn name(&self) -> &'static str {
         keycove_i18n::t(self.english)
     }
 
-    /// Its shade for the dark theme (`dark`) or the light one, `0xRRGGBB`.
     pub fn value(&self, dark: bool) -> u32 {
         if dark { self.dark } else { self.light }
     }
 }
 
-/// The colours a tag's icon can have, in the order the pickers show them (none chosen: the
-/// icon's usual colour). Every app draws them from here. Each shade keeps at least 5:1 contrast
-/// with its theme's background (WCAG AA for text; icons need 3:1), and 4.5:1 on the lighter glass
-/// surfaces (`#2a2638` dark, `#e6e4ee` light). The vault keeps ids it doesn't know too (from a
-/// newer build); they read as no colour here.
+/// In picker order. Each shade keeps 5:1 contrast with its theme background (4.5:1 on the glass
+/// surfaces `#2a2638` and `#e6e4ee`). Unknown ids (newer builds) read as no colour.
 pub const TAG_COLORS: [TagColor; 10] = [
     TagColor { id: "red", english: "Red", dark: 0xf87171, light: 0xc81e1e },
     TagColor { id: "orange", english: "Orange", dark: 0xfb923c, light: 0xb83d0a },
@@ -106,70 +89,59 @@ pub const TAG_COLORS: [TagColor; 10] = [
     TagColor { id: "gray", english: "Gray", dark: 0xa1a1aa, light: 0x52525b },
 ];
 
-/// The colour `id` of [`TAG_COLORS`]; `None` for an id this build doesn't know.
+/// `None` for an unknown id.
 pub fn tag_color_of(id: &str) -> Option<&'static TagColor> {
     TAG_COLORS.iter().find(|color| color.id == id)
 }
 
-/// The shade of the colour `id` for the dark theme (`dark`) or the light one, `0xRRGGBB`; `None`
-/// for an id this build doesn't know (draw the icon's usual colour).
+/// `None` for an unknown id: draw the icon's usual colour.
 pub fn tag_color(id: &str, dark: bool) -> Option<u32> {
     tag_color_of(id).map(|color| color.value(dark))
 }
 
-/// Whether `tag` is `filter` or lies under it (`Work/Servers` is under `Work`), in any case.
+/// `tag` is `filter` or under it (`Work/Servers` is under `Work`), ignoring case.
 pub fn tag_within(tag: &str, filter: &str) -> bool {
     let tag = clean_tag(tag).to_lowercase();
     let filter = clean_tag(filter).to_lowercase();
     !filter.is_empty() && (tag == filter || tag.starts_with(&format!("{filter}{TAG_SEPARATOR}")))
 }
 
-/// Whether any of `tags` is `filter` or lies under it.
 pub fn has_tag<S: AsRef<str>>(tags: &[S], filter: &str) -> bool {
     tags.iter().any(|tag| tag_within(tag.as_ref(), filter))
 }
 
-/// One tag in the tree, as the lists show it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TagNode {
-    /// The whole path, as first spelled: `Work/Servers`. What filters with [`has_tag`].
+    /// Full path as first spelled: `Work/Servers`.
     pub path: String,
-    /// Its last level: `Servers`.
+    /// Last level: `Servers`.
     pub name: String,
-    /// How deep it sits: 0 at the top.
+    /// 0 at the top.
     pub depth: u32,
-    /// Items with this tag or one under it, each counted once.
+    /// Items with this tag or one under it, each once.
     pub count: u32,
-    /// Whether tags sit under it.
     pub has_children: bool,
-    /// The icon the person chose for this exact path (one of [`TAG_ICONS`], or an id a newer
-    /// build knows: show the default glyph for those); `None`: the default. [`tag_tree`] leaves it
-    /// `None`; [`vault_tag_tree`] and [`fill_tag_icons`] fill it.
+    /// Chosen icon for this exact path. Set by [`vault_tag_tree`] and [`fill_tag_icons`].
     pub icon: Option<String>,
-    /// The colour the person chose for this exact path's icon (an id of [`TAG_COLORS`]; look its
-    /// shades up with [`tag_color`]); `None`: the icon's usual colour. [`tag_tree`] leaves it
-    /// `None`; [`vault_tag_tree`] and [`fill_tag_colors`] fill it.
+    /// Chosen colour id for this exact path. Set by [`vault_tag_tree`] and [`fill_tag_colors`].
     pub color: Option<String>,
 }
 
-/// Puts the vault's tag icons ([`UnlockedVault::tag_icons`]) on the nodes of a tree, each its own
-/// path's (the tags under it don't take it).
+/// Each node gets its own path's icon; tags under it don't inherit it.
 pub fn fill_tag_icons(nodes: &mut [TagNode], icons: &std::collections::BTreeMap<String, String>) {
     for node in nodes {
         node.icon = icons.get(&tag_key(&node.path)).cloned();
     }
 }
 
-/// Puts the vault's tag colours ([`UnlockedVault::tag_colors`]) on the nodes of a tree, each its
-/// own path's (the tags under it don't take it).
+/// Each node gets its own path's colour; tags under it don't inherit it.
 pub fn fill_tag_colors(nodes: &mut [TagNode], colors: &std::collections::BTreeMap<String, String>) {
     for node in nodes {
         node.color = colors.get(&tag_key(&node.path)).cloned();
     }
 }
 
-/// The tree of the vault's tags ([`tag_tree_with`] the items not in a locked section and the
-/// tags made without items, [`UnlockedVault::create_tag`]), with their icons and colours.
+/// Tags of items outside a locked section plus made tags, with icons and colours.
 pub fn vault_tag_tree(vault: &UnlockedVault) -> Vec<TagNode> {
     let prefs = vault.prefs();
     let overviews = vault.entries().iter().filter(|entry| !entry.locked).map(|entry| &entry.overview);
@@ -179,15 +151,13 @@ pub fn vault_tag_tree(vault: &UnlockedVault) -> Vec<TagNode> {
     nodes
 }
 
-/// Every tag the given items use, with the levels above them, depth first and in name order
-/// (case ignored; the first spelling met is kept). Trashed and archived items don't count.
+/// With parent levels, depth first by name (ignoring case, first spelling kept).
+/// Trashed and archived items don't count.
 pub fn tag_tree<'a>(overviews: impl IntoIterator<Item = &'a Overview>) -> Vec<TagNode> {
     tag_tree_with(overviews, &[] as &[&str])
 }
 
-/// [`tag_tree`] with the tags `made` on their own as well ([`UnlockedVault::create_tag`]): each
-/// shows with the levels above it, counting only the items that carry it (0 when none). Their
-/// spelling comes first.
+/// [`tag_tree`] plus tags `made` without items (count 0 when none carry them). Their spelling wins.
 pub fn tag_tree_with<'a, S: AsRef<str>>(overviews: impl IntoIterator<Item = &'a Overview>, made: &[S]) -> Vec<TagNode> {
     // path (lowercase) -> (spelling, items under it)
     let mut paths: std::collections::BTreeMap<String, (String, std::collections::BTreeSet<usize>)> =
@@ -214,8 +184,7 @@ pub fn tag_tree_with<'a, S: AsRef<str>>(overviews: impl IntoIterator<Item = &'a 
             }
         }
     }
-    // Sorting by the lowercase path with the separator as the lowest character puts each tag
-    // right before the ones under it.
+    // The separator sorting lowest puts each tag right before its children.
     let mut keys: Vec<&String> = paths.keys().collect();
     keys.sort_by(|a, b| {
         let a = a.replace(TAG_SEPARATOR, "\u{1}");
@@ -242,9 +211,7 @@ pub fn tag_tree_with<'a, S: AsRef<str>>(overviews: impl IntoIterator<Item = &'a 
     nodes
 }
 
-/// The tree as shown with some tags folded: a node is left out when a tag above it is folded.
-/// `folded` holds paths ([`TagNode::path`], any case); the tree starts open (nothing folded),
-/// on every platform. Paths no longer in the tree are ignored.
+/// Hides nodes under a folded tag. `folded` holds paths in any case; unknown ones are ignored.
 pub fn shown_tags<'a, S: AsRef<str>>(nodes: &'a [TagNode], folded: &[S]) -> Vec<&'a TagNode> {
     let folded: Vec<String> = folded.iter().map(|path| clean_tag(path.as_ref()).to_lowercase()).collect();
     let mut shown = Vec::with_capacity(nodes.len());
@@ -266,14 +233,12 @@ pub fn shown_tags<'a, S: AsRef<str>>(nodes: &'a [TagNode], folded: &[S]) -> Vec<
     shown
 }
 
-/// Every tag the given items use, each once (any case; the first spelling met is kept), by
-/// name. Trashed and archived items don't count; locked overviews have none.
+/// Each once, by name (first spelling kept). Trashed and archived items don't count.
 pub fn tags_of<'a>(overviews: impl IntoIterator<Item = &'a Overview>) -> Vec<String> {
     tags_of_any(overviews.into_iter().filter(|overview| overview.active()))
 }
 
-/// [`tags_of`] for items picked by the person, whatever their state: the tags of the chosen
-/// items in the trash or the archive count too (the bulk "Remove tag" picker).
+/// [`tags_of`] including trashed and archived items (the bulk "Remove tag" picker).
 pub fn tags_of_any<'a>(overviews: impl IntoIterator<Item = &'a Overview>) -> Vec<String> {
     let mut tags: Vec<String> = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -289,9 +254,7 @@ pub fn tags_of_any<'a>(overviews: impl IntoIterator<Item = &'a Overview>) -> Vec
     tags
 }
 
-/// [`tags_of`] the vault's items outside a locked section, with the tags made without items
-/// ([`UnlockedVault::create_tag`]): each once (any case; the items' spelling first), by name. What
-/// the editors suggest.
+/// Tags the editors suggest: items outside a locked section plus made tags, by name.
 pub fn vault_tags(vault: &UnlockedVault) -> Vec<String> {
     let mut tags = tags_of(vault.entries().iter().filter(|entry| !entry.locked).map(|entry| &entry.overview));
     let mut seen: std::collections::HashSet<String> = tags.iter().map(|tag| tag.to_lowercase()).collect();
@@ -304,12 +267,8 @@ pub fn vault_tags(vault: &UnlockedVault) -> Vec<String> {
     tags
 }
 
-/// Renames a tag and the tags under it on every item (`Work` to `Job` makes `Work/Servers`
-/// `Job/Servers`). An item that had both ends up with one. The tag icons, their colours and the
-/// tags made without items move along ([`crate::vault::prefs::VaultPrefs::move_tag_icons`],
-/// [`crate::vault::prefs::VaultPrefs::move_tag_colors`],
-/// [`crate::vault::prefs::VaultPrefs::move_made_tags`]; renamed to nothing, they go). Returns
-/// how many items changed: 0 for a tag only made (no items carry it), which still moved.
+/// Renames a tag and those under it on every item (`Work` → `Job` makes `Work/Servers`
+/// `Job/Servers`). Icons, colours and made tags move along. Returns the items changed.
 pub fn rename_tag(vault: &mut UnlockedVault, from: &str, to: &str) -> Result<usize> {
     let from = clean_tag(from);
     let to = clean_tag(to);
@@ -338,11 +297,8 @@ pub fn rename_tag(vault: &mut UnlockedVault, from: &str, to: &str) -> Result<usi
     Ok(changes.len())
 }
 
-/// Where `path` is after the tag `from` was renamed to `to` ([`rename_tag`]): `from` itself or a
-/// tag under it moves along (`Work/Servers` is `Job/Servers` after `Work` → `Job`), any other
-/// stays as it is; `None` when it went (renamed to nothing, as [`delete_tag`] does). Compared
-/// level by level in any case, so a path spelled in another case (or one whose lowercase is
-/// longer, like "İ") moves too. The result is cleaned ([`clean_tag`]).
+/// `path` after renaming `from` to `to`; `None` if renamed to nothing. Compared per level ignoring
+/// case, so a lowercase that grows (like "İ") still moves. The result is cleaned.
 pub fn moved_path(path: &str, from: &str, to: &str) -> Option<String> {
     let path = clean_tag(path);
     if !tag_within(&path, from) {
@@ -357,8 +313,7 @@ pub fn moved_path(path: &str, from: &str, to: &str) -> Option<String> {
     Some(if rest.is_empty() { to } else { format!("{to}{TAG_SEPARATOR}{}", rest.join("/")) })
 }
 
-/// A list of tag paths (the folded tags of the tree), cleaned, each once in any case (the first
-/// spelling kept), in name order.
+/// Cleaned, each once ignoring case (first spelling kept), by name.
 fn path_list(paths: impl IntoIterator<Item = String>) -> Vec<String> {
     let mut list: Vec<String> = Vec::new();
     for path in paths {
@@ -370,14 +325,12 @@ fn path_list(paths: impl IntoIterator<Item = String>) -> Vec<String> {
     list
 }
 
-/// A kept list of tag paths (the folded tags) tidied: cleaned, the empty ones and repeats in any
-/// case left out (the first spelling kept), in name order.
+/// Tidies a stored folded-tags list.
 pub fn clean_paths<S: AsRef<str>>(paths: &[S]) -> Vec<String> {
     path_list(paths.iter().map(|path| clean_tag(path.as_ref())))
 }
 
-/// The folded tags with `path` folded when it wasn't, else unfolded (any case): what a tap on a
-/// tag's arrow does, on every platform. The list comes back cleaned, each once, in name order.
+/// Toggles `path` in the folded list (any case). Returns it cleaned, by name.
 pub fn toggle_folded<S: AsRef<str>>(folded: &[S], path: &str) -> Vec<String> {
     let path = clean_tag(path);
     let key = path.to_lowercase();
@@ -386,25 +339,22 @@ pub fn toggle_folded<S: AsRef<str>>(folded: &[S], path: &str) -> Vec<String> {
     if had { path_list(kept) } else { path_list(kept.chain(std::iter::once(path))) }
 }
 
-/// The folded tags after the tag `from` was renamed to `to`: the tag and every tag under it move
-/// along ([`moved_path`]); renamed to nothing, they go. Call it with [`rename_tag`], and move the
-/// open tag the same way.
+/// Folded tags after [`rename_tag`]; move the open tag the same way.
 pub fn rename_paths<S: AsRef<str>>(folded: &[S], from: &str, to: &str) -> Vec<String> {
     path_list(folded.iter().filter_map(|path| moved_path(path.as_ref(), from, to)))
 }
 
-/// The folded tags without `path` and the tags under it: call it with [`delete_tag`].
+/// Folded tags without `path` and its children; call with [`delete_tag`].
 pub fn drop_paths<S: AsRef<str>>(folded: &[S], path: &str) -> Vec<String> {
     rename_paths(folded, path, "")
 }
 
-/// Takes a tag and the tags under it off every item; the items stay. Made tags among them are
-/// deleted too. Returns how many items changed (0 for a tag only made, which still went).
+/// Removes a tag and its children from every item, made tags too. Returns the items changed.
 pub fn delete_tag(vault: &mut UnlockedVault, tag: &str) -> Result<usize> {
     rename_tag(vault, tag, "")
 }
 
-/// Adds `tag` to each item that hasn't it yet. Returns how many changed.
+/// Adds `tag` where missing. Returns how many changed.
 pub fn add_tag(vault: &mut UnlockedVault, ids: &[ItemId], tag: &str) -> Result<usize> {
     let tag = clean_tag(tag);
     if tag.is_empty() {
@@ -425,7 +375,7 @@ pub fn add_tag(vault: &mut UnlockedVault, ids: &[ItemId], tag: &str) -> Result<u
     Ok(changed)
 }
 
-/// Takes `tag` (exactly that one, not those under it) off each item that has it.
+/// Exactly `tag`, not those under it.
 pub fn remove_tag(vault: &mut UnlockedVault, ids: &[ItemId], tag: &str) -> Result<usize> {
     let tag = clean_tag(tag).to_lowercase();
     let mut changed = 0;
@@ -440,19 +390,17 @@ pub fn remove_tag(vault: &mut UnlockedVault, ids: &[ItemId], tag: &str) -> Resul
     Ok(changed)
 }
 
-/// What can be done to many items at once.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Bulk {
     Favorite(bool),
     Archive(bool),
-    /// To the trash (`true`) or back from it.
+    /// `true` to trash, `false` to restore.
     Trash(bool),
     AddTag(String),
     RemoveTag(String),
 }
 
-/// Does `action` to each item; items it would not change are left alone (no new revision).
-/// Returns how many changed.
+/// Unchanged items get no new revision. Returns how many changed.
 pub fn apply(vault: &mut UnlockedVault, ids: &[ItemId], action: &Bulk) -> Result<usize> {
     match action {
         Bulk::AddTag(tag) => add_tag(vault, ids, tag),
@@ -482,16 +430,14 @@ pub fn apply(vault: &mut UnlockedVault, ids: &[ItemId], action: &Bulk) -> Result
     }
 }
 
-/// Where an item stands with its renewal reminder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Renewal {
-    /// Every how many days it asks to be renewed.
     pub every_days: u32,
-    /// When it was last renewed (its password changed, or marked renewed), ms since the epoch.
+    /// Last password change or mark, ms since the epoch.
     pub renewed_at: i64,
-    /// When it is due, ms since the epoch.
+    /// ms since the epoch.
     pub due_at: i64,
-    /// Days until due; 0 or less once due (how many days late, negated).
+    /// 0 or less once due.
     pub days_left: i64,
 }
 
@@ -506,8 +452,7 @@ impl Renewal {
     }
 }
 
-/// When the item was last renewed: the latest of its creation, a password change (from its
-/// password history) and being marked renewed.
+/// Latest of creation, a password change (history) and being marked renewed.
 pub fn renewed_at(overview: &Overview, details: Option<&Details>) -> i64 {
     let changed = details
         .and_then(|details| details.password_history.iter().map(|past| past.replaced_at).max())
@@ -515,7 +460,6 @@ pub fn renewed_at(overview: &Overview, details: Option<&Details>) -> i64 {
     overview.created_at.max(changed).max(overview.marked_renewed_at().unwrap_or(i64::MIN))
 }
 
-/// The item's reminder, if it has one.
 pub fn renewal(overview: &Overview, details: Option<&Details>, now_ms: i64) -> Option<Renewal> {
     let every_days = overview.renew_every_days()?;
     let renewed_at = renewed_at(overview, details);
@@ -526,7 +470,7 @@ pub fn renewal(overview: &Overview, details: Option<&Details>, now_ms: i64) -> O
     Some(Renewal { every_days, renewed_at, due_at, days_left })
 }
 
-/// Every item with a reminder (not trashed, not archived), soonest due first.
+/// Not trashed or archived, soonest due first.
 pub fn renewals(vault: &UnlockedVault, now_ms: i64) -> Result<Vec<(ItemId, Renewal)>> {
     let mut found = Vec::new();
     for entry in vault.entries() {
@@ -534,8 +478,7 @@ pub fn renewals(vault: &UnlockedVault, now_ms: i64) -> Result<Vec<(ItemId, Renew
         if overview.trashed || overview.archived() || overview.renew_every_days().is_none() {
             continue;
         }
-        // The protected section's items can't be opened while it is locked: their overview's
-        // times are all there is to go by.
+        // Locked section items: only the overview's times are available.
         let details = if entry.locked { None } else { vault.details(entry.id).ok() };
         if let Some(renewal) = renewal(overview, details.as_ref(), now_ms) {
             found.push((entry.id, renewal));
@@ -545,42 +488,34 @@ pub fn renewals(vault: &UnlockedVault, now_ms: i64) -> Result<Vec<(ItemId, Renew
     Ok(found)
 }
 
-/// Marks the item renewed now: its reminder starts over.
+/// Restarts the reminder from now.
 pub fn mark_renewed(vault: &mut UnlockedVault, id: ItemId, now_ms: i64) -> Result<()> {
     vault.edit_overview(id, |overview| overview.set_marked_renewed_at(Some(now_ms)))
 }
 
-// ---- Renewal notifications ----
-//
-// The vault is encrypted, so reminders can only be worked out while it is open. The apps then
-// hand the OS a schedule of notifications ahead of time, replacing the previous one each time the
-// vault is unlocked or its items change. A notification says how many, never which: the OS keeps
-// its text and shows it on the lock screen.
+// Renewal notifications are scheduled while the vault is open. The text says how many, never
+// which: the OS shows it on the lock screen.
 
-/// The most notifications scheduled at once: iOS keeps at most 64 pending per app, and a month
-/// of mornings is plenty between two unlocks.
+/// iOS keeps at most 64 pending per app; a month of mornings is plenty between unlocks.
 pub const RENEWAL_ALERTS_MAX: usize = 30;
 
 const HOUR_MS: i64 = 60 * 60 * 1000;
 
-/// One notification to schedule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RenewalAlert {
-    /// When to show it, ms since the epoch: the chosen hour, local time.
+    /// ms since the epoch, at the chosen local hour.
     pub at_ms: i64,
-    /// Reminders due by then, the late ones included ([`Renewal::due`] at that moment).
+    /// Reminders due by then, late ones included.
     pub due: u32,
-    /// Reminders due within [`RENEWAL_SOON_DAYS`] after it, not yet due ([`Renewal::soon`]).
+    /// Coming due within [`RENEWAL_SOON_DAYS`] after it.
     pub soon: u32,
 }
 
-/// The notifications to schedule, and what is due already.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RenewalSchedule {
     /// Soonest first, at most [`RENEWAL_ALERTS_MAX`], all in the future.
     pub alerts: Vec<RenewalAlert>,
-    /// Reminders due now. The app shows them; they get no notification of their own (one would
-    /// come at every unlock), though the later alerts count them.
+    /// Due now: shown by the app, no notification of their own (it would fire at every unlock).
     pub already_due: u32,
 }
 
@@ -595,12 +530,9 @@ fn next_local_hour(at_ms: i64, tz_offset_minutes: i32, hour: u32) -> i64 {
     alert - offset
 }
 
-/// The notifications for these reminders: one at `hour` o'clock local time (`tz_offset_minutes`
-/// east of UTC; the device's offset now, so a daylight saving change shifts later ones by an
-/// hour until the next unlock) on each day a reminder falls due or comes within the week. The
-/// alert comes at the first such hour at or after that moment, so what it counts is what the
-/// lists show when it is tapped. Only what happens after `now_ms` counts; alerts falling on the
-/// same hour are one. Pass the reminders [`renewal_schedule`] keeps (see there), or use it.
+/// One alert at `hour` local time on each day a reminder falls due or comes within the week.
+/// `tz_offset_minutes` is the current offset, so a DST change shifts later alerts until the next
+/// unlock. Same-hour alerts merge; only times after `now_ms` count.
 pub fn renewal_alerts<'a>(
     renewals: impl IntoIterator<Item = &'a Renewal>,
     now_ms: i64,
@@ -632,11 +564,8 @@ pub fn renewal_alerts<'a>(
     }
 }
 
-/// The vault's notifications ([`renewal_alerts`]) from the reminders the lists show
-/// ([`renewals`]: not trashed, not archived), leaving out the protected section's items whether
-/// it is open or locked: they can only be known while it is open, and the schedule must not
-/// depend on whether it happened to be when it was last made. Opens the items' secrets (for when
-/// their password last changed): off the main thread.
+/// [`renewal_alerts`] for [`renewals`], always without protected-section items so the schedule
+/// doesn't depend on whether the section was open. Decrypts details: call off the main thread.
 pub fn renewal_schedule(vault: &UnlockedVault, now_ms: i64, tz_offset_minutes: i32, hour: u32) -> Result<RenewalSchedule> {
     let sectioned = vault.section_state() != crate::vault::SectionState::Off;
     let kept: Vec<Renewal> = renewals(vault, now_ms)?
@@ -651,8 +580,7 @@ pub fn renewal_schedule(vault: &UnlockedVault, now_ms: i64, tz_offset_minutes: i
     Ok(renewal_alerts(&kept, now_ms, tz_offset_minutes, hour))
 }
 
-/// A notification's title and text, in the language in use. Generic on purpose: no title,
-/// username or site (the OS keeps the text and shows it on the lock screen).
+/// Localized and generic on purpose: no title, username or site (the OS shows it when locked).
 pub fn renewal_alert_text(alert: &RenewalAlert) -> (String, String) {
     renewal_alert_text_in(keycove_i18n::current(), alert)
 }
@@ -674,14 +602,13 @@ pub fn renewal_alert_text_in(lang: keycove_i18n::Lang, alert: &RenewalAlert) -> 
 }
 
 impl Overview {
-    /// Set (to `true`) on archived items.
+    /// `true` on archived items.
     pub const ARCHIVED_KEY: &'static str = "archived";
-    /// Every how many days the item asks to be renewed; absent when it doesn't.
+    /// Absent when off.
     pub const RENEW_EVERY_KEY: &'static str = "renew_every_days";
-    /// When the person last marked it renewed, ms since the epoch.
+    /// ms since the epoch.
     pub const RENEWED_KEY: &'static str = "renewed_at";
 
-    /// Whether the item is in the archive.
     pub fn archived(&self) -> bool {
         self.extra.get(Self::ARCHIVED_KEY).and_then(serde_json::Value::as_bool) == Some(true)
     }
@@ -694,7 +621,7 @@ impl Overview {
         }
     }
 
-    /// Shown in the everyday lists, search and autofill: neither trashed nor archived.
+    /// Neither trashed nor archived.
     pub fn active(&self) -> bool {
         !self.trashed && !self.archived()
     }
@@ -707,7 +634,7 @@ impl Overview {
             .filter(|days| *days > 0)
     }
 
-    /// Turns the reminder on (every `days`) or off (`None` or 0).
+    /// `None` or 0 turns it off.
     pub fn set_renew_every_days(&mut self, days: Option<u32>) {
         match days.filter(|days| *days > 0) {
             Some(days) => self.extra.insert(Self::RENEW_EVERY_KEY.to_owned(), serde_json::Value::from(days)),
@@ -727,25 +654,21 @@ impl Overview {
     }
 }
 
-// ---- A site's logins put in order ----
-
-/// The orders a site's logins can be put in at once (dragging fine-tunes from there).
+/// One-tap sort orders for a site's logins (dragging fine-tunes).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SiteSort {
     /// By title, then username.
     Name,
-    /// By username.
     Username,
-    /// The one used last first (or changed last, when never used).
+    /// Last used first (or last changed, when never used).
     Recent,
-    /// Favourites first, each part in the order it had.
+    /// Favourites first, order otherwise kept.
     Favorites,
 }
 
 impl SiteSort {
     pub const ALL: [SiteSort; 4] = [SiteSort::Name, SiteSort::Username, SiteSort::Recent, SiteSort::Favorites];
 
-    /// `name`, `username`, `recent`, `favorites`.
     pub fn key(self) -> &'static str {
         match self {
             SiteSort::Name => "name",
@@ -764,7 +687,7 @@ impl SiteSort {
 pub trait SiteMember {
     fn title(&self) -> &str;
     fn subtitle(&self) -> &str;
-    /// When it was last used; `None` (or 0) when never.
+    /// `None` or 0 when never.
     fn used_at(&self) -> Option<i64>;
     fn updated_at(&self) -> i64;
     fn favorite(&self) -> bool;
@@ -788,9 +711,7 @@ impl SiteMember for Overview {
     }
 }
 
-/// Puts a site's logins (given in their current order) in `sort`'s order; ties keep their
-/// order. Text compares folded (case, Turkish letters and accents), as the lists sort. Then save
-/// the order as the site's ranks.
+/// Stable sort; text compares folded (case, Turkish letters, accents). Save as the site's ranks.
 pub fn sort_site<T: SiteMember>(members: &mut [T], sort: SiteSort) {
     use crate::listing::fold;
     let recent = |member: &T| member.used_at().filter(|at| *at > 0).unwrap_or_else(|| member.updated_at());
@@ -940,8 +861,7 @@ mod tests {
     #[test]
     fn what_is_past_gets_no_alert() {
         let now = BASE + 9 * H;
-        // Due an hour ago (the 10:00 alert would repeat what the app shows), soon already (only
-        // its falling due is ahead), and due in 10 days.
+        // Due an hour ago, soon already, and due in 10 days.
         let due = [now - H, now + 3 * DAY_MS, now + 10 * DAY_MS];
         let renewals: Vec<Renewal> = due.iter().map(|at| due_at(*at)).collect();
         let schedule = renewal_alerts(&renewals, now, 0, 10);

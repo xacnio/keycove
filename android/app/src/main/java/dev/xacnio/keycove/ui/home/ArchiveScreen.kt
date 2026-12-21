@@ -52,15 +52,11 @@ import dev.xacnio.keycove.ui.rememberRowActions
 import uniffi.keycove_mobile.Item
 import uniffi.keycove_mobile.ListFilter
 
-/**
- * The archive: the items kept but left out of every list, search, autofill and the audit. Each
- * opens as usual; a long press offers Unarchive (and Select, to bring many back at once).
- */
+/** Archived items, left out of lists, search, autofill and the audit. */
 @Composable
 fun ArchiveScreen(onBack: () -> Unit, onOpen: (Item) -> Unit) {
     BackHandler(onBack = onBack)
     val snackbar = remember { SnackbarHostState() }
-    // The archived items, by name, as the library lists them.
     val shown = rememberListed(ListFilter(Category.ARCHIVE, "", Category.SORT_NAME, "all", null))
     val selection = rememberSelection()
     val actions = rememberRowActions(onOpen, snackbar, selection)
@@ -113,7 +109,6 @@ fun ArchiveScreen(onBack: () -> Unit, onOpen: (Item) -> Unit) {
                         snackbar,
                         Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp),
                     ) { data ->
-                        // The same glass pill as the lists' Undo bar.
                         GlassPill(data.visuals.message, if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) haze else null) {
                             data.visuals.actionLabel?.let { label ->
                                 TextButton(onClick = { data.performAction() }) {

@@ -1,5 +1,4 @@
-//! The Keycove vault: what an item is, how items are stored encrypted, and the tools that work
-//! on them (authenticator codes, password generator).
+//! The Keycove vault: items, encrypted storage, and tools such as TOTP and the password generator.
 
 pub mod apps;
 mod encoding;
@@ -43,7 +42,6 @@ pub use model::{Details, ItemKind, Overview, SiteRow, group_by_site, site_of};
 pub use secret_string::SecretString;
 pub use vault::{Entry, UnlockedVault, Vault};
 
-/// Milliseconds since the Unix epoch.
 pub fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

@@ -1,15 +1,8 @@
 #!/usr/bin/env bash
-# Builds the Rust vault for the iPhone app (run on a Mac with Xcode):
-#
-#   ios/KeycoveCore/Sources/KeycoveCore/keycove_mobile.swift   the Swift side of crates/keycove-mobile (UniFFI)
-#   ios/KeycoveCore/keycove_mobileFFI.xcframework              the library for devices and the simulator
-#
-# Both belong to the local Swift package ios/KeycoveCore, which the app imports.
-#
-#   scripts/ios-rust.sh            release build (what to run before archiving)
-#   scripts/ios-rust.sh debug      unoptimised app code (quick compile check; dependencies like Argon2 stay optimised)
-#
-# KEYCOVE_IOS_ARM64_SIM_ONLY=1 skips the Intel simulator slice (Apple silicon Macs and CI runners need only arm64).
+# Builds the Rust vault into the Swift package ios/KeycoveCore (UniFFI bindings + xcframework). Mac only.
+#   scripts/ios-rust.sh          release build (before archiving)
+#   scripts/ios-rust.sh debug    unoptimised app code; dependencies like Argon2 stay optimised
+# KEYCOVE_IOS_ARM64_SIM_ONLY=1 skips the Intel simulator slice.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."

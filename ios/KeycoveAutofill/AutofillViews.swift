@@ -2,7 +2,6 @@ import UIKit
 import SwiftUI
 import KeycoveCore
 
-/// The few colours of the AutoFill sheet (a plain dark look, in step with the app's).
 private enum Style {
     static let background = Color(red: 0.051, green: 0.051, blue: 0.078)
     static let surface = Color(red: 0.086, green: 0.086, blue: 0.129)
@@ -61,14 +60,13 @@ struct Message: View {
     }
 }
 
-/// The unlock screen: also the save-password sheet's, which gives its own `heading`.
+/// Also used by the save-password sheet, with its own `heading`.
 struct AutofillLocked: View {
     @ObservedObject var model: AutofillModel
     var heading: String?
 
     var body: some View {
-        // The system shows the extension in a full-height sheet; the few controls sit in the middle of what is left above
-        // the keyboard, within reach of a thumb, rather than at the very top.
+        // Full-height sheet: keep controls mid-way above the keyboard, within thumb reach.
         GeometryReader { space in
         ScrollView {
             VStack(spacing: 16) {
@@ -167,7 +165,7 @@ private struct AutofillList: View {
                         Message(text: model.emptyText)
                     }
                 } else {
-                    // Text for any field has no site to match, so no hint that nothing matched.
+                    // Text for any field has no site, so no "nothing matched" hint.
                     if !model.hasMatches && model.query.isEmpty && !model.isInsert {
                         Text(L("no_match_here"))
                             .font(.footnote).foregroundStyle(Style.mute)
@@ -181,7 +179,7 @@ private struct AutofillList: View {
             }
         }
         .searchable(text: $model.query, placement: .navigationBarDrawer(displayMode: .always), prompt: L("autofill_search"))
-        // "AutoFill › Passwords": what of the login picked goes into the field, when it holds more than one.
+        // "AutoFill › Passwords": choose what goes into the field.
         .confirmationDialog(
             L("ios_insert_choose", model.textChoice?.title ?? ""),
             isPresented: Binding(get: { model.textChoice != nil }, set: { if !$0 { model.textChoice = nil } }),
@@ -205,7 +203,7 @@ private struct Row: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            // The item's tile as every app draws it: the core's colour and letter (`Item.tileColor`, `Item.initial`), white.
+            // Same tile as every app: the core's colour and letter (Item.tileColor, Item.initial).
             Text(item.initial ?? "?")
                 .font(.headline)
                 .foregroundStyle(.white)
@@ -223,7 +221,6 @@ private struct Row: View {
         .contentShape(Rectangle())
     }
 
-    /// 0xRRGGBB as a colour.
     private static func color(_ rgb: UInt32) -> Color {
         Color(.sRGB, red: Double((rgb >> 16) & 0xFF) / 255, green: Double((rgb >> 8) & 0xFF) / 255, blue: Double(rgb & 0xFF) / 255, opacity: 1)
     }
@@ -240,7 +237,6 @@ private struct SectionTitle: View {
     }
 }
 
-/// A passkey: a key symbol in the tile, the account and the site.
 private struct PasskeyRow: View {
     let passkey: PasskeyEntry
 
@@ -264,7 +260,7 @@ private struct PasskeyRow: View {
     }
 }
 
-/// The screen behind "Settings → Passwords → AutoFill → Keycove": nothing to set up in it.
+/// "Settings → Passwords → AutoFill → Keycove": nothing to configure.
 struct AutofillConfiguration: View {
     let done: () -> Void
 
@@ -286,8 +282,8 @@ struct AutofillConfiguration: View {
     }
 }
 
-/// The app's logo, as the icon the person chose for the home screen. The pictures are the app's own (`Preview-<id>` in
-/// its asset catalog), read from the app bundle around this extension, so the extension carries no copies.
+/// The user's app icon, read from the containing app's asset catalog (Preview-<id>),
+/// so the extension carries no copies.
 struct AutofillLogo: View {
     var size: CGFloat = 64
 

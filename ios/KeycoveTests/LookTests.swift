@@ -99,7 +99,7 @@ final class LookTests: XCTestCase {
         XCTAssertEqual(Look.wallpaper(of: "photo:nebula"), .photo("nebula"))
         XCTAssertEqual(Look.wallpaper(of: "custom:background-1700000000000.jpg"), .custom("background-1700000000000.jpg"))
 
-        // Unknown ids and anything that could leave the pictures folder fall back to the default clouds.
+        // Unknown ids and path traversal fall back to the default clouds.
         for id in ["", "whatever", "photo:nope", "photo:", "custom:", "custom:.", "custom:..", "custom:../x",
                    "custom:a/b", "custom:a\\b", "custom:c:d"] {
             XCTAssertEqual(Look.wallpaper(of: id), .clouds("violet"), id)
@@ -123,7 +123,7 @@ final class LookTests: XCTestCase {
         XCTAssertEqual(look.choice.blur, 30)
         XCTAssertEqual(look.choice.dim, before.dim)
 
-        // Its picture isn't here: the background stays, the rest is taken.
+        // Picture missing locally: keep the background, take the rest.
         look.adopt(SyncLook(accent: "red", wallpaper: "custom:background-1.jpg", changedAt: 43, pictureSha256: "ab",
                             pictureBlur: nil, pictureDim: nil, hiddenKinds: nil), pictureReady: false)
         XCTAssertEqual(look.choice.accent, "red")

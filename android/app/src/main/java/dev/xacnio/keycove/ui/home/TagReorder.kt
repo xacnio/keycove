@@ -48,10 +48,7 @@ import uniffi.keycove_mobile.Item
 import uniffi.keycove_mobile.moveInOrder
 import kotlin.math.abs
 
-/**
- * One row of a list with its own order (Favorites, a tag) as a drag sees it: its lazy [key], the [ids] it stands for (a site's
- * row: all its logins; an item's row: the item), and what draws it again over the list.
- */
+/** A draggable row: its lazy [key] and the item [ids] it moves (all logins for a site row). */
 class ReorderRow(
     val key: String,
     val ids: List<String>,
@@ -62,47 +59,34 @@ class ReorderRow(
     val open: Boolean = false,
 )
 
-/**
- * Putting a list's items (Favorites', a tag's) in its own order by hand: hold a row (it lifts, with a tick), drag it up
- * or down (the list scrolls by itself near its edges), let go and the order is saved. Held and let
- * go without moving, the row does what its long press always did (its menu, or choosing). As the
- * site screen's cards: the gesture lives on the list, the held row is drawn over it at the finger
- * and its own place stays an empty gap, so scrolling under it never loses it.
- *
- * The order moves with the library's `moveInOrder` (the same on every device), over the list's ids
- * in the order they are listed; a site's row moves all its logins, a chosen row all the chosen.
- */
+/** Manual order for Favorites or a tag (`moveInOrder`); the held row draws over the list. */
 @Stable
 class ListReorder internal constructor(private val list: LazyListState) {
-    /** The rows as the list draws them now; set by the screen on every composition. */
     internal var rows: List<ReorderRow> = emptyList()
 
-    /** The list as the library gave it, the start of a drag. */
     internal var shown: List<Item> = emptyList()
 
-    /** The chosen ids while choosing many (they move together when a chosen row is dragged). */
+    /** Dragging a chosen row moves all chosen ids. */
     internal var chosen: Set<String> = emptySet()
 
-    /** Saves the order a drag left (only when it changed); false when it could not. */
+    /** Saves the new order if it changed; false on failure. */
     internal var onDrop: (List<String>) -> Boolean = { false }
     internal var tick: (HapticFeedbackType) -> Unit = {}
     internal var edge = 0f
 
-    /** What each row does on a long press let go of without moving, by key. */
+    /** Long press actions by key, run when a hold ends without moving. */
     internal val longPresses = HashMap<String, () -> Unit>()
 
-    /** The held row's key (it is drawn over the list, its own place an empty gap). */
     var held by mutableStateOf<String?>(null)
         private set
 
-    /** The order while a row is dragged; null: the listed one. */
+    /** Order during a drag; null means as listed. */
     var preview by mutableStateOf<List<String>?>(null)
         private set
 
-    /** What a drop saved, shown until the list is read again. */
+    /** Saved order shown until the list reloads, so the old one doesn't flash. */
     private var settled by mutableStateOf<Pair<List<Item>, List<String>>?>(null)
 
-    /** How many items the held row carries when several chosen ones move together. */
     var carrying by mutableIntStateOf(0)
         private set
 
@@ -113,16 +97,13 @@ class ListReorder internal constructor(private val list: LazyListState) {
     private var moving: List<String> = emptyList()
     internal var heldHeight = 0
 
-    /** The row being held, to draw over the list. */
     val heldRow: ReorderRow? get() = held?.let { key -> rows.firstOrNull { it.key == key } }
 
-    /** [shown] in the order of the drag going on (or of the drop just saved). */
     fun arrange(shown: List<Item>): List<Item> {
         settled?.let { (base, order) -> if (base === shown) return ordered(shown, order) }
         return preview?.let { ordered(shown, it) } ?: shown
     }
 
-    /** The list was read again: the saved order is what it shows now. */
     internal fun relisted(shown: List<Item>) {
         if (settled?.first !== shown) settled = null
     }
@@ -133,14 +114,13 @@ class ListReorder internal constructor(private val list: LazyListState) {
         return placed.toList() + shown.filter { it !in placed }
     }
 
-    /** The held row's top in the list's own coordinates, kept inside it. */
     fun overlayTop(): Float {
         val viewport = list.layoutInfo.viewportSize.height.toFloat()
         val top = finger - grab
         return if (viewport > 0f) top.coerceIn(0f, (viewport - heldHeight).coerceAtLeast(0f)) else top
     }
 
-    /** An item's top in the list's own coordinates (offsets start after the top padding). */
+    /** Offsets start after the top padding. */
     private fun top(info: LazyListItemInfo): Float = (info.offset - list.layoutInfo.viewportStartOffset).toFloat()
 
     private fun rowAt(y: Float): Pair<LazyListItemInfo, ReorderRow>? {
@@ -184,11 +164,10 @@ class ListReorder internal constructor(private val list: LazyListState) {
             viewport > 0f && anchor > bottom - edge && list.canScrollForward -> ((anchor - (bottom - edge)) / edge).coerceAtMost(1f) * 18f
             else -> 0f
         }
-        // As on the site screen: rows only change places while the list stands still.
+        // Rows swap only while the list stands still.
         if (autoScroll == 0f) step()
     }
 
-    /** Moves the held row's items onto the row under its middle, if it went past one. */
     internal fun step() {
         val key = held ?: return
         val current = preview ?: return
@@ -199,14 +178,14 @@ class ListReorder internal constructor(private val list: LazyListState) {
         val targetAt = rows.indexOf(target)
         if (heldAt < 0 || targetAt < 0) return
         val down = targetAt > heldAt
-        // Only once the held row would sit under the finger after the swap (rows differ in height).
+        // Swap only once the held row would sit under the finger: rows differ in height.
         val t = top(info)
         if (down && center < t + info.size - heldHeight) return
         if (!down && center > t + heldHeight) return
         val at = target.ids.map { current.indexOf(it) }.filter { it >= 0 }
         if (at.isEmpty()) return
         val to = when {
-            // Past an open site's own row: its logins follow under it, one by one.
+            // Past an open site's row: its logins follow one by one.
             down && target.site != null && target.open -> return
             down -> at.max() + 1
             else -> at.min()
@@ -223,7 +202,6 @@ class ListReorder internal constructor(private val list: LazyListState) {
         val base = shown
         val longPress = if (!moved) held?.let { longPresses[it] } else null
         reset()
-        // What was saved stays on screen until the list is read again (no flash of the old order).
         if (result != null && result != base.map { it.id } && onDrop(result)) settled = base to result
         longPress?.invoke()
     }
@@ -237,13 +215,12 @@ class ListReorder internal constructor(private val list: LazyListState) {
         moving = emptyList()
     }
 
-    /** The scrolling near the edges, for as long as a row is held. */
     internal suspend fun scrollWhileHeld() {
         if (held == null) return
         list.scroll {
             while (held != null) {
                 if (autoScroll != 0f) {
-                    // At the end and nothing moved: stop scrolling and let the row take its place.
+                    // Hit the end: stop scrolling so the row can settle.
                     if (scrollBy(autoScroll) == 0f) {
                         autoScroll = 0f
                         step()
@@ -254,10 +231,7 @@ class ListReorder internal constructor(private val list: LazyListState) {
         }
     }
 
-    /**
-     * Hold, drag, let go. After the hold every move (and the lift) is taken before the rows see
-     * it, so the row under the finger neither opens nor scrolls the list.
-     */
+    /** Consumes every move after the hold so the row under the finger neither opens nor scrolls. */
     internal suspend fun PointerInputScope.gestures() = awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
         val long = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
@@ -272,7 +246,7 @@ class ListReorder internal constructor(private val list: LazyListState) {
                     return@awaitEachGesture
                 }
                 if (!change.pressed) {
-                    // Let go: the drop. A cancelled touch arrives already taken: nothing is saved.
+                    // A cancelled touch arrives consumed: nothing is saved.
                     if (change.isConsumed) {
                         reset()
                     } else {
@@ -296,10 +270,6 @@ class ListReorder internal constructor(private val list: LazyListState) {
     }
 }
 
-/**
- * A list's reordering (Favorites, a tag), set up for [rows] over [shown] (as the library listed it). [onDrop]
- * gets the whole new order to save (the list in the order on screen, the moved rows in place).
- */
 @Composable
 fun rememberListReorder(
     list: LazyListState,
@@ -311,7 +281,6 @@ fun rememberListReorder(
     val haptics = LocalHapticFeedback.current
     val edge = with(LocalDensity.current) { 96.dp.toPx() }
     val drop by rememberUpdatedState(onDrop)
-    // Plain fields, read by the gesture as it goes.
     reorder.shown = shown
     reorder.chosen = chosen
     reorder.onDrop = { drop(it) }
@@ -322,14 +291,10 @@ fun rememberListReorder(
     return reorder
 }
 
-/** The list's hold-and-drag, when reordering is on. */
 fun Modifier.reorderable(reorder: ListReorder?): Modifier =
     if (reorder == null) this else pointerInput(reorder) { with(reorder) { gestures() } }
 
-/**
- * What a row does on a long press let go of without moving, while its list can be reordered
- * (the row's own long press is off then: the list's hold starts a drag).
- */
+/** A row's long press while reordering is on (the list's hold starts drags instead). */
 @Composable
 internal fun RegisterLongPress(reorder: ListReorder?, key: String, action: () -> Unit) {
     if (reorder == null) return
@@ -341,7 +306,6 @@ internal fun RegisterLongPress(reorder: ListReorder?, key: String, action: () ->
     }
 }
 
-/** The held row, lifted (a little larger, with a shadow) and following the finger over the list. */
 @Composable
 fun ReorderOverlay(reorder: ListReorder, actions: RowActions, codes: Boolean) {
     val row = reorder.heldRow ?: return

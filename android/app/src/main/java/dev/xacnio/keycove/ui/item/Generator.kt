@@ -73,14 +73,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 
-/** The colour of a `Rating.level`. */
 internal fun ratingColor(level: String): Color = when (level) {
     "very_weak", "weak" -> Palette.Danger
     "fair" -> Palette.Warn
     else -> Palette.Success
 }
 
-/** A thin meter filled to [fraction]. */
 @Composable
 internal fun Meter(fraction: Float, color: Color, modifier: Modifier = Modifier) {
     Box(modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(Palette.Line)) {
@@ -88,16 +86,12 @@ internal fun Meter(fraction: Float, color: Color, modifier: Modifier = Modifier)
     }
 }
 
-/**
- * The generator's choices, the same for the tools screen and the editor's sheet: kept per profile
- * by the library (`generatorOptions`, a plain file: they hold no secret), normalized there (the
- * length within range, a kind of character on, symbols to pick from).
- */
+/** Generator options per profile, stored by the library in a plain file (no secrets). */
 object GeneratorChoices {
-    /** Where the tools screen kept them before, for every profile (moved to the open one once). */
+    /** Legacy keys, migrated to the open profile once. */
     private val OLD_KEYS = listOf("gen_length", "gen_lower", "gen_upper", "gen_digits", "gen_symbols", "gen_symbol_chars", "gen_ambiguous")
 
-    /** Writes in order, off the main thread (a slider moves many times). */
+    /** Serial writer: a slider fires many changes. */
     private val writer = Executors.newSingleThreadExecutor()
 
     fun load(): PasswordOptions {
@@ -111,21 +105,14 @@ object GeneratorChoices {
 
     private val _revision = MutableStateFlow(0)
 
-    /**
-     * Goes up when the vault's generator history or templates changed: edited on this phone, or
-     * merged in from another device by a sync round. Open screens list them again on it.
-     */
+    /** Bumps when generator history or templates change, locally or via sync. */
     val revision: StateFlow<Int> = _revision
 
-    /** The history or the templates changed: the open screens list them again. */
     fun changed() {
         _revision.update { it + 1 }
     }
 
-    /**
-     * Keeps [password] in the vault's generator history: call it when a generated password is
-     * copied or used, not on every regenerate. Nothing happens while the history is off.
-     */
+    /** Adds [password] to history: call on copy or use, not on every regenerate. No-op when off. */
     fun remember(password: String) {
         if (password.isEmpty()) return
         writer.execute {
@@ -136,7 +123,7 @@ object GeneratorChoices {
         }
     }
 
-    /** Runs a change to the history or the templates off the main thread, then syncs and refreshes. */
+    /** Off the main thread, then syncs and refreshes. */
     suspend fun <T> edit(change: () -> T): T {
         val result = withContext(Dispatchers.IO) { change() }
         changed()
@@ -144,11 +131,10 @@ object GeneratorChoices {
         return result
     }
 
-    /** The vault's templates, by name; none while it is locked. */
     suspend fun templates(): List<GeneratorTemplate> =
         withContext(Dispatchers.IO) { runCatching { generatorTemplates() }.getOrDefault(emptyList()) }
 
-    /** The id of the template [options] are, if any (symbol order and unused symbols aside). */
+    /** Template id matching [options], ignoring symbol order and unused symbols. */
     suspend fun matching(options: PasswordOptions): String? =
         withContext(Dispatchers.IO) { runCatching { generatorTemplateMatching(options) }.getOrNull() }
 
@@ -171,10 +157,6 @@ object GeneratorChoices {
     }
 }
 
-/**
- * The password generator as a bottom sheet: length, character sets, symbols and a strength
- * rating of the settings, as on the desktop.
- */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun PasswordGeneratorSheet(onDismiss: () -> Unit, onUse: (String) -> Unit) {
@@ -187,12 +169,10 @@ internal fun PasswordGeneratorSheet(onDismiss: () -> Unit, onUse: (String) -> Un
     val presets = remember { symbolPresets() }
     val limits = remember { generatorLimits() }
     fun change(next: PasswordOptions) {
-        // At least one kind of character stays on.
         if (!next.lowercase && !next.uppercase && !next.digits && !next.symbols) return
         options = next
         GeneratorChoices.save(next)
     }
-    // The person's templates, to apply in one tap; the one the choices are now is marked.
     val revision by GeneratorChoices.revision.collectAsState()
     var templates by remember { mutableStateOf<List<GeneratorTemplate>>(emptyList()) }
     var matching by remember { mutableStateOf<String?>(null) }

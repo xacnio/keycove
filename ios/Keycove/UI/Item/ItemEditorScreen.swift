@@ -2,7 +2,6 @@ import SwiftUI
 import UniformTypeIdentifiers
 import KeycoveCore
 
-/// The sheets the editor opens from its fields.
 enum EditorSheet: Identifiable {
     case kind, field, app
 
@@ -15,20 +14,16 @@ enum EditorSheet: Identifiable {
     }
 }
 
-/// Key files bigger than this are refused, as in the library.
+/// Same limit as the core.
 private let maxKeyFile = 1024 * 1024
 
-/// The editor for every kind, driven by the kind's `EditorField`s as the desktop's form is:
-/// a new item of `kind` when `id` is nil, otherwise the saved item.
+/// A new item of `kind` when `id` is nil, otherwise edits the saved item.
 @MainActor
 struct ItemEditorScreen: View {
     let id: String?
     let kind: String?
-    /// A new login joins this site's: its name and address come filled in.
     var site: String? = nil
-    /// A new item started from a tag's list: it carries the tag.
     var tag: String? = nil
-    /// A new item started from Favorites: it starts as one.
     var favorite = false
 
     @EnvironmentObject private var session: Session
@@ -82,7 +77,7 @@ struct ItemEditorScreen: View {
                     AddAppSheet(platforms: model.platforms, linked: model.form?.apps ?? []) { link in
                         if var next = model.form {
                             next.apps.append(link)
-                            // A login without a title yet takes the app's name, as one saved in that app does.
+                            // An untitled login takes the app's name, as when saved from that app.
                             if next.title.trimmingCharacters(in: .whitespaces).isEmpty, !link.name.isEmpty {
                                 next.title = link.name
                             }
@@ -120,10 +115,10 @@ struct ItemEditorScreen: View {
         if model.dirty { confirmDiscard = true } else { router.pop() }
     }
 
-    /// Saving failed on a text field of the form: it shows the words itself, so the banner doesn't repeat them.
+    /// True when the failed field shows the error itself, so the banner doesn't repeat it.
     private func marksField(_ info: KindInfo) -> Bool {
         guard let key = model.problemKey else { return false }
-        // The addresses and the choices have no text field of their own (`FormRow`).
+        // Addresses and choices have no text field of their own (`FormRow`).
         return key != "url" && info.fields.contains { $0.key == key && $0.style != "choice" }
     }
 
@@ -131,7 +126,6 @@ struct ItemEditorScreen: View {
         ScrollViewReader { proxy in
             editorScroll(form: form, info: info)
                 .onChangeCompat(of: model.problemKey) { _, key in
-                    // The field saving failed on comes into view (its row's id, see `EditorFields`).
                     guard let key, info.fields.contains(where: { $0.key == key }) else { return }
                     withAnimation { proxy.scrollTo("\(form.kind).\(key)", anchor: .center) }
                 }
@@ -179,7 +173,6 @@ struct ItemEditorScreen: View {
         if id == nil { router.replaceTop(with: .detail(saved)) } else { router.pop() }
     }
 
-    /// Reads a key or certificate file into the field it was picked for.
     private func load(file url: URL, into key: String) async {
         let opened = url.startAccessingSecurityScopedResource()
         defer { if opened { url.stopAccessingSecurityScopedResource() } }
@@ -205,7 +198,6 @@ struct ItemEditorScreen: View {
     }
 }
 
-/// What a new item is: its kind's glyph and name; a tap brings up every kind in a sheet.
 private struct KindButton: View {
     let info: KindInfo
     let action: () -> Void

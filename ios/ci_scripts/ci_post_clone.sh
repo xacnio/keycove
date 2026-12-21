@@ -1,11 +1,8 @@
 #!/bin/sh
-# Xcode Cloud runs this after cloning, before it opens the project. The Xcode project is not in git (XcodeGen writes
-# it from project.yml) and the Rust vault is built here, so both have to happen first.
-#
-# Secrets come from the workflow's environment variables (set them as "Secret" in App Store Connect › Xcode Cloud):
+# Xcode Cloud post-clone: generate the Xcode project (XcodeGen) and build the Rust vault.
+# Secret env vars (App Store Connect › Xcode Cloud):
 #   KEYCOVE_GOOGLE_CLIENT_ID, KEYCOVE_GOOGLE_CLIENT_SECRET, KEYCOVE_CLOUDKIT_API_TOKEN  read by keycove-drive's build.rs
-#   GOOGLE_IOS_CLIENT_ID_PREFIX                                                          Google sign-in on iOS
-#   KEYCOVE_CLOUDKIT_ENV (optional, default production)
+#   GOOGLE_IOS_CLIENT_ID_PREFIX (Google sign-in), KEYCOVE_CLOUDKIT_ENV (optional, default production)
 set -eu
 cd "$CI_PRIMARY_REPOSITORY_PATH"
 

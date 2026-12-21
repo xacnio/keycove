@@ -1,9 +1,4 @@
-//! Setting up this device from a vault the user already has on another device.
-//!
-//! Sign in to the sync provider (Google Drive or iCloud), find the newest sealed snapshot there,
-//! then open it here with the master password and the Secret Key from the Emergency Kit. Neither
-//! ever leaves this computer; the snapshot is useless without both. A backup file from Settings
-//! works the same way, without the cloud.
+//! Sets up this device from an existing vault in the sync account or a backup file.
 
 use keycove_i18n::{t, tr};
 use super::{Keycove, Phase, card};
@@ -24,31 +19,27 @@ use keycove_sync::{Provider, Store};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// The vaults to set this device up from: every vault in the account (newest first) that no
-/// profile here holds yet, or a backup file. With more than one, the user picks one; it is tried
-/// first and the others after it, so the first the typed credentials open is used, as on the phones.
+/// Vaults no profile here holds, newest first. The picked one is tried first, then the rest.
 pub(super) struct Found {
-    /// Each vault's newest copy, and whether it is protected by a Secret Key as well.
     candidates: Vec<Candidate>,
-    /// The picked one, an index into `candidates` (the newest until the user picks another).
+    /// Index into `candidates`; defaults to the newest.
     chosen: usize,
 }
 
 pub(super) struct Candidate {
     needs_secret_key: bool,
     snapshot: Vec<u8>,
-    /// How many devices sync it; 0 for a backup file.
+    /// 0 for a backup file.
     devices: usize,
-    /// Its profile's name, masked ("K•••••l"); `None` without a label file.
+    /// Masked ("K•••••l"); `None` without a label file.
     label: Option<String>,
-    /// Its profile's colour (0xRRGGBB).
+    /// 0xRRGGBB.
     color: Option<u32>,
-    /// When its newest copy was uploaded (ms since the Unix epoch); `None` for a backup file.
+    /// ms since the Unix epoch; `None` for a backup file.
     synced_at: Option<i64>,
 }
 
 impl Candidate {
-    /// A backup file.
     fn of(snapshot: Vec<u8>) -> Candidate {
         Candidate {
             needs_secret_key: keycove_core::vault::sync::snapshot_needs_secret_key(&snapshot).unwrap_or(true),
@@ -60,7 +51,6 @@ impl Candidate {
         }
     }
 
-    /// A vault in the synced account.
     fn synced(found: keycove_sync::engine::Found) -> Candidate {
         Candidate {
             needs_secret_key: found.needs_secret_key,
@@ -82,20 +72,19 @@ impl Found {
         &self.candidates[self.chosen]
     }
 
-    /// Whether any of the vaults takes a Secret Key (the field exists then; it is shown while the
-    /// picked one takes it).
+    /// The field exists if any vault needs a key; it is shown while the picked one does.
     fn any_needs_secret_key(&self) -> bool {
         self.candidates.iter().any(|candidate| candidate.needs_secret_key)
     }
 
-    /// The order the credentials are tried in: the picked vault, then the others, newest first.
+    /// The picked vault, then the others, newest first.
     fn order(&self) -> impl Iterator<Item = &Candidate> {
         std::iter::once(self.chosen())
             .chain(self.candidates.iter().enumerate().filter(|(index, _)| *index != self.chosen).map(|(_, candidate)| candidate))
     }
 }
 
-/// A UTC RFC 3339 time (`2026-12-18T03:21:56.599Z`, or with an offset) as ms since the Unix epoch.
+/// UTC RFC 3339 (`2026-12-18T03:21:56.599Z`, or with an offset) to ms since the Unix epoch.
 fn rfc3339_ms(text: &str) -> Option<i64> {
     let text = text.trim();
     let number = |range: std::ops::Range<usize>| text.get(range)?.parse::<i64>().ok();
@@ -126,7 +115,7 @@ fn rfc3339_ms(text: &str) -> Option<i64> {
             sign * (hours.parse::<i64>().ok()? * 60 + minutes.parse::<i64>().ok()?)
         }
     };
-    // Days since 1970-01-01 (Howard Hinnant's days_from_civil).
+    // Howard Hinnant's days_from_civil.
     let y = if month <= 2 { year - 1 } else { year };
     let era = y.div_euclid(400);
     let yoe = y - era * 400;
@@ -135,10 +124,9 @@ fn rfc3339_ms(text: &str) -> Option<i64> {
     Some((((days * 24 + hour) * 60 + minute - offset) * 60 + second) * 1000 + ms)
 }
 
-// Lives once, briefly, on the setup screen.
+// Single and short-lived, so the large variant is fine.
 #[allow(clippy::large_enum_variant)]
 pub(super) enum Stage {
-    /// Waiting for the user to start (or finish) the sign-in.
     SignIn { cancel: Option<Arc<AtomicBool>> },
     Found {
         /// `None` when restoring from a backup file.
@@ -147,7 +135,7 @@ pub(super) enum Stage {
         /// The synced account, or the backup file's name.
         origin: String,
         password: Entity<SecureInput>,
-        /// Shown only for a two-secret vault; a password-only vault has none.
+        /// `None` for a password-only vault.
         secret_key: Option<Entity<InputState>>,
     },
 }
@@ -172,10 +160,10 @@ impl Keycove {
         self.error = None;
         cx.notify();
         let (url_sender, url) = futures::channel::oneshot::channel::<String>();
-        // The vaults this device's other profiles already have are not offered again.
+        // Vaults held by other profiles here are not offered again.
         let siblings = store::sibling_vaults();
         let work = cx.background_executor().spawn(async move {
-            // `Err(None)`: cancelled, nothing to say.
+            // `Err(None)`: cancelled, nothing to report.
             type Outcome = Result<(Box<dyn Store>, Option<Found>), Option<String>>;
             let mut remote = provider
                 .sign_in(
@@ -188,8 +176,7 @@ impl Keycove {
                     AuthError::Cancelled => None,
                     other => Some(other.to_string()),
                 })?;
-            // Every vault in the account no profile here holds yet, the most recently synced first:
-            // the credentials typed next pick the one they open.
+            // Newest first; the typed credentials decide which one opens.
             let found: Vec<_> = keycove_sync::engine::find_vaults(remote.as_mut())
                 .map_err(|error| Some(error.to_string()))?
                 .into_iter()
@@ -242,7 +229,6 @@ impl Keycove {
     ) {
         self._subscriptions.clear();
         let password = self.password_field(t("Master password"), window, cx, Self::join);
-        // Made when any of the vaults takes a key; shown (and focused first) while the picked one does.
         let secret_key = found
             .any_needs_secret_key()
             .then(|| cx.new(|cx| InputState::new(window, cx).placeholder(t("Secret Key: K1-XXXX-XXXX-…"))));
@@ -298,7 +284,6 @@ impl Keycove {
         .detach();
     }
 
-    /// Picks the vault tried first.
     fn choose_join_vault(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy {
             return;
@@ -352,8 +337,7 @@ impl Keycove {
         if password.read(cx).is_empty() {
             return;
         }
-        // The picked vault decides: a two-secret one needs a key that parses. For a password-only
-        // one the field is hidden; a key typed there earlier still lets the others be tried as well.
+        // Password-only pick hides the field; a key typed earlier still tries the others.
         let typed_key = secret_key.as_ref().map(|field| field.read(cx).value());
         let key = match typed_key.map(|typed| AccountSecretKey::parse(&typed)) {
             Some(Ok(key)) => Some(key),
@@ -375,8 +359,7 @@ impl Keycove {
             let (result, key) = cx
                 .background_executor()
                 .spawn(async move {
-                    // The picked vault, then the others: the first these credentials open; wrong for
-                    // all of them: wrong credentials.
+                    // The first vault the credentials open wins; none means wrong credentials.
                     let result = typed
                         .attempt(|password| {
                             let mut result = Err(CoreError::WrongCredentials);
@@ -394,7 +377,7 @@ impl Keycove {
                             result
                         })
                         .map(|(mut vault, old_reading)| {
-                            // Made with the old reading of the keys: the typed password from now on.
+                            // Opened with the legacy key reading: rewrap under the typed password.
                             if old_reading {
                                 let _ = vault.change_password_opt(&typed.text, key.as_ref());
                             }
@@ -590,7 +573,6 @@ impl Keycove {
         }
     }
 
-    /// The vaults of the account to pick from, when it holds more than one.
     fn render_join_picker(&self, found: &Found, cx: &mut Context<Self>) -> AnyElement {
         let rows = found.candidates.iter().enumerate().map(|(index, candidate)| {
             let on = index == found.chosen;

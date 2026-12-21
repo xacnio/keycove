@@ -70,10 +70,6 @@ import uniffi.keycove_mobile.PlatformInfo
 import uniffi.keycove_mobile.checkCustomField
 import uniffi.keycove_mobile.queryMatches
 
-/**
- * The editor's text field: label and hint, an eye for secrets, mono text, several lines, and
- * room for its own buttons ([actions]) after the eye.
- */
 @Composable
 internal fun EditField(
     value: String,
@@ -142,7 +138,6 @@ internal fun EditField(
     )
 }
 
-/** A text button with an icon, for the small actions under a field. */
 @Composable
 internal fun SmallAction(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Row(
@@ -159,13 +154,11 @@ internal fun SmallAction(text: String, icon: androidx.compose.ui.graphics.vector
     }
 }
 
-/** A short explanation under a control. */
 @Composable
 internal fun Hint(text: String, color: androidx.compose.ui.graphics.Color = Palette.Mute) {
     Text(text, color = color, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 4.dp))
 }
 
-/** The placeholder for a custom field's value, by its kind. */
 @Composable
 private fun valueHint(kind: String): String = when (kind) {
     "hidden" -> stringResource(R.string.itm_value_hidden)
@@ -177,7 +170,6 @@ private fun valueHint(kind: String): String = when (kind) {
     else -> stringResource(R.string.itm_value)
 }
 
-/** The person's own fields: name and value each, reordered with the arrows. */
 @Composable
 internal fun CustomFieldsEditor(
     fields: List<CustomFieldInput>,
@@ -212,7 +204,7 @@ internal fun CustomFieldsEditor(
                             field.name, { update(field.copy(name = it)) }, stringResource(R.string.itm_field_name),
                             capitalization = KeyboardCapitalization.Sentences,
                         )
-                        // The library's words, the same text saving would refuse the field with.
+                        // Same text saving would refuse the field with.
                         val problem = remember(field.kind, field.name, field.value) {
                             if (field.value.isBlank()) null else checkCustomField(field.kind, field.name, field.value)
                         }
@@ -237,7 +229,6 @@ internal fun CustomFieldsEditor(
     }
 }
 
-/** The "add a field" sheet's list of kinds. */
 @Composable
 internal fun FieldKindPicker(kinds: List<FieldKindInfo>, onPick: (FieldKindInfo) -> Unit) {
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp)) {
@@ -265,13 +256,12 @@ internal fun FieldKindPicker(kinds: List<FieldKindInfo>, onPick: (FieldKindInfo)
     }
 }
 
-/** Tags as chips, with a field to add more and the vault's other tags as suggestions. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun TagsEditor(tags: List<String>, known: List<String>, onChange: (List<String>) -> Unit) {
     var typed by rememberSaveable { mutableStateOf("") }
     fun add(tag: String) {
-        // Cleaned as the library keeps it: `Work / Servers` becomes `Work/Servers`.
+        // `Work / Servers` becomes `Work/Servers`.
         val clean = cleanTag(tag.trim().removePrefix("#"))
         if (clean.isNotEmpty() && tags.none { it.equals(clean, ignoreCase = true) }) onChange(tags + clean)
         typed = ""
@@ -317,16 +307,13 @@ internal fun TagsEditor(tags: List<String>, known: List<String>, onChange: (List
     }
 }
 
-/**
- * The renewal reminder: off, or every so many days (the library's choices). Every kind has it;
- * changing the password starts the count again.
- */
+/** Off or every N days. Changing the password restarts the count. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun RenewalChoice(days: UInt?, onChange: (UInt?) -> Unit) {
     val choices = remember { renewalChoices() }
     val context = LocalContext.current
-    // The first reminder set while renewal notifications are on: Android 13+ asks to allow them.
+    // Android 13+ asks for notification permission on the first reminder.
     val ask = rememberNotificationAsk()
     fun choose(every: UInt?) {
         onChange(every)
@@ -336,7 +323,7 @@ internal fun RenewalChoice(days: UInt?, onChange: (UInt?) -> Unit) {
         SectionLabel(stringResource(R.string.renewal), Modifier.padding(top = 4.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             ChoiceChip(stringResource(R.string.renewal_off), days == null, { choose(null) })
-            // A value set elsewhere that is not one of the choices still shows, chosen.
+            // A value set elsewhere that isn't a choice still shows, selected.
             (choices + listOfNotNull(days?.takeIf { it !in choices })).forEach { every ->
                 ChoiceChip(stringResource(R.string.renewal_every, every.toInt()), days == every, { choose(every) })
             }
@@ -345,7 +332,6 @@ internal fun RenewalChoice(days: UInt?, onChange: (UInt?) -> Unit) {
     }
 }
 
-/** A login's app links: listed, removed with the cross; added in a sheet. */
 @Composable
 internal fun AppsEditor(apps: List<AppLinkInput>, platforms: List<PlatformInfo>, onChange: (List<AppLinkInput>) -> Unit, onAdd: () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -376,7 +362,6 @@ internal fun AppsEditor(apps: List<AppLinkInput>, platforms: List<PlatformInfo>,
     }
 }
 
-/** The sheet that adds an app link: platform, its app ID, a window title (desktop), a name. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AddAppForm(platforms: List<PlatformInfo>, onAdd: (AppLinkInput) -> Unit) {

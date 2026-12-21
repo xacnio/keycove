@@ -1,10 +1,6 @@
 import SwiftUI
 import KeycoveCore
 
-// The boxes of home: category tiles, the kind picker and the sheets that hold them.
-// (Android's `home/Grid.kt` and `home/AddSheet.kt`.)
-
-/// One box in a grid: a plain icon, a label and, when it has one, a count.
 struct HomeTile: Identifiable {
     let key: String
     let symbol: String
@@ -17,8 +13,7 @@ struct HomeTile: Identifiable {
     var id: String { key }
 }
 
-/// The box itself; the home's categories, the category sheet and the kind pickers all use it. Quiet on purpose: one tone
-/// for every icon, the accent only on the chosen box.
+/// Quiet on purpose: one tone for every icon, the accent only on the chosen box.
 struct HomeTileView: View {
     let tile: HomeTile
     @Environment(\.look) private var look
@@ -63,8 +58,6 @@ struct HomeTileView: View {
     }
 }
 
-/// A place in the vault as a low, wide tile (home's categories): its icon, its name on one line, its count at the end.
-/// Plain icon in the dim tone, the accent only on the chosen tile.
 struct HomeCompactTileView: View {
     let tile: HomeTile
     @Environment(\.look) private var look
@@ -107,8 +100,6 @@ struct HomeCompactTileView: View {
     }
 }
 
-/// Tiles in rows of three (two with a large text size); every box in a row is as tall as the tallest. `compact`: the low,
-/// wide tiles of home's categories, two across (three where there is room, one at the largest text sizes).
 struct HomeTileGrid: View {
     let tiles: [HomeTile]
     var compact = false
@@ -116,7 +107,7 @@ struct HomeTileGrid: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.inSidebar) private var inSidebar
 
-    /// Three across (two with a large text size); four where there is room: a wide sheet on an iPad, not its narrow sidebar.
+    /// Four with room: a wide iPad sheet, not its narrow sidebar.
     private var columns: Int {
         let roomy = sizeClass == .regular && !inSidebar
         if compact {
@@ -153,21 +144,18 @@ struct HomeTileGrid: View {
     }
 }
 
-/// Every kind a new item can be, everyday ones first, then a "Technical" group. `first` leads its group (the list being
-/// looked at), `selected` is marked (the editor's current kind).
 struct HomeKindGrid: View {
     let onPick: (String) -> Void
     var first: String?
     var selected: String?
     var withFiles = false
-    /// Leaves out the kinds the person hid (synced with the look), each on its own; the list being looked at stays.
     var hiding = false
 
     var body: some View {
         let look = Look.shared
         let shown: (String) -> Bool = { kind in !hiding || kind == first || !look.hidesKind(kind) }
         let addable = HomeKinds.all.filter { $0.addable && shown($0.kind) }
-        // A file item is picked from storage, not typed: offered when adding, never as an editor's kind.
+        // Files are picked from storage: offered when adding, never as an editor kind.
         let file: [KindInfo] = withFiles && shown("document") ? (HomeKinds.of("document").map { [$0] } ?? []) : []
         let everyday = ordered(addable.filter { !$0.technical } + file)
         let technical = ordered(addable.filter(\.technical))
@@ -188,7 +176,6 @@ struct HomeKindGrid: View {
     }
 }
 
-/// Kind cards two across on a phone (more where there is room, one at the largest text sizes).
 struct KindCardGrid: View {
     let kinds: [KindInfo]
     var selected: String?
@@ -206,20 +193,18 @@ struct KindCardGrid: View {
     }
 }
 
-/// One kind in the new-item picker, as the desktop draws it: a dark glass card with a faint accent glow at its right edge,
-/// the kind's illustration large on the right, its name in caps bottom-left and a line on what it is for under it.
 struct KindCard: View {
     let kind: KindInfo
     var selected = false
     let action: () -> Void
     @Environment(\.look) private var look
 
-    /// The illustration's asset (Assets.xcassets/Illustrations), named like the desktop's `assets/illustrations`.
+    /// Named like the desktop's `assets/illustrations`.
     static func illustration(_ kind: String) -> String {
         "illustration_" + (kind == "authenticator" ? "otp" : kind)
     }
 
-    /// A text that may not be in this build's strings yet: nil rather than its key.
+    /// nil instead of the key when this build lacks the string.
     static func text(_ key: String) -> String? {
         let value = L(key)
         return value.isEmpty || value == key ? nil : value
@@ -248,7 +233,7 @@ struct KindCard: View {
                         .multilineTextAlignment(.leading)
                 }
             }
-            // The icon's column (46 + its 14 margin + a gap) stays clear of the text.
+            // Clears the icon column (46 + 14 margin + gap).
             .padding(.leading, 14)
             .padding(.trailing, 14 + 46 + 10)
             .padding(.vertical, 12)
@@ -263,7 +248,6 @@ struct KindCard: View {
                     .padding(.trailing, 14)
                     .accessibilityHidden(true)
             }
-            // The chosen kind (the editor's switcher): a check in the corner, above the icon and clear of the text.
             .overlay(alignment: .topTrailing) {
                 if selected {
                     Image(systemName: "checkmark.circle.fill")
@@ -273,7 +257,6 @@ struct KindCard: View {
                         .padding(.top, 8)
                 }
             }
-            // A faint accent glow, strongest at the right edge where the icon sits.
             .background(
                 shape.fill(LinearGradient(
                     stops: [
@@ -294,9 +277,7 @@ struct KindCard: View {
     }
 }
 
-/// The places in the vault as tiles, in the desktop's sidebar order: All, Favorites, Authenticator, every kind with items
-/// (every kind, with "Hide empty categories" off), the
-/// protected section, the archive, the trash; then the tags as a tree.
+/// Desktop sidebar order: All, Favorites, Authenticator, kinds, protected section, archive, trash, tags.
 struct HomeCategoryGrid: View {
     let items: [Item]
     let section: HomeSectionInfo
@@ -306,20 +287,16 @@ struct HomeCategoryGrid: View {
     let onNavigate: (Route) -> Void
     var selected: String?
     @ObservedObject private var look = Look.shared
-    /// A tag's icon changed: the tags are read again (the items, and so `items`, stay the same).
     @ObservedObject private var tagIcons = HomeTagIcons.shared
-    /// Kinds with no items stay out (the appearance settings' switch, this device's).
     @AppStorage(HomeEmptyKinds.key, store: Shared.defaults) private var hideEmpty = true
-    /// The new-tag sheet is up, its name starting as this ("" or "Parent/").
     @State private var creating: String?
-    /// The tag the sheet just made: its list opens once the sheet is gone.
     @State private var made: String?
 
     var body: some View {
         let tags = HomeOverview.tags(items)
         VStack(alignment: .leading, spacing: 0) {
             HomeTileGrid(tiles: tiles(), compact: true)
-            // The heading and its + stay with no tag yet, so the first one can be made.
+            // Shown with no tags so the first one can be made.
             HomeTagsHeader { creating = "" }
                 .padding(.top, 12)
             if !tags.isEmpty {
@@ -333,7 +310,6 @@ struct HomeCategoryGrid: View {
             if let start = creating {
                 HomeNewTagSheet(start: start) { path in
                     made = path
-                    // As a rename: home's tags read again (no item changed), the vault saved and synced.
                     HomeTagIcons.shared.changed()
                     Session.shared.reload()
                 }
@@ -341,7 +317,7 @@ struct HomeCategoryGrid: View {
         }
     }
 
-    /// After the new-tag sheet is gone (opening a list while it closes would be lost): the tag just made, opened.
+    /// Opening a list while the sheet closes would be lost.
     private func openMade() {
         guard let path = made else { return }
         made = nil
@@ -349,13 +325,11 @@ struct HomeCategoryGrid: View {
     }
 
     private func tiles() -> [HomeTile] {
-        // The kinds with items, or every kind with "Hide empty categories" off.
         let groups = hideEmpty ? HomeOverview.groups(items) : HomeEmptyKinds.order
         var categories = [HomeCategory.all, HomeCategory.favorites]
         if groups.everyday.contains(HomeCategory.codes) { categories.append(HomeCategory.codes) }
         categories += groups.everyday.filter { $0 != HomeCategory.codes }
         categories += groups.technical
-        // The kinds the person hid (synced with the look) are left out, each on its own.
         categories = categories.filter { category in HomeCategory.kindOf(category).map { !look.hidesKind($0) } ?? true }
         var result: [HomeTile] = categories.map { category in
             HomeTile(
@@ -400,7 +374,6 @@ struct HomeCategoryGrid: View {
 
 // MARK: - Sheets
 
-/// A sheet's title and a line under it.
 struct HomeSheetTitle: View {
     let title: String
     var hint: String?
@@ -436,8 +409,7 @@ private struct HomeSheetBody<Content: View>: View {
     }
 }
 
-/// "New item": every kind that can be added, everyday ones first, then the technical ones. `first` (the list being looked at)
-/// leads, so adding to the open category is one tap away.
+/// `first` (the list being viewed) leads, so adding to it is one tap away.
 struct HomeAddItemSheet: View {
     var first: String?
     let onPick: (String) -> Void
@@ -454,7 +426,6 @@ struct HomeAddItemSheet: View {
     }
 }
 
-/// The editor's kind switcher: the same grid, the current kind marked.
 struct HomeKindSheet: View {
     let selected: String
     let onPick: (String) -> Void
@@ -471,7 +442,6 @@ struct HomeKindSheet: View {
     }
 }
 
-/// A list's title opens this: the home's category grid, to move to another without going back.
 struct HomeCategorySheet: View {
     let items: [Item]
     let current: String

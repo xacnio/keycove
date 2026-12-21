@@ -2,7 +2,7 @@ import XCTest
 import KeycoveCore
 @testable import Keycove
 
-/// The sync prefs from before the shared engine become its state once, and go.
+/// Legacy sync prefs migrate into the shared engine's state once.
 final class SyncKeysTests: XCTestCase {
     private final class NoLook: LookHost, @unchecked Sendable {
         func current() -> SyncLook? { nil }
@@ -38,7 +38,7 @@ final class SyncKeysTests: XCTestCase {
         let state = try XCTUnwrap(d.data(forKey: "sync_state"))
         XCTAssertEqual(SyncEngine(state: state, look: NoLook()).lastSync(), 1_797_564_116_599)
 
-        // Once: nothing left to take.
+        // Second run: nothing left to take.
         SyncKeys.migrate(d)
         XCTAssertEqual(d.data(forKey: "sync_state"), state)
     }

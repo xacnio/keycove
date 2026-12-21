@@ -40,7 +40,6 @@ import uniffi.keycove_mobile.emptyTrash
 import uniffi.keycove_mobile.trashItems
 import uniffi.keycove_mobile.trashedItems
 
-/** What a confirmation on this page is about. */
 private sealed interface Ask {
     data object PickCategory : Ask
     data class TrashCategory(val kind: String) : Ask
@@ -50,11 +49,7 @@ private sealed interface Ask {
     data object RemoveVault : Ask
 }
 
-/**
- * Settings › Manage data: clearing out in bulk, every step asked first. A whole category to the
- * trash, the trash emptied, sync stopped (or this vault's copies deleted from the provider too),
- * and the vault removed from this phone.
- */
+/** Bulk deletion; every step asks first. */
 @Composable
 internal fun ColumnScope.ManagePage(toast: (String) -> Unit) {
     val items by Session.itemList.collectAsState()
@@ -175,7 +170,6 @@ internal fun ColumnScope.ManagePage(toast: (String) -> Unit) {
     }
 }
 
-/** A question with a red button for the step and Cancel; [onConfirm] runs, then it closes. */
 @Composable
 private fun Confirm(title: String, text: String, action: String, onClose: () -> Unit, onConfirm: () -> Unit) {
     AlertDialog(
@@ -193,7 +187,6 @@ private fun Confirm(title: String, text: String, action: String, onClose: () -> 
     )
 }
 
-/** The kinds that have items, each with its count, to pick the one to move to the trash. */
 @Composable
 private fun CategoryPicker(counts: Map<String, Int>, onClose: () -> Unit, onPick: (String) -> Unit) {
     val kinds = Kinds.all.filter { (counts[it.kind] ?: 0) > 0 }

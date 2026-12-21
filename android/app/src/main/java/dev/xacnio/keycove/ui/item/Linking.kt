@@ -40,11 +40,7 @@ import uniffi.keycove_mobile.LinkCandidate
 import uniffi.keycove_mobile.linkAuthenticator
 import uniffi.keycove_mobile.linkCandidates
 
-/**
- * Linking a standalone authenticator to its login, as on desktop: the code moves into the login
- * and the authenticator goes to the trash. A login offers itself only when a matching
- * authenticator exists, or when asked. [onLinked] gets whether this item went to the trash.
- */
+/** Moves a standalone authenticator's code into its login, then trashes the authenticator. */
 @Composable
 internal fun LinkPanel(item: Item, onLinked: (trashed: Boolean) -> Unit) {
     if (item.trashed || (item.kind != "authenticator" && !(item.kind == "login" && !item.hasTotp))) return

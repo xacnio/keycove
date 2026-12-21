@@ -1,12 +1,5 @@
-//! iCloud through CloudKit Web Services, for every platform without Apple's CloudKit framework.
-//!
-//! Each file is one `KCFile` record in the person's private database, default zone: its
-//! `recordName` and `name` field are the file name, its `data` asset the sealed bytes (see
-//! `docs/sync.md`). Apple holds ciphertext only.
-//!
-//! Sign-in is Apple's web sign-in: the browser shows Apple's page and comes back to a one-shot
-//! local server with a web auth token, which is the whole session. Apple hands out a fresh token
-//! with every answer; the newest one is kept, and the app saves it again when it changed.
+//! iCloud via CloudKit Web Services: one `KCFile` record per file in the private default zone.
+//! Apple rotates the web auth token on every response; the newest one is kept.
 
 use crate::loopback::{self, Answer, param};
 use crate::{AuthError, agent, body, unmask, urlencode};
@@ -21,14 +14,11 @@ use zeroize::Zeroizing;
 const HOST: &str = "https://api.apple-cloudkit.com/database/1";
 const CONTAINER: &str = "iCloud.dev.xacnio.keycove";
 const RECORD_TYPE: &str = "KCFile";
-/// Where Apple sends the browser after sign-in: the API token's callback,
-/// `http://localhost:53682/cloudkit`.
+/// The API token's callback is `http://localhost:53682/cloudkit`.
 const CALLBACK: &str = "127.0.0.1:53682";
 const CALLBACK_PATH: &str = "/cloudkit";
-/// Apple's header carrying the next web auth token.
 const NEXT_TOKEN: &str = "X-Apple-CloudKit-Web-Auth-Token";
 
-/// Whether this build carries a CloudKit API token.
 pub(crate) fn configured() -> bool {
     !crate::CLOUDKIT_TOKEN_MASKED.is_empty()
 }
@@ -37,42 +27,38 @@ fn api_token() -> Zeroizing<String> {
     unmask(&crate::CLOUDKIT_TOKEN_PAD, &crate::CLOUDKIT_TOKEN_MASKED)
 }
 
-/// What the app keeps between runs: the web auth token.
 #[derive(Serialize, Deserialize)]
 struct Session {
     token: SecretString,
 }
 
-/// A signed-in iCloud account.
 pub struct CloudKit {
     session: Session,
     agent: ureq::Agent,
-    /// Set when Apple handed out a new token, so the caller can store it.
+    /// Apple issued a new token; the caller should store it.
     changed: bool,
 }
 
-/// Signs in to iCloud. `open_browser` gets Apple's sign-in page; the call then blocks until the
-/// browser comes back with a token that works, `cancel` is set, or five minutes pass.
+/// Blocks until a working token arrives, `cancel` is set, or five minutes pass.
 pub fn authorize(open_browser: impl FnOnce(String), cancel: &AtomicBool) -> std::result::Result<CloudKit, AuthError> {
     let sign_in = SignIn::start()?;
     open_browser(sign_in.page().to_owned());
     sign_in.finish(cancel)
 }
 
-/// An iCloud sign-in under way: Apple's page to show, and the local server on
-/// `127.0.0.1:53682` the browser comes back to. Dropping it stops the server.
+/// Dropping it stops the local server.
 pub struct SignIn {
     listener: TcpListener,
     page: String,
 }
 
 impl SignIn {
-    /// Starts the local server and asks Apple for its sign-in page. Blocks for the request.
+    /// Blocks for the request.
     pub fn start() -> std::result::Result<SignIn, AuthError> {
         if !configured() {
             return Err(AuthError::NotConfigured(Provider::ICloud));
         }
-        // Listening before the browser opens, so the redirect can't arrive first.
+        // Listen before the browser opens so the redirect can't arrive first.
         let listener = loopback::listen(CALLBACK)?;
         let (status, body) = agent()
             .get(url("/private/users/current", None))
@@ -90,13 +76,11 @@ impl SignIn {
         }
     }
 
-    /// Apple's sign-in page, to open in a browser.
     pub fn page(&self) -> &str {
         &self.page
     }
 
-    /// Blocks until the browser comes back with a token that works, `cancel` is set, or five
-    /// minutes pass.
+    /// Blocks until a working token arrives, `cancel` is set, or five minutes pass.
     pub fn finish(&self, cancel: &AtomicBool) -> std::result::Result<CloudKit, AuthError> {
         loopback::wait(&self.listener, CALLBACK_PATH, Provider::ICloud, cancel, |query| {
             let Some(token) = param(query, "ckWebAuthToken").filter(|token| !token.is_empty()) else {
@@ -105,7 +89,7 @@ impl SignIn {
             let mut store = CloudKit::new(SecretString::new(&token));
             match store.get("/private/users/current") {
                 Ok(_) => Answer::Done(Ok(store)),
-                // Not a token Apple knows: someone else's request, keep waiting.
+                // Unknown token: someone else's request, keep waiting.
                 Err(Error::SignedOut(_)) => Answer::Ignore,
                 Err(error) => Answer::Done(Err(error.into())),
             }
@@ -113,7 +97,6 @@ impl SignIn {
     }
 }
 
-/// An endpoint's URL, with the API token and, once signed in, the web auth token.
 fn url(path: &str, token: Option<&str>) -> String {
     let mut url = format!(
         "{HOST}/{CONTAINER}/{}{path}?ckAPIToken={}",
@@ -131,7 +114,6 @@ fn offline(error: impl std::fmt::Display) -> Error {
     Error::Offline(Provider::ICloud, error.to_string())
 }
 
-/// CloudKit's error codes and the HTTP status each comes with.
 fn status_of(code: &str) -> u16 {
     match code {
         "ACCESS_DENIED" => 403,
@@ -146,7 +128,6 @@ fn status_of(code: &str) -> u16 {
     }
 }
 
-/// An error answer (or a failed record), as [`Error`].
 fn failure(status: u16, code: Option<&str>, reason: Option<&str>) -> Error {
     if status == 421 || code == Some("AUTHENTICATION_REQUIRED") {
         return Error::SignedOut(Provider::ICloud);
@@ -177,7 +158,6 @@ fn api_error(status: u16, body: &[u8]) -> Error {
     }
 }
 
-/// A page of records from `records/query`, `records/lookup` or `records/modify`.
 #[derive(Deserialize)]
 struct Records {
     #[serde(default)]
@@ -250,7 +230,6 @@ fn parse<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T> {
     serde_json::from_slice(body).map_err(offline)
 }
 
-/// The only record of a lookup or modify answer, checked.
 fn single(body: &[u8]) -> Result<Record> {
     let records: Records = parse(body)?;
     records
@@ -261,10 +240,10 @@ fn single(body: &[u8]) -> Result<Record> {
         .checked()
 }
 
-/// Unix milliseconds as `2026-12-18T03:21:56.599Z`, like Drive writes its times.
+/// `2026-12-18T03:21:56.599Z`, matching Drive.
 fn rfc3339_ms(ms: i64) -> String {
     let (days, ms_of_day) = (ms.div_euclid(86_400_000), ms.rem_euclid(86_400_000));
-    // Howard Hinnant's civil_from_days: days since 1970-01-01 to a proleptic Gregorian date.
+    // Howard Hinnant's civil_from_days.
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
@@ -284,18 +263,17 @@ impl CloudKit {
         Self { session: Session { token }, agent: agent(), changed: false }
     }
 
-    /// The account a session [`Store::session`] gave earlier.
     pub fn from_session(bytes: &[u8]) -> Option<Self> {
         let session: Session = serde_json::from_slice(bytes).ok()?;
         (!session.token.is_empty()).then(|| Self::new(session.token))
     }
 
-    /// The account from a bare web auth token, as apps kept it before the session held more.
+    /// Legacy sessions that stored only the web auth token.
     pub fn from_token(token: &str) -> Option<Self> {
         (!token.is_empty()).then(|| Self::new(SecretString::new(token)))
     }
 
-    /// Sends a signed-in request, keeps the token Apple hands back and reads the answer.
+    /// Keeps the token Apple hands back.
     fn send(
         &mut self,
         request: impl FnOnce(&ureq::Agent, &str) -> std::result::Result<ureq::http::Response<ureq::Body>, ureq::Error>,
@@ -326,7 +304,7 @@ impl CloudKit {
         )
     }
 
-    /// Puts `bytes` in Apple's asset store and returns the receipt a record's `data` field takes.
+    /// Returns the receipt for a record's `data` field.
     fn upload_asset(&mut self, bytes: &[u8]) -> Result<serde_json::Value> {
         #[derive(Deserialize)]
         struct Tokens {
@@ -374,9 +352,7 @@ impl Store for CloudKit {
     fn list(&mut self, prefix: &str) -> Result<Vec<RemoteFile>> {
         let mut files = Vec::new();
         let mut marker: Option<String> = None;
-        // CloudKit caps a BEGINS_WITH filter value at 30 characters, but our prefix is
-        // `kc-<32 hex vault id>-` (36). Query with the first 30 (still unique to this vault) and
-        // keep only the records whose name matches the full prefix below.
+        // BEGINS_WITH caps values at 30 chars; `kc-<32 hex>-` is 36. Query 30, filter below.
         let query_prefix: String = prefix.chars().take(30).collect();
         loop {
             let mut request = json!({
@@ -417,7 +393,7 @@ impl Store for CloudKit {
         if (200..300).contains(&status) { Ok(body) } else { Err(api_error(status, &body)) }
     }
 
-    /// The record is named after the file, so `existing` is the same record either way.
+    /// Record is named after the file, so `existing` is unused.
     fn upload(&mut self, name: &str, _existing: Option<&str>, bytes: &[u8]) -> Result<RemoteFile> {
         let asset = self.upload_asset(bytes)?;
         let operation = json!({
@@ -452,7 +428,7 @@ impl Store for CloudKit {
         Zeroizing::new(serde_json::to_vec(&self.session).unwrap_or_default())
     }
 
-    /// Apple offers a web app no way to withdraw a token; forgetting it ends the session here.
+    /// Web apps cannot revoke a token; forgetting it ends the session.
     fn disconnect(self: Box<Self>) {}
 }
 
@@ -468,7 +444,6 @@ mod tests {
         assert_eq!(rfc3339_ms(951_782_400_000), "2000-02-29T00:00:00.000Z");
         assert_eq!(rfc3339_ms(4_102_444_799_999), "2099-12-31T23:59:59.999Z");
         assert_eq!(rfc3339_ms(-1), "1969-12-31T23:59:59.999Z");
-        // Text order is time order.
         assert!(rfc3339_ms(1_000) < rfc3339_ms(1_001));
     }
 
@@ -520,7 +495,6 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert!(matches!(api_error(503, b"<html>"), Error::Api(_, 503, _)));
-        // The message names the provider.
         let text = api_error(500, br#"{"serverErrorCode":"INTERNAL_ERROR"}"#).to_string();
         assert!(text.contains("iCloud") && !text.contains("Google"));
     }
@@ -562,15 +536,14 @@ mod tests {
         assert!(replies[3].contains("Keycove is connected to iCloud"));
     }
 
-    /// A round trip against the real service, with a web auth token from a file:
-    /// `KEYCOVE_CLOUDKIT_SESSION=<path> cargo test -p keycove-drive -- --ignored live_round_trip`.
+    /// `KEYCOVE_CLOUDKIT_SESSION=<path> cargo test -p keycove-drive -- --ignored live_round_trip`
     #[test]
     #[ignore]
     fn live_round_trip() {
         let path = std::env::var("KEYCOVE_CLOUDKIT_SESSION").expect("KEYCOVE_CLOUDKIT_SESSION");
         let token = std::fs::read_to_string(path).unwrap();
         let mut store = CloudKit::new(SecretString::new(token.trim()));
-        // Queries read an index that trails writes by a few seconds.
+        // Query indexes trail writes by a few seconds.
         let list_until = |store: &mut CloudKit, done: &dyn Fn(&[RemoteFile]) -> bool| {
             for _ in 0..30 {
                 let files = store.list("kc-test-").unwrap();

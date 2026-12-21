@@ -1,5 +1,3 @@
-//! The "Try a password" checker through the phones' API: findings, crack times, reuse.
-
 use super::serial;
 use crate::*;
 
@@ -40,7 +38,7 @@ fn the_generator_says_its_crack_time() {
     options.uppercase = false;
     options.symbols = false;
     options.lowercase = false;
-    // Four digits: 2^12.3 guesses, gone at once even online.
+    // Four digits: ~2^12.3 guesses, instant even online.
     assert_eq!(options_rating(options).crack_time, "instantly");
     assert_eq!(bits_rating(40.).crack_time, "54 seconds");
 }

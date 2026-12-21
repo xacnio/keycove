@@ -56,13 +56,10 @@ import uniffi.keycove_mobile.hostOf
 import uniffi.keycove_mobile.Item
 import uniffi.keycove_mobile.groupBySite as libraryGroupBySite
 
-/**
- * A list row once a site's logins are put together (`group_by_site` in keycove-core): an item on
- * its own, or the logins of one site. The same on iOS (`HomeSiteEntry`).
- */
+/** A row after `group_by_site`: one item or a site's logins (iOS `HomeSiteEntry`). */
 sealed interface SiteEntry {
     data class One(val item: Item) : SiteEntry
-    /** [name]: the logins' shared title ("Kick"), else the site; [logins] in the order put in. */
+    /** [name] is the logins' shared title, else the site. */
     data class Site(val site: String, val name: String, val logins: List<Item>) : SiteEntry
 }
 
@@ -71,17 +68,13 @@ private fun entries(items: List<Item>, keepSingle: Boolean): List<SiteEntry> =
         group.site?.let { SiteEntry.Site(it, group.name, group.items) } ?: SiteEntry.One(group.items.first())
     }
 
-/** The last list put together, so a list drawn again (it is, often) is not sent over again. */
+/** Caches the last grouping: lists recompose often. */
 private object LastGrouping {
     var items: List<Item>? = null
     var entries: List<SiteEntry> = emptyList()
 }
 
-/**
- * The library's grouping as the lists show it: the logins of a site that has two or more in the
- * list go under one row, which sits where its first login was, its logins in the order put in
- * (here or on the desktop); a site with one login stays a plain row.
- */
+/** Sites with 2+ logins collapse into one row at the first login's place. */
 fun groupBySite(items: List<Item>): List<SiteEntry> = synchronized(LastGrouping) {
     if (LastGrouping.items === items) return LastGrouping.entries
     entries(items, keepSingle = false).also {
@@ -90,16 +83,11 @@ fun groupBySite(items: List<Item>): List<SiteEntry> = synchronized(LastGrouping)
     }
 }
 
-/** One site's group among [logins]: its name and its logins in order (even a single login). */
 fun siteGroup(site: String, logins: List<Item>): SiteEntry.Site =
     entries(logins.filter { it.site == site }, keepSingle = true).filterIsInstance<SiteEntry.Site>().firstOrNull()
         ?: SiteEntry.Site(site, site, emptyList())
 
-/**
- * Which site groups of one list are open: kept for the session (until the vault locks), per
- * list, not synced. While a search is on, every group starts open (what was found is in sight)
- * and a tap closes it, until the search changes.
- */
+/** Open site groups per list, for the session. During a search every group starts open. */
 @Stable
 class SiteGroups internal constructor() {
     private var open by mutableStateOf<Set<String>>(emptySet())
@@ -116,7 +104,6 @@ class SiteGroups internal constructor() {
         }
     }
 
-    /** A new search opens every group again. */
     internal fun searchFor(query: String) {
         if (query == searched) return
         searched = query
@@ -124,17 +111,14 @@ class SiteGroups internal constructor() {
     }
 }
 
-/** Every list's open groups, for as long as the vault is open. */
 object SiteExpansion {
     private val lists = HashMap<String, SiteGroups>()
 
     fun of(list: String): SiteGroups = synchronized(lists) { lists.getOrPut(list) { SiteGroups() } }
 
-    /** The vault locked: every group closed again. */
     fun clear() = synchronized(lists) { lists.clear() }
 }
 
-/** The open groups of the list [list] (`all`, `tag:Work`, `search`…), searched for [query]. */
 @Composable
 fun rememberSiteGroups(list: String, query: String): SiteGroups {
     val groups = remember(list) { SiteExpansion.of(list) }
@@ -142,12 +126,7 @@ fun rememberSiteGroups(list: String, query: String): SiteGroups {
     return groups
 }
 
-/**
- * The rows of a list. With [grouped] (the "Group accounts of the same site" setting), the logins
- * of a site that has two or more here sit under one row, which opens and closes in place; each
- * login then is a row of its own a step in (open, its menu, choosing work as anywhere). [onSite]
- * opens the site's own screen (its logins as cards to copy from, star and put in order).
- */
+/** With [grouped], sites with 2+ logins collapse into one expandable row. */
 fun LazyListScope.siteRows(
     items: List<Item>,
     grouped: Boolean,
@@ -158,7 +137,7 @@ fun LazyListScope.siteRows(
     reorder: ListReorder? = null,
     onSite: (String) -> Unit,
 ) {
-    // The held row keeps its place as an empty gap (it is drawn over the list at the finger).
+    // The held row leaves an empty gap; it is drawn over the list at the finger.
     fun LazyItemScope.place(key: String): Modifier =
         if (reorder != null && reorder.held == key) Modifier.graphicsLayer { alpha = 0f } else Modifier.animateItem()
     if (!grouped) {
@@ -191,7 +170,7 @@ fun LazyListScope.siteRows(
     }
 }
 
-/** The rows [siteRows] draws for [items], as a drag in a list with its own order (Favorites, a tag) sees them. */
+/** The rows [siteRows] draws, for reordering. */
 fun reorderRows(items: List<Item>, grouped: Boolean, groups: SiteGroups, searching: Boolean): List<ReorderRow> {
     if (!grouped) return items.map { ReorderRow(it.id, listOf(it.id), item = it) }
     val rows = ArrayList<ReorderRow>()
@@ -212,7 +191,6 @@ fun reorderRows(items: List<Item>, grouped: Boolean, groups: SiteGroups, searchi
     return rows
 }
 
-/** A login's second line under its site: who it is for, and its own host when that is not the site itself. */
 private fun siteLine(item: Item, site: String): String? {
     val host = item.urls.firstOrNull()?.let(::hostOf).orEmpty().lowercase()
     return listOfNotNull(item.subtitle.ifBlank { null }, host.takeIf { it.isNotEmpty() && it != site })
@@ -220,7 +198,6 @@ private fun siteLine(item: Item, site: String): String? {
         .ifEmpty { null }
 }
 
-/** How many of [logins] are in [selection]: none, some or all. */
 internal fun groupState(logins: List<Item>, chosen: Set<String>): ToggleableState {
     val count = logins.count { it.id in chosen }
     return when (count) {
@@ -230,12 +207,6 @@ internal fun groupState(logins: List<Item>, chosen: Set<String>): ToggleableStat
     }
 }
 
-/**
- * The row of a site with two or more logins in the list: its picture (the first login's), its
- * name, how many accounts, and a chevron that turns as it opens. A tap opens or closes it; a long
- * press offers the site's own screen and choosing all its logins. While choosing, a three-way
- * mark at the end chooses (or lets go of) all of them.
- */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun SiteRow(
@@ -255,7 +226,7 @@ internal fun SiteRow(
     var menu by remember { mutableStateOf(false) }
     val ids = logins.map { it.id }
     val longPress = { if (choosing == null) menu = true else onToggle() }
-    // In a list with its own order (Favorites, a tag) the hold drags the row; let go without moving, it is this long press.
+    // In a custom-order list the hold starts a drag; released without moving, it's a long press.
     RegisterLongPress(reorder, "site:" + entry.site, longPress)
     Box(modifier.padding(vertical = 3.dp)) {
         Row(
@@ -317,7 +288,6 @@ internal fun SiteRow(
     }
 }
 
-/** A group's mark while choosing: empty, a dash when some of its logins are chosen, a check when all are. */
 @Composable
 internal fun GroupMark(state: ToggleableState) {
     val filled = state != ToggleableState.Off

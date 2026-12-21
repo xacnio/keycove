@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// The sheet the system shows when the person picks Keycove for a login field.
 struct AutofillRoot: View {
     @ObservedObject var model: AutofillModel
 
@@ -65,7 +64,6 @@ private struct Message<Actions: View>: View {
     }
 }
 
-/// Keycove is locked: the master password here, or Keycove's own window (Touch ID, a missing Secret Key).
 private struct Locked: View {
     @ObservedObject var model: AutofillModel
     let typed: Bool
@@ -146,7 +144,6 @@ private struct LoginList: View {
     }
 }
 
-/// A site asks to register a passkey: what it is for, and a button to make and keep it.
 private struct SavePasskey: View {
     @ObservedObject var model: AutofillModel
 

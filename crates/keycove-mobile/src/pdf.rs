@@ -1,21 +1,18 @@
-//! PDF files shown in the app: pages drawn in Rust (the same reader as the desktop app, so every
-//! Android version shows them alike), in the page's own colours or the dark look, with the
-//! characters and their boxes so the text can be selected and copied. The file stays in memory
-//! and is wiped when the document is dropped.
+//! PDF rendering with the desktop's reader, so every Android version renders alike. Includes char
+//! boxes for text selection. The file stays in memory and is wiped on drop.
 
 use crate::{KeycoveError, Result};
 use keycove_i18n::t;
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
-/// At most this many pages are shown.
 const MAX_PAGES: u32 = 40;
 
-/// A character on a page; its box is in fractions of the page.
+/// Box in fractions of the page.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct PdfChar {
     pub text: String,
-    /// What goes before it when copied: "", " " or a line break.
+    /// Inserted before it when copied: "", " " or a line break.
     pub before: String,
     pub left: f32,
     pub top: f32,
@@ -23,7 +20,6 @@ pub struct PdfChar {
     pub bottom: f32,
 }
 
-/// A drawn page.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct PdfPage {
     pub png: Vec<u8>,
@@ -40,7 +36,7 @@ pub struct PdfDocument {
 
 #[uniffi::export]
 impl PdfDocument {
-    /// Opens a file read with [`crate::files::read_file`]; fails when it isn't a PDF that opens.
+    /// Takes bytes from [`crate::files::read_file`]; fails if it isn't a readable PDF.
     #[uniffi::constructor]
     pub fn new(bytes: Vec<u8>) -> Result<Arc<Self>> {
         let bytes = Zeroizing::new(bytes);
@@ -49,17 +45,16 @@ impl PdfDocument {
         Ok(Arc::new(PdfDocument { bytes, pages: pages as u32 }))
     }
 
-    /// How many pages the file has.
     pub fn page_count(&self) -> u32 {
         self.pages
     }
 
-    /// How many pages are shown.
+    /// Capped at `MAX_PAGES`.
     pub fn shown_pages(&self) -> u32 {
         self.pages.min(MAX_PAGES)
     }
 
-    /// Draws a page about `width` pixels wide.
+    /// Renders a page about `width` pixels wide.
     pub fn page(&self, index: u32, width: u32, dark: bool) -> Option<PdfPage> {
         let index = index as usize;
         let (mut pages, _) = keycove_pdf::render(&self.bytes, index..index + 1, width as f32, dark)?;

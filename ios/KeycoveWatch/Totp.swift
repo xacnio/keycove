@@ -1,8 +1,7 @@
 import Foundation
 import CryptoKit
 
-/// A time-based one-time code (RFC 6238), made from the parts the iPhone's core read from the code's link, or (an older
-/// iPhone build) from the `otpauth://totp/...` link itself. The watch computes its codes itself; the vault never runs here.
+/// RFC 6238 TOTP, from the iPhone's parsed parts or (older builds) the otpauth:// link.
 struct Totp {
     enum Algorithm { case sha1, sha256, sha512 }
 
@@ -11,9 +10,8 @@ struct Totp {
     let digits: Int
     let period: Int
 
-    /// Parses `otpauth://totp/Label?secret=...&algorithm=...&digits=...&period=...`; nil when it isn't one, or when it is
-    /// one the vault's own reading refuses (`keycove_core::totp`): 6 to 10 digits, a period of 1 to 3600 seconds, SHA-1,
-    /// SHA-256 or SHA-512. (The watch has no core: the rules are kept here by hand.)
+    /// Parses otpauth://totp/...; nil unless it meets keycove_core::totp's rules, kept here by hand:
+    /// 6–10 digits, period 1–3600 s, SHA-1/256/512.
     init?(uri: String) {
         guard let components = URLComponents(string: uri.trimmingCharacters(in: .whitespaces)),
               components.scheme?.lowercased() == "otpauth",
@@ -42,8 +40,7 @@ struct Totp {
         self.period = period
     }
 
-    /// From the parts the iPhone sends (its core read them from the link): the secret in base32, `SHA1`, `SHA256` or
-    /// `SHA512`, the digits and the period; nil when they are not ones the vault takes (as for a link).
+    /// From the iPhone's parsed parts; nil when the vault wouldn't accept them.
     init?(secret encoded: String, algorithm name: String, digits: Int, period: Int) {
         guard let secret = Totp.base32(encoded), !secret.isEmpty, let algorithm = Totp.hash(named: name),
               (6...10).contains(digits), (1...3600).contains(period) else { return nil }
@@ -53,7 +50,7 @@ struct Totp {
         self.period = period
     }
 
-    /// The hash a name stands for (none: SHA-1); nil for one the vault doesn't take.
+    /// No name: SHA-1. Nil for unsupported ones.
     private static func hash(named name: String?) -> Algorithm? {
         switch name?.uppercased() {
         case nil, "SHA1": return .sha1
@@ -63,7 +60,7 @@ struct Totp {
         }
     }
 
-    /// The code at a moment, padded with zeros to its length.
+    /// Zero-padded to its length.
     func code(at date: Date) -> String {
         let counter = UInt64(max(0, date.timeIntervalSince1970)) / UInt64(period)
         var big = counter.bigEndian
@@ -85,7 +82,6 @@ struct Totp {
         return String(repeating: "0", count: max(0, digits - text.count)) + text
     }
 
-    /// Seconds until the code changes.
     func remaining(at date: Date) -> Double {
         let seconds = date.timeIntervalSince1970
         return Double(period) - seconds.truncatingRemainder(dividingBy: Double(period))
@@ -112,9 +108,8 @@ struct Totp {
     }
 }
 
-/// A code in even groups, as every app shows it (`keycove_core::totp::group_code`, kept here by hand): up to 4 digits
-/// whole; longer ones in groups of at most 4, as even as can be, the longer groups last. "123456" → "123 456",
-/// "1234567" → "123 4567", "12345678" → "1234 5678", "1234567890" → "123 456 7890".
+/// Mirrors keycove_core::totp::group_code: up to 4 digits whole, else groups of at most 4,
+/// as even as possible, longer groups last: "1234567" → "123 4567", "1234567890" → "123 456 7890".
 func groupedCode(_ code: String) -> String {
     let chars = Array(code)
     let count = chars.count

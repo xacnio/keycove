@@ -1,6 +1,4 @@
-//! What the phone app needs to draw every kind's form and detail view the way the desktop does:
-//! the kinds, the fields of each kind's editor in order, the kinds of custom fields, the
-//! platforms an app link can name.
+//! Kind and editor field metadata so the phone forms match the desktop.
 
 use crate::{kind_key, parse_kind};
 use keycove_core::apps::Platform;
@@ -9,7 +7,7 @@ use keycove_core::kinds::{self, Spec, Style};
 use keycove_core::model::{FieldKind, ItemKind};
 use keycove_i18n::t;
 
-/// Every kind, the ones a person can add first, in the order the "new item" picker shows them.
+/// Addable kinds first, in picker order.
 pub(crate) const ALL_KINDS: [ItemKind; 15] = [
     ItemKind::Login,
     ItemKind::Authenticator,
@@ -30,40 +28,34 @@ pub(crate) const ALL_KINDS: [ItemKind; 15] = [
 
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ChoiceOption {
-    /// What is stored: `ssh`, `wpa`, `no`…
+    /// Stored value: `ssh`, `wpa`, `no`…
     pub key: String,
     pub label: String,
 }
 
-/// One field of a kind's editor, in the order the desktop asks for them.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct EditorField {
-    /// Where the value goes in [`crate::items::ItemInput`]: `title`, `username`, `password`,
-    /// `url` (the `urls` list), `totp`, `backup_codes`, `notes`, `account`, `card.number`,
-    /// `card.holder`, `card.expiry`, `card.cvv`, `card.pin`, `identity.full_name`, …,
-    /// `value.<key>` (an entry of `values`).
+    /// Target in [`crate::items::ItemInput`]: `title`, `url` (the `urls` list), `card.number`,
+    /// `identity.full_name`, …, `value.<key>` (an entry of `values`).
     pub key: String,
     pub label: String,
-    /// The text in the empty field.
+    /// Placeholder.
     pub hint: String,
     /// `text`, `mono`, `secret`, `block` (several lines), `secret_block`, `choice`.
     pub style: String,
-    /// Masked until revealed (with an eye button).
+    /// Masked until revealed.
     pub hidden: bool,
     pub multiline: bool,
-    /// In the fixed-width font.
     pub mono: bool,
-    /// For `choice`: the buttons, the first is the default.
+    /// For `choice`; the first is the default.
     pub options: Vec<ChoiceOption>,
-    /// A "Generate" button (and its options) next to it: the password of every kind but a
-    /// certificate.
+    /// Shows a "Generate" button.
     pub generate: bool,
-    /// A "Load from file" button above it (PEM, key or JSON file; see `key_file_text`).
+    /// Shows "Load from file" (PEM, key or JSON; see `key_file_text`).
     pub loads_file: bool,
-    /// Shown only while the server's protocol is one of these (a database name); empty: always.
+    /// Shown only for these server protocols; empty means always.
     pub protocols: Vec<String>,
-    /// What may be typed, checked as it is typed with `card_input_ok`: `card_number`,
-    /// `card_expiry`, `card_cvv`, `card_pin`, `card_holder`; empty: anything.
+    /// Input filter checked with `card_input_ok` (`card_number`, `card_expiry`…); empty: any.
     pub input: String,
 }
 
@@ -72,44 +64,42 @@ pub struct KindInfo {
     /// `login`, `card`, `identity`, `note`, `authenticator`, `passkey`, `document`, `server`,
     /// `ssh_key`, `wallet`, `api_key`, `license`, `wifi`, `certificate`, `other`.
     pub kind: String,
-    /// One item: "Server".
+    /// Singular: "Server".
     pub name: String,
-    /// The list: "Servers".
+    /// Plural: "Servers".
     pub plural: String,
-    /// The picker's button: "Wallet".
+    /// Picker label: "Wallet".
     pub short: String,
-    /// The desktop's icon name for it (`Server`, `Terminal`, `Wallet`…).
+    /// Desktop icon name (`Server`, `Terminal`…).
     pub glyph: String,
-    /// The tile tint of a technical kind (0.0 – 1.0).
+    /// Tile tint of a technical kind, 0.0–1.0.
     pub hue: f32,
-    /// Offered in the "new item" picker (passkeys and documents are not, yet).
+    /// Offered in the "new item" picker.
     pub addable: bool,
-    /// Listed under "Technical" and kept in the protected section once there is one.
+    /// Listed under "Technical"; kept in the protected section once there is one.
     pub technical: bool,
-    /// Kept as named values (`ItemInput.values`).
+    /// Stored as named values (`ItemInput.values`).
     pub has_values: bool,
-    /// The editor's fields in order. The person's own fields go before the last one (notes),
-    /// which closes every form.
+    /// Editor fields in order. Custom fields go before the last one (notes).
     pub fields: Vec<EditorField>,
     pub uses_username: bool,
     pub uses_password: bool,
     pub uses_urls: bool,
     pub uses_totp: bool,
-    /// Saving fails without a TOTP (authenticators).
+    /// Saving fails without a TOTP.
     pub requires_totp: bool,
     pub uses_backup_codes: bool,
     pub uses_card: bool,
     pub uses_identity: bool,
     /// The "Account" field (an authenticator's subtitle).
     pub uses_account: bool,
-    /// Browser matching, the autofill switch and the app links under the website (logins).
+    /// URL matching, the autofill switch and app links (logins).
     pub uses_url_match: bool,
     pub uses_autofill: bool,
     pub uses_apps: bool,
-    /// Custom fields and notes: every kind.
     pub uses_custom_fields: bool,
     pub uses_notes: bool,
-    /// Opens in the editor (passkeys and documents are only shown).
+    /// Passkeys and documents are view-only.
     pub editable: bool,
 }
 
@@ -260,13 +250,13 @@ pub(crate) fn info_of(kind: ItemKind) -> KindInfo {
     }
 }
 
-/// Every kind, the addable ones first in the picker's order, with its editor's fields.
+/// Every kind with its editor fields, addable ones first.
 #[uniffi::export]
 pub fn kinds() -> Vec<KindInfo> {
     ALL_KINDS.into_iter().map(info_of).collect()
 }
 
-/// One kind (see [`kinds`]); `None` for a key Keycove does not know.
+/// `None` for an unknown key.
 #[uniffi::export]
 pub fn kind_info(kind: String) -> Option<KindInfo> {
     parse_kind(&kind).ok().map(info_of)
@@ -297,7 +287,7 @@ pub(crate) fn field_kind_of(key: &str) -> FieldKind {
     FieldKind::ALL.into_iter().find(|kind| field_kind_key(*kind) == key).unwrap_or_default()
 }
 
-/// The kinds of the person's own fields, in the order the "add a field" menu lists them.
+/// Custom field kinds in "add a field" menu order.
 #[uniffi::export]
 pub fn field_kinds() -> Vec<FieldKindInfo> {
     FieldKind::ALL
@@ -311,7 +301,7 @@ pub fn field_kinds() -> Vec<FieldKindInfo> {
         .collect()
 }
 
-/// What is wrong with a custom field's value for its kind (`email`, `url`, `phone`), if anything.
+/// Validation error for a custom field value (`email`, `url`, `phone`), if any.
 #[uniffi::export]
 pub fn check_field_value(kind: String, value: String) -> Option<String> {
     field_kind_of(&kind).check(&value).map(str::to_owned)
@@ -322,10 +312,10 @@ pub struct PlatformInfo {
     /// `windows`, `macos`, `linux`, `android`, `ios`.
     pub key: String,
     pub label: String,
-    /// What names an app there ("Package name") and an example ("com.discord").
+    /// Label for the app id ("Package name") and an example ("com.discord").
     pub id_label: String,
     pub id_example: String,
-    /// Desktop platforms: an app link can also name a window title.
+    /// Desktop platforms: a link can also match a window title.
     pub has_windows: bool,
 }
 
@@ -343,7 +333,7 @@ pub(crate) fn platform_of(key: &str) -> Option<Platform> {
     Platform::ALL.into_iter().find(|platform| platform_key(*platform) == key)
 }
 
-/// The platforms a login's app links can be for, in the desktop's order.
+/// Platforms an app link can target, in desktop order.
 #[uniffi::export]
 pub fn platforms() -> Vec<PlatformInfo> {
     Platform::ALL
@@ -361,7 +351,7 @@ pub fn platforms() -> Vec<PlatformInfo> {
         .collect()
 }
 
-/// The port a server protocol listens on unless told otherwise: the port field's hint.
+/// Default port for a server protocol (the port field's hint).
 #[uniffi::export]
 pub fn default_port(protocol: String) -> Option<u16> {
     kinds::default_port(&protocol)

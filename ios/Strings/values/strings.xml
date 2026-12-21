@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The iPhone's own texts: they replace the Android ones with the same name (scripts/ios_strings.py). -->
+<!-- iOS overrides of the Android strings with the same name (scripts/ios_strings.py). -->
 <resources>
     <string name="biometric_changed">Your Face ID or Touch ID changed. Unlock with your master password once; it comes back by itself.</string>
     <string name="settings_fingerprint">Face ID and Touch ID</string>

@@ -42,13 +42,11 @@ import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-/** An hour of the day as the phone shows times: "10:00", or "10:00 AM" on a 12-hour phone. */
 internal fun hourLabel(context: Context, hour: Int): String {
     val pattern = if (android.text.format.DateFormat.is24HourFormat(context)) "HH:mm" else "h:mm a"
     return LocalTime.of(hour, 0).format(DateTimeFormatter.ofPattern(pattern, Locale.getDefault()))
 }
 
-/** Android's notification settings for Keycove (where a refused permission is given again). */
 internal fun openNotificationSettings(context: Context) {
     runCatching {
         context.startActivity(
@@ -57,10 +55,7 @@ internal fun openNotificationSettings(context: Context) {
     }
 }
 
-/**
- * Asks for Android 13's notification permission; the returned function launches the request, and
- * [onAnswer] runs when it is answered. Leaving for the system's prompt is not leaving Keycove.
- */
+/** Android 13 notification permission request. The system prompt doesn't count as leaving the app. */
 @Composable
 fun rememberNotificationAsk(onAnswer: (Boolean) -> Unit = {}): () -> Unit {
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { onAnswer(it) }
@@ -71,10 +66,6 @@ fun rememberNotificationAsk(onAnswer: (Boolean) -> Unit = {}): () -> Unit {
     }
 }
 
-/**
- * Renewal notifications: on or off, and the hour they come at. While on but refused by Android
- * (the permission, or notifications turned off for Keycove), a row says so and opens the setting.
- */
 @Composable
 internal fun RenewalNotificationsGroup() {
     val context = LocalContext.current
@@ -82,7 +73,7 @@ internal fun RenewalNotificationsGroup() {
     var hour by remember { mutableIntStateOf(Renewals.hour) }
     var choosing by remember { mutableStateOf(false) }
     var allowed by remember { mutableStateOf(Renewals.allowed(context)) }
-    // Read again when the page shows (back from Android's settings).
+    // Re-read on resume (back from Android's settings).
     LifecycleResumeEffect(Unit) {
         allowed = Renewals.allowed(context)
         onPauseOrDispose { }

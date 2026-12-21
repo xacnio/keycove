@@ -1,8 +1,7 @@
 import SwiftUI
 import KeycoveCore
 
-/// What was archived: kept, but out of the lists, search, AutoFill and the audit. A row opens the item; its menu (or
-/// choosing many) brings it back with Unarchive. (Android's `ArchiveScreen`, next to the trash.)
+/// Archived items stay out of lists, search, AutoFill and the audit until unarchived.
 struct ArchiveScreen: View {
     @EnvironmentObject private var session: Session
     @StateObject private var memo = HomeListMemo()
@@ -11,7 +10,6 @@ struct ArchiveScreen: View {
     @Environment(\.look) private var look
 
     var body: some View {
-        // The library's archive, by title; asked again when the session's archive changes.
         let items = memo.output(HomeListMemo.Input(
             items: session.archived, category: HomeCategory.archive, filter: "", sort: HomeCategory.sortName, cardFilter: .all, layout: .grid
         )).shown
@@ -53,7 +51,6 @@ struct ArchiveScreen: View {
         }
         .homeChoosing(choice, shown: choice.active ? items.map(\.id) : [], archive: true)
         .homeUndoBar(item: $undo)
-        // Nothing left to choose from: choosing ends.
         .onChangeCompat(of: items.isEmpty) { _, empty in if empty { choice.end() } }
     }
 
@@ -70,7 +67,6 @@ struct ArchiveScreen: View {
         }
         .padding(.horizontal, 20).padding(.vertical, 24)
         .frame(maxWidth: .infinity)
-        // A pane of glass, so the words read on any backdrop.
         .glass(RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
         .padding(.horizontal, 4)
         .padding(.top, 48)

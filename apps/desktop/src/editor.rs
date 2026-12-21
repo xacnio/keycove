@@ -1,7 +1,5 @@
-//! Adding and editing items.
-//!
-//! The form fields are ordinary GPUI text inputs, so values typed here live in their buffers
-//! until the form closes. Only the master password has the stricter treatment.
+//! Item editor. Fields are plain GPUI inputs, so typed values live in their buffers until the
+//! form closes; only the master password gets stricter handling.
 
 use keycove_i18n::{t, tr};
 use crate::theme::{self, accent_text, DANGER, DIM, MUTE, icon, primary_button};
@@ -25,21 +23,18 @@ mod custom_fields;
 
 pub enum EditorEvent {
     Cancel,
-    /// The details travel in a cell so the receiver can take them without cloning secrets.
+    /// A cell lets the receiver take the details without cloning secrets.
     Save(Option<ItemId>, Box<Overview>, Box<RefCell<Option<Details>>>),
 }
 
-/// A field of the form: the core's parts of an item (`keycove_core::editor::Part`), each with
-/// one input here whatever the kind.
+/// One input per core part (`keycove_core::editor::Part`), whatever the kind.
 use keycove_core::editor::Part as Field;
 
-/// The spec of a kind's value, also for the username, password and address it keeps in the
-/// common fields.
+/// Also covers the username, password and address kept in the common fields.
 fn spec_of(kind: ItemKind, key: &str) -> Option<&'static kinds::Spec> {
     kinds::specs(kind).iter().find(|spec| spec.key == key)
 }
 
-/// The keys of every named value any kind has, each once.
 fn value_keys() -> Vec<&'static str> {
     let mut keys: Vec<&'static str> = Vec::new();
     for kind in crate::item_kinds::TECHNICAL {
@@ -55,7 +50,7 @@ fn value_keys() -> Vec<&'static str> {
     keys
 }
 
-/// The style a value's field has, the same in every kind that has it.
+/// Same in every kind that has the value.
 fn value_style(key: &str) -> kinds::Style {
     crate::item_kinds::TECHNICAL
         .iter()
@@ -63,7 +58,6 @@ fn value_style(key: &str) -> kinds::Style {
         .map_or(kinds::Style::Text, |spec| spec.style)
 }
 
-/// How the desktop shows each field.
 trait FieldLook: Copy {
     fn spec_in(self, kind: ItemKind) -> Option<&'static kinds::Spec>;
     fn hint_in(self, kind: ItemKind) -> &'static str;
@@ -75,7 +69,7 @@ trait FieldLook: Copy {
 }
 
 impl FieldLook for Field {
-    /// The same field can have a different label and hint for each kind.
+    /// Label and hint can differ per kind.
     fn spec_in(self, kind: ItemKind) -> Option<&'static kinds::Spec> {
         let key = match self {
             Field::Username => kinds::USERNAME,
@@ -87,7 +81,6 @@ impl FieldLook for Field {
         spec_of(kind, key)
     }
 
-    /// The text in the empty field, in a form for `kind`.
     fn hint_in(self, kind: ItemKind) -> &'static str {
         match self.spec_in(kind) {
             Some(spec) if !spec.hint.is_empty() => t(spec.hint),
@@ -169,68 +162,53 @@ impl FieldLook for Field {
 pub struct Editor {
     id: Option<ItemId>,
     kind: ItemKind,
-    /// The item being edited as it was: saving starts from it, so what the form has no field for
-    /// (an identity's extra data, a note's backup codes, unknown values) is kept.
+    /// Saving starts from this, so data the form has no field for is kept.
     original: Option<(Overview, Details)>,
     inputs: Vec<(Field, Entity<InputState>)>,
-    /// The options picked for a kind's choices: a server's protocol, a network's security.
+    /// A server's protocol, a network's security.
     choices: BTreeMap<&'static str, &'static str>,
     error: Option<SharedString>,
-    /// The title last filled in from the card number; a title typed by hand is never replaced.
+    /// A hand-typed title is never replaced.
     auto_title: Option<String>,
-    /// The card's kind and virtual flag when the person corrected what the number says.
+    /// Set when the user corrected what the number implies.
     card_kind: Option<crate::cards::Kind>,
     card_virtual: Option<bool>,
-    /// The expiry's length before the last change, to tell typing from deleting.
+    /// Tells typing from deleting.
     expiry_length: usize,
-    /// What "Generate" makes, and whether its options are showing.
     rules: PasswordRules,
-    /// The chosen symbols side by side, to edit by typing.
     symbols_input: Entity<InputState>,
     rules_open: bool,
-    /// In a window of its own (a login added from the browser): no header and no kind picker.
+    /// Own window (login added from the browser): no header, no kind picker.
     compact: bool,
-    /// How narrowly the browser matches this login's addresses.
     url_match: UrlMatch,
-    /// The browser fills this login by itself when its page opens.
     autofill: bool,
-    /// The page a login from the browser was started on, for a full-address match.
+    /// For a full-address match.
     page_url: Option<String>,
-    /// A generated password decoding into the field, and when it started.
     scramble: Option<(SecretString, Instant)>,
     _scramble_task: Option<Task<()>>,
-    /// The last password "Generate" put in the field: saved as it is, it joins the generator's history.
+    /// Saved unchanged, it joins the generator's history.
     generated: Option<SecretString>,
-    /// The vault's generator templates, offered as chips over the rules.
     templates: Vec<keycove_core::vault::prefs::GeneratorTemplate>,
-    /// Kinds the person hid from the menu; the picker leaves them out too.
     hidden_kinds: Vec<ItemKind>,
-    /// The sites the vault has logins for, offered under a new login's title.
+    /// Offered under a new login's title.
     sites: Vec<SiteChoice>,
-    /// The long choice (a server's protocol) whose options are spread open.
     open_choice: Option<&'static str>,
-    /// A new item whose kind is still to be picked: the form waits behind a grid of kinds.
     choosing_kind: bool,
-    /// The person's own fields, and whether the menu of their kinds is open.
     custom: Vec<custom_fields::CustomRow>,
     custom_serial: usize,
     field_menu: bool,
-    /// A login's apps, and the open window list or the form for adding one.
     apps: Vec<keycove_core::apps::AppLink>,
     app_windows: Option<Vec<keycove_core::apps::Focus>>,
     app_form: Option<app_links::AppForm>,
-    /// What the form held when it was first shown, to tell whether closing it loses anything.
+    /// Tells whether closing loses anything.
     baseline: Option<u64>,
-    /// The item's tags (paths like `Work/Servers`), shown as chips above the field that adds one.
+    /// Paths like `Work/Servers`.
     tags: Vec<String>,
     tag_input: Entity<InputState>,
-    /// Every tag the vault uses, offered while a tag is typed.
     known_tags: Vec<String>,
-    /// How the tags' icons are drawn (picture and colour), for their chips.
     tag_looks: crate::tag_icons::Looks,
-    /// Every how many days the item asks to be renewed; `None` while it doesn't.
+    /// `None` when off.
     renew_every: Option<u32>,
-    /// Redraws the card picture as its fields are typed.
     _subscriptions: Vec<Subscription>,
 }
 
@@ -283,7 +261,7 @@ impl Editor {
                     } else {
                         state.masked(field.masked())
                     };
-                    // Card fields only take what fits them; the rest is refused as it is typed.
+                    // Card fields reject what doesn't fit as it is typed.
                     let state = match field {
                         Field::Number => state.validate(|text, _| crate::cards::number_input_ok(text)),
                         Field::Expiry => state.validate(|text, _| crate::cards::expiry_input_ok(text)),
@@ -299,7 +277,7 @@ impl Editor {
             .collect::<Vec<(Field, Entity<InputState>)>>();
         let subscriptions = inputs
             .iter()
-            // The title too: a new login's title offers the sites it may belong to.
+            // The title too: a new login's title offers matching sites.
             .filter(|(field, _)| matches!(field, Field::Title | Field::Number | Field::Holder | Field::Expiry | Field::Url))
             .map(|(field, input)| {
                 let field = *field;
@@ -319,7 +297,7 @@ impl Editor {
             .collect::<Vec<Subscription>>();
         let tag_input = cx.new(|cx| InputState::new(window, cx).placeholder(t("Use / to nest: Work/Servers")));
         let mut subscriptions = subscriptions;
-        // A comma or Enter ends a tag: it joins the chips and the field empties for the next one.
+        // A comma or Enter ends a tag.
         subscriptions.push(cx.subscribe_in(&tag_input, window, |this: &mut Self, _, event: &InputEvent, window, cx| {
             match event {
                 InputEvent::PressEnter { .. } => this.take_typed_tags(true, window, cx),
@@ -388,34 +366,27 @@ impl Editor {
         self.hidden_kinds = kinds;
     }
 
-    /// Opens a new item on the grid of kinds rather than straight on a form.
     pub fn choose_kind(&mut self) {
         self.choosing_kind = self.id.is_none() && !self.compact;
     }
 
-    /// The vault's sites, so a new login can join one by its name instead of a typed address.
     pub fn offer_sites(&mut self, sites: Vec<SiteChoice>) {
         self.sites = sites;
     }
 
-    /// The vault's tags, suggested as one is typed.
     pub fn offer_tags(&mut self, tags: Vec<String>) {
         self.known_tags = tags;
     }
 
-    /// The tags' icons and colours (`UnlockedVault::tag_icons`, `tag_colors`), drawn on their
-    /// chips.
     pub fn offer_tag_looks(&mut self, looks: crate::tag_icons::Looks) {
         self.tag_looks = looks;
     }
 
-    /// The vault's generator templates, to apply to "Generate" in one click.
     pub fn offer_templates(&mut self, templates: Vec<keycove_core::vault::prefs::GeneratorTemplate>) {
         self.templates = templates;
     }
 
-    /// The generated password the form is saving, when the password field still holds what
-    /// "Generate" put there (so it was used): it joins the generator's history.
+    /// `Some` while the field still holds what "Generate" put there.
     pub fn used_generated(&self, cx: &gpui::App) -> Option<SecretString> {
         let generated = self.generated.as_ref()?;
         let typed = self.input(Field::Password)?.read(cx).value();
@@ -423,12 +394,11 @@ impl Editor {
         used.then(|| SecretString::new(generated.expose()))
     }
 
-    /// Starts a new item with these tags (made from a tag's list, it carries that tag).
+    /// From a tag's list, the new item carries that tag.
     pub fn preset_tags(&mut self, tags: Vec<String>) {
         self.add_tags(tags.iter().map(String::as_str));
     }
 
-    /// The first step of a new item: every kind as a card, everyday ones apart from technical.
     fn render_kind_grid(&self, cx: &mut Context<Self>) -> gpui::Div {
         let shown = |kind: &ItemKind| *kind == self.kind || !self.hidden_kinds.contains(kind);
         let everyday: Vec<ItemKind> =
@@ -448,7 +418,7 @@ impl Editor {
                         .flex_wrap()
                         .gap_x(px(8.))
                         .children(kinds.into_iter().map(|kind| self.kind_card(kind, cx)))
-                        // Empty, flat cards: the last row keeps the others' widths.
+                        // Empty flat cards keep the last row's widths.
                         .children((0..count.min(4)).map(|_| div().flex_grow().flex_basis(px(KIND_CARD)).min_w(px(KIND_CARD)).h(px(0.)))),
                 )
         };
@@ -487,9 +457,7 @@ impl Editor {
             )
     }
 
-    /// One cover card in the new-item grid: a full-bleed cover (the kind's bundled image, or an
-    /// accent wash until one is dropped into `assets/covers`) under a dark foot, with the kind's
-    /// name in large caps over it.
+    /// Bundled cover from `assets/covers`, or an accent wash, under a dark foot with the name.
     fn kind_card(&self, kind: ItemKind, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let id = crate::item_kinds::id(kind);
         let blurb = crate::item_kinds::blurb(kind);
@@ -504,7 +472,6 @@ impl Editor {
             .rounded(px(12.))
             .border_1()
             .border_color(theme::edge())
-            // A dark glass card.
             .bg(gpui::linear_gradient(
                 160.,
                 gpui::linear_color_stop(theme::sheen(0.05), 0.),
@@ -512,13 +479,11 @@ impl Editor {
             ))
             .cursor_pointer()
             .hover(|style| style.border_color(theme::ink(0.18)))
-            // A faint accent glow, strongest at the right edge where the icon sits.
             .child(div().absolute().inset_0().bg(gpui::linear_gradient(
                 90.,
                 gpui::linear_color_stop(theme::alpha(theme::accent(), 0.), 0.5),
                 gpui::linear_color_stop(theme::alpha(theme::accent(), 0.15), 1.),
             )))
-            // The kind's icon, large, on the right and vertically centred.
             .child(
                 div()
                     .absolute()
@@ -529,7 +494,6 @@ impl Editor {
                     .items_center()
                     .child(theme::illustration(id, accent_text(), 46.)),
             )
-            // The name in big caps, bottom-left, clear of the icon.
             .child(
                 div()
                     .absolute()
@@ -549,7 +513,7 @@ impl Editor {
             .on_click(cx.listener(move |this, _, window, cx| this.set_kind(kind, window, cx)))
     }
 
-    /// The sites a new login's title points at, unless its address already names one.
+    /// Unless its address already names one.
     fn site_matches(&self, cx: &Context<Self>) -> Vec<SiteChoice> {
         if self.id.is_some() || self.kind != ItemKind::Login || self.compact {
             return Vec::new();
@@ -577,7 +541,6 @@ impl Editor {
         cx.notify();
     }
 
-    /// The option picked for one of the kind's choices, or its first.
     fn choice(&self, key: &str) -> &'static str {
         if let Some(picked) = self.choices.get(key) {
             return picked;
@@ -585,7 +548,6 @@ impl Editor {
         spec_of(self.kind, key).map_or("", kinds::default_choice)
     }
 
-    /// Everything the person can change in the form, folded into one number.
     fn snapshot(&self, cx: &gpui::App) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut hash = std::collections::hash_map::DefaultHasher::new();
@@ -607,20 +569,18 @@ impl Editor {
         hash.finish()
     }
 
-    /// Whether closing the form now would lose something typed or changed in it.
     pub fn is_dirty(&self, cx: &gpui::App) -> bool {
         self.baseline.is_some_and(|baseline| baseline != self.snapshot(cx))
     }
 
     fn set_kind(&mut self, kind: ItemKind, window: &mut Window, cx: &mut Context<Self>) {
-        // Picking the kind of a new item is not an edit: the blank form of that kind is the start.
+        // Picking a new item's kind is not an edit.
         if !self.is_dirty(cx) {
             self.baseline = None;
         }
-        // What the new kind has no field for is left behind (`keycove_core::editor::switch_kind`).
+        // Fields the new kind lacks are dropped (`keycove_core::editor::switch_kind`).
         if self.id.is_none() && kind != self.kind {
             let next = form::switch_kind(&self.form(cx), kind);
-            // The tag chips stay as they are, with what is still being typed beside them.
             let tags = std::mem::take(&mut self.tags);
             self.show_form(&next, window, cx);
             self.tags = tags;
@@ -633,11 +593,9 @@ impl Editor {
         cx.notify();
     }
 
-    /// The fields the kinds share say what they hold in this kind, and a server's port shows the
-    /// protocol's own.
     fn refresh_hints(&self, window: &mut Window, cx: &mut Context<Self>) {
         let kind = self.kind;
-        // Kinds share a field per key (a private key, a password): its hint follows the kind.
+        // Kinds share a field per key; its hint follows the kind.
         let values = kinds::specs(kind).iter().map(|spec| Field::Value(spec.key));
         for field in [Field::Username, Field::Password, Field::Url].into_iter().chain(values) {
             if let Some(input) = self.input(field) {
@@ -650,14 +608,12 @@ impl Editor {
         }
     }
 
-    /// Puts the cursor in the form's first field.
     fn focus_first(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(input) = form::parts(self.kind).first().and_then(|&field| self.input(field)) {
             input.update(cx, |input, cx| input.focus(window, cx));
         }
     }
 
-    /// Puts the slash into the expiry as it is typed, and pads a single-digit month.
     fn tidy_expiry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.value(Field::Expiry, cx);
         let growing = text.len() > self.expiry_length;
@@ -668,7 +624,7 @@ impl Editor {
         }
     }
 
-    /// Names a card after its bank and program while the title is empty or still our own suggestion.
+    /// While the title is empty or still our suggestion.
     fn name_card(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.kind != ItemKind::Card {
             return;
@@ -690,7 +646,7 @@ impl Editor {
     }
 
     fn value(&self, field: Field, cx: &Context<Self>) -> String {
-        // While a generated password decodes, the field shows glyphs; the password is this.
+        // While decoding the field shows glyphs; the real password is this.
         if field == Field::Password
             && let Some((password, _)) = &self.scramble
         {
@@ -712,7 +668,6 @@ impl Editor {
         self.id = Some(id);
         let filled = form::form_of(&overview, &details);
         self.show_form(&filled, window, cx);
-        // A title that was our suggestion keeps following the number.
         let suggestion = crate::cards::suggested_title(&filled.card.number);
         if overview.kind == ItemKind::Card && suggestion.as_deref() == Some(overview.title.as_str()) {
             self.auto_title = suggestion;
@@ -724,7 +679,7 @@ impl Editor {
         self.original = Some((overview, details));
     }
 
-    /// Puts a form into the inputs and choices (the person's own fields aside).
+    /// The user's own fields are handled separately.
     fn show_form(&mut self, shown: &ItemForm, window: &mut Window, cx: &mut Context<Self>) {
         self.url_match = shown.url_match;
         self.autofill = shown.autofill;
@@ -775,8 +730,6 @@ impl Editor {
         }
     }
 
-    /// The form as filled in: the item as it was (or an empty one of the kind), with what the
-    /// inputs, choices and chips hold.
     fn form(&self, cx: &Context<Self>) -> ItemForm {
         let mut filled = match &self.original {
             Some((overview, details)) => form::form_of(overview, details),
@@ -824,7 +777,6 @@ impl Editor {
             })
             .collect();
         filled.custom_fields = self.custom_fields(cx);
-        // A tag typed but not yet ended with Enter is meant all the same.
         filled.tags = self.tags.clone();
         filled.tags.push(self.tag_input.read(cx).value().to_string());
         filled.url_match = self.url_match;
@@ -834,8 +786,7 @@ impl Editor {
         filled
     }
 
-    /// Makes a password and lets it decode into the field out of random glyphs, left to right,
-    /// as on the generator page.
+    /// Decodes into the field from random glyphs, as on the generator page.
     fn generate_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Ok(password) = generate(&self.rules) else {
             return;
@@ -863,7 +814,7 @@ impl Editor {
         self.scramble_step(window, cx);
     }
 
-    /// Shows the next frame of the decode; false once the real password is in the field.
+    /// False once the real password is in place.
     fn scramble_step(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some((password, start)) = &self.scramble else {
             return false;
@@ -890,7 +841,7 @@ impl Editor {
 
     fn set_url_match(&mut self, mode: UrlMatch, window: &mut Window, cx: &mut Context<Self>) {
         self.url_match = mode;
-        // A full-address match needs the path: take the page the login was started on.
+        // A full-address match needs the path: use the page the login started on.
         if mode == UrlMatch::Prefix
             && let Some(page) = self.page_url.clone()
         {
@@ -902,7 +853,6 @@ impl Editor {
         cx.notify();
     }
 
-    /// Domain, host or address prefix, under the website field.
     fn render_url_match(&self, cx: &mut Context<Self>) -> AnyElement {
         let url = self.value(Field::Url, cx);
         let url = url.split(',').next().unwrap_or_default().trim();
@@ -960,7 +910,7 @@ impl Editor {
             .into_any_element()
     }
 
-    /// Changes the generator's rules (keeping one kind of character on) and makes a new password.
+    /// Keeps at least one character class on.
     fn change_rules(&mut self, edit: impl FnOnce(&mut PasswordRules), window: &mut Window, cx: &mut Context<Self>) {
         let before = self.rules;
         edit(&mut self.rules);
@@ -969,7 +919,7 @@ impl Editor {
             return;
         }
         self.rules.length = PasswordRules::clamp_length(self.rules.length);
-        // Kept for the profile, so the next generator starts from them.
+        // Saved per profile so the next generator starts from them.
         if self.rules != before {
             self.rules = crate::store::save_generator_options(self.rules);
         }
@@ -977,7 +927,6 @@ impl Editor {
         cx.notify();
     }
 
-    /// Length, kinds of characters and strength, under the password field.
     fn render_rules(&self, cx: &mut Context<Self>) -> AnyElement {
         let rules = self.rules;
         let symbols = rules.symbols.then(|| {
@@ -1001,7 +950,7 @@ impl Editor {
             .into_any_element()
     }
 
-    /// The vault's templates as chips ("Custom" while the rules match none): a click applies one.
+    /// "Custom" while the rules match none.
     fn render_templates(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
         if self.templates.is_empty() {
             return None;
@@ -1083,26 +1032,22 @@ impl Editor {
             .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(crate::generator_view::crack_line(bits)))
     }
 
-    /// Demo: the generator's options open, with a password made.
     #[cfg(debug_assertions)]
     pub fn demo_rules(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.rules_open = true;
         self.generate_password(window, cx);
     }
 
-    /// Demo: matched by the full address of the page.
     #[cfg(debug_assertions)]
     pub fn demo_url_match(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.set_url_match(UrlMatch::Prefix, window, cx);
     }
 
-    /// Demo: `kind` picked in the new-item grid, as a click on its card does.
     #[cfg(debug_assertions)]
     pub fn demo_pick_kind(&mut self, kind: ItemKind, window: &mut Window, cx: &mut Context<Self>) {
         self.set_kind(kind, window, cx);
     }
 
-    /// Demo: a tag half typed, its suggestions showing.
     #[cfg(debug_assertions)]
     pub fn demo_tag_typing(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let text = text.to_owned();
@@ -1112,8 +1057,7 @@ impl Editor {
         });
     }
 
-    /// A new login for a site the vault already has (`keycove_core::editor::prefill_for_site`):
-    /// its name and address are filled in, the username is next.
+    /// Name and address prefilled (`keycove_core::editor::prefill_for_site`); username is next.
     pub fn prefill_site(&mut self, prefilled: &ItemForm, window: &mut Window, cx: &mut Context<Self>) {
         self.set(Field::Title, &prefilled.title, window, cx);
         self.set(Field::Url, &form::split_urls(&prefilled.urls).join(", "), window, cx);
@@ -1122,7 +1066,6 @@ impl Editor {
         }
     }
 
-    /// A new login for the page the browser is on, in its own small window.
     pub fn prefill_login(
         &mut self,
         title: &str,
@@ -1142,8 +1085,7 @@ impl Editor {
         }
     }
 
-    /// Saves through the one rule every app follows (`keycove_core::editor::build`): the item
-    /// starts as it was and only what the form shows is replaced.
+    /// Via `keycove_core::editor::build`: replaces only what the form shows.
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let filled = self.form(cx);
         let original = self.original.as_ref().map(|(overview, details)| (overview, details));
@@ -1155,7 +1097,6 @@ impl Editor {
         }
     }
 
-    /// What the number says about the card, with the person's corrections.
     fn card_info(&self, number: &str) -> crate::cards::Info {
         let mut info = crate::cards::lookup(number);
         info.kind = self.card_kind.or(info.kind);
@@ -1163,7 +1104,6 @@ impl Editor {
         info
     }
 
-    /// The card's kind and virtual switch, filled in from the number and open to correction.
     fn render_card_type(&self, cx: &mut Context<Self>) -> AnyElement {
         let number = zeroize::Zeroizing::new(self.value(Field::Number, cx));
         let found = crate::cards::lookup(&number);
@@ -1220,7 +1160,7 @@ impl Editor {
             .into_any_element()
     }
 
-    /// Makes a key, encrypted with the passphrase typed below it, named after the title.
+    /// Encrypted with the passphrase below, named after the title.
     fn generate_ssh_key(&mut self, kind: keycove_ssh::NewKey, window: &mut Window, cx: &mut Context<Self>) {
         let comment = keycove_ssh::comment_for(&self.value(Field::Title, cx));
         let passphrase = zeroize::Zeroizing::new(self.value(Field::Password, cx));
@@ -1235,7 +1175,6 @@ impl Editor {
         cx.notify();
     }
 
-    /// Fills a PEM or JSON field from a file: a certificate, a key, a service account.
     fn load_file(&mut self, field: Field, window: &mut Window, cx: &mut Context<Self>) {
         let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,
@@ -1265,12 +1204,11 @@ impl Editor {
         .detach();
     }
 
-    /// A kind's choice as a row of buttons: a server's protocol, a network's security.
     fn render_choice(&self, spec: &kinds::Spec, options: &'static [(&'static str, &'static str)], cx: &mut Context<Self>) -> AnyElement {
         let key = spec.key;
         let picked = self.choice(key);
         let label = div().text_size(px(11.5)).font_weight(FontWeight::MEDIUM).text_color(rgb(DIM)).child(t(spec.label));
-        // A few options sit side by side; a long list is a select that opens onto them, grouped.
+        // Up to four options side by side; longer lists become a grouped select.
         if options.len() <= 4 {
             return div()
                 .flex()
@@ -1360,8 +1298,7 @@ impl Editor {
         cx.notify();
     }
 
-    /// Turns what is typed in the tag field into chips: the parts before a comma as they are
-    /// typed, and the rest too on Enter (`all`).
+    /// Parts before a comma as typed; the rest too on Enter (`all`).
     fn take_typed_tags(&mut self, all: bool, window: &mut Window, cx: &mut Context<Self>) {
         let typed = self.tag_input.read(cx).value().to_string();
         if !all && !typed.contains(',') {
@@ -1382,14 +1319,12 @@ impl Editor {
         self.tags = keycove_core::organize::clean_tags(&all);
     }
 
-    /// A suggested tag picked: it joins the chips and the field empties.
     fn pick_tag(&mut self, tag: String, window: &mut Window, cx: &mut Context<Self>) {
         self.add_tags([tag.as_str()]);
         self.tag_input.update(cx, |input, cx| input.set_value("", window, cx));
         cx.notify();
     }
 
-    /// The tags as chips, the field that adds one, and the vault's tags that match what is typed.
     fn render_tags(&self, cx: &mut Context<Self>) -> AnyElement {
         let typed = self.tag_input.read(cx).value().trim().to_lowercase();
         let suggestions: Vec<String> = if typed.is_empty() {
@@ -1457,7 +1392,6 @@ impl Editor {
             .into_any_element()
     }
 
-    /// Off, or every so many days: when the item asks to be renewed.
     fn render_renewal(&self, cx: &mut Context<Self>) -> AnyElement {
         let choices = std::iter::once(None).chain(keycove_core::organize::RENEWAL_CHOICES.into_iter().map(Some));
         div()
@@ -1489,7 +1423,7 @@ impl Editor {
             .into_any_element()
     }
 
-    /// Shows why the form can't be saved and puts the cursor in the field it is about.
+    /// Shows the error and focuses its field.
     fn fail(&mut self, error: FormError, window: &mut Window, cx: &mut Context<Self>) {
         let input = match error.key.strip_prefix("field.").and_then(|index| index.parse::<usize>().ok()) {
             Some(index) => self.custom_value_input(index),
@@ -1503,7 +1437,6 @@ impl Editor {
     }
 }
 
-/// The fields a file can be loaded into.
 fn loads_file(kind: ItemKind, field: Field) -> bool {
     matches!(
         (kind, field),
@@ -1513,7 +1446,7 @@ fn loads_file(kind: ItemKind, field: Field) -> bool {
     )
 }
 
-/// A key or certificate file's text. A binary (DER) certificate is turned into PEM.
+/// DER certificates are converted to PEM.
 fn read_key_file(path: &std::path::Path, certificate: bool) -> Result<String, String> {
     let size = std::fs::metadata(path).map_err(|error| error.to_string())?.len();
     if size > keycove_cert::MAX_FILE {
@@ -1533,7 +1466,6 @@ impl Render for Editor {
         if self.baseline.is_none() {
             self.baseline = Some(self.snapshot(cx));
         }
-        // A new item names its kind in the header, with the way back to the grid.
         let kind_switch = (self.id.is_none() && !self.compact).then(|| {
             theme::tabbable(div().id("change-kind"))
                 .flex()
@@ -1576,7 +1508,7 @@ impl Render for Editor {
             )
         });
         let mut card_type = (self.kind == ItemKind::Card).then(|| self.render_card_type(cx));
-        // Only once the number is complete for its network, not while it is being typed.
+        // Only once the number is complete for its network.
         let number_warning = (self.kind == ItemKind::Card)
             .then(|| zeroize::Zeroizing::new(self.value(Field::Number, cx)))
             .and_then(|number| crate::cards::number_warning(&number));
@@ -1600,7 +1532,7 @@ impl Render for Editor {
                 }
                 let input = self.input(field)?.clone();
                 let mut entry = Input::new(&input).text_size(px(13.));
-                // Notes grow with their text; a fixed height lets the lines spill out.
+                // Notes grow with their text; a fixed height would let lines spill.
                 if !field.multiline() {
                     entry = entry.h(px(36.));
                 }
@@ -1652,7 +1584,7 @@ impl Render for Editor {
                                 .items_center()
                                 .gap(px(6.))
                                 .child(div().flex_1().child(entry))
-                                // A certificate's key already has its password: nothing to make up.
+                                // A certificate's key already has its password.
                                 .when(field == Field::Password && kind != ItemKind::Certificate, |row| {
                                     row.child(
                                         theme::secondary_button("generate")
@@ -1758,11 +1690,11 @@ impl Render for Editor {
                 )
             })
             .collect();
-        // The person's own fields come before the notes, which close every form.
+        // Custom fields go before the notes, which close every form.
         let mut fields = fields;
         let notes = fields.pop();
         fields.push(self.render_custom(cx));
-        // How the item is put in order, last before the notes; the small browser form leaves it out.
+        // The compact browser form leaves organizing out.
         if !self.compact {
             fields.push(self.render_tags(cx));
             fields.push(self.render_renewal(cx));
@@ -1836,22 +1768,20 @@ impl Render for Editor {
     }
 }
 
-/// A site of the vault's logins, to add a new login to.
 #[derive(Clone)]
 pub struct SiteChoice {
-    /// The registrable domain the list groups by.
+    /// Registrable domain the list groups by.
     pub site: String,
-    /// What its logins are called.
     pub name: String,
-    /// The address of one of them, for the new one.
+    /// One of its logins' addresses, for the new one.
     pub url: String,
     pub count: usize,
 }
 
-/// A kind's card in the new item grid at its narrowest; the cards share out the rest.
+/// Minimum card width; cards share the rest.
 const KIND_CARD: f32 = 210.;
 
-/// The heading a long choice's option is listed under: a protocol's use.
+/// A protocol's use.
 fn choice_group(key: &str, option: &str) -> &'static str {
     if key != "protocol" {
         return "";
@@ -1865,7 +1795,6 @@ fn choice_group(key: &str, option: &str) -> &'static str {
     }
 }
 
-/// The icon of a choice's option.
 fn choice_glyph(key: &str, option: &str) -> &'static str {
     match choice_group(key, option) {
         "Command line" => "Terminal",

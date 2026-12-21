@@ -29,11 +29,6 @@ import dev.xacnio.keycove.ui.ProfileDot
 import dev.xacnio.keycove.ui.QuietButton
 import uniffi.keycove_mobile.ProfileInfo
 
-/**
- * Settings › Profiles: the separate vaults on this phone, the open one marked. A tap on one
- * offers switching to it, its name, its colour and removing it; Add profile makes a new one
- * and runs its setup.
- */
 @Composable
 internal fun ColumnScope.ProfilesPage(toast: (String) -> Unit) {
     val list by Profiles.list.collectAsState()
@@ -58,14 +53,13 @@ internal fun ColumnScope.ProfilesPage(toast: (String) -> Unit) {
         SettingRow(stringResource(R.string.profile_add), icon = Icons.Outlined.Add, onClick = { adding = true })
     }
     editing?.let { shown ->
-        // Read again from the list, so a rename or colour shows at once.
+        // Re-read from the list so a rename or colour shows at once.
         val profile = list.firstOrNull { it.id == shown.id } ?: return@let
         ProfileDialog(profile, toast) { editing = null }
     }
     if (adding) AddProfileDialog { adding = false }
 }
 
-/** One profile: switch to it, rename it, its colour, and remove it (asked first). */
 @Composable
 private fun ProfileDialog(profile: ProfileInfo, toast: (String) -> Unit, onClose: () -> Unit) {
     var name by remember(profile.id) { mutableStateOf(profile.name) }

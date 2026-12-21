@@ -1,5 +1,4 @@
-//! The picture of a payment card: the bank's colour, a chip, the number and the network mark.
-//! Everything is drawn from the number itself (see `cards`), offline.
+//! Payment card art, derived offline from the number (see `cards`).
 
 use keycove_i18n::t;
 use crate::cards::{self, Network};
@@ -9,25 +8,23 @@ use gpui::{AnyElement, FontWeight, Hsla, Pixels, div, hsla, linear_color_stop, l
 use crate::theme::rgb;
 use crate::theme::px;
 
-/// What is printed on the card.
 pub struct Face<'a> {
     pub number: &'a str,
     pub holder: &'a str,
     pub expiry: &'a str,
-    /// Show the whole number; otherwise only its last four digits.
+    /// Otherwise only the last four digits.
     pub reveal: bool,
-    /// Used for the colour when the bank is not known.
+    /// Picks the colour when the bank is unknown.
     pub title: &'a str,
-    /// What clicking the printed values does; none for a preview.
+    /// `None` for a preview.
     pub actions: Option<FrontActions>,
-    /// Corrections to what the number says: the card's kind, and whether it is virtual.
+    /// Overrides what the number implies: kind and virtual flag.
     pub kind: Option<cards::Kind>,
     pub virtual_only: Option<bool>,
 }
 
 pub type Click = Box<dyn Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static>;
 
-/// The card front's buttons: each printed value copies itself, and the number can be shown.
 pub struct FrontActions {
     pub number: Option<Click>,
     pub holder: Option<Click>,
@@ -35,7 +32,6 @@ pub struct FrontActions {
     pub reveal: Option<AnyElement>,
 }
 
-/// A printed value that copies itself when clicked, with a copy mark appearing on hover.
 fn copyable(id: &'static str, content: impl IntoElement, on_click: Option<Click>, k: f32) -> AnyElement {
     let Some(on_click) = on_click else {
         return div().min_w_0().child(content).into_any_element();
@@ -72,15 +68,13 @@ fn white(alpha: f32) -> Hsla {
     hsla(0., 0., 1., alpha)
 }
 
-/// The card's painted background: the bank's colour (or one picked from the title) as a
-/// diagonal gradient, the same colours the phones paint (`keycove_core::tint::card_colors`).
+/// Same colours as the phones (`keycove_core::tint::card_colors`).
 fn background(issuer: Option<&str>, title: &str) -> gpui::Background {
     let colors = keycove_core::tint::card_colors(issuer, title);
     let paint = |color: u32| -> Hsla { gpui::rgb(color).into() };
     linear_gradient(135., linear_color_stop(paint(colors.top), 0.), linear_color_stop(paint(colors.bottom), 1.))
 }
 
-/// The full-size card.
 pub fn face(face: Face, width: f32) -> AnyElement {
     let FrontActions { number: copy_number, holder: copy_holder, expiry: copy_expiry, reveal } =
         face.actions.unwrap_or(FrontActions { number: None, holder: None, expiry: None, reveal: None });
@@ -131,7 +125,6 @@ pub fn face(face: Face, width: f32) -> AnyElement {
         .child(div().flex_1())
         .children(reveal);
 
-    // An expired card's date is printed in red, with the caption saying so.
     let expired = cards::expiry_of(face.expiry) == Some(cards::Expiry::Expired);
     let holder = if face.holder.is_empty() { t("FULL NAME").to_owned() } else { face.holder.to_uppercase() };
     let expiry = if face.expiry.is_empty() { t("MM/YY").to_owned() } else { face.expiry.to_owned() };
@@ -217,20 +210,17 @@ pub fn face(face: Face, width: f32) -> AnyElement {
         .into_any_element()
 }
 
-/// A secret printed on the back, with its buttons (show, copy).
 pub struct BackValue {
     pub label: &'static str,
-    /// The value, or dots while hidden.
+    /// Dots while hidden.
     pub shown: String,
     pub actions: Vec<AnyElement>,
 }
 
-/// The back of the card: magnetic stripe, signature panel with the security code, and the PIN.
 pub fn back(number: &str, title: &str, values: Vec<BackValue>, width: f32) -> AnyElement {
     let info = cards::lookup(number);
     let k = width / 360.;
     let s = move |value: f32| -> Pixels { px(value * k) };
-    // A white box holding a secret, its caption above and its buttons beside it.
     let value_box = |value: BackValue, signature: bool| {
         let code = div()
             .min_w(s(58.))
@@ -293,7 +283,6 @@ pub fn back(number: &str, title: &str, values: Vec<BackValue>, width: f32) -> An
         .flex()
         .flex_col()
         .gap(s(12.))
-        // The magnetic stripe.
         .child(div().h(s(36.)).bg(hsla(0., 0., 0.05, 0.92)))
         .child(
             div()
@@ -317,7 +306,6 @@ pub fn back(number: &str, title: &str, values: Vec<BackValue>, width: f32) -> An
         .into_any_element()
 }
 
-/// A round button on the card itself.
 pub fn card_button(id: impl Into<gpui::SharedString>, glyph: &str) -> gpui::Stateful<gpui::Div> {
     theme::tabbable(div().id(id.into()))
         .size(px(26.))
@@ -331,8 +319,7 @@ pub fn card_button(id: impl Into<gpui::SharedString>, glyph: &str) -> gpui::Stat
         .child(gpui::svg().path(format!("icons/{glyph}.svg")).size(px(14.)).text_color(white(0.85)))
 }
 
-/// A card as a square tile, the size of the list's other tiles: the bank's colours with the
-/// network's mark in the middle, so a card doesn't widen its row.
+/// Square so a card doesn't widen its row.
 pub fn square_thumbnail(issuer: Option<&str>, network: Option<Network>, title: &str, size: f32) -> AnyElement {
     div()
         .size(px(size))
@@ -349,7 +336,6 @@ pub fn square_thumbnail(issuer: Option<&str>, network: Option<Network>, title: &
         .into_any_element()
 }
 
-/// The contact chip.
 fn chip(k: f32) -> AnyElement {
     let line = || div().h(px((1. * k).max(1.))).bg(hsla(0.11, 0.35, 0.28, 0.55));
     div()
@@ -381,7 +367,6 @@ fn contactless(k: f32) -> AnyElement {
         .into_any_element()
 }
 
-/// The network's mark, drawn as a wordmark (and Mastercard's two circles).
 pub fn mark(network: Network, k: f32) -> AnyElement {
     let word = |text: &'static str, size: f32| {
         div()

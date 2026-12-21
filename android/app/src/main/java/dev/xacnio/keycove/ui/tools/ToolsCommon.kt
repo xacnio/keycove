@@ -32,14 +32,13 @@ import dev.xacnio.keycove.ui.GeistMono
 import dev.xacnio.keycove.ui.Palette
 import dev.xacnio.keycove.ui.glass
 
-/** The meter colour for a 0 – 4 strength score, as the desktop draws it. */
+/** Meter colour for a 0-4 strength score. */
 internal fun scoreColor(score: Int): Color = when {
     score <= 1 -> Palette.Danger
     score == 2 -> Palette.Warn
     else -> Palette.Success
 }
 
-/** A thin bar filled to [fraction] (0 – 1). */
 @Composable
 internal fun Meter(fraction: Float, color: Color, modifier: Modifier = Modifier) {
     Box(
@@ -58,7 +57,6 @@ internal fun Meter(fraction: Float, color: Color, modifier: Modifier = Modifier)
     }
 }
 
-/** A pill to pick one of a few values. */
 @Composable
 internal fun Choice(text: String, selected: Boolean, onClick: () -> Unit, mono: Boolean = false) {
     Box(
@@ -78,7 +76,6 @@ internal fun Choice(text: String, selected: Boolean, onClick: () -> Unit, mono: 
     }
 }
 
-/** A whole-row switch with a title and an optional hint under it. */
 @Composable
 internal fun SwitchRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit, hint: String? = null, enabled: Boolean = true) {
     Row(
@@ -108,7 +105,6 @@ internal fun SwitchRow(title: String, checked: Boolean, onChange: (Boolean) -> U
     }
 }
 
-/** A line of text in a colour: a result, a warning or an error. */
 @Composable
 internal fun Note(text: String, color: Color, icon: ImageVector? = null, modifier: Modifier = Modifier) {
     Row(
@@ -125,13 +121,11 @@ internal fun Note(text: String, color: Color, icon: ImageVector? = null, modifie
     }
 }
 
-/** A thin rule between rows of a panel. */
 @Composable
 internal fun Rule() {
     Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(1.dp).background(Palette.Line))
 }
 
-/** An outlined secondary button with an optional icon. */
 @Composable
 internal fun SecondaryButton(
     text: String,

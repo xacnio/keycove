@@ -1,5 +1,4 @@
-//! The Secret Key in the settings: shown again after the master password, for setting up
-//! another device or writing down an Emergency Kit that was lost.
+//! Settings: reveal the Secret Key again after the master password.
 
 use keycove_i18n::{t, tr};
 use super::VaultView;
@@ -12,7 +11,7 @@ use crate::theme::rgb;
 use crate::theme::px;
 use std::time::Instant;
 
-/// The key in `revealed` while the Secret Key is on show; it hides like a revealed password.
+/// `revealed` key for the Secret Key; hides like a revealed password.
 const SHOWN: &str = "secret-key";
 
 impl VaultView {

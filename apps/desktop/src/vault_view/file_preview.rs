@@ -1,7 +1,5 @@
-//! A file's contents shown in the details column: pictures, PDF pages and text. A file item shows
-//! its file as soon as it is selected; a file added to another item shows when its eye button is
-//! clicked. The bytes are decrypted in memory only and dropped when another item is selected;
-//! nothing is written to disk.
+//! In-memory file preview (images, PDF, text). Decrypted bytes never touch disk and are
+//! dropped when the selection changes.
 
 use keycove_i18n::{t, tr};
 use super::VaultView;
@@ -16,11 +14,9 @@ use std::sync::Arc;
 pub(super) enum Shown {
     Loading,
     Picture(Arc<gpui::Image>),
-    /// A PDF's pages, with their text selectable.
     Pdf(super::pdf_view::PdfView),
-    /// The text, selectable, and whether it was cut.
+    /// Selectable text, and whether it was truncated.
     Text(gpui::Entity<gpui_component::input::InputState>, bool),
-    /// Why it can't be shown here.
     Unsupported(&'static str),
 }
 
@@ -29,8 +25,7 @@ pub(super) struct FilePreview {
     pub(super) shown: Shown,
 }
 
-/// What the desktop does with a file: `keycove_core::files::kind_of`, with pictures it can't
-/// decode (HEIC, TIFF: no decoder here, unlike the phones) shown as other files.
+/// `files::kind_of`, but HEIC and TIFF count as other files: no decoder on desktop.
 enum Kind {
     Picture(ImageFormat),
     Pdf,
@@ -56,8 +51,7 @@ fn kind_of(name: &str, bytes: &[u8]) -> Kind {
     }
 }
 
-/// Whether a file of this name gets an eye button; videos and audio don't. Any other file is
-/// tried, as only its bytes tell text from the rest.
+/// No eye button for video or audio. Other files are tried: only the bytes tell text apart.
 pub(super) fn can_show(name: &str) -> bool {
     files::kind_of(name, &[]) != FileKind::Media
 }
@@ -65,7 +59,6 @@ pub(super) fn can_show(name: &str) -> bool {
 const UNREADABLE_PDF: &str = "This PDF can’t be read. It may be damaged or password-protected.";
 
 impl VaultView {
-    /// Shows a file of the selected item in the details, or hides it when it is already shown.
     pub(super) fn view_file(&mut self, file_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.file_preview.as_ref().is_some_and(|preview| preview.file_id == file_id) {
             self.file_preview = None;
@@ -76,7 +69,6 @@ impl VaultView {
         cx.notify();
     }
 
-    /// A selected file item shows its file without being asked.
     pub(super) fn load_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((id, details)) = self.details.as_ref() else {
             return;
@@ -127,7 +119,6 @@ impl VaultView {
                 cx.spawn(async move |this, cx| {
                     let (result, data) = task.await;
                     let _ = this.update(cx, |this, cx| {
-                        // Only if the same file is still waiting for it.
                         let Some(preview) = this.file_preview.as_mut().filter(|preview| preview.file_id == wanted) else {
                             return;
                         };
@@ -147,7 +138,6 @@ impl VaultView {
         self.file_preview = Some(FilePreview { file_id: file_id.to_owned(), shown });
     }
 
-    /// The shown file, as a row of the files group.
     pub(super) fn render_file_preview(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let preview = self.file_preview.as_ref()?;
         Some(match &preview.shown {
@@ -197,9 +187,8 @@ fn note(content: gpui::Div) -> AnyElement {
     div().px(px(16.)).py(px(14.)).text_size(px(12.5)).text_color(rgb(DIM)).child(content).into_any_element()
 }
 
-/// A read-only text field whose text can still be selected with the mouse and copied: the
-/// component only extends a drag selection while focused, and a disabled field doesn't take
-/// focus on its own.
+/// Read-only but selectable: the input only extends a drag selection while focused, and a
+/// disabled input can't take focus.
 pub(super) fn read_only(state: &gpui::Entity<gpui_component::input::InputState>, input: gpui_component::input::Input) -> gpui::Div {
     let state = state.clone();
     div().w_full().child(input).on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
@@ -215,7 +204,6 @@ mod tests {
     #[test]
     fn previews_only_what_the_desktop_can_draw() {
         assert!(matches!(kind_of("scan.PNG", &[]), Kind::Picture(ImageFormat::Png)));
-        // No HEIC or TIFF decoder here: offered as a file to save instead.
         assert!(matches!(kind_of("photo.heic", &[]), Kind::Other));
         assert!(matches!(kind_of("page.tiff", b"II*\0rest"), Kind::Other));
         assert!(matches!(kind_of("notes", "ünlü\n".as_bytes()), Kind::Text));

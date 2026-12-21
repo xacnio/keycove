@@ -1,7 +1,5 @@
-//! PDF pages in the details column, with their text selectable: each page is drawn to a picture,
-//! and the position and text of every character on it are read as well, so a drag over the
-//! picture selects the characters under it, like in a PDF reader. The selection is copied with
-//! Ctrl+C (Cmd+C on macOS) or the Copy button, through the clipboard protections.
+//! PDF pages rendered to images, with character positions read too so a drag selects text.
+//! Copying goes through the clipboard protections.
 
 use keycove_i18n::{t, tr};
 use super::VaultView;
@@ -13,11 +11,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// At most this many pages are drawn.
 pub(super) const MAX_PAGES: usize = 40;
 
 pub(super) struct PdfPage {
-    /// The page as printed, and in the dark look; each made when first wanted.
+    /// Printed and dark renderings, each made on first use.
     light: Option<Arc<gpui::Image>>,
     dark: Option<Arc<gpui::Image>>,
     /// Width over height.
@@ -25,26 +22,24 @@ pub(super) struct PdfPage {
     chars: Vec<keycove_pdf::Char>,
 }
 
-/// A caret position: page, and the index of the character it stands before.
+/// Caret: page, and the index of the character it precedes.
 type Spot = (usize, usize);
 
 pub(super) struct PdfView {
     pages: Vec<PdfPage>,
     total: usize,
-    /// The file, kept while shown to draw the pages in the other look when it is switched.
+    /// Kept while shown, to re-render when the look is switched.
     bytes: Arc<zeroize::Zeroizing<Vec<u8>>>,
-    /// The other look is being drawn.
     switching: bool,
     anchor: Option<Spot>,
     focus_spot: Option<Spot>,
     dragging: bool,
-    /// Where each page was last drawn, to find the character under the pointer.
+    /// Last drawn page bounds, for hit-testing the pointer.
     bounds: Rc<RefCell<Vec<Option<Bounds<Pixels>>>>>,
     focus: FocusHandle,
 }
 
-/// Draws the pages about 1400 px wide, so they stay sharp on high-DPI screens; see
-/// [`keycove_pdf::render`]. Runs off the main thread.
+/// Renders pages about 1400 px wide to stay sharp on high-DPI screens. Off the main thread.
 pub(super) fn render(bytes: &[u8], dark: bool) -> Option<(Vec<keycove_pdf::Page>, usize)> {
     keycove_pdf::render(bytes, 0..MAX_PAGES, 1400., dark)
 }
@@ -83,7 +78,6 @@ impl PdfView {
         self.pages.iter().any(|page| !page.chars.is_empty())
     }
 
-    /// The selection, ordered.
     fn range(&self) -> Option<(Spot, Spot)> {
         let (anchor, focus) = (self.anchor?, self.focus_spot?);
         (anchor != focus).then(|| if anchor < focus { (anchor, focus) } else { (focus, anchor) })
@@ -104,7 +98,7 @@ impl PdfView {
         self.text_between(((0, 0), (last, end)))
     }
 
-    /// The page under a window position, or the nearest one, and the position as fractions of it.
+    /// Page under a window position (or the nearest), and the position as fractions of it.
     fn page_at(&self, position: Point<Pixels>) -> Option<(usize, f32, f32)> {
         let bounds = self.bounds.borrow();
         let mut best: Option<(usize, f32, Bounds<Pixels>)> = None;
@@ -129,13 +123,11 @@ impl PdfView {
         (page, keycove_pdf::spot_at(&page_data.chars, page_data.ratio, x, y))
     }
 
-    /// The word around a position, for a double-click.
     fn word_at(&self, (page, at): Spot) -> (Spot, Spot) {
         let word = keycove_pdf::word_at(&self.pages[page].chars, at);
         ((page, word.start), (page, word.end))
     }
 
-    /// The line around a position, for a triple-click.
     fn line_at(&self, (page, at): Spot) -> (Spot, Spot) {
         let line = keycove_pdf::line_at(&self.pages[page].chars, at);
         ((page, line.start), (page, line.end))
@@ -226,8 +218,6 @@ impl VaultView {
         }
     }
 
-    /// Switches PDFs between the dark look and the page as printed, drawing the pages again in the
-    /// other look the first time.
     fn toggle_pdf_dark(&mut self, cx: &mut Context<Self>) {
         self.pdf_dark = !self.pdf_dark;
         let dark = self.pdf_dark;
@@ -274,7 +264,7 @@ impl VaultView {
         }
     }
 
-    /// Copies with the clipboard protections, without marking the item as used.
+    /// Copies through the clipboard protections without marking the item used.
     fn copy_plain(&mut self, text: &str, what: &str, cx: &mut Context<Self>) {
         let seconds = self.copy_and_clear(text, cx);
         self.notify_toast(tr!("{what} copied · Clipboard clears in {seconds} sec", what, seconds), cx);
@@ -283,7 +273,6 @@ impl VaultView {
     pub(super) fn render_pdf(&self, view: &PdfView, cx: &mut Context<Self>) -> AnyElement {
         let range = view.range();
         let has_text = view.has_text();
-        // In a narrow detail the buttons go under the text instead of past the edge.
         let bar = div()
             .flex()
             .flex_wrap()
@@ -324,7 +313,7 @@ impl VaultView {
         let selection = theme::alpha(theme::accent(), 0.32);
         let dark = self.pdf_dark;
         let pages = view.pages.iter().enumerate().map(|(index, page)| {
-            // The selected characters of this page, merged into one box a line.
+            // Selected characters of this page, merged into one box per line.
             let boxes = match range {
                 Some(((start_page, start), (end_page, end))) if (start_page..=end_page).contains(&index) => {
                     let from = if index == start_page { start } else { 0 };

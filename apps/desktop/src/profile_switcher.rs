@@ -1,6 +1,4 @@
-//! The active profile as a pill (its colour and name) and, on a click, the list of profiles to
-//! switch to with "Add profile" under it. Shown on the lock screen and in the sidebar once the
-//! device has more than one profile; the root view and the open vault each keep one.
+//! Profile pill and switch list, on the lock screen and sidebar when there are several profiles.
 
 use crate::theme::{self, DIM, MUTE, TEXT, icon, px, rgb};
 use gpui::prelude::*;
@@ -9,8 +7,7 @@ use keycove_core::profiles::{self, Profiles};
 use keycove_i18n::t;
 use std::time::{Duration, Instant};
 
-/// Whether the list is open, and when a press outside last closed it (that press, on the pill,
-/// must not open it again).
+/// List state. Remembers the last outside-press close so that press on the pill doesn't reopen it.
 #[derive(Default)]
 pub struct Switcher {
     open: bool,
@@ -22,7 +19,6 @@ impl Switcher {
         self.open
     }
 
-    /// Opens the list (demo screens).
     #[cfg(debug_assertions)]
     pub fn toggle(&mut self) {
         self.open = !self.open;
@@ -33,22 +29,16 @@ impl Switcher {
     }
 }
 
-/// What was picked in the list.
 pub enum Pick {
-    /// The profile to switch to.
     Profile(String),
-    /// "Add profile".
     Add,
 }
 
-/// A profile's colour, as a dot.
 pub fn dot(color: u32, size: f32) -> gpui::Div {
     div().size(px(size)).flex_shrink_0().rounded_full().bg(gpui::rgb(color & 0xFF_FFFF))
 }
 
-/// The pill and its list. `state` reaches the view's [`Switcher`]; `pick` gets what was picked.
-/// `wide` fills the width (the sidebar) instead of fitting the
-/// name (the lock screen).
+/// `wide` fills the sidebar width instead of fitting the name (lock screen).
 pub fn switcher<V: 'static>(
     key: &'static str,
     profiles: &Profiles,

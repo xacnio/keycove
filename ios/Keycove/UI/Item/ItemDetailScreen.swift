@@ -2,7 +2,6 @@ import SwiftUI
 import UniformTypeIdentifiers
 import KeycoveCore
 
-/// One item, everything about it: its rows by style, its card, code, files and history.
 @MainActor
 struct ItemDetailScreen: View {
     let id: String
@@ -88,7 +87,6 @@ struct ItemDetailScreen: View {
                         session.reload()
                         Task { await reload() }
                     }
-                    // Archive and the trash: what puts the item out of the way, in one menu.
                     Menu {
                         Button {
                             setArchived(!item.archived)
@@ -102,7 +100,7 @@ struct ItemDetailScreen: View {
                         Image(systemName: "ellipsis.circle").foregroundStyle(Palette.dim)
                     }
                     .accessibilityLabel(L("home_more"))
-                    // Passkeys and documents are only shown (the core's `KindInfo.editable`).
+                    // Passkeys and documents are view-only (core `KindInfo.editable`).
                     if KeycoveCore.kindInfo(kind: item.kind)?.editable ?? false {
                         barButton("pencil", label: L("edit"), color: look.accentText) { router.push(.edit(id)) }
                     }
@@ -140,7 +138,6 @@ struct ItemDetailScreen: View {
         }
     }
 
-    /// Into the archive or out of it; the page stays, with the archive's banner when it went in.
     private func setArchived(_ archived: Bool) {
         guard let item = full?.item else { return }
         HomeActions.setArchived(item, archived)
@@ -189,7 +186,6 @@ struct ItemDetailScreen: View {
         }
     }
 
-    /// Reads the file out of the vault; the system's "save as" picks where it goes.
     private func save(_ file: FileInfo) async {
         let target = id, fileId = file.id
         do {
@@ -215,7 +211,6 @@ struct ItemDetailScreen: View {
 
 // MARK: - The page
 
-/// What a panel of the page holds, in order.
 private enum DetailPart: Identifiable {
     case certificate(CertificateInfo)
     case field(Field)
@@ -243,12 +238,9 @@ private struct ItemDetailBody: View {
     let files: FileActions
     let onChanged: () -> Void
     let onLinked: (Bool) -> Void
-    /// A tag chip was tapped: that tag's list.
     let onTag: (String) -> Void
     let onUnarchive: () -> Void
 
-    /// The two panels of rows, in the order the core gives (`Field.panel`): values (then the one-time code, backup codes
-    /// and history) and the person's own fields; then addresses (then the app links) and notes.
     private func groups(item: Item) -> (one: [DetailPart], two: [DetailPart]) {
         let showsCard = item.kind == "card"
         let rows = full.rows.filter { !(showsCard && $0.key.hasPrefix("card.")) }
@@ -314,7 +306,6 @@ private struct ItemDetailBody: View {
         }
     }
 
-    /// "In the archive: …" with the way back out.
     private var archiveBanner: some View {
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         return HStack(alignment: .center, spacing: 10) {
@@ -332,7 +323,6 @@ private struct ItemDetailBody: View {
         let name = kind?.name ?? ""
         let line = item.kind == "authenticator" && !item.subtitle.isEmpty ? "\(name) · \(item.subtitle)" : name
         return HStack(spacing: 14) {
-            // The site's icon when it has one, as the list shows it.
             HomeItemBadge(item: item, size: 52)
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.title.trimmingCharacters(in: .whitespaces).isEmpty ? L("untitled") : item.title)

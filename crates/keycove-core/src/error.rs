@@ -2,7 +2,7 @@ use keycove_i18n::{t, tr};
 
 #[derive(Debug)]
 pub enum Error {
-    /// The master password or Secret Key is wrong (deliberately not saying which).
+    /// Wrong master password or Secret Key (deliberately not saying which).
     WrongCredentials,
     UnsupportedFormat(u32),
     Corrupt(&'static str),
@@ -16,10 +16,9 @@ pub enum Error {
     InvalidPasskey(&'static str),
     /// A file larger than [`crate::vault::files::MAX_FILE_SIZE`].
     FileTooLarge,
-    /// A new master or section password that breaks the rules (see [`crate::strength`]).
+    /// A new master or section password breaks the rules ([`crate::strength`]).
     NewPassword(crate::strength::PasswordProblem),
-    /// A timed screen capture allowance that ends in the past or too far ahead (see
-    /// [`crate::vault::screen_capture`]).
+    /// A screen capture allowance that ends in the past or too far ahead.
     InvalidAllowance,
     Crypto(keycove_crypto::Error),
     Storage(rusqlite::Error),

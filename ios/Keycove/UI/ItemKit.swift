@@ -1,8 +1,7 @@
 import SwiftUI
 import KeycoveCore
 
-// Small pieces the screens of every area share (Android's `ItemLook.kt`). Cards come from `CardArt.swift`:
-// `CardTile(colors:network:size:)`.
+// Shared item UI pieces (Android: ItemLook.kt). Cards live in CardArt.swift.
 
 /// The desktop's kind icons, by `KindInfo.glyph`.
 func glyphSymbol(_ glyph: String) -> String {
@@ -25,7 +24,6 @@ func glyphSymbol(_ glyph: String) -> String {
     }
 }
 
-/// Icons for the custom field kinds (`FieldKindInfo.key`).
 func fieldKindSymbol(_ key: String) -> String {
     switch key {
     case "hidden": return "asterisk"
@@ -38,7 +36,7 @@ func fieldKindSymbol(_ key: String) -> String {
     }
 }
 
-/// One quiet square for every item without a picture, as on the desktop: no colour per kind.
+/// Same neutral tile for every kind, as on desktop.
 private struct PlainTile<Content: View>: View {
     let size: CGFloat
     let content: Content
@@ -57,9 +55,8 @@ private struct PlainTile<Content: View>: View {
     }
 }
 
-/// The desktop's monogram: the title's first letter on a plain tile.
 struct Monogram: View {
-    /// The title's first letter or digit, as every app picks it (`Item.initial`); nil when it has none.
+    /// Item.initial; nil when the title has no letter or digit.
     let initial: String?
     let size: CGFloat
 
@@ -72,7 +69,6 @@ struct Monogram: View {
     }
 }
 
-/// A kind's icon on the same kind of tile (for the kinds kept as named values).
 struct GlyphTile: View {
     let glyph: String
     let size: CGFloat
@@ -84,8 +80,7 @@ struct GlyphTile: View {
     }
 }
 
-/// The item's picture, as on the desktop: a card's thumbnail, a kind tile, or a monogram.
-/// The vault's description of each kind, asked of it once: a list asks for it on every row it draws.
+/// Fetched once: lists would otherwise ask the vault on every row.
 enum KindInfoCache {
     private static var known: [String: KindInfo?] = [:]
     private static let lock = NSLock()
@@ -106,7 +101,7 @@ struct ItemBadge: View {
 
     var body: some View {
         if item.kind == "card", let card = item.card {
-            // The mark by the network's key (the stored name only for a network the library doesn't know).
+            // Stored name only when the library doesn't know the network.
             CardTile(colors: card.colors, network: card.networkKey ?? card.network, size: size)
         } else if let info = KindInfoCache.info(item.kind), info.hasValues || item.kind == "document" {
             GlyphTile(glyph: info.glyph, size: size)
@@ -116,7 +111,6 @@ struct ItemBadge: View {
     }
 }
 
-/// A selectable chip (choices, card type, kind picker).
 struct ChoiceChip: View {
     let text: String
     let selected: Bool
@@ -142,7 +136,6 @@ struct ChoiceChip: View {
     }
 }
 
-/// A small coloured status pill (certificate validity, key check).
 struct StatusChip: View {
     let text: String
     let color: Color
@@ -161,7 +154,6 @@ struct StatusChip: View {
     }
 }
 
-/// A coloured note across the screen (card expiry, save errors).
 struct Banner: View {
     let text: String
     let color: Color
@@ -181,7 +173,6 @@ struct Banner: View {
 
 // MARK: - Text helpers
 
-/// "3 min ago", in the device's language.
 func relativeTime(_ ms: Int64) -> String {
     let formatter = RelativeDateTimeFormatter()
     formatter.unitsStyle = .short

@@ -1,19 +1,9 @@
-//! The look's maths, the same on every platform: the accents and the colours made from them, the
-//! colour clouds behind the screens, the pictures that come with Keycove, the veil over a picture,
-//! what kind of picture a file is, and which item kinds are hidden from the lists.
-//!
-//! Each app used to keep its own copy of these tables and sums (the desktop's `theme.rs`,
-//! Android's `Look.kt`, iOS's `Look.swift`); they agreed, and this is that one copy. The colours
-//! are worked out in `f64` the way the iPhone did (it draws them unrounded); [`Rgb::hex`] rounds
-//! them to 8 bits a channel as the desktop and Android did, which gives the same `0xRRGGBB` each
-//! of them showed for every accent (pinned in the tests).
-//!
-//! What stays with each app: how the clouds are drawn (the desktop paints blurred discs, a touch
-//! softer on the light theme; the phones radial gradients) and the light theme's fixed palette.
+//! Look maths shared by every platform: accent palettes, backdrop clouds, bundled photos, the
+//! picture veil and hidden kinds. Colours are unrounded `f64`; [`Rgb::hex`] rounds to 8 bits.
 
 use crate::ItemKind;
 
-/// The accents to choose from: (settings id, colour), in the order the settings show them.
+/// (settings id, colour), in settings order.
 pub const ACCENTS: [(&str, u32); 8] = [
     ("indigo", 0x7262ff),
     ("blue", 0x3b82f6),
@@ -25,45 +15,40 @@ pub const ACCENTS: [(&str, u32); 8] = [
     ("red", 0xef4444),
 ];
 
-/// The accent a fresh install starts with (also what an unknown id shows as).
 pub const DEFAULT_ACCENT: &str = "indigo";
 
-/// The colour clouds' ids, in the order the settings show them. The first is the default.
+/// In settings order; the first is the default.
 pub const BACKDROPS: [&str; 6] = ["violet", "aurora", "ocean", "sunset", "forest", "plain"];
 
-/// The background a fresh install starts with.
 pub const DEFAULT_BACKDROP: &str = "violet";
 
-/// The pictures that come with Keycove: (settings id and file name without `.jpg`, label). Each
-/// has a light version, `<id>-light.jpg`, for the light theme ([`photo_file`]).
+/// (settings id and file name without `.jpg`, label). Each has a `<id>-light.jpg` light version.
 pub const PHOTOS: [(&str, &str); 4] = [("nebula", "Nebula"), ("ocean", "Deep sea"), ("dusk", "Dusk"), ("aurora", "Northern lights")];
 
-/// The veil a picture always had before its strength could be set, in percent.
+/// Default veil strength, percent.
 pub const DEFAULT_DIM: u8 = 50;
 
-/// The largest picture of one's own Keycove takes (the same as a synced one may be).
+/// Largest custom picture, the same as the sync limit.
 pub const MAX_PICTURE: u64 = 25 * 1024 * 1024;
 
-/// The prefix of the person's own pictures' file names (`background-<ms>.<extension>`).
+/// Custom pictures are named `background-<ms>.<extension>`.
 pub const CUSTOM_PICTURE_PREFIX: &str = "background-";
 
-/// An accent id this build knows: `id` itself, or the first accent for an unknown one (from a
-/// newer app, or damaged), as the desktop always did.
+/// `id` if known, else the first accent (from a newer app, or damaged).
 pub fn known_accent(id: &str) -> &'static str {
     ACCENTS.iter().find(|(known, _)| *known == id).map_or(ACCENTS[0].0, |(known, _)| known)
 }
 
-/// The accent's colour, `0xRRGGBB`; the first accent's for an unknown id.
+/// `0xRRGGBB`; the first accent's for an unknown id.
 pub fn accent_rgb(id: &str) -> u32 {
     ACCENTS.iter().find(|(known, _)| *known == id).map_or(ACCENTS[0].1, |(_, color)| *color)
 }
 
-/// A backdrop id this build knows: `id` itself, or the default for an unknown one.
 pub fn known_backdrop(id: &str) -> &'static str {
     BACKDROPS.iter().find(|known| **known == id).copied().unwrap_or(DEFAULT_BACKDROP)
 }
 
-/// A colour with channels from 0 to 1, unrounded.
+/// Channels 0–1, unrounded.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rgb {
     pub r: f64,
@@ -133,8 +118,7 @@ impl Hsl {
     }
 }
 
-/// A colour moved round the wheel by `hue` turns (0.07 = about 25°), its saturation by
-/// `saturation` and its lightness to `lightness(l)`, kept within range: the desktop's `shifted`.
+/// Rotates hue by `hue` turns (0.07 ≈ 25°), scales saturation, maps lightness, clamped.
 pub fn shift(color: u32, hue: f64, saturation: f64, lightness: impl Fn(f64) -> f64) -> Rgb {
     let mut hsl = Hsl::of(Rgb::from_hex(color));
     hsl.h = (hsl.h + hue * 360.).rem_euclid(360.);
@@ -143,27 +127,23 @@ pub fn shift(color: u32, hue: f64, saturation: f64, lightness: impl Fn(f64) -> f
     hsl.rgb()
 }
 
-/// The accent and the colours made from it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Palette {
     pub accent: Rgb,
-    /// Where the accent's gradient ends: a little further round the wheel.
+    /// Gradient end, a little further round the wheel.
     pub accent_end: Rgb,
-    /// Text and small icons in the accent: light enough to read on the dark theme, dark enough
-    /// on the light one.
+    /// Readable on either theme: light on dark, dark on light.
     pub accent_text: Rgb,
-    /// Under the pointer, and pressed (the desktop's buttons).
+    /// Hover and pressed (desktop buttons).
     pub accent_hover: Rgb,
     pub accent_pressed: Rgb,
-    /// The base of the clouds, from the top left: the accent greyed and dark (pale on the light
-    /// theme). The desktop's window tint behind the clouds.
+    /// Base of the clouds: the accent greyed and dark (pale on light). The desktop's window tint.
     pub glow: Rgb,
-    /// A deeper (on the light theme paler) accent for filled areas.
+    /// Deeper (paler on light) accent for filled areas.
     pub container: Rgb,
 }
 
-/// The colours of the accent `accent_id` (the first accent for an unknown one) on the dark or the
-/// light theme.
+/// Unknown ids get the first accent.
 pub fn palette(accent_id: &str, light: bool) -> Palette {
     let base = accent_rgb(accent_id);
     let shifted = |hue: f64, saturation: f64, lightness: &dyn Fn(f64) -> f64| shift(base, hue, saturation, lightness);
@@ -178,25 +158,20 @@ pub fn palette(accent_id: &str, light: bool) -> Palette {
     }
 }
 
-/// One cloud of colour behind the screens.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Cloud {
-    /// Centre as a fraction of the window's width and height.
+    /// Centre as a fraction of window width and height.
     pub x: f64,
     pub y: f64,
-    /// Radius in pixels over a window 1100 pixels wide (the desktop's); the phones divide by
-    /// [`CLOUD_WIDTH`] for a fraction of the longer side.
+    /// Pixels at 1100 px window width; phones divide by [`CLOUD_WIDTH`] (fraction of longer side).
     pub radius: f64,
     pub color: Rgb,
-    /// Opacity at the centre.
     pub strength: f64,
 }
 
-/// The window width the clouds' radii are measured against.
 pub const CLOUD_WIDTH: f64 = 1100.;
 
-/// The clouds of the backdrop `backdrop` (an unknown id: the default's) for the accent
-/// `accent_id`. None for "plain". Their colours are the same on both themes.
+/// Unknown ids get the default; none for "plain". Same colours on both themes.
 pub fn clouds(backdrop: &str, accent_id: &str) -> Vec<Cloud> {
     let base = accent_rgb(accent_id);
     let accent = Rgb::from_hex(base);
@@ -240,25 +215,21 @@ pub fn clouds(backdrop: &str, accent_id: &str) -> Vec<Cloud> {
     }
 }
 
-/// The file name (without `.jpg`) of one of [`PHOTOS`] for the theme: the light theme has its own
-/// version of each, as a white veil over a dark picture only turns it grey.
+/// The light theme has its own versions: a white veil over a dark picture only turns it grey.
 pub fn photo_file(id: &str, light: bool) -> String {
     if light { format!("{id}-light") } else { id.to_owned() }
 }
 
-/// What lies behind the screens, as the settings keep it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Wallpaper {
-    /// One of [`BACKDROPS`].
     Clouds(&'static str),
-    /// One of [`PHOTOS`], by id.
     Photo(&'static str),
-    /// A picture the person chose, by its file name in the profile's backgrounds folder.
+    /// File name in the profile's backgrounds folder.
     Custom(String),
 }
 
 impl Wallpaper {
-    /// "violet", "photo:nebula", "custom:background-…jpg": as the settings keep it.
+    /// "violet", "photo:nebula", "custom:background-…jpg".
     pub fn id(&self) -> String {
         match self {
             Wallpaper::Clouds(id) => (*id).to_owned(),
@@ -268,8 +239,7 @@ impl Wallpaper {
     }
 }
 
-/// Reads a wallpaper setting. A photo this build doesn't have, a custom name with a path in it,
-/// and any unknown id become the default clouds.
+/// Unknown photos, custom names with a path and unknown ids fall back to the default clouds.
 pub fn parse_wallpaper(id: &str) -> Wallpaper {
     if let Some(name) = id.strip_prefix("photo:")
         && let Some((known, _)) = PHOTOS.iter().find(|(known, _)| *known == name)
@@ -282,26 +252,22 @@ pub fn parse_wallpaper(id: &str) -> Wallpaper {
     Wallpaper::Clouds(known_backdrop(id))
 }
 
-/// A file name with no folder in it, so a setting (or a synced look) can never point outside
-/// the backgrounds folder.
+/// No folder parts, so a synced setting can never point outside the backgrounds folder.
 pub fn is_plain_file_name(name: &str) -> bool {
     !name.is_empty() && !name.contains(['/', '\\', ':']) && name != "." && name != ".."
 }
 
-/// The veil over a background picture, so text reads over it: a vertical gradient of black (dark
-/// theme) or white (light theme), a little thicker at the bottom.
+/// Vertical black (dark) or white (light) gradient over a picture, thicker at the bottom.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Veil {
     /// 0 black, 1 white.
     pub shade: f64,
-    /// Opacity at the top and the bottom.
+    /// Opacity at top and bottom.
     pub top: f64,
     pub bottom: f64,
 }
 
-/// The veil for a picture dimmed by `dim` percent; none at 0. On the light theme it is white:
-/// Keycove's own pictures have light versions and need little of it, but one of the person's own
-/// (`own`) may be dark, so it starts thicker (dark text needs a light ground).
+/// None at 0. Custom pictures (`own`) may be dark, so the light theme's white veil starts thicker.
 pub fn veil(dim: u8, light: bool, own: bool) -> Option<Veil> {
     if dim == 0 {
         return None;
@@ -316,7 +282,6 @@ pub fn veil(dim: u8, light: bool, own: bool) -> Option<Veil> {
     })
 }
 
-/// What kind of picture a file is, by its first bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PictureKind {
     Png,
@@ -324,12 +289,11 @@ pub enum PictureKind {
     Webp,
     Bmp,
     Gif,
-    /// HEIF/HEIC, as iPhones take photos. The phones show it; the desktop can't decode it.
+    /// HEIF/HEIC (iPhone photos). The desktop can't decode it.
     Heic,
 }
 
 impl PictureKind {
-    /// The extension its file is kept under.
     pub fn extension(self) -> &'static str {
         match self {
             PictureKind::Png => "png",
@@ -342,7 +306,6 @@ impl PictureKind {
     }
 }
 
-/// The kind of picture `bytes` hold, or `None` when they are no picture Keycove takes.
 pub fn picture_kind(bytes: &[u8]) -> Option<PictureKind> {
     const HEIF_BRANDS: [&[u8; 4]; 8] = [b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"hevm", b"hevs"];
     let starts = |magic: &[u8]| bytes.starts_with(magic);
@@ -371,16 +334,13 @@ pub fn picture_kind(bytes: &[u8]) -> Option<PictureKind> {
     }
 }
 
-// ---- Hidden kinds ----
+// Hidden kinds
 
-/// The id an item kind has in a hidden-kinds list: [`ItemKind::key`].
 pub fn kind_id(kind: ItemKind) -> &'static str {
     kind.key()
 }
 
-/// The item kind a hidden-kinds entry names. Besides [`ItemKind::key`] it reads the desktop's
-/// sidebar id for the authenticator ("otp"); other sidebar ids ("fav", "generator", …) are no
-/// kind.
+/// Also reads the desktop's sidebar id "otp"; other sidebar ids ("fav", …) are no kind.
 pub fn kind_of_id(id: &str) -> Option<ItemKind> {
     match id.trim() {
         "otp" => Some(ItemKind::Authenticator),
@@ -388,14 +348,12 @@ pub fn kind_of_id(id: &str) -> Option<ItemKind> {
     }
 }
 
-/// The list a device that never set one uses: the technical kinds, hidden so most people never
-/// see them.
+/// Used until set: technical kinds hidden.
 pub fn default_hidden() -> Vec<String> {
     crate::kinds::TECHNICAL.iter().map(|kind| kind_id(*kind).to_owned()).collect()
 }
 
-/// Whether `kind` is hidden from the category list, the sidebar and the add menu. `hidden` is the
-/// synced list; `None` (never set) hides the technical kinds.
+/// Hidden from categories, sidebar and add menu. `None` (never set) hides the technical kinds.
 pub fn kind_hidden(hidden: Option<&[String]>, kind: ItemKind) -> bool {
     match hidden {
         Some(list) => list.iter().any(|id| kind_of_id(id) == Some(kind)),
@@ -403,16 +361,12 @@ pub fn kind_hidden(hidden: Option<&[String]>, kind: ItemKind) -> bool {
     }
 }
 
-/// The one switch the settings show: the technical kinds are hidden when every one of them is.
-/// (The desktop's rule; a list with only some of them hidden shows the switch on, and hides just
-/// those.)
+/// The settings switch: on only when every technical kind is hidden.
 pub fn technical_hidden(hidden: Option<&[String]>) -> bool {
     crate::kinds::TECHNICAL.iter().all(|kind| kind_hidden(hidden, *kind))
 }
 
-/// The list after the switch: every technical kind hidden or shown, every other entry (another
-/// kind, a sidebar id from the desktop, one from a newer app) kept as it was. Starts from the
-/// default when the list was never set.
+/// Hides or shows every technical kind, keeping other entries. Starts from the default if unset.
 pub fn set_technical_hidden(hidden: Option<&[String]>, hide: bool) -> Vec<String> {
     let mut list: Vec<String> = hidden.map_or_else(default_hidden, <[String]>::to_vec);
     list.retain(|id| !kind_of_id(id).is_some_and(|kind| crate::kinds::TECHNICAL.contains(&kind)));
@@ -422,7 +376,6 @@ pub fn set_technical_hidden(hidden: Option<&[String]>, hide: bool) -> Vec<String
     list
 }
 
-/// The kinds of `kinds` that are not hidden, in their order: what a list or the add menu shows.
 pub fn shown_kinds(hidden: Option<&[String]>, kinds: &[ItemKind]) -> Vec<ItemKind> {
     kinds.iter().copied().filter(|kind| !kind_hidden(hidden, *kind)).collect()
 }
@@ -431,11 +384,9 @@ pub fn shown_kinds(hidden: Option<&[String]>, kinds: &[ItemKind]) -> Vec<ItemKin
 mod tests {
     use super::*;
 
-    /// What the desktop (GPUI's f32 HSL, rounded) and Android (`ColorUtils`, f32, `Math.round`)
-    /// showed before the move, worked out with their own sums: they agreed on every one. Per
-    /// accent: end, text (dark), text (light), hover, pressed, glow (dark), glow (light),
-    /// container (dark), container (light), the violet backdrop's third and fourth clouds, the
-    /// aurora's fourth.
+    /// Values the desktop (GPUI f32 HSL) and Android (`ColorUtils`) computed independently. Per
+    /// accent: end, text, text light, hover, pressed, glow, glow light, container, container light,
+    /// violet clouds 3 and 4, aurora cloud 4.
     const REFERENCE: [(&str, [u32; 12]); 8] = [
         ("indigo", [0xb462ff, 0xa399ff, 0x1600d6, 0x897cff, 0x5743ff, 0x100c31, 0xcfcafc, 0x150d59, 0xd4d0fb, 0x691bff, 0x2d63ff, 0x629dff]),
         ("blue", [0x433bf6, 0x9dc1fb, 0x0452d2, 0x5392f7, 0x1e6ff5, 0x0f1b2e, 0xcddef9, 0x112b55, 0xd2e1f9, 0x0b2ae9, 0x0fb8f4, 0x3bdcf6]),
@@ -473,7 +424,6 @@ mod tests {
             assert_eq!((light.accent_end, light.accent_hover, light.accent_pressed), (dark.accent_end, dark.accent_hover, dark.accent_pressed));
             assert_eq!(violet[1].color, dark.accent_end);
         }
-        // An unknown accent is the first one.
         assert_eq!(palette("rose", false), palette("indigo", false));
         // Unrounded, as the iPhone draws them: the accent exactly.
         assert_eq!(palette("indigo", false).accent, Rgb { r: 114. / 255., g: 98. / 255., b: 1. });
@@ -488,7 +438,6 @@ mod tests {
         assert_eq!(clouds("ocean", "red")[0], Cloud { x: 0.2, y: 0., radius: 520., color: Rgb::from_hex(0x2563eb), strength: 0.40 });
         assert_eq!(clouds("forest", "red")[3].strength, 0.18);
         assert!(clouds("plain", "indigo").is_empty());
-        // Unknown backdrops are the default.
         assert_eq!(clouds("nebula", "indigo"), violet);
     }
 
@@ -550,7 +499,7 @@ mod tests {
         assert!(!kind_hidden(None, ItemKind::Login));
         // Shown: an empty list.
         assert!(!technical_hidden(Some(&[])));
-        // Only some hidden: the switch shows them, and just those stay hidden (the desktop's rule).
+        // Only some hidden: the switch shows on, and just those stay hidden.
         let some = list(&["server", "fav"]);
         assert!(!technical_hidden(Some(&some)));
         assert!(kind_hidden(Some(&some), ItemKind::Server));

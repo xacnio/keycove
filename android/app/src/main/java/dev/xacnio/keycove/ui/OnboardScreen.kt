@@ -102,25 +102,19 @@ import dev.xacnio.keycove.ui.settings.openNotificationSettings
 import dev.xacnio.keycove.ui.settings.rememberNotificationAsk
 import kotlinx.coroutines.delay
 
-/**
- * The "get ready" screen after setup: once per install, in the app-wide prefs (not per profile).
- * A phone that had a vault before this screen existed never has the key, so it never shows there.
- */
+/** Post-setup "get ready" screen, once per install. Older installs lack the key and skip it. */
 object Onboarding {
-    /** false: due (setup just finished); true: shown and closed; absent: never due (an older install). */
+    /** false: due; true: shown and closed; absent: never due (older install). */
     private const val KEY = "onboarded"
 
-    /**
-     * Setup made or joined a vault on this phone. The first time, with a single profile, the screen
-     * is due; a new profile's setup on a phone that never saw it (from before it existed) marks it seen.
-     */
+    /** Due only for the first vault with a single profile; otherwise marks it seen. */
     fun setupFinished() {
         val prefs = Session.prefs()
         if (prefs.contains(KEY)) return
         prefs.edit().putBoolean(KEY, Profiles.several).apply()
     }
 
-    /** Due until closed: a lock while away in Android's settings brings it back after unlocking. */
+    /** Due until closed, so a lock while in system settings brings it back after unlocking. */
     val pending: Boolean get() = !Session.prefs().getBoolean(KEY, true)
 
     fun finish() {
@@ -128,7 +122,7 @@ object Onboarding {
     }
 }
 
-/** The wizard's pages, in order; the ones between Welcome and Ready are the system parts to switch on. */
+/** Pages between Welcome and Ready are the system features to enable. */
 private enum class Step { Welcome, Autofill, Floating, Notify, Passkeys, Ready }
 
 private val Step.feature: Boolean get() = this != Step.Welcome && this != Step.Ready
@@ -175,11 +169,7 @@ private fun Step.points(): List<String> = when (this) {
     else -> emptyList()
 }
 
-/**
- * The system parts that make Keycove fill everywhere, one page each: what it does (drawn, with
- * made-up data), a way to switch it on and where it stands (read again on coming back from
- * Android's settings). Nothing here is required: Skip moves on, Not now and Done just close.
- */
+/** Re-reads each feature's state on return from system settings. Nothing is required. */
 @Composable
 fun OnboardScreen(onClose: () -> Unit) {
     val context = LocalContext.current
@@ -187,7 +177,7 @@ fun OnboardScreen(onClose: () -> Unit) {
         Onboarding.finish()
         onClose()
     }
-    // Decided once: no page comes or goes while the wizard is open.
+    // Fixed once: no page comes or goes while open.
     val steps = remember {
         buildList {
             add(Step.Welcome)
@@ -216,7 +206,7 @@ fun OnboardScreen(onClose: () -> Unit) {
             Step.Passkeys to Features.passkeysOn(context),
         )
     }
-    // Android asks only twice; once answered here, the next tap goes to its notification settings.
+    // Android asks only twice; after that, open its notification settings.
     var notifyAsked by remember { mutableStateOf(false) }
     val askNotify = rememberNotificationAsk {
         notifyAsked = true
@@ -226,8 +216,7 @@ fun OnboardScreen(onClose: () -> Unit) {
     val turnOn = { step: Step ->
         when (step) {
             Step.Autofill -> Features.openAutofillSettings(context)
-            // On but hidden in Keycove's own settings: show it again; else the disclosure, then
-            // Android's accessibility settings.
+            // Enabled but hidden in Keycove's settings: unhide; else disclosure, then system settings.
             Step.Floating -> if (Features.accessibilityOn(context)) {
                 Features.bubble = true
                 refresh++
@@ -244,8 +233,7 @@ fun OnboardScreen(onClose: () -> Unit) {
         }
     }
 
-    // Switched on during this visit to its page (back from Android's settings, or the permission
-    // answered): it shows On for a moment, then the next page comes.
+    // Enabled during this visit: shows On briefly, then advances.
     val step = steps[at]
     val offOnArrival = remember(at) { step.feature && on[step] != true }
     val nowOn = on[step] == true
@@ -290,7 +278,7 @@ fun OnboardScreen(onClose: () -> Unit) {
     }
 }
 
-/** Back, the steps so far and "Not now"; empty on the welcome page, which has its own way out. */
+/** Empty on the welcome page, which has its own way out. */
 @Composable
 private fun TopBar(step: Step, number: Int, count: Int, onBack: () -> Unit, onNotNow: () -> Unit) {
     Box(Modifier.fillMaxWidth().height(56.dp)) {
@@ -327,10 +315,7 @@ private fun TopBar(step: Step, number: Int, count: Int, onBack: () -> Unit, onNo
     }
 }
 
-/**
- * A column that scrolls only when it does not fit (very small screens), centred when it does,
- * with the buttons under it.
- */
+/** Scrolls only when it doesn't fit (very small screens), else centred. */
 @Composable
 private fun PageFrame(
     centered: Boolean,
@@ -379,7 +364,6 @@ private fun WelcomePage(features: List<Step>, onStart: () -> Unit, onNotNow: () 
             modifier = Modifier.padding(horizontal = 4.dp),
         )
         Spacer(Modifier.height(28.dp))
-        // The steps ahead, at a glance.
         Panel {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 16.dp), verticalAlignment = Alignment.Top) {
                 features.forEach { feature ->
@@ -412,7 +396,7 @@ private fun FeaturePage(step: Step, on: Boolean, onTurnOn: () -> Unit, onNext: (
                 if (on) onNext else onTurnOn,
                 Modifier.fillMaxWidth(),
             )
-            // Kept in place while on, so nothing above it jumps.
+            // Fixed height so nothing above jumps.
             Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) {
                 if (!on) QuietButton(stringResource(R.string.onboard_skip), onNext, Modifier.fillMaxWidth(), color = Palette.Dim)
             }
@@ -420,7 +404,7 @@ private fun FeaturePage(step: Step, on: Boolean, onTurnOn: () -> Unit, onNext: (
     ) { height ->
         Box(Modifier.fillMaxWidth().height((height * 0.44f).coerceIn(170.dp, 340.dp)), contentAlignment = Alignment.Center) {
             Illustration(step)
-            // Qualified: the page's column would otherwise claim it.
+            // Qualified, or the ColumnScope overload is picked.
             androidx.compose.animation.AnimatedVisibility(
                 on,
                 Modifier.align(Alignment.TopEnd),
@@ -518,7 +502,6 @@ private fun FeatureIcon(step: Step, size: Dp, dim: Boolean = false) {
     }
 }
 
-/** One thing the feature does, after a tick. */
 @Composable
 private fun Point(text: String) {
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -532,7 +515,6 @@ private fun Point(text: String) {
     }
 }
 
-/** The green "On ✓" over the drawing, once the feature is on. */
 @Composable
 private fun OnBadge() {
     Row(
@@ -550,10 +532,7 @@ private fun OnBadge() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// The drawings: each laid out on a fixed 300 x 240 stage, then scaled to the room it gets, so
-// they look the same on every phone and at every font size. Made-up data only.
-// ---------------------------------------------------------------------------------------------
+// Drawings: a fixed 300 x 240 stage, scaled to fit, so they match at any size. Fake data only.
 
 private val StageWidth = 300.dp
 private val StageHeight = 240.dp
@@ -564,7 +543,6 @@ private const val DemoSite = "example.com"
 private fun Illustration(step: Step) {
     BoxWithConstraints(Modifier.fillMaxSize().clearAndSetSemantics { }, contentAlignment = Alignment.Center) {
         val scale = minOf(maxWidth / StageWidth, maxHeight / StageHeight)
-        // A soft glow of the accent behind the drawing.
         Box(
             Modifier
                 .size(minOf(maxWidth, maxHeight) * 1.1f)
@@ -585,7 +563,6 @@ private fun Illustration(step: Step) {
     }
 }
 
-/** A looping 0..1 clock for a drawing's little story. */
 @Composable
 private fun loop(millis: Int): Float {
     val transition = rememberInfiniteTransition(label = "onboard-demo")
@@ -593,10 +570,10 @@ private fun loop(millis: Int): Float {
     return t
 }
 
-/** 0 before [from], 1 after [to], a straight line between. */
+/** 0 before [from], 1 after [to], linear between. */
 private fun ramp(t: Float, from: Float, to: Float) = ((t - from) / (to - from)).coerceIn(0f, 1f)
 
-/** Small text in a drawing: sizes in dp, as the stage has no font scale. */
+/** Sizes in dp: the stage has no font scale. */
 @Composable
 private fun Mini(
     text: String,
@@ -616,7 +593,6 @@ private fun Mini(
     )
 }
 
-/** A small phone: its frame and screen, with the content laid out from the top. */
 @Composable
 private fun Phone(width: Dp, modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
     val shape = RoundedCornerShape(24.dp)
@@ -633,7 +609,6 @@ private fun Phone(width: Dp, modifier: Modifier = Modifier, content: @Composable
     }
 }
 
-/** A sign-in field in a drawing: its icon and what is typed in it (dots for a password). */
 @Composable
 private fun MiniField(icon: ImageVector, text: String, focused: Boolean, filled: Float, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(7.dp)
@@ -650,20 +625,17 @@ private fun MiniField(icon: ImageVector, text: String, focused: Boolean, filled:
     ) {
         Icon(icon, null, tint = Palette.Mute, modifier = Modifier.size(11.dp))
         Box(Modifier.weight(1f)) {
-            // Empty: a faint placeholder bar.
             Box(Modifier.align(Alignment.CenterStart).size(48.dp, 4.dp).alpha(1f - filled).clip(CircleShape).background(Palette.ink(0.10f)))
             Mini(text, 8.5f, Modifier.alpha(filled), weight = FontWeight.Medium)
         }
     }
 }
 
-/** A tiny "Sign in" button: the accent bar. */
 @Composable
 private fun MiniButton(modifier: Modifier = Modifier) {
     Box(modifier.fillMaxWidth().height(20.dp).clip(RoundedCornerShape(7.dp)).background(AccentBrush))
 }
 
-/** A few faint bars, as the rest of an app's screen. */
 @Composable
 private fun ColumnScope.FillerLines(widths: List<Float>) {
     widths.forEach {
@@ -672,7 +644,6 @@ private fun ColumnScope.FillerLines(widths: List<Float>) {
     }
 }
 
-/** Autofill: the login form, and above the keyboard Keycove's suggestion; a tap on it fills the form. */
 @Composable
 private fun BoxScope.AutofillDemo() {
     val t = loop(3600)
@@ -688,7 +659,6 @@ private fun BoxScope.AutofillDemo() {
             Spacer(Modifier.height(8.dp))
             MiniButton()
             Spacer(Modifier.weight(1f))
-            // The suggestion strip above the keyboard.
             val strip = RoundedCornerShape(8.dp)
             Row(
                 Modifier
@@ -712,7 +682,6 @@ private fun BoxScope.AutofillDemo() {
     }
 }
 
-/** A keyboard's outline: three rows of keys and a space bar. */
 @Composable
 private fun MiniKeyboard() {
     val key = Palette.ink(0.13f)
@@ -733,7 +702,6 @@ private fun MiniKeyboard() {
     }
 }
 
-/** The floating button: the round bubble by a sign-in field, pulsing; tapped, it lists accounts, and one fills the field. */
 @Composable
 private fun BoxScope.FloatingDemo() {
     val t = loop(4200)
@@ -741,7 +709,6 @@ private fun BoxScope.FloatingDemo() {
     val filled = ramp(t, 0.72f, 0.77f) * (1f - ramp(t, 0.94f, 0.99f))
     val pick = ramp(t, 0.60f, 0.64f)
     val press = ramp(t, 0.34f, 0.38f) * (1f - ramp(t, 0.40f, 0.44f))
-    // Two soft rings going out while the bubble waits.
     val ring = (t * 5f) % 1f * (1f - ramp(t, 0.36f, 0.40f))
 
     val phoneX = 46.dp
@@ -750,7 +717,6 @@ private fun BoxScope.FloatingDemo() {
         Column(Modifier.fillMaxSize().padding(start = 10.dp, end = 10.dp, top = 22.dp, bottom = 8.dp)) {
             Mini(DemoSite, 11f, weight = FontWeight.SemiBold)
             Spacer(Modifier.height(10.dp))
-            // The field ends short of the bubble.
             MiniField(Icons.Outlined.Person, DemoEmail, focused = filled < 0.5f, filled = filled, Modifier.padding(end = 30.dp))
             Spacer(Modifier.height(6.dp))
             MiniField(Icons.Outlined.Lock, "••••••••••", focused = false, filled = filled, Modifier.padding(end = 30.dp))
@@ -760,7 +726,6 @@ private fun BoxScope.FloatingDemo() {
             FillerLines(listOf(0.9f, 0.7f, 0.8f, 0.5f, 0.75f, 0.6f, 0.85f))
         }
     }
-    // The bubble, at the phone's edge beside the field.
     val bubble = 30.dp
     val bubbleX = phoneX + phoneWidth - bubble - 6.dp
     // Level with the e-mail field (22 top + the site's line + 10).
@@ -785,7 +750,6 @@ private fun BoxScope.FloatingDemo() {
     ) {
         Icon(Icons.Outlined.Key, null, tint = Color.White, modifier = Modifier.size(16.dp))
     }
-    // The account list it opens.
     if (list > 0f) {
         val shape = RoundedCornerShape(10.dp)
         Column(
@@ -829,7 +793,6 @@ private fun AccountRow(letter: String, email: String, highlight: Float) {
     }
 }
 
-/** Notifications: a lock screen's clock and Keycove's renewal reminder dropping in under it. */
 @Composable
 private fun BoxScope.NotifyDemo() {
     val drop = remember { Animatable(0f) }
@@ -842,7 +805,6 @@ private fun BoxScope.NotifyDemo() {
         Mini("09:41", 46f, color = Palette.Text.copy(alpha = 0.9f), weight = FontWeight.Normal)
         Spacer(Modifier.height(22.dp))
         Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-            // An older one under it, for depth.
             Box(
                 Modifier
                     .align(Alignment.TopCenter)
@@ -881,7 +843,6 @@ private fun BoxScope.NotifyDemo() {
     }
 }
 
-/** Passkeys: Android's "Sign in with a passkey" sheet sliding up, with Keycove and an account in it. */
 @Composable
 private fun BoxScope.PasskeyDemo() {
     val rise = remember { Animatable(0f) }
@@ -895,7 +856,6 @@ private fun BoxScope.PasskeyDemo() {
             Spacer(Modifier.height(10.dp))
             FillerLines(listOf(0.8f, 0.6f, 0.9f, 0.5f))
         }
-        // The dimmed app under the sheet.
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f * rise.value.coerceIn(0f, 1f))))
         val shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)
         Column(

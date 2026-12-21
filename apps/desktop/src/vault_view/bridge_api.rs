@@ -1,4 +1,4 @@
-//! Answers browser requests that need the open vault.
+//! Browser bridge requests that need the open vault.
 
 use keycove_i18n::{t, tr};
 use super::VaultView;
@@ -28,7 +28,6 @@ fn parse_id(hex: &str) -> Option<ItemId> {
     Some(ItemId::from_bytes(bytes))
 }
 
-/// A login as the browser lists it.
 fn login_summary(entry: &keycove_core::vault::Entry, nearby: bool) -> LoginSummary {
     LoginSummary {
         id: entry.id.to_string(),
@@ -39,7 +38,7 @@ fn login_summary(entry: &keycove_core::vault::Entry, nearby: bool) -> LoginSumma
         nearby,
         host: entry.overview.urls.first().map(|saved| host_of(saved)).unwrap_or_default(),
         icon: entry.overview.icon().map(str::to_owned),
-        // The shared rule (`keycove_drive::site_icon::look`); inset goes as empty, as before.
+        // Shared rule (`keycove_drive::site_icon::look`); inset is sent as empty.
         icon_style: entry
             .overview
             .icon()
@@ -50,21 +49,20 @@ fn login_summary(entry: &keycove_core::vault::Entry, nearby: bool) -> LoginSumma
     }
 }
 
-/// Binary values the bridge sends: standard base64 (base64url is taken too).
+/// Standard base64; base64url is accepted too.
 fn decode_binary(text: &str) -> Option<Vec<u8>> {
     STANDARD.decode(text.trim()).ok().or_else(|| passkey::decode(text))
 }
 
 impl VaultView {
-    /// `options`: the passkey requests' optional fields, which ride on the envelope.
+    /// `options`: optional passkey request fields carried on the envelope.
     pub fn answer_browser(&mut self, request: Request, options: &PasskeyOptions, cx: &mut Context<Self>) -> Response {
         let Some(vault) = self.vault.as_ref() else {
             return Response::error(ErrorCode::Locked, t("Keycove is locked"));
         };
         match request {
             Request::List { url, wide } => {
-                // The one order every app offers logins in (`keycove_core::matching`), so the
-                // first one is the one autofill fills.
+                // Shared ranking (`keycove_core::matching`): the first one is what autofill fills.
                 Response::Logins {
                     items: matching::rank(vault.entries(), &Target::page(&url), Options { want: Want::Logins, wide })
                         .into_iter()
@@ -91,7 +89,7 @@ impl VaultView {
                     .map(|code| SecretString::new(&code));
                 let _ = vault.record_use(id);
                 let title = vault.entry(id).map(|entry| entry.overview.title.clone()).unwrap_or_default();
-                // A login saved before icons, or typed in Keycove: it takes the page's icon now.
+                // A login without an icon takes the page's.
                 let lacks_icon = vault.entry(id).is_some_and(|entry| entry.overview.icon().is_none());
                 if lacks_icon && let Some(icon) = icon.as_deref().and_then(crate::site_icon::from_browser) {
                     self.give_icon(id, &icon, false, cx);
@@ -105,8 +103,7 @@ impl VaultView {
             }
             Request::SiteIcon { url, icon } => {
                 let Some(icon) = crate::site_icon::from_browser(&icon) else { return Response::Ok };
-                // Only the logins that belong on this page and have no icon: one left out for the
-                // site's other pages, or one with its own icon, keeps what it has.
+                // Only icon-less logins that belong on this page; others keep what they have.
                 let bare: Vec<ItemId> = vault
                     .entries()
                     .iter()
@@ -127,11 +124,9 @@ impl VaultView {
                 if !is_web(&url) {
                     return Response::error(ErrorCode::BadRequest, t("Invalid URL"));
                 }
-                // Several accounts can belong here: the first of the order the menu lists them in
-                // (this very address, then this subdomain, then the whole site; then the person's
-                // order, the one used last, a favourite). Picking another from the menu makes it
-                // the last used, so it comes next time. Logins with autofill off are only ever
-                // filled from the menu.
+                // Several accounts may fit: take the first in menu order (exact URL, subdomain, site, then user
+                // order, last used, favourite). Picking another makes it last used. Autofill-off logins are
+                // filled from the menu only.
                 let chosen = matching::autofill_choice(vault.entries(), &url);
                 let Some(chosen) = chosen else {
                     return Response::error(ErrorCode::NotFound, t("No login available for autofill"));
@@ -146,8 +141,7 @@ impl VaultView {
                 }
             }
             Request::Totp { url, item, wide } => {
-                // A login on the page, or an item `CodeList` offered (a stand-alone authenticator
-                // named after the site has no address).
+                // A login on the page, or an item `CodeList` offered (standalone authenticators have no URL).
                 let checked = self.checked_item(&url, &item, wide).or_else(|refused| self.listed_code(&url, &item, wide).ok_or(refused));
                 let id = match checked {
                     Ok(id) => id,
@@ -188,7 +182,7 @@ impl VaultView {
                 let totp = if let Some(uri) = uri {
                     Totp::from_uri(uri.expose()).ok()
                 } else if let Some(secret) = secret {
-                    // Typed keys are long; a short run of letters is more likely just a word.
+                    // Real keys are long; a short run of letters is more likely just a word.
                     Totp::from_secret(secret.expose()).ok().filter(|totp| totp.secret.len() >= 16)
                 } else {
                     None
@@ -211,7 +205,7 @@ impl VaultView {
             }
             Request::Generate { rules } => {
                 use keycove_core::generator::{DEFAULT_SYMBOLS, PasswordRules, symbol_mask};
-                // Without rules from the page, the profile's options (as the generator page has them).
+                // Without page rules, the profile's generator options.
                 let rules = rules.map_or_else(crate::store::generator_options, |rules| PasswordRules {
                     length: PasswordRules::clamp_length(rules.length),
                     lowercase: rules.lowercase,
@@ -236,8 +230,7 @@ impl VaultView {
                 self.copy_from_browser(text.expose(), cx);
                 Response::Ok
             }
-            // Every item with a one-time code for the page, stand-alone authenticators too (the
-            // same list the phones' AutoFill offers).
+            // Every item with a code for the page, standalone authenticators included (as phone AutoFill).
             Request::CodeList { url } => Response::Logins {
                 items: matching::rank(vault.entries(), &Target::page(&url), Options { want: Want::Codes, wide: false })
                     .into_iter()
@@ -267,8 +260,7 @@ impl VaultView {
                     Some(Some(id)) => Some(id),
                     Some(None) => return Response::error(ErrorCode::BadRequest, t("Invalid item")),
                 };
-                // A credential id that doesn't decode is refused: dropping it would let any of
-                // the site's passkeys answer for one the page never named.
+                // Refuse undecodable credential ids: dropping one would let any of the site's passkeys answer.
                 let wanted = match credential_id.as_deref().map(passkey::decode) {
                     None => None,
                     Some(Some(id)) => Some(id),
@@ -280,7 +272,7 @@ impl VaultView {
                 let Some(vault) = self.vault.as_mut() else {
                     return Response::error(ErrorCode::Locked, t("Keycove is locked"));
                 };
-                // The shared rule: with both an item and a credential id, both must name the same passkey.
+                // Shared rule: given both an item and a credential id, both must name the same passkey.
                 let signed = match passkey::sign_in(vault, &rp_id, item, wanted.as_deref(), &hash) {
                     Ok(signed) => signed,
                     Err(keycove_core::Error::NotFound) => return Response::error(ErrorCode::NotFound, t("No passkey for this site")),
@@ -349,7 +341,7 @@ impl VaultView {
             .then_some(id)
     }
 
-    /// The item, if it exists and belongs on the page; with `wide`, anywhere on the page's site.
+    /// The item, if it exists and belongs on the page; with `wide`, anywhere on its site.
     fn checked_item(&self, url: &str, item: &str, wide: bool) -> Result<ItemId, Response> {
         let id = parse_id(item).ok_or_else(|| Response::error(ErrorCode::BadRequest, t("Invalid item")))?;
         let entry = self
@@ -368,10 +360,8 @@ impl VaultView {
         Ok(id)
     }
 
-    /// What saving a typed login would do (`keycove_core::capture::offer`): `Some(false)` adds
-    /// it, `Some(true)` updates the password of the saved one, `None` has nothing to ask (saved
-    /// as typed, or the person said "never on this site", which stops new logins but not password
-    /// updates).
+    /// `capture::offer`: `Some(false)` adds, `Some(true)` updates the password, `None` asks nothing
+    /// (already saved, or never-save site, which blocks new logins but not password updates).
     pub(super) fn save_state(&self, url: &str, username: &SecretString, password: &SecretString) -> Option<bool> {
         match self.save_kind(url, username.expose(), password.expose())? {
             SaveKind::Add => Some(false),
@@ -380,14 +370,12 @@ impl VaultView {
         }
     }
 
-    /// What saving `username` and `password` typed on `url` would do now, with the title of the
-    /// saved login it is about (`keycove_core::capture::offer_on`). `None`: nothing to save
-    /// (locked, no password, or a new login on a never-save site).
+    /// `capture::offer_on` with the affected login's title. `None`: locked, no password, or never-save.
     pub(super) fn save_kind(&self, url: &str, username: &str, password: &str) -> Option<SaveKind> {
         let vault = self.vault.as_ref()?;
         let pages = [url];
         let place = capture::Place { pages: &pages, app: None, app_name: None };
-        // The vault's never-save list counts by itself.
+        // The vault's never-save list applies on its own.
         let offered = capture::offer_on(vault, &place, username, password, &[] as &[&str]).ok()?;
         let title = offered.existing_title.unwrap_or_default();
         match offered.offer {
@@ -398,8 +386,7 @@ impl VaultView {
         }
     }
 
-    /// Stores a login the person agreed to save in the save window (`keycove_core::capture::apply`):
-    /// a new one, or the new password of the saved login with this site and username.
+    /// Saves a login confirmed in the save window (`capture::apply`): new, or a password update.
     pub(super) fn save_from_browser(
         &mut self,
         url: &str,
@@ -411,7 +398,7 @@ impl VaultView {
         if password.is_empty() || !is_web(url) {
             return Err(t("Password is empty").into());
         }
-        // The vault's never-save list counts by itself: no other list to add.
+        // The vault's never-save list applies on its own.
         let never_save: &[&str] = &[];
         let Some(vault) = self.vault.as_mut() else {
             return Err(t("Keycove is locked").into());
@@ -442,18 +429,16 @@ impl VaultView {
     }
 }
 
-/// What the save window offers for a typed login.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum SaveKind {
-    /// A new login.
     Add,
-    /// The new password of the saved login with this title.
+    /// New password for the saved login with this title.
     Update(String),
-    /// The saved login with this title already has this password: nothing to save.
+    /// The saved login already has this password.
     Same(String),
 }
 
-/// A login a two-factor key set up on a page can be kept with.
+/// A login a page's new 2FA key can be stored with.
 pub(super) struct TotpTarget {
     pub id: ItemId,
     pub title: String,
@@ -463,8 +448,7 @@ pub(super) struct TotpTarget {
 }
 
 impl VaultView {
-    /// Whether this key is already kept, or was already offered since the vault was opened
-    /// (pages show the QR code and the typed key together, and redraw them).
+    /// Already stored, or offered since unlock (pages show QR and text key together and redraw).
     fn totp_known(&mut self, totp: &Totp) -> bool {
         let fingerprint = totp_fingerprint(totp);
         if self.offered_totps.contains(&fingerprint) {
@@ -486,23 +470,22 @@ impl VaultView {
             })
     }
 
-    /// Notes a key as offered, so the page cannot ask again.
+    /// Marks a key offered so the page can't ask again.
     pub(super) fn note_totp_offered(&mut self, totp: &Totp) {
         self.offered_totps.insert(totp_fingerprint(totp));
     }
 
-    /// The logins on `url` a key set up there can go with, the likeliest first: the one named
-    /// like the key's account, then in the order the browser offers them.
+    /// Logins on `url` the key can go with: the one named like the key's account first.
     pub(super) fn totp_targets(&self, url: &str, account: Option<&str>) -> Vec<TotpTarget> {
         let Some(vault) = self.vault.as_ref() else {
             return Vec::new();
         };
-        // In the order the browser offers them (`keycove_core::matching`)...
+        // Browser offer order (`keycove_core::matching`)...
         let mut logins: Vec<_> = matching::rank(vault.entries(), &Target::page(url), Options::default())
             .into_iter()
             .map(|ranked| ranked.entry)
             .collect();
-        // ...with the one named like the key's account first (the sort keeps the rest's order).
+        // ...with the account-named login first (stable sort keeps the rest).
         let account = account.map(|account| account.trim().to_lowercase()).filter(|account| !account.is_empty());
         logins.sort_by_key(|entry| account.as_deref() != Some(entry.overview.subtitle.trim().to_lowercase().as_str()));
         logins
@@ -516,8 +499,7 @@ impl VaultView {
             .collect()
     }
 
-    /// Keeps a key the person agreed to in the offer window: with `login`, or as an
-    /// authenticator of its own.
+    /// Stores a key confirmed in the offer window: on `login`, or as its own authenticator.
     pub(super) fn save_totp_from_browser(
         &mut self,
         url: &str,
@@ -526,7 +508,7 @@ impl VaultView {
         backup_codes: Option<SecretString>,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        // The login must still belong on the page: the window may have stayed open a while.
+        // The login must still belong on the page: the window may have stayed open.
         if let Some(id) = login {
             let fits = self.vault.as_ref().and_then(|vault| vault.entry(id)).is_some_and(|entry| {
                 entry.overview.kind == ItemKind::Login
@@ -544,7 +526,7 @@ impl VaultView {
             Some(id) => {
                 let mut details = vault.details(id).map_err(|error| error.to_string())?;
                 details.totp = Some(totp);
-                // New codes come with a new key; without new ones the saved ones stay.
+                // New backup codes replace the saved ones; otherwise they stay.
                 if let Some(codes) = &backup_codes {
                     details.backup_codes = BackupCode::parse(codes.expose(), &details.backup_codes);
                 }
@@ -573,7 +555,7 @@ impl VaultView {
                 (id, tr!("Added {title} as an Authenticator", title))
             }
         };
-        // Codes the site hands out after the key is set up are offered for this item.
+        // Codes the site shows after setup are offered for this item.
         self.recent_totp = Some((registrable_domain(url), id, std::time::Instant::now()));
         if self.category == super::Category::Authenticator {
             self.load_authenticators(cx);
@@ -586,7 +568,7 @@ impl VaultView {
     }
 }
 
-/// Tells keys apart without keeping them: a hash of the key.
+/// Hash of the key, to tell keys apart without storing them.
 fn totp_fingerprint(totp: &Totp) -> String {
     use sha2::{Digest, Sha256};
     keycove_bridge::to_hex(&Sha256::digest(totp.secret.expose().as_bytes()))

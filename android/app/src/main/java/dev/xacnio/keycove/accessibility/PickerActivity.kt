@@ -23,12 +23,7 @@ import dev.xacnio.keycove.ui.PickerScreen
 import dev.xacnio.keycove.ui.UnlockedOr
 import uniffi.keycove_mobile.findLogins
 
-/**
- * The floating button's bottom sheet, over the app it was shown in. Either only unlocks the
- * vault (the button's own list then opens again by the form), or lists every login to pick one,
- * which is typed into the form. Asked from the tab's "Don't show in this app" while locked, it
- * unlocks and then turns the button off for the app ([ExcludedApps]).
- */
+/** Floating button sheet: unlocks only, or picks a login to type into the form. */
 class PickerActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         keycoveWindow()
@@ -44,7 +39,7 @@ class PickerActivity : FragmentActivity() {
 
     private fun show(intent: Intent) {
         val packageName = intent.getStringExtra(EXTRA_PACKAGE).orEmpty()
-        // The page as the library matches logins (`scheme://host` or the bare host); null in an app.
+        // `scheme://host` or bare host; null in an app.
         val page = intent.getStringExtra(EXTRA_PAGE)
         val unlockOnly = intent.getBooleanExtra(EXTRA_UNLOCK_ONLY, false)
         val excludeBubble = intent.getBooleanExtra(EXTRA_EXCLUDE_BUBBLE, false)

@@ -1,6 +1,5 @@
-//! The item form as a window over the vault: what is typed in it stays while the list behind is
-//! out of reach, and closing it with changes asks first. Only its own buttons and Esc close it: a
-//! click outside may be meant for one of its menus.
+//! Item form as a modal. Only its buttons and Esc close it: an outside click may target one
+//! of its menus.
 
 use super::VaultView;
 use crate::theme::{self, px, DANGER, DIM, icon};
@@ -24,11 +23,8 @@ impl VaultView {
             .flex_col()
             .rounded(px(16.))
             .overflow_hidden()
-            // Frosted more than the window behind, so the pane stands apart from it.
             .backdrop_blur(px(PANE_BLUR))
-            // A pane of glass, like the lock screen's: translucent, so the frosted backdrop behind
-            // shows through it. Nothing is layered inside it: GPUI does not clip children to the
-            // rounded corners, so a sheen or edge light would show square past them.
+            // No inner layers: GPUI doesn't clip children to rounded corners.
             .bg(linear_gradient(
                 180.,
                 linear_color_stop(theme::sheen(0.085), 0.),
@@ -59,9 +55,7 @@ impl VaultView {
                         }
                     }
                 }))
-                // The vault behind, really out of focus (a backdrop blur of what is drawn there)
-                // under a dark veil. It reaches up over the title bar too, which turns clear
-                // while this is open, so the whole window is frosted, as on the lock screen.
+                // Blurred vault under a dark veil, title bar included (it turns clear while open).
                 .child(
                     div()
                         .absolute()
@@ -82,7 +76,6 @@ impl VaultView {
         )
     }
 
-    /// "Discard your changes?" over the form.
     fn render_discard_ask(&self, cx: &mut Context<Self>) -> AnyElement {
         let dialog = theme::float_pane()
             .w(px(380.))
@@ -130,7 +123,7 @@ impl VaultView {
                             })),
                     )
                     .child(
-                        // Built here rather than from `secondary_button`: its hover can't be set twice.
+                        // Not `secondary_button`: its hover can't be overridden.
                         theme::tabbable(div().id("discard-yes"))
                             .flex_1()
                             .h(px(36.))
@@ -168,10 +161,8 @@ impl VaultView {
     }
 }
 
-/// How far the vault behind the form is out of focus.
 const BLUR: f32 = 14.;
-/// How much more the glass pane itself blurs what is behind it.
 const PANE_BLUR: f32 = 26.;
 
-/// The form's entity number, for its window's entrance animation.
+/// Form entity id, keys the window's entrance animation.
 struct SharedKey(u64);

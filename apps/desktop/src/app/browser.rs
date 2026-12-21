@@ -1,5 +1,4 @@
-//! Browser requests at the root: pairing approval, unlock requests, and routing the rest to the
-//! open vault.
+//! Browser requests: pairing approval, unlock, and routing the rest to the open vault.
 
 use keycove_i18n::{t, tr};
 use super::{Keycove, Phase, centered};
@@ -25,9 +24,8 @@ pub(super) struct PendingPair {
     serial: u64,
 }
 
-/// Wrong master passwords typed in the browser. The first few are free; after them each try
-/// waits twice as long as the last, up to a quarter of an hour. Keycove's own unlock screen is
-/// not slowed: whoever sits at it can already see the vault's window.
+/// After a few free tries each wait doubles, up to 15 minutes. The app's own unlock screen
+/// is not throttled: whoever sits at it can already see the window.
 #[derive(Default)]
 pub(super) struct Attempts {
     failures: u32,
@@ -53,13 +51,11 @@ impl Attempts {
     }
 }
 
-/// How long a pairing request waits for the user.
 const PAIR_TIMEOUT: Duration = Duration::from_secs(120);
 
 impl Keycove {
-    /// Starts the pipe server and the loop that answers it on the UI thread.
     pub(super) fn start_bridge(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // A demo run must not take the pipe from the real app, nor touch the browsers' registry.
+        // A demo run must not take the pipe or touch the browsers' registry.
         #[cfg(debug_assertions)]
         if crate::demo::enabled() {
             return;
@@ -78,7 +74,6 @@ impl Keycove {
         let _ = bridge::register_native_host();
     }
 
-    /// Demo: the pairing dialog as a browser would raise it.
     #[cfg(debug_assertions)]
     pub(super) fn demo_pairing(&mut self) {
         let (reply, _) = oneshot::channel();
@@ -91,8 +86,7 @@ impl Keycove {
         });
     }
 
-    /// Demo: master passwords typed in the popup one after another, each answer written to
-    /// `demo-browser-unlock.log` in the data folder.
+    /// Demo: passwords typed in the popup in a row; answers go to `demo-browser-unlock.log`.
     #[cfg(debug_assertions)]
     pub(super) fn demo_browser_unlock(&mut self, attempts: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
         cx.spawn_in(window, async move |this, cx| {
@@ -124,11 +118,11 @@ impl Keycove {
 
     fn on_browser(&mut self, incoming: Incoming, window: &mut Window, cx: &mut Context<Self>) {
         let Incoming { envelope, reply, system } = incoming;
-        // The system's AutoFill asks only for the field the person is filling, so it needs no pairing.
+        // System AutoFill only asks for the focused field, so it needs no pairing.
         let paired = system || bridge::is_paired(&envelope);
         let response = match envelope.request {
             Request::Status => {
-                // The ways the popup itself can unlock: only for a paired browser.
+                // Popup unlock is only for a paired browser.
                 let (password_unlock, hello) = match &self.phase {
                     Phase::Unlock { vault: Some(_), secret_key, .. } if paired => {
                         (secret_key.is_none(), crate::hello::is_ready(crate::hello::Slot::Vault))
@@ -155,8 +149,7 @@ impl Keycove {
                     return;
                 }
             }
-            // Passkeys sign in as the person: only for the system's AutoFill, which shows its sheet for
-            // the page that asked and has checked the page belongs to the site.
+            // Passkeys only via system AutoFill, which verified the page belongs to the site.
             Request::PasskeyList { .. } | Request::PasskeyAssert { .. } | Request::PasskeyCreate { .. } if !system => {
                 Response::error(ErrorCode::Denied, t("Passkeys are offered only through the system’s AutoFill"))
             }
@@ -181,15 +174,14 @@ impl Keycove {
                 }
             }
             Request::Launch => Response::Ok,
-            // Whether two pages are one site, as the vault's matching decides it (registrable
-            // domains with the shared hosting suffixes). Needs no vault, so it works while locked.
+            // Needs no vault, so it works while locked.
             Request::SameSite { url, other } => Response::SameSite { same: keycove_core::model::same_site(&url, &other) },
             Request::NewLogin { url, icon } => match &self.phase {
                 Phase::Open(view) => view.update(cx, |view, cx| view.new_login_from_browser(&url, icon.as_deref(), cx)),
                 _ => Response::error(ErrorCode::Locked, t("Keycove is locked")),
             },
             request => match &self.phase {
-                // The passkey requests' newer optional fields ride on the envelope.
+                // Newer optional passkey fields ride on the envelope.
                 Phase::Open(view) => view.update(cx, |view, cx| view.answer_browser(request, &envelope.passkey, cx)),
                 _ => Response::error(ErrorCode::Locked, t("Keycove is locked")),
             },
@@ -197,10 +189,7 @@ impl Keycove {
         let _ = reply.send(response);
     }
 
-    /// Unlocks with the master password typed in the browser. The window stays as it is: in the
-    /// tray when Keycove was started for the browser.
-    /// [`legacy`](crate::secure_input::Typed::legacy): the old reading of the keys, when typed in
-    /// Keycove's own quick window.
+    /// The window stays as is (in the tray if started for the browser).
     pub(super) fn unlock_from_browser(
         &mut self,
         password: SecretString,
@@ -225,7 +214,7 @@ impl Keycove {
         if self.busy {
             return refuse(reply, ErrorCode::Failed, t("Keycove is unlocking.").into());
         }
-        // A device without its Secret Key asks for it in Keycove's own window.
+        // A device without its Secret Key asks for it in the app window.
         let Phase::Unlock { vault: vault @ Some(_), secret_key: None, .. } = &mut self.phase else {
             return refuse(reply, ErrorCode::Failed, t("Open your vault in Keycove to continue.").into());
         };
@@ -309,10 +298,8 @@ impl Keycove {
         cx.notify();
     }
 
-    /// Brings the window up for a browser request. A window coming back from the tray is shown
-    /// asynchronously, so the foreground is taken again once it is on screen.
+    /// A window back from the tray shows asynchronously: take the foreground again once visible.
     pub(super) fn raise(&self, window: &mut Window, cx: &mut Context<Self>) {
-        // macOS: the main window brings the Dock icon back with it.
         crate::platform::show_in_dock(true);
         crate::platform::bring_to_front(window);
         cx.spawn_in(window, async move |_, cx| {
@@ -338,7 +325,6 @@ impl Keycove {
         cx.notify();
     }
 
-    /// Drops a pending pairing when the vault locks.
     pub(super) fn cancel_pairing(&mut self) {
         if let Some(pending) = self.pending_pair.take() {
             let _ = pending.reply.send(Response::error(ErrorCode::Locked, t("Keycove locked")));
@@ -416,7 +402,6 @@ impl Keycove {
                             .on_click(cx.listener(|this, _, _, cx| this.answer_pair(true, cx))),
                     ),
             );
-        // The backdrop fades in and the dialog rises into place, once per request.
         let serial = self.pair_serial;
         let dialog = crate::motion::enter(dialog, SharedString::from(format!("pair-dialog-{serial}")), 12.);
         Some(crate::motion::fade(

@@ -2,34 +2,31 @@ import SwiftUI
 import AuthenticationServices
 import KeycoveCore
 
-/// The "get ready" screen's state. It comes once per install, right after the first vault is made or joined on this
-/// iPhone, and again whenever Settings › General opens it. An install that already had a vault when the screen arrived
-/// (an upgrade) never gets it by itself. The flags are the app's (App Group defaults), not a profile's.
+/// "Get ready" screen state. Shown once after the first vault; installs that already had one
+/// never get it automatically. Flags live in App Group defaults, not per profile.
 @MainActor
 final class Onboarding: ObservableObject {
     static let shared = Onboarding()
 
-    /// A vault was set up and the screen has not been closed yet: it survives the app being quit.
+    /// Set up but not closed yet; survives a relaunch.
     private static let pendingKey = "onboard_pending"
-    /// The screen was offered once (or this install had a vault before it existed): it never comes by itself again.
+    /// Offered once; never shown automatically again.
     private static let seenKey = "onboard_seen"
 
-    /// Whether the screen is up (shown over the open vault only, `RootView`).
     @Published private(set) var showing: Bool
 
     private var defaults: UserDefaults { Shared.defaults }
 
-    /// First read by `RootView`, after `Session.start()` pointed the library at the vault.
+    /// First read by RootView, after Session.start() points the library at the vault.
     private init() {
         let defaults = Shared.defaults
-        // An install from before this screen, with its vault already there: not a first run.
+        // Pre-existing vault: not a first run.
         if defaults.object(forKey: Self.seenKey) == nil, KeycoveCore.hasVault() {
             defaults.set(true, forKey: Self.seenKey)
         }
         showing = defaults.bool(forKey: Self.pendingKey)
     }
 
-    /// A vault was just created or joined on this iPhone: the screen comes once it is open, if it never came before.
     func vaultSetUp() {
         guard !defaults.bool(forKey: Self.seenKey) else { return }
         defaults.set(true, forKey: Self.seenKey)
@@ -37,19 +34,16 @@ final class Onboarding: ObservableObject {
         showing = true
     }
 
-    /// Settings › General.
     func reopen() {
         showing = true
     }
 
-    /// Done or Not now.
     func close() {
         defaults.set(false, forKey: Self.pendingKey)
         showing = false
     }
 
-    /// The vault locked under the screen (a trip to the Settings app can take longer than the lock's delay), which takes
-    /// it away: the first run's comes back after the unlock, one opened from Settings does not.
+    /// The lock hides the screen. The first-run one returns after unlock, one from Settings doesn't.
     func vaultLocked() {
         showing = defaults.bool(forKey: Self.pendingKey)
     }
@@ -57,7 +51,7 @@ final class Onboarding: ObservableObject {
 
 // MARK: - The wizard
 
-/// One page of the wizard. The feature pages count in "Step n of N"; the welcome and the summary do not.
+/// Only feature pages count in "Step n of N".
 private enum OnboardPage: Hashable {
     case welcome, autofill, notify, biometric, ready
 
@@ -69,17 +63,12 @@ private enum OnboardPage: Hashable {
     }
 }
 
-/// One line of what a feature does, with its symbol.
 private struct BulletPoint {
     let symbol: String
     let text: String
 }
 
-/// After the first setup (and from Settings › General): a short wizard, one thing Keycove can do with the system's help per
-/// page, each shown at work in a small drawing, with Turn on / Skip (or Next once it is on), and a summary at the end.
-/// Nothing here is required: Not now closes it from any page. The pages are fixed when it opens; the buttons (and a swipe
-/// from the left edge, for back) move between them. Read again whenever the app comes back, as the person comes back
-/// from the Settings app: a feature turned on during its page's visit shows On and moves on by itself.
+/// Re-read when the app returns from Settings: a feature turned on meanwhile shows On and advances.
 struct OnboardingScreen: View {
     let onClose: () -> Void
 
@@ -90,12 +79,11 @@ struct OnboardingScreen: View {
 
     @State private var pages: [OnboardPage]
     @State private var index = 0
-    /// The way the last page change went, for the slide.
     @State private var forward = true
-    /// The page whose Turn on was pressed during this visit: once it is on, the wizard moves on.
+    /// Turn on was pressed for this page; advance once it's on.
     @State private var armed: OnboardPage?
     @State private var autofillOn: Bool?
-    /// The AutoFill steps, once Turn on opened the Settings app without going to the page itself (before iOS 17).
+    /// Before iOS 17 Turn on opens Settings at Keycove's page, so the steps are shown.
     @State private var autofillSteps = false
     @State private var biometricOn = Biometric.enabled
 
@@ -106,7 +94,7 @@ struct OnboardingScreen: View {
     init(onClose: @escaping () -> Void) {
         self.onClose = onClose
         var pages: [OnboardPage] = [.welcome, .autofill, .notify]
-        // Offered only when the device has Face ID / Touch ID and it was off as the screen opened.
+        // Only with biometrics available and off at open.
         if Biometry.available && !Biometric.enabled { pages.append(.biometric) }
         pages.append(.ready)
         _pages = State(initialValue: pages)
@@ -159,7 +147,7 @@ struct OnboardingScreen: View {
         go(to: index + 1)
     }
 
-    /// The previous page; on the welcome page it closes (as Not now).
+    /// Closes on the welcome page.
     private func back() {
         if index == 0 { onClose() } else { go(to: index - 1) }
     }
@@ -168,13 +156,12 @@ struct OnboardingScreen: View {
         guard pages.indices.contains(target), target != index else { return }
         armed = nil
         forward = target > index
-        // The page going away takes its slide from this update (the new direction); the move itself comes in the next.
+        // Set the slide direction in this update; move in the next.
         DispatchQueue.main.async {
             withAnimation(.easeInOut(duration: 0.32)) { index = target }
         }
     }
 
-    /// A swipe from the left edge goes back, as the system's back would on a pushed screen.
     private var edgeSwipe: some Gesture {
         DragGesture(minimumDistance: 20)
             .onEnded { value in
@@ -185,13 +172,12 @@ struct OnboardingScreen: View {
             }
     }
 
-    /// The page in view was turned on during this visit.
     private var armedOn: Bool {
         guard let armed, page == armed else { return false }
         return isOn(armed) == true
     }
 
-    /// Shows the On state for a moment, then the next page (unless the person moved on already).
+    /// Shows On briefly, then advances unless the user already moved.
     private func advanceSoon() {
         let from = index
         Task {
@@ -234,7 +220,6 @@ struct OnboardingScreen: View {
         }
     }
 
-    /// The coming steps in a row: each one's symbol and name.
     private var stepPreview: some View {
         HStack(alignment: .top, spacing: 10) {
             ForEach(Array(features.enumerated()), id: \.element) { number, feature in
@@ -267,7 +252,7 @@ struct OnboardingScreen: View {
 
     private func featurePage(_ page: OnboardPage, size: CGSize) -> some View {
         let on = isOn(page)
-        // About 40% of the screen, less on a short one; never wider than the column.
+        // About 40% of the screen, clamped.
         let stageHeight = min(max(size.height * 0.36, 160), 320)
         let stageWidth = min(size.width, Self.width) - 40
         return VStack(spacing: 0) {
@@ -289,7 +274,7 @@ struct OnboardingScreen: View {
                 } else {
                     PrimaryButton(title: L("onboard_turn_on"), busy: on == nil) { turnOn(page) }
                 }
-                // Kept in place (hidden) once on, so the buttons don't jump.
+                // Hidden, not removed, so the buttons don't jump.
                 QuietButton(L("onboard_skip"), color: Palette.dim) { next() }
                     .opacity(on == true ? 0 : 1)
                     .allowsHitTesting(on != true)
@@ -298,7 +283,6 @@ struct OnboardingScreen: View {
         }
     }
 
-    /// Back, the step's progress, Not now (not on the summary, which has Done).
     private func topBar(_ page: OnboardPage) -> some View {
         let step = features.firstIndex(of: page).map { $0 + 1 }
         let total = features.count
@@ -356,7 +340,7 @@ struct OnboardingScreen: View {
         .animation(.spring(response: 0.35, dampingFraction: 0.7), value: on)
     }
 
-    /// What it does, in a few lines; for AutoFill after its Settings page opened (before iOS 17), the steps instead.
+    /// Before iOS 17, AutoFill shows the setup steps once Settings opened.
     @ViewBuilder
     private func details(_ page: OnboardPage, on: Bool?) -> some View {
         if page == .autofill && autofillSteps && on != true {
@@ -409,7 +393,6 @@ struct OnboardingScreen: View {
         case .autofill: setUpAutofill()
         case .notify: setUpNotifications()
         case .biometric:
-            // The Security settings' switch, turned on.
             Biometric.enabled = true
             biometricOn = true
         case .welcome, .ready: break
@@ -460,7 +443,6 @@ struct OnboardingScreen: View {
         }
     }
 
-    /// A feature, On in green or Off dimmed; an Off one goes back to its page.
     private func summaryRow(_ feature: OnboardPage) -> some View {
         let on = isOn(feature)
         return Button {
@@ -549,7 +531,6 @@ struct OnboardingScreen: View {
         }
     }
 
-    /// The welcome page's preview: Face ID / Touch ID by its name alone.
     private func shortName(_ page: OnboardPage) -> String {
         page == .biometric ? Self.biometryName : title(page)
     }
@@ -579,8 +560,7 @@ struct OnboardingScreen: View {
 
     // MARK: AutoFill
 
-    /// iOS 18 asks in a system sheet; iOS 17 opens the Settings app right at the AutoFill providers; before, at Keycove's
-    /// page, with the steps shown here (`AutofillSetup`).
+    /// iOS 18: system sheet. iOS 17: Settings at the AutoFill providers. Older: Keycove's page + steps.
     private func setUpAutofill() {
         Task {
             switch await AutofillSetup.turnOn() {
@@ -593,14 +573,13 @@ struct OnboardingScreen: View {
 
     // MARK: Notifications
 
-    /// On when the renewal notifications are on (for the profile in use) and the system lets them show; nil until read.
+    /// On only if the setting is on and the system allows it; nil until read.
     private var notifyOn: Bool? {
         guard renewals.status != nil else { return nil }
         return renewals.enabled && renewals.allowed
     }
 
-    /// Turns the setting on and asks the system (its prompt comes only the first time); once it said no, only its Settings
-    /// can change that.
+    /// The system prompt comes only once; after a no, only Settings can change it.
     private func setUpNotifications() {
         if renewals.denied {
             if !renewals.enabled { renewals.setEnabled(true) }
@@ -615,14 +594,13 @@ struct OnboardingScreen: View {
     private func refresh() async {
         autofillOn = await prefAutofillEnabled()
         biometricOn = Biometric.enabled
-        // One just allowed in the Settings app schedules at once.
+        // Schedules at once if just allowed in Settings.
         await renewals.recheck()
     }
 }
 
 // MARK: - Small parts
 
-/// A feature's symbol on a soft tile of its colour.
 private struct FeatureIcon: View {
     let symbol: String
     let tint: Color
@@ -656,7 +634,6 @@ private struct BulletRow: View {
     }
 }
 
-/// The green "On" next to a feature's name.
 private struct OnBadge: View {
     var body: some View {
         HStack(spacing: 5) {
@@ -672,7 +649,6 @@ private struct OnBadge: View {
     }
 }
 
-/// A short bar per feature page, lit up to the one in view, and "Step n of N" under it.
 private struct StepProgress: View {
     let lit: Int
     let total: Int
@@ -703,7 +679,7 @@ private struct StepProgress: View {
 
 // MARK: - The drawings
 
-/// A drawing's text: Geist at a fixed size, as the drawing is scaled as a whole (not with Dynamic Type).
+/// Fixed size: drawings scale as a whole, not with Dynamic Type.
 private func demoFont(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
     let name: String
     switch weight {
@@ -715,8 +691,6 @@ private func demoFont(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font
     return .custom(name, fixedSize: size)
 }
 
-/// Where a drawing sits: drawn at its own size, scaled to the room it gets, over a soft glow of the accent. Decorative
-/// only: the page's title and lines say it all.
 private struct DemoStage<Content: View>: View {
     let height: CGFloat
     let width: CGFloat
@@ -749,8 +723,6 @@ private struct DemoStage<Content: View>: View {
     }
 }
 
-/// AutoFill at work: a small phone with a sign-in form, Keycove's suggestion above the keyboard; it is tapped and the
-/// form fills, over and over.
 private struct AutofillDemo: View {
     static let size = CGSize(width: 210, height: 360)
 
@@ -842,7 +814,6 @@ private struct AutofillDemo: View {
         }
     }
 
-    /// The bar above the keyboard: Keycove's key and the login it offers.
     private var suggestion: some View {
         HStack(spacing: 7) {
             ZStack {
@@ -918,7 +889,6 @@ private struct AutofillDemo: View {
     }
 }
 
-/// A renewal reminder as it comes: Keycove's notification dropping in under the clock.
 private struct NotifyDemo: View {
     static let size = CGSize(width: 290, height: 210)
 
@@ -991,7 +961,6 @@ private struct NotifyDemo: View {
     }
 }
 
-/// Face ID / Touch ID over the lock screen: the glyph looks, the lock opens, over and over.
 private struct BiometricDemo: View {
     static let size = CGSize(width: 250, height: 230)
 

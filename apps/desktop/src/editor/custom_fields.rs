@@ -1,5 +1,4 @@
-//! Fields of one's own, for any kind: a name, a value and how the value is kept (shown, hidden,
-//! several lines, an address). Added from a menu under the form, each with a button to drop it.
+//! User-defined fields for any item kind.
 
 use keycove_i18n::t;
 use super::Editor;
@@ -12,7 +11,7 @@ use keycove_core::editor::FieldForm;
 use keycove_core::model::FieldKind;
 
 pub(super) struct CustomRow {
-    /// Stays with the row as others come and go, for its element ids.
+    /// Stable across row removals, for element ids.
     id: usize,
     kind: FieldKind,
     name: Entity<InputState>,
@@ -20,14 +19,12 @@ pub(super) struct CustomRow {
 }
 
 impl CustomRow {
-    /// The row's kind, name and value, to tell whether the form changed.
     pub(super) fn fingerprint(&self, cx: &gpui::App) -> String {
         format!("{:?}\u{1f}{}\u{1f}{}", self.kind, self.name.read(cx).value(), self.value.read(cx).value())
     }
 }
 
 impl Editor {
-    /// Adds a field. With a name and value when the item already had it.
     pub(super) fn add_custom(&mut self, kind: FieldKind, field: Option<&FieldForm>, window: &mut Window, cx: &mut Context<Self>) {
         let name = cx.new(|cx| {
             let mut state = InputState::new(window, cx).placeholder(t("Field name"));
@@ -59,8 +56,7 @@ impl Editor {
         cx.notify();
     }
 
-    /// The fields as typed, empty rows too: saving drops those and checks the rest
-    /// (`keycove_core::editor::check_field`), naming a bad one by its place here.
+    /// Empty rows included. Saving drops them and reports a bad field by its index here.
     pub(super) fn custom_fields(&self, cx: &gpui::App) -> Vec<FieldForm> {
         self.custom
             .iter()
@@ -72,12 +68,10 @@ impl Editor {
             .collect()
     }
 
-    /// The value input of the `index`th own field.
     pub(super) fn custom_value_input(&self, index: usize) -> Option<Entity<InputState>> {
         self.custom.get(index).map(|row| row.value.clone())
     }
 
-    /// The fields, then the button that adds one and, open, its menu of kinds.
     pub(super) fn render_custom(&self, cx: &mut Context<Self>) -> AnyElement {
         let rows = self.custom.iter().map(|row| {
             let id = row.id;

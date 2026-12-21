@@ -1,4 +1,4 @@
-//! The look of the app: accent colour and the picture or clouds behind the window.
+//! Appearance settings: theme, accent, background and app icon.
 
 use keycove_i18n::{t, tr};
 use super::VaultView;
@@ -10,11 +10,10 @@ use gpui::{AnyElement, Context, FontWeight, PathPromptOptions, SharedString, Win
 use crate::theme::rgb;
 use std::path::{Path, PathBuf};
 
-/// The tiles' size in the background picker.
 const TILE_WIDTH: f32 = 132.;
 const TILE_HEIGHT: f32 = 76.;
 
-/// The background picture's two levels, each on a slider.
+/// Background picture blur and dim, each on a slider.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Level {
     Blur,
@@ -30,7 +29,7 @@ impl VaultView {
         if now == value {
             return;
         }
-        // Part of the look, so it goes to the other devices too.
+        // Part of the look, so it syncs to other devices.
         self.set_setting(cx, |settings| {
             match level {
                 Level::Blur => settings.picture_blur = value,
@@ -93,7 +92,6 @@ impl VaultView {
         theme::follow(window, cx);
     }
 
-    /// Dark, light, or as the system has it.
     pub(super) fn render_theme(&self, cx: &mut Context<Self>) -> AnyElement {
         let current = self.settings.theme;
         let pick = self.select_field(
@@ -182,7 +180,7 @@ impl VaultView {
             .into_any_element()
     }
 
-    /// Whether the item lists put a site's logins under one row that opens (kept on this device).
+    /// Group a site's logins under one expandable row. Device-local.
     pub(super) fn render_group_sites(&self, cx: &mut Context<Self>) -> AnyElement {
         let on = self.settings.group_sites;
         theme::panel()
@@ -218,7 +216,7 @@ impl VaultView {
             .into_any_element()
     }
 
-    /// A slider from 0 to 100 in steps of 5: click anywhere on it, drag, or use the arrow keys.
+    /// 0 to 100 in steps of 5.
     fn level_slider(&self, level: Level, value: u8, cx: &mut Context<Self>) -> impl IntoElement {
         let (id, track) = match level {
             Level::Blur => ("level-blur", &self.settings_page.blur_track),
@@ -230,7 +228,7 @@ impl VaultView {
     }
 
     fn set_app_icon(&mut self, id: &'static str, window: &mut Window, cx: &mut Context<Self>) {
-        // Kept on this device: the phone has its own.
+        // Device-local: the phone has its own.
         self.set_setting(cx, |settings| settings.app_icon = id.to_owned());
         crate::app_icon::set(id);
         crate::platform::set_window_icon(window);
@@ -400,14 +398,12 @@ impl VaultView {
 
 fn picture_preview(wallpaper: &Wallpaper) -> AnyElement {
     match theme::wallpaper_image(wallpaper) {
-        // GPUI does not clip a picture to its parent's rounded corners: rounded itself, to fit
-        // inside the tile's 2 px border.
+        // GPUI doesn't clip to the parent's rounded corners: round the image to fit inside the 2 px border.
         Some(source) => gpui::img(source).size_full().rounded(px(8.)).object_fit(gpui::ObjectFit::Cover).into_any_element(),
         None => div().size_full().into_any_element(),
     }
 }
 
-/// The name the settings show for one of `look::BACKDROPS`.
 fn backdrop_label(backdrop: &str) -> &'static str {
     match backdrop {
         "violet" => t("Violet"),
@@ -419,15 +415,14 @@ fn backdrop_label(backdrop: &str) -> &'static str {
     }
 }
 
-/// Copies a chosen picture into the data folder, under a new name so no stale copy is drawn, and
-/// removes the one chosen before. Returns the new file name.
+/// Copies a chosen picture under a fresh name (no stale cached copy) and removes the previous one.
 fn copy_picture(path: &Path) -> Result<String, String> {
     let size = std::fs::metadata(path).map_err(|error| tr!("Couldn’t read the picture: {error}", error))?.len();
     if size > look::MAX_PICTURE {
         return Err(t("That picture is too large. Choose one under 25 MB.").to_owned());
     }
     let bytes = std::fs::read(path).map_err(|error| tr!("Couldn’t read the picture: {error}", error))?;
-    // HEIC (an iPhone's photos) is a picture the phones show, but the desktop can't decode it.
+    // HEIC (iPhone photos) shows on the phones but the desktop can't decode it.
     let extension = match look::picture_kind(&bytes) {
         Some(PictureKind::Heic) | None => {
             return Err(t("That file isn’t a picture Keycove can show. Choose a PNG, JPEG, WebP, BMP, or GIF.").to_owned());
@@ -439,13 +434,11 @@ fn copy_picture(path: &Path) -> Result<String, String> {
     Ok(name)
 }
 
-/// Where chosen pictures are kept, in the folder of the profile whose look it is. Only Keycove
-/// writes here, one picture at a time.
+/// Per-profile backgrounds folder. Only Keycove writes here, one picture at a time.
 fn backgrounds(profile: &std::path::Path) -> PathBuf {
     profile.join("backgrounds")
 }
 
-/// The custom picture `name` as it is in `profile`'s folder, if it is there.
 pub(super) fn read_picture(profile: &std::path::Path, name: &str) -> Option<Vec<u8>> {
     if !look::is_plain_file_name(name) {
         return None;
@@ -453,9 +446,7 @@ pub(super) fn read_picture(profile: &std::path::Path, name: &str) -> Option<Vec<
     std::fs::read(backgrounds(profile).join(name)).ok()
 }
 
-/// Saves a picture under `name` in the backgrounds folder and removes the one kept before: only
-/// the newest picture is kept. A picture from another device keeps its name, whatever prefix that
-/// device gives it, so every other file goes.
+/// Keeps only the newest picture. Synced names keep any device prefix, so every other file goes.
 pub(super) fn store_picture(profile: &std::path::Path, name: &str, bytes: &[u8]) -> Result<(), String> {
     if !look::is_plain_file_name(name) {
         return Err(tr!("Couldn’t save the picture: {error}", error = name));

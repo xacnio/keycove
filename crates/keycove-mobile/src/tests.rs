@@ -94,14 +94,13 @@ fn ids_round_trip() {
     assert!(parse_id(&"g".repeat(32)).is_err());
 }
 
-/// The vault is one per process: the tests that use it take turns.
+/// One vault per process: tests take turns.
 static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn serial() -> std::sync::MutexGuard<'static, ()> {
     SERIAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// The whole flow on one vault.
 #[test]
 fn create_fill_backup_and_join() {
     let _serial = serial();
@@ -143,7 +142,7 @@ fn create_fill_backup_and_join() {
     let code = totp_code(id.clone()).unwrap().unwrap();
     assert!(code.remaining >= 1 && code.remaining <= 30);
 
-    // Changing the password keeps the old one in the history.
+    // A changed password goes to history.
     save_login(LoginInput {
         id: Some(id.clone()),
         title: "Example".into(),
@@ -186,7 +185,7 @@ fn create_fill_backup_and_join() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// Another vault from Drive takes this one's place only once its credentials opened it.
+/// Another vault replaces this one only after its credentials opened it.
 #[test]
 fn replaces_the_vault_with_another() {
     let _serial = serial();
@@ -227,7 +226,7 @@ fn replaces_the_vault_with_another() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// A vault file put back to an older copy is noticed once at the next unlock; the mark then follows it.
+/// A rolled-back vault file is noticed once at the next unlock.
 #[test]
 fn an_older_copy_of_the_vault_is_noticed_once() {
     let _serial = serial();
@@ -261,14 +260,14 @@ fn an_older_copy_of_the_vault_is_noticed_once() {
 
     std::fs::write(&path, &old).unwrap();
     unlock_password_only(b"correct horse battery staple".to_vec()).unwrap();
-    // Unlocked elsewhere (an iOS extension) and locked again: the app still hears of it.
+    // Unlocked in an iOS extension and locked again: the app still hears of it.
     lock();
     unlock_password_only(b"correct horse battery staple".to_vec()).unwrap();
     let notice = take_rollback_notice().expect("an older copy");
     assert!(notice.now < notice.was);
     assert_eq!(take_rollback_notice(), None);
     lock();
-    // Kept on purpose: it isn't noticed again.
+    // Already reported: not noticed again.
     unlock_password_only(b"correct horse battery staple".to_vec()).unwrap();
     assert_eq!(take_rollback_notice(), None);
 

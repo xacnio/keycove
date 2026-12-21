@@ -1,17 +1,5 @@
-//! The browser bridge.
-//!
-//! ```text
-//! extension ⇄ (native messaging) ⇄ keycove-host ⇄ (named pipe / Unix socket) ⇄ Keycove app
-//! ```
-//!
-//! The extension speaks JSON [`Envelope`]s. The host relays them unchanged to the app over a
-//! channel only the current user can open (a named pipe on Windows, a Unix socket on macOS and
-//! Linux), after each end has checked that the other is the Keycove executable from the same
-//! folder. The app answers with a [`Reply`].
-//!
-//! An extension must be paired first: it asks with [`Request::Pair`], the app shows the code
-//! the extension displays, and if the user approves, the extension receives a random token.
-//! The app keeps only the token's SHA-256 and refuses every other request without it.
+//! Browser bridge: extension <-> native host <-> app, JSON envelopes over a user-only channel.
+//! Requests need a pairing token; the app stores only its SHA-256.
 
 use keycove_i18n::t;
 pub mod pipe;
@@ -21,15 +9,12 @@ use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 use zeroize::Zeroizing;
 
-/// Name the browsers know the native host by.
 pub const HOST_NAME: &str = "com.keycove.host";
-/// Largest message accepted (the native messaging limit towards the host is 4 GiB; nothing we
-/// send comes close to this).
+/// Well under the 4 GiB native messaging limit.
 pub const MAX_FRAME: usize = 1024 * 1024;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Envelope {
-    /// Echoed back so the extension can match replies.
     pub id: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client: Option<String>,
@@ -37,37 +22,31 @@ pub struct Envelope {
     pub token: Option<String>,
     #[serde(flatten)]
     pub request: Request,
-    /// The passkey requests' newer optional fields (see [`PasskeyOptions`]).
     #[serde(flatten)]
     pub passkey: PasskeyOptions,
 }
 
-/// Optional fields of [`Request::PasskeyList`] and [`Request::PasskeyCreate`] that a newer
-/// AutoFill extension sends. On the wire they sit beside the request's own fields like any other
-/// (`{"type":"passkey_create", …, "algorithms":[-7], "excluded":["…"]}`); they live here rather
-/// than in the variants so the variants' fields stay as they were. Missing, they are empty and
-/// the requests behave as before. Credential ids are base64 (standard or URL-safe).
+/// Optional passkey fields from newer AutoFill extensions, flattened beside the request's own.
+/// Credential ids are base64 (standard or URL-safe).
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct PasskeyOptions {
-    /// `passkey_list`: only these credential ids (the site's `allowCredentials`; empty: any).
+    /// `allowCredentials`; empty means any.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub allowed: Vec<String>,
-    /// `passkey_create`: the COSE algorithms the site takes (`pubKeyCredParams`; empty: it did
-    /// not say, which WebAuthn reads as ES256 and RS256).
+    /// `pubKeyCredParams`; empty means unspecified (WebAuthn reads it as ES256 and RS256).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub algorithms: Vec<i64>,
-    /// `passkey_create`: credential ids the site already has for the account (`excludeCredentials`).
+    /// `excludeCredentials`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub excluded: Vec<String>,
 }
 
 impl PasskeyOptions {
-    /// [`Self::allowed`] decoded; ids that aren't base64 are dropped.
+    /// Non-base64 ids are dropped.
     pub fn allowed_ids(&self) -> Vec<Vec<u8>> {
         self.allowed.iter().filter_map(|id| keycove_core::passkey::decode(id)).collect()
     }
 
-    /// [`Self::excluded`] decoded; ids that aren't base64 are dropped.
     pub fn excluded_ids(&self) -> Vec<Vec<u8>> {
         self.excluded.iter().filter_map(|id| keycove_core::passkey::decode(id)).collect()
     }
@@ -76,32 +55,23 @@ impl PasskeyOptions {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Request {
-    /// Ask the user to pair this extension (the envelope's `client`). `code` is shown in both
-    /// places. No `client` of its own: the envelope's flattened fields would take it first.
+    /// `code` is shown in both places. No own `client`: the envelope's flattened field would win.
     Pair { browser: String, code: String },
-    /// Locked or unlocked, and whether this client is paired.
     Status,
-    /// Bring Keycove to the front so the user can unlock it.
     Unlock,
-    /// Unlock with the master password typed in the extension's popup, without showing
-    /// Keycove's window. Paired browsers only; repeated wrong passwords are slowed down.
+    /// Master password typed in the popup. Paired browsers only; wrong guesses are throttled.
     UnlockPassword { password: SecretString },
-    /// Unlock with Windows Hello, whose prompt Windows shows by itself; Keycove's window stays
-    /// where it is.
     UnlockHello,
-    /// Start Keycove in the background, in the tray, if it is not running (answered by the host).
+    /// Answered by the host.
     Launch,
-    /// Logins for a page, without secrets.
-    /// `wide`: also the logins elsewhere on the site that their own setting keeps off this page
-    /// (marked `nearby`); only the popup asks, when the person wants to see them.
+    /// No secrets. `wide` adds `nearby` logins that their own setting keeps off this page.
     List {
         url: String,
         #[serde(default)]
         wide: bool,
     },
-    /// Username, password and current code of one login, for filling `url`. `wide` lets a login
-    /// from elsewhere on the same site through: the person picked it in the popup.
-    /// `icon`: the page's icon as the browser shows it (base64), kept if the login has none.
+    /// `wide` admits a login from elsewhere on the site (picked in the popup).
+    /// `icon`: the page's base64 icon, kept if the login has none.
     Fill {
         url: String,
         item: String,
@@ -110,19 +80,15 @@ pub enum Request {
         #[serde(default)]
         icon: Option<String>,
     },
-    /// Username and password to fill by themselves when a page with login fields opens: only
-    /// when exactly one login belongs on `url` and that login allows it. Never the 2FA code.
+    /// Only when exactly one login belongs on `url` and allows it. Never the 2FA code.
     AutoFill { url: String },
-    /// The current authenticator code of one item.
     Totp {
         url: String,
         item: String,
         #[serde(default)]
         wide: bool,
     },
-    /// A login typed on a page. If it is new or a changed password, Keycove asks in its own
-    /// window whether to save it; nothing is drawn on the page and nothing is saved unasked.
-    /// `icon`: the page's icon as the browser shows it (base64), saved with the login.
+    /// Keycove asks in its own window; nothing is drawn on the page or saved unasked.
     OfferSave {
         url: String,
         username: SecretString,
@@ -130,9 +96,7 @@ pub enum Request {
         #[serde(default)]
         icon: Option<String>,
     },
-    /// A page setting up two-factor sign-in showed its key, as the key to type by hand or as an
-    /// `otpauth://` link. Keycove asks in its own window whether to keep it, with the site's
-    /// login or on its own.
+    /// TOTP key shown on a 2FA setup page, as text or an `otpauth://` link.
     OfferTotp {
         url: String,
         #[serde(default)]
@@ -142,33 +106,24 @@ pub enum Request {
         #[serde(default)]
         icon: Option<String>,
     },
-    /// Backup codes the person copied on a two-factor setup page, for the key from the same
-    /// site: filled into its open offer, or offered for the item that just got it.
+    /// Backup codes copied on a 2FA setup page, attached to the key from the same site.
     BackupCodes { url: String, codes: SecretString },
-    /// The icon the browser shows for a page the person opened (base64). The page's logins that
-    /// have no icon yet take it; a login with one keeps its own. Nothing is shown.
+    /// Page icon (base64) for that page's logins without one. Nothing is shown.
     SiteIcon { url: String, icon: String },
-    /// Open Keycove's editor on a new login for `url`; the person types and saves it there.
     NewLogin {
         url: String,
         #[serde(default)]
         icon: Option<String>,
     },
-    /// A new password, with the default rules unless the extension sends its own.
     Generate {
         #[serde(default)]
         rules: Option<GenerateRules>,
     },
-    /// Puts text on the clipboard through the app, which keeps it out of clipboard history and
-    /// clears it after the user's timeout.
+    /// Through the app, which keeps it out of clipboard history and clears it on timeout.
     Copy { text: SecretString },
-    /// The passkeys saved for a site (the relying party, `example.com`), without secrets. Only
-    /// from the system's AutoFill, which has checked the page belongs to that site. Optional
-    /// [`PasskeyOptions::allowed`] limits them to the site's credential ids.
+    /// No secrets. Only from the system's AutoFill, which has verified the page's relying party.
     PasskeyList { rp_id: String },
-    /// Signs in with a passkey: the one with `item` (from `PasskeyList`), with `credential_id`
-    /// (what the site asked for), or both (then both must name the same passkey). Binary values
-    /// are standard base64; the client data hash must be 32 bytes.
+    /// `item`, `credential_id` or both (must match). Standard base64; client data hash is 32 bytes.
     PasskeyAssert {
         rp_id: String,
         #[serde(default)]
@@ -177,9 +132,7 @@ pub enum Request {
         credential_id: Option<String>,
         client_data_hash: String,
     },
-    /// Makes a new passkey for an account on a site and saves it in the vault. Optional
-    /// [`PasskeyOptions::algorithms`] / [`PasskeyOptions::excluded`] let the app refuse a site
-    /// that takes no ES256 key or an account it already has a passkey for.
+    /// Refuses sites that take no ES256 key or accounts that already have a passkey.
     PasskeyCreate {
         rp_id: String,
         user_name: String,
@@ -188,29 +141,21 @@ pub enum Request {
         user_handle: String,
         client_data_hash: String,
     },
-    /// The logins with an authenticator for a page, for one-time code AutoFill.
     CodeList { url: String },
-    /// Whether two addresses are on the same site, as Keycove's own matching decides it
-    /// (`keycove_core::model::same_site`: the registrable domain, with the shared hosting
-    /// suffixes, so `alice.github.io` and `bob.github.io` are not). The extension asks rather
-    /// than working it out itself, so both always agree. Needs no open vault. An app too old to
-    /// know it answers with an error, which the extension takes as "not the same site".
+    /// Uses `keycove_core::model::same_site` so the extension and app always agree. Needs no open
+    /// vault. Older apps answer with an error, which the extension reads as "not the same site".
     SameSite { url: String, other: String },
 }
 
-/// A saved passkey, as the AutoFill list shows it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PasskeySummary {
     pub id: String,
     pub title: String,
     pub user_name: String,
-    /// Standard base64.
     pub credential_id: String,
-    /// Standard base64.
     pub user_handle: String,
 }
 
-/// The generator options the extension's popup offers.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GenerateRules {
     pub length: usize,
@@ -218,7 +163,7 @@ pub struct GenerateRules {
     pub uppercase: bool,
     pub digits: bool,
     pub symbols: bool,
-    /// The punctuation symbols may use; the default set when absent.
+    /// Default set when absent.
     #[serde(default)]
     pub symbol_set: Option<String>,
     #[serde(default)]
@@ -236,14 +181,12 @@ pub struct Reply {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Response {
     Paired { token: String },
-    /// `reduce_motion`: the extension's pages follow Keycove's animation setting.
     Status {
         state: VaultState,
         paired: bool,
         #[serde(default)]
         reduce_motion: bool,
-        /// While locked: the master password can be typed in the extension (this device keeps
-        /// its Secret Key), and Windows Hello is set up.
+        /// While locked: the password can be typed in the extension (Secret Key is on this device).
         #[serde(default)]
         password_unlock: bool,
         #[serde(default)]
@@ -258,25 +201,24 @@ pub enum Response {
     },
     Code { code: SecretString, remaining: u32 },
     Passkeys { items: Vec<PasskeySummary> },
-    /// A passkey sign-in; binary values in standard base64.
+    /// Binary values in standard base64.
     PasskeyAssertion {
         credential_id: String,
         user_handle: String,
         authenticator_data: String,
         signature: String,
     },
-    /// A new passkey, made and saved; binary values in standard base64.
+    /// Binary values in standard base64.
     PasskeyRegistration {
         credential_id: String,
         attestation_object: String,
     },
-    /// `bits`: the strength of the rules used, in bits of entropy.
+    /// `bits`: entropy of the rules used.
     Generated {
         password: SecretString,
         #[serde(default)]
         bits: u32,
     },
-    /// The answer to [`Request::SameSite`].
     SameSite { same: bool },
     Error { code: ErrorCode, message: String },
 }
@@ -301,7 +243,6 @@ pub enum ErrorCode {
     BadRequest,
     Failed,
     WrongPassword,
-    /// Too many wrong passwords from the browser; try again after a while.
     TryLater,
 }
 
@@ -321,23 +262,20 @@ pub struct LoginSummary {
     pub username: String,
     pub has_totp: bool,
     pub favorite: bool,
-    /// On the same site but outside the address the login is limited to.
+    /// On the site but outside the address the login is limited to.
     #[serde(default)]
     pub nearby: bool,
-    /// Where the login is saved, for telling nearby ones apart (`mail.example.com`).
     #[serde(default)]
     pub host: String,
-    /// The site's icon, a small PNG in base64, when the login has one.
+    /// Small PNG, base64.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
-    /// How to draw the icon: `light` (a dark logo, on a light tile), `full` (it has its own
-    /// background and fills the tile) or empty (inset on the dark tile).
+    /// `light` (dark logo, light tile), `full` (fills the tile) or empty (inset on the dark tile).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub icon_style: String,
 }
 
-/// Reads one length-prefixed frame (u32, little-endian, as native messaging uses on x86).
-/// The buffer is wiped when dropped. `Ok(None)` at a clean end of stream.
+/// u32 little-endian length prefix, as native messaging uses on x86. `Ok(None)` at clean EOF.
 pub fn read_frame(reader: &mut impl Read) -> std::io::Result<Option<Zeroizing<Vec<u8>>>> {
     let mut length = [0u8; 4];
     match reader.read_exact(&mut length) {
@@ -364,7 +302,6 @@ pub fn write_frame(writer: &mut impl Write, frame: &[u8]) -> std::io::Result<()>
     writer.flush()
 }
 
-/// Serialises a reply into a buffer that is wiped after use.
 pub fn encode(reply: &Reply) -> Zeroizing<Vec<u8>> {
     // Size first so the buffer never reallocates and leaves copies of secrets behind.
     let mut counter = Counter(0);
@@ -387,7 +324,6 @@ impl Write for Counter {
     }
 }
 
-/// Lowercase hex, for tokens.
 pub fn to_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
@@ -462,7 +398,6 @@ mod tests {
         let hello: Envelope = serde_json::from_str(r#"{"id":6,"type":"unlock_hello"}"#).unwrap();
         assert!(matches!(hello.request, Request::UnlockHello));
 
-        // The popup reads these to offer the password field and the Hello button.
         let status = Reply {
             id: 7,
             response: Response::Status {
@@ -481,7 +416,6 @@ mod tests {
 
     #[test]
     fn parses_pair_requests() {
-        // As the extension sends it: no token yet, the client id at the top.
         let envelope: Envelope = serde_json::from_str(
             r#"{"id":1,"client":"c1","type":"pair","browser":"Google Chrome","code":"491 340"}"#,
         )
@@ -540,7 +474,6 @@ mod tests {
         assert!(matches!(created.request, Request::PasskeyCreate { ref user_name, .. } if user_name == "ada"));
         assert_eq!(created.passkey.algorithms, [-257, -7]);
         assert_eq!(created.passkey.excluded_ids(), [vec![0xffu8]]);
-        // Written back unchanged; nothing extra when empty.
         let text = serde_json::to_string(&old).unwrap();
         assert!(!text.contains("allowed") && !text.contains("excluded"), "{text}");
     }

@@ -22,26 +22,22 @@ import uniffi.keycove_mobile.StoreException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-/**
- * Access to the hidden Drive app folder through Google Play services: the person picks an
- * account and allows it once, in the system's own sheet; later tokens come without asking.
- * Nothing long-lived is kept by Keycove (no refresh token): Play services holds the grant.
- */
+/** Drive app folder access via Play services, which holds the grant (no refresh token here). */
 object GoogleAuth {
     private const val DRIVE_APPDATA = "https://www.googleapis.com/auth/drive.appdata"
 
-    /** Each profile keeps its own account (named by Profiles.scoped): its vault may sync with another one. */
+    /** Per profile (Profiles.scoped): each vault may sync with another account. */
     const val PREFS = "google_auth"
     private const val ACCOUNT = "account"
 
-    /** Access for [account] (a Google address), or for whichever account Play services last used. */
+    /** Null [account] uses whichever account Play services last used. */
     private fun request(account: String?): AuthorizationRequest =
         AuthorizationRequest.builder()
             .setRequestedScopes(listOf(Scope(DRIVE_APPDATA)))
             .apply { if (account != null) setAccount(android.accounts.Account(account, "com.google")) }
             .build()
 
-    /** The account the person picked last, so later tokens are for it and not another one on the phone. */
+    /** So later tokens are for it, not another account on the phone. */
     private fun chosen(context: Context): String? =
         context.getSharedPreferences(dev.xacnio.keycove.Profiles.scoped(PREFS), Context.MODE_PRIVATE).getString(ACCOUNT, null)
 
@@ -51,16 +47,13 @@ object GoogleAuth {
 
     private val worker = Executors.newSingleThreadExecutor()
 
-    /** Blocking: a fresh access token, or null when the person has to allow access again. */
+    /** Blocking. Null when access must be granted again. */
     fun token(context: Context): String? {
         val result = Tasks.await(Identity.getAuthorizationClient(context).authorize(request(chosen(context))), 30, TimeUnit.SECONDS)
         return if (result.hasResolution()) null else result.accessToken
     }
 
-    /**
-     * Blocking: forgets an access token Play services keeps (it hands the same one out until it
-     * expires, also after the access was withdrawn at Google). Best effort.
-     */
+    /** Blocking, best effort. Play services reuses a token until expiry, even after revocation. */
     fun forget(context: Context, token: String) {
         try {
             GoogleAuthUtil.clearToken(context, token)
@@ -68,7 +61,7 @@ object GoogleAuth {
         }
     }
 
-    /** Blocking: a new access token in place of one Google refused (401). */
+    /** Blocking. Replaces a token Google refused (401). */
     fun renewed(context: Context, refused: String): String? {
         forget(context, refused)
         return token(context)
@@ -80,18 +73,12 @@ object GoogleAuth {
         else -> error.message ?: error.javaClass.simpleName
     }
 
-    /**
-     * Returns a function that asks for access and calls [onToken] with an access token, or
-     * [onError] with a message (null when the person backed out). With `pick` the system's
-     * account list comes first, so the person chooses (or adds) the Google account; without it
-     * the account picked last is asked again (to allow access again).
-     */
+    /** `pick` shows the account list first, else re-asks the last one. [onError] null: backed out. */
     @Composable
     fun rememberSignIn(onToken: (String) -> Unit, onError: (String?) -> Unit): (pick: Boolean) -> Unit {
         val context = LocalContext.current
         val tokenCallback = rememberUpdatedState(onToken)
         val errorCallback = rememberUpdatedState(onError)
-        // The account being asked for; kept as the chosen one once access came.
         val asking = remember { arrayOfNulls<String>(1) }
         val granted: (String) -> Unit = { token ->
             asking[0]?.let { choose(context, it) }
@@ -111,9 +98,7 @@ object GoogleAuth {
             }
         }
         val ask = remember(context) {
-            // A kept token may belong to access withdrawn since (a disconnect, a reset, or from the
-            // Google account): asked by hand, the old one is dropped first, so Google decides
-            // again and shows its sheet when the access is gone.
+            // A cached token may be revoked: drop it first so Google decides again and shows its sheet.
             lateinit var self: (Boolean) -> Unit
             self = { again ->
                 Identity.getAuthorizationClient(context).authorize(request(asking[0]))
@@ -148,7 +133,7 @@ object GoogleAuth {
             { pick ->
                 if (pick) {
                     val current = chosen(context)?.let { android.accounts.Account(it, "com.google") }
-                    // Play services' own list (it follows the phone's dark mode; the system's does not).
+                    // Play services' picker follows dark mode; the system's does not.
                     val intent = com.google.android.gms.common.AccountPicker.newChooseAccountIntent(
                         com.google.android.gms.common.AccountPicker.AccountChooserOptions.Builder()
                             .setAllowableAccountsTypes(listOf("com.google"))
@@ -171,20 +156,17 @@ object GoogleAuth {
     }
 }
 
-/**
- * Google's access tokens for the Rust Drive store (`googleDriveStore`), from Play services. Called
- * on the sync thread, never the main one. [first] is the token the sign-in just gave, used once.
- */
+/** Tokens for the Rust Drive store, on the sync thread. [first] is the sign-in token, used once. */
 internal class PlayTokens(private val context: Context, first: String?) : GoogleTokens {
     @Volatile private var first: String? = first
 
-    /** The last token handed out, to drop from Play services' cache after a disconnect revoked it. */
+    /** Dropped from Play services' cache after a revoke. */
     @Volatile var last: String? = null
         private set
 
     override fun accessToken(refused: String?): String {
         if (refused != null) {
-            // Play services hands the same token out until it expires, also after Google refused it.
+            // Play services hands out the same token until expiry, even after Google refused it.
             GoogleAuth.forget(context, refused)
             if (first == refused) first = null
         }
@@ -195,14 +177,14 @@ internal class PlayTokens(private val context: Context, first: String?) : Google
         return handed
     }
 
-    /** A fresh token, or null when the person has to allow access again. */
+    /** Null when access must be granted again. */
     private fun fetch(): String? = try {
         GoogleAuth.token(context)
     } catch (failed: Exception) {
         throw StoreException.Offline(failed.message ?: failed.javaClass.simpleName)
     }
 
-    /** Blocking: forgets the last token in Play services (after the access was withdrawn). */
+    /** Blocking. */
     fun forgetLast() {
         last?.let { GoogleAuth.forget(context, it) }
         last = null

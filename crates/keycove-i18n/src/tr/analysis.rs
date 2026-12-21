@@ -1,12 +1,9 @@
-//! Turkish for the password analysis: why a password is weak, how long it takes to crack, and
-//! the risk check. Keys are the English source text exactly as written in the code. Where the
-//! phones have the same English (`strings_tools.xml`), the Turkish is the same too
-//! (`scripts/check_strings.py`).
+//! Turkish for password analysis. Shared texts match the phones' `strings_tools.xml`.
 
 pub(crate) const ENTRIES: &[(&str, &str)] = &[
-    // The checker's title on the desktop (the phones' tools_gen_check_title).
+    // Checker title on desktop (phones: tools_gen_check_title).
     ("Check a password", "Parola dene"),
-    // Findings (keycove_core::strength::Finding::message)
+    // keycove_core::strength::Finding::message
     ("One of the most common passwords: it’s guessed almost at once.", "En yaygın parolalardan biri: neredeyse anında tahmin edilir."),
     ("Shorter than {min} characters.", "{min} karakterden kısa."),
     ("Contains a common word: guessing tools try these first.", "Yaygın bir kelime içeriyor: tahmin araçları önce bunları dener."),
@@ -17,7 +14,7 @@ pub(crate) const ENTRIES: &[(&str, &str)] = &[
     ("Uses only one kind of character: mix in others or make it longer.", "Yalnızca tek tür karakter kullanıyor: başka türler ekle ya da uzat."),
     ("A capital letter only at the start is predictable: add capitals elsewhere too.", "Yalnızca baştaki büyük harf tahmin edilebilir: başka yerlere de büyük harf ekle."),
     ("Digits or symbols only at the end are predictable: spread them through it.", "Yalnızca sondaki rakamlar ya da simgeler tahmin edilebilir: onları araya dağıt."),
-    // Crack times (keycove_core::strength::crack_time_text); "{years} {years|year|years}" is in vault.rs.
+    // keycove_core::strength::crack_time_text; "{years} {years|year|years}" is in vault.rs.
     ("instantly", "anında"),
     ("{count} {count|second|seconds}", "{count} saniye"),
     ("{count} {count|minute|minutes}", "{count} dakika"),
@@ -25,7 +22,7 @@ pub(crate) const ENTRIES: &[(&str, &str)] = &[
     ("{count} {count|day|days}", "{count} gün"),
     ("{count} {count|month|months}", "{count} ay"),
     ("centuries", "yüzyıllar"),
-    // Scenarios (keycove_core::strength::Scenario::label) and the checker's headings
+    // keycove_core::strength::Scenario::label and checker headings.
     ("Time to crack", "Kırılma süresi"),
     ("Online attack (10 guesses/s)", "Çevrim içi saldırı (saniyede 10 deneme)"),
     ("Leaked database, slow hash", "Sızan veritabanı, yavaş özet"),
@@ -33,7 +30,7 @@ pub(crate) const ENTRIES: &[(&str, &str)] = &[
     ("Cracked in: {time}", "Kırılması: {time}"),
     ("What to improve", "İyileştirilecekler"),
     ("No common patterns found.", "Bilinen bir kalıp bulunmadı."),
-    // The risk check
+    // Risk check.
     ("Risk check", "Risk kontrolü"),
     ("Check breaches", "Sızıntılarda ara"),
     ("Only the first 5 characters of the password’s SHA-1 hash leave this device.", "Parolanın SHA-1 özetinin yalnızca ilk 5 karakteri bu cihazdan çıkar."),

@@ -1,26 +1,19 @@
-//! The vault's label: its profile's name (masked) and colour, so a device joining from an account
-//! that holds several vaults can tell them apart before typing a password.
-//!
-//! One small file per vault (`names::label`), PLAINTEXT JSON readable without the vault key:
-//! `{ "name": "K•••••l", "color": 8150271, "changed_at": 1797564116599 }`. The name is masked
-//! before it is written ([`mask`]), so the account never holds it whole. A device writes the file
-//! when its profile's name or colour changed since it last wrote it (or when there is none); the
-//! last writer wins. Builds from before it ignore the file: they only read snapshots, the look and
-//! the picture by name.
+//! Vault label: masked profile name and colour, so a joining device can tell vaults apart.
+//! Plaintext JSON readable without the vault key (`names::label`); the name is masked before
+//! upload so the account never holds it whole. Last writer wins.
 
 use serde::{Deserialize, Serialize};
 
-/// How many characters a masked name shows at most.
+/// Max characters of a masked name.
 pub const MAX_SHOWN: usize = 24;
-/// What stands for each hidden character.
 const HIDDEN: char = '•';
 
-/// The label file's JSON, the same on every platform.
+/// Label file JSON, the same on every platform.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Label {
-    /// The profile's name, already masked ([`mask`]).
+    /// Already masked ([`mask`]).
     pub name: String,
-    /// The profile's colour, 0xRRGGBB; `None` when the device doesn't have one.
+    /// 0xRRGGBB; `None` when the device has none.
     #[serde(default)]
     pub color: Option<u32>,
     /// Unix ms of the write.
@@ -29,7 +22,7 @@ pub struct Label {
 }
 
 impl Label {
-    /// The label for a profile named `name` (masked here) with `color`; `None` for an empty name.
+    /// Masks `name`; `None` for an empty name.
     pub fn of(name: &str, color: Option<u32>) -> Option<Label> {
         let name = mask(name);
         (!name.is_empty()).then_some(Label { name, color, changed_at: 0 })
@@ -43,16 +36,14 @@ impl Label {
         serde_json::to_vec(self).unwrap_or_default()
     }
 
-    /// Whether `other` says the same, whenever it was written.
+    /// Same content, ignoring the write time.
     pub(crate) fn same(&self, other: &Label) -> bool {
         self.name == other.name && self.color == other.color
     }
 }
 
-/// `name` with its first and last character kept and each one between them hidden:
-/// "Kişisel" → "K•••••l". Trimmed first; one character stays as it is, two become the first and
-/// one "•"; at most [`MAX_SHOWN`] characters come out (a longer name hides fewer of its middle
-/// ones, so its length isn't told either).
+/// Keeps the first and last character, hides the rest: "Personal" → "P••••••l". Output is capped
+/// at [`MAX_SHOWN`] characters so long names don't reveal their length.
 pub fn mask(name: &str) -> String {
     let chars: Vec<char> = name.trim().chars().collect();
     match chars.as_slice() {

@@ -4,11 +4,8 @@ import CoreImage
 import CoreImage.CIFilterBuiltins
 import UniformTypeIdentifiers
 
-// Small pieces the item screens share.
-
 // MARK: - Flow layout
 
-/// Chips that wrap onto the next line (Compose's `FlowRow`).
 struct ItemFlow<Content: View>: View {
     var spacing: CGFloat = 8
     var lineSpacing: CGFloat = 8
@@ -82,7 +79,6 @@ private struct ItemFlowLayout: Layout {
 
 // MARK: - Saving to a file
 
-/// Bytes handed to `fileExporter`: a key, a certificate chain, an attached file.
 struct ItemExportDocument: FileDocument {
     static var readableContentTypes: [UTType] { [.data] }
     var data: Data
@@ -98,7 +94,6 @@ struct ItemExportDocument: FileDocument {
     }
 }
 
-/// A file waiting for the person to choose where it goes.
 struct ItemExportRequest: Identifiable {
     let id = UUID()
     let name: String
@@ -107,7 +102,7 @@ struct ItemExportRequest: Identifiable {
 
 // MARK: - QR code
 
-/// `text` as a QR code, dark on white so any camera reads it.
+/// Dark on white so any camera reads it.
 struct ItemQrCode: View {
     let text: String
 
@@ -138,7 +133,6 @@ struct ItemQrCode: View {
 
 // MARK: - Small controls
 
-/// A switch with a label and a note under it.
 struct ItemSwitchRow: View {
     let label: String
     var subtitle: String?
@@ -159,7 +153,6 @@ struct ItemSwitchRow: View {
     }
 }
 
-/// A text button with an icon, for the small actions under a field.
 struct ItemSmallAction: View {
     let text: String
     let symbol: String
@@ -181,7 +174,6 @@ struct ItemSmallAction: View {
     }
 }
 
-/// A short explanation under a control.
 struct ItemHint: View {
     let text: String
     var color: Color = Palette.mute
@@ -193,7 +185,6 @@ struct ItemHint: View {
     }
 }
 
-/// A round icon button, as on the toolbars and rows.
 struct ItemIconButton: View {
     let symbol: String
     var color: Color = Palette.dim

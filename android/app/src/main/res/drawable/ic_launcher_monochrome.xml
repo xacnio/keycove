@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The mark alone, for themed (monochrome) launcher icons: placed as in the adaptive layers,
-     where 768 units are the 108 dp layer. -->
+<!-- Mark only, for themed icons. 768 units = the 108 dp adaptive layer. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"

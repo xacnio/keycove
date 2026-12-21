@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Tags as a tree, the archive, renewal reminders, choosing many items (all platforms share these). -->
+<!-- Tag tree, archive, renewal reminders, multi-select (shared by all platforms). -->
 <resources>
     <string name="tags_section">Tags</string>
     <string name="tag_rename">Rename tag</string>
@@ -58,7 +58,7 @@
     <string name="bulk_trash">Move to trash</string>
     <string name="bulk_done">%1$d items updated</string>
     <string name="bulk_trash_confirm">Move %1$d items to the trash?</string>
-    <!-- A tag's "Add item": a new item carrying it, or items already in the vault. -->
+    <!-- A tag's "Add item" menu -->
     <string name="tag_add_new_item">New item</string>
     <string name="tag_add_choose_existing">Choose existing</string>
     <string name="tag_pick_add">Add to tag (%1$d)</string>
@@ -67,9 +67,9 @@
         <item quantity="one">Added to %1$d item</item>
         <item quantity="other">Added to %1$d items</item>
     </plurals>
-    <!-- An item's own menu. -->
+    <!-- Item menu -->
     <string name="item_add_tag">Add tag…</string>
-    <!-- A site's accounts under one row in the lists. -->
+    <!-- Accounts grouped under one site row -->
     <plurals name="site_group_accounts">
         <item quantity="one">%1$d account</item>
         <item quantity="other">%1$d accounts</item>

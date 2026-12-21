@@ -62,12 +62,12 @@ import androidx.wear.compose.material.TimeText
 import com.google.android.gms.wearable.Wearable
 import kotlinx.coroutines.delay
 
-/** Keycove's dark look: the phone's accent (it sends it; indigo from an older phone) and a lighter tint of it for text. */
+/** The phone's accent (indigo from older phones) and a lighter tint of it for text. */
 private object Palette {
     private val Indigo = Color(0xFF7262FF)
     private val IndigoText = Color(0xFFB4ABFF)
 
-    /** The phone's accent, 0xRRGGBB ([CodeStore.accent]); reading the colours redraws when it changes. */
+    /** 0xRRGGBB ([CodeStore.accent]); observable so the colours redraw. */
     var accentRgb by mutableStateOf<Int?>(null)
 
     val Accent: Color get() = accentRgb?.let { Color(0xFF000000.toInt() or it) } ?: Indigo
@@ -87,8 +87,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        // Asks the phone for the codes: it answers only while its vault is unlocked, and the
-        // stored list shows meanwhile.
+        // The phone answers only while unlocked; stored codes show meanwhile.
         val messages = Wearable.getMessageClient(this)
         Wearable.getNodeClient(this).connectedNodes.addOnSuccessListener { nodes ->
             nodes.forEach { messages.sendMessage(it.id, REQUEST_PATH, ByteArray(0)) }
@@ -104,14 +103,13 @@ private fun CodesApp() {
     val accent by CodeStore.accent.collectAsState()
     SideEffect { Palette.accentRgb = accent }
     val listState = rememberScalingLazyListState()
-    // The clock, each whole second.
     val now by produceState(System.currentTimeMillis()) {
         while (true) {
             value = System.currentTimeMillis()
             delay(1000 - value % 1000)
         }
     }
-    // The code opened full screen, by its id; a swipe to the right goes back to the list.
+    // Full-screen code by id; swipe right to go back.
     var openId by rememberSaveable { mutableStateOf<String?>(null) }
     val open = codes.firstOrNull { it.id == openId }
     val swipe = rememberSwipeToDismissBoxState()
@@ -134,7 +132,7 @@ private fun CodesApp() {
                     if (codes.isEmpty()) {
                         Empty()
                     } else {
-                        // The heading keeps the first card clear of the clock and a round screen's edge.
+                        // The heading keeps the first card clear of the clock and round edges.
                         ScalingLazyColumn(
                             Modifier.fillMaxSize(),
                             state = listState,
@@ -152,10 +150,7 @@ private fun CodesApp() {
     }
 }
 
-/**
- * One code full screen: the seconds left as a ring along a round screen's edge (a bar on a
- * square one), the title above, the code large in the middle. A tap or a swipe goes back.
- */
+/** Full-screen code; countdown ring on round screens, bar on square ones. */
 @Composable
 private fun BigCode(code: WatchCode, icon: ImageBitmap?, sentLook: String?, now: Long, onClose: () -> Unit) {
     val totp = remember(code) { Totp.of(code) }
@@ -239,7 +234,6 @@ private fun Empty() {
     }
 }
 
-/** One item: its title and account, the code now, and a ring for the seconds it has left. A tap opens it full screen. */
 @Composable
 private fun CodeRow(code: WatchCode, icon: ImageBitmap?, sentLook: String?, now: Long, onOpen: () -> Unit) {
     val totp = remember(code) { Totp.of(code) }
@@ -287,16 +281,11 @@ private fun CodeRow(code: WatchCode, icon: ImageBitmap?, sentLook: String?, now:
     }
 }
 
-/**
- * The item's site icon in a circle, or without one its letter on its tile colour: what the phone
- * sent (its library's letter, colour and icon look, the same as on the phone and the Apple Watch),
- * else, from an older phone, worked out here as before.
- */
+/** Site icon in a circle, else the letter on its colour. Older phones' values are derived here. */
 @Composable
 private fun ItemIcon(code: WatchCode, icon: ImageBitmap?, sentLook: String?, size: Dp, modifier: Modifier = Modifier) {
     if (icon != null) {
-        // As the phone draws them: an opaque square fills the circle; a logo sits on a dark
-        // circle, or on a light one when it is itself dark and see-through.
+        // Opaque squares fill the circle; logos sit on dark, or light when dark and transparent.
         val look = remember(icon, code.look, sentLook) { IconLook.of(code.look) ?: IconLook.of(sentLook) ?: lookOf(icon) }
         if (look == IconLook.Full) {
             Image(icon, null, modifier.size(size).clip(CircleShape), contentScale = ContentScale.Crop)
@@ -332,12 +321,12 @@ private enum class IconLook {
     Inset, Light, Full;
 
     companion object {
-        /** A look the phone sent (`inset`, `light`, `full`); null for none or an unknown one. */
+        /** Null for none or an unknown look. */
         fun of(name: String?): IconLook? = entries.firstOrNull { it.name.equals(name, ignoreCase = true) }
     }
 }
 
-/** For an older phone that sends no look: the phone's old rule (ui/home/Tiles.kt), how an icon is best placed on its circle. */
+/** Fallback for older phones; mirrors the phone's old rule. */
 private fun lookOf(image: ImageBitmap): IconLook {
     val bitmap = image.asAndroidBitmap()
     val width = bitmap.width
@@ -365,5 +354,4 @@ private fun lookOf(image: ImageBitmap): IconLook {
     return if (seeThrough && weight > 0f && luminance / weight < 0.32f) IconLook.Light else IconLook.Inset
 }
 
-/** "123456" as "123 456", as the phone shows it. */
 private fun grouped(code: String): String = Totp.groupCode(code)

@@ -62,7 +62,7 @@ import uniffi.keycove_mobile.cardNetworkName
 import uniffi.keycove_mobile.printedCardNumber
 import uniffi.keycove_mobile.CardColors
 
-/** Width to height of a payment card. */
+/** Payment card width to height (ID-1). */
 internal const val CARD_RATIO = 1.586f
 
 private fun white(alpha: Float) = Color.White.copy(alpha = alpha)
@@ -71,16 +71,13 @@ internal fun rgb(value: UInt): Color = Color(0xFF000000.toInt() or value.toInt()
 
 private fun cardBrush(colors: CardColors) = Brush.linearGradient(listOf(rgb(colors.top), rgb(colors.bottom)))
 
-/** Sizes on the card scale with its width, as on the desktop (designed at 360 wide). */
+/** Sizes scale with card width; designed at 360 wide, as on the desktop. */
 private class Scale(val k: Float, private val density: androidx.compose.ui.unit.Density) {
     fun dp(value: Float): Dp = (value * k).dp
     fun sp(value: Float): TextUnit = with(density) { (value * k).dp.toSp() }
 }
 
-/**
- * What the card shows, from the number lookup. [network] is the network's name, [networkKey]
- * the key its mark is drawn by (null for a network Keycove doesn't know).
- */
+/** [networkKey] picks the mark; null for an unknown network. */
 internal class CardLook(
     val colors: CardColors,
     val issuer: String?,
@@ -89,10 +86,7 @@ internal class CardLook(
     val networkKey: String?,
 )
 
-/**
- * The front of the card. Each printed value copies itself through [onCopy] ("number", "holder",
- * "expiry") when given; [reveal] shows the whole number; [actions] sit at the end of the number line.
- */
+/** Card front. [onCopy] gets "number", "holder" or "expiry". */
 @Composable
 internal fun CardFront(
     look: CardLook,
@@ -189,10 +183,8 @@ internal fun CardFront(
     }
 }
 
-/** A secret printed on the back: its caption, the value (or dots) and its buttons. */
 internal class BackValue(val label: String, val shown: String, val revealed: Boolean, val onReveal: () -> Unit, val onCopy: () -> Unit)
 
-/** The back: magnetic stripe, the signature panel with the security code, then the PIN. */
 @Composable
 internal fun CardBack(look: CardLook, values: List<BackValue>, modifier: Modifier = Modifier) {
     PrintedText {
@@ -256,7 +248,6 @@ private fun BackValueBox(value: BackValue, signature: Boolean, s: Scale) {
     }
 }
 
-/** A round button drawn on the card. */
 @Composable
 internal fun CardButton(icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit, description: String? = null) {
     Box(
@@ -272,10 +263,7 @@ private fun Caption(text: String, s: Scale) {
     Text(text, fontFamily = Geist, fontWeight = FontWeight.Medium, fontSize = s.sp(8.5f), color = white(0.5f), maxLines = 1)
 }
 
-/**
- * Card print keeps its size whatever the phone's font size is: the card itself does not grow, so a
- * larger font (or its taller lines) would push the bottom line out of the card.
- */
+/** Ignores font scale: the card doesn't grow, so larger text would overflow it. */
 @Composable
 private fun PrintedText(content: @Composable () -> Unit) {
     val density = LocalDensity.current
@@ -286,7 +274,7 @@ private fun PrintedText(content: @Composable () -> Unit) {
     )
 }
 
-/** One line that shrinks down to [smallest] of its size to fit a long name, and only then ends in "…". */
+/** Shrinks to [smallest] before ellipsizing. */
 @Composable
 private fun FitText(text: String, fontFamily: FontFamily, fontWeight: FontWeight, fontSize: TextUnit, color: Color, smallest: Float = 0.62f) {
     var scale by remember(text) { mutableFloatStateOf(1f) }
@@ -297,12 +285,11 @@ private fun FitText(text: String, fontFamily: FontFamily, fontWeight: FontWeight
         onTextLayout = { layout ->
             if (layout.didOverflowWidth && scale > smallest) scale = maxOf(smallest, scale * 0.92f) else settled = true
         },
-        // Hidden while it is still being sized, so a long name does not flash cut off first.
+        // Hidden while sizing so a long name doesn't flash clipped.
         modifier = Modifier.drawWithContent { if (settled) drawContent() },
     )
 }
 
-/** A printed value that copies itself when tapped. */
 @Composable
 private fun Printed(key: String, onCopy: ((String) -> Unit)?, s: Scale, content: @Composable () -> Unit) {
     if (onCopy == null) {
@@ -320,7 +307,6 @@ private fun Printed(key: String, onCopy: ((String) -> Unit)?, s: Scale, content:
     ) { content() }
 }
 
-/** The contact chip. */
 @Composable
 private fun Chip(s: Scale) {
     Column(
@@ -337,10 +323,7 @@ private fun Chip(s: Scale) {
     }
 }
 
-/**
- * The network's mark by its [key] (`CardInfo.networkKey`): a wordmark, or Mastercard's (and
- * Maestro's) two circles; any other network as its [name].
- */
+/** Network mark by `CardInfo.networkKey`; unknown networks show [name]. */
 @Composable
 internal fun NetworkMark(key: String?, name: String, k: Float) {
     val density = LocalDensity.current
@@ -368,10 +351,6 @@ internal fun NetworkMark(key: String?, name: String, k: Float) {
     }
 }
 
-/**
- * A card's badge in lists and headers, as the desktop draws it: a square tile the size and
- * corner of the other tiles, on the bank's colour, with the network's mark in the middle.
- */
 @Composable
 fun CardTile(colors: CardColors, networkKey: String?, network: String?, size: Dp) {
     val shape = RoundedCornerShape(size * 0.25f)
@@ -388,7 +367,7 @@ fun CardTile(colors: CardColors, networkKey: String?, network: String?, size: Dp
     }
 }
 
-/** Lays the content out at its own size, then shrinks it (never grows it) to fit, centred. */
+/** Shrinks (never grows) the content to fit, centred. */
 private fun Modifier.fitInside(): Modifier = layout { measurable, constraints ->
     val placeable = measurable.measure(Constraints())
     val width = placeable.width.coerceAtLeast(1)

@@ -1,7 +1,4 @@
-//! Notices a vault file that was put back to an older copy (the logic is in
-//! `keycove_core::rollback`).
-//!
-//! This device remembers the change count it last saw in `vault.mark`, sealed like the Secret Key.
+//! Detects a vault file rolled back to an older copy. Last seen change count lives in `vault.mark`.
 
 use keycove_core::VaultId;
 use keycove_core::rollback::{encode, judge};
@@ -12,7 +9,7 @@ fn path() -> std::path::PathBuf {
     crate::store::profile_dir().join("vault.mark")
 }
 
-/// Compares the vault just opened with what this device remembers, then remembers it.
+/// Compares the opened vault with the remembered count, then stores the new one.
 pub fn check(vault: VaultId, writes: u64) -> Verdict {
     let remembered = std::fs::read(path()).ok().and_then(|sealed| crate::platform::unprotect(&sealed).ok());
     let verdict = judge(remembered.as_ref().map(|mark| mark.expose()), vault, writes);
@@ -26,7 +23,7 @@ pub fn remember(vault: VaultId, writes: u64) {
     }
 }
 
-/// For a vault that was replaced on purpose, or reset.
+/// For a vault replaced on purpose or reset.
 pub fn forget() {
     let _ = std::fs::remove_file(path());
 }

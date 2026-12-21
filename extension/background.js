@@ -1,18 +1,12 @@
-// Keycove extension service worker: talks to the Keycove app through the native host and
-// answers the popup, the pairing window and the page scripts.
-//
-// Secrets pass through here only on the way to a page the user chose to fill, or from a page to
-// Keycove, which asks in its own window whether to save them. Nothing secret is kept here or
-// written to extension storage; the pairing token is the only thing stored on disk. The one
-// other thing kept is a username typed on the first page of a two-step sign-in, in memory only
-// (`chrome.storage.session`) and for a few minutes (see "Two-step sign-ins" below).
+// Service worker: relays the popup, pairing window and page scripts to Keycove via the native host.
+// Secrets only pass through. Only the pairing token is stored on disk; a two-step sign-in username
+// stays in `chrome.storage.session` for a few minutes.
 
 const HOST = "com.keycove.host";
 const PAIR_TIMEOUT_MS = 130_000;
 const CALL_TIMEOUT_MS = 15_000;
-// The master password takes about a second to check; Windows Hello waits for the person.
+// The password check takes about a second; Windows Hello waits for the user.
 const UNLOCK_TIMEOUT_MS = 90_000;
-/** Where Keycove is downloaded, for a browser that has the extension but not the app. */
 const DOWNLOAD_URL = "https://xacnio.github.io/keycove/";
 
 let port = null;
@@ -57,11 +51,7 @@ function browserName() {
   return "Chromium";
 }
 
-/**
- * Sends one request to the app and resolves with its reply (errors are replies too). A request
- * that found the host gone or Keycove momentarily unreachable is tried once more on a fresh
- * connection, so a restarted host or app does not show up as "Keycove is closed".
- */
+/** Sends one request to the app. Retried once on a fresh connection if the host or app restarted. */
 async function call(request) {
   const reply = await callOnce(request);
   if (reply.type === "error" && reply.code === "not_running" && request.type !== "launch") {
@@ -81,7 +71,7 @@ async function callOnce(request) {
     try {
       port.postMessage(message);
     } catch (error) {
-      // The host went away and the disconnect has not arrived yet: start over next time.
+      // Host gone before the disconnect event arrived: reconnect next time.
       pending.delete(id);
       port = null;
       resolve({ type: "error", code: "not_running", message: String(error) });
@@ -102,12 +92,7 @@ async function activeTab() {
 
 const isWeb = (url) => /^https?:\/\//i.test(url || "");
 
-/**
- * Whether two pages are one site, as Keycove's matching decides it: registrable domains with the
- * shared hosting suffixes, so `alice.github.io` and `bob.github.io` are two sites. The app
- * answers (it works while locked); an app too old to know the question answers with an error,
- * which counts as "not the same site".
- */
+/** Same site per Keycove's matching (`alice.github.io` != `bob.github.io`). An error counts as no. */
 async function sameSite(url, other) {
   if (!isWeb(url) || !isWeb(other)) return false;
   if (originOf(url) === originOf(other)) return true;
@@ -147,7 +132,7 @@ async function pair(code) {
   return { error: reply.code, message: reply.message };
 }
 
-/** Fills a tab with a login, handing the secrets to the page script of the frames on that site. */
+/** Secrets go only to the page scripts of frames on the login's site. */
 async function fillTab(tabId, url, item, wide = false) {
   const icon = await siteIcon(url);
   const reply = await call({ type: "fill", url, item, ...(wide ? { wide: true } : {}), ...(icon ? { icon } : {}) });
@@ -163,8 +148,7 @@ async function fillTab(tabId, url, item, wide = false) {
 }
 
 // ---------------------------------------------------------------------------------------
-// Site icons, as the browser already shows them: read from the browser's own icon cache
-// (`_favicon`), so no request leaves the computer. Keycove checks, shrinks and keeps them.
+// Site icons, from the browser's own cache (`_favicon`): no request leaves the computer.
 
 const ICON_LIMIT = 48 * 1024;
 const iconCache = new Map();
@@ -188,13 +172,13 @@ function base64(bytes) {
   return btoa(text);
 }
 
-/** The page's icon (base64), or undefined when the browser has none but its blank globe. */
+/** Base64 icon, or undefined when the browser only has its blank globe. */
 async function siteIcon(pageUrl) {
   try {
     if (!isWeb(pageUrl)) return undefined;
     const key = new URL(pageUrl).origin;
     if (iconCache.has(key)) return iconCache.get(key);
-    // What the browser answers for a page it has no icon for.
+    // The browser's answer for a page without an icon.
     blankIcon ??= await faviconBytes("https://keycove-no-icon.invalid/");
     const bytes = await faviconBytes(pageUrl);
     if (!bytes || bytes.length > ICON_LIMIT || sameBytes(bytes, blankIcon)) return undefined;
@@ -207,9 +191,8 @@ async function siteIcon(pageUrl) {
   }
 }
 
-// A login saved without an icon (typed in Keycove, imported, or saved from a page the browser
-// had no icon for yet) takes the site's icon the next time its page is opened. Each site is
-// asked about once in a while, and only when Keycove is open and this browser is paired.
+// Logins without an icon take the site's icon on a later visit; each site is rechecked at most
+// every 30 minutes, and only while Keycove is open and paired.
 const ICON_RECHECK_MS = 30 * 60 * 1000;
 const iconChecked = new Map();
 
@@ -231,49 +214,42 @@ async function refreshIcons(pageUrl, items) {
       iconChecked.set(origin, Date.now());
       return;
     }
-    // None yet (the page is still loading it): the next icon change asks again.
+    // Still loading: the next icon change retries.
     const icon = await siteIcon(pageUrl);
     if (!icon) return;
     iconChecked.set(origin, Date.now());
     call({ type: "site_icon", url: pageUrl, icon });
   } catch {
-    // Nothing to show: the next visit tries again.
+    // None: the next visit retries.
   }
 }
 
-// The browser knows a tab's icon once it shows it.
 chrome.tabs.onUpdated.addListener((_tabId, change, tab) => {
   if (change.favIconUrl && !tab.incognito && isWeb(tab.url)) {
-    // Its own icon cache takes a moment to hold the new icon.
+    // The icon cache lags behind the tab.
     setTimeout(() => refreshIcons(tab.url), 1500);
   }
 });
 
-/** Hands a login typed on a page to Keycove, which asks in its own window whether to keep it. */
+/** Keycove asks in its own window whether to save. */
 async function offerSave(frameUrl, username, password) {
   if (!isWeb(frameUrl) || !password) return;
-  // The form's own page only: a sign-in frame from another site is not the tab's site.
+  // The frame's own page: a sign-in frame from another site is not the tab's site.
   const icon = await siteIcon(frameUrl);
   call({ type: "offer_save", url: frameUrl, username: (username || "").slice(0, 256), password, ...(icon ? { icon } : {}) });
 }
 
 // ---------------------------------------------------------------------------------------
-// Two-step sign-ins
-//
-// Sites that ask for the username on one page and the password on the next leave nothing to
-// catch the username from on the password page. The page script hands over what was typed on
-// the username page; it is kept per tab and per site (Keycove's `same_site`, so
-// accounts.example.com and login.example.com are one site), for at most five minutes, in
-// `chrome.storage.session`: memory only, gone when the browser closes, and out of the page
-// scripts' reach (its default access level is trusted extension contexts). It is dropped once
-// the password page's login is handed to Keycove, when it expires, and when the tab closes.
+// Two-step sign-ins: a username typed on a username-only page is kept per tab and site (`same_site`)
+// for up to five minutes in `chrome.storage.session` (memory only, out of page scripts' reach).
+// Dropped once the login is handed over, on expiry, or when the tab closes.
 
 const TWO_STEP_LIFETIME_MS = 5 * 60_000;
 const TWO_STEP_PREFIX = "twoStep:";
 const twoStepKey = (tabId) => TWO_STEP_PREFIX + tabId;
 const twoStepLive = (entry, now) => entry && typeof entry.at === "number" && entry.at <= now && now - entry.at < TWO_STEP_LIFETIME_MS;
 
-// One change at a time: each reads the tab's list, then writes it back.
+// Serialises each read-modify-write of a tab's list.
 let twoStepQueue = Promise.resolve();
 function twoStepSerial(task) {
   const run = twoStepQueue.then(task, task);
@@ -281,7 +257,7 @@ function twoStepSerial(task) {
   return run;
 }
 
-/** The usernames kept for a tab that are still fresh (the stale ones are dropped). */
+/** The tab's fresh usernames; stale ones are dropped. */
 async function keptUsernames(tabId) {
   const key = twoStepKey(tabId);
   const list = (await chrome.storage.session.get(key))[key];
@@ -294,7 +270,6 @@ async function keptUsernames(tabId) {
   return live;
 }
 
-/** Drops every kept username that has expired, in all tabs. */
 function forgetStaleUsernames() {
   return twoStepSerial(async () => {
     const all = await chrome.storage.session.get(null);
@@ -313,13 +288,13 @@ function forgetStaleUsernames() {
 }
 
 let staleTimer = 0;
-/** Expiry while the worker stays awake; a worker woken later drops stale ones as it starts. */
+/** Expiry while the worker is awake; a woken worker drops stale ones on start. */
 function forgetStaleLater() {
   clearTimeout(staleTimer);
   staleTimer = setTimeout(() => forgetStaleUsernames().catch(() => {}), TWO_STEP_LIFETIME_MS + 1000);
 }
 
-/** Keeps the username typed on `url` in a tab, in place of one kept for the same site. */
+/** Replaces any username kept for the same site in this tab. */
 function rememberUsername(tabId, url, username) {
   return twoStepSerial(async () => {
     const kept = await keptUsernames(tabId);
@@ -331,10 +306,7 @@ function rememberUsername(tabId, url, username) {
   });
 }
 
-/**
- * The username kept for this tab and the site of `page`, if any, and forgets it (and anything
- * else kept for that site in the tab): a login was just handed over for it.
- */
+/** Takes the username kept for this tab and the site of `page`, forgetting the site's entries. */
 function takeUsername(tabId, page) {
   return twoStepSerial(async () => {
     const kept = await keptUsernames(tabId);
@@ -357,7 +329,6 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 });
 forgetStaleUsernames().catch(() => {});
 
-/** A setup link or key the page script found on a two-factor setup page, handed to Keycove. */
 async function offerSetup(message, url) {
   let found;
   if (typeof message.uri === "string" && /^otpauth:\/\/totp\//i.test(message.uri)) {
@@ -372,7 +343,6 @@ async function offerSetup(message, url) {
   return reply.type === "ok" ? { ok: true } : { error: reply.code, message: reply.message };
 }
 
-/** The generator options in the shape the app expects. */
 function generateRules(rules) {
   return {
     length: Math.min(128, Math.max(4, Math.round(Number(rules.length) || 20))),
@@ -386,8 +356,8 @@ function generateRules(rules) {
 }
 
 async function handle(message, sender) {
-  // Page scripts get answers for their own frame's address, never one they claim. The extension's
-  // own pages (the pairing window) also arrive with a tab, so tell them apart by address.
+  // Pages get answers for their own frame's address, never a claimed one. Extension pages (the
+  // pairing window) also arrive with a tab, so tell them apart by address.
   const fromPage = !String(sender.url || "").startsWith(chrome.runtime.getURL(""));
   const frameUrl = sender.url;
   switch (message.op) {
@@ -399,12 +369,11 @@ async function handle(message, sender) {
     case "unlock":
       return call({ type: "unlock" });
     case "launch":
-      // In the tray, unless the popup asks to show the window (to create a vault in it).
+      // Starts in the tray unless the popup asks to show the window (to create a vault).
       if (fromPage) return { error: "denied" };
       return call({ type: "launch", ...(message.show === true ? { show: true } : {}) });
     case "unlockPassword": {
-      // The popup only: a page never sees or sends the master password. It is passed on and
-      // not kept anywhere here.
+      // Popup only: pages never see or send the master password. Not kept here.
       if (fromPage) return { error: "denied" };
       const password = typeof message.password === "string" ? message.password : "";
       if (!password || password.length > 1024) return { error: "bad_request", message: chrome.i18n.getMessage("enterPassword") };
@@ -423,18 +392,17 @@ async function handle(message, sender) {
     case "list": {
       const url = fromPage ? frameUrl : (await activeTab())?.url;
       if (!isWeb(url)) return { items: [], url: "" };
-      // Only the popup may ask for the site's other logins; a page sees what matches it.
+      // Only the popup may ask for the site's other logins.
       const wide = !fromPage && message.wide === true;
       const reply = await call({ type: "list", url, ...(wide ? { wide: true } : {}) });
       if (reply.type !== "logins") return { error: reply.code, message: reply.message };
       refreshIcons(url, reply.items);
-      // Icons are for the popup; the page's menu draws letters.
+      // The page's menu draws letters, not icons.
       const items = fromPage ? reply.items.map(({ icon, ...item }) => item) : reply.items;
       return { items, url };
     }
     case "codeList": {
-      // The items with a one-time code for the page: logins with an authenticator and the
-      // stand-alone authenticators named after the site, in the order the app's AutoFill uses.
+      // Logins with an authenticator and standalone authenticators named after the site, in AutoFill order.
       const url = fromPage ? frameUrl : (await activeTab())?.url;
       if (!isWeb(url)) return { items: [], url: "" };
       const reply = await call({ type: "code_list", url });
@@ -454,8 +422,7 @@ async function handle(message, sender) {
       return fillTab(tab.id, tab.url, String(message.item), message.wide === true);
     }
     case "autofill": {
-      // Pages only, and only the top page or a frame from the same origin: a frame from another
-      // site embedded in the page never gets the page's login filled into it by itself.
+      // Top page or a same-origin frame only: a cross-site frame is never filled unasked.
       if (!fromPage || !isWeb(frameUrl)) return { error: "denied" };
       if (sender.frameId !== 0 && originOf(frameUrl) !== originOf(sender.tab?.url)) return { error: "denied" };
       const reply = await call({ type: "auto_fill", url: frameUrl });
@@ -469,7 +436,7 @@ async function handle(message, sender) {
       return reply.type === "code" ? { code: reply.code, remaining: reply.remaining } : { error: reply.code, message: reply.message };
     }
     case "copy": {
-      // Only the popup copies; a page must not fill the clipboard through Keycove.
+      // A page must not fill the clipboard through Keycove.
       if (fromPage) return { error: "denied" };
       const reply = await call({ type: "copy", text: String(message.text || "") });
       return reply.type === "ok" ? { ok: true } : { error: reply.code, message: reply.message };
@@ -482,7 +449,7 @@ async function handle(message, sender) {
         : { error: reply.code, message: reply.message };
     }
     case "add": {
-      // A new login for the active tab is typed in Keycove itself; only the address goes there.
+      // Typed in Keycove itself; only the address goes there.
       if (fromPage) return { error: "denied" };
       const tab = await activeTab();
       if (!tab || !isWeb(tab.url)) return { error: "no_page" };
@@ -492,15 +459,13 @@ async function handle(message, sender) {
     }
     case "captured": {
       if (!fromPage) return { error: "denied" };
-      // The page notes its own address when the password is typed: by the time this message
-      // arrives the frame may already be on the page after signing in. Only an address on the
-      // same site as the frame is taken from it.
+      // The page notes its address when the password is typed, since the frame may have navigated by
+      // now. Only taken if it is on the frame's site.
       const noted = String(message.url || "");
       const page = (await sameSite(noted, frameUrl)) ? noted : frameUrl;
       let username = String(message.username || "");
       if (sender.tab?.id != null) {
-        // Always taken, so it is dropped once the login is handed over; used only when the
-        // page had no username of its own (the password page of a two-step sign-in).
+        // Always taken so it is dropped; used only when the page has no username (two-step sign-in).
         const kept = await takeUsername(sender.tab.id, page).catch(() => "");
         if (!username.trim()) username = kept;
       }
@@ -508,7 +473,6 @@ async function handle(message, sender) {
       return { ok: true };
     }
     case "username": {
-      // The username page of a two-step sign-in: kept for this tab and the frame's own site.
       if (!fromPage || sender.tab?.id == null || !isWeb(frameUrl)) return { error: "denied" };
       const username = String(message.username || "").trim();
       if (!username || username.length > 256) return { error: "bad_request" };
@@ -516,12 +480,11 @@ async function handle(message, sender) {
       return { ok: true };
     }
     case "sameSite":
-      // A frame asking whether it is on the site a login was filled for: its own address is
-      // the one compared, never one it claims.
+      // Compares the frame's own address, never a claimed one.
       if (!fromPage) return { error: "denied" };
       return { same: await sameSite(frameUrl, String(message.url || "")) };
     case "totpSetup":
-      // The tab's own page only: a frame from another site is not the site being set up.
+      // Top page only: a cross-site frame is not the site being set up.
       if (!fromPage || sender.frameId !== 0 || !isWeb(frameUrl)) return { error: "denied" };
       return offerSetup(message, frameUrl);
     case "backupCodes": {
@@ -540,10 +503,8 @@ async function handle(message, sender) {
   }
 }
 
-// Pages open before the extension was installed, updated or reloaded keep a page script that
-// can no longer reach it (it then stands down by itself); give them a working one.
+// Tabs opened before install or reload keep a disconnected page script (it retires itself): inject a new one.
 chrome.runtime.onInstalled.addListener(async ({ reason }) => {
-  // Installed without the app: show where to get it, once.
   if (reason === "install") {
     const status = await state();
     if (status.error === "no_host") chrome.tabs.create({ url: DOWNLOAD_URL });
@@ -557,7 +518,6 @@ chrome.runtime.onInstalled.addListener(async ({ reason }) => {
 });
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
-  // Only our own pages and page scripts can reach this listener.
   if (sender.id !== chrome.runtime.id) return false;
   handle(message, sender).then(respond, (error) => respond({ error: "failed", message: String(error) }));
   return true;

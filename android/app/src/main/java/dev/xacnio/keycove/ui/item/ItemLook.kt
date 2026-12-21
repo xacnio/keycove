@@ -66,7 +66,6 @@ import uniffi.keycove_mobile.cardExpiryState
 import uniffi.keycove_mobile.Item
 import uniffi.keycove_mobile.kindInfo
 
-/** The screens' bar: back on the left, actions on the right, an optional title. */
 @Composable
 internal fun ItemTopBar(onBack: () -> Unit, title: String? = null, actions: @Composable RowScope.() -> Unit = {}) {
     Row(
@@ -89,7 +88,7 @@ internal fun ItemTopBar(onBack: () -> Unit, title: String? = null, actions: @Com
     }
 }
 
-/** The desktop's kind icons, by `KindInfo.glyph`. */
+/** Desktop kind icons, by `KindInfo.glyph`. */
 internal fun glyphIcon(glyph: String): ImageVector = when (glyph) {
     "User" -> Icons.Outlined.Person
     "Card" -> Icons.Outlined.CreditCard
@@ -108,7 +107,6 @@ internal fun glyphIcon(glyph: String): ImageVector = when (glyph) {
     else -> Icons.AutoMirrored.Outlined.Label
 }
 
-/** Icons for the custom field kinds (`FieldKindInfo.key`). */
 internal fun fieldKindIcon(key: String): ImageVector = when (key) {
     "hidden" -> Icons.Outlined.Password
     "multiline" -> Icons.AutoMirrored.Outlined.Notes
@@ -119,20 +117,17 @@ internal fun fieldKindIcon(key: String): ImageVector = when (key) {
     else -> Icons.Outlined.TextFields
 }
 
-/** One quiet square for every item without a picture, as on the desktop: no colour per kind. */
 private fun Modifier.plainTile(size: Dp): Modifier {
     val shape = RoundedCornerShape(size * 0.28f)
     return size(size).clip(shape).background(Palette.ink(0.05f)).border(1.dp, Palette.Line, shape)
 }
 
-/** The desktop's monogram: the title's first letter on a plain tile. */
 @Composable
 internal fun Monogram(initial: String?, size: Dp) {
     Box(
         Modifier.plainTile(size),
         contentAlignment = Alignment.Center,
     ) {
-        // The library's letter ([Item.initial]: the first letter or digit, uppercase), the same on every device.
         val letter = initial ?: "?"
         Text(
             letter,
@@ -143,7 +138,6 @@ internal fun Monogram(initial: String?, size: Dp) {
     }
 }
 
-/** A kind's icon on the same kind of tile (for the kinds kept as named values). */
 @Composable
 internal fun GlyphTile(glyph: String, size: Dp) {
     Box(
@@ -154,7 +148,6 @@ internal fun GlyphTile(glyph: String, size: Dp) {
     }
 }
 
-/** The item's picture, as on the desktop, always a square: a card's tile, a kind tile, or a monogram. */
 @Composable
 internal fun ItemBadge(item: Item, size: Dp) {
     val card = item.card
@@ -166,7 +159,6 @@ internal fun ItemBadge(item: Item, size: Dp) {
     }
 }
 
-/** A selectable chip (choices, card type, kind picker). */
 @Composable
 internal fun ChoiceChip(text: String, selected: Boolean, onClick: () -> Unit, icon: ImageVector? = null, iconTint: Color? = null) {
     val shape = RoundedCornerShape(10.dp)
@@ -186,7 +178,6 @@ internal fun ChoiceChip(text: String, selected: Boolean, onClick: () -> Unit, ic
     }
 }
 
-/** A small coloured status pill (certificate validity, key check). */
 @Composable
 internal fun StatusChip(text: String, color: Color, icon: ImageVector? = null) {
     val shape = RoundedCornerShape(8.dp)
@@ -204,7 +195,6 @@ internal fun StatusChip(text: String, color: Color, icon: ImageVector? = null) {
     }
 }
 
-/** A coloured note across the screen (card expiry, save errors). */
 @Composable
 internal fun Banner(text: String, color: Color, icon: ImageVector? = null, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(12.dp)
@@ -223,11 +213,9 @@ internal fun Banner(text: String, color: Color, icon: ImageVector? = null, modif
     }
 }
 
-/** "3 min ago", in the phone's language. */
 internal fun relativeTime(ms: Long): String =
     DateUtils.getRelativeTimeSpanString(ms, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString()
 
-/** Opens [intent], or says that nothing on the phone can. */
 internal fun Context.launch(intent: Intent) {
     try {
         startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -236,8 +224,5 @@ internal fun Context.launch(intent: Intent) {
     }
 }
 
-/**
- * Whether a card's expiry ("MM/YY", "MM-YYYY", "MM.YY", …) has passed, as the library reads it
- * (the same on every device): from the expiry itself, so cards saved before it was kept work too.
- */
+/** Parsed by the library from the expiry text itself ("MM/YY", "MM-YYYY", ...). */
 internal fun isExpired(text: String): Boolean = cardExpiryState(text) == "expired"

@@ -73,18 +73,15 @@ import dev.xacnio.keycove.ui.settings.rememberToolsState
 import dev.xacnio.keycove.ui.settings.securitySummary
 
 /**
- * Settings: a home of categories in the desktop's order (`settings_page.rs`, `Section`), each
- * opening its own page: `general`, `profiles`, `security`, `master_password`, `protected`, `sync`,
- * `import`, `export`, `autofill` (the desktop's Browser), `appearance`, `about`. System back closes
- * a page before it leaves Settings. [onOpen] opens a tool by its route: `generator`, `audit`,
- * `emails`, `section`, `trash`.
+ * Pages mirror the desktop's `settings_page.rs` order. [onOpen] takes tool routes: `generator`,
+ * `audit`, `emails`, `section`, `trash`.
  */
 @Composable
 fun SettingsScreen(onBack: () -> Unit, onOpen: (String) -> Unit = {}, start: String? = null, tabBar: Boolean = false) {
     var page by rememberSaveable { mutableStateOf(start) }
     val up: () -> Unit = {
         when (page) {
-            // Opened straight on a page (the home screen's sync button): back goes where it came from.
+            // Opened straight on a page (home sync button): back returns there.
             null, start -> onBack()
             "open_source" -> page = "about"
             "manage" -> page = "general"
@@ -104,10 +101,8 @@ fun SettingsScreen(onBack: () -> Unit, onOpen: (String) -> Unit = {}, start: Str
     val autofill = remember(refresh) { Features.autofillOn(context) }
     val accessibility = remember(refresh) { Features.accessibilityOn(context) }
     val tools = rememberToolsState(refresh)
-    // Each page keeps its scroll while another is open.
     val pages = rememberSaveableStateHolder()
 
-    // Opened from the floating bar, its first page keeps the bar.
     TabScreen(NavTab.Settings, onOpen, showBar = tabBar && page == null) {
         Backdrop {
             AnimatedContent(
@@ -122,7 +117,7 @@ fun SettingsScreen(onBack: () -> Unit, onOpen: (String) -> Unit = {}, start: Str
                 label = "settings page",
             ) { shown ->
                 pages.SaveableStateProvider(shown ?: "home") {
-                    // Excluded apps scrolls its own (lazy) list of every app.
+                    // Excluded apps scrolls its own lazy list.
                     SettingsPage(pageTitle(shown), onBack = if (tabBar && shown == null) null else up, scroll = shown != "excluded_apps") {
                         when (shown) {
                             "general" -> GeneralPage(tools, onOpen, onManage = { page = "manage" })
@@ -148,10 +143,6 @@ fun SettingsScreen(onBack: () -> Unit, onOpen: (String) -> Unit = {}, start: Str
     }
 }
 
-/**
- * How deep a page sits: the home 0, its pages 1, Open-source licenses, Manage data and Excluded
- * apps under theirs 2.
- */
 private fun pageDepth(page: String?): Int = when (page) {
     null -> 0
     "open_source", "manage", "excluded_apps" -> 2
@@ -179,20 +170,15 @@ private fun pageTitle(page: String?): String = stringResource(
     },
 )
 
-/**
- * The categories, in the desktop's order; the dividers between the groups only ease reading.
- * Autofill stands where the desktop has Browser.
- */
+/** Desktop order; Autofill takes the desktop's Browser slot. */
 @Composable
 private fun SettingsHome(autofill: Boolean, accessibility: Boolean, tools: ToolsState, onPage: (String) -> Unit) {
-    // Screenshot protection turned off: said here until it is back on.
     CaptureWarning { onPage("security") }
     SettingsGroup(null) {
         CategoryRow(Icons.Outlined.Settings, Hue.About, stringResource(R.string.settings_general), value = languageName()) {
             onPage("general")
         }
         RowDivider()
-        // The separate vaults on this phone; the open one's name at the right while there are several.
         val profiles by dev.xacnio.keycove.Profiles.list.collectAsState()
         CategoryRow(
             Icons.Outlined.SwitchAccount,
@@ -251,10 +237,7 @@ private fun SettingsHome(autofill: Boolean, accessibility: Boolean, tools: Tools
     }
 }
 
-/**
- * A category on the settings home: a coloured badge, its name, and where it stands now on one
- * line under it ([summary]) or as a short [value] at the right.
- */
+/** [summary] goes under the name, [value] at the right. */
 @Composable
 private fun CategoryRow(icon: ImageVector, color: Color, title: String, summary: String? = null, value: String? = null, onClick: () -> Unit) {
     SettingRow(title, summary, icon, color, solid = true, subtitleLines = 1, onClick = onClick) {

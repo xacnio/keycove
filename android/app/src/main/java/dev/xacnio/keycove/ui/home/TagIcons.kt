@@ -111,10 +111,7 @@ import uniffi.keycove_mobile.setTagIcon
 import uniffi.keycove_mobile.tagColors
 import uniffi.keycove_mobile.tagIconIds
 
-/**
- * A tag's icon by its id (the library's set, `tagIconIds`, the same on every device), drawn with
- * the closest Material icon. No icon, `tag`, or an id a newer version added: the tag glyph.
- */
+/** Library tag icon id to the closest Material icon; unknown ids get the tag glyph. */
 fun tagGlyph(id: String?): ImageVector = when (id) {
     "star" -> Icons.Outlined.StarOutline
     "heart" -> Icons.Outlined.FavoriteBorder
@@ -157,45 +154,33 @@ fun tagGlyph(id: String?): ImageVector = when (id) {
     else -> glyphIcon("Tag")
 }
 
-/** The colours a tag's icon can have (the library's palette, the same on every device), in the picker's order; read once. */
 private val TagColorList: List<TagColor> by lazy { runCatching { tagColors() }.getOrDefault(emptyList()) }
 
-/** A palette value (0xRRGGBB) as an opaque colour. */
 private fun rgb(value: UInt): Color = Color(0xFF000000L or value.toLong())
 
-/**
- * A tag's icon colour (its palette id) in the shade for the theme in use. Null for no colour or
- * an id this version doesn't know: the icon keeps its usual tint then.
- */
+/** Theme shade of a palette id; null for none or an unknown id. */
 fun tagTint(id: String?): Color? {
     if (id.isNullOrEmpty()) return null
     val color = TagColorList.firstOrNull { it.id == id } ?: return null
     return rgb(if (Palette.light) color.light else color.dark)
 }
 
-/** The ids a tag's icon can be, in the picker's order; read once. */
 private val TagIconIds: List<String> by lazy { runCatching { tagIconIds() }.getOrDefault(emptyList()) }
 
-/**
- * The icons a tag can have, as a grid: the [current] one ringed in the accent, Default (the
- * tag glyph) to take it off. A choice is saved in the vault, which syncs it to the other devices.
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TagIconSheet(path: String, current: String?, currentColor: String? = null, onClose: () -> Unit) {
     val context = LocalContext.current
     val toast = rememberToast(context)
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    // `tag` is the default glyph itself: choosing it takes the icon off.
+    // `tag` is the default glyph: choosing it clears the icon.
     val shown = current?.takeIf { it != "tag" }
-    // Kept here: a colour is saved at once and the sheet stays open for the icon.
     var color by remember(path) { mutableStateOf(currentColor?.takeIf { tagTint(it) != null }) }
     fun paint(picked: String?) {
         if (picked == color) return
         try {
             setTagColor(path, picked)
             color = picked
-            // Read again (the tree and the counts carry the colour) and synced soon.
             Session.reload()
         } catch (failed: KeycoveException) {
             toast(failed.message.orEmpty())
@@ -207,7 +192,6 @@ fun TagIconSheet(path: String, current: String?, currentColor: String? = null, o
         if (id == shown) return
         try {
             setTagIcon(path, id)
-            // Read again (the tree and the counts carry the icon) and synced soon, as after a rename.
             Session.reload()
         } catch (failed: KeycoveException) {
             toast(failed.message.orEmpty())
@@ -240,14 +224,10 @@ fun TagIconSheet(path: String, current: String?, currentColor: String? = null, o
     }
 }
 
-/**
- * Every icon a tag can have, six a row, [current] ringed in the accent (none, or an id this
- * version can't draw: the tag glyph). [onPick] gets the id (`tag` for the default glyph).
- */
 @Composable
 private fun TagIconGrid(current: String?, onPick: (String) -> Unit, tint: Color? = null) {
     val ids = remember { TagIconIds.ifEmpty { listOf("tag") } }
-    // An id this version can't draw shows as the tag glyph, ringed: nothing else is.
+    // Unknown ids ring the tag glyph.
     val ringed = current?.takeIf { it in ids } ?: "tag"
     val columns = 6
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -260,15 +240,11 @@ private fun TagIconGrid(current: String?, onPick: (String) -> Unit, tint: Color?
     }
 }
 
-/**
- * The colours a tag's icon can have, as round swatches: Default (the icon's usual tint, no
- * colour) first, then the palette in the theme's shades; the [current] one ringed, with a check.
- * [onPick] gets the palette id, null for Default.
- */
+/** Default first, then the palette; [onPick] gets null for Default. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TagColorRow(current: String?, onPick: (String?) -> Unit) {
-    // Read here (not the cached list) so the names follow the app's language.
+    // Not the cached list, so names follow the app language.
     val palette = remember { runCatching { tagColors() }.getOrDefault(TagColorList) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(R.string.tag_color), color = Palette.Dim, style = MaterialTheme.typography.labelLarge)
@@ -281,7 +257,6 @@ private fun TagColorRow(current: String?, onPick: (String?) -> Unit) {
     }
 }
 
-/** One colour to choose: a filled circle, ringed in the text colour with a check when [on]. */
 @Composable
 private fun ColorSwatch(color: Color, name: String, on: Boolean, onClick: () -> Unit) {
     Box(
@@ -296,17 +271,12 @@ private fun ColorSwatch(color: Color, name: String, on: Boolean, onClick: () -> 
             .background(color),
         contentAlignment = Alignment.Center,
     ) {
-        // The theme's background reads on every shade: the palette is light on the dark theme, dark on the light one.
+        // Background contrasts with every shade: the palette is light on dark, dark on light.
         if (on) Icon(Icons.Outlined.Check, null, tint = Palette.Background, modifier = Modifier.size(18.dp))
     }
 }
 
-/**
- * "New tag": a tag made on its own, with no item carrying it yet (it stays until deleted, and
- * syncs). Its name ([start] prefills it: `Parent/` for a tag inside another) and, if wanted, an
- * icon. A name already shown as a tag (any case) is refused in place. Made: [onCreated] gets its
- * path, to open its list.
- */
+/** Creates a standalone tag; [start] prefills the name (`Parent/` for a subtag). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NewTagSheet(start: String = "", onClose: () -> Unit, onCreated: (String) -> Unit) {
@@ -322,14 +292,13 @@ fun NewTagSheet(start: String = "", onClose: () -> Unit, onCreated: (String) -> 
     fun create() {
         if (path.isEmpty()) return
         try {
-            // False: already a tag (from an item or made before), so nothing was added.
+            // False: the tag already exists.
             if (!createTag(path)) {
                 exists = true
                 return
             }
             icon?.let { setTagIcon(path, it) }
             color?.let { setTagColor(path, it) }
-            // Read again (the tree and the counts take the new tag in) and synced soon.
             Session.reload()
             onClose()
             onCreated(path)

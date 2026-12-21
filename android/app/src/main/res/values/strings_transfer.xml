@@ -79,13 +79,13 @@
     <string name="tile_open">Unlocked</string>
     <string name="tile_locked">Locked</string>
     <string name="quick_pick_unlock">Unlock to pick a password</string>
-    <!-- An older copy of the vault (the desktop's rollback warning) -->
+    <!-- Rollback warning -->
     <string name="older_vault_title">This vault is older than before</string>
     <string name="older_vault_text">The vault file on this device has fewer changes than the last time you opened it here. That happens when a backup is put back, or when a sync folder goes back in time. It also happens if someone swapped the file for an old copy, which can bring back a password you deleted or an old master password.</string>
     <string name="older_vault_counts">Changes now: %1$s. Changes last seen on this device: %2$s.</string>
     <string name="older_vault_advice">If you didn’t put an older copy back, change your master password and check your accounts for changes you didn’t make.</string>
     <string name="older_vault_dismiss">I know, dismiss</string>
-    <!-- Sites where autofill never offers to save (synced with the look) -->
+    <!-- Sites where autofill never offers to save -->
     <string name="never_save_here">Never ask on this site</string>
     <string name="never_save_added">Keycove won’t ask to save logins for %1$s again</string>
     <string name="never_save_title">Sites excluded from save prompts</string>

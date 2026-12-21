@@ -64,11 +64,9 @@ import uniffi.keycove_mobile.restoreItem
 import uniffi.keycove_mobile.ListFilter
 import uniffi.keycove_mobile.listItems
 
-/** The trash: restore items, delete them for good, or empty it. */
-/** The trash as read last, for the screen's first frame. */
+/** Last read trash, for the first frame. */
 private var lastTrash: List<Item> = emptyList()
 
-/** The trash's category key in the library's lists. */
 private const val TRASH = "trash"
 
 @Composable
@@ -78,12 +76,10 @@ fun TrashScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
     val toast = rememberToast(context)
     val live by Session.itemList.collectAsState()
     var version by remember { mutableIntStateOf(0) }
-    // The live list changes whenever an item is trashed or restored anywhere; read the trash again then.
-    // Off the main thread; what was read last shows meanwhile.
+    // Re-read off the main thread on any change; the last result shows meanwhile.
     val trashed by produceState(lastTrash, live, version) {
         value = Session.work {
             try {
-                // The library's trash list and order (recently changed first), as every device lists it.
                 listItems(ListFilter(TRASH, "", Category.SORT_CHANGED, "all", null))
             } catch (_: KeycoveException) {
                 emptyList()
@@ -91,7 +87,7 @@ fun TrashScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
         }
         lastTrash = value
     }
-    // Item titles stay in memory only while the screen is open (not after a lock).
+    // Titles stay in memory only while the screen is open.
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { lastTrash = emptyList() } }
     var deleting by remember { mutableStateOf<Item?>(null) }
     var emptying by remember { mutableStateOf(false) }
@@ -152,7 +148,6 @@ fun TrashScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
                         )
                     }
                     items(trashed, key = { it.id }) { item ->
-                        // Each on its own pane of glass, as home's rows are.
                         Box(Modifier.padding(vertical = 3.dp).glass(RoundedCornerShape(14.dp))) {
                             ItemRow(
                                 item,
@@ -203,7 +198,7 @@ fun TrashScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
             confirmButton = {
                 QuietButton(stringResource(R.string.home_empty_trash), {
                     emptying = false
-                    // The library says how many went (a locked section's items stay).
+                    // Count what the library reports: locked section items stay.
                     var gone = 0
                     act({ gone = emptyTrash().toInt() }, "")
                     if (gone > 0) toast(context.resources.getQuantityString(R.plurals.home_trash_emptied, gone, gone))
@@ -214,6 +209,5 @@ fun TrashScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
     }
 }
 
-/** "5 minutes ago", "yesterday", in the phone's language. */
 private fun ago(ms: Long): String =
     DateUtils.getRelativeTimeSpanString(ms, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString()

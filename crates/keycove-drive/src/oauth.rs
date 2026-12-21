@@ -1,5 +1,4 @@
-//! Google sign-in for a desktop app: the system browser, a one-shot loopback listener and PKCE
-//! (RFC 8252), so no password ever passes through Keycove and an intercepted code is useless.
+//! Google desktop sign-in: system browser, loopback redirect and PKCE (RFC 8252).
 
 use keycove_i18n::t;
 use crate::loopback::{self, Answer, param};
@@ -14,13 +13,11 @@ use zeroize::Zeroizing;
 
 const AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 
-/// Why a browser sign-in (any provider's) didn't end with a session.
 #[derive(Debug)]
 pub enum AuthError {
     NotConfigured(Provider),
     Cancelled,
     TimedOut,
-    /// The user declined in the browser.
     Denied,
     Failed(String),
 }
@@ -52,8 +49,7 @@ pub(crate) struct TokenResponse {
     pub refresh_token: Option<SecretString>,
 }
 
-/// Signs in to Google. `open_browser` gets the consent URL; the call then blocks until the
-/// browser comes back, `cancel` is set, or five minutes pass.
+/// Blocks until the browser returns, `cancel` is set, or five minutes pass.
 pub fn authorize(
     open_browser: impl FnOnce(String),
     cancel: &AtomicBool,
@@ -124,7 +120,7 @@ pub fn authorize(
     })
 }
 
-/// Serves the loopback redirect. Requests without the right `state` are answered and ignored.
+/// Requests without the right `state` are answered and ignored.
 fn wait_for_code(listener: &TcpListener, state: &str, cancel: &AtomicBool) -> Result<Zeroizing<String>, AuthError> {
     loopback::wait(listener, "/", Provider::Google, cancel, |query| {
         if param(query, "state").as_deref().map(String::as_str) != Some(state) {

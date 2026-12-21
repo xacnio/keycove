@@ -94,16 +94,7 @@ import dev.xacnio.keycove.ui.home.rememberListReorder
 import dev.xacnio.keycove.ui.home.reorderRows
 import dev.xacnio.keycove.ui.home.reorderable
 
-/**
- * One category's items, opened from a box on home: its name on top (a tap there brings up the
- * category grid to move to another), a search within it, the sort, the card filters and banks
- * for cards, the Authenticator's live codes as a grid of cards (or the list, as chosen), and
- * "New": a kind's list starts that kind at once; All, Favorites, the Authenticator and a tag ask
- * which kind (this one first), a new item from Favorites starts as a favorite. Favorites and a tag's
- * list keep an order of their own too ("Custom order": hold a row and drag it). In a tag's list a new item carries the tag ([onAdd] gets it),
- * "Choose existing" puts the tag on items already in the vault, and a tag with no items yet
- * (made on its own) says so, with both. A site's accounts sit under one row that opens in place.
- */
+/** One category's items. Favorites and tag lists can keep a custom drag order. */
 @Composable
 fun CategoryListScreen(
     start: String,
@@ -114,18 +105,16 @@ fun CategoryListScreen(
 ) {
     val snackbar = remember { SnackbarHostState() }
     val all by Session.itemList.collectAsState()
-    // As the library keeps it (`favorites` → `fav`, a bare kind → `kind:<kind>`).
+    // `favorites` → `fav`, a bare kind → `kind:<kind>`.
     var category by rememberSaveable { mutableStateOf(normalizeCategory(start)) }
     var query by rememberSaveable { mutableStateOf("") }
-    // The sort chosen anywhere (kept across launches); Favorites and a tag's list have their own (see `sort` below).
+    // Favorites and tags keep their own (see `sort` below).
     var globalSort by rememberSaveable { mutableStateOf(Category.sort) }
-    // Goes up when the person picks a sort: the list goes back to the top then (not when a drag
-    // turns the list to its own order).
+    // Bumped on a sort pick to scroll to top (not when a drag switches to custom order).
     var sortPicks by rememberSaveable { mutableIntStateOf(0) }
     var cardFilter by rememberSaveable { mutableStateOf(CardFilter.All) }
     var picking by rememberSaveable { mutableStateOf(false) }
     var adding by rememberSaveable { mutableStateOf(false) }
-    // A tag's "Choose existing": the vault's items to put the tag on.
     var choosing by rememberSaveable { mutableStateOf(false) }
     val (section, trashCount) = rememberPlaces(all)
     val selection = rememberSelection()
@@ -134,25 +123,22 @@ fun CategoryListScreen(
     val codes = category == Category.CODES
     val tag = Category.tagOf(category)
     val revision by Session.revision.collectAsState()
-    // Favorites and a tag can keep an order of their own (the library says which lists can).
     val orderable = remember(category) { runCatching { listOrderable(category) }.getOrDefault(false) }
     val listKey = Category.listKey(category)
-    // A list with an order of its own opens in it, unless another sort was chosen for it this session.
+    // Opens in its own order unless another sort was chosen this session.
     val hasOrder = remember(category, revision) { orderable && runCatching { listOrder(category) != null }.getOrDefault(false) }
     val sort = when {
         !orderable -> globalSort
         else -> Category.listSorts[listKey] ?: if (hasOrder) Category.SORT_CUSTOM else globalSort
     }
-    // This list's open site groups (for the session), every one open while searching.
     val siteGroups = rememberSiteGroups(category, query)
-    // The Authenticator as cards (the default) or as the list; remembered. Choosing many works on the list.
+    // Selecting many works on the list only.
     var codesGrid by remember { mutableStateOf(Session.prefs().getBoolean(CODES_GRID, true)) }
     val grid = codes && codesGrid && !selection.active
-    // The category's items as the library lists them, searched and sorted (off the main thread).
     val shown = rememberListed(ListFilter(category, query, sort, cardFilter.key, null))
-    // Grouped by bank as on every device (the library's: trimmed, in any case, A–Z, no bank last).
+    // Library rule: trimmed, case-insensitive, A–Z, no bank last.
     val cardGroups = remember(shown, isCards) { if (isCards) runCatching { groupCards(shown) }.getOrDefault(emptyList()) else emptyList() }
-    // A tag renamed or deleted (or taken off its last item) leaves nothing to show: back to All.
+    // A renamed or emptied tag leaves nothing to show: back to All.
     val counts = rememberCounts()
     LaunchedEffect(counts, category) {
         val tag = Category.tagOf(category) ?: return@LaunchedEffect
@@ -167,13 +153,12 @@ fun CategoryListScreen(
         if (gridKey != "$category|$sort") gridState.scrollToItem(0)
         gridKey = "$category|$sort"
     }
-    // Favorites' or a tag's items in an order of their own: hold a row and drag it (not while searching).
     val canReorder = orderable && query.isEmpty() && cardFilter == CardFilter.All && !grid && !isCards
     val reorder = rememberListReorder(listState, shown, if (selection.active) selection.ids else emptySet()) { order ->
         if (!orderable) return@rememberListReorder false
         try {
             setListOrder(category, order)
-            // A drag in another sort turns the list to its own order, starting from what was on screen.
+            // Dragging in another sort switches to custom order, starting from what's on screen.
             Category.listSorts[listKey] = Category.SORT_CUSTOM
             Session.reload()
             true
@@ -182,23 +167,20 @@ fun CategoryListScreen(
             false
         }
     }
-    // While a row is dragged, the list in the order it is being put in.
     val listed = if (canReorder) reorder.arrange(shown) else shown
     if (canReorder) reorder.rows = reorderRows(listed, Look.groupSites, siteGroups, searching = false)
-    // The list read again in another order (a sync brought one): the list keeps its first row's item
-    // in view, so it scrolled after that item when it moved down. At the top, it stays at the top.
+    // A reorder (e.g. from sync) keeps the first item in view; stay at the top if already there.
     val atTop by remember(listState) {
         derivedStateOf { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 }
     }
     val firstShown = listed.firstOrNull()?.id
-    // A plain holder, not state: written while composing.
+    // Plain holder, not state: written during composition.
     val lastFirst = remember { arrayOf(firstShown) }
     if (firstShown != lastFirst[0]) {
         if (atTop && reorder.held == null) listState.requestScrollToItem(0)
         lastFirst[0] = firstShown
     }
     val label = categoryLabel(category)
-    // The floating bar's Search puts the cursor in the search field.
     val searchFocus = remember { FocusRequester() }
     var searchFocused by remember { mutableStateOf(false) }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -209,7 +191,6 @@ fun CategoryListScreen(
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = stringResource(R.string.back))
                 }
-                // The title is the way to another category.
                 Box(Modifier.weight(1f)) {
                     Row(
                         Modifier
@@ -248,7 +229,7 @@ fun CategoryListScreen(
             )
             ListHeader(stringResource(R.string.home_items), shown.size, sort, custom = orderable) {
                 if (orderable) Category.listSorts[listKey] = it
-                // Custom order is the list's own: the other lists keep theirs.
+                // Custom order is per list; others keep theirs.
                 if (it != Category.SORT_CUSTOM) {
                     globalSort = it
                     Category.sort = it
@@ -309,7 +290,6 @@ fun CategoryListScreen(
                             }
                         }
                     }
-                    // The held row, over the list at the finger.
                     if (canReorder && !grid) ReorderOverlay(reorder, actions, codes)
                 }
                 val letters = if (sort == Category.SORT_NAME && !isCards) letterOf(shown) else null
@@ -318,7 +298,6 @@ fun CategoryListScreen(
                 } else {
                     FastScroller(listState, bottomPadding = listBottomRoom(), label = letters)
                 }
-                // While choosing many, the floating bar slides away (the actions are in the top bar).
                 ListOverlay(
                     snackbar,
                     haze,
@@ -329,7 +308,7 @@ fun CategoryListScreen(
                         keyboard?.show()
                     },
                     onAdd = {
-                        // A kind's list knows the kind: its editor opens at once (files: the picker).
+                        // Files open the picker.
                         val kind = Category.kindOf(category)?.takeIf { it == "document" || Kinds.of(it)?.addable == true }
                         if (kind != null) onAdd(kind, null, false) else adding = true
                     },
@@ -373,10 +352,6 @@ fun CategoryListScreen(
     }
 }
 
-/**
- * A tag's list with no items yet (a tag made on its own): says so; "Add item" starts one carrying
- * it, "Choose existing" puts it on items already in the vault.
- */
 @Composable
 private fun TagEmpty(icon: ImageVector, tint: Color?, onAdd: () -> Unit, onExisting: () -> Unit) {
     Column(
@@ -398,5 +373,4 @@ private fun TagEmpty(icon: ImageVector, tint: Color?, onAdd: () -> Unit, onExist
     }
 }
 
-/** The preference that keeps the Authenticator category as cards (true) or as the list. */
 private const val CODES_GRID = "codes_grid"

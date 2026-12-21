@@ -1,6 +1,5 @@
-//! A one-time code that counts down smoothly. Its own small view: it redraws every frame while it is
-//! on screen (the ring or bar drains continuously, and the new code shows the moment the old one
-//! runs out) without redrawing the vault view around it, which only ticks once a second.
+//! One-time code with a smooth countdown. Own view, so it redraws every frame without
+//! redrawing the vault view, which ticks once a second.
 
 use super::{MONO, countdown_ring};
 use crate::theme::{self, accent, accent_text, px, MUTE, TEXT, WARN};
@@ -10,19 +9,16 @@ use crate::theme::rgb;
 use keycove_i18n::tr;
 use keycove_core::totp::{Totp, group_code};
 
-/// How the code is drawn.
 #[derive(Clone, Copy, PartialEq)]
 pub enum LiveStyle {
-    /// An item's detail: a ring with the seconds in it, the big code, the next code near the end.
     Detail,
-    /// An authenticator card: the big code, the seconds, the next code and a draining bar.
     Card,
 }
 
 pub struct LiveCode {
     totp: Totp,
     style: LiveStyle,
-    /// The period the shown code belongs to, and the code (and the next one) for it.
+    /// Period of the shown code, the code, and the next one.
     cached: Option<(u64, String, String)>,
 }
 
@@ -31,7 +27,7 @@ impl LiveCode {
         Self { totp, style, cached: None }
     }
 
-    /// The same secret again (a sync or an edit may have changed it).
+    /// Same secret again (sync or an edit may have changed it).
     pub fn set(&mut self, totp: &Totp) {
         if self.totp != *totp {
             self.totp = copy(totp);
@@ -52,7 +48,6 @@ impl LiveCode {
     }
 }
 
-/// A second copy of a code's settings, for the view to keep.
 pub fn copy(totp: &Totp) -> Totp {
     Totp {
         secret: totp.secret.try_clone(),
@@ -64,7 +59,7 @@ pub fn copy(totp: &Totp) -> Totp {
     }
 }
 
-/// Seconds since 1970, with the fraction.
+/// Unix time in fractional seconds.
 fn now_exact() -> f64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -73,7 +68,6 @@ fn now_exact() -> f64 {
 
 impl Render for LiveCode {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        // Drawn again next frame, for as long as it is on screen.
         window.request_animation_frame();
         let exact = now_exact();
         let now = exact as u64;

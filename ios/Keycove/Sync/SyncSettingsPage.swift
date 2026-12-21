@@ -2,15 +2,12 @@ import SwiftUI
 import UniformTypeIdentifiers
 import KeycoveCore
 
-/// Settings → Sync: the sync provider, Google Drive or iCloud (connect, sync now, disconnect, switch). (Android's
-/// `SyncPage` and `DrivePanel`, the desktop's Sync.) Backup files are under Import (bringing one in) and Export (saving one).
+/// Backup files are under Import and Export, not here.
 struct SyncSettingsPage: View {
     @ObservedObject private var sync = CloudSync.shared
     @Environment(\.look) private var look
 
-    /// The provider being connected, while it is.
     @State private var connecting: CloudProvider?
-    /// The provider the person picked in place of the current one, until they confirm.
     @State private var switching: CloudProvider?
 
     var body: some View {
@@ -36,7 +33,7 @@ struct SyncSettingsPage: View {
             isPresented: Binding(get: { switching != nil }, set: { if !$0 { switching = nil } }),
             presenting: switching
         ) { provider in
-            // The alert hands the provider over: `switching` is already cleared when the button runs.
+            // `switching` is already cleared when the button runs.
             Button(L("ios_cloud_switch")) { connect(provider) }
             Button(L("cancel"), role: .cancel) {}
         } message: { _ in
@@ -61,7 +58,6 @@ struct SyncSettingsPage: View {
                 symbol: "checkmark.icloud",
                 tint: problem ? Palette.warn : Palette.success
             )
-            // The attachments the round moves: how far, and which of how many ("Uploading attachment 2 of 5 · …").
             if let progress {
                 VStack(alignment: .leading, spacing: 6) {
                     ProgressView(value: min(max(Double(progress.fraction), 0), 1))
@@ -88,8 +84,8 @@ struct SyncSettingsPage: View {
             }
             if provider == .google {
                 PrefDivider()
-                // Google's sign-in again (it offers the account chooser), then the new account in place of this one, as a
-                // first connection does; the old account's access is not withdrawn first.
+                // Signs in again (account chooser) and replaces the account like a first connection.
+                // The old account's access is not revoked first.
                 PrefRow(
                     title: L("drive_change_account"),
                     subtitle: L("drive_change_account_text"),
@@ -113,7 +109,6 @@ struct SyncSettingsPage: View {
         }
     }
 
-    /// The providers this device does not sync with: picking one connects it, in place of the current one after asking.
     private var choicePanel: some View {
         let others = CloudProvider.allCases.filter { $0 != sync.status.provider }
         return Panel {
@@ -133,7 +128,6 @@ struct SyncSettingsPage: View {
         }
     }
 
-    /// While attachments move, the core's short words for it ("Uploading attachments… 42%") in place of "Syncing…".
     private func line(_ status: CloudSync.Status, _ progress: SyncProgressView?) -> String {
         if let progress { return progress.text }
         if status.busy { return L("drive_syncing") }
@@ -142,7 +136,6 @@ struct SyncSettingsPage: View {
         return L("drive_never")
     }
 
-    /// Google shows its sign-in sheet first; iCloud uses the device's account.
     private func connect(_ provider: CloudProvider) {
         connecting = provider
         Task {
@@ -151,7 +144,7 @@ struct SyncSettingsPage: View {
                 if provider == .google { _ = try await sync.signInToGoogle() }
                 if let failed = await sync.connect(provider) { Toaster.shared.show(failed) }
             } catch is CancellationError {
-                // The person backed out.
+                // User backed out.
             } catch {
                 Toaster.shared.show(describe(error))
             }
@@ -159,7 +152,6 @@ struct SyncSettingsPage: View {
     }
 }
 
-/// A backup file to hand to the system's save sheet.
 struct BackupFile: FileDocument {
     static var readableContentTypes: [UTType] { [.data] }
 

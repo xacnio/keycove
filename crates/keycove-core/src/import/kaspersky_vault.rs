@@ -1,26 +1,8 @@
-//! Kaspersky Password Manager vault backups (`kpm_vault.edb`), opened with the Kaspersky main
-//! password. Unlike Kaspersky's text export, the backup also holds authenticator (TOTP) secrets,
-//! passkeys, cards, addresses and password history.
-//!
-//! The backup is a SQLite database. One table per kind of record (`Login`, `WebAccount`,
-//! `TOTP`, `Passkey`…); every text value of a record is encrypted on its own. In
-//! Kaspersky Password Manager 26.0:
-//!
-//! * key = PBKDF2-HMAC-SHA256(UTF-8 main password, `CryptoInfo.salt`, `CryptoInfo.rounds`, 32 bytes)
-//! * key check: `CryptoInfo.magic` = AES-256-CBC(key, IV = first 16 bytes of `CryptoInfo.iv`,
-//!   PKCS#7) of the text `{ DE1706E5 - 97E3 - 47D1 - 848D - B097056D57C2 }` followed by the key
-//! * a value: base64 of IV (16) ‖ HMAC-SHA256(key, ciphertext) (32) ‖ AES-256-CBC(key, IV,
-//!   PKCS#7) ciphertext. An empty column is an unset value.
-//! * plaintext: text is UTF-16BE (at times with a trailing NUL); numbers are 8-byte little-endian
-//!   integers (TOTP digits a single byte); dates are Windows FILETIMEs; keys and ids are raw bytes.
-//! * `EntityMetadataBase` says, per record, whether it is deleted and which columns are
-//!   encrypted (`propertiesMetadata[].fields[isEncrypted]`), and when each one last changed.
-//!
-//! Files and pictures (`GenericFile`, `Image`) keep their bytes in `EntityDataContent` (same id),
-//! as one value like the others: the decrypted bytes are the file. They become file items.
-//!
-//! Each failure names its step, never a value: opening the file, the password check, decrypting
-//! a value (with its table and column), or the layout of the file.
+//! Kaspersky Password Manager `.edb` vault backups (SQLite), opened with the main password.
+//! Format of KPM 26.0:
+//! key = PBKDF2-HMAC-SHA256(password, `CryptoInfo.salt`, `rounds`, 32); each value is base64 of
+//! IV (16) ‖ HMAC-SHA256(key, ct) (32) ‖ AES-256-CBC/PKCS#7 ct; text is UTF-16BE, dates FILETIME.
+//! Errors name the failing step and column, never a value.
 
 use super::{Format, Imported, ImportedFile};
 use crate::SecretString;
@@ -42,10 +24,10 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use zeroize::{Zeroize, Zeroizing};
 
-/// What the backup file is called by Kaspersky: `kpm_vault.edb`.
+/// Kaspersky names the backup `kpm_vault.edb`.
 pub const EXTENSION: &str = "edb";
 
-/// The text the key check holds before the key itself.
+/// Precedes the key itself in the key check.
 const KEY_CHECK_PREFIX: &[u8] = b"{ DE1706E5 - 97E3 - 47D1 - 848D - B097056D57C2 }";
 const KEY_LEN: usize = 32;
 const IV_LEN: usize = 16;
@@ -58,15 +40,13 @@ const NO_LINK: &str = "00000000-0000-0000-0000-000000000000";
 /// Why a value could not be decrypted. Never carries the value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FieldError {
-    /// The column is not base64.
     Base64,
-    /// Too short, or not IV ‖ HMAC ‖ whole AES blocks (another cipher mode, such as AES-GCM).
+    /// Too short, or not IV ‖ HMAC ‖ whole AES blocks (e.g. AES-GCM).
     Layout,
-    /// The HMAC does not match: the value was changed, or it uses another key.
+    /// Changed value, or another key.
     Hmac,
     /// The HMAC matched but the padding did not.
     Padding,
-    /// The plaintext is not text.
     Text,
 }
 
@@ -74,15 +54,11 @@ pub enum FieldError {
 pub enum Error {
     /// Not a SQLite file, or one without Kaspersky's tables.
     NotAVault,
-    /// The file could not be opened or read.
     Unreadable(String),
-    /// A Kaspersky vault laid out in a way this importer does not know.
     Unsupported(String),
-    /// Step 1, the password check: the key made from the main password opens neither the key
-    /// check nor the values.
+    /// The key opens neither the key check nor the values.
     WrongPassword,
-    /// Step 2, decrypting values: some values did not decrypt with the checked key. The first
-    /// failure's table and column, and how many failed in all.
+    /// Some values failed with the checked key: the first failure's table and column, and the count.
     Field {
         table: String,
         column: String,
@@ -128,8 +104,7 @@ impl From<rusqlite::Error> for Error {
     }
 }
 
-/// Whether the file is a Kaspersky vault backup: a SQLite database with its key check and
-/// record tables. Reads nothing encrypted.
+/// SQLite with the key check and record tables. Reads nothing encrypted.
 pub fn is_vault(path: &Path) -> bool {
     let mut header = [0u8; 16];
     let read = std::fs::File::open(path).and_then(|mut file| std::io::Read::read_exact(&mut file, &mut header));
@@ -139,8 +114,7 @@ pub fn is_vault(path: &Path) -> bool {
     open(path).is_ok_and(|conn| has_table(&conn, "CryptoInfo") && has_table(&conn, "EntityMetadataBase"))
 }
 
-/// Reads the backup at `path` with the Kaspersky main password (UTF-8). The file is opened
-/// read-only and never changed.
+/// Opens the file read-only. `password` is the UTF-8 main password.
 pub fn read(path: &Path, password: &[u8]) -> Result<Imported, Error> {
     let conn = open(path).map_err(|_| Error::NotAVault)?;
     if !has_table(&conn, "CryptoInfo") || !has_table(&conn, "EntityMetadataBase") {
@@ -171,7 +145,6 @@ pub fn read(path: &Path, password: &[u8]) -> Result<Imported, Error> {
     Ok(imported)
 }
 
-// ---------------------------------------------------------------------------------------------
 // Crypto
 
 struct CryptoInfo {
@@ -244,8 +217,7 @@ pub(super) fn derive_key(password: &[u8], salt: &[u8], rounds: u32) -> Zeroizing
     out
 }
 
-/// AES-256-CBC with PKCS#7. Windows takes the first 16 bytes of a longer IV, as Kaspersky's
-/// 32-byte `CryptoInfo.iv`.
+/// AES-256-CBC/PKCS#7. Like Windows, takes the first 16 bytes of a longer IV.
 pub(super) fn cbc_decrypt(key: &[u8; KEY_LEN], iv: &[u8], data: &[u8]) -> Option<SecretBytes> {
     if iv.len() < IV_LEN || data.is_empty() || data.len() % BLOCK != 0 {
         return None;
@@ -256,9 +228,8 @@ pub(super) fn cbc_decrypt(key: &[u8; KEY_LEN], iv: &[u8], data: &[u8]) -> Option
     Some(SecretBytes::from_slice(&buffer.expose()[..len]))
 }
 
-/// Makes the key from the main password and checks it: it must open the HMAC of a real value
-/// of this backup (random keys never do), or, in a backup without values, the key check
-/// (`magic`: the fixed text followed by the key itself).
+/// Derives the key and checks it against a real value's HMAC, or the `magic` key check in a
+/// backup without values.
 fn unlock(conn: &Connection, password: &[u8], info: &CryptoInfo) -> Result<Zeroizing<[u8; KEY_LEN]>, Error> {
     let key = derive_key(password, &info.salt, info.rounds);
     let right = match sample_value(conn) {
@@ -271,7 +242,7 @@ fn unlock(conn: &Connection, password: &[u8], info: &CryptoInfo) -> Result<Zeroi
     if right { Ok(key) } else { Err(Error::WrongPassword) }
 }
 
-/// One encrypted value of the backup to test keys on, from the tables every backup has.
+/// An encrypted value to test keys on.
 fn sample_value(conn: &Connection) -> Option<String> {
     const COLUMNS: [(&str, &str); 6] = [
         ("Login", "m_password"),
@@ -287,7 +258,7 @@ fn sample_value(conn: &Connection) -> Option<String> {
     })
 }
 
-/// Whether `key` opens the HMAC of a value (IV ‖ HMAC ‖ ciphertext), without decrypting it.
+/// Checks only the HMAC, without decrypting.
 fn hmac_matches(key: &[u8; KEY_LEN], encoded: &str) -> bool {
     let Ok(raw) = STANDARD.decode(encoded.trim()) else {
         return false;
@@ -301,7 +272,7 @@ fn hmac_matches(key: &[u8; KEY_LEN], encoded: &str) -> bool {
     mac.verify_slice(tag).is_ok()
 }
 
-/// Opens one value: IV ‖ HMAC-SHA256(ciphertext) ‖ AES-256-CBC ciphertext, base64.
+/// Base64 of IV ‖ HMAC-SHA256(ciphertext) ‖ AES-256-CBC ciphertext.
 fn open_value(key: &[u8; KEY_LEN], encoded: &str) -> Result<SecretBytes, FieldError> {
     let raw = Zeroizing::new(STANDARD.decode(encoded.trim()).map_err(|_| FieldError::Base64)?);
     if raw.len() < IV_LEN + TAG_LEN + BLOCK || (raw.len() - IV_LEN - TAG_LEN) % BLOCK != 0 {
@@ -315,7 +286,6 @@ fn open_value(key: &[u8; KEY_LEN], encoded: &str) -> Result<SecretBytes, FieldEr
     cbc_decrypt(key, iv, ciphertext).ok_or(FieldError::Padding)
 }
 
-// ---------------------------------------------------------------------------------------------
 // Tables
 
 fn open(path: &Path) -> rusqlite::Result<Connection> {
@@ -345,7 +315,7 @@ struct Row {
 }
 
 impl Row {
-    /// A link to another record: its id, or `None` for the empty link.
+    /// `None` for the empty link.
     fn link(&self, column: &str) -> Option<&str> {
         match self.cells.get(column)? {
             Cell::Text(text) => Some(text.trim()).filter(|id| !id.is_empty() && *id != NO_LINK),
@@ -395,13 +365,12 @@ fn rows(conn: &Connection, table: &str) -> Result<Vec<Row>, Error> {
     Ok(out)
 }
 
-/// What `EntityMetadataBase` knows of a record.
 #[derive(Default)]
 struct Meta {
     deleted: bool,
-    /// Columns stored as they are, not encrypted (icons, links).
+    /// Columns stored unencrypted (icons, links).
     plain: HashSet<String>,
-    /// The earliest and latest change of any of its values, ms since the Unix epoch.
+    /// Earliest and latest change of any value, Unix ms.
     first_change: Option<i64>,
     last_change: Option<i64>,
 }
@@ -456,7 +425,7 @@ struct Tables {
     addresses: Vec<Row>,
     generic_files: Vec<Row>,
     images: Vec<Row>,
-    /// The files' bytes, by their record's id.
+    /// File bytes, by record id.
     contents: Vec<Row>,
 }
 
@@ -479,17 +448,15 @@ impl Tables {
     }
 }
 
-/// A value as the file holds it.
 enum Raw {
-    /// Not encrypted, as the metadata says: text as it is.
+    /// Unencrypted, per the metadata.
     Plain(SecretBytes),
-    /// Decrypted: text is UTF-16BE, numbers and dates are little-endian binary.
+    /// Decrypted: text is UTF-16BE, numbers and dates little-endian binary.
     Sealed(SecretBytes),
-    /// An integer column.
     Int(i64),
 }
 
-/// UTF-16 text (big- or little-endian), at times with a trailing NUL. `None` when it isn't.
+/// UTF-16 (either endianness), maybe with a trailing NUL. `None` when it isn't.
 fn utf16_text(bytes: &[u8], big_endian: bool) -> Option<Zeroizing<String>> {
     if bytes.len() % 2 != 0 {
         return None;
@@ -512,10 +479,8 @@ fn utf8_text(bytes: &[u8]) -> Option<Zeroizing<String>> {
     (!text.contains('\0')).then(|| Zeroizing::new(text.to_owned()))
 }
 
-/// How a decrypted text value is encoded. Kaspersky's desktop app writes UTF-16BE, but values
-/// saved by its other apps can be UTF-16LE or UTF-8; read as UTF-16BE those turn into CJK
-/// characters. Latin text in UTF-16 has a zero byte in every other place: before each letter
-/// in big-endian, after it in little-endian. UTF-8 has none.
+/// Desktop KPM writes UTF-16BE, its other apps UTF-16LE or UTF-8 (CJK garbage if read as BE).
+/// Latin UTF-16 has a zero byte before (BE) or after (LE) each letter; UTF-8 has none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Encoding {
     Utf16Be,
@@ -541,7 +506,6 @@ fn encoding_of(bytes: &[u8]) -> Encoding {
     }
 }
 
-/// A decrypted value as text, in whichever encoding it was written.
 fn sealed_text(bytes: &[u8]) -> Option<Zeroizing<String>> {
     let decode = |encoding| match encoding {
         Encoding::Utf16Be => utf16_text(bytes, true),
@@ -580,7 +544,7 @@ fn filetime_ms(value: i64) -> i64 {
     (value - FILETIME_UNIX) / 10_000
 }
 
-/// The year and month of a FILETIME, `None` when it isn't a plausible one.
+/// `None` when implausible.
 fn filetime_month(value: i64) -> Option<(i64, u32)> {
     // 1990 to 2200.
     if !(126_000_000_000_000_000..=195_000_000_000_000_000).contains(&value) {
@@ -619,8 +583,7 @@ impl Reader<'_> {
         }
     }
 
-    /// A value as stored: decrypted when the record's metadata says it is encrypted (or has no
-    /// metadata), as it is otherwise. `None` when unset.
+    /// Decrypted when the metadata says encrypted (or is missing), else as stored. `None` if unset.
     fn raw(&mut self, table: &str, row: &Row, column: &str) -> Option<Raw> {
         match row.cells.get(column)? {
             Cell::Text(text) if text.trim().is_empty() => None,
@@ -645,7 +608,7 @@ impl Reader<'_> {
         }
     }
 
-    /// A value as bytes (a number as its digits).
+    /// Numbers as their digits.
     fn bytes(&mut self, table: &str, row: &Row, column: &str) -> Option<SecretBytes> {
         match self.raw(table, row, column)? {
             Raw::Plain(bytes) | Raw::Sealed(bytes) => Some(bytes),
@@ -653,7 +616,7 @@ impl Reader<'_> {
         }
     }
 
-    /// A text value, trimmed; `None` when unset or empty.
+    /// Trimmed; `None` when unset or empty.
     fn secret(&mut self, table: &str, row: &Row, column: &str) -> Option<SecretString> {
         let raw = self.raw(table, row, column)?;
         self.text_of(table, column, raw)
@@ -676,10 +639,8 @@ impl Reader<'_> {
         (!trimmed.is_empty()).then(|| SecretString::new(trimmed))
     }
 
-    /// A list of values written as text, the way Kaspersky keeps an address's emails and phone
-    /// numbers: `['<base64>', …]` (or with double quotes), each item UTF-16 text, at times sealed
-    /// like any other value. The items, trimmed and without empty ones; `None` when the text
-    /// isn't such a list, so a value that only looks like one stays as it was.
+    /// Kaspersky's list text for an address's emails and phones: `['<base64>', …]`, items UTF-16,
+    /// sometimes sealed. `None` when not such a list, so look-alike values stay as they are.
     fn unlist(&self, text: &str) -> Option<Vec<Zeroizing<String>>> {
         let inner = text.trim().strip_prefix('[')?.strip_suffix(']')?.trim();
         if inner.is_empty() {
@@ -706,12 +667,12 @@ impl Reader<'_> {
         Some(items)
     }
 
-    /// A number: stored as it is, or sealed as binary (little-endian) or as text.
+    /// Stored as is, or sealed as little-endian binary or text.
     fn number(&mut self, table: &str, row: &Row, column: &str) -> Option<i64> {
         self.raw(table, row, column).as_ref().and_then(number_of)
     }
 
-    /// A number as its digits, or the text when the value isn't a number.
+    /// Digits, or the text when the value isn't a number.
     fn number_text(&mut self, table: &str, row: &Row, column: &str) -> Option<String> {
         let raw = self.raw(table, row, column)?;
         match number_of(&raw) {
@@ -720,7 +681,7 @@ impl Reader<'_> {
         }
     }
 
-    /// A date as `MM/YY`: a Windows FILETIME, or text as Kaspersky's user typed it.
+    /// `MM/YY` from a FILETIME, or the text as typed.
     fn month_year(&mut self, table: &str, row: &Row, column: &str) -> Option<SecretString> {
         let raw = self.raw(table, row, column)?;
         if let Some((year, month)) = number_of(&raw).and_then(filetime_month) {
@@ -733,7 +694,7 @@ impl Reader<'_> {
         self.number(table, row, "m_isFavorite").unwrap_or(0) != 0
     }
 
-    /// A text value for the overview (titles, addresses), which is kept as plain `String`.
+    /// For the overview (titles, addresses), kept as plain `String`.
     fn text(&mut self, table: &str, row: &Row, column: &str) -> Option<String> {
         self.secret(table, row, column).map(|text| text.expose().to_owned())
     }
@@ -753,7 +714,6 @@ impl Reader<'_> {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Items
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -771,7 +731,7 @@ struct Account {
     icon: Option<String>,
     favorite: bool,
     app: Option<AppLink>,
-    /// A program Kaspersky knows only by name (not a path or app id Keycove can match).
+    /// Known only by name, not a path or app id Keycove can match.
     program: Option<String>,
 }
 
@@ -912,7 +872,7 @@ fn build(reader: &mut Reader, tables: &Tables) -> Imported {
     }
 }
 
-/// A file or picture's item, and the name its file is kept under.
+/// Also returns the file name.
 fn file_item(reader: &mut Reader, table: &str, row: &Row, bytes: &SecretBytes) -> ((Overview, Details), String) {
     use crate::vault::files::{file_subtitle, file_title};
     let file_name = reader.text(table, row, "m_fileName").filter(|name| !name.trim().is_empty());
@@ -951,7 +911,6 @@ fn picture_extension(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// The rows Kaspersky hasn't marked deleted.
 fn live<'a>(reader: &Reader, rows: &'a [Row]) -> Vec<&'a Row> {
     rows.iter().filter(|row| !reader.deleted(row)).collect()
 }
@@ -977,7 +936,7 @@ fn account(reader: &mut Reader, table: &str, kind: AccountKind, row: &Row) -> Ac
     }
 }
 
-/// The site's icon when it is a PNG, as Keycove keeps icons. Other formats are left out.
+/// PNG only, as Keycove keeps icons.
 fn png_icon(reader: &mut Reader, table: &str, row: &Row) -> Option<String> {
     // Only icons stored as they are: an icon is never worth failing the import over.
     if !reader.meta.get(&row.id).is_some_and(|meta| meta.plain.contains("m_icon")) {
@@ -989,8 +948,7 @@ fn png_icon(reader: &mut Reader, table: &str, row: &Row) -> Option<String> {
     bytes.starts_with(b"\x89PNG\r\n\x1a\n").then(|| text.to_owned())
 }
 
-/// The program a login is for. Kaspersky's `m_osType`: 1 is Windows (an .exe path); 2 holds
-/// app ids such as `com.example.app` (Android); 3 and 4 hold plain program names, kept as text.
+/// `m_osType`: 1 Windows (.exe path), 2 Android app id, 3 and 4 plain program names kept as text.
 fn app_link(reader: &mut Reader, row: &Row, name: Option<&str>) -> (Option<AppLink>, Option<String>) {
     let Some(path) = reader.text("AppAccount", row, "m_path") else {
         return (None, None);
@@ -1027,7 +985,6 @@ fn app_link(reader: &mut Reader, row: &Row, name: Option<&str>) -> (Option<AppLi
     (link, None)
 }
 
-/// A program known only by name, as a field.
 fn add_program(details: &mut Details, account: &Account) {
     if let Some(program) = &account.program {
         details.fields.push(CustomField {
@@ -1048,7 +1005,7 @@ fn account_title(account: &Account, username: Option<&str>) -> String {
         .unwrap_or_else(|| t("Untitled").to_owned())
 }
 
-/// The site or program's address, icon, app and favourite mark on an item.
+/// Applies the site or program's address, icon, app and favourite mark.
 fn dress(reader: &Reader, overview: &mut Overview, account: &Account, ids: &[&str]) {
     if let Some(url) = &account.url {
         overview.urls = vec![url.clone()];
@@ -1139,9 +1096,8 @@ fn login(reader: &mut Reader, row: &Row, account: Option<&Account>) -> (Overview
     (overview, details)
 }
 
-/// Kaspersky keeps a login's old passwords as JSON. Its exact shape was not visible, so any
-/// list of objects with a password-like text and an optional time is read; `None` when nothing
-/// like that is there, so the caller keeps the JSON itself.
+/// Old passwords JSON, shape unknown: any list of objects with a password-like text and optional
+/// time. `None` otherwise, so the caller keeps the raw JSON.
 fn password_history(json: &str) -> Option<Vec<PastPassword>> {
     let value: Zeroizing<String> = Zeroizing::new(json.to_owned());
     let parsed: serde_json::Value = serde_json::from_str(&value).ok()?;
@@ -1149,7 +1105,7 @@ fn password_history(json: &str) -> Option<Vec<PastPassword>> {
         return Some(Vec::new());
     }
     let mut entries = Vec::new();
-    // Kaspersky also keeps entries with an empty password, which say nothing worth keeping.
+    // Entries with an empty password carry nothing worth keeping.
     let mut seen = false;
     collect_history(&parsed, &mut entries, &mut seen);
     if !seen {
@@ -1234,7 +1190,7 @@ fn authenticator(reader: &mut Reader, row: &Row) -> (Option<Totp>, Vec<CustomFie
     });
     match totp {
         Some(totp) => (Some(totp), Vec::new()),
-        // Kept as it was, so nothing is lost when the secret is in a form not recognised here.
+        // Unrecognized secret forms are kept as is.
         None => (
             None,
             vec![CustomField {
@@ -1246,8 +1202,7 @@ fn authenticator(reader: &mut Reader, row: &Row) -> (Option<Totp>, Vec<CustomFie
     }
 }
 
-/// The secret as Kaspersky stored it: the raw key bytes, or base32 text or an `otpauth://` link
-/// (UTF-16BE or UTF-8).
+/// Raw key bytes, base32 text or an `otpauth://` link (UTF-16BE or UTF-8).
 fn totp_secret(secret: &SecretBytes) -> Option<Totp> {
     let text = sealed_text(secret.expose())
         .filter(|text| !text.is_empty() && text.chars().all(|c| c.is_ascii_graphic() || c == ' '));
@@ -1423,8 +1378,7 @@ fn address(reader: &mut Reader, row: &Row) -> (Overview, Details) {
         .filter_map(|column| reader.text(table, row, column))
         .collect();
     let full_name = Zeroizing::new(names.join(" "));
-    // Kaspersky keeps a list of emails and of phone numbers, and which one is the default. The
-    // default (else the first) fills the identity; the others become fields of their own.
+    // The default email/phone (else the first) fills the identity; the others become fields.
     let mut contacts = |list: &str, default: &str| -> (Option<SecretString>, Vec<SecretString>) {
         let listed = reader.secret(table, row, list);
         let mut all: Vec<SecretString> = listed
@@ -1486,9 +1440,8 @@ fn address(reader: &mut Reader, row: &Row) -> (Overview, Details) {
     (overview, details)
 }
 
-// ---------------------------------------------------------------------------------------------
-// Tests: a writer that follows the same reading of the format, so these prove the reader and
-// writer agree with each other and with published test vectors, not that Kaspersky agrees.
+// Tests: the writer follows the same reading of the format, so these prove reader/writer
+// agreement and published test vectors, not Kaspersky compatibility.
 
 #[cfg(test)]
 pub(crate) mod tests {

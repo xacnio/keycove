@@ -73,25 +73,16 @@ import dev.xacnio.keycove.R
 import dev.xacnio.keycove.ui.home.AddItemSheet
 import dev.xacnio.keycove.ui.home.glyphIcon
 
-/** The tab of the floating bar that is lit. */
 internal enum class NavTab { Vault, Search, Generator, Settings }
 
-/** Extra room at the bottom of a scrolling page for the floating bar over it; none without the bar. */
+/** Bottom padding for the floating bar; 0 without it. */
 internal val LocalBarRoom = staticCompositionLocalOf { 0.dp }
 
-/**
- * Room a list under the floating bar leaves at its bottom, so its last rows can scroll out from
- * under the bar (and the system's navigation bar below it).
- */
+/** Lets the last rows scroll clear of the bar and the system nav bar. */
 @Composable
 internal fun listBottomRoom(): Dp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 96.dp
 
-/**
- * Over the bottom of home and the category lists: the Undo bar, and the floating bar — the vault,
- * search, a new item in the middle, the password generator and the settings. The bar hides while
- * the keyboard is up, and blurs what scrolls under it from [haze] (the list marks itself with
- * `hazeSource`). It slides away while [showBar] is off (while choosing many).
- */
+/** Undo bar and floating bar. Hidden with the keyboard up; slides away when [showBar] is off. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun BoxScope.ListOverlay(
@@ -108,7 +99,6 @@ internal fun BoxScope.ListOverlay(
         snackbar,
         Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = if (showBar) 84.dp else 16.dp),
     ) { data ->
-        // The same glass pill as the toasts, its action (undo) at the end.
         GlassPill(data.visuals.message, if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) haze else null) {
             data.visuals.actionLabel?.let { label ->
                 androidx.compose.material3.TextButton(onClick = { data.performAction() }) {
@@ -127,11 +117,7 @@ internal fun BoxScope.ListOverlay(
     }
 }
 
-/**
- * A screen that is one of the floating bar's own tabs (the generator, the settings), with the bar
- * over its bottom so it stays while moving between them. `onNavigate` takes the bar's routes
- * (`tab:home`, `tab:search`, `tab:generator`, `tab:settings`) and `new:<kind>`.
- */
+/** Tab screen with the bar kept over it. `onNavigate` takes `tab:*` routes and `new:<kind>`. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun TabScreen(tab: NavTab, onNavigate: (String) -> Unit, showBar: Boolean = true, content: @Composable () -> Unit) {
@@ -162,11 +148,7 @@ internal fun TabScreen(tab: NavTab, onNavigate: (String) -> Unit, showBar: Boole
     }
 }
 
-/**
- * The floating bar itself: a capsule centered over the bottom, as wide as its tabs, with a light top
- * sheen and edge. From Android 12 it is frosted glass over what scrolls under it (blurred from
- * [haze]); before that, Android can't blur behind a view, so it stays a translucent raised surface.
- */
+/** Frosted over [haze] from Android 12; translucent before (no blur behind views). */
 @Composable
 private fun NavBar(
     haze: HazeState,
@@ -222,7 +204,6 @@ private fun NavBar(
     }
 }
 
-/** The bar's frosted glass: the page blurred, under a thin veil of the raised surface. */
 private val glass
     @Composable get() = floatingGlass
 

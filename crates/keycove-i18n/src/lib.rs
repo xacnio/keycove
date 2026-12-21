@@ -1,19 +1,5 @@
-//! Keycove's languages. The code is written in English; every other language is a catalog.
-//!
-//! Every text shown to a person goes through [`t`] (a fixed text) or [`tr!`] (a text with values
-//! in it). The English text is the key: in English it comes back as written, in another language
-//! it is looked up in that language's catalog (Turkish: `src/tr/`). A text the catalog lacks
-//! shows in English. Logs and other texts nobody translates are plain English.
-//!
-//! Adding a language: a variant in [`Lang`] (code, name, system match), a catalog module like
-//! `tr`, and its arm in [`Lang::catalog`].
-//!
-//! ```ignore
-//! use keycove_i18n::{t, tr};
-//! div().child(t("Vault locked"));
-//! let text = tr!("{what} copied · Clipboard clears in {seconds} sec", what, seconds);
-//! let count = tr!("{n} {n|login|logins}", n = items.len()); // Turkish catalog: "{n} giriş"
-//! ```
+//! Translations. English source text is the catalog key; missing entries fall back to English.
+//! Use [`t`] for fixed text and [`tr!`] for text with values.
 
 use std::collections::HashMap;
 use std::fmt::{Display, Write};
@@ -34,7 +20,7 @@ pub enum Lang {
 impl Lang {
     pub const ALL: [Lang; 2] = [Lang::En, Lang::Tr];
 
-    /// The code kept in the settings: "en", "tr".
+    /// Stored in settings: "en", "tr".
     pub fn code(self) -> &'static str {
         match self {
             Lang::En => "en",
@@ -46,7 +32,7 @@ impl Lang {
         Lang::ALL.into_iter().find(|lang| lang.code() == code)
     }
 
-    /// The language's own name, the same in every language: "English", "Türkçe".
+    /// Endonym, the same in every UI language.
     pub fn name(self) -> &'static str {
         match self {
             Lang::En => "English",
@@ -54,14 +40,14 @@ impl Lang {
         }
     }
 
-    /// The system's display language when Keycove has it, English otherwise.
+    /// System display language if supported, else English.
     pub fn system() -> Lang {
         let locale = sys_locale::get_locale().unwrap_or_default().to_lowercase();
         let code = locale.split(['-', '_']).next().unwrap_or_default();
         Lang::from_code(code).unwrap_or(Lang::En)
     }
 
-    /// The translations, English text to this language. English has none: it is the source.
+    /// English has none: it is the source.
     fn catalog(self) -> Catalog {
         match self {
             Lang::En => &[],
@@ -69,19 +55,17 @@ impl Lang {
         }
     }
 
-    /// The catalog as a map, built on first use.
+    /// Built on first use.
     fn table(self) -> &'static HashMap<&'static str, &'static str> {
         static TABLES: [OnceLock<HashMap<&'static str, &'static str>>; Lang::ALL.len()] = [const { OnceLock::new() }; Lang::ALL.len()];
         TABLES[self as usize].get_or_init(|| self.catalog().iter().flat_map(|entries| entries.iter().copied()).collect())
     }
 
-    /// `text` in this language; English when the catalog has no translation for it.
     pub fn translate(self, text: &'static str) -> &'static str {
         self.table().get(text).copied().unwrap_or(text)
     }
 }
 
-/// English until [`set`] says otherwise.
 static CURRENT: AtomicU8 = AtomicU8::new(Lang::En as u8);
 
 pub fn set(lang: Lang) {
@@ -93,14 +77,12 @@ pub fn current() -> Lang {
     Lang::ALL.into_iter().find(|lang| *lang as u8 == code).unwrap_or(Lang::En)
 }
 
-/// A fixed text in the language in use.
 pub fn t(text: &'static str) -> &'static str {
     current().translate(text)
 }
 
-/// Puts values into a translated text: `{name}` becomes the value of `name`, and
-/// `{name|one|other}` picks by whether the value is 1 (for English plurals). `{{` and `}}` are
-/// braces. A name with no value stays as written. Used by [`tr!`].
+/// `{name}` inserts a value; `{name|one|other}` picks by value == 1 (English plurals); `{{`/`}}`
+/// are braces. Unknown names stay as written.
 pub fn fill(template: &str, values: &[(&str, &dyn Display)]) -> String {
     let mut out = String::with_capacity(template.len() + 16);
     let mut rest = template;
@@ -138,8 +120,7 @@ pub fn fill(template: &str, values: &[(&str, &dyn Display)]) -> String {
     out
 }
 
-/// A text with values, in the language in use: `tr!("{n} {n|item|items}", n = items.len())`, or with
-/// variables of the same name, `tr!("Pair with {app}", app)`. Returns a `String`.
+/// `tr!("{n} {n|item|items}", n = items.len())` or `tr!("Pair with {app}", app)`.
 #[macro_export]
 macro_rules! tr {
     ($text:literal $(,)?) => {
@@ -194,7 +175,7 @@ mod tests {
         assert_eq!(current(), Lang::En);
     }
 
-    /// The body of the string literal `rest` starts in (after its opening quote), as written.
+    /// Body of the string literal `rest` starts in, as written.
     fn literal(rest: &str) -> String {
         let mut body = String::new();
         let mut chars = rest.chars();
@@ -211,7 +192,7 @@ mod tests {
         body
     }
 
-    /// The texts given to `t(` and `tr!(` in a source file, as written.
+    /// Texts passed to `t(` and `tr!(` in a source file.
     fn keys_in(source: &str) -> Vec<String> {
         let mut keys = Vec::new();
         for marker in ["t(\"", "tr!(\""] {
@@ -244,7 +225,7 @@ mod tests {
         }
     }
 
-    /// A catalog's entries as written in its source: lines of `("English", "Türkçe"),`.
+    /// Entries as written in source: lines of `("English", "translation"),`.
     fn catalog(lang: Lang) -> Vec<(String, String)> {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join(lang.code());
         let mut entries = Vec::new();
@@ -272,8 +253,7 @@ mod tests {
         assert_eq!(keys, ["Lock", "Vault \\\"locked\\\"", "{n} items"]);
     }
 
-    /// Every text in the code has Turkish. A missing one would show in English; this keeps the
-    /// Turkish catalog complete.
+    /// Every key in the code must have Turkish.
     #[test]
     fn every_text_has_turkish() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");

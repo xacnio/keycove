@@ -55,22 +55,15 @@ import kotlin.math.floor
 import kotlin.math.roundToInt
 import uniffi.keycove_mobile.Item
 
-/**
- * What the fast scroller needs to know of a lazy list or grid, read only inside `derivedStateOf`,
- * layout and draw lambdas so a scroll never recomposes the list.
- */
+/** Read only in `derivedStateOf`, layout and draw so scrolling never recomposes the list. */
 private class ScrollModel(
-    /** All the items. */
     val total: () -> Int,
-    /** The items in view. */
     val visible: () -> Int,
-    /** How many items have scrolled past the top, with a fraction for the one cut by the top edge. */
+    /** Items scrolled past the top, with a fraction for the partially visible one. */
     val position: () -> Float,
     val atEnd: () -> Boolean,
     val scrolling: () -> Boolean,
-    /** The key of the item at the top. */
     val firstKey: () -> Any?,
-    /** Scrolls to a fractional item position at once. */
     val jump: suspend (Float) -> Unit,
 )
 
@@ -93,7 +86,7 @@ private fun listModel(state: LazyListState) = ScrollModel(
 )
 
 private fun gridModel(state: LazyGridState): ScrollModel {
-    // The items on the top row, to turn a row's offset into items.
+    // Items per row, to turn a row offset into items.
     fun perRow(): Int {
         val seen = state.layoutInfo.visibleItemsInfo
         val row = seen.firstOrNull()?.row ?: return 1
@@ -117,7 +110,7 @@ private fun gridModel(state: LazyGridState): ScrollModel {
     )
 }
 
-/** A draggable thumb over the right edge of a long [LazyColumn][androidx.compose.foundation.lazy.LazyColumn]. See the grid's for the rest. */
+/** [LazyColumn][androidx.compose.foundation.lazy.LazyColumn] variant; see the grid one. */
 @Composable
 fun BoxScope.FastScroller(
     state: LazyListState,
@@ -130,11 +123,8 @@ fun BoxScope.FastScroller(
 }
 
 /**
- * A draggable thumb over the right edge of a long [LazyVerticalGrid][androidx.compose.foundation.lazy.grid.LazyVerticalGrid],
- * put in the same [Box] after it: it shows while the list scrolls when there are more than about
- * three screens of it, fades a moment after, and drags straight to any place in it. It ends
- * [bottomPadding] above the bottom (the floating bar). [label] names the item at the top by its
- * key, shown in a bubble beside the thumb while it's dragged (a letter, for a list by name).
+ * Fast scroller, placed in the same [Box] after the grid. Shown while scrolling lists longer than
+ * about three screens. [label] maps the top item's key to the drag bubble text.
  */
 @Composable
 fun BoxScope.FastScroller(
@@ -155,7 +145,6 @@ private val ThumbHeight = 48.dp
 private fun BoxScope.FastScroller(model: ScrollModel, topPadding: Dp, bottomPadding: Dp, label: ((Any) -> String?)?) {
     val density = LocalDensity.current
     val touchHeight = with(density) { TouchHeight.toPx() }
-    // More than about three screens of items: worth a thumb.
     val long by remember(model) {
         derivedStateOf {
             val visible = model.visible()
@@ -176,7 +165,6 @@ private fun BoxScope.FastScroller(model: ScrollModel, topPadding: Dp, bottomPadd
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
     var track by remember { mutableIntStateOf(0) }
-    // Where the thumb was last put, for the drag's finger in the track's terms.
     val placedTop = remember { FloatArray(1) }
 
     var shown by remember { mutableStateOf(false) }
@@ -191,7 +179,6 @@ private fun BoxScope.FastScroller(model: ScrollModel, topPadding: Dp, bottomPadd
     val fade = animateFloatAsState(if (shown) 1f else 0f, tween(if (shown) 150 else 300), label = "fast scroller")
     val width = animateDpAsState(if (dragging) 8.dp else 4.dp, tween(120), label = "fast scroller width")
 
-    // The list follows the finger at once.
     val latestModel by rememberUpdatedState(model)
     LaunchedEffect(Unit) {
         snapshotFlow { if (dragging) dragFraction else null }.filterNotNull().collectLatest { fraction ->
@@ -285,16 +272,12 @@ private fun BoxScope.FastScroller(model: ScrollModel, topPadding: Dp, bottomPadd
     }
 }
 
-/**
- * The fast scroller's bubble for a list of [items] sorted by name: the first letter of the item
- * (or of a site row's first login) at the top, by its key.
- */
+/** Bubble label for name-sorted lists: the top item's initial. */
 @Composable
 internal fun letterOf(items: List<Item>): (Any) -> String? = remember(items) {
     val byKey = HashMap<Any, String>(items.size * 2)
     for (item in items) {
-        // The library's letter (the first letter or digit, uppercase), as the tiles show it: worked
-        // out with the item, not a call per row.
+        // The library's precomputed initial, as on the tiles.
         val letter = item.initial ?: "#"
         byKey[item.id] = letter
         item.site?.let { byKey.putIfAbsent("site:$it", letter) }
@@ -303,7 +286,7 @@ internal fun letterOf(items: List<Item>): (Any) -> String? = remember(items) {
     lookup
 }
 
-/** The system's navigation bar at the bottom, for a list drawn under it without the floating bar. */
+/** For lists drawn under the nav bar without the floating bar. */
 @Composable
 internal fun navigationBarRoom(): Dp =
     WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()

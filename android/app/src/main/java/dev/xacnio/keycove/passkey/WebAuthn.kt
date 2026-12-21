@@ -10,17 +10,13 @@ import uniffi.keycove_mobile.PasskeyAssertion
 import uniffi.keycove_mobile.PasskeyRegistration
 import java.security.MessageDigest
 
-/**
- * The WebAuthn JSON that Android's Credential Manager speaks: what a site or app asks for
- * (`PublicKeyCredentialRequestOptionsJSON`, `…CreationOptionsJSON`) and what Keycove answers.
- * The keys, the signing and the checks are in the Rust vault (`passkey_assert`, `passkey_register`).
- */
+/** Credential Manager WebAuthn JSON. Signing and checks live in Rust (`passkey_assert`, etc.). */
 object WebAuthn {
     private const val FLAGS = Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP
 
     fun encode(bytes: ByteArray): String = Base64.encodeToString(bytes, FLAGS)
 
-    /** base64url (or standard base64), with or without padding. */
+    /** base64url or standard, padding optional. */
     fun decode(text: String?): ByteArray? {
         val cleaned = text?.trim()?.replace('+', '-')?.replace('/', '_')?.trimEnd('=') ?: return null
         if (cleaned.isEmpty()) return null
@@ -32,7 +28,7 @@ object WebAuthn {
     private fun ids(array: JSONArray?): List<ByteArray> =
         (0 until (array?.length() ?: 0)).mapNotNull { index -> decode(array?.optJSONObject(index)?.optString("id")) }
 
-    /** A sign-in request (`navigator.credentials.get`). */
+    /** `navigator.credentials.get`. */
     class GetOptions(val rpId: String, val challenge: String, val allowed: List<ByteArray>)
 
     fun getOptions(requestJson: String): GetOptions? {
@@ -42,14 +38,14 @@ object WebAuthn {
         return GetOptions(rpId, challenge, ids(json.optJSONArray("allowCredentials")))
     }
 
-    /** A registration request (`navigator.credentials.create`). */
+    /** `navigator.credentials.create`. */
     class CreateOptions(
         val rpId: String,
         val challenge: String,
         val userId: ByteArray,
         val userName: String,
         val displayName: String,
-        /** The COSE algorithms the site takes; empty when it did not say (the core checks for ES256). */
+        /** COSE algorithm ids; empty when unspecified (the core checks for ES256). */
         val algorithms: List<Long>,
         val excluded: List<ByteArray>,
     )
@@ -75,19 +71,15 @@ object WebAuthn {
         )
     }
 
-    /** The account a registration request is for, as the "save to Keycove" entry shows it. */
     fun createRpId(requestJson: String): String? =
         runCatching { JSONObject(requestJson).optJSONObject("rp")?.optString("id") }.getOrNull()?.takeIf { it.isNotBlank() }
 
     /**
-     * The client data the signature covers. A browser that Android lets speak for a web origin
-     * (it holds the privileged permission, so the framework filled in its origin) sends the hash
-     * of its own client data, and puts that client data in the answer itself. For any other app
-     * Keycove writes the client data, with the app's signing certificate as the origin
-     * (`android:apk-key-hash:…`), which the site checks against the apps it trusts.
+     * Privileged browsers send the hash of their own client data and replace it in the answer. For other
+     * apps Keycove builds it with origin `android:apk-key-hash:…`, which the site checks.
      */
     class ClientData(val json: ByteArray?, val hash: ByteArray) {
-        /** What goes in the answer's `clientDataJSON` (the browser replaces it with its own). */
+        /** Browsers replace it with their own. */
         val encoded: String get() = encode(json ?: "{}".toByteArray())
     }
 
@@ -96,15 +88,14 @@ object WebAuthn {
         if (givenHash != null && givenHash.size == 32 && caller.isOriginPopulated()) {
             return ClientData(null, givenHash)
         }
-        // Built by hand: the order of the members matters to some sites (WebAuthn §5.8.1.2), and
-        // every value here is plain ASCII without quotes (base64url, a package name).
+        // Hand-built: member order matters to some sites (WebAuthn §5.8.1.2); values are quote-free ASCII.
         val text = """{"type":"$type","challenge":"$challenge","origin":"${appOrigin(caller)}","crossOrigin":false,""" +
             """"androidPackageName":"${caller.packageName}"}"""
         val bytes = text.toByteArray(Charsets.UTF_8)
         return ClientData(bytes, sha256(bytes))
     }
 
-    /** `android:apk-key-hash:<base64url SHA-256 of the calling app's signing certificate>`. */
+    /** `android:apk-key-hash:<base64url SHA-256 of the signing cert>`. */
     @RequiresApi(Build.VERSION_CODES.P)
     fun appOrigin(caller: CallingAppInfo): String {
         val signing = caller.signingInfo
@@ -113,7 +104,7 @@ object WebAuthn {
         return "android:apk-key-hash:" + encode(sha256(certificate))
     }
 
-    /** The answer to a sign-in (`PublicKeyCredential` JSON with an `AuthenticatorAssertionResponse`). */
+    /** `PublicKeyCredential` with an `AuthenticatorAssertionResponse`. */
     fun assertionJson(signed: PasskeyAssertion, clientData: ClientData): String {
         val id = encode(signed.credentialId)
         val response = JSONObject()
@@ -131,7 +122,7 @@ object WebAuthn {
             .toString()
     }
 
-    /** The answer to a registration (`PublicKeyCredential` JSON with an `AuthenticatorAttestationResponse`). */
+    /** `PublicKeyCredential` with an `AuthenticatorAttestationResponse`. */
     fun registrationJson(made: PasskeyRegistration, clientData: ClientData): String {
         val id = encode(made.credentialId)
         val response = JSONObject()

@@ -1,7 +1,4 @@
-//! Backups and leaving: a sealed backup file, and a plain CSV behind the master password.
-//!
-//! The backup is a sync snapshot written to a file: it opens only with the master password and
-//! the Secret Key, on this or any other computer ("Restore from a backup" on the setup screen).
+//! Sealed backup file (needs master password and Secret Key) and plain CSV export.
 
 use keycove_i18n::{t, tr};
 use super::VaultView;
@@ -65,7 +62,7 @@ impl VaultView {
                 return;
             }
         };
-        // Named by the day in UTC, as the desktop always named them (it doesn't read the time zone).
+        // UTC date in the name: the desktop doesn't read the time zone.
         let path = cx.prompt_for_new_path(&documents(), Some(&export::backup_file_name(keycove_core::now_ms(), 0)));
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(path))) = path.await else {
@@ -86,8 +83,7 @@ impl VaultView {
         .detach();
     }
 
-    /// Brings in what another device of this vault changed, from a backup file it saved (a phone
-    /// without sync, say). Only a backup of this vault merges; another vault's is refused.
+    /// Merges another device's backup of this vault. Backups of other vaults are refused.
     fn merge_backup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,
@@ -169,7 +165,7 @@ impl VaultView {
                 let result = keycove_core::export::to_csv(vault)
                     .map_err(|error| error.to_string())
                     .and_then(|(csv, count)| {
-                        // A byte order mark so Excel reads Turkish letters right.
+                        // BOM so Excel reads non-ASCII letters correctly.
                         let mut bytes = zeroize::Zeroizing::new(Vec::with_capacity(csv.len() + 3));
                         bytes.extend_from_slice(b"\xEF\xBB\xBF");
                         bytes.extend_from_slice(csv.as_bytes());

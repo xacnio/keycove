@@ -1,7 +1,6 @@
 import SwiftUI
 import KeycoveCore
 
-/// The colour of a `Rating.level`.
 func itemRatingColor(_ level: String) -> Color {
     switch level {
     case "very_weak", "weak": return Palette.danger
@@ -10,7 +9,6 @@ func itemRatingColor(_ level: String) -> Color {
     }
 }
 
-/// A thin meter filled to `fraction`.
 struct ItemMeter: View {
     let fraction: Double
     let color: Color
@@ -26,20 +24,16 @@ struct ItemMeter: View {
     }
 }
 
-/// The password generator as a sheet: length, character sets, symbols and a strength rating of the settings, as on the
-/// desktop. `onUse` gets the password the person picked; the sheet closes itself.
 struct PasswordGeneratorSheet: View {
     let onUse: (String) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.look) private var look
-    /// This profile's generator choices (the tools' generator keeps the same): the sheet opens as it was left.
+    /// Per profile, shared with the tools' generator; opens as last left.
     @State private var options = GeneratorPrefs.load()
     @State private var password = ""
-    /// The saved templates (to apply in one tap) and the history the password used goes into.
     @ObservedObject private var kept = GeneratorKept.shared
     private let presets = KeycoveCore.symbolPresets()
-    /// The length's bounds, the same on every app.
     private let limits = KeycoveCore.generatorLimits()
 
     private var rating: Rating { KeycoveCore.optionsRating(options: options) }
@@ -129,7 +123,6 @@ struct PasswordGeneratorSheet: View {
         }
     }
 
-    /// "Custom" and one chip per saved template: a tap applies its choices.
     private var templateChips: some View {
         let chosen = kept.matching(options)?.id
         return VStack(alignment: .leading, spacing: 6) {
@@ -143,7 +136,7 @@ struct PasswordGeneratorSheet: View {
         }
     }
 
-    /// "Very strong · 84 bits · Cracked in: centuries" (the time a leaked fast hash gives it up).
+    /// e.g. "Very strong · 84 bits · Cracked in: centuries" (leaked fast hash).
     private func strengthText(_ rating: Rating) -> String {
         let strength = L("itm_bits", rating.label, Int32(rating.bits))
         return rating.crackTime.isEmpty ? strength : strength + " · " + L("tools_gen_crack_short", rating.crackTime)
@@ -154,7 +147,6 @@ struct PasswordGeneratorSheet: View {
     }
 
     private func change(_ next: PasswordOptions) {
-        // At least one kind of character stays on.
         if !next.lowercase && !next.uppercase && !next.digits && !next.symbols { return }
         options = GeneratorPrefs.save(next)
         regenerate()

@@ -1,19 +1,5 @@
-//! Adding and editing items: the form every app's editor fills, and the one way it becomes an
-//! item.
-//!
-//! The rule that matters most: **building starts from the original item and overwrites only
-//! what the form owns**. A field the kind's form does not show (an identity's extra data, a
-//! note's backup codes, an imported card's unknown values, a login's `extra`) is written back as
-//! it was. The desktop used to start from an empty item and lost an imported identity's birth
-//! date and ID number, a card's and identity's `extra` and the backup codes of every kind but
-//! logins and authenticators.
-//!
-//! What a form owns is the kind's [`parts`] (the fields its editor shows, in order), plus what
-//! every form has: title, notes, tags, favourite, renewal reminder and the person's own fields;
-//! for logins also the address setting, the autofill switch and the app links.
-//!
-//! Start a form with [`ItemForm::new`] or [`form_of`], change what the screen changed, then
-//! [`build`] it. Values are trimmed here, once: the apps pass what was typed.
+//! The item editor's form, shared by every app, and building an item from it.
+//! Building starts from the original item and overwrites only what the form owns.
 
 use crate::SecretString;
 use crate::apps::AppLink;
@@ -26,9 +12,6 @@ use keycove_i18n::{t, tr};
 use std::collections::BTreeMap;
 use zeroize::{Zeroize, Zeroizing};
 
-// ---- What each kind's form shows ----
-
-/// One field of an editor, in the order the editors ask for them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Part {
     Title,
@@ -38,7 +21,6 @@ pub enum Part {
     Totp,
     BackupCodes,
     Notes,
-    /// An authenticator's account (its subtitle).
     Account,
     Holder,
     Number,
@@ -54,13 +36,12 @@ pub enum Part {
     Country,
     BirthDate,
     NationalId,
-    /// One of the named values of a server, SSH key, wallet… (see [`crate::kinds`]).
+    /// A named value of a technical kind (see [`crate::kinds`]).
     Value(&'static str),
 }
 
 impl Part {
-    /// Where the value sits in a form, as the phones address it: `title`, `url` (the address
-    /// list), `card.number`, `identity.birth_date`, `value.host`…
+    /// Form key, as the phones address it: `title`, `url`, `card.number`, `value.host`…
     pub fn key(self) -> String {
         match self {
             Part::Title => "title".into(),
@@ -90,8 +71,7 @@ impl Part {
     }
 }
 
-/// The fields of a kind's editor, in order. The person's own fields go before the last one
-/// (notes), which closes every form.
+/// In order. Custom fields go before the last one (notes), which closes every form.
 pub fn parts(kind: ItemKind) -> Vec<Part> {
     if kind.has_values() {
         let mut parts = vec![Part::Title];
@@ -128,31 +108,27 @@ pub fn parts(kind: ItemKind) -> Vec<Part> {
     parts.to_vec()
 }
 
-/// Whether the kind's form shows the field.
 pub fn uses(kind: ItemKind, part: Part) -> bool {
     parts(kind).contains(&part)
 }
 
-/// Whether items of the kind open in the editor. Passkeys and documents are made elsewhere
-/// (a site, an import) and only shown.
+/// Passkeys and documents are only shown, never edited.
 pub fn editable(kind: ItemKind) -> bool {
     !matches!(kind, ItemKind::Passkey | ItemKind::Document)
 }
 
-// ---- The form ----
-
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CardForm {
     pub holder: String,
-    /// Any spacing; saved in its printed groups.
+    /// Any spacing; saved in printed groups.
     pub number: String,
     /// `MM/YY`.
     pub expiry: String,
     pub cvv: String,
     pub pin: String,
-    /// The person's correction of what the number says (`None`: as the number says).
+    /// User override of the number's kind; `None`: as the number says.
     pub kind: Option<cards::Kind>,
-    /// The person's correction of the virtual flag (`None`: as the number says).
+    /// User override of the virtual flag.
     pub virtual_card: Option<bool>,
 }
 
@@ -169,7 +145,6 @@ pub struct IdentityForm {
     pub national_id: String,
 }
 
-/// One of the person's own fields as typed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FieldForm {
     pub name: String,
@@ -177,37 +152,36 @@ pub struct FieldForm {
     pub kind: FieldKind,
 }
 
-/// Everything an editor of any kind holds. Wiped when dropped.
+/// Wiped on drop.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ItemForm {
-    /// The kind of a new item; an existing item keeps its own.
+    /// For a new item; an existing item keeps its kind.
     pub kind: ItemKind,
-    /// Empty: worked out on saving (the site, the card's bank, the server's host…).
+    /// Empty: derived on save (site, card's bank, server's host…).
     pub title: String,
     pub username: String,
     pub password: String,
-    /// Web addresses; an entry may also hold several split by commas or white space.
+    /// An entry may hold several split by commas or whitespace.
     pub urls: Vec<String>,
-    /// An `otpauth://` link or a base32 secret; empty: none.
+    /// `otpauth://` link or base32 secret; empty: none.
     pub totp: String,
-    /// The two-factor backup codes, one a line. Codes still there keep their "used" mark.
+    /// One per line. Codes still present keep their "used" mark.
     pub backup_codes: String,
     pub notes: String,
-    /// An authenticator's account (what its list shows under the title).
+    /// Shown under the title in the list.
     pub account: String,
     pub card: CardForm,
     pub identity: IdentityForm,
-    /// The named values of the technical kinds by key; a choice holds its option's key.
+    /// Technical kinds' values by key; a choice holds its option key.
     pub values: BTreeMap<String, String>,
     pub custom_fields: Vec<FieldForm>,
     pub tags: Vec<String>,
-    /// How narrowly the browser matches a login's addresses.
     pub url_match: UrlMatch,
-    /// The browser fills this login by itself when its page opens.
+    /// Filled automatically when its page opens.
     pub autofill: bool,
     pub apps: Vec<AppLink>,
     pub favorite: bool,
-    /// Every how many days the item asks to be renewed; `None`: no reminder.
+    /// Renewal reminder interval; `None`: no reminder.
     pub renew_every_days: Option<u32>,
 }
 
@@ -245,7 +219,6 @@ impl Drop for ItemForm {
 }
 
 impl ItemForm {
-    /// An empty form for a new item of a kind, its choices on their first option.
     pub fn new(kind: ItemKind) -> Self {
         Self {
             kind,
@@ -274,18 +247,15 @@ impl ItemForm {
         }
     }
 
-    /// A named value as typed, empty when there is none.
     pub fn value(&self, key: &str) -> &str {
         self.values.get(key).map_or("", String::as_str)
     }
 
-    /// The option picked for one of the kind's choices, or its first.
     pub fn choice(&self, key: &str) -> &'static str {
         choice_in(self.kind, self, key)
     }
 }
 
-/// The option picked for one of `kind`'s choices, or its first.
 fn choice_in(kind: ItemKind, form: &ItemForm, key: &str) -> &'static str {
     let Some(spec) = spec_of(kind, key) else {
         return "";
@@ -308,7 +278,6 @@ fn expose(value: &Option<SecretString>) -> String {
     value.as_ref().map(|value| value.expose().to_owned()).unwrap_or_default()
 }
 
-/// The form of an item, filled: what the editor opens with.
 pub fn form_of(overview: &Overview, details: &Details) -> ItemForm {
     let kind = overview.kind;
     let mut form = ItemForm::new(kind);
@@ -378,9 +347,8 @@ pub fn form_of(overview: &Overview, details: &Details) -> ItemForm {
     form
 }
 
-/// A new item's form moved to another kind (picked after typing): the title, notes, own fields,
-/// tags and renewal stay, and the username, password and addresses when the new kind has them.
-/// Everything else starts as the new kind's empty form.
+/// Keeps title, notes, own fields, tags and renewal, plus username, password and addresses
+/// when the new kind has them.
 pub fn switch_kind(form: &ItemForm, kind: ItemKind) -> ItemForm {
     let mut next = ItemForm::new(kind);
     next.title = form.title.clone();
@@ -401,9 +369,7 @@ pub fn switch_kind(form: &ItemForm, kind: ItemKind) -> ItemForm {
     next
 }
 
-/// A new login for a site the vault already has ("add another account"): the name its logins
-/// share (see [`crate::model::site_group_name`]) and the first address one of them has, or
-/// `https://` and the site.
+/// "Add another account": the site's shared login name and first address, or `https://` + site.
 pub fn prefill_for_site<'a>(site: &str, logins: impl IntoIterator<Item = &'a Overview>) -> ItemForm {
     let logins: Vec<&Overview> = logins.into_iter().collect();
     let mut form = ItemForm::new(ItemKind::Login);
@@ -413,7 +379,7 @@ pub fn prefill_for_site<'a>(site: &str, logins: impl IntoIterator<Item = &'a Ove
     form
 }
 
-/// The addresses as kept: split at commas and white space, empty ones left out.
+/// Split at commas and whitespace, empty ones dropped.
 pub fn split_urls<S: AsRef<str>>(urls: &[S]) -> Vec<String> {
     urls.iter()
         .flat_map(|url| url.as_ref().split(|c: char| c == ',' || c.is_whitespace()).map(str::to_owned).collect::<Vec<_>>())
@@ -421,9 +387,7 @@ pub fn split_urls<S: AsRef<str>>(urls: &[S]) -> Vec<String> {
         .collect()
 }
 
-/// What saving would make of the form's lists, so two forms can be compared ("unsaved
-/// changes?") and a screen shows what is kept: addresses split and trimmed, tags cleaned,
-/// a card number's digits (any spacing; ASCII digits only), the person's empty fields dropped.
+/// Normalizes the lists as saving would, so two forms compare ("unsaved changes?").
 pub fn tidy(form: &mut ItemForm) {
     form.urls = split_urls(&form.urls);
     form.tags = clean_tags(&form.tags);
@@ -433,9 +397,8 @@ pub fn tidy(form: &mut ItemForm) {
     form.custom_fields.retain(|field| !field.name.trim().is_empty() || !field.value.trim().is_empty());
 }
 
-/// What is wrong with one of the person's own fields, in words to show under it:
-/// `"Website: a web address can’t contain spaces."`. A field without a name is called by its
-/// kind. `None` when it is fine (and when it is empty).
+/// Error text for a custom field, e.g. `"Website: a web address can’t contain spaces."`.
+/// `None` when fine or empty.
 pub fn check_field(kind: FieldKind, name: &str, value: &str) -> Option<String> {
     let problem = kind.check(value)?;
     let name = name.trim();
@@ -443,13 +406,10 @@ pub fn check_field(kind: FieldKind, name: &str, value: &str) -> Option<String> {
     Some(tr!("{name}: {problem}.", name, problem))
 }
 
-// ---- Saving ----
-
-/// Why a form can't be saved, in words for the person, and the field to point at.
+/// Why a form can't be saved, and the field to point at.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FormError {
-    /// The [`Part::key`] of the field (`title`, `totp`, `card.expiry`, `value.port`…) or
-    /// `field.<n>` for the person's n-th own field.
+    /// [`Part::key`] of the field, or `field.<n>` for the n-th custom field.
     pub key: String,
     pub message: String,
 }
@@ -473,24 +433,22 @@ fn secret(text: &str) -> Option<SecretString> {
     (!text.is_empty()).then(|| SecretString::new(text))
 }
 
-/// Several lines as kept: each without trailing spaces, the whole without blank ends.
+/// Lines without trailing spaces, no blank lines at either end.
 fn block(text: &str) -> String {
     text.lines().map(str::trim_end).collect::<Vec<_>>().join("\n").trim().to_owned()
 }
 
-/// What the form makes of a kind's named values.
 struct Collected {
     values: Vec<(&'static str, SecretString)>,
     subtitle: String,
     title: String,
-    /// A certificate's end, Unix seconds.
+    /// Certificate expiry, Unix seconds.
     expires: Option<i64>,
-    /// Read from a key file when the username was left empty.
+    /// Read from a key file when the username is empty.
     username: Option<String>,
 }
 
-/// The named values as typed, with what the list shows under the title and a title to fall
-/// back on.
+/// Typed values, the list subtitle and a fallback title.
 fn collect_values(kind: ItemKind, form: &ItemForm) -> Result<Collected, FormError> {
     let protocol = choice_in(kind, form, "protocol");
     let mut values: Vec<(&'static str, SecretString)> = Vec::new();
@@ -543,7 +501,7 @@ fn collect_values(kind: ItemKind, form: &ItemForm) -> Result<Collected, FormErro
                 Some(Err(keycove_ssh::KeyError::WrongPassphrase)) => {
                     return Err(FormError::new("password", keycove_ssh::KeyError::WrongPassphrase.to_string()));
                 }
-                // A kind Keycove cannot read yet is kept all the same.
+                // Unknown key types are kept anyway.
                 Some(Err(_)) => (t("Unrecognized key type").to_owned(), t("SSH key").to_owned()),
                 None => (String::new(), t("SSH key").to_owned()),
             }
@@ -584,7 +542,7 @@ fn collect_values(kind: ItemKind, form: &ItemForm) -> Result<Collected, FormErro
         }
         _ => (String::new(), String::new()),
     };
-    // What was worked out from the values replaces what was typed for it.
+    // Derived values replace typed ones.
     values.retain(|(key, _)| !derived.iter().any(|(derived, _)| derived == key));
     values.extend(derived);
     // An emptied chain goes rather than staying as an empty value.
@@ -592,8 +550,7 @@ fn collect_values(kind: ItemKind, form: &ItemForm) -> Result<Collected, FormErro
     Ok(Collected { values, subtitle, title, expires, username: found_username })
 }
 
-/// The person's fields as typed; rows left empty are dropped. Fails on a value that does not
-/// fit its kind (an e-mail address without @).
+/// Drops empty rows. Fails on a value that doesn't fit its kind (an e-mail without @).
 fn custom_fields(form: &ItemForm) -> Result<Vec<CustomField>, FormError> {
     let mut fields = Vec::new();
     for (index, row) in form.custom_fields.iter().enumerate() {
@@ -614,7 +571,7 @@ fn custom_fields(form: &ItemForm) -> Result<Vec<CustomField>, FormError> {
     Ok(fields)
 }
 
-/// A login's apps as kept: those naming an app, trimmed; the window title only on desktops.
+/// Drops entries without an app id. Window titles are kept only on desktops.
 fn tidy_apps(apps: &[AppLink]) -> Vec<AppLink> {
     apps.iter()
         .filter_map(|link| {
@@ -629,7 +586,7 @@ fn tidy_apps(apps: &[AppLink]) -> Vec<AppLink> {
         .collect()
 }
 
-/// The new password, with the one it replaces added to the end of the history.
+/// The replaced password goes to the end of the history.
 fn take_password(details: &mut Details, typed: &str) {
     let old = details.password.take();
     details.password = secret(typed);
@@ -643,8 +600,7 @@ fn take_password(details: &mut Details, typed: &str) {
     }
 }
 
-/// The TOTP the form holds: the original's untouched when its link was left as shown (so an
-/// issuer the title stood in for is not written into it), otherwise what was typed.
+/// Keeps the original TOTP when its link is unchanged, so a title-derived issuer isn't written in.
 fn totp_of(form: &ItemForm, original: Option<(&Overview, &Details)>) -> Result<Option<Totp>, FormError> {
     let text = Zeroizing::new(form.totp.trim().to_owned());
     if text.is_empty() {
@@ -660,10 +616,8 @@ fn totp_of(form: &ItemForm, original: Option<(&Overview, &Details)>) -> Result<O
     read.map(Some).map_err(|error| FormError::new("totp", error.to_string()))
 }
 
-/// The item the form makes. `original` is the item as it was (`None` for a new one): everything
-/// the form does not own is taken from it unchanged, and an existing item keeps its kind. The
-/// error names the field and says what is wrong (an empty title, a bad TOTP, a port out of
-/// range…).
+/// `original`: the item as it was. Fields the form doesn't own are copied from it unchanged.
+/// An existing item keeps its kind.
 pub fn build(form: &ItemForm, original: Option<(&Overview, &Details)>) -> Result<(Overview, Details), FormError> {
     let kind = original.map_or(form.kind, |(overview, _)| overview.kind);
     let parts = parts(kind);

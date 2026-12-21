@@ -6,7 +6,7 @@
     <string name="ios_autofill_vault_missing">Kasanı oluşturmak ya da geri yüklemek için Keycove\'u bir kez aç.</string>
     <string name="ios_autofill_secret_key">Gizli Anahtar</string>
     <string name="ios_autofill_all_logins">Tüm girişler</string>
-    <!-- Sync providers: the iPhone-only texts, and the shared ones that still name Google Drive alone. -->
+    <!-- Sync providers: iOS-only texts, and overrides of shared ones that name only Google Drive -->
     <string name="ios_cloud_switch">Geçiş yap</string>
     <string name="ios_join_icloud">iCloud’dan</string>
     <string name="settings_sync_intro">Bu telefonu ve diğer cihazlarını Google Drive ya da iCloud üzerinden eşit tut ya da kasayı bir yedek dosyasıyla elle taşı.</string>
@@ -20,5 +20,5 @@
     <string name="conflict_keep_warning">Eşitleme hesabındaki kopyaları kalıcı olarak silinir. Onu kullanan cihazlar bu hesapla eşitlemeyi bırakır. İçinde gereken bir şey kalmadığından emin ol.</string>
     <string name="conflict_stop_text">Eşitleme kapanır; hiçbir şey silinmez.</string>
     <string name="conflict_take_warning">Bu telefondaki kasa hem burada hem eşitleme hesabında silinir ve yerine diğer kasa gelir. Diğer kasanın Gizli Anahtar’ını ve ana parolasını gir.</string>
-    <!-- What the shared sync engine reports (SyncError), in the iPhone's words. -->
+    <!-- SyncError messages, iOS wording -->
 </resources>

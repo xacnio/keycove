@@ -18,47 +18,36 @@ import dev.xacnio.keycove.ui.Toaster
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
-/**
- * The app icon's long-press menu: New login, Generator, Search, Lock, and with several profiles
- * one per profile. Each opens MainActivity with [EXTRA] naming where to go; the open vault takes
- * it from [Shortcuts.pending] (after unlocking, when it was locked). A profile's opens Keycove in
- * that profile, switched to as the profile menu does (its unlock screen: the lock is never skipped).
- */
+/** Launcher shortcuts. A profile's shortcut switches and always shows its unlock screen. */
 object Shortcuts {
     const val ACTION = "dev.xacnio.keycove.SHORTCUT"
     const val EXTRA = "open"
     const val LOCK = "lock"
 
-    /** The renewals list (a renewal notification's tap). */
+    /** Target of a renewal notification tap. */
     const val RENEWALS = "audit:renewal"
 
-    /** A profile's shortcut: its route and its id are this and the profile's id. */
     private const val PROFILE = "profile:"
 
     private val _pending = MutableStateFlow<String?>(null)
 
-    /** A route the vault should open (`new:login`, `tab:generator`, `tab:search`), once. */
+    /** Consumed once by the open vault (after unlocking if needed). */
     val pending: StateFlow<String?> = _pending
 
     fun consume() {
         _pending.value = null
     }
 
-    /** What of the profiles the shortcuts show, as last published (null before the app's start publishes). */
+    /** Null before the first publish. */
     private var published: List<Triple<String, String, UInt>>? = null
 
     private fun shown(): List<Triple<String, String, UInt>> =
         Profiles.list.value.takeIf { it.size > 1 }.orEmpty().map { Triple(it.id, it.name, it.color) }
 
     /**
-     * Publishes the shortcuts (in the phone's language) for the launcher. No activity is named:
-     * the system gives them the enabled launcher entry, whichever app icon that is ([AppIcons]).
-     *
-     * The order (the launcher shows the lowest rank nearest the icon, and many show only four):
-     * New login and Generator, then the profiles in the list's order, then Search and Lock (the
-     * vault's home has search at the top, and Lock has its Quick Settings tile), so a launcher that shows
-     * four still shows two profiles. The four actions always stay; when the launcher allows fewer
-     * shortcuts than them plus every profile, the profiles at the end of the list are left out.
+     * No activity is named: the system uses the enabled launcher alias ([AppIcons]). Launchers put the
+     * lowest rank nearest the icon and many show only four, so profiles sit between the two action
+     * pairs; when space runs out, the last profiles are dropped.
      */
     @Synchronized
     fun publish(context: Context) {
@@ -77,7 +66,7 @@ object Shortcuts {
         val room = runCatching { ShortcutManagerCompat.getMaxShortcutCountPerActivity(context) }.getOrDefault(4)
         val size = runCatching { ShortcutManagerCompat.getIconMaxWidth(context) }.getOrDefault(0).coerceIn(96, 256)
         val forProfiles = profiles.take((room - first.size - last.size).coerceAtLeast(0)).map { (id, name, color) ->
-            // The name is the person's own: never translated.
+            // User-given name: never translated.
             shortcut(context, PROFILE + id, PROFILE + id, name, IconCompat.createWithBitmap(dot(color, size)))
         }
         val shortcuts = (first + forProfiles + last).mapIndexed { rank, builder -> builder.setRank(rank).build() }
@@ -85,18 +74,14 @@ object Shortcuts {
         published = profiles
     }
 
-    /** After the profile list was read again: publishes once more when a shortcut would show something else. */
+    /** Republishes only when a shortcut would change. */
     @Synchronized
     fun profilesChanged(context: Context) {
         val last = published ?: return
         if (shown() != last) publish(context)
     }
 
-    /**
-     * A removed profile: its shortcut goes, and one pinned to the home screen is greyed out with
-     * [R.string.profile_shortcut_removed] (one tapped anyway opens Keycove as usual). Profile ids
-     * are random and never given again, so it stays disabled for good.
-     */
+    /** Profile ids are never reused, so a pinned shortcut stays disabled for good. */
     fun profileRemoved(context: Context, id: String) {
         runCatching {
             ShortcutManagerCompat.disableShortcuts(context, listOf(PROFILE + id), context.getString(R.string.profile_shortcut_removed))
@@ -114,7 +99,6 @@ object Shortcuts {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             )
 
-    /** A profile's badge as a shortcut icon: a round dot in its colour. */
     private fun dot(color: UInt, size: Int): Bitmap {
         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = (0xFF000000.toInt() or color.toInt()) }
@@ -122,10 +106,7 @@ object Shortcuts {
         return bitmap
     }
 
-    /**
-     * Takes a shortcut's intent: Lock locks at once, a profile's switches to it (or just opens, when
-     * it is the open one or no longer there), anything else waits for the open vault.
-     */
+    /** Lock locks at once, a profile switches, anything else waits for the open vault. */
     fun handle(context: Context, intent: Intent?) {
         if (intent?.action != ACTION) return
         val route = intent.getStringExtra(EXTRA) ?: return
@@ -135,14 +116,13 @@ object Shortcuts {
             return
         }
         if (route.startsWith(PROFILE)) {
-            // Opened again from Recents: the switch was made then, and may since have been undone.
+            // Relaunched from Recents: the switch already happened and may have been undone since.
             if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
             val id = route.removePrefix(PROFILE)
             val app = context.applicationContext
             when {
                 id == Profiles.activeId -> Unit
                 Profiles.list.value.none { it.id == id } -> profileRemoved(app, id)
-                // As the profile menu switches: the open vault locks, and the profile's unlock screen shows.
                 else -> Profiles.switchTo(id) { error ->
                     if (!error.isNullOrEmpty()) {
                         if (Toaster.hosted) Toaster.show(error) else Toast.makeText(app, error, Toast.LENGTH_SHORT).show()
@@ -155,10 +135,7 @@ object Shortcuts {
     }
 }
 
-/**
- * A Quick Settings tile that locks the vault: on while the vault is open, off (and doing nothing)
- * while it is locked.
- */
+/** Locks the vault; inactive while locked. */
 class LockTileService : TileService() {
     override fun onStartListening() {
         super.onStartListening()
@@ -182,23 +159,18 @@ class LockTileService : TileService() {
     }
 
     companion object {
-        /** Asks the system to read the tile again (after locking or unlocking). */
         fun refresh(context: Context) {
             runCatching { requestListeningState(context, ComponentName(context, LockTileService::class.java)) }
         }
     }
 }
 
-/**
- * Quick Settings ("Keycove", with the mark): the password list as a bottom sheet over the app in front
- * ([dev.xacnio.keycove.accessibility.QuickPickActivity]), for forms autofill doesn't reach.
- */
+/** Opens [dev.xacnio.keycove.accessibility.QuickPickActivity] for forms autofill can't reach. */
 class PasswordsTileService : TileService() {
     override fun onStartListening() {
         super.onStartListening()
         val tile = qsTile ?: return
         tile.state = Tile.STATE_INACTIVE
-        // Keycove's name and mark, not a generic "Passwords" key that reads like the system's own.
         tile.label = getString(R.string.app_name)
         if (Build.VERSION.SDK_INT >= 29) tile.subtitle = null
         tile.icon = Icon.createWithResource(this, R.drawable.ic_logo)
@@ -207,7 +179,7 @@ class PasswordsTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
-        // On the lock screen the phone is unlocked first; the vault asks for itself in the sheet.
+        // The phone unlocks first; the vault asks for itself in the sheet.
         if (isLocked) unlockAndRun { open() } else open()
     }
 

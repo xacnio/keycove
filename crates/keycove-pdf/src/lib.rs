@@ -1,6 +1,4 @@
-//! PDF pages for Keycove's apps: drawn to pictures, in the page's own colours or a dark look,
-//! with the text and the box of every character on them so the apps can let the text be selected
-//! and copied. Pure Rust (hayro), so it runs the same on every platform; files never leave memory.
+//! PDF rendering (hayro, pure Rust) with per-character boxes for text selection. In memory only.
 
 use hayro::hayro_interpret::{Context as PdfContext, InterpreterCache, InterpreterSettings, TransformExt, interpret_page};
 use hayro::hayro_syntax::Pdf;
@@ -9,9 +7,7 @@ use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings};
 use std::ops::Range;
 
-/// A character on a page: its text, the separator that goes before it when copied (a space or a
-/// line break the PDF only implies by position), and its box as fractions of the page (left,
-/// top, right, bottom).
+/// `separator` is the space or line break implied by position. Box is page fractions (l, t, r, b).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Char {
     pub text: String,
@@ -19,21 +15,19 @@ pub struct Char {
     pub rect: [f32; 4],
 }
 
-/// A drawn page: a PNG, its width over its height, and its characters.
+/// PNG, width/height ratio and characters.
 pub struct Page {
     pub png: Vec<u8>,
     pub ratio: f32,
     pub chars: Vec<Char>,
 }
 
-/// How many pages the file has; `None` when it isn't a PDF that opens (damaged, or
-/// password-protected).
+/// `None` if damaged or password-protected.
 pub fn page_count(bytes: &[u8]) -> Option<usize> {
     Some(Pdf::new(bytes.to_vec()).ok()?.pages().len())
 }
 
-/// Draws the pages in `range` (cut to the file's pages) about `width` pixels wide, and reads their
-/// characters. Returns them with the file's page count; `None` when the file doesn't open.
+/// `range` is clamped to the file's pages. Returns pages and page count; `None` if it doesn't open.
 pub fn render(bytes: &[u8], range: Range<usize>, width: f32, dark: bool) -> Option<(Vec<Page>, usize)> {
     let pdf = Pdf::new(bytes.to_vec()).ok()?;
     let pages = pdf.pages();
@@ -70,8 +64,7 @@ pub fn render(bytes: &[u8], range: Range<usize>, width: f32, dark: bool) -> Opti
     Some((out, pages.len()))
 }
 
-/// The text between two caret positions (page, index of the character it stands before), with
-/// the separators, and a blank line between pages.
+/// Caret positions are (page, char index). Pages are separated by a blank line.
 pub fn text_between(pages: &[&[Char]], start: (usize, usize), end: (usize, usize)) -> String {
     let mut text = String::new();
     for (index, chars) in pages.iter().enumerate().take(end.0 + 1).skip(start.0) {
@@ -90,9 +83,8 @@ pub fn text_between(pages: &[&[Char]], start: (usize, usize), end: (usize, usize
     text
 }
 
-/// The caret position nearest a point on a page (fractions of it): before the character under
-/// it, or after it when the point is on its right half. Lines count more than columns, as in text
-/// editors. `ratio` is the page's width over its height.
+/// Before the char under the point, after it on its right half. Lines weigh more than columns.
+/// `ratio` is width over height.
 pub fn spot_at(chars: &[Char], ratio: f32, x: f32, y: f32) -> usize {
     let mut best: Option<(usize, f32)> = None;
     for (index, char) in chars.iter().enumerate() {
@@ -113,7 +105,6 @@ pub fn spot_at(chars: &[Char], ratio: f32, x: f32, y: f32) -> usize {
     }
 }
 
-/// The word around a caret position, as a range of characters.
 pub fn word_at(chars: &[Char], at: usize) -> Range<usize> {
     let is_word = |index: usize| chars.get(index).is_some_and(|char| char.text.chars().any(char::is_alphanumeric));
     let at = if is_word(at) {
@@ -134,7 +125,6 @@ pub fn word_at(chars: &[Char], at: usize) -> Range<usize> {
     start..end
 }
 
-/// The line around a caret position, as a range of characters.
 pub fn line_at(chars: &[Char], at: usize) -> Range<usize> {
     if chars.is_empty() {
         return 0..0;
@@ -151,7 +141,7 @@ pub fn line_at(chars: &[Char], at: usize) -> Range<usize> {
     start..end
 }
 
-/// The boxes to highlight for the characters `range` of a page: one a line.
+/// One box per line.
 pub fn highlight(chars: &[Char], range: Range<usize>) -> Vec<[f32; 4]> {
     let mut boxes: Vec<[f32; 4]> = Vec::new();
     for char in chars.iter().take(range.end).skip(range.start) {
@@ -169,10 +159,8 @@ pub fn highlight(chars: &[Char], range: Range<usize>) -> Vec<[f32; 4]> {
     boxes
 }
 
-/// The dark look: lightness turned around while hue and saturation stay, so black text becomes
-/// light, white paper dark and a red stamp stays red; then fitted between the app's dark surface
-/// and a soft white instead of pure black and white. Pages are drawn opaque on white, so the
-/// premultiplied pixels are plain colours.
+/// Inverts lightness keeping hue and saturation, then maps into the app's dark surface..soft white.
+/// Pages render opaque on white, so premultiplied pixels are plain colours.
 pub fn darken(pixels: &mut [u8]) {
     const LOW: [f32; 3] = [27., 27., 38.];
     const HIGH: [f32; 3] = [230., 230., 238.];
@@ -186,7 +174,6 @@ pub fn darken(pixels: &mut [u8]) {
     }
 }
 
-/// Gathers the characters hayro shows, with their boxes.
 struct Collector {
     width: f32,
     height: f32,
@@ -231,7 +218,7 @@ impl<'a> hayro::hayro_interpret::Device<'a> for Collector {
             }
             .filter(|advance| *advance > 0.)
             .unwrap_or(500.) as f64;
-            // Glyph space is 1000 units an em; the box runs from the descender to the ascender.
+            // Glyph space is 1000 units per em; the box runs from descender to ascender.
             let transform = props.transform * glyph.transform();
             let corners = [(0., -220.), (advance, -220.), (0., 880.), (advance, 880.)].map(|(x, y)| transform * KPoint::new(x, y));
             let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
@@ -253,9 +240,7 @@ impl<'a> hayro::hayro_interpret::Device<'a> for Collector {
     fn pop_transparency_group(&mut self) {}
 }
 
-/// Adds the separators a PDF leaves to position (a line break where the next character sits on
-/// another line, a space where it sits clearly apart on the same one) and turns the boxes, in
-/// points, into fractions of the page.
+/// Adds the breaks and spaces a PDF implies by position; point boxes become page fractions.
 fn separated(chars: Vec<(String, [f32; 4])>, width: f32, height: f32) -> Vec<Char> {
     let mut out: Vec<Char> = Vec::with_capacity(chars.len());
     let mut last: Option<(String, [f32; 4])> = None;
@@ -284,8 +269,7 @@ fn separated(chars: Vec<(String, [f32; 4])>, width: f32, height: f32) -> Vec<Cha
     out
 }
 
-/// A small two-page PDF with a few lines of text on each page, built with its cross-reference
-/// table so readers don't have to repair it. For demos and tests.
+/// Two-page PDF with a proper xref table, for demos and tests.
 pub fn sample() -> Vec<u8> {
     let pages: [&[&str]; 2] = [
         &["KIRA SOZLESMESI", "", "Kiraya veren: Ornek Emlak Ltd.", "Kiraci: Alperen", "Adres: Ornek Mah. 12. Sokak No: 4", "Aylik kira: 18.500 TL", "Baslangic: 1 Ocak 2026"],

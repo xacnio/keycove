@@ -88,10 +88,6 @@ import uniffi.keycove_mobile.tagIcon
 import uniffi.keycove_mobile.tagTree
 import uniffi.keycove_mobile.queryMatches
 
-/**
- * Many items chosen at once in a list: "Select" on a row's long press starts it, then taps add
- * rows or take them away; leaving it (or taking the last one away) ends it.
- */
 @Stable
 class Selection {
     var active by mutableStateOf(false)
@@ -109,7 +105,6 @@ class Selection {
         if (ids.isEmpty()) active = false
     }
 
-    /** Chooses all of [group] (starting the choosing), or lets go of all of them. */
     fun setAll(group: Collection<String>, on: Boolean) {
         ids = if (on) ids + group else ids - group.toSet()
         active = ids.isNotEmpty()
@@ -119,7 +114,6 @@ class Selection {
         ids = items.mapTo(LinkedHashSet()) { it.id }
     }
 
-    /** Lets go of every item but keeps choosing (Deselect all), so Select all can follow. */
     fun none() {
         ids = emptySet()
     }
@@ -130,7 +124,7 @@ class Selection {
     }
 
     companion object {
-        /** Kept through rotation: whether choosing, then the ids. */
+        /** Saved as ["1" or "0", ids...]. */
         val Saver = listSaver<Selection, String>(
             save = { listOf(if (it.active) "1" else "0") + it.ids },
             restore = { saved ->
@@ -148,10 +142,6 @@ class Selection {
 @Composable
 fun rememberSelection(): Selection = rememberSaveable(saver = Selection.Saver) { Selection() }
 
-/**
- * A list's top bar: [normal], or while choosing, the choosing bar in its place (sliding between
- * the two). [visible] is the list as shown; [archived] gives the archive's actions.
- */
 @Composable
 fun SelectionTopBarSwap(selection: Selection, visible: List<Item>, archived: Boolean = false, normal: @Composable () -> Unit) {
     AnimatedContent(
@@ -168,17 +158,9 @@ fun SelectionTopBarSwap(selection: Selection, visible: List<Item>, archived: Boo
     }
 }
 
-/** Which dialog the bar has up. */
 private enum class Asking { AddTag, RemoveTag, Trash }
 
-/**
- * The top of a list while choosing: leave (X, or back), how many are chosen, Select all (Deselect
- * all when every item shown is chosen), the main actions as icons and the rest behind ⋮.
- * Outside the archive: Add tag and Move to trash, then Favorite (Unfavorite when all are), Remove
- * tag and Archive; in the archive ([archived]): Unarchive and Move to trash, then Favorite, Add
- * tag and Remove tag. Move to trash asks first. Each says how many it changed and ends the
- * choosing. [visible] is the list as shown: only what is chosen there is acted on.
- */
+/** Selection top bar. Acts only on chosen items still visible; trash asks first. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SelectionTopBar(selection: Selection, visible: List<Item>, archived: Boolean = false) {
@@ -190,21 +172,17 @@ fun SelectionTopBar(selection: Selection, visible: List<Item>, archived: Boolean
     var more by remember { mutableStateOf(false) }
     val allFavorite = chosen.isNotEmpty() && chosen.all { it.favorite }
     val allShown = visible.isNotEmpty() && visible.all { it.id in selection.ids }
-    // The chosen items' tags, each once in any case, by name (the library's, whatever the items' state).
+    // Chosen items' tags, deduplicated case-insensitively.
     val chosenTags = remember(chosen) {
         runCatching { tagsOfItems(chosen.map { it.id }) }.getOrDefault(emptyList())
     }
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
-    // The count stays as it was while the bar slides away (the choosing already ended).
+    // Keeps the count while the bar slides away after selection ends.
     val count = remember { intArrayOf(0) }
     if (selection.active) count[0] = chosen.size
 
-    /**
-     * The library's bulk change ([action]: `favorite`, `archive`, `trash`, `add_tag`…) on the
-     * chosen items still shown, off the main thread (each item is written and sealed); the toast
-     * says how many it really changed (not the ones already so).
-     */
+    /** Library bulk [action] off the main thread; the toast counts only items actually changed. */
     fun act(action: String, tag: String? = null) {
         val ids = chosen.map { it.id }
         if (ids.isEmpty() || busy) return
@@ -303,7 +281,6 @@ fun SelectionTopBar(selection: Selection, visible: List<Item>, archived: Boolean
     }
 }
 
-/** One icon action of the choosing bar, its name as a tooltip (on a long press) and for TalkBack. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TopAction(icon: ImageVector, label: String, tint: Color, enabled: Boolean, onClick: () -> Unit) {
@@ -318,7 +295,6 @@ private fun TopAction(icon: ImageVector, label: String, tint: Color, enabled: Bo
     }
 }
 
-/** A tag to add to the chosen items: one of the tags in use, or a new one typed (paths with `/`). */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AddTagDialog(onClose: () -> Unit, onPick: (String) -> Unit) {
@@ -359,7 +335,6 @@ internal fun AddTagDialog(onClose: () -> Unit, onPick: (String) -> Unit) {
     )
 }
 
-/** One of [tags] to take off the chosen items. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun PickTagDialog(title: String, tags: List<String>, onClose: () -> Unit, onPick: (String) -> Unit) {
@@ -387,7 +362,6 @@ internal fun PickTagDialog(title: String, tags: List<String>, onClose: () -> Uni
     )
 }
 
-/** The round mark at the end of a row while choosing: filled with a check when chosen. */
 @Composable
 internal fun SelectMark(chosen: Boolean) {
     Box(

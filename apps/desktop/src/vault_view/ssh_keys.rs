@@ -1,5 +1,4 @@
-//! The vault's side of the SSH agent: which keys it offers and the secret of one, read when a
-//! signature is allowed.
+//! SSH agent's view of the vault: offered keys, and a key's secret once a signature is allowed.
 
 use super::{Category, VaultView};
 use gpui::Context;
@@ -8,9 +7,8 @@ use keycove_core::model::ItemKind;
 use zeroize::Zeroizing;
 
 pub enum Offer {
-    /// Each key's public blob, its title and its item.
     Keys(Vec<(Vec<u8>, String, ItemId)>),
-    /// The keys are in the protected section, which is locked.
+    /// The keys are in the locked protected section.
     Locked,
 }
 
@@ -53,8 +51,7 @@ impl VaultView {
         })
     }
 
-    /// Shows the SSH keys, where a locked section asks for its password. A form being filled in
-    /// is left alone.
+    /// Shows the SSH keys (a locked section asks for its password). Leaves an open form alone.
     pub fn show_ssh_keys(&mut self, cx: &mut Context<Self>) {
         if self.editor.is_none() {
             self.set_category(Category::Kind(ItemKind::SshKey), cx);

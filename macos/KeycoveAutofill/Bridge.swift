@@ -1,13 +1,12 @@
 import Foundation
 
-/// The extension's line to the running Keycove app: the app's AutoFill socket in the App Group folder, the same
-/// messages the browser extension sends (4-byte little-endian length, then JSON). The app trusts only this
-/// extension inside its own bundle there, so no pairing is needed.
+/// Connection to the running app's AutoFill socket in the App Group folder. Same messages as the browser
+/// extension (4-byte little-endian length, then JSON). The app trusts only this extension in its own
+/// bundle, so no pairing.
 final class Bridge {
     enum Failure: Error {
-        /// Keycove isn't running (or this build has no App Group).
+        /// Keycove isn't running, or this build has no App Group.
         case notRunning
-        /// Keycove answered with an error.
         case keycove(code: String, message: String)
         case broken
     }
@@ -59,7 +58,7 @@ final class Bridge {
         socket = -1
     }
 
-    /// Sends one request and waits for its answer. Blocking: call it off the main thread.
+    /// Blocking: call off the main thread.
     func ask(_ request: [String: Any]) throws -> [String: Any] {
         try connect()
         var message = request

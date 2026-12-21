@@ -1,20 +1,6 @@
-//! Windows: the key of this computer that seals Keycove's device files (the Secret Key, the sync
-//! sign-in, the Hello files) lives in the TPM, where it cannot be copied.
-//!
-//! DPAPI, which sealed these files before, opens them for any program running as the user, and
-//! anything that can copy the files can copy the key DPAPI needs along with them (a program that
-//! steals a browser's passwords does exactly that). Here a random key of this device is wrapped by
-//! an RSA key made in the TPM and is kept in `device-tpm.key`. The TPM key never leaves the chip, so
-//! the sealed files are useless anywhere but on this computer, whoever copies them.
-//!
-//! It does not stop a program that keeps running on this computer from asking the TPM to unwrap the
-//! key: that takes a prompt Windows Hello can give (see `hello.rs`), which Keycove asks for only
-//! where the person chose it.
-//!
-//! A computer without a TPM (or one that will not make the key) keeps DPAPI, as before, and the
-//! About page says which one is in use. A TPM that was cleared, or a profile moved to another computer,
-//! leaves the files unreadable; Keycove then asks for the Secret Key from the Emergency Kit, as on a new
-//! device.
+//! Windows: device key wrapped by a non-exportable TPM RSA key (`device-tpm.key`), so copied
+//! device files are useless elsewhere. Unlike DPAPI, stealing the files does not steal the key.
+//! No TPM: DPAPI. Cleared TPM or moved profile: the Secret Key must be entered again.
 
 use keycove_crypto::seal::{open, seal};
 use keycove_crypto::{Key, SecretBytes};
@@ -29,22 +15,22 @@ use windows::Win32::Security::Cryptography::CERT_KEY_SPEC;
 use windows::core::{PCWSTR, w};
 use zeroize::Zeroizing;
 
-/// Starts every file sealed with this key; anything else is DPAPI's.
+/// Prefix of every file sealed with this key; anything else is DPAPI.
 pub const MAGIC: &[u8] = b"KCTP1";
 const CONTEXT: &[u8] = b"keycove/v1/tpm-device";
-/// Starts `device-tpm.key`.
+/// Prefix of `device-tpm.key`.
 const WRAP_MAGIC: &[u8] = b"KCTW1";
 const KEY_BITS: u32 = 2048;
 
-/// The TPM key's name. Tests use their own so that they never touch the real one.
+/// Tests use their own key name and never touch the real one.
 #[cfg(not(test))]
 const KEY_NAME: PCWSTR = w!("Keycove-Device-v1");
 #[cfg(test)]
 const KEY_NAME: PCWSTR = w!("Keycove-Device-v1-test");
 
-/// The key once unwrapped: the TPM is asked once a run, not for every file.
+/// Unwrapped key: the TPM is asked once per run.
 static CACHED: Mutex<Option<Zeroizing<[u8; Key::LEN]>>> = Mutex::new(None);
-/// `Some(false)` after the TPM refused: asked again only at the next start.
+/// `Some(false)` after the TPM refused; retried next start.
 static USABLE: Mutex<Option<bool>> = Mutex::new(None);
 
 struct Provider(NCRYPT_PROV_HANDLE);
@@ -79,7 +65,7 @@ fn provider() -> Result<Provider, String> {
     Ok(Provider(handle))
 }
 
-/// The TPM's wrapping key, made the first time.
+/// The TPM wrapping key, created on first use.
 fn tpm_key(provider: &Provider, create: bool) -> Result<TpmKey, String> {
     let mut handle = NCRYPT_KEY_HANDLE::default();
     // SAFETY: as above.
@@ -164,7 +150,7 @@ fn wrap_path() -> std::path::PathBuf {
     return std::env::temp_dir().join(format!("keycove-test-device-tpm-{}.key", std::process::id()));
 }
 
-/// This computer's key, unwrapped by the TPM (made and wrapped the first time).
+/// This computer's key, unwrapped by the TPM (created and wrapped on first use).
 fn read_device_key() -> Result<Zeroizing<[u8; Key::LEN]>, String> {
     let provider = provider()?;
     let path = wrap_path();
@@ -195,7 +181,7 @@ fn device_key() -> Result<Key, String> {
     Ok(Key::from_array(&mut copy))
 }
 
-/// Whether the TPM makes and keeps this computer's key: false without a TPM, or when it refuses.
+/// False without a TPM, or when it refuses.
 pub fn available() -> bool {
     let mut usable = USABLE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     *usable.get_or_insert_with(|| match device_key() {
@@ -237,11 +223,9 @@ mod tests {
         assert!(is_sealed(&sealed));
         assert_ne!(&sealed[MAGIC.len()..], b"secret key bytes");
         assert_eq!(unprotect(&sealed).unwrap().expose(), b"secret key bytes");
-        // Another file of the same sealed bytes opens the same; a damaged one does not.
         let mut damaged = sealed.clone();
         *damaged.last_mut().unwrap() ^= 1;
         assert!(unprotect(&damaged).is_err());
-        // Leaves nothing behind: the test's key, and its file.
         let _ = std::fs::remove_file(wrap_path());
         let provider = provider().unwrap();
         let key = tpm_key(&provider, false).unwrap();

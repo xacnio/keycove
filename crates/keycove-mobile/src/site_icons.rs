@@ -1,14 +1,6 @@
-//! Site icons for logins that have none, as on the desktop: shared from another login on the
-//! same host, or, when the person turned on "Download missing icons from sites", asked of the
-//! site itself (`keycove_drive::favicon`; no icon service in between). The icon is shrunk to a
-//! small PNG and sealed in the login's overview, so it syncs like any other change.
-//!
-//! A login used only in an app (no address) takes the app's icon instead: the phone hands over
-//! the icon of an installed app ([`give_app_icon`]), and the same round that asks sites asks the
-//! App Store for iOS apps (only the bundle id is sent).
-//!
-//! [`fetch_site_icons`] blocks on the network: the apps call it on a background thread. The
-//! vault is held only while picking the sites and while storing each icon, never during a fetch.
+//! Missing login icons: borrowed from a login on the same host, fetched from the site itself (when
+//! enabled, no icon service), or for app-only logins from the installed app or the App Store.
+//! Icons are shrunk to small PNGs and synced. The vault is never held during a fetch.
 
 use crate::{KeycoveError, Result, with_vault};
 use keycove_core::apps::Platform;
@@ -18,18 +10,16 @@ use std::collections::HashSet;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-/// Hosts that gave no usable icon; not asked again until the app's process ends.
+/// Hosts with no usable icon; not retried this process.
 static FAILED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
-/// iOS apps (bundle ids, lowercase) the App Store gave no usable icon for; not asked again until
-/// the app's process ends.
+/// iOS bundle ids (lowercase) with no usable App Store icon; not retried this process.
 static FAILED_APPS: Mutex<Option<HashSet<String>>> = Mutex::new(None);
-/// A round is under way (one site at a time, as on the desktop).
+/// A round is running (one site at a time).
 static RUNNING: AtomicBool = AtomicBool::new(false);
-/// Asked once more when the current round ends: logins arrived meanwhile.
+/// Run once more after the current round: logins arrived meanwhile.
 static AGAIN: AtomicBool = AtomicBool::new(false);
-/// The setting was turned off: the round ends after the site it is asking.
+/// The setting was turned off: stop after the current site.
 static STOP: AtomicBool = AtomicBool::new(false);
-/// Sites still to ask in the current round.
 static LEFT: AtomicUsize = AtomicUsize::new(0);
 
 fn failed<T>(work: impl FnOnce(&mut HashSet<String>) -> T) -> T {
@@ -42,7 +32,7 @@ fn failed_apps<T>(work: impl FnOnce(&mut HashSet<String>) -> T) -> T {
     work(guard.get_or_insert_with(HashSet::new))
 }
 
-/// Clears the running mark however the round ends.
+/// Clears `RUNNING` however the round ends.
 struct Round;
 
 impl Drop for Round {
@@ -52,11 +42,9 @@ impl Drop for Round {
     }
 }
 
-/// Gives icons to logins that have none: first from other logins on the same host, then by
-/// asking each remaining site (https only, one at a time), then the App Store for logins of iOS
-/// apps without a site. Hosts and apps that give nothing are not asked again while the app runs. Call it only when the person allows asking sites, on a background
-/// thread: it blocks on the network. Returns how many logins got an icon; called while a round
-/// is already running, it returns 0 at once and that round goes over the vault once more.
+/// Borrows, then fetches each remaining site (https only, one at a time), then the App Store for
+/// iOS app logins. Only call when the user allowed fetching. Blocking. Returns logins updated; if
+/// a round is already running, returns 0 and that round repeats.
 #[uniffi::export]
 pub fn fetch_site_icons() -> Result<u32> {
     if RUNNING.swap(true, Ordering::SeqCst) {
@@ -75,13 +63,13 @@ pub fn fetch_site_icons() -> Result<u32> {
     }
 }
 
-/// Ends a running [`fetch_site_icons`] after the site it is asking (the setting was turned off).
+/// Stops a running [`fetch_site_icons`] after the current site.
 #[uniffi::export]
 pub fn stop_site_icons() {
     STOP.store(true, Ordering::SeqCst);
 }
 
-/// What the icon download is doing, for the settings page (as on the desktop), or None.
+/// Download status for the settings page, or None.
 #[uniffi::export]
 pub fn site_icon_status() -> Option<String> {
     if RUNNING.load(Ordering::SeqCst) {
@@ -92,8 +80,6 @@ pub fn site_icon_status() -> Option<String> {
     (count > 0).then(|| tr!("{count} {count|site|sites} didn’t return an icon. Keycove will try again next time it starts.", count = count))
 }
 
-/// One pass: borrows, then asks each site whose logins still have no icon, then the App Store
-/// for each iOS app whose logins have none.
 fn round() -> Result<usize> {
     let (mut given, sites, apps) = with_vault(|vault| {
         let borrowed = site_icons::borrow_all(vault);
@@ -115,7 +101,7 @@ fn round() -> Result<usize> {
         // No lock held while the site answers.
         let icon = keycove_drive::site_icon::fetch(&url);
         LEFT.fetch_sub(1, Ordering::SeqCst);
-        // None: no usable icon, or no login left on the host to take it.
+        // None: no usable icon, or no login on the host needs it anymore.
         let stored = with_vault(|vault| {
             let Some(icon) = icon else { return Ok(None) };
             Ok(site_icons::first_on_host(vault.entries(), &host).map(|id| site_icons::give(vault, id, &icon, false)))
@@ -150,8 +136,8 @@ fn round() -> Result<usize> {
     Ok(given)
 }
 
-/// An app a login without an icon (and without a site) is used in: `platform` is `android`,
-/// `ios`, `windows`, `macos` or `linux`; `app_id` its package name, bundle id or program.
+/// An app used by an icon-less login without a site. `platform`: `android`, `ios`, `windows`,
+/// `macos` or `linux`.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct AppRef {
     pub platform: String,
@@ -172,9 +158,7 @@ fn platform_of(key: &str) -> Option<Platform> {
     Platform::ALL.into_iter().find(|platform| platform_key(*platform) == key.trim().to_ascii_lowercase())
 }
 
-/// The apps whose logins have no icon, each once: for each live login without an icon and
-/// without an address with a host (those get the site's icon), its first app link. The phone
-/// gives the icons of those it has installed with [`give_app_icon`].
+/// Apps of live icon-less logins without a host, each once (first app link per login).
 #[uniffi::export]
 pub fn apps_missing_icons() -> Result<Vec<AppRef>> {
     with_vault(|vault| {
@@ -185,10 +169,8 @@ pub fn apps_missing_icons() -> Result<Vec<AppRef>> {
     })
 }
 
-/// Gives the icon of app `app_id` on `platform` (`android` or `ios`; an image, usually PNG) to
-/// every live login of that app without an icon or a site. Decoded and shrunk like a site icon;
-/// an unusable image (blank, tiny, unreadable) changes nothing. Returns how many logins took it;
-/// no sync is scheduled (the app does when it is more than 0).
+/// Gives an app icon (usually PNG) to every live icon-less, site-less login of that app. Unusable
+/// images change nothing. Returns logins updated; the caller schedules sync when > 0.
 #[uniffi::export]
 pub fn give_app_icon(platform: String, app_id: String, png: Vec<u8>) -> Result<u32> {
     let platform = platform_of(&platform).ok_or_else(|| KeycoveError::Failed(format!("Unknown platform: {platform}")))?;
@@ -198,8 +180,7 @@ pub fn give_app_icon(platform: String, app_id: String, png: Vec<u8>) -> Result<u
     with_vault(|vault| Ok(u32::try_from(site_icons::give_app(vault, platform, &app_id, &icon)).unwrap_or(u32::MAX)))
 }
 
-/// Looks and watch thumbnails already worked out, by a hash of the stored icon (and the side).
-/// Cleared when they grow past a few thousand: a vault has that many icons at most.
+/// Cached looks and watch thumbnails by icon hash and side. Cleared past a few thousand entries.
 static MADE: Mutex<Option<std::collections::HashMap<(u64, u32), Made>>> = Mutex::new(None);
 
 #[derive(Clone)]
@@ -226,10 +207,8 @@ fn made(icon: &str, side: u32, make: impl FnOnce() -> Made) -> Made {
     value
 }
 
-/// How to draw a stored icon (`Item.icon`, base64) in its tile: `full` (square and solid to its
-/// corners: fills the tile), `light` (a dark logo on a see-through background: a light tile) or
-/// `inset` (anything else, also an unreadable icon). One rule for every platform
-/// (`keycove_drive::site_icon::look`); remembered per icon.
+/// Tile style for a stored icon: `full` (opaque square), `light` (dark logo on transparency) or
+/// `inset` (anything else, also unreadable). Shared rule (`keycove_drive::site_icon::look`).
 #[uniffi::export]
 pub fn site_icon_look(icon: String) -> String {
     let look = made(&icon, 0, || {
@@ -241,10 +220,7 @@ pub fn site_icon_look(icon: String) -> String {
     }
 }
 
-/// A stored icon (`Item.icon`, base64) as a PNG no larger than `side` px for a watch (never
-/// enlarged); `None` when it can't be read. Remembered per icon and side. The byte budget of
-/// what goes to the watch stays with each app (iOS: a total; Android: parts under the message
-/// limit).
+/// A stored icon as a PNG of at most `side` px for a watch (never enlarged); `None` if unreadable.
 #[uniffi::export]
 pub fn watch_icon(icon: String, side: u32) -> Option<Vec<u8>> {
     let side = side.max(1);

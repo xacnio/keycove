@@ -39,8 +39,7 @@ function pollUntil(predicate) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Unlocking from the popup: the master password goes straight to Keycove (which may be running
-// in the tray, its window closed) and is not kept anywhere in the extension.
+// Unlocking: the master password goes straight to Keycove and is not kept in the extension.
 
 function unlockView(status) {
   showTabs(false);
@@ -103,7 +102,7 @@ function unlockView(status) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Tabs: the logins for this page, and the generator.
+// Tabs
 
 function showTabs(visible) {
   tabs.hidden = !visible;
@@ -113,7 +112,7 @@ function showTabs(visible) {
   }
 }
 
-/** Plays a CSS entrance again on an element that is already in the page. */
+/** Restarts a CSS entrance animation. */
 function replay(element, name) {
   element.classList.remove(name);
   void element.offsetWidth;
@@ -207,13 +206,12 @@ async function render() {
 
   showTabs(true);
   addButton.hidden = !web;
-  // The popup always opens on the page's logins; the generator is one click away.
   selectTab("logins");
   if (!web) {
     main.innerHTML = `<p class="note">${escape(chrome.i18n.getMessage("siteHint"))}</p>`;
     return;
   }
-  // `wide` also brings the site's logins saved for another subdomain or address, marked `nearby`.
+  // `wide` adds the site's logins for other subdomains or paths, marked `nearby`.
   const list = await send({ op: "list", wide: true });
   if (list.error) {
     main.innerHTML = `<p class="note">${escape(list.message || chrome.i18n.getMessage("listFailed"))}</p>`;
@@ -228,7 +226,7 @@ let here = [];
 let nearby = [];
 let nearbyOpen = false;
 
-/** Twelve hues spread around the wheel, as in Keycove, so a login looks the same in both. */
+/** Same hues as Keycove, so a login looks the same in both. */
 const HUES = [0.62, 0.07, 0.36, 0.95, 0.13, 0.53, 0.78, 0.0, 0.45, 0.7, 0.27, 0.87];
 function hueOf(title) {
   let hash = 0xcbf29ce484222325n;
@@ -243,20 +241,13 @@ function hueOf(title) {
 const STAR = `<svg class="star" viewBox="0 0 24 24"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></svg>`;
 const CLOCK = `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>`;
 
-/**
- * The letter of a title's tile, as `keycove_core::listing::initial` picks it: the first letter or
- * digit, uppercase without the UI language's rules (never Turkish "İ"); "•" when it has none.
- */
+/** As `keycove_core::listing::initial`: uppercased without locale rules (no dotted capital I); "•" if none. */
 function initialOf(title) {
   const first = [...String(title ?? "")].find((c) => /[\p{Alphabetic}\p{N}]/u.test(c));
   return first ? [...first.toUpperCase()][0] : "•";
 }
 
-/**
- * The site's icon when Keycove has one (a PNG it made itself), else the letter in white on the
- * title's colour: `keycove_core::tint::tile_color` for a login (the only kind listed here), the
- * same tile Keycove and the phones draw.
- */
+/** Keycove's PNG icon, else a white letter on `keycove_core::tint::tile_color`. */
 function avatar(item, hue, letter) {
   if (typeof item.icon === "string" && /^[A-Za-z0-9+/]+={0,2}$/.test(item.icon)) {
     const look = item.icon_style === "light" || item.icon_style === "full" ? ` ${item.icon_style}` : "";
@@ -268,7 +259,7 @@ function avatar(item, hue, letter) {
 /** One login; `index` staggers its entrance, and -1 shows it without one. */
 const loginRow = (item, index = -1) => {
   const title = item.title || chrome.i18n.getMessage("untitled");
-  // The colour and letter come from the title as saved (none: no letter), as everywhere else.
+  // From the title as saved (no title, no letter).
   const letter = initialOf(item.title);
   const hue = hueOf(item.title || "");
   // For another subdomain the address says more than the username, so it comes first.
@@ -376,7 +367,7 @@ const DEFAULT_RULES = {
   avoidAmbiguous: false,
 };
 const CLASSES = ["uppercase", "lowercase", "digits", "symbols"];
-/** The lengths the generator offers: the core's `PasswordRules` limits, as every app has them. */
+/** The core's `PasswordRules` length limits. */
 const MIN_LENGTH = 4;
 const MAX_LENGTH = 128;
 /** A length within the limits, whole; the default for anything unreadable. */
@@ -473,8 +464,8 @@ function showStrength(bits) {
   const [label, color] =
     bits >= 100 ? [chrome.i18n.getMessage("veryStrong"), "var(--success)"] : bits >= 70 ? [chrome.i18n.getMessage("strong"), "var(--success)"] : bits >= 50 ? [chrome.i18n.getMessage("fair"), "var(--warn)"] : [chrome.i18n.getMessage("weak"), "var(--danger)"];
   strengthView.textContent = bits ? chrome.i18n.getMessage(bits === 1 ? "strengthBit" : "strengthBits", [label, String(bits)]) : label;
-  // `keycove_core::strength::{rating_of_bits, meter_of_bits}`: the same 100/70/50 thresholds and
-  // a meter of bits / 100 kept between 5% and full, so it fills where "very strong" starts.
+  // As `keycove_core::strength::{rating_of_bits, meter_of_bits}`: 100/70/50 thresholds, meter = bits / 100
+  // clamped to 5..100%.
   bar.style.width = `${Math.min(100, Math.max(5, bits))}%`;
   bar.style.background = color;
 }

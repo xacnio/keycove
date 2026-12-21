@@ -18,7 +18,7 @@
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
-/* Thin rounded scrollbars that float over the dark surfaces, with no arrow buttons. */
+/* Thin rounded scrollbars, no arrow buttons. */
 ::-webkit-scrollbar { width: 12px; height: 12px; }
 ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
 ::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
@@ -50,7 +50,7 @@ button:focus-visible, .row:focus-visible { outline: 2px solid var(--accent-text)
 .mute { color: var(--mute); }
 .dim { color: var(--dim); }
 
-/* Motion: short, and off when Keycove's setting or the system asks for less. */
+/* Short motion, off when Keycove's setting or the system asks for less. */
 button { transition: background-color .12s, border-color .12s, color .12s, box-shadow .15s, transform .08s; }
 button:active:not(:disabled) { transform: translateY(1px); }
 @keyframes rise { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }

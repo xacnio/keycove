@@ -33,7 +33,7 @@ import dev.xacnio.keycove.ui.BottomSheet
 import dev.xacnio.keycove.ui.Palette
 import dev.xacnio.keycove.ui.glass
 
-/** A sheet's scrolling body, with room under the last row for the navigation bar. */
+/** Sheet body with room under the last row for the navigation bar. */
 @Composable
 private fun SheetBody(content: @Composable () -> Unit) {
     Column(
@@ -47,12 +47,7 @@ private fun SheetBody(content: @Composable () -> Unit) {
     }
 }
 
-/**
- * "New item": every kind that can be added, everyday ones first, then the technical ones.
- * [first] (the list being looked at) leads, so adding to the open category is one tap away.
- * In a tag's list ([onExisting]) "Choose existing" comes first: items already in the vault to
- * put the tag on.
- */
+/** Every addable kind; [first] leads. In a tag's list, "Choose existing" comes first. */
 @Composable
 fun AddItemSheet(first: String?, onPick: (String) -> Unit, onClosed: () -> Unit, onExisting: (() -> Unit)? = null) {
     BottomSheet(onClosed) { close ->
@@ -72,7 +67,6 @@ fun AddItemSheet(first: String?, onPick: (String) -> Unit, onClosed: () -> Unit,
     }
 }
 
-/** "Choose existing": a pane of glass leading to the picker of the vault's items. */
 @Composable
 private fun ExistingRow(onClick: () -> Unit) {
     val shape = RoundedCornerShape(16.dp)
@@ -97,7 +91,6 @@ private fun ExistingRow(onClick: () -> Unit) {
     }
 }
 
-/** The editor's kind switcher: the same grid, the current kind marked. */
 @Composable
 fun KindSheet(selected: String, onPick: (String) -> Unit, onClosed: () -> Unit) {
     BottomSheet(onClosed) { close ->
@@ -108,7 +101,7 @@ fun KindSheet(selected: String, onPick: (String) -> Unit, onClosed: () -> Unit) 
     }
 }
 
-/** A list's title opens this: the home's category grid, to move to another without going back. */
+/** Category grid opened from a list's title, to switch lists without going back. */
 @Composable
 fun CategorySheet(
     current: String,
@@ -126,7 +119,7 @@ fun CategorySheet(
                 onPick = { onPick(it); close() },
                 onNavigate = { onNavigate(it); close() },
                 selected = current,
-                // The open tag renamed or deleted here: the list follows it, the sheet stays.
+                // The open tag was renamed or deleted: the list follows it.
                 onOpenMoved = onPick,
             )
         }

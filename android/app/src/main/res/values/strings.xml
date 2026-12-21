@@ -165,9 +165,9 @@
     <string name="edge_none">No login saved yet.</string>
     <string name="edge_no_username">This login has no username.</string>
     <string name="edge_add_login">Add login for %1$s</string>
-    <!-- The quick "Add login" sheet: opens the full login editor (notes, tags, 2FA…) with what was typed. -->
+    <!-- Quick "Add login" sheet: opens the full editor with what was typed. -->
     <string name="add_login_more_fields">More fields</string>
-    <!-- The floating tab, for TalkBack: no login saved for the form, a tap adds one. -->
+    <!-- TalkBack label of the floating tab when no login is saved for the form. -->
     <string name="edge_tab_add">Add login</string>
     <plurals name="edge_tab_logins">
         <item quantity="one">Keycove, %d login</item>

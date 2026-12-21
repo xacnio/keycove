@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The first-run "get ready" screen's iPhone-only texts; the shared ones are Android's strings_onboard.xml (scripts/ios_strings.py). -->
+<!-- iOS-only onboarding texts; the shared ones are in Android's strings_onboard.xml. -->
 <resources>
     <string name="ios_onboard_autofill_point_1">Your logins show up above the keyboard, in Safari and in apps</string>
     <string name="ios_onboard_autofill_point_2">Sign in with the passkeys in your vault, no password to type</string>
@@ -7,7 +7,7 @@
     <string name="ios_onboard_biometric_title">Unlock with %1$s</string>
     <string name="ios_onboard_biometric_point_1">Open Keycove with %1$s instead of typing your master password</string>
     <string name="ios_onboard_biometric_point_2">Your face or fingerprint stays with the system: Keycove never sees it</string>
-    <!-- The drawings' fake screens. -->
+    <!-- Mock screens in the illustrations -->
     <string name="ios_onboard_demo_sign_in">Sign in</string>
     <string name="ios_onboard_demo_email">Email</string>
     <string name="ios_onboard_demo_now">now</string>

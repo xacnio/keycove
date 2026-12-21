@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- "AutoFill › Passwords" in any text field's menu (iOS 18): a login's username, password or one-time code goes in. -->
+    <!-- "AutoFill › Passwords" in the text field menu (iOS 18+) -->
     <string name="ios_insert_title">Insert from Keycove</string>
     <string name="ios_insert_unlock">Unlock to insert a username, password or one-time code</string>
     <string name="ios_insert_no_logins">No logins saved yet.</string>
@@ -9,7 +9,7 @@
     <string name="ios_insert_password">Password</string>
     <string name="ios_insert_code">One-time code</string>
     <string name="ios_insert_nothing">This login has no username, password or one-time code to insert.</string>
-    <!-- Credential Exchange (iOS 26): another app (Passwords, another manager) hands its logins over. -->
+    <!-- Credential Exchange import (iOS 26+) -->
     <string name="ios_exchange_unlock">Unlock Keycove to see what the other app sent.</string>
     <string name="ios_exchange_failed">The import from the other app didn’t go through: %1$s</string>
 </resources>

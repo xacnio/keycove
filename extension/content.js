@@ -1,22 +1,16 @@
-// Keycove page script: finds login and code fields, shows the Keycove button and menu inside
-// them, fills what the user picks, and passes logins typed by hand to Keycove, which asks in its
-// own window whether to save them (nothing about saving is drawn on the page).
-//
-// The UI lives in a closed shadow root, so the page cannot read or restyle it, and it only
-// reacts to real (isTrusted) clicks. Secrets are put into fields and then dropped.
+// Page script: Keycove button and menu in login and code fields, filling, and handing typed logins to
+// Keycove. The UI is in a closed shadow root and reacts only to trusted clicks. Secrets are dropped after use.
 
 (() => {
-  // HTML pages only: XML, feeds and SVG files opened on their own have no forms, and their
-  // elements cannot hold Keycove's button (no style, no shadow root).
+  // HTML only: XML, feeds and standalone SVG have no forms and cannot host the button.
   if (!(document instanceof HTMLDocument) || !(document.documentElement instanceof HTMLElement)) return;
 
-  // One page script per extension run. After a reload the old one is cut off from the
-  // extension (`chrome.runtime.id` is gone) and a new one is injected beside it.
+  // One script per extension run. After a reload the old one loses `chrome.runtime.id` and a new
+  // one is injected beside it.
   const run = chrome.runtime.id + ":" + chrome.runtime.getManifest().version;
   if (window.__keycove === run) return;
   window.__keycove = run;
 
-  /** The origin of an address, or "" for one that isn't. */
   function originOf(url) {
     try {
       return new URL(url).origin;
@@ -25,11 +19,7 @@
     }
   }
 
-  /**
-   * Whether this frame is on the site a login was filled for. The same origin needs no asking;
-   * anything else is Keycove's to decide (registrable domains with the shared hosting suffixes,
-   * so `alice.github.io` is not `bob.github.io`), and no answer means no.
-   */
+  /** Same origin needs no asking; otherwise Keycove decides by registrable domain. No answer means no. */
   async function onSiteOf(url) {
     const own = originOf(location.href);
     if (own && own !== "null" && own === originOf(url)) return true;
@@ -37,7 +27,7 @@
     return reply?.same === true;
   }
 
-  /** Whether this script can still reach the extension (it cannot once the extension reloads). */
+  /** False once the extension reloads. */
   const connected = () => {
     try {
       return Boolean(chrome.runtime?.id);
@@ -62,7 +52,7 @@
     }
   }
 
-  /** Stands down for good: the extension was reloaded and a fresh script takes over. */
+  /** Stands down after an extension reload; a fresh script takes over. */
   function retire() {
     retired = true;
     host?.remove();
@@ -72,8 +62,7 @@
   // ---------------------------------------------------------------------------------------
   // Fields
 
-  // What a field is for, from the words that describe it. A hand copy of
-  // `crates/keycove-core/src/forms.rs` (`classify` and its word lists): keep the two the same.
+  // Hand copy of `crates/keycove-core/src/forms.rs` (`classify` and its word lists): keep in sync.
   const CODE_WORDS = [
     "otp", "totp", "2fa", "mfa", "one-time", "one time", "onetime", "one_time", "authcode", "auth_code", "auth-code",
     "authenticator", "verification_code", "verificationcode", "verification code", "security code", "security_code",
@@ -93,7 +82,7 @@
 
   const anyWord = (described, words) => words.some((word) => described.includes(word));
 
-  /** "username", "password", "code" or "other": `forms::classify` of the words describing a field. */
+  /** "username", "password", "code" or "other", as `forms::classify`. */
   function classify(described) {
     described = described.toLowerCase();
     const notSearch = !anyWord(described, NOT_USERNAME_WORDS);
@@ -249,8 +238,7 @@
     menu.style.bottom = fitsBelow ? "auto" : `${innerHeight - rect.top + 6}px`;
   }
 
-  // Pages move fields after they appear (a message inserted above, a step sliding in): while
-  // the button shows, follow the field every frame, and hide when it is gone.
+  // Pages move fields after they appear: follow the field every frame while the button shows.
   let tracking = 0;
   let lastRect = "";
 
@@ -281,9 +269,8 @@
   const escape = (text) =>
     String(text ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
-  // A title's hue, the same as popup.js `hueOf` and `keycove_core::tint::hue_of` (64-bit FNV-1a
-  // over the lowercased title's UTF-8 bytes, then `hash ^= hash >> 29`), so a login has one
-  // colour everywhere. A page script cannot import the popup's module: keep the copies the same.
+  // Same as popup.js `hueOf` and `keycove_core::tint::hue_of` (64-bit FNV-1a over the lowercased
+  // UTF-8 title, then `hash ^= hash >> 29`). Keep the copies in sync.
   const HUES = [0.62, 0.07, 0.36, 0.95, 0.13, 0.53, 0.78, 0.0, 0.45, 0.7, 0.27, 0.87];
   function hue(title) {
     let hash = 0xcbf29ce484222325n;
@@ -295,14 +282,14 @@
     return HUES[Number(hash % BigInt(HUES.length))] * 360;
   }
 
-  // A tile's letter, as popup.js `initialOf` and `keycove_core::listing::initial`: the first letter
-  // or digit, uppercase without the page's language rules; "•" when there is none.
+  // As popup.js `initialOf` and `keycove_core::listing::initial`: first letter or digit, uppercased
+  // without locale rules; "•" if none.
   function initialOf(title) {
     const first = [...String(title ?? "")].find((c) => /[\p{Alphabetic}\p{N}]/u.test(c));
     return first ? [...first.toUpperCase()][0] : "•";
   }
 
-  // The letter in white on the login's colour (`keycove_core::tint::tile_color`), as in the popup.
+  // White letter on `keycove_core::tint::tile_color`, as in the popup.
   function row(item, extra = "") {
     const initial = escape(initialOf(item.title));
     return `<div class="row" tabindex="0" data-id="${escape(item.id)}">
@@ -415,8 +402,7 @@
     }
   });
 
-  // What Keycove has for this page (its logins, or its one-time codes), asked once in a while
-  // rather than at every focus.
+  // Keycove's logins or codes for this page, re-asked once in a while rather than on every focus.
   const known = { list: { at: 0, reply: null }, codeList: { at: 0, reply: null } };
 
   function whatIsKnown(kind) {
@@ -434,7 +420,7 @@
     return rect.width >= 110 && rect.height >= 26 && !(el.maxLength > 0 && el.maxLength <= 2);
   }
 
-  /** Whether the button has anything to offer here: a login or a code for this page, or a locked app to open. */
+  /** A login or code for this page, or a locked app to open. */
   function worthShowing(reply, kind) {
     if (reply.error) return reply.error === "locked";
     return reply.items.length > 0;
@@ -454,9 +440,8 @@
         if (el !== host) hideAll();
         return;
       }
-      // A field for a new password always offers the generator; elsewhere the button stays away
-      // unless Keycove has something for this page (a sign-up form with several password fields
-      // counts as new).
+      // New-password fields (or a form with several) always offer the generator; elsewhere the button
+      // shows only when Keycove has something for this page.
       const makesPassword = kind === "new-password" || (kind === "login" && el.type === "password" && passwordFields(el.form || document).length > 1);
       if (!makesPassword) {
         hideAll();
@@ -486,13 +471,8 @@
   addEventListener("resize", place);
 
   // ---------------------------------------------------------------------------------------
-  // Filling by itself
-  //
-  // When a page shows login fields, Keycove is asked for the one login that belongs here (it
-  // answers only if there is exactly one and that login allows it). Only empty, visible fields
-  // are filled, without moving the focus; a field the person typed in is left alone. A username
-  // step alone gets the username, a password step alone the password. Sign-up and password
-  // change forms (several password fields, or a new-password one) are never filled.
+  // Filling by itself: only when Keycove has exactly one login here that allows it. Fills only empty,
+  // visible fields, without moving focus. Never sign-up or password change forms.
 
   const autoFilled = new WeakSet();
   let autoPage = "";
@@ -520,10 +500,7 @@
     return others.length === 0 ? field : null;
   }
 
-  /**
-   * Stricter than `visible` for filling unasked: also not pushed off the page, and not inside
-   * something transparent or hidden. Pages that harvest logins hide their forms that way.
-   */
+  /** Stricter than `visible`: on the page and not in anything transparent or hidden (harvesting forms). */
   function plainlyVisible(el) {
     if (!el || !visible(el)) return false;
     if (el.checkVisibility && !el.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true })) {
@@ -543,7 +520,7 @@
     const username = password ? usernameFor(password) : loneUsername();
     if ((password && !plainlyVisible(password)) || (username && !plainlyVisible(username))) return {};
     const open = (el) => (el && !el.value && !autoFilled.has(el) ? el : null);
-    // `typed`: a username already in the field, by the person or the page.
+    // `typed`: a username already in the field, from the user or the page.
     return { username: open(username), password: open(password), typed: username?.value || "" };
   }
 
@@ -591,7 +568,7 @@
   scheduleAutoFill(150);
   new MutationObserver(() => scheduleAutoFill()).observe(document.documentElement, { childList: true, subtree: true });
   document.addEventListener("visibilitychange", () => scheduleAutoFill(100));
-  // Locked when the page opened: try again once the person comes back to it.
+  // Locked when the page opened: retry when the user returns.
   addEventListener("focus", () => {
     if (autoStopped && autoAsks < 6) {
       autoStopped = false;
@@ -604,15 +581,13 @@
 
   let lastCaptured = "";
 
-  /** The password being set: on sign-up and change forms (current, new, again) the new one. */
+  /** On sign-up and change forms (current, new, again), the new password. */
   function chosenPassword(root) {
     const filled = passwordFields(root).filter((el) => el.value);
     return filled.find((el) => el.autocomplete === "new-password") || filled[filled.length - 1];
   }
 
-  // The address of the page the password was typed on. Sites move to the next page (or
-  // rewrite the address) as the form is sent, so the address at that moment is the login
-  // page's only if it was noted before.
+  // Sites navigate or rewrite the address on submit, so note the login page's address while typing.
   let typedOn = "";
   document.addEventListener(
     "input",
@@ -622,11 +597,7 @@
     true,
   );
 
-  /**
-   * The username page of a two-step sign-in (a username field and no password field): what was
-   * typed goes to the extension, which keeps it briefly, in memory, for this tab and site. The
-   * password page's login then carries it when that page has no username of its own.
-   */
+  /** Two-step sign-in username page: the extension keeps it briefly for the password page. */
   function rememberUsername() {
     if (retired || passwordFields().length) return;
     const value = loneUsername()?.value.trim() || "";
@@ -644,7 +615,7 @@
     send({ op: "captured", username: username?.value || "", password: password.value, url: typedOn || at });
   }
 
-  // Only the person's own actions count: a page cannot make Keycove ask by faking a submit.
+  // Trusted events only: a page cannot trigger a save prompt by faking a submit.
   document.addEventListener(
     "submit",
     (event) => {
@@ -685,12 +656,7 @@
   );
 
   // ---------------------------------------------------------------------------------------
-  // Two-factor setup
-  //
-  // When the person copies the key a two-factor setup page shows for typing by hand, or opens
-  // its `otpauth://` link, Keycove offers, in its own window, to keep it with the site's login
-  // and shows the code the site asks for next. Only the person's own action counts, and the
-  // page is not watched or read until it happens.
+  // Two-factor setup: offered only after a trusted copy of the key or open of its `otpauth://` link.
 
   const SETUP_HINT =
     /authenticator|two.?factor|\b2fa\b|\bmfa\b|\btotp\b|iki.?(adım|faktör|aşama)|doğrulayıcı|doğrulama uygulama|setup key|secret key|gizli anahtar|kurulum anahtar|can.?t scan|unable to scan|tarayamıyor|manually|elle gir/i;
@@ -721,10 +687,7 @@
     return key;
   }
 
-  /**
-   * Whether the part of the page around `el` is about two-factor setup, and not about recovery
-   * codes or other keys. Text is read only from `el` upwards, until it gets long.
-   */
+  /** Whether the text around `el` is about 2FA setup, not recovery codes or other keys. */
   function aboutSetup(el) {
     let about = SETUP_HINT.test(document.title);
     for (let node = el; node && node !== document.documentElement; node = node.parentElement) {
@@ -737,8 +700,7 @@
     return about;
   }
 
-  /** `places`: where on the page the key was, for the words around it. */
-  /** A list of backup codes in `text`, one a line (numbering and bullets dropped), or "". */
+  /** Backup codes in `text`, one per line (numbering and bullets dropped), or "". */
   function codesIn(text) {
     let items = (text || "")
       .split(/\r?\n/)
@@ -750,7 +712,6 @@
     return items.join("\n");
   }
 
-  /** Whether the part of the page around `el` names backup codes. */
   function aboutCodes(el) {
     for (let node = el; node && node !== document.documentElement; node = node.parentElement) {
       const text = node.textContent || "";
@@ -861,8 +822,7 @@
         const control = event.target.closest("button, [role=button], a, [onclick], [tabindex]");
         if (!control) return;
         lastClick = { el: control, at: Date.now() };
-        // Copy buttons often write to the clipboard without a copy event: the key beside one
-        // counts as copied when the person presses it.
+        // Copy buttons often skip the copy event: a key beside a pressed one counts as copied.
         const label = [control.textContent, control.getAttribute("aria-label"), control.getAttribute("title"), control.getAttribute("data-tooltip")]
           .concat([...control.querySelectorAll("[aria-label], [title], use")].map((el) => el.getAttribute("aria-label") || el.getAttribute("title") || el.getAttribute("href") || ""))
           .join(" ");

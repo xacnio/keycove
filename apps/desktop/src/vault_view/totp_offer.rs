@@ -1,11 +1,5 @@
-//! "Keep this two-factor key?": asked in a small Keycove window of its own when a page that
-//! sets up two-factor sign-in shows the key to type by hand (or an `otpauth://` link). The
-//! window shows the code the site asks for next, so setting it up needs no phone, and keeps the
-//! key with the site's login, or on its own, only if the person agrees.
-//!
-//! The backup codes the site gives go in a field of their own, apart from the notes. When the
-//! person copies them on the same site they are filled in, or, if the key was already kept a
-//! moment ago, offered for that item in the same window.
+//! "Keep this two-factor key?" window for a setup key or `otpauth://` link seen on a page.
+//! Shows the next code so setup needs no phone. Backup codes copied on the site join the offer.
 
 use keycove_i18n::{t, tr};
 use super::VaultView;
@@ -20,30 +14,26 @@ use keycove_core::{ItemId, SecretString};
 use keycove_core::totp::{Totp, group_code, unix_seconds};
 use std::time::{Duration, Instant};
 
-/// Unanswered offers close by themselves after this long: long enough to finish the setup.
+/// Long enough to finish the setup.
 const OFFER_LIFETIME: Duration = Duration::from_secs(600);
-/// Logins listed before the list scrolls.
 const VISIBLE_CHOICES: usize = 4;
 const CHOICE_HEIGHT: f32 = 40.;
-/// Backup codes copied on a site wait this long for its key, and a key just kept waits this
-/// long for its codes.
+/// Copied backup codes wait this long for the site's key, and a kept key as long for codes.
 const CODES_WAIT: Duration = Duration::from_secs(15 * 60);
-/// The backup codes field, as tall as three lines.
+/// Three lines tall.
 const CODES_HEIGHT: f32 = 92.;
 
 pub(super) struct TotpOffer {
     url: String,
     host: SharedString,
     icon: Option<String>,
-    /// The key to keep; none when only backup codes are offered for `codes_for`.
     totp: Option<Totp>,
-    /// Only backup codes, for this item (title) that was given the site's key a moment ago.
+    /// Backup codes only, for this item (title) that just got the site's key.
     codes_for: Option<(ItemId, String)>,
     codes: Entity<InputState>,
-    /// Issuer and account the key names, if any.
     label: Option<SharedString>,
     targets: Vec<TotpTarget>,
-    /// The login to keep the key with; `None` keeps it as an authenticator of its own.
+    /// `None` keeps it as a standalone authenticator.
     chosen: Option<ItemId>,
     copied: Option<Instant>,
     vault: WeakEntity<VaultView>,
@@ -51,7 +41,6 @@ pub(super) struct TotpOffer {
     _subscriptions: Vec<Subscription>,
 }
 
-/// What an offer window starts from; the window adds its own parts.
 struct Draft {
     url: String,
     icon: Option<String>,
@@ -76,7 +65,6 @@ impl TotpOffer {
                 None => Err(t("Paste backup codes").into()),
             }
         } else {
-            // A copy goes in, so the key is still here to try another choice if saving fails.
             let Some(totp) = self.totp.as_ref().map(Totp::duplicate) else {
                 return;
             };
@@ -217,7 +205,7 @@ impl TotpOffer {
 
 impl Render for TotpOffer {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Everything but the close button moves the window.
+        // Everything but the close button drags the window.
         let titlebar = div()
             .h(px(36.))
             .flex_shrink_0()
@@ -373,12 +361,11 @@ impl Render for TotpOffer {
 }
 
 impl VaultView {
-    /// Asks in Keycove's own window whether to keep a two-factor key a page on `url` showed.
     /// A newer offer replaces one still open.
     pub(super) fn offer_totp(&mut self, url: String, totp: Totp, icon: Option<String>, cx: &mut Context<Self>) {
         self.note_totp_offered(&totp);
         let targets = self.totp_targets(&url, totp.account.as_deref());
-        // A login that already has a key is never the default: replacing one is chosen on purpose.
+        // A login that already has a key is never the default: replacing one must be deliberate.
         let chosen = targets.first().filter(|target| !target.replaces).map(|target| target.id);
         let label = match (totp.issuer.as_deref(), totp.account.as_deref()) {
             (Some(issuer), Some(account)) => Some(format!("{issuer} · {account}")),
@@ -387,7 +374,7 @@ impl VaultView {
             (None, None) => None,
         }
         .map(SharedString::from);
-        // Codes copied on the site before its key showed (some sites hand them out first).
+        // Codes copied before the key showed (some sites hand them out first).
         let site = registrable_domain(&url);
         let codes = self
             .pending_backup_codes
@@ -409,9 +396,8 @@ impl VaultView {
         self.open_totp_window(draft, codes, height, cx);
     }
 
-    /// Backup codes the person copied on a page. They go into the open offer for the site; or,
-    /// right after the site's key was kept, they are offered for that item; otherwise they wait
-    /// a while for the site's key to show.
+    /// Codes join the site's open offer, or are offered for the item that just got the site's
+    /// key, or wait a while for the key to show.
     pub(super) fn receive_backup_codes(&mut self, url: &str, codes: SecretString, cx: &mut Context<Self>) {
         let site = registrable_domain(url);
         if let (Some(handle), Some(offer)) = (self.totp_offer, self.totp_offer_view.as_ref().and_then(WeakEntity::upgrade))
@@ -445,7 +431,7 @@ impl VaultView {
         self.open_totp_window(draft, Some(codes), 300. + CODES_HEIGHT, cx);
     }
 
-    /// Keeps backup codes with an item, apart from its notes.
+    /// Stores backup codes in their own field, apart from the notes.
     pub(super) fn save_backup_codes(&mut self, id: ItemId, codes: SecretString, cx: &mut Context<Self>) -> Result<(), String> {
         let Some(vault) = self.vault.as_mut() else {
             return Err(t("Keycove is locked").into());
@@ -467,7 +453,6 @@ impl VaultView {
         Ok(())
     }
 
-    /// Opens an offer in its own window, replacing one still open.
     fn open_totp_window(&mut self, draft: Draft, codes: Option<SecretString>, height: f32, cx: &mut Context<Self>) {
         if let Some(open) = self.totp_offer.take() {
             let _ = open.update(cx, |_, window, _| window.remove_window());
@@ -475,7 +460,7 @@ impl VaultView {
         self.totp_offer_view = None;
         let width = px(380.);
         let height = px(height);
-        // Top right, where a browser asks about passwords, clear of the address bar.
+        // Top right, where browsers ask about passwords, clear of the address bar.
         let bounds = match cx.primary_display() {
             Some(display) => {
                 let screen = display.bounds();
@@ -495,8 +480,7 @@ impl VaultView {
             }),
             is_resizable: false,
             is_minimizable: false,
-            // Shown above the browser without taking the keyboard from the page: the person
-            // types the code there.
+            // Above the browser without taking keyboard focus: the user types the code there.
             focus: false,
             show: true,
             ..Default::default()
@@ -520,11 +504,11 @@ impl VaultView {
             });
             let view = cx.new(|cx| {
                 let mut subscriptions = Vec::new();
-                // Locking drops the open vault: the question goes with it.
+                // Locking drops the vault, and the question with it.
                 if let Some(vault) = vault.upgrade() {
                     subscriptions.push(cx.observe_release_in(&vault, window, |_, _, window, _| window.remove_window()));
                 }
-                // The code changes every period; the countdown every second.
+                // The code changes every period, the countdown every second.
                 cx.spawn_in(window, async move |this, cx| {
                     let started = Instant::now();
                     loop {

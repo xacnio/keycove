@@ -1,9 +1,6 @@
 package dev.xacnio.keycove.accessibility
 
-/**
- * Browsers and the view id of their address bar, to tell which site a form belongs to. The
- * address bar shows the host (sometimes with a path), which is all matching needs.
- */
+/** Browser address bar view ids, to tell which site a form belongs to. */
 object Browsers {
     private val CHROMIUM = listOf("url_bar")
     private val FIREFOX = listOf("mozac_browser_toolbar_url_view", "url_bar_title", "display_url")

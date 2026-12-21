@@ -1,7 +1,5 @@
-//! What sync remembers between rounds and runs, kept by the app as bytes ([`SyncState::to_bytes`]).
-//!
-//! Nothing in it is secret (file ids and times, a fingerprint, the look), but it says which
-//! files exist; apps keep it next to the stored session.
+//! Sync state between rounds and runs, persisted by the app ([`SyncState::to_bytes`]). Not secret,
+//! but reveals which files exist.
 
 use crate::label::Label;
 use crate::look::Look;
@@ -11,11 +9,10 @@ use keycove_core::VaultId;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// How far the rounds got with one vault through one provider.
+/// Progress of one vault with one provider.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncState {
-    /// The provider and vault the rest belongs to; set by the first round. A round with another
-    /// one starts over (a new connection, or another vault took this one's place).
+    /// Set by the first round; another provider or vault resets the state.
     #[serde(default)]
     provider: Option<String>,
     #[serde(default)]
@@ -23,78 +20,69 @@ pub struct SyncState {
     /// Snapshot file id → its modified time when last merged.
     #[serde(default)]
     pub(crate) seen: BTreeMap<String, String>,
-    /// The fingerprint of the snapshot last uploaded, in hex.
+    /// Hex fingerprint of the last uploaded snapshot.
     #[serde(default)]
     pub(crate) uploaded: Option<String>,
-    /// Unix ms of the last round that went through.
+    /// Unix ms of the last successful round.
     #[serde(default)]
     pub(crate) last_sync: Option<i64>,
-    /// The look file's modified time when last read or written.
+    /// Look file's modified time when last read or written.
     #[serde(default)]
     pub(crate) look_seen: Option<String>,
-    /// The look in the cloud as last read or written, kept while its file stays unchanged.
+    /// Remote look as last read or written, valid while the file is unchanged.
     #[serde(default)]
     pub(crate) look_remote: Option<Look>,
-    /// This device has taken or given the vault's look since it connected. Until then it is
-    /// joining, and takes the look the vault's other devices share.
+    /// Set once this device has taken or given the look; until then it is joining.
     #[serde(default)]
     pub(crate) look_joined: bool,
-    /// Other vaults the person keeps in the same account next to this one (another profile's
-    /// vault, on this device or another): a round passes them by instead of stopping.
+    /// Other vaults kept in the same account on purpose (other profiles): rounds skip them.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub(crate) alongside: BTreeSet<String>,
-    /// This device's profile label (masked name and colour) as last written to the account, or
-    /// found there when this device first had one: a later rename or recolour here goes up.
+    /// Profile label as last written (or first found): a later rename or recolour here uploads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) label: Option<Label>,
-    /// The other devices' snapshots as last read: file id → their version and the blobs they
-    /// name. Says which snapshot version this device may write ([`SyncState::min_peer_version`])
-    /// and which blobs no device needs any more.
+    /// Peers' snapshots as last read: version and named blobs. Decides the version this device may
+    /// write ([`SyncState::min_peer_version`]) and which blobs are unreferenced.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) peers: BTreeMap<String, Peer>,
-    /// The lowest snapshot version the other devices read, by their latest snapshots at the last
-    /// round (a version-4 snapshot of a build that reads 5 says so); `None` when there were none.
-    /// Below 5, this device writes version 4.
+    /// Lowest version peers read, by their latest snapshots (`None` without peers). Below 5 this
+    /// device writes v4.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) peer_min_version: Option<u8>,
-    /// The version of the snapshot this device last uploaded; `None` from builds that only wrote
-    /// version 4.
+    /// Version of the last uploaded snapshot; `None` means v4.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) uploaded_version: Option<u8>,
-    /// The blobs the snapshot last uploaded names (version 5).
+    /// Blobs the last uploaded snapshot names (v5).
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub(crate) uploaded_blobs: BTreeSet<String>,
-    /// The vault's blobs in the account, as last listed and uploaded since: what a last upload
-    /// before the lock needn't send.
+    /// Vault blobs known in the account: the pre-lock upload needn't send these.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub(crate) blobs_up: BTreeSet<String>,
-    /// Unix ms of the last time this device cleared blobs no snapshot names.
+    /// Unix ms of the last blob GC.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) last_gc: Option<i64>,
-    /// A round looked at the account in this run and found no other vault, so a copy may go up
-    /// on its own (before the lock). Not kept: another vault may turn up meanwhile.
+    /// A round this run found no other vault, so a pre-lock upload may go alone. Not persisted:
+    /// another vault may appear meanwhile.
     #[serde(skip)]
     pub(crate) checked: bool,
 }
 
-/// Another device's snapshot as last read.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Peer {
-    /// Its `modified` when read.
+    /// `modified` when read.
     pub(crate) modified: String,
-    /// Its snapshot version (0: not a snapshot this build reads).
+    /// 0: not readable by this build.
     pub(crate) version: u8,
-    /// The newest version its writer reads (see `MergeReport::reads`); its own version when it
-    /// didn't say.
+    /// Newest version its writer reads (`MergeReport::reads`); its own version when unstated.
     #[serde(default)]
     pub(crate) reads: u8,
-    /// The blobs it names (version 5); `None` when it didn't open, so they aren't known.
+    /// Blobs it names (v5); `None` when it didn't open.
     #[serde(default)]
     pub(crate) blobs: Option<BTreeSet<String>>,
 }
 
 impl SyncState {
-    /// The state kept earlier; a fresh one for missing or unreadable bytes.
+    /// Fresh state for missing or unreadable bytes.
     pub fn from_bytes(bytes: &[u8]) -> SyncState {
         serde_json::from_slice(bytes).unwrap_or_default()
     }
@@ -103,13 +91,12 @@ impl SyncState {
         serde_json::to_vec(self).unwrap_or_default()
     }
 
-    /// For a device that synced before this state was kept: it has seen the vault's look, so it
-    /// doesn't take the cloud's as a joining device would.
+    /// For a device that synced before this state existed: it has seen the look, so it isn't joining.
     pub fn carried_over() -> SyncState {
         SyncState { look_joined: true, ..SyncState::default() }
     }
 
-    /// Makes the state this provider's and vault's, starting over if it was another's.
+    /// Resets the state when the provider or vault differs.
     pub(crate) fn bind(&mut self, provider: Provider, vault: VaultId) {
         let (provider, vault) = (provider.id().to_owned(), vault.to_string());
         if self.provider.as_ref().is_some_and(|known| *known != provider) || self.vault.as_ref().is_some_and(|known| *known != vault) {
@@ -119,17 +106,15 @@ impl SyncState {
         self.vault = Some(vault);
     }
 
-    /// Keeps `vault` next to this one in the account from now on: rounds no longer stop for it.
+    /// Rounds no longer stop for `vault`.
     pub fn keep_alongside(&mut self, vault: VaultId) {
         self.alongside.insert(vault.to_string());
     }
 
-    /// Whether rounds pass `vault` by (see [`SyncState::keep_alongside`]).
     pub fn is_alongside(&self, vault: VaultId) -> bool {
         self.alongside.contains(&vault.to_string())
     }
 
-    /// Whether the snapshot last uploaded had this fingerprint.
     pub fn is_uploaded(&self, fingerprint: &[u8; 32]) -> bool {
         self.uploaded.as_deref() == Some(hex(fingerprint).as_str())
     }
@@ -138,14 +123,12 @@ impl SyncState {
         self.uploaded = Some(hex(fingerprint));
     }
 
-    /// The lowest snapshot version the vault's other devices read, by their latest snapshots
-    /// (`None`: no other device). This device writes version 5 only when it is 5 or there is none.
+    /// Lowest version peers read (`None`: no peers). v5 is written only when this is 5 or `None`.
     pub fn min_peer_version(&self) -> Option<u8> {
         self.peer_min_version
     }
 
-    /// The snapshot version this device writes now: 5 once every other device's latest snapshot
-    /// is, 4 (which every build reads) while one isn't.
+    /// 5 once every peer's latest snapshot is, else 4 (readable by every build).
     pub fn snapshot_version(&self) -> u8 {
         use keycove_core::vault::sync::{INLINE_VERSION, LATEST_VERSION};
         match self.peer_min_version {
@@ -160,28 +143,26 @@ impl SyncState {
         self.uploaded_blobs = blobs;
     }
 
-    /// Whether the snapshot last uploaded was in `version` (builds before version 5 wrote 4).
+    /// Pre-v5 builds wrote 4.
     pub(crate) fn uploaded_as(&self, version: u8) -> bool {
         self.uploaded_version.unwrap_or(keycove_core::vault::sync::INLINE_VERSION) == version
     }
 
-    /// When the last round went through (Unix ms).
+    /// Last successful round (Unix ms).
     pub fn last_sync(&self) -> Option<i64> {
         self.last_sync
     }
 
-    /// The `changed_at` of the look in the cloud; `None` until a round has looked. A local
-    /// change after it is still to go up.
+    /// Remote look's `changed_at`; `None` until a round has looked.
     pub fn look_synced_at(&self) -> Option<i64> {
         self.look_remote.as_ref().map(|look| look.changed_at)
     }
 
-    /// A round found no other vault in the account during this run.
     pub fn checked(&self) -> bool {
         self.checked
     }
 
-    /// The state from the prefs the phone apps kept before the engine (`drive_seen`, …).
+    /// Migrates the phone apps' pre-engine prefs (`drive_seen`, …).
     pub fn from_legacy(legacy: Legacy) -> SyncState {
         let seen = legacy
             .seen
@@ -192,7 +173,7 @@ impl SyncState {
             .and_then(|text| base64::engine::general_purpose::STANDARD.decode(text).ok())
             .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
             .map(|fingerprint| hex(&fingerprint));
-        // The look file as last read, with what an upload since then changed.
+        // Last read look file, plus what an upload since changed.
         let look_remote = legacy.look_remote.and_then(|json| Look::parse(json.as_bytes())).map(|mut look| {
             if let Some(changed_at) = legacy.look_remote_changed_at.filter(|at| *at >= 0) {
                 look.changed_at = changed_at;
@@ -209,7 +190,7 @@ impl SyncState {
             uploaded,
             last_sync: legacy.last_sync.filter(|at| *at > 0),
             look_joined: legacy.look_seen.is_some(),
-            // Without the look it read, the file is read again.
+            // Without the parsed look, the file is read again.
             look_seen: legacy.look_seen.filter(|_| look_remote.is_some()),
             look_remote,
             alongside: BTreeSet::new(),
@@ -219,24 +200,22 @@ impl SyncState {
     }
 }
 
-/// The phone apps' sync prefs from before the engine, each as stored (missing ones `None`).
+/// Pre-engine phone sync prefs, each as stored (`None` when missing).
 #[derive(Debug, Clone, Default)]
 pub struct Legacy {
-    /// `sync_provider`.
     pub provider: Option<String>,
-    /// `drive_seen`: JSON, file id → modified.
+    /// JSON, file id → modified.
     pub seen: Option<String>,
-    /// `drive_uploaded`: the fingerprint in base64.
+    /// Fingerprint, base64.
     pub uploaded: Option<String>,
-    /// `drive_last_sync`: Unix ms, 0 for never.
+    /// Unix ms, 0 for never.
     pub last_sync: Option<i64>,
-    /// `look_seen`: the look file's modified time.
+    /// Look file's modified time.
     pub look_seen: Option<String>,
-    /// `look_remote`: the look file's JSON as last read.
+    /// Look file JSON as last read.
     pub look_remote: Option<String>,
-    /// `look_remote_changed_at`, -1 for none.
+    /// -1 for none.
     pub look_remote_changed_at: Option<i64>,
-    /// `look_remote_sha`.
     pub look_remote_sha: Option<String>,
 }
 
@@ -268,7 +247,7 @@ mod tests {
         let older = format!(r#"{{"provider":"google","vault":null,"seen":{{"f":"2026-01-01T00:00:00.000Z"}},"uploaded":"{}","last_sync":5,"look_seen":null,"look_remote":null,"look_joined":true}}"#, hex(&fingerprint));
         let state = SyncState::from_bytes(older.as_bytes());
         assert!(state.is_uploaded(&fingerprint) && state.look_joined);
-        // Those builds wrote version 4 and knew no other device's version yet.
+        // Those builds wrote v4 and knew no peer versions.
         assert!(state.uploaded_as(4) && !state.uploaded_as(5));
         assert!(state.peers.is_empty() && state.min_peer_version().is_none());
         assert_eq!(state.snapshot_version(), 5);
@@ -320,10 +299,10 @@ mod tests {
         let look = state.look_remote.unwrap();
         assert_eq!((look.accent.as_str(), look.changed_at, look.picture_sha256.as_deref()), ("rose", 9, Some("ab01")));
 
-        // Never synced the look: joining, as before.
+        // Never synced the look: joining.
         let fresh = SyncState::from_legacy(Legacy { last_sync: Some(0), uploaded: Some("short".into()), ..Legacy::default() });
         assert_eq!(fresh, SyncState::default());
-        // Uploaded a look but never read one: read the file again, but not as a joining device.
+        // Uploaded a look but never read one: re-read the file, but not as a joining device.
         let uploaded = SyncState::from_legacy(Legacy { look_seen: Some("x".into()), ..Legacy::default() });
         assert!(uploaded.look_joined && uploaded.look_seen.is_none());
     }

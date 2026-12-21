@@ -1,11 +1,5 @@
-//! Passkeys (WebAuthn credentials) that Keycove keeps and signs in with itself, through the
-//! system's AutoFill on macOS, iOS and Android: an ES256 (ECDSA P-256) key pair per site and
-//! account. The private key never leaves the vault; only signatures do.
-//!
-//! A passkey item keeps its data in [`Details::values`] under the keys below, the username in
-//! [`Details::username`] and the site as `https://<rp id>` in the overview's URLs. Passkeys
-//! imported from Kaspersky Password Manager before this existed kept the same data as custom
-//! fields; [`Passkey::from_item`] reads those too.
+//! WebAuthn passkeys signed by Keycove itself: one ES256 key pair per site and account.
+//! The private key never leaves the vault. Legacy Kaspersky imports keep the data as custom fields.
 
 use crate::model::{CustomField, Details, FieldKind, ItemKind, Overview};
 use crate::{Error, Result, SecretString};
@@ -16,30 +10,26 @@ use p256::ecdsa::{Signature, SigningKey};
 use p256::pkcs8::{DecodePrivateKey, EncodePrivateKey};
 use sha2::{Digest, Sha256};
 
-/// The relying party: the site the passkey signs in to (`example.com`).
+/// Relying party id (`example.com`).
 pub const RP_ID: &str = "rp_id";
-/// The name the site shows for the account, besides the username.
 pub const DISPLAY_NAME: &str = "display_name";
-/// The credential's id as the site knows it, base64url.
+/// Credential id, base64url.
 pub const CREDENTIAL_ID: &str = "credential_id";
-/// The site's id for the account, base64url; handed back on every sign-in.
+/// User handle, base64url; returned on every sign-in.
 pub const USER_HANDLE: &str = "user_handle";
-/// The P-256 private key, PKCS#8 DER in base64.
+/// P-256 private key, PKCS#8 DER in base64.
 pub const PRIVATE_KEY: &str = "private_key";
 
-/// Authenticator data flags (WebAuthn §6.1): user present, user verified, backup eligible and
-/// backed up (the vault syncs, so every passkey is a synced one), attested credential data.
+/// Authenticator data flags (WebAuthn §6.1). Backup eligible and backed up: every passkey syncs.
 const UP: u8 = 0x01;
 const UV: u8 = 0x04;
 const BE: u8 = 0x08;
 const BS: u8 = 0x10;
 const AT: u8 = 0x40;
 
-/// COSE algorithm -7: ECDSA with SHA-256 on P-256. The only one Keycove makes and the one every
-/// site accepts.
+/// COSE -7: ECDSA P-256 with SHA-256. The only algorithm Keycove makes; every site accepts it.
 pub const ES256: i64 = -7;
 
-/// One passkey, ready to sign with.
 pub struct Passkey {
     pub rp_id: String,
     pub user_name: String,
@@ -49,7 +39,7 @@ pub struct Passkey {
     key: SigningKey,
 }
 
-/// A sign-in: what the site checks (WebAuthn `navigator.credentials.get`).
+/// WebAuthn `navigator.credentials.get` result.
 pub struct Assertion {
     pub authenticator_data: Vec<u8>,
     /// DER-encoded ECDSA signature over the authenticator data and the client data hash.
@@ -57,7 +47,7 @@ pub struct Assertion {
 }
 
 impl Passkey {
-    /// A new passkey for an account on a site: a fresh key pair and a random credential id.
+    /// Fresh key pair and random credential id.
     pub fn generate(rp_id: &str, user_name: &str, display_name: &str, user_handle: &[u8]) -> Result<Passkey> {
         let rp_id = normalize_rp_id(rp_id).ok_or_else(|| Error::InvalidPasskey("relying party"))?;
         if user_handle.is_empty() || user_handle.len() > 64 {
@@ -80,7 +70,7 @@ impl Passkey {
         })
     }
 
-    /// The passkey an item holds, if it is a passkey with everything needed to sign.
+    /// `None` unless the item holds everything needed to sign.
     pub fn from_item(overview: &Overview, details: &Details) -> Option<Passkey> {
         if overview.kind != ItemKind::Passkey {
             return None;
@@ -115,7 +105,6 @@ impl Passkey {
         })
     }
 
-    /// The item to save it as.
     pub fn to_item(&self) -> Result<(Overview, Details)> {
         let mut overview = Overview::new(ItemKind::Passkey, self.rp_id.clone());
         overview.urls = vec![format!("https://{}", self.rp_id)];
@@ -138,8 +127,7 @@ impl Passkey {
         Ok((overview, details))
     }
 
-    /// Signs in: authenticator data for this site, signed together with the hash of the
-    /// browser's client data.
+    /// Authenticator data for this site, signed with the client data hash.
     pub fn assert(&self, client_data_hash: &[u8]) -> Assertion {
         let authenticator_data = self.authenticator_data(UP | UV | BE | BS, None);
         let mut signed = authenticator_data.clone();
@@ -151,8 +139,7 @@ impl Passkey {
         }
     }
 
-    /// The attestation object for registering it (WebAuthn `navigator.credentials.create`), with
-    /// "none" attestation: the site gets the public key and the credential id, no certificate.
+    /// Registration attestation object, "none" attestation: public key and id, no certificate.
     pub fn attestation_object(&self) -> Vec<u8> {
         let mut attested = Vec::with_capacity(16 + 2 + self.credential_id.len() + 77);
         // AAGUID: all zeros, as for "none" attestation.
@@ -171,8 +158,7 @@ impl Passkey {
         object
     }
 
-    /// The authenticator data as made for a registration (the attested public key included);
-    /// some platforms want it besides the attestation object.
+    /// Registration authenticator data (with the public key); some platforms want it separately.
     pub fn registration_authenticator_data(&self) -> Vec<u8> {
         let mut attested = Vec::new();
         attested.extend_from_slice(&[0u8; 16]);
@@ -203,8 +189,7 @@ impl Passkey {
             .unwrap_or_default()
     }
 
-    /// rpIdHash, flags, a signature counter of 0 (a synced passkey has none) and the attested
-    /// credential data when registering.
+    /// The signature counter is 0: a synced passkey has none.
     fn authenticator_data(&self, flags: u8, attested: Option<&[u8]>) -> Vec<u8> {
         let mut data = Vec::with_capacity(37 + attested.map_or(0, <[u8]>::len));
         data.extend_from_slice(&Sha256::digest(self.rp_id.as_bytes()));
@@ -217,8 +202,7 @@ impl Passkey {
     }
 }
 
-/// `example.com` from `https://Example.com/`, `example.com` or `Example.COM`; `None` for
-/// something that isn't a host name.
+/// `example.com` from `https://Example.com/` or `Example.COM`; `None` for non-host names.
 pub fn normalize_rp_id(value: &str) -> Option<String> {
     let value = value.trim();
     let host = value.split_once("://").map_or(value, |(_, rest)| rest);
@@ -232,14 +216,12 @@ pub fn normalize_rp_id(value: &str) -> Option<String> {
     valid.then_some(host)
 }
 
-/// Whether a passkey made for `rp_id` may sign in on a page or app asking for `requested`: the
-/// same relying party (the system has already checked the page belongs to it).
+/// Same relying party (the system already checked the page belongs to it).
 pub fn matches(rp_id: &str, requested: &str) -> bool {
     normalize_rp_id(requested).is_some_and(|requested| requested == rp_id)
 }
 
-/// The credential id of a passkey item as base64url, without reading its private key: for
-/// listing passkeys without decoding them.
+/// Credential id as base64url, without decoding the private key.
 pub fn credential_id_of(details: &Details) -> Option<String> {
     details
         .values
@@ -258,8 +240,7 @@ pub fn decode(text: &str) -> Option<Vec<u8>> {
         .filter(|bytes| !bytes.is_empty())
 }
 
-/// A field an older import kept the value in, under its English name or the name in the
-/// language it was imported in.
+/// A legacy import's field, under its English name or the import's language.
 fn legacy_field(details: &Details, english: &'static str) -> Option<String> {
     let translated = keycove_i18n::t(english);
     details
@@ -321,19 +302,16 @@ fn cbor_text(out: &mut Vec<u8>, text: &str) {
     out.extend_from_slice(text.as_bytes());
 }
 
-/// A passkey the vault can sign with, as the AutoFill lists show it.
 pub struct Found {
     pub id: crate::ItemId,
     pub title: String,
-    /// When it was last used (ms since the epoch; 0: never).
+    /// ms since the epoch; 0 = never.
     pub used_at: i64,
     pub passkey: Passkey,
 }
 
-/// The passkeys a site can sign in with: for `rp_id` (`example.com`, or an address; `None`: every
-/// passkey, for registering them with the system's AutoFill), limited to `allowed` credential
-/// ids when the site named some (WebAuthn `allowCredentials`; empty: any). Never from the trash,
-/// the archive or a locked protected section. Last used first, then by user name (any case).
+/// Passkeys for `rp_id` (`None`: all, for registering with system AutoFill), limited to `allowed`
+/// ids when non-empty. Never trashed, archived or locked-section items. Last used first, then name.
 pub fn find(vault: &crate::UnlockedVault, rp_id: Option<&str>, allowed: &[Vec<u8>]) -> Vec<Found> {
     let wanted = rp_id.map(str::trim).filter(|rp_id| !rp_id.is_empty());
     let mut found: Vec<Found> = vault
@@ -361,20 +339,17 @@ pub fn find(vault: &crate::UnlockedVault, rp_id: Option<&str>, allowed: &[Vec<u8
     found
 }
 
-/// The length of a client data hash: SHA-256.
+/// SHA-256.
 pub const CLIENT_DATA_HASH_LEN: usize = 32;
 
-/// A sign-in made: the passkey used (its item's use is recorded) and the signature.
 pub struct SignIn {
     pub id: crate::ItemId,
     pub passkey: Passkey,
     pub assertion: Assertion,
 }
 
-/// Signs in to `rp_id` with the passkey picked by its item, its credential id, or both (then
-/// both must name the same passkey: an item the system suggested for another credential is
-/// refused). The passkey must belong to that site and the client data hash be a SHA-256.
-/// Records the use ([`crate::UnlockedVault::record_use`]: "last changed" stays).
+/// Picks the passkey by item, credential id, or both (then both must match: an item the system
+/// suggested for another credential is refused). Must belong to `rp_id`. Records use, not a change.
 pub fn sign_in(
     vault: &mut crate::UnlockedVault,
     rp_id: &str,
@@ -402,40 +377,35 @@ pub fn sign_in(
     Ok(SignIn { id, passkey, assertion })
 }
 
-/// The longest user or display name kept, in bytes (cut at a character, not refused: WebAuthn
-/// lets an authenticator shorten names).
+/// In bytes. Longer names are cut at a char boundary (WebAuthn lets authenticators shorten them).
 pub const MAX_NAME_BYTES: usize = 256;
 
-/// What a site asks for when it registers a new passkey (WebAuthn `navigator.credentials.create`).
+/// A WebAuthn `navigator.credentials.create` request.
 pub struct NewPasskey<'a> {
     pub rp_id: &'a str,
     pub user_name: &'a str,
     pub display_name: &'a str,
     pub user_handle: &'a [u8],
     pub client_data_hash: &'a [u8],
-    /// The COSE algorithms the site takes (`pubKeyCredParams`); empty when it did not say, which
-    /// WebAuthn reads as ES256 and RS256.
+    /// `pubKeyCredParams`; empty means ES256 and RS256 per WebAuthn.
     pub algorithms: &'a [i64],
-    /// Credential ids the site already has for this account (`excludeCredentials`).
+    /// `excludeCredentials`.
     pub excluded: &'a [Vec<u8>],
 }
 
-/// A new passkey, saved.
 pub struct Registered {
     pub id: crate::ItemId,
     pub passkey: Passkey,
 }
 
-/// Why no passkey was made.
 #[derive(Debug)]
 pub enum RegisterError {
-    /// The site takes none of the algorithms Keycove makes (ES256 only): WebAuthn `NotSupportedError`.
+    /// No ES256 accepted: WebAuthn `NotSupportedError`.
     Unsupported,
-    /// The vault already has one of the site's excluded credentials: `InvalidStateError`.
+    /// Already holds an excluded credential: `InvalidStateError`.
     Excluded,
-    /// The request is not usable (relying party, user handle, client data hash).
+    /// Unusable relying party, user handle or client data hash.
     Invalid(Error),
-    /// Making or saving it failed.
     Failed(Error),
 }
 
@@ -452,7 +422,6 @@ impl std::fmt::Display for RegisterError {
 impl std::error::Error for RegisterError {}
 
 impl RegisterError {
-    /// `unsupported`, `excluded`, `invalid` or `failed`.
     pub fn key(&self) -> &'static str {
         match self {
             Self::Unsupported => "unsupported",
@@ -476,9 +445,8 @@ fn tidy_name(name: &str) -> &str {
     name[..end].trim_end()
 }
 
-/// Makes the passkey a site asks for and saves it, titled with the site's name
-/// (`github.com` → `GitHub`) like a login saved from AutoFill. Refuses a site that takes no ES256
-/// key and an account the vault already has a passkey for (one of `excluded`, same site).
+/// Titled with the site's name (`github.com` → `GitHub`). Refuses sites without ES256 and
+/// accounts that already have an excluded credential on the same site.
 pub fn register(vault: &mut crate::UnlockedVault, new: &NewPasskey) -> std::result::Result<Registered, RegisterError> {
     if !new.algorithms.is_empty() && !new.algorithms.contains(&ES256) {
         return Err(RegisterError::Unsupported);
@@ -501,7 +469,7 @@ pub fn register(vault: &mut crate::UnlockedVault, new: &NewPasskey) -> std::resu
     Ok(Registered { id, passkey })
 }
 
-/// Field kinds the passkey values are shown with, for kinds that list them.
+/// Field kinds to show the passkey values with.
 pub const SHOWN_AS: &[(&str, FieldKind)] = &[
     (RP_ID, FieldKind::Text),
     (DISPLAY_NAME, FieldKind::Text),

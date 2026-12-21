@@ -1,5 +1,4 @@
-//! The app's end of the browser bridge: the pipe server, paired browsers, and registering the
-//! native host with the browsers.
+//! App side of the browser bridge: pipe server, paired browsers, native host registration.
 
 use keycove_i18n::{t, tr};
 use futures::channel::{mpsc, oneshot};
@@ -8,18 +7,17 @@ use keycove_bridge::{Envelope, ErrorCode, HOST_NAME, Reply, Response, encode, re
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-/// Chromium derives the extension ID from the public key in its manifest (`extension/manifest.json`).
+/// Chromium derives this from the public key in `extension/manifest.json`.
 pub const EXTENSION_ID: &str = include_str!("../../../extension/id.txt");
 
 pub struct Incoming {
     pub envelope: Envelope,
     pub reply: oneshot::Sender<Response>,
-    /// From the system's AutoFill (macOS: Keycove's own extension inside its app bundle), which
-    /// needs no pairing: the system shows its list only for the field the person is filling.
+    /// macOS AutoFill (our bundled extension). No pairing: it only offers the focused field.
     pub system: bool,
 }
 
-/// Serves the pipe on background threads, handing each request to the UI thread.
+/// Requests are handed to the UI thread.
 pub fn start(sender: mpsc::UnboundedSender<Incoming>) {
     #[cfg(target_os = "macos")]
     autofill::start(sender.clone());
@@ -40,10 +38,9 @@ pub fn start(sender: mpsc::UnboundedSender<Incoming>) {
                             .name("keycove-bridge-client".into())
                             .spawn(move || serve(connection, sender, false));
                     }
-                    // Another Keycove already owns the pipe: leave it to that one.
+                    // Another Keycove owns the pipe.
                     Err(_) if !server.owns_name() => return,
-                    // A passing failure (or a client that is not our host): keep listening, so the
-                    // browser never finds Keycove deaf while it runs.
+                    // Transient failure or foreign client: keep listening.
                     Err(error) => {
                         if error.raw_os_error().is_some() {
                             failures = failures.saturating_add(1);
@@ -89,7 +86,6 @@ fn serve(mut connection: keycove_bridge::pipe::Stream, sender: mpsc::UnboundedSe
 pub struct PairedBrowser {
     pub client: String,
     pub browser: String,
-    /// SHA-256 of the token, hex.
     pub token_hash: String,
     pub paired_at: i64,
 }
@@ -114,7 +110,6 @@ fn hash(token: &str) -> String {
     keycove_bridge::to_hex(&Sha256::digest(token.as_bytes()))
 }
 
-/// Creates a token for a newly approved browser and remembers its hash.
 pub fn pair(client: &str, browser: &str) -> Result<String, String> {
     let bytes: [u8; 32] = keycove_crypto::random_array().map_err(|error| error.to_string())?;
     let token = keycove_bridge::to_hex(&bytes);
@@ -130,8 +125,7 @@ pub fn pair(client: &str, browser: &str) -> Result<String, String> {
     Ok(token)
 }
 
-/// Where the unpacked extension is: next to the executable when installed (in a macOS app,
-/// `Contents/Resources/extension`), in the source tree during development.
+/// Next to the executable (`Contents/Resources/extension` on macOS), else the source tree.
 pub fn extension_dir() -> std::path::PathBuf {
     sibling("extension")
         .filter(|dir| dir.join("manifest.json").exists())
@@ -145,7 +139,6 @@ pub fn unpair(client: &str) {
     let _ = save_paired(&list);
 }
 
-/// Whether the envelope carries the token of a paired browser.
 pub fn is_paired(envelope: &Envelope) -> bool {
     let (Some(client), Some(token)) = (&envelope.client, &envelope.token) else {
         return false;
@@ -160,8 +153,7 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-/// Tells Chrome, Edge, Brave and Chromium where the native host is (per user, no admin): in the
-/// registry on Windows, in each browser's `NativeMessagingHosts` folder on macOS and Linux.
+/// Per user, no admin: the registry on Windows, `NativeMessagingHosts` folders elsewhere.
 pub fn register_native_host() -> Result<(), String> {
     let host = sibling(HOST_EXE).ok_or(t("Couldn’t find the executable path"))?;
     if !host.exists() {
@@ -189,8 +181,7 @@ pub fn register_native_host() -> Result<(), String> {
             &manifest_path.to_string_lossy(),
         )?;
     }
-    // macOS and Linux read the manifest from a folder of each browser's, under the host's name.
-    // Every browser gets one, installed or not: a browser installed later finds it there.
+    // Written for every browser, installed or not, so later installs find it.
     #[cfg(unix)]
     for browser in browser_dirs() {
         let dir = browser.join("NativeMessagingHosts");
@@ -201,7 +192,6 @@ pub fn register_native_host() -> Result<(), String> {
     Ok(())
 }
 
-/// The profile folders of the Chromium browsers, where each looks for native hosts.
 #[cfg(unix)]
 fn browser_dirs() -> Vec<std::path::PathBuf> {
     #[cfg(target_os = "macos")]
@@ -217,11 +207,8 @@ fn browser_dirs() -> Vec<std::path::PathBuf> {
     names.iter().map(|name| base.join(name)).collect()
 }
 
-/// macOS: the socket Keycove's AutoFill extension talks to. The extension runs in the sandbox, so
-/// the socket sits in the App Group folder the two share (`~/Library/Group Containers/group.dev.
-/// xacnio.keycove`, the iPhone app's group too). The group is in both provisioning profiles, so
-/// macOS lets the app into the extension's folder without asking the person. Only the extension inside this app's own bundle may connect; it needs
-/// no pairing. Without a team (a build signed ad hoc) there is no App Group and no extension.
+/// macOS AutoFill extension socket. The sandboxed extension reaches it via the shared App Group
+/// folder; only the extension in this bundle may connect. Ad hoc builds have no group or extension.
 #[cfg(target_os = "macos")]
 mod autofill {
     use super::{Incoming, serve};
@@ -229,11 +216,10 @@ mod autofill {
     use keycove_bridge::pipe::Server;
     use std::path::PathBuf;
 
-    /// The Apple developer team the app is signed by, given when building (`KEYCOVE_TEAM_ID`).
+    /// Signing team, set at build time.
     const TEAM: Option<&str> = option_env!("KEYCOVE_TEAM_ID");
 
-    /// The App Group in both entitlements files, registered with the team (an iOS-style
-    /// `group.` ID). Only a build signed by a team has it.
+    /// iOS-style `group.` id in both entitlements; only team-signed builds have it.
     pub fn group() -> Option<String> {
         TEAM.filter(|team| !team.is_empty()).map(|_| "group.dev.xacnio.keycove".to_owned())
     }
@@ -242,9 +228,8 @@ mod autofill {
         Some(container(&group()?)?.join("autofill.sock"))
     }
 
-    /// The App Group's folder, asked of macOS rather than made by hand: the system then creates it with its own
-    /// records, as this app's data. A folder made with a plain `mkdir` has none, and macOS asks the person whether
-    /// Keycove may "access data from other apps" each time it is touched.
+    /// Asked of macOS, not mkdir'd: a hand-made folder makes macOS prompt about
+    /// "access data from other apps" on every touch.
     fn container(group: &str) -> Option<PathBuf> {
         use objc::runtime::Object;
         use objc::{class, msg_send, sel, sel_impl};
@@ -265,7 +250,7 @@ mod autofill {
         }
     }
 
-    /// The extensions folder of the app bundle this copy runs from (`Contents/PlugIns`).
+    /// `Contents/PlugIns` of the running bundle.
     fn plugins() -> Option<PathBuf> {
         let executable = std::env::current_exe().ok()?.canonicalize().ok()?;
         Some(executable.parent()?.parent()?.join("PlugIns"))

@@ -1,13 +1,4 @@
-//! Which logins a site icon goes to. A login's icon belongs to the host of its first address,
-//! and every login on that host shares it: one arriving (from the browser or the site) is given
-//! to all of them that have none, and a login saved without one borrows a neighbour's.
-//!
-//! A login used only in an app (saved from a phone app, so it has an app link and no address)
-//! takes the app's icon instead: the phone hands it over, or the App Store gives it for an iOS
-//! app. It belongs to the login's first app link, and every iconless login on that app shares it.
-//!
-//! Decoding and shrinking the image is `keycove_drive::site_icon`; asking the site is
-//! `keycove_drive::favicon`. This only picks the logins.
+//! Picks which logins share a site icon (host of first address) or app icon (first app link).
 
 use crate::apps::Platform;
 use crate::model::{ItemKind, Overview, host_of};
@@ -15,14 +6,13 @@ use crate::vault::{Entry, UnlockedVault};
 use crate::ItemId;
 use std::collections::HashMap;
 
-/// The host a login's icon belongs to: that of its first address.
+/// Host of the first address.
 pub fn icon_host(overview: &Overview) -> Option<String> {
     let host = host_of(overview.urls.first()?);
     (!host.is_empty()).then_some(host)
 }
 
-/// The logins that take `icon` when login `id` gets it: every login on the same host that has
-/// none (`replace` adds `id` itself even when it has one: the site may have a new icon).
+/// Iconless logins on the same host; `replace` includes `id` even if it has an icon.
 pub fn share_targets(entries: &[Entry], id: ItemId, icon: &str, replace: bool) -> Vec<ItemId> {
     let Some(host) = entries.iter().find(|entry| entry.id == id).and_then(|entry| icon_host(&entry.overview)) else {
         return Vec::new();
@@ -43,8 +33,7 @@ pub fn share_targets(entries: &[Entry], id: ItemId, icon: &str, replace: bool) -
         .collect()
 }
 
-/// Gives login `id` an icon that is already checked, and with it every other login on its host
-/// that has none (see [`share_targets`]). Returns how many logins took it.
+/// Gives a checked `icon` to `id` and its iconless host neighbours. Returns the count.
 pub fn give(vault: &mut UnlockedVault, id: ItemId, icon: &str, replace: bool) -> usize {
     let targets = share_targets(vault.entries(), id, icon, replace);
     targets
@@ -53,8 +42,7 @@ pub fn give(vault: &mut UnlockedVault, id: ItemId, icon: &str, replace: bool) ->
         .count()
 }
 
-/// The icon login `id` can borrow from another login on its host: None when it is no login,
-/// already has an icon, or no neighbour has one.
+/// An icon a host neighbour has, if `id` is an iconless login.
 pub fn borrowable(entries: &[Entry], id: ItemId) -> Option<String> {
     let entry = entries.iter().find(|entry| entry.id == id)?;
     if entry.overview.kind != ItemKind::Login || entry.overview.icon().is_some() {
@@ -68,8 +56,7 @@ pub fn borrowable(entries: &[Entry], id: ItemId) -> Option<String> {
     })
 }
 
-/// A login saved without an icon takes the one another login on its host already has (and so
-/// do its other iconless neighbours). Returns how many logins took it.
+/// Lends a host neighbour's icon to `id` and its iconless neighbours. Returns the count.
 pub fn borrow(vault: &mut UnlockedVault, id: ItemId) -> usize {
     match borrowable(vault.entries(), id) {
         Some(icon) => give(vault, id, &icon, false),
@@ -77,7 +64,7 @@ pub fn borrow(vault: &mut UnlockedVault, id: ItemId) -> usize {
     }
 }
 
-/// [`borrow`] for every login without an icon. Returns how many logins took one.
+/// [`borrow`] for every iconless login. Returns the count.
 pub fn borrow_all(vault: &mut UnlockedVault) -> usize {
     let mut icons: HashMap<String, (ItemId, String)> = HashMap::new();
     let mut wanting: Vec<String> = Vec::new();
@@ -104,9 +91,8 @@ pub fn borrow_all(vault: &mut UnlockedVault) -> usize {
         .sum()
 }
 
-/// The sites to ask for an icon, one per host: `(host, address)` for each host whose live
-/// logins have none, skipping hosts `skip` names. Addresses saved without a scheme are asked
-/// over https; plain http ones not at all.
+/// `(host, address)` per host whose live logins lack an icon. Schemeless addresses use https;
+/// plain http ones are skipped.
 pub fn sites_to_ask(entries: &[Entry], skip: impl Fn(&str) -> bool) -> Vec<(String, String)> {
     let mut sites: Vec<(String, String)> = Vec::new();
     for entry in entries {
@@ -125,7 +111,6 @@ pub fn sites_to_ask(entries: &[Entry], skip: impl Fn(&str) -> bool) -> Vec<(Stri
     sites
 }
 
-/// The first login on `host`, to hand an icon the site gave to [`give`].
 pub fn first_on_host(entries: &[Entry], host: &str) -> Option<ItemId> {
     entries
         .iter()
@@ -133,19 +118,17 @@ pub fn first_on_host(entries: &[Entry], host: &str) -> Option<ItemId> {
         .map(|entry| entry.id)
 }
 
-/// The apps a login's icon may come from: every app link that has an id, in order (a login
-/// whose first link is a Windows app without an icon can take its Android app's).
+/// App links with an id, in order (a Windows link without an icon can fall back to Android's).
 pub fn icon_apps(overview: &Overview) -> impl Iterator<Item = (Platform, &str)> {
     overview.apps.iter().map(|link| (link.platform, link.id.trim())).filter(|(_, id)| !id.is_empty())
 }
 
-/// A live login without an icon whose icon would come from its app: no address with a host.
+/// Live, iconless, and no address with a host.
 fn wants_app_icon(overview: &Overview) -> bool {
     overview.kind == ItemKind::Login && !overview.trashed && overview.icon().is_none() && icon_host(overview).is_none()
 }
 
-/// The logins that take an icon of app `app_id` on `platform`: live logins without an icon (and
-/// without a site, whose icon is the site's) linked to that app ([`icon_apps`]). Ids compare ignoring case.
+/// Live iconless logins without a site linked to `app_id` on `platform`. Ids ignore case.
 pub fn app_share_targets(entries: &[Entry], platform: Platform, app_id: &str) -> Vec<ItemId> {
     let app_id = app_id.trim();
     if app_id.is_empty() {
@@ -161,8 +144,7 @@ pub fn app_share_targets(entries: &[Entry], platform: Platform, app_id: &str) ->
         .collect()
 }
 
-/// Gives the icon of app `app_id` on `platform`, already checked, to every login of
-/// [`app_share_targets`]. Returns how many logins took it.
+/// Gives a checked app icon to every login of [`app_share_targets`]. Returns the count.
 pub fn give_app(vault: &mut UnlockedVault, platform: Platform, app_id: &str, icon: &str) -> usize {
     let targets = app_share_targets(vault.entries(), platform, app_id);
     targets
@@ -171,8 +153,7 @@ pub fn give_app(vault: &mut UnlockedVault, platform: Platform, app_id: &str, ico
         .count()
 }
 
-/// The apps whose logins still wait for an icon, each once, in vault order: every app linked
-/// ([`icon_apps`]) to a live login without an icon or a site.
+/// Apps whose logins still wait for an icon, each once, in vault order.
 pub fn apps_missing_icons(entries: &[Entry]) -> Vec<(Platform, String)> {
     let mut apps: Vec<(Platform, String)> = Vec::new();
     for entry in entries {

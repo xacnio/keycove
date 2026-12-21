@@ -47,12 +47,7 @@ import uniffi.keycove_mobile.credentials
 import uniffi.keycove_mobile.passkeyAssert
 import uniffi.keycove_mobile.passkeyRegister
 
-/**
- * What a Credential Manager entry of Keycove opens: unlocks the vault when needed, then signs in
- * with the passkey picked, saves a new passkey, hands over the password of the login picked,
- * saves a password, or (after "Unlock Keycove") lists the passkeys and passwords.
- * The answer goes back to the system through [PendingIntentHandler].
- */
+/** Handles Keycove's Credential Manager entries; answers via [PendingIntentHandler]. */
 @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
 class PasskeyActivity : FragmentActivity() {
     private var answered = false
@@ -90,7 +85,6 @@ class PasskeyActivity : FragmentActivity() {
         }
     }
 
-    /** After "Unlock Keycove": the passkeys and passwords the request can use, now that the vault is open. */
     private fun unlocked() {
         val request = PendingIntentHandler.retrieveBeginGetCredentialRequest(intent)
         val result = Intent()
@@ -128,7 +122,7 @@ class PasskeyActivity : FragmentActivity() {
             val asked = request.callingRequest as? CreatePublicKeyCredentialRequest ?: error("not a passkey")
             val wanted = WebAuthn.createOptions(asked.requestJson) ?: error("unreadable request")
             val clientData = WebAuthn.clientData("webauthn.create", wanted.challenge, request.callingAppInfo, asked.clientDataHash)
-            // The core checks the algorithms and the excluded credentials, then makes and saves it.
+            // The core checks algorithms and excluded credentials, then creates and saves it.
             val outcome = passkeyRegister(
                 PasskeyRequest(
                     rpId = wanted.rpId,
@@ -165,11 +159,7 @@ class PasskeyActivity : FragmentActivity() {
         answer(result)
     }
 
-    /**
-     * A login picked in the system's sheet: its username and password go back to the app. The
-     * secret is read only now, and only for a login the caller would be offered (the entry names
-     * the login, the request the caller, and they must still agree).
-     */
+    /** Reads the secret only now, and only if the caller would still be offered this login. */
     private fun fillPassword() {
         val result = Intent()
         try {
@@ -180,7 +170,7 @@ class PasskeyActivity : FragmentActivity() {
             val login = credentials(itemId, true)
             if (login.password.isEmpty()) error("no password")
             Session.touch()
-            // Picked for an app (not a browser speaking for a page): the login remembers it.
+            // Picked for an app, not a browser page: remember the app.
             dev.xacnio.keycove.autofill.AppLinking.remember(this, itemId, caller.packageName, caller.page)
             PendingIntentHandler.setGetCredentialResponse(result, GetCredentialResponse(PasswordCredential(login.username, login.password)))
         } catch (failed: Exception) {
@@ -190,13 +180,7 @@ class PasskeyActivity : FragmentActivity() {
         answer(result)
     }
 
-    /**
-     * "Keycove" picked to save a password an app made or changed: by the library's capture rules,
-     * as autofill's save screen saves ([Capture]): the login for the site or app with the same
-     * username (trimmed, any case) gets the new password, else a new login is added; the same
-     * password writes nothing. The person chose Keycove in the system's sheet, so nothing more
-     * is asked; a new login on a never-save site is still refused, as the library decides.
-     */
+    /** Library capture rules, as autofill save. No prompt; never-save sites still refuse new logins. */
     private suspend fun savePassword() {
         val result = Intent()
         try {
@@ -210,7 +194,7 @@ class PasskeyActivity : FragmentActivity() {
                 Toast.makeText(this, getString(R.string.password_never_save, site), Toast.LENGTH_LONG).show()
                 PendingIntentHandler.setCreateCredentialException(result, CreateCredentialCancellationException())
             } else {
-                // Saved for an app (no page): it takes the app's icon.
+                // App-only login gets the app's icon.
                 if (caller.page == null && saved.action == "added") dev.xacnio.keycove.LoginAppIcons.saved(this, caller.packageName)
                 Session.reload()
                 Session.touch()
@@ -224,7 +208,7 @@ class PasskeyActivity : FragmentActivity() {
         answer(result)
     }
 
-    /** What the save did, as autofill's save screen says it; null when nothing was written. */
+    /** Null when nothing was written. */
     private fun savedMessage(saved: SaveResult): String? {
         val title = saved.title.ifBlank { null } ?: return null
         return when (saved.action) {
@@ -242,7 +226,6 @@ class PasskeyActivity : FragmentActivity() {
         finish()
     }
 
-    /** Closed without an answer: the request was cancelled. */
     private fun cancel() {
         if (answered) return
         answered = true
@@ -280,7 +263,7 @@ class PasskeyActivity : FragmentActivity() {
 
         fun create(context: Context, site: String): Intent = base(context, ACTION_CREATE).putExtra(EXTRA_SITE, site)
 
-        /** A login's entry: [place] (the site's host or the app's name) only names it while unlocking. */
+        /** [place] (host or app name) is only shown while unlocking. */
         fun passwordGet(context: Context, itemId: String, place: String): Intent =
             base(context, ACTION_PASSWORD_GET).putExtra(EXTRA_ITEM, itemId).putExtra(EXTRA_SITE, place)
 

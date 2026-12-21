@@ -1,8 +1,6 @@
 import SwiftUI
 import KeycoveCore
 
-/// What the editor holds while it is open: the form, what it was when it opened (to tell unsaved changes), the lists the
-/// form offers, and the work behind the buttons (load, switch kind, save, generate a key).
 @MainActor
 final class EditorModel: ObservableObject {
     @Published var form: ItemInput?
@@ -10,13 +8,10 @@ final class EditorModel: ObservableObject {
     @Published private(set) var original: ItemInput?
     @Published var loadError: String?
     @Published var error: String?
-    /// The field `error` is about (`title`, `totp`, `card.expiry`, `field.<n>`…), marked on the form; nil when the
-    /// error is not one field's.
+    /// The field `error` refers to (`title`, `totp`, `card.expiry`, `field.<n>`…), or nil.
     @Published private(set) var problemKey: String?
     @Published var busy = false
-    /// A key is being generated.
     @Published var working = false
-    /// The title the card number filled in; it follows the number until it is typed over.
     @Published var autoTitle: String?
 
     let fieldKinds = KeycoveCore.fieldKinds()
@@ -29,19 +24,17 @@ final class EditorModel: ObservableObject {
         return Self.tidied(form) != Self.tidied(original)
     }
 
-    /// What saving keeps of the form (the core's rule: addresses split, tags cleaned, a card number's digits, empty own
-    /// fields dropped), to compare two forms.
+    /// Normalized as saving would (core rule), to compare forms.
     private static func tidied(_ input: ItemInput) -> ItemInput {
         (try? KeycoveCore.tidyItem(input: input)) ?? input
     }
 
-    /// `tag`: a new item started from a tag's list carries it from the start (part of what it opened as, so leaving
-    /// untouched asks nothing). `favorite`: a new item started from Favorites starts as one, the same way.
+    /// `tag` and `favorite` are part of the initial state, so leaving untouched asks nothing.
     func load(
         id: String?, kind: String?, site: String? = nil, tag: String? = nil, favorite: Bool = false, session: Session
     ) async {
         guard form == nil else { return }
-        // Every tag in use with the levels above it (`Work` for `Work/Servers`), so a parent can be picked too.
+        // Includes ancestors (`Work` for `Work/Servers`) so a parent can be picked.
         knownTags = ((try? KeycoveCore.tagTree()) ?? []).map(\.path)
         do {
             let start = try await session.work { () -> ItemInput in
@@ -49,7 +42,6 @@ final class EditorModel: ObservableObject {
                 if let id {
                     made = try KeycoveCore.itemFull(id: id).input
                 } else if let site {
-                    // Another account for a site: its name and the address its logins use.
                     made = try KeycoveCore.newItemForSite(site: site)
                 } else {
                     made = try KeycoveCore.newItem(kind: kind ?? "login")
@@ -75,7 +67,6 @@ final class EditorModel: ObservableObject {
         problemKey = nil
     }
 
-    /// Changes what a new item is, keeping what carries over (the core decides what does).
     func switchKind(_ next: String) {
         guard let current = form, current.kind != next else { return }
         let clean = original.map { Self.tidied($0) == Self.tidied(current) } ?? false
@@ -87,15 +78,14 @@ final class EditorModel: ObservableObject {
         error = nil
     }
 
-    /// Saves; returns the saved item's id, or nil with `error` set. The core checks the whole form (the person's own
-    /// fields too) and fails with the words to show; the field it fails on is marked (`problemKey`). Saving also gives a
-    /// login without an icon the one another login on its site has (the core does it, no network).
+    /// Returns the saved id, or nil with `error` and `problemKey` set by the core's validation.
+    /// Also gives an icon-less login its site's icon (core-side, no network).
     func save(session: Session) async -> String? {
         guard let toSave = form else { return nil }
         error = nil
         problemKey = nil
         busy = true
-        // Off the main thread: checking an SSH key's passphrase derives a key, which takes a moment.
+        // Off the main thread: checking an SSH key's passphrase derives a key.
         let problem = try? await session.work { () throws -> FormProblem? in
             try KeycoveCore.itemProblem(input: toSave)
         }
@@ -119,7 +109,7 @@ final class EditorModel: ObservableObject {
         }
     }
 
-    /// Makes an SSH key pair into the form (`kind`: `ed25519` or `post_quantum`).
+    /// `kind`: `ed25519` or `post_quantum`.
     func generateSshKey(kind: String, session: Session) async {
         guard let current = form else { return }
         working = true

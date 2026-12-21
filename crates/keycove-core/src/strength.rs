@@ -1,12 +1,5 @@
-//! Password strength, estimated from the patterns people actually use.
-//!
-//! A plain "length × character pool" count rates `Galatasaray1905!` as very strong. This
-//! estimator charges what an attacker's guessing tools would: common passwords and words cost a
-//! few bits each, years and keyboard walks are cheap, repeats and sequences nearly free. Only
-//! random-looking characters earn the full pool rate.
-//!
-//! It works on a wiped scratch copy of the password and keeps no other copies (unlike zxcvbn,
-//! which stores substrings in ordinary strings).
+//! Password strength estimated from real patterns (words, years, walks, repeats), not pool size.
+//! Works on a wiped scratch copy and keeps no other copies, unlike zxcvbn.
 
 use keycove_i18n::{t, tr};
 use zeroize::Zeroizing;
@@ -24,7 +17,7 @@ pub enum Strength {
 pub struct Estimate {
     pub bits: f64,
     pub strength: Strength,
-    /// The whole password (give or take digits and symbols at the end) is a well-known one.
+    /// The whole password (give or take trailing digits and symbols) is well known.
     pub common: bool,
 }
 
@@ -39,8 +32,7 @@ impl Estimate {
         (self.bits / 100.).clamp(0.05, 1.) as f32
     }
 
-    /// What every app shows for a typed password: [`Strength::label`], except "Very common" for a
-    /// very weak one that is a well-known password.
+    /// [`Strength::label`], or "Very common" for a very weak well-known password.
     pub fn label(&self) -> &'static str {
         match self.strength {
             Strength::VeryWeak if self.common => t("Very common"),
@@ -120,8 +112,7 @@ fn adjacent_on_keyboard(a: char, b: char) -> bool {
     })
 }
 
-/// What a word of [`COMMON`] is, judged from the list's own text (never the password's): a
-/// keyboard walk, a run of digits, one character repeated, or an ordinary word.
+/// Kind of a [`COMMON`] word, judged from the list's text, never the password's.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum WordKind {
     Plain,
@@ -143,7 +134,6 @@ fn word_kind(word: &str) -> WordKind {
     }
 }
 
-/// The common words found, by [`WordKind`].
 #[derive(Default)]
 struct Words {
     plain: usize,
@@ -208,36 +198,32 @@ fn cover_years(chars: &[char], covered: &mut [bool]) -> usize {
     years
 }
 
-/// How a character was charged in [`examine`]'s pass.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Charge {
-    /// Not charged here: inside a common word or a year.
+    /// Inside a common word or a year.
     Covered,
-    /// Random-looking: the full pool rate.
+    /// Charged the full pool rate.
     Fresh,
-    /// The same as the one before.
     Repeat,
-    /// One after (or before) the one before: `abc`, `321`.
+    /// `abc`, `321`.
     Sequence,
-    /// Next to the one before on a keyboard row: `qwe`, `asdf`.
+    /// Keyboard row neighbours: `qwe`, `asdf`.
     Walk,
 }
 
-/// What [`examine`] noticed on the way, for [`analyze`]'s findings: counts and flags only, no
-/// part of the password.
+/// Counts and flags only, never part of the password.
 #[derive(Default)]
 struct Signals {
     chars: usize,
     words: Words,
     years: usize,
-    /// The longest runs of characters charged as each pattern (`aaa` is a repeat run of 2: the
-    /// first `a` is fresh).
+    /// Longest runs per pattern (`aaa` is a repeat run of 2: the first `a` is fresh).
     repeat_run: usize,
     sequence_run: usize,
     walk_run: usize,
-    /// Of lowercase, uppercase, digits and other characters, how many kinds appear.
+    /// How many of lowercase, uppercase, digits and other appear.
     kinds: usize,
-    /// A capital first and none after, with lowercase letters after it.
+    /// Capital first, none after, lowercase present.
     first_capital_only: bool,
     /// Letters, then digits or symbols only after the last of them.
     tail_only: bool,
@@ -353,37 +339,26 @@ pub fn estimate(password: &str) -> Estimate {
     examine(password).0
 }
 
-// ---- Why a password is weak ----
-
 /// Fewer characters than this gets [`Finding::Short`].
 pub const SHORT_BELOW: usize = 12;
 
 /// [`analyze`] gives at most this many findings, the most important first.
 pub const MAX_FINDINGS: usize = 4;
 
-/// A reason a typed password is easier to guess than it looks, with what to do about it.
-/// Declared most important first: [`analyze`] lists them in this order.
+/// Why a typed password is easier to guess than it looks. Declared most important first.
+/// The last three (style) are only flagged on passwords that aren't strong anyway.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Finding {
-    /// The whole password is a well-known one ([`Estimate::common`]).
     Common,
-    /// Fewer than [`SHORT_BELOW`] characters.
     Short,
-    /// Contains a word guessing lists try.
     CommonWord,
-    /// Contains a year (1900–2039).
+    /// 1900–2039.
     Year,
-    /// Contains a keyboard walk: `qwerty`, `asdf`.
     KeyboardWalk,
-    /// Contains a sequence: `abc`, `123`, `987`.
     Sequence,
-    /// Contains a character repeated: `aaa`.
     Repeats,
-    /// Only one kind of character (and not strong anyway).
     OneKind,
-    /// A capital letter at the start and nowhere else (and not strong anyway).
     PredictableCaps,
-    /// Digits or symbols only at the end (and not strong anyway).
     EndingDigitsSymbols,
 }
 
@@ -401,8 +376,6 @@ impl Finding {
         Finding::EndingDigitsSymbols,
     ];
 
-    /// `common`, `short`, `common_word`, `year`, `keyboard_walk`, `sequence`, `repeats`,
-    /// `one_kind`, `predictable_caps`, `ending_digits_symbols`.
     pub fn key(self) -> &'static str {
         match self {
             Finding::Common => "common",
@@ -418,7 +391,7 @@ impl Finding {
         }
     }
 
-    /// One short line saying what is wrong and what to do, in the language in use.
+    /// One short localized line: what is wrong and what to do.
     pub fn message(self) -> String {
         match self {
             Finding::Common => t("One of the most common passwords: it’s guessed almost at once.").to_owned(),
@@ -435,24 +408,20 @@ impl Finding {
     }
 }
 
-/// A typed password's [`Estimate`] and why it is weak.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Analysis {
-    /// The same as [`estimate`] gives.
     pub estimate: Estimate,
-    /// At most [`MAX_FINDINGS`], most important first; none for a strong random password.
+    /// At most [`MAX_FINDINGS`], most important first.
     pub findings: Vec<Finding>,
 }
 
 impl Analysis {
-    /// [`crack_times_of_bits`] for the estimate's bits.
     pub fn crack_times(&self) -> CrackTimes {
         self.estimate.crack_times()
     }
 }
 
-/// [`estimate`], with the findings that explain it. Works on the same wiped scratch copies and
-/// keeps no part of the password.
+/// [`estimate`] plus findings. Keeps no part of the password.
 pub fn analyze(password: &str) -> Analysis {
     let (estimate, signals) = examine(password);
     let mut findings = Vec::new();
@@ -463,8 +432,7 @@ pub fn analyze(password: &str) -> Analysis {
         let words = |count: usize| !common && count > 0;
         // Advice on style only for a password that isn't strong anyway.
         let style = estimate.strength < Strength::Strong;
-        // Patterns of three characters (`abc`, `qwe`, `aaa`) in a weak one; of four in a strong
-        // one, where three turn up by chance in a few random passwords out of a hundred.
+        // Runs of 3 in weak passwords; 4 in strong ones, where 3 turn up by chance in a few percent.
         let run = |longest: usize| longest >= if style { 2 } else { 3 };
         let found = [
             (Finding::Common, common),
@@ -483,27 +451,19 @@ pub fn analyze(password: &str) -> Analysis {
     Analysis { estimate, findings }
 }
 
-// ---- How long guessing would take ----
-
 /// Guesses a second against a login page without a lockout.
 pub const ONLINE_GUESSES_PER_SECOND: f64 = 10.;
 
-/// Guesses a second against a leaked database whose passwords are stored with a slow hash
-/// (bcrypt, scrypt, Argon2).
+/// Guesses a second on a leak with a slow hash (bcrypt, scrypt, Argon2).
 pub const OFFLINE_SLOW_GUESSES_PER_SECOND: f64 = 1e4;
 
-/// Guesses a second against a leaked database whose passwords are stored with a fast hash
-/// (MD5, SHA-1), on a rig of GPUs.
+/// Guesses a second on a leak with a fast hash (MD5, SHA-1) on a GPU rig.
 pub const OFFLINE_FAST_GUESSES_PER_SECOND: f64 = 1e10;
 
-/// Who is guessing, and how fast.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Scenario {
-    /// [`ONLINE_GUESSES_PER_SECOND`].
     Online,
-    /// [`OFFLINE_SLOW_GUESSES_PER_SECOND`].
     OfflineSlow,
-    /// [`OFFLINE_FAST_GUESSES_PER_SECOND`].
     OfflineFast,
 }
 
@@ -518,7 +478,6 @@ impl Scenario {
         }
     }
 
-    /// `online`, `offline_slow`, `offline_fast`.
     pub fn key(self) -> &'static str {
         match self {
             Scenario::Online => "online",
@@ -527,7 +486,7 @@ impl Scenario {
         }
     }
 
-    /// "Online attack (10 guesses/s)", "Leaked database, slow hash"…, in the language in use.
+    /// Localized, e.g. "Online attack (10 guesses/s)".
     pub fn label(self) -> &'static str {
         match self {
             Scenario::Online => t("Online attack (10 guesses/s)"),
@@ -537,7 +496,7 @@ impl Scenario {
     }
 }
 
-/// Seconds to find a password on average (half the guesses), per [`Scenario`].
+/// Average seconds to find a password (half the guesses), per [`Scenario`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CrackTimes {
     pub online: f64,
@@ -555,8 +514,7 @@ impl CrackTimes {
     }
 }
 
-/// The crack times of a password worth `bits` (an [`Estimate`]'s, or a generator's entropy):
-/// on average 2^(bits − 1) guesses, at least one.
+/// 2^(bits − 1) guesses on average, at least one.
 pub fn crack_times_of_bits(bits: f64) -> CrackTimes {
     let guesses = 2f64.powf(bits.max(1.) - 1.);
     let at = |scenario: Scenario| guesses / scenario.guesses_per_second();
@@ -568,7 +526,6 @@ pub fn crack_times_of_bits(bits: f64) -> CrackTimes {
 }
 
 impl Estimate {
-    /// [`crack_times_of_bits`] for these bits.
     pub fn crack_times(&self) -> CrackTimes {
         crack_times_of_bits(self.bits)
     }
@@ -582,9 +539,8 @@ const MONTH: f64 = YEAR / 12.;
 /// From this many years on, [`crack_time_text`] says "centuries".
 pub const CENTURIES_FROM_YEARS: f64 = 1000.;
 
-/// A crack time in words, in the language in use: "instantly" under a second, then whole
-/// seconds, minutes, hours, days, months and years (rounded down), "centuries" from
-/// [`CENTURIES_FROM_YEARS`] on.
+/// Localized: "instantly" under a second, then whole units rounded down, "centuries" from
+/// [`CENTURIES_FROM_YEARS`].
 pub fn crack_time_text(seconds: f64) -> String {
     // NaN reads as "instantly", infinity as "centuries".
     if seconds.is_nan() || seconds < 1. {
@@ -609,7 +565,6 @@ pub fn crack_time_text(seconds: f64) -> String {
 }
 
 impl Strength {
-    /// "Very strong" … "Very weak", in the language in use.
     pub fn label(self) -> &'static str {
         match self {
             Strength::VeryStrong => t("Very strong"),
@@ -620,17 +575,13 @@ impl Strength {
         }
     }
 
-    /// `very_weak`, `weak`, `fair`, `strong`, `very_strong`.
     pub fn key(self) -> &'static str {
         ["very_weak", "weak", "fair", "strong", "very_strong"][self as usize]
     }
 }
 
-// ---- The generator's meter ----
-
-/// How strong passwords from the generator's settings are, from their entropy (they are random,
-/// so the bits are the whole story): 100 bits and up very strong, 70 strong, 50 fair, below
-/// that weak (never "very weak": the generator makes nothing shorter than 4).
+/// Generator strength from entropy: 100+ bits very strong, 70 strong, 50 fair, else weak
+/// (never "very weak": the generator makes nothing shorter than 4).
 pub fn rating_of_bits(bits: f64) -> Strength {
     match bits {
         bits if bits >= 100. => Strength::VeryStrong,
@@ -640,41 +591,31 @@ pub fn rating_of_bits(bits: f64) -> Strength {
     }
 }
 
-/// How full the generator's meter is (0.05 – 1.0): full at 100 bits, where "very strong"
-/// starts, as [`Estimate::fraction`] fills for a typed password. The desktop and the browser
-/// extension used to fill it at 128 bits, the phones at 100.
+/// Generator meter fill (0.05–1.0), full at 100 bits where "very strong" starts.
 pub fn meter_of_bits(bits: f64) -> f32 {
     (bits / 100.).clamp(0.05, 1.) as f32
 }
 
-// ---- New master and section passwords ----
-
-/// The shortest master password a person may choose, in characters (Unicode scalar values, as
-/// Rust counts them; not UTF-16 units, not graphemes). Existing vaults with shorter ones still
-/// unlock: only a new or changed password is checked.
+/// In Unicode scalar values, not UTF-16 units or graphemes. Only new or changed passwords are
+/// checked; existing shorter ones still unlock.
 pub const MIN_MASTER_CHARS: usize = 10;
 
-/// The shortest protected-section password.
 pub const MIN_SECTION_CHARS: usize = 8;
 
 /// A password-only vault (no Secret Key) needs a master password at least this strong.
 pub const PASSWORD_ONLY_MIN: Strength = Strength::Fair;
 
-/// Why a new password can't be taken, first problem first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PasswordProblem {
-    /// Fewer than `min` characters.
     TooShort { min: usize },
-    /// A password-only vault's master password below [`PASSWORD_ONLY_MIN`].
+    /// Password-only vault below [`PASSWORD_ONLY_MIN`].
     TooWeak,
-    /// The confirmation differs.
     Mismatch,
-    /// A section password equal to the master password: the second lock would open with the first.
+    /// The second lock would open with the first.
     SameAsMaster,
 }
 
 impl PasswordProblem {
-    /// `too_short`, `too_weak`, `mismatch`, `same_as_master`.
     pub fn key(self) -> &'static str {
         match self {
             Self::TooShort { .. } => "too_short",
@@ -684,7 +625,6 @@ impl PasswordProblem {
         }
     }
 
-    /// What to show, in the language in use.
     pub fn message(self) -> String {
         match self {
             Self::TooShort { min } if min == MIN_SECTION_CHARS => t("Your section password must be at least 8 characters long.").to_owned(),
@@ -704,14 +644,13 @@ impl std::fmt::Display for PasswordProblem {
 
 impl std::error::Error for PasswordProblem {}
 
-/// The characters of a password typed as bytes; text that is not UTF-8 counts its bytes.
+/// Non-UTF-8 text counts bytes.
 fn char_count(password: &[u8]) -> usize {
     std::str::from_utf8(password).map_or(password.len(), |text| text.chars().count())
 }
 
-/// What is wrong with a master password the person chose, the confirmation aside: under
-/// [`MIN_MASTER_CHARS`], or for a `password_only` vault below [`PASSWORD_ONLY_MIN`] (text that
-/// is not UTF-8 counts as too weak there).
+/// Under [`MIN_MASTER_CHARS`], or below [`PASSWORD_ONLY_MIN`] for a password-only vault
+/// (non-UTF-8 counts as too weak there). The confirmation is not checked.
 pub fn new_master_problem(password: &[u8], password_only: bool) -> Option<PasswordProblem> {
     if char_count(password) < MIN_MASTER_CHARS {
         return Some(PasswordProblem::TooShort { min: MIN_MASTER_CHARS });
@@ -722,8 +661,7 @@ pub fn new_master_problem(password: &[u8], password_only: bool) -> Option<Passwo
     None
 }
 
-/// The rule for a new master password, as every app's setup and "change master password" ask
-/// it: long enough, strong enough for a password-only vault, typed the same twice.
+/// Long enough, strong enough for a password-only vault, typed the same twice.
 pub fn check_new_master(password: &[u8], confirm: &[u8], password_only: bool) -> Result<(), PasswordProblem> {
     if let Some(problem) = new_master_problem(password, password_only) {
         return Err(problem);
@@ -734,9 +672,8 @@ pub fn check_new_master(password: &[u8], confirm: &[u8], password_only: bool) ->
     Ok(())
 }
 
-/// The rule for a new protected-section password: [`MIN_SECTION_CHARS`], typed the same twice.
-/// (That it differs from the master password needs the vault: see
-/// [`crate::UnlockedVault::new_section_password`].)
+/// [`MIN_SECTION_CHARS`], typed the same twice. Differing from the master password is checked by
+/// [`crate::UnlockedVault::new_section_password`].
 pub fn check_new_section(password: &[u8], confirm: &[u8]) -> Result<(), PasswordProblem> {
     if char_count(password) < MIN_SECTION_CHARS {
         return Err(PasswordProblem::TooShort { min: MIN_SECTION_CHARS });

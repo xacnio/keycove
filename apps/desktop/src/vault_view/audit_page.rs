@@ -1,7 +1,4 @@
-//! Security audit page. The overview sorts every saved password into at risk (seen in
-//! breaches), weak, reused and strong; each group opens as a list of its logins, with a way to
-//! change the password on the site, ignore the login or move it to the trash. Items whose
-//! renewal reminder is due, or soon, have a list of their own.
+//! Security audit: passwords grouped into breached, weak, reused and strong, plus due renewals.
 
 use keycove_i18n::{t, tr};
 use super::{Category, VaultView, item_badge};
@@ -34,7 +31,7 @@ impl Group {
         }
     }
 
-    /// The problem whose discovery date the list shows; `None` shows when the password changed.
+    /// The finding whose date the list shows; `None` shows the password change date.
     fn finding(self) -> Option<Finding> {
         match self {
             Group::AtRisk => Some(Finding::Breached),
@@ -80,26 +77,25 @@ impl Group {
 enum Sort {
     #[default]
     Name,
-    /// Newest discovery first; for strong passwords, the oldest change first.
+    /// Newest discovery first; for strong passwords, oldest change first.
     Date,
 }
 
 #[derive(Default)]
 pub(super) struct State {
     report: Option<Report>,
-    /// The group whose list is open; the overview when `None`.
+    /// Open group; `None` is the overview.
     open: Option<Group>,
     sort: Sort,
     about: bool,
     error: Option<SharedString>,
-    /// Found by the last breach check; kept until the vault locks.
+    /// Last breach check results; kept until the vault locks.
     breached: Option<Vec<(ItemId, u64)>>,
     checking: bool,
-    /// Bumped when the vault locks, so a check still running drops its answer.
+    /// Bumped on lock so a running check drops its answer.
     run: u64,
-    /// The items whose reminder is due or due within a week, soonest first.
+    /// Reminders due now or within a week, soonest first.
     renewals: Vec<(ItemId, Renewal)>,
-    /// Their list is open in place of the overview.
     renewals_open: bool,
 }
 
@@ -115,7 +111,7 @@ impl VaultView {
                 if let Some(breached) = &self.audit_page.breached {
                     report.apply_breaches(breached.iter().copied());
                 }
-                // A date that can't be written now is written by the next scan.
+                // If stamping fails now, the next scan writes it.
                 let _ = audit::stamp_findings(vault, &report, breach_checked, now);
                 self.audit_page.report = Some(report);
                 self.audit_page.error = None;
@@ -126,12 +122,10 @@ impl VaultView {
         cx.notify();
     }
 
-    /// The reminders' list open (a renewal notification was clicked), or the overview.
     pub(super) fn audit_page_renewals_open(&mut self, open: bool) {
         self.audit_page.renewals_open = open;
     }
 
-    /// The reminders due now or within a week, for their section.
     pub(super) fn load_renewals(&mut self) {
         let Some(vault) = self.vault.as_ref() else {
             return;
@@ -143,8 +137,8 @@ impl VaultView {
             .collect();
     }
 
-    /// Asks Have I Been Pwned about every login password, sending only the first five hex
-    /// digits of each SHA-1. Runs only when the user presses the button.
+    /// Have I Been Pwned k-anonymity check: only the first five hex digits of each SHA-1 are sent.
+    /// Runs only on button press.
     fn check_breaches(&mut self, cx: &mut Context<Self>) {
         if self.audit_page.checking {
             return;
@@ -171,7 +165,7 @@ impl VaultView {
                 .spawn(async move { keycove_drive::pwned::counts(&digests) })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                // The vault locked meanwhile: the answer belongs to nobody now.
+                // The vault locked meanwhile: drop the answer.
                 if this.audit_page.run != run {
                     return;
                 }
@@ -197,7 +191,7 @@ impl VaultView {
         .detach();
     }
 
-    /// Demo screens only: made-up breach answers for the first two logins, and `open` shown.
+    /// Demo only: fake breach answers for the first two logins, with `open` shown.
     pub(super) fn demo_audit(&mut self, open: Option<&str>, cx: &mut Context<Self>) {
         let ids: Vec<ItemId> = self.audit_page.report.iter().flat_map(|report| report.items.iter().map(|(id, _)| *id)).take(2).collect();
         self.audit_page.breached = Some(ids.into_iter().zip([52_331, 3]).collect());
@@ -210,7 +204,7 @@ impl VaultView {
         self.run_audit(cx);
     }
 
-    /// Forgets the report and the breach answers; a check still running drops its answer.
+    /// Forgets the report and breach answers; a running check drops its answer.
     pub(super) fn forget_audit(&mut self) {
         let run = self.audit_page.run + 1;
         self.audit_page = State { run, ..State::default() };
@@ -229,7 +223,7 @@ impl VaultView {
         self.run_audit(cx);
     }
 
-    /// Copies a login's username or password, opened only for this.
+    /// Copies a login's username or password, decrypting only for this.
     fn copy_from_audit(&mut self, id: ItemId, password: bool, cx: &mut Context<Self>) {
         let Some(vault) = self.vault.as_mut() else {
             return;
@@ -243,7 +237,7 @@ impl VaultView {
             return;
         };
         let what = if password { t("Password") } else { t("Username") };
-        // The password is cleared from the clipboard again; the username is no secret.
+        // Passwords get cleared from the clipboard; the username is not secret.
         self.copy_for(Some(id), text.expose(), what, password, cx);
     }
 
@@ -357,7 +351,6 @@ impl VaultView {
             .into_any_element()
     }
 
-    /// How many reminders are due (or soon); opens their list.
     fn renewal_card(&self, cx: &mut Context<Self>) -> AnyElement {
         let renewals = &self.audit_page.renewals;
         let count = renewals.len();
@@ -380,7 +373,6 @@ impl VaultView {
             .into_any_element()
     }
 
-    /// The items whose reminder is due or soon, each with the way to mark it renewed.
     fn renewal_list(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(vault) = self.vault.as_ref() else {
             return div().into_any_element();
@@ -697,7 +689,7 @@ impl VaultView {
         let vault = self.vault.as_ref()?;
         let entry = vault.entry(id)?;
         let overview = &entry.overview;
-        // Opened only for the one login whose password is on show.
+        // Decrypted only for the login being revealed.
         let revealed = self
             .revealed
             .as_ref()
@@ -758,7 +750,7 @@ impl VaultView {
                     .child(t("Change on site"))
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
-                        // The well-known address sites send on to their own change-password page.
+                        // Well-known change-password URL (RFC 8615).
                         cx.open_url(&format!("https://{host}/.well-known/change-password"));
                     })
             }))
@@ -874,7 +866,6 @@ impl VaultView {
     }
 }
 
-/// A small icon button for a table row.
 fn small_button(id: String, glyph: &'static str) -> gpui::Stateful<gpui::Div> {
     div()
         .id(SharedString::from(id))
@@ -889,7 +880,7 @@ fn small_button(id: String, glyph: &'static str) -> gpui::Stateful<gpui::Div> {
         .child(icon(glyph, DIM, 12.))
 }
 
-/// A group's card: its colour fading in from the left over the panel.
+/// Group card: its colour fading in from the left.
 fn card_shell(id: SharedString, color: u32) -> gpui::Stateful<gpui::Div> {
     panel()
         .id(id)
@@ -900,7 +891,7 @@ fn card_shell(id: SharedString, color: u32) -> gpui::Stateful<gpui::Div> {
         .flex()
         .items_center()
         .gap(px(14.))
-        // Fainter on the light theme, where a strong tint turns muddy.
+        // Fainter on the light theme, where strong tints turn muddy.
         .bg(linear_gradient(
             90.,
             linear_color_stop(alpha(color, if theme::is_light() { 0.16 } else { 0.28 }), 0.),
@@ -927,7 +918,7 @@ fn card_text(glyph: &'static str, color: u32, count: String, label: &'static str
         .child(div().text_size(px(12.5)).line_height(px(18.)).text_color(rgb(DIM)).child(explain))
 }
 
-/// A date as people here write it: `28.05.2024`, or `2024-05-28` in English.
+/// `28.05.2024` in Turkish, `2024-05-28` in English.
 fn short_date(ms: i64) -> String {
     let iso = keycove_core::export::date_text(ms, 0);
     match keycove_i18n::current() {
@@ -940,7 +931,6 @@ fn short_date(ms: i64) -> String {
     }
 }
 
-/// `1234567` → `1.234.567`.
 pub(crate) fn thousands(value: u64) -> String {
     let digits = value.to_string();
     let mut out = String::new();

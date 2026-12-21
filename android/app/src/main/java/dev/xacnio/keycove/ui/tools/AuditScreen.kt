@@ -95,7 +95,7 @@ import kotlinx.coroutines.withContext
 
 private enum class Filter { All, Breached, Weak, Reused, Missing2fa, Old, Renewal }
 
-/** The filter's key in the library (`auditFilters()`): `all`, `breached`, `weak`, `reused`, `missing_2fa`, `old`, `renewal`. */
+/** The library's filter key (`auditFilters()`). */
 private val Filter.key: String
     get() = when (this) {
         Filter.All -> "all"
@@ -107,10 +107,10 @@ private val Filter.key: String
         Filter.Renewal -> "renewal"
     }
 
-/** Whether the filter lists this issue row, by the library's rule (the reminders have their own section, not issue rows). */
+/** Renewal reminders have their own section, not issue rows. */
 private fun Filter.keeps(issue: AuditIssue): Boolean = auditIssueMatches(key, issue)
 
-/** A finding's first-seen stamp (Unix ms) as a date the person reads. */
+/** First-seen stamp (Unix ms) as a date. */
 private fun foundDate(millis: Long): String =
     java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(millis))
 
@@ -120,10 +120,7 @@ private fun scoreColor(level: String): Color = when (level) {
     else -> Palette.Danger
 }
 
-/**
- * The security check: weak, reused, old, breached passwords; logins without 2FA. [startOnRenewals] opens
- * it on the reminders due (a renewal notification's tap).
- */
+/** [startOnRenewals] opens on the due reminders (a renewal notification's tap). */
 @Composable
 fun AuditScreen(onBack: () -> Unit, onOpen: (String) -> Unit, startOnRenewals: Boolean = false) {
     val context = LocalContext.current
@@ -139,7 +136,7 @@ fun AuditScreen(onBack: () -> Unit, onOpen: (String) -> Unit, startOnRenewals: B
     var total by remember { mutableIntStateOf(0) }
     var filterName by rememberSaveable { mutableStateOf((if (startOnRenewals) Filter.Renewal else Filter.All).name) }
     val filter = Filter.valueOf(filterName)
-    // The reminders due now or within a week, soonest first (read off the main thread: it opens secrets).
+    // Due now or within a week, soonest first. Off the main thread: it reads secrets.
     var renewalsDue by remember { mutableStateOf<List<RenewalItem>>(emptyList()) }
     var renewalVersion by remember { mutableIntStateOf(0) }
     LaunchedEffect(items, renewalVersion) {
@@ -170,8 +167,7 @@ fun AuditScreen(onBack: () -> Unit, onOpen: (String) -> Unit, startOnRenewals: B
     suspend fun scan() {
         scanning = true
         try {
-            // The last breach check's ranges, which the library keeps for this vault while the
-            // app runs, so a rescan (after fixing an item) does not lose them.
+            // Breach ranges the library keeps for the session, so a rescan doesn't lose them.
             report = Session.work { securityAudit(auditBreaches()) }
             error = null
         } catch (failed: KeycoveException) {
@@ -183,7 +179,6 @@ fun AuditScreen(onBack: () -> Unit, onOpen: (String) -> Unit, startOnRenewals: B
 
     val ignoredText = stringResource(R.string.tools_audit_ignored_toast)
     val unignoredText = stringResource(R.string.tools_audit_unignored_toast)
-    /** Sets a login aside in the audit (or brings its warnings back), then scans again. */
     fun setIgnored(id: String, ignored: Boolean) {
         scope.launch {
             try {
@@ -205,8 +200,7 @@ fun AuditScreen(onBack: () -> Unit, onOpen: (String) -> Unit, startOnRenewals: B
         total = 0
         scope.launch {
             try {
-                // The library asks Have I Been Pwned (a few ranges at a time); it reports from
-                // its own threads. Not on the vault's thread: the vault is free meanwhile.
+                // The library queries HIBP in batches from its own threads, not the vault's.
                 fun counted(done: Int, all: Int) {
                     progress = done
                     total = all
@@ -223,7 +217,7 @@ fun AuditScreen(onBack: () -> Unit, onOpen: (String) -> Unit, startOnRenewals: B
             } catch (failed: kotlinx.coroutines.CancellationException) {
                 throw failed
             } catch (failed: Exception) {
-                // No network, a refused request, or no permission to go online.
+                // No network, a refused request, or no internet permission.
                 error = breachFailed.format(failed.message ?: failed.javaClass.simpleName)
             } finally {
                 checking = false
@@ -231,7 +225,7 @@ fun AuditScreen(onBack: () -> Unit, onOpen: (String) -> Unit, startOnRenewals: B
         }
     }
 
-    // Again whenever the list changes: an item fixed from here comes back corrected.
+    // Rescan on change so items fixed from here update.
     LaunchedEffect(items) { scan() }
 
     if (asking) {
@@ -313,7 +307,7 @@ fun AuditScreen(onBack: () -> Unit, onOpen: (String) -> Unit, startOnRenewals: B
                     }
                 }
             }
-            // The logins set aside: left out of the findings and the score, until brought back.
+            // Ignored logins are left out of the findings and the score.
             if (filter == Filter.All && shown.ignored.isNotEmpty()) {
                 item(key = "ignored") {
                     Column(Modifier.padding(start = 4.dp, end = 4.dp, top = 14.dp, bottom = 2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -412,7 +406,6 @@ private fun ScoreCard(report: AuditReport) {
 
 private class TileSpec(val filter: Filter, val icon: ImageVector, val count: Int, val label: Int)
 
-/** The issue kinds as compact tiles, two to a row; a tap filters the list to one kind. */
 @Composable
 private fun Tiles(report: AuditReport, renewalsDue: Int, selected: Filter, onPick: (Filter) -> Unit) {
     val tiles = buildList {
@@ -468,7 +461,6 @@ private fun Tile(tile: TileSpec, on: Boolean, modifier: Modifier, onClick: () ->
     }
 }
 
-/** An item whose reminder is due (danger) or due within a week (warn): opens it, or marks it renewed. */
 @Composable
 private fun RenewalRow(due: RenewalItem, onMark: () -> Unit, onClick: () -> Unit) {
     val item = due.item
@@ -505,7 +497,6 @@ private fun RenewalRow(due: RenewalItem, onMark: () -> Unit, onClick: () -> Unit
     }
 }
 
-/** A login the audit leaves alone: opens it, or turns its warnings back on. */
 @Composable
 private fun IgnoredRow(item: Item, onUnignore: () -> Unit, onClick: () -> Unit) {
     Row(
@@ -539,7 +530,6 @@ private fun IgnoredRow(item: Item, onUnignore: () -> Unit, onClick: () -> Unit) 
 private fun IssueRow(issue: AuditIssue, onIgnore: () -> Unit, onClick: () -> Unit) {
     val item = issue.item
     val shape = RoundedCornerShape(14.dp)
-    // The findings on one line, the serious ones tinted, no badges.
     val breached = issue.breached?.let { stringResource(R.string.tools_audit_chip_breached, NumberFormat.getIntegerInstance().format(it.toLong())) }
     val weak = issue.weak?.let { stringResource(if (it.toInt() == 0) R.string.strength_very_weak else R.string.strength_weak) }
     val reused = issue.reusedWith.toInt().takeIf { it > 0 }?.let { pluralStringResource(R.plurals.tools_audit_chip_reused, it, it) }
@@ -577,7 +567,7 @@ private fun IssueRow(issue: AuditIssue, onIgnore: () -> Unit, onClick: () -> Uni
                 Text(item.subtitle, color = Palette.Dim, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Text(findings, style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            // When the library first saw the problem (the earliest finding still there).
+            // Earliest finding still present.
             val since = listOfNotNull(issue.breachedSince, issue.weakSince, issue.reusedSince).filter { it > 0 }.minOrNull()
             if (since != null) {
                 Text(

@@ -1,23 +1,16 @@
 import SwiftUI
 import KeycoveCore
 
-// Tags as a tree under home's categories: `Work/Servers` sits under `Work`, a tag's list takes in the tags under it, and a
-// tag can be renamed (the ones under it move along) or deleted. (Android's `home/Categories.kt`, the desktop's sidebar.)
-
-/// Which tags with tags under them are folded, as the core keeps them for each profile (sealed with the vault key, next to
-/// the vault: `foldedTags`). Open until folded, as on every app. Read once per profile and kept here while the vault is
-/// open (`clear` when it locks).
+/// Folded tags per profile, kept by the core sealed with the vault key (`foldedTags`). Open until folded.
+/// Cached while unlocked; `clear` on lock.
 enum HomeTagFold {
-    /// What this iPhone kept before the core did: the folded tags in plain text (by lowercase path), for each profile. Moved
-    /// into the core's list once, then deleted.
+    /// Legacy plain-text folded tags, moved into the core once, then deleted.
     private static var key: String { Shared.scoped("home_tags_folded") }
-    /// What older builds kept: the open tags (closed until opened). It means nothing now and goes.
+    /// Legacy key for open tags; obsolete, deleted.
     private static let oldName = "home_tags_open"
 
-    /// The profile and its folded tags, as last read or written.
     private static var cache: (profile: String, folded: [String])?
 
-    /// The folded tags of the profile in use; empty while the vault is locked.
     static func read() -> [String] {
         let profile = Shared.profileId
         if let kept = cache, kept.profile == profile { return kept.folded }
@@ -32,33 +25,29 @@ enum HomeTagFold {
         return folded
     }
 
-    /// The list as the core just returned it (after a toggle, a rename or a delete).
     static func keep(_ folded: [String]) {
         cache = (profile: Shared.profileId, folded: folded)
     }
 
-    /// Reads the core's list again on the next `read` (a tag was renamed or deleted: the core moved its folds along).
+    /// After a rename or delete the core moved the folds; re-read.
     static func reload() -> [String] {
         cache = nil
         return read()
     }
 
-    /// The vault locked or another profile is in use: nothing of the list stays in memory.
     static func clear() {
         cache = nil
     }
 
-    /// Forgets what a profile being removed had folded on this iPhone before the core kept it (never the one in use; the
-    /// core's list goes with the profile's folder).
+    /// Legacy plain-text folds of a removed profile (the core's list goes with its folder).
     static func forget(profile id: String) {
         Shared.defaults.removeObject(forKey: Shared.scoped("home_tags_folded", profile: id))
         Shared.defaults.removeObject(forKey: Shared.scoped(oldName, profile: id))
     }
 }
 
-/// A tag's icon (`TagNode.icon`, `tagIcon`: one of the library's `tagIconIds`) as an SF Symbol: the same set on every app
-/// (Android's Material icons, the desktop's drawings). No icon, or an id a newer build knows: the tag glyph. (All of these
-/// are in iOS 15's symbols.)
+/// Tag icon id (`tagIconIds`) to SF Symbol, same set on every app. Unknown or none: the tag glyph.
+/// All exist in iOS 15.
 func tagIconSymbol(_ id: String?) -> String {
     switch id ?? "" {
     case "star": return "star"
@@ -103,32 +92,23 @@ func tagIconSymbol(_ id: String?) -> String {
     }
 }
 
-/// The colours a tag's icon can be drawn in (`TagNode.color`, `tagColor`: an id of the library's `tagColors`), each with a
-/// shade for the dark theme and one for the light, as on every app. No colour, or an id a newer build knows: the icon's usual
-/// colour.
+/// Tag colours (`tagColors`) with dark and light shades. Unknown or none: the icon's usual colour.
 enum TagTint {
-    /// Each colour's shades by its id, read once (they never change; the names are read where the picker shows them, in the
-    /// language the library started with).
     private static let shades: [String: (dark: UInt32, light: UInt32)] = Dictionary(
         KeycoveCore.tagColors().map { ($0.id, (dark: $0.dark, light: $0.light)) },
         uniquingKeysWith: { first, _ in first }
     )
 
-    /// The colour `id` stands for, in the shade of the theme in use (`ThemeFlag`, as `Palette`'s colours); nil: the icon's
-    /// usual colour.
     static func color(_ id: String?) -> Color? {
         guard let id, !id.isEmpty, let shade = shades[id] else { return nil }
         return Color(rgb: ThemeFlag.light ? shade.light : shade.dark)
     }
 
-    /// The colour of the tag at `path` (`tagColor`), as `color`.
     static func of(path: String) -> Color? {
         color(KeycoveCore.tagColor(path: path))
     }
 }
 
-/// A tag's icon changed (here, or another device's came with a sync): home's tags are read from the library again and
-/// drawn with it. The views showing tags observe it.
 @MainActor
 final class HomeTagIcons: ObservableObject {
     static let shared = HomeTagIcons()
@@ -140,25 +120,20 @@ final class HomeTagIcons: ObservableObject {
     }
 }
 
-/// The tags as rows, indented by level, each with how many items it holds (those under it included). A tag with tags under
-/// it opens and closes with its chevron; holding a tag offers Rename, Icon and Delete.
 @MainActor
 struct HomeTagTree: View {
     let nodes: [TagNode]
-    /// The open category, to mark its tag.
     let selected: String?
     let onPick: (String) -> Void
-    /// "New tag inside" a tag: the new-tag sheet, its name started with the tag's path and a slash.
     var onNew: ((String) -> Void)?
     @State private var folded: [String] = HomeTagFold.read()
     @State private var renaming: TagNode?
     @State private var deleting: TagNode?
     @State private var iconing: TagNode?
 
-    /// The folded paths in lowercase, to look a row up in any case.
     private var foldedKeys: Set<String> { Set(folded.map { $0.lowercased() }) }
 
-    /// The nodes to draw: those with no folded tag above them (the library's rule, `shownTags`).
+    /// Nodes with no folded ancestor (core `shownTags`).
     private var shown: [TagNode] {
         KeycoveCore.shownTags(nodes: nodes, folded: folded)
     }
@@ -230,10 +205,10 @@ struct HomeTagTree: View {
     private func rename(_ node: TagNode, to name: String) {
         do {
             _ = try KeycoveCore.renameTag(from: node.path, to: name)
-            // The core moved the folds along (the tag and those under it); the open category follows here.
+            // The core moved the folds; the open category follows here.
             folded = HomeTagFold.reload()
             HomeTagMove.post(from: node.path, to: KeycoveCore.cleanTag(tag: name))
-            // A tag no item has (made on its own) moves with no item changing: the tags are read again all the same.
+            // A tag no item has moves with no item changing: re-read anyway.
             HomeTagIcons.shared.changed()
             Session.shared.reload()
             Toaster.shared.show(L("tag_renamed"))
@@ -242,7 +217,7 @@ struct HomeTagTree: View {
         }
     }
 
-    /// Gives the tag `icon` (nil: the tag glyph again), kept in the vault and synced; only this tag's, not those under it.
+    /// nil restores the tag glyph. Synced; subtags keep theirs.
     private func setIcon(_ node: TagNode, _ icon: String?) {
         do {
             try KeycoveCore.setTagIcon(path: node.path, icon: icon)
@@ -253,8 +228,6 @@ struct HomeTagTree: View {
         }
     }
 
-    /// Draws the tag's icon in `color` (an id of `tagColors`; nil: its usual colour), kept in the vault and synced; only this
-    /// tag's, not those under it.
     private func setColor(_ node: TagNode, _ color: String?) {
         do {
             try KeycoveCore.setTagColor(path: node.path, color: color)
@@ -268,7 +241,7 @@ struct HomeTagTree: View {
     private func delete(_ node: TagNode) {
         do {
             _ = try KeycoveCore.deleteTag(tag: node.path)
-            // Its folds went with it (the core's); an open category on it shows All.
+            // Its folds went with it; an open category on it shows All.
             folded = HomeTagFold.reload()
             HomeTagMove.post(from: node.path, to: "")
             HomeTagIcons.shared.changed()
@@ -280,17 +253,14 @@ struct HomeTagTree: View {
     }
 }
 
-/// A tag was renamed or deleted: an open list of it (a pushed category, an iPad's detail column) follows.
 enum HomeTagMove {
     static let name = Notification.Name("dev.xacnio.keycove.tagMoved")
 
-    /// `to` is the tag's new path, empty when it was deleted.
     static func post(from: String, to: String) {
         NotificationCenter.default.post(name: name, object: nil, userInfo: ["from": from, "to": to])
     }
 
-    /// Where the open `category` goes after `note`, by the core's rule (`movedTagPath`): a tag category on the moved tag or
-    /// under it moves along (deleted: All); any other stays.
+    /// Core rule (`movedTagPath`): categories on or under the moved tag follow (deleted: All).
     static func category(_ category: String, after note: Notification) -> String {
         guard let open = HomeCategory.tagOf(category),
               let from = note.userInfo?["from"] as? String,
@@ -299,12 +269,10 @@ enum HomeTagMove {
     }
 }
 
-/// One tag of the tree: a low row of glass, as home's category tiles, stepped in by its level. Its icon starts the row
-/// (so the icons line up), the fold's chevron ends it.
 private struct HomeTagRow: View {
     let node: TagNode
     let open: Bool
-    /// Some tag in the tree has a fold: a row without one keeps its room at the end, so the counts line up.
+    /// Rows without a fold keep its room so counts line up.
     let foldRoom: Bool
     let selected: Bool
     let onToggle: () -> Void
@@ -318,7 +286,6 @@ private struct HomeTagRow: View {
                 HStack(spacing: 10) {
                     Image(systemName: tagIconSymbol(node.icon))
                         .font(.system(size: 17))
-                        // Its own colour if it has one, chosen or not.
                         .foregroundStyle(TagTint.color(node.color) ?? (selected ? look.accentText : Palette.dim))
                         .frame(width: 22)
                     Text(node.name)
@@ -356,20 +323,17 @@ private struct HomeTagRow: View {
         .glass(shape, tint: selected ? look.accent : nil)
         .overlay(shape.strokeBorder(selected ? look.accent.opacity(0.55) : Color.clear, lineWidth: 1))
         .contentShape(shape)
-        // Each level a step in, as the desktop's sidebar draws it.
         .padding(.leading, CGFloat(min(node.depth, 6)) * 18)
     }
 }
 
-/// A tag's name typed (or picked from those in use): renaming a tag, or the tag to add to the chosen items. Takes paths
-/// (`Work/Servers`).
+/// Takes paths (`Work/Servers`). Renames a tag or adds one to the chosen items.
 @MainActor
 struct HomeTagNameSheet: View {
     let title: String
     let start: String
     var note: String?
     let button: String
-    /// Tags in use to pick from, narrowed by what is typed.
     var suggestions: [String] = []
     let onSave: (String) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -425,20 +389,15 @@ struct HomeTagNameSheet: View {
     }
 }
 
-/// A tag's icon picked from the library's set (`tagIconIds`), as a grid: the one it has ringed in the accent (the tag glyph
-/// when it has none). Default, or the tag glyph, takes it back to none. Above it the icon's colour (`tagColors`), kept as soon
-/// as it is tapped and the sheet left open, so an icon can be picked in it next. Only this tag's: the tags under it keep
-/// theirs.
+/// Icon grid (`tagIconIds`) with a colour row (`tagColors`); a colour applies on tap, sheet stays open.
+/// Default or the tag glyph resets to none. Subtags keep theirs.
 @MainActor
 struct HomeTagIconSheet: View {
     let tag: String
-    /// The icon it has; nil: none (the tag glyph).
     let current: String?
     let onPick: (String?) -> Void
-    /// A colour tapped (nil: Default, the icon's usual colour).
     let onColor: (String?) -> Void
     @Environment(\.dismiss) private var dismiss
-    /// The colour it has, as tapped here; nil: none.
     @State private var color: String?
 
     init(
@@ -455,7 +414,6 @@ struct HomeTagIconSheet: View {
         _color = State(initialValue: currentColor)
     }
 
-    /// The cell to ring: the tag glyph stands for none.
     private var chosen: String {
         guard let current, !current.isEmpty else { return HomeTagIconGrid.defaultId }
         return current
@@ -502,7 +460,7 @@ struct HomeTagIconSheet: View {
         .preferredColorScheme(Palette.scheme)
     }
 
-    /// The tag glyph is no icon: it is kept as none, as Default does.
+    /// The tag glyph is stored as none, like Default.
     private func choose(_ id: String?) {
         let next = id == HomeTagIconGrid.defaultId ? nil : id
         dismiss()
@@ -510,20 +468,14 @@ struct HomeTagIconSheet: View {
     }
 }
 
-/// The library's tag icons (`tagIconIds`) as a grid of cells, `chosen` ringed in the accent: the icon picker's and the new
-/// tag sheet's.
 @MainActor
 struct HomeTagIconGrid: View {
-    /// The cell to ring (`defaultId`, the tag glyph, for none).
     let chosen: String
-    /// The colour chosen for the icon (`TagTint`), to see the icons in it; nil: their usual colours.
     var tint: Color? = nil
     let onChoose: (String) -> Void
     @Environment(\.look) private var look
 
-    /// The set, in the order every app shows it (the tag glyph, the default, first).
     static let ids: [String] = KeycoveCore.tagIconIds()
-    /// The tag glyph: no icon of its own.
     static let defaultId = "tag"
 
     var body: some View {
@@ -555,16 +507,11 @@ struct HomeTagIconGrid: View {
     }
 }
 
-/// The colours a tag's icon can take (`tagColors`, in the order every app shows them) as a row of round swatches after
-/// Default (none: the icon's usual colour), each in the shade of the theme in use; the chosen one ringed, with a check. The
-/// icon picker's and the new tag sheet's.
 @MainActor
 struct HomeTagColorRow: View {
-    /// The colour chosen (an id of `tagColors`); nil or empty: Default.
     let chosen: String?
     let onChoose: (String?) -> Void
 
-    /// The palette with its names in the library's language, read with the view.
     private let colors: [TagColor] = KeycoveCore.tagColors()
 
     var body: some View {
@@ -580,7 +527,6 @@ struct HomeTagColorRow: View {
         }
     }
 
-    /// One colour as a circle (Default: an empty one, struck through), ringed with a check when it is the chosen one.
     private func swatch(_ color: TagColor?, label: String, on: Bool) -> some View {
         let fill = color.map { Color(rgb: ThemeFlag.light ? $0.light : $0.dark) }
         return Button { onChoose(color?.id) } label: {
@@ -597,7 +543,7 @@ struct HomeTagColorRow: View {
                     }
                 }
                 if on {
-                    // Dark on the light shades of the dark theme, white on the deep ones of the light theme.
+                    // Dark on the dark theme's light shades, white on the light theme's deep ones.
                     Image(systemName: "checkmark")
                         .font(.system(size: 13, weight: .bold))
                         .foregroundStyle(fill == nil ? Palette.text : (ThemeFlag.light ? Color.white : Color.black))
@@ -616,7 +562,7 @@ struct HomeTagColorRow: View {
     }
 }
 
-/// The tags' heading with a + to make a new tag: there even before any tag is, so the first one can be made with no item.
+/// Shown even with no tags so the first one can be made without an item.
 struct HomeTagsHeader: View {
     let onNew: () -> Void
     @Environment(\.look) private var look
@@ -639,20 +585,17 @@ struct HomeTagsHeader: View {
     }
 }
 
-/// "New tag": a name (a path makes a tag under another, `Work/Servers`), an icon if wanted, Create. The tag stays with no
-/// item until it is deleted (the core's `createTag`, synced). A name already in use stays on the sheet with a line under the
-/// field; made, the sheet closes and `onMade` gets the tag's path.
+/// Names may be paths (`Work/Servers`). The tag persists without items until deleted (core `createTag`).
+/// A name in use keeps the sheet open with a note; `onMade` gets the path.
 @MainActor
 struct HomeNewTagSheet: View {
-    /// What the name starts as: empty, or a tag's path and a slash ("New tag inside").
     let start: String
     let onMade: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var icon = HomeTagIconGrid.defaultId
-    /// The icon's colour (an id of `tagColors`); nil: its usual colour.
     @State private var color: String?
-    /// The core said no to the name typed: it is a tag already (or the vault holds as many made tags as it keeps).
+    /// Rejected by the core: exists already, or the made-tag limit is reached.
     @State private var exists = false
 
     private var clean: String { KeycoveCore.cleanTag(tag: name) }
@@ -691,7 +634,6 @@ struct HomeNewTagSheet: View {
         .sheetLook([.large], background: Palette.background)
         .preferredColorScheme(Palette.scheme)
         .onAppear { if name.isEmpty { name = start } }
-        // Another name typed: the line about the last one goes.
         .onChangeCompat(of: name) { _, _ in exists = false }
     }
 
@@ -709,7 +651,7 @@ struct HomeNewTagSheet: View {
             exists = true
             return
         }
-        // The tag is made; an icon or a colour that fails to keep doesn't undo it.
+        // The tag exists now; a failed icon or colour save doesn't undo it.
         if icon != HomeTagIconGrid.defaultId {
             do {
                 try KeycoveCore.setTagIcon(path: tag, icon: icon)
@@ -729,12 +671,8 @@ struct HomeNewTagSheet: View {
     }
 }
 
-/// A tag's list with nothing in it (a tag made on its own, or its last item moved on): a word to say so and Add item, which
-/// asks for a new item carrying the tag or items already in the vault to give it (`HomeTagPickSheet`).
 struct HomeEmptyTag: View {
-    /// The tag's icon.
     let symbol: String
-    /// The colour chosen for the tag's icon (`TagTint`); nil: the accent.
     var tint: Color? = nil
     let onAdd: () -> Void
     @Environment(\.look) private var look
@@ -763,7 +701,6 @@ struct HomeEmptyTag: View {
         }
         .padding(.horizontal, 20).padding(.vertical, 24)
         .frame(maxWidth: .infinity)
-        // A pane of glass, so the words read on any backdrop.
         .glass(RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
         .padding(.horizontal, 4)
         .padding(.top, 48)
@@ -772,10 +709,8 @@ struct HomeEmptyTag: View {
     }
 }
 
-/// A tag's Add item › Choose existing: the vault's items (not those in the trash, the archive or a locked section) to give
-/// the tag, searched and put together by site as the lists are. A group's check chooses all its logins (a dash when only
-/// some are); its row opens it. Items that have the tag already stay checked and can't be chosen. Add to tag gives the tag
-/// to the chosen ones (the library's `bulkApply`, synced as every change is) and closes.
+/// Eligible items (not trashed, archived or in a locked section), grouped by site. Already tagged
+/// items stay checked and disabled. Add to tag runs `bulkApply` (synced) and closes.
 @MainActor
 struct HomeTagPickSheet: View {
     let tag: String
@@ -784,10 +719,8 @@ struct HomeTagPickSheet: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage(HomeSiteGrouping.key, store: Shared.defaults) private var groupSites = true
     @State private var query = ""
-    /// What the list is filtered by: the query, a moment after the typing stops.
     @State private var filter = ""
     @State private var chosen: Set<String> = []
-    /// The site groups turned from how they start: closed, or open while searching.
     @State private var turned: Set<String> = []
     @State private var working = false
 
@@ -798,7 +731,6 @@ struct HomeTagPickSheet: View {
             items: session.all, category: HomeCategory.all, filter: filter, sort: HomeCategory.sort, cardFilter: .all,
             layout: .sites, groupSites: groupSites
         ))
-        // The items in the tag's list already: the tag itself, or one under it.
         let tagged = Set(list.shown.filter { !$0.tags.isEmpty && KeycoveCore.hasTag(tags: $0.tags, filter: tag) }.map(\.id))
         StackNavigation {
             List {
@@ -827,7 +759,6 @@ struct HomeTagPickSheet: View {
             .safeAreaInset(edge: .bottom) { footer }
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: L("search_hint"))
-            // The list filters once typing pauses; an emptied field shows everything at once.
             .task(id: query) {
                 if !query.trimmingCharacters(in: .whitespaces).isEmpty {
                     try? await Task.sleep(nanoseconds: 150_000_000)
@@ -835,7 +766,6 @@ struct HomeTagPickSheet: View {
                 }
                 filter = query
             }
-            // Each search starts with its groups open, the list with them closed.
             .onChangeCompat(of: filter) { _, _ in turned = [] }
             .toolbar {
                 ToolbarItem(placement: .principal) {
@@ -854,7 +784,6 @@ struct HomeTagPickSheet: View {
         .preferredColorScheme(Palette.scheme)
     }
 
-    /// One item: its check at the end; one that has the tag already is checked, dimmed and can't be chosen.
     private func itemRow(_ item: Item, tagged: Bool, site: String? = nil) -> some View {
         let on = tagged || chosen.contains(item.id)
         return HomeItemRow(
@@ -874,8 +803,6 @@ struct HomeTagPickSheet: View {
         .homeRowInsets(leading: site == nil ? 8 : 30)
     }
 
-    /// A site with more than one login: a tap opens or closes it; its check chooses (or lets go of) every login of it that
-    /// can be chosen.
     private func siteRow(site: String, name: String, logins: [Item], tagged: Set<String>, open: Bool) -> some View {
         let free = logins.map(\.id).filter { !tagged.contains($0) }
         let on = logins.filter { tagged.contains($0.id) || chosen.contains($0.id) }.count
@@ -918,7 +845,6 @@ struct HomeTagPickSheet: View {
         .homeRowInsets()
     }
 
-    /// Add to tag (N), over the bottom of the list.
     private var footer: some View {
         PrimaryButton(title: Lp("tag_pick_add", chosen.count), busy: working, enabled: !chosen.isEmpty, action: add)
             .padding(.horizontal, 16)
@@ -927,7 +853,6 @@ struct HomeTagPickSheet: View {
             .background(Palette.background.opacity(0.92).ignoresSafeArea(edges: .bottom))
     }
 
-    /// An item in or out; a group all in, or all out when every one of it was in.
     private func toggle(_ ids: [String]) {
         guard !ids.isEmpty else { return }
         if ids.allSatisfy(chosen.contains) {
@@ -937,8 +862,6 @@ struct HomeTagPickSheet: View {
         }
     }
 
-    /// Gives the tag to the chosen items still in the vault (off the main thread: it writes the vault), says to how many,
-    /// and closes.
     private func add() {
         let ids = session.all.map(\.id).filter(chosen.contains)
         let tag = self.tag

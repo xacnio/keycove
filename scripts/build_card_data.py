@@ -156,9 +156,8 @@ def main():
         network = NETWORKS.get(row["brand"].split("/")[0].strip(), 0)
         ranges.append((start, end, (1, end - start), intern(issuer), intern(tier(category)), network, kind, flags))
 
-    # Flatten: every 8-digit prefix belongs to the best range covering it. Between two breakpoints
-    # the set of covering ranges does not change, and the heap top (after dropping ranges that
-    # ended) is the best of them.
+    # Flatten: each 8-digit prefix gets its best covering range. Between breakpoints the covering set
+    # is constant, so the heap top (after popping ended ranges) is the best.
     points = sorted({r[0] for r in ranges} | {r[1] + 1 for r in ranges})
     ranges.sort(key=lambda r: r[0])
     segments = []

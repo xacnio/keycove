@@ -1,11 +1,11 @@
-//! Sync through the FFI: a store and a look written outside Rust, as the apps write theirs.
+//! Sync through the FFI with a store and look implemented outside Rust.
 
 use super::serial;
 use crate::*;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-/// An account kept in memory, standing in for the iPhone's CloudKit store.
+/// In-memory account standing in for the iPhone's CloudKit store.
 #[derive(Default)]
 struct Account {
     files: Mutex<BTreeMap<String, (String, Vec<u8>)>>,
@@ -116,12 +116,12 @@ fn syncs_the_held_vault_through_a_foreign_store() {
     let again = engine.round_report(vec!["not an id".into()]);
     assert!(again.error.is_none() && again.conflict.is_empty() && !again.run_again_now && again.last_sync.is_some());
     assert_eq!((again.next_in, again.devices), (Some(180), Some(0)));
-    // The active profile's name and colour go up as the vault's label, the name masked.
+    // The profile name (masked) and colour go up as the vault label.
     engine.set_profile_label(Some("Kişisel".into()), Some(0x7C5CFF));
     assert!(engine.round_report(Vec::new()).error.is_none());
     assert!(account.files.lock().unwrap().contains_key(&format!("kc-{vault}-label.kclabel")));
 
-    // A change goes up before the lock, with the vault locked by then.
+    // A change uploads before lock, with the vault locked by then.
     let state = engine.state();
     assert!(engine.clone().prepare_flush().unwrap().is_none());
     save_login(LoginInput {
@@ -140,7 +140,7 @@ fn syncs_the_held_vault_through_a_foreign_store() {
     lock();
     pending.send().unwrap();
     assert!(matches!(engine.round(), Err(SyncError::Locked)));
-    // The report says nothing for a vault that locked during the round.
+    // No error for a vault that locked during the round.
     let locked = engine.round_report(Vec::new());
     assert!(locked.error.is_none() && !locked.needs_sign_in && !locked.reload);
     assert_eq!(sync_error_text(SyncError::Cancelled), "");

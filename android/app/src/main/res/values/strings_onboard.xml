@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The first-run "get ready" screen after setup, and its row in Settings › General (all platforms share these). -->
+<!-- First-run "get ready" screen and its Settings row (shared by all platforms). -->
 <resources>
-    <!-- Shared with the iPhone (which codes against these keys). -->
+    <!-- iOS uses these keys too. -->
     <string name="onboard_set_up">Set up</string>
     <string name="onboard_on">On</string>
     <string name="onboard_not_now">Not now</string>
@@ -9,7 +9,7 @@
     <string name="onboard_reopen">Get Keycove ready</string>
     <string name="onboard_autofill_title">Autofill</string>
     <string name="onboard_notify_title">Reminders</string>
-    <!-- The step-by-step wizard (shared with the iPhone). -->
+    <!-- Wizard (shared with iOS) -->
     <string name="onboard_welcome_title">Let’s get Keycove ready</string>
     <string name="onboard_welcome_text">A few short steps so Keycove can fill your passwords everywhere. Each one is optional: skip what you don’t want and change it later in Settings.</string>
     <string name="onboard_start">Get started</string>
@@ -23,8 +23,8 @@
     <string name="onboard_notify_point_1">A heads-up when a password or card is due for renewal</string>
     <string name="onboard_notify_point_2">Nothing else: no ads, no marketing</string>
     <string name="onboard_demo_notify">Time to renew your example.com password</string>
-    <!-- Android's wizard pages (titles: onboard_autofill_title, floating_button, passkey_section; the
-         passkey sheet's title is passkey_sign_in_title). -->
+    <!-- Android wizard pages. Titles: onboard_autofill_title, floating_button, passkey_section,
+         passkey_sign_in_title. -->
     <string name="onboard_autofill_point_1">Suggests your logins right above the keyboard, in apps and browsers</string>
     <string name="onboard_autofill_point_2">One tap fills in the username and password</string>
     <string name="onboard_autofill_point_3">Offers to save new logins to your vault</string>
@@ -33,8 +33,8 @@
     <string name="onboard_floating_point_3">Uses accessibility only to find sign-in fields, and only on this phone</string>
     <string name="onboard_passkeys_point_1">Sign in with the passkeys in your vault, in apps and browsers</string>
     <string name="onboard_passkeys_point_2">New passkeys you create are saved to your Keycove vault</string>
-    <!-- Android's: the disclosure and consent Google Play asks for before Android's accessibility settings
-         (Features.A11Y_DISCLOSURE_VERSION goes up whenever this text changes). "Not now" is onboard_not_now. -->
+    <!-- Accessibility disclosure required by Google Play. Bump Features.A11Y_DISCLOSURE_VERSION
+         whenever this text changes. "Not now" is onboard_not_now. -->
     <string name="a11y_disclosure_title">Accessibility access for the floating button</string>
     <string name="a11y_disclosure_text">The floating button uses Android’s accessibility service. With it, Keycove reads the text fields on your screen and the name of the app or website you’re in, only to find sign-in fields and fill your passwords.\n\nNothing it reads is sent off this phone, and Keycove doesn’t collect or share it. It never fills anything unless you tap the floating button.\n\nYou can turn it off at any time in Android’s accessibility settings.</string>
     <string name="a11y_disclosure_agree">Agree and continue</string>

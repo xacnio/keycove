@@ -1,8 +1,5 @@
-//! SSH keys kept in the vault: reading what a pasted private key is, making new ones, and
-//! answering SSH clients as their agent.
-//!
-//! Private keys arrive as text (OpenSSH's own format, or the older PEM RSA ones) and leave this
-//! crate only as signatures. Nothing here touches the disk or the network.
+//! SSH keys in the vault: inspect, generate, and serve as an agent. Private keys leave this crate
+//! only as signatures; no disk or network access.
 
 use keycove_i18n::t;
 pub mod agent;
@@ -41,22 +38,19 @@ impl std::fmt::Display for KeyError {
 
 impl std::error::Error for KeyError {}
 
-/// What a private key is, shown with it and kept beside it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyInfo {
     /// "ED25519", "RSA 4096", "ECDSA P-256".
     pub kind: String,
     /// `SHA256:…`, as `ssh-keygen -l` prints it.
     pub fingerprint: String,
-    /// The line for `authorized_keys`: `ssh-ed25519 AAAA… comment`.
+    /// `ssh-ed25519 AAAA… comment`.
     pub public_key: String,
     pub comment: String,
-    /// Protected by a passphrase.
     pub encrypted: bool,
 }
 
-/// Reads a pasted private key. An OpenSSH key shows its public half even while encrypted; the
-/// passphrase, when given, is checked.
+/// OpenSSH keys show their public half even while encrypted. A given passphrase is checked.
 pub fn inspect(private_key: &str, passphrase: Option<&str>) -> Result<KeyInfo, KeyError> {
     let passphrase = passphrase.filter(|passphrase| !passphrase.is_empty());
     match read(private_key)? {
@@ -86,15 +80,12 @@ pub fn inspect(private_key: &str, passphrase: Option<&str>) -> Result<KeyInfo, K
 
 const HYBRID_KIND: &str = "ML-DSA-44 + ED25519";
 
-/// A private key ready to sign.
 #[derive(Debug)]
 pub(crate) enum Unlocked {
     Classic(Box<PrivateKey>),
-    /// ML-DSA-44 and Ed25519 together, post-quantum.
     Hybrid(hybrid::Keypair),
 }
 
-/// The private key ready to sign: decrypted with the passphrase when it needs one.
 pub(crate) fn unlock(private_key: &str, passphrase: Option<&str>) -> Result<Unlocked, KeyError> {
     let passphrase = passphrase.filter(|passphrase| !passphrase.is_empty());
     match read(private_key)? {
@@ -144,12 +135,11 @@ fn read(private_key: &str) -> Result<Read, KeyError> {
     Err(KeyError::NotAKey)
 }
 
-/// `SHA256:…`, as `ssh-keygen -l` prints it.
 fn fingerprint(blob: &[u8]) -> String {
     format!("SHA256:{}", Base64Unpadded::encode_string(&Sha256::digest(blob)))
 }
 
-/// The `authorized_keys` line: `type base64 comment`.
+/// `type base64 comment`.
 fn authorized_key(kind: &str, blob: &[u8], comment: &str) -> String {
     let mut line = format!("{kind} {}", Base64::encode_string(blob));
     if !comment.is_empty() {
@@ -182,22 +172,19 @@ fn kind_name(public: &PublicKey) -> String {
     }
 }
 
-/// The kinds of key Keycove makes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NewKey {
     Ed25519,
-    /// ML-DSA-44 with Ed25519 (`ssh-mldsa44-ed25519`): safe against quantum computers too, but
-    /// only OpenSSH 10.6 and later know it.
+    /// Requires OpenSSH 10.6 or later.
     PostQuantum,
 }
 
-/// The comment a new key gets from its item's title: the title trimmed, `keycove` when blank.
+/// Trimmed title, or `keycove` when blank.
 pub fn comment_for(title: &str) -> String {
     let title = title.trim();
     if title.is_empty() { "keycove".to_owned() } else { title.to_owned() }
 }
 
-/// A new key, in OpenSSH's format, protected by `passphrase` when one is given.
 pub fn generate(kind: NewKey, comment: &str, passphrase: Option<&str>) -> Result<(Zeroizing<String>, KeyInfo), KeyError> {
     let passphrase = passphrase.filter(|passphrase| !passphrase.is_empty());
     if kind == NewKey::PostQuantum {
@@ -225,7 +212,7 @@ pub fn generate(kind: NewKey, comment: &str, passphrase: Option<&str>) -> Result
     Ok((text, KeyInfo { encrypted: key.is_encrypted(), ..info }))
 }
 
-/// The public key in the agent protocol's wire form, from its `authorized_keys` line.
+/// From an `authorized_keys` line.
 pub fn public_blob(public_key: &str) -> Option<Vec<u8>> {
     if let Ok(key) = PublicKey::from_openssh(public_key.trim()) {
         return key.to_bytes().ok();
@@ -337,7 +324,7 @@ mod tests {
     #[test]
     fn the_experimental_name_is_explained() {
         let (private, _) = generate(NewKey::PostQuantum, "", None).unwrap();
-        // Rename the key type in the public half, as OpenSSH 10.4 wrote it.
+        // Rename the key type as OpenSSH 10.4 wrote it.
         let file = container::read(&private).unwrap();
         let mut blob = Vec::new();
         container::put_string(&mut blob, hybrid::OLD_NAME.as_bytes());

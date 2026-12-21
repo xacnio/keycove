@@ -1,16 +1,10 @@
-//! Tells the system which logins, passkeys and authenticator codes Keycove has (macOS), so Safari
-//! and apps suggest them: in password fields, for passkey sign-ins and in one-time code fields.
-//! Picking one calls Keycove's AutoFill extension for it. Only sites, names and ids go to the
-//! system's store, never a password, key or code. Safari reads codes from this store alone: a
-//! provider with nothing in it is never asked for a code. What goes there is the rule every app
-//! shares (`keycove_core::matching::system_identities`): never an item of a locked protected
-//! section, the trash or the archive; web addresses only, each site (registrable domain) once.
+//! Publishes logins, passkeys and codes to macOS's credential identity store (no secrets).
+//! Safari asks a provider for codes only if this store has some.
 
 use keycove_core::UnlockedVault;
 use keycove_core::matching::SystemIdentity;
 
-/// What the store holds, cheaply: changes when an item is added, edited, trashed or removed, and
-/// when a protected section opens or locks.
+/// Changes when an item is added, edited, trashed or removed, or a protected section toggles.
 pub fn fingerprint(vault: &UnlockedVault) -> (usize, i64, usize) {
     let entries = vault.entries();
     let newest = entries.iter().map(|entry| entry.overview.updated_at).max().unwrap_or(0);
@@ -18,7 +12,7 @@ pub fn fingerprint(vault: &UnlockedVault) -> (usize, i64, usize) {
     (entries.len(), newest, locked)
 }
 
-/// Replaces what the system knows with `identities`, in the background.
+/// Replaces the system store with `identities`, in the background.
 #[cfg(target_os = "macos")]
 pub fn replace(identities: Vec<SystemIdentity>) {
     let _ = std::thread::Builder::new()
@@ -39,23 +33,20 @@ mod platform {
     #[link(name = "AuthenticationServices", kind = "framework")]
     unsafe extern "C" {}
 
-    /// `ASCredentialServiceIdentifierTypeDomain`.
     const DOMAIN: isize = 0;
 
-    /// An autoreleased NSString.
     unsafe fn string(text: &str) -> *mut Object {
         let text = std::ffi::CString::new(text.replace('\0', "")).unwrap_or_default();
         // SAFETY: a valid C string for the duration of the call.
         unsafe { msg_send![class!(NSString), stringWithUTF8String: text.as_ptr()] }
     }
 
-    /// An autoreleased NSData.
     unsafe fn data(bytes: &[u8]) -> *mut Object {
         // SAFETY: the bytes are copied by NSData.
         unsafe { msg_send![class!(NSData), dataWithBytes: bytes.as_ptr() length: bytes.len()] }
     }
 
-    /// A retained ASCredentialServiceIdentifier for a domain.
+    /// Retained; the caller releases it.
     unsafe fn service(site: &str) -> *mut Object {
         // SAFETY: plain Objective-C allocation; the caller releases it.
         unsafe {
@@ -66,15 +57,14 @@ mod platform {
 
     pub fn replace(identities: &[Identity]) {
         objc::rc::autoreleasepool(|| {
-            // SAFETY: Objective-C calls on AuthenticationServices objects made here; every object made
-            // with alloc is released after the array (which retains it) has it.
+            // SAFETY: AuthenticationServices calls; each alloc'd object is released once the array
+            // retains it.
             unsafe {
                 let store: *mut Object = msg_send![class!(ASCredentialIdentityStore), sharedStore];
                 if store.is_null() {
                     return;
                 }
-                // macOS 14 and later take passkeys (and, from 15, codes) in one list; before that only
-                // passwords.
+                // macOS 14+ takes passkeys (15+ codes) in one list; earlier only passwords.
                 let entries_api: BOOL = msg_send![store, respondsToSelector: sel!(replaceCredentialIdentityEntries:completion:)];
                 let entries_api = entries_api == objc::runtime::YES;
                 let codes = Class::get("ASOneTimeCodeCredentialIdentity");
@@ -119,7 +109,7 @@ mod platform {
                         let _: () = msg_send![made, release];
                     }
                 }
-                // The store keeps the block until it answers; nothing waits for that.
+                // The store keeps the block until it answers; nothing waits.
                 let done = ConcreteBlock::new(|_success: BOOL, _error: *mut Object| {}).copy();
                 let _: () = if entries_api {
                     msg_send![store, replaceCredentialIdentityEntries: list completion: &*done]

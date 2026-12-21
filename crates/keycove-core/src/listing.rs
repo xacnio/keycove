@@ -1,35 +1,5 @@
-//! The item lists every app shows: which items a category takes, what a search finds, the order
-//! they are listed in, and how many each category holds. One implementation, so a search or a
-//! category shows the same items on the desktop and on the phones.
-//!
-//! What it decided where the apps used to differ:
-//!
-//! * **Search** splits the query into words, and every word must be found (in any field, in any
-//!   order): `github work` finds the GitHub login tagged Work. The desktop used to look for the
-//!   whole query as one piece. Case is ignored, and so are the Turkish dotted and dotless i and
-//!   the common accents (`istanbul` finds `İstanbul`, `sifre` finds `Şifre`). It looks in the
-//!   title, the subtitle (username, card holder), every address, the tags, the apps the item is
-//!   linked to (on any platform, by id and by name) and a card's bank and network. Secrets and
-//!   notes are never searched: they are not decrypted for lists.
-//! * **Categories** ([`Category`]): the trash takes only trashed items, the archive only archived
-//!   ones (not trashed), and every other category only items that are neither. The
-//!   authenticator category takes every item with a one-time code and every authenticator item
-//!   (one whose code was taken off stays findable). A tag takes the items with that tag or one
-//!   under it (`Work` takes `Work/Servers`), case ignored.
-//! * **The protected section** while locked: its items have nothing to show and are never
-//!   listed. They are counted apart ([`Counts::locked`]) so the desktop can keep counting them
-//!   under their kind.
-//! * **Sorts** ([`Sort`]) are the union of the apps': last used, last changed, by name. Ties
-//!   always break the same way (by name, then by id), so a list never reshuffles between calls.
-//!   Inside a tag and in Favorites ([`Category::orderable`]) there is one more, the person's own
-//!   order ([`Sort::Custom`], synced per list: [`crate::vault::UnlockedVault::list_order`]): the
-//!   items they placed first, in their order,
-//!   then the ones not placed yet, last changed first ([`custom_order`]). A drag moves items
-//!   the same way on every app ([`move_in_order`]).
-//! * **The card filter** ([`CardFilter`]) narrows the cards category only; elsewhere it is
-//!   ignored.
-//! * **The category order** ([`everyday_order`], [`technical_order`]) is the desktop sidebar's,
-//!   now the phones' too.
+//! Item lists shared by every app: category membership, search, sort order and counts.
+//! Search needs every word, folded. Secrets and notes are never searched (not decrypted for lists).
 
 use keycove_i18n::t;
 use crate::ItemId;
@@ -40,7 +10,6 @@ use crate::vault::Entry;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
-/// What a list shows.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Category {
     All,
@@ -48,15 +17,14 @@ pub enum Category {
     Kind(ItemKind),
     /// Every item with a one-time code, and every authenticator item.
     Authenticator,
-    /// The items with this tag or one under it (`Work` takes `Work/Servers`).
+    /// Items with this tag or one under it (`Work` takes `Work/Servers`).
     Tag(String),
     Archive,
     Trash,
 }
 
 impl Category {
-    /// The key the apps keep it as (settings, routes, saved state): `all`, `fav`, `otp`,
-    /// `kind:<kind key>` (`kind:ssh_key`), `tag:<path>` (`tag:Work/Servers`), `archive`, `trash`.
+    /// Stored key: `all`, `fav`, `otp`, `kind:<kind key>`, `tag:<path>`, `archive`, `trash`.
     pub fn key(&self) -> String {
         match self {
             Category::All => "all".into(),
@@ -69,9 +37,7 @@ impl Category {
         }
     }
 
-    /// Reads a key back. Also takes the other spellings the apps have written: `favorites`,
-    /// `codes`, a bare kind key (`login`), and an empty key for All. `None` for anything else
-    /// (an app then shows All).
+    /// Also accepts `favorites`, `codes`, a bare kind key and "" for All. `None` otherwise.
     pub fn from_key(key: &str) -> Option<Category> {
         let key = key.trim();
         if let Some(kind) = key.strip_prefix("kind:") {
@@ -91,8 +57,7 @@ impl Category {
         })
     }
 
-    /// Whether the category takes this item. Says nothing of the protected section (see
-    /// [`list`]).
+    /// Ignores the protected section (see [`list`]).
     pub fn takes(&self, overview: &Overview) -> bool {
         match self {
             Category::Trash => overview.trashed,
@@ -107,14 +72,12 @@ impl Category {
         }
     }
 
-    /// Whether the list can be put in the person's own order ([`Sort::Custom`], dragging its
-    /// rows): Favorites and a tag's list. [`crate::vault::UnlockedVault::list_order`] has its order.
+    /// Favorites and tag lists can be dragged into a custom order ([`Sort::Custom`]).
     pub fn orderable(&self) -> bool {
         matches!(self, Category::Favorites | Category::Tag(_))
     }
 
-    /// The sorts the list offers: [`Sort::IN_TAG`] (with the custom order) when it is
-    /// [`Category::orderable`], else [`Sort::ALL`].
+    /// [`Sort::IN_TAG`] when [`Category::orderable`], else [`Sort::ALL`].
     pub fn sorts(&self) -> &'static [Sort] {
         if self.orderable() { &Sort::IN_TAG } else { &Sort::ALL }
     }
@@ -124,8 +87,7 @@ fn is_authenticator(overview: &Overview) -> bool {
     overview.has_totp || overview.kind == ItemKind::Authenticator
 }
 
-/// The everyday categories in the order every app lists them (the desktop sidebar's), after All
-/// and Favorites: logins, codes, passkeys, cards, identities, notes, files, other.
+/// Shared order, after All and Favorites.
 pub fn everyday_order() -> Vec<Category> {
     vec![
         Category::Kind(ItemKind::Login),
@@ -139,37 +101,30 @@ pub fn everyday_order() -> Vec<Category> {
     ]
 }
 
-/// The technical kinds' categories, in the order every app lists them ([`crate::kinds::TECHNICAL`]).
+/// Shared order ([`crate::kinds::TECHNICAL`]).
 pub fn technical_order() -> Vec<Category> {
     crate::kinds::TECHNICAL.into_iter().map(Category::Kind).collect()
 }
 
-/// The order a list is in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Sort {
-    /// Last used first (an item never used counts from its last change).
+    /// Last used first; never-used items count from their last change.
     #[default]
     Used,
-    /// Last changed first.
     Changed,
-    /// By title, A–Z, then by subtitle.
+    /// Title A–Z, then subtitle.
     Name,
-    /// The person's own order of a tag's items or of Favorites ([`custom_order`]): only in those
-    /// lists ([`Category::orderable`]), so not in [`Sort::ALL`] (see [`Sort::IN_TAG`]). [`list`]
-    /// alone has no order to go by and lists as [`Sort::Changed`] (where the items not placed
-    /// go); [`list_vault`] applies the list's.
+    /// User order in tags and Favorites ([`custom_order`]). [`list`] alone sorts it as
+    /// [`Sort::Changed`]; [`list_vault`] applies the saved order.
     Custom,
 }
 
 impl Sort {
-    /// The sorts every list offers.
     pub const ALL: [Sort; 3] = [Sort::Used, Sort::Changed, Sort::Name];
 
-    /// The sorts a tag's list and Favorites offer ([`Category::sorts`]): [`Sort::ALL`] and the
-    /// custom order.
+    /// [`Sort::ALL`] plus the custom order.
     pub const IN_TAG: [Sort; 4] = [Sort::Used, Sort::Changed, Sort::Name, Sort::Custom];
 
-    /// `used`, `changed`, `name`, `custom`: what the apps keep.
     pub fn key(self) -> &'static str {
         match self {
             Sort::Used => "used",
@@ -179,7 +134,7 @@ impl Sort {
         }
     }
 
-    /// Also takes the desktop's old names (`recent`). `None` for anything else.
+    /// Also accepts the desktop's legacy `recent`. `None` otherwise.
     pub fn from_key(key: &str) -> Option<Sort> {
         match key.trim() {
             "recent" => Some(Sort::Used),
@@ -197,23 +152,19 @@ impl Sort {
     }
 }
 
-/// Which cards the cards category shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum CardFilter {
     #[default]
     All,
-    /// Credit and charge cards.
     Credit,
-    /// Debit and prepaid cards.
     Debit,
-    /// Cards that exist only as numbers (no plastic).
+    /// Number-only cards, no plastic.
     Virtual,
 }
 
 impl CardFilter {
     pub const ALL: [CardFilter; 4] = [CardFilter::All, CardFilter::Credit, CardFilter::Debit, CardFilter::Virtual];
 
-    /// `all`, `credit`, `debit`, `virtual`.
     pub fn key(self) -> &'static str {
         match self {
             CardFilter::All => "all",
@@ -232,8 +183,7 @@ impl CardFilter {
         t(self.label_key())
     }
 
-    /// The English label, which stays the same in every language (the desktop uses it in
-    /// element ids).
+    /// English label, the same in every language (used in desktop element ids).
     pub fn label_key(self) -> &'static str {
         match self {
             CardFilter::All => "All",
@@ -243,8 +193,7 @@ impl CardFilter {
         }
     }
 
-    /// Whether the filter keeps this card. A card whose kind was never recorded is kept only
-    /// by All.
+    /// Cards with no recorded kind show only under All.
     pub fn keeps(self, overview: &Overview) -> bool {
         match self {
             CardFilter::All => true,
@@ -255,8 +204,7 @@ impl CardFilter {
     }
 }
 
-/// Text as search and the name sort compare it: lowercase, with the Turkish dotted and dotless
-/// i and the common accents folded (`İ`, `ı`, `I` → `i`; `ş` → `s`; `é` → `e`).
+/// Lowercase with Turkish i's and common accents folded: `İ`, `ı`, `I` → `i`; `ş` → `s`; `é` → `e`.
 pub fn fold(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     push_folded(&mut out, text);
@@ -290,17 +238,14 @@ fn push_folded(out: &mut String, text: &str) {
     }
 }
 
-/// The letter a title's monogram (and the fast scroller's index) shows: its first letter or digit,
-/// uppercase (`ımap` → `I`, `ßeta` → `S`, `@home` → `H`). `None` when it has none: each caller
-/// shows its own symbol then (`#`).
+/// Monogram letter: first letter or digit, uppercase (`ımap` → `I`, `@home` → `H`). `None` if none.
 pub fn initial(title: &str) -> Option<String> {
     let first = title.chars().find(|c| c.is_alphanumeric())?;
     first.to_uppercase().next().map(String::from)
 }
 
-/// Cards grouped by their bank (`issuer`): names trimmed and compared in any case, each group
-/// shown with the first spelling met; banks A–Z, cards without one last under an empty name
-/// (the apps' "Other"). Each group keeps the order the items came in.
+/// Groups by trimmed, case-insensitive bank name (first spelling shown), banks A–Z, no bank last
+/// under "". Each group keeps input order.
 pub fn group_by_issuer<T>(items: impl IntoIterator<Item = T>, issuer: impl Fn(&T) -> Option<String>) -> Vec<(String, Vec<T>)> {
     let mut groups: Vec<(String, String, Vec<T>)> = Vec::new();
     for item in items {
@@ -315,25 +260,21 @@ pub fn group_by_issuer<T>(items: impl IntoIterator<Item = T>, issuer: impl Fn(&T
     groups.into_iter().map(|(_, name, members)| (name, members)).collect()
 }
 
-/// A search, read once and matched against many items.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Query {
-    /// Folded, each non-empty.
     words: Vec<String>,
 }
 
 impl Query {
-    /// The words of what was typed; spaces of any kind split them.
+    /// Any whitespace splits words.
     pub fn parse(text: &str) -> Query {
         Query { words: text.split_whitespace().map(fold).filter(|word| !word.is_empty()).collect() }
     }
 
-    /// Nothing typed: every item matches.
     pub fn is_empty(&self) -> bool {
         self.words.is_empty()
     }
 
-    /// Whether every word is found in the item's searchable fields.
     pub fn matches(&self, overview: &Overview) -> bool {
         if self.words.is_empty() {
             return true;
@@ -343,8 +284,7 @@ impl Query {
         self.found_in(&haystack)
     }
 
-    /// Whether every word is found in these texts: for a list that isn't the vault's items (a
-    /// site's group, a picker).
+    /// For lists that aren't vault items (a site's group, a picker).
     pub fn matches_fields<S: AsRef<str>>(&self, fields: &[S]) -> bool {
         if self.words.is_empty() {
             return true;
@@ -363,7 +303,7 @@ impl Query {
     }
 }
 
-/// Everything search looks in, folded, one field a line.
+/// Folded, one field per line.
 fn search_text(overview: &Overview, out: &mut String) {
     let mut add = |text: &str| {
         if !text.is_empty() {
@@ -399,9 +339,7 @@ fn search_text(overview: &Overview, out: &mut String) {
     }
 }
 
-/// The items to list, in order: those of `category` that match `query`, cards narrowed by
-/// `cards` in the cards category, sorted by `sort`. Items of a locked protected section are
-/// never listed.
+/// Items of `category` matching `query`, sorted. Locked protected-section items are never listed.
 pub fn list(entries: &[Entry], category: &Category, query: &Query, sort: Sort, cards: CardFilter) -> Vec<ItemId> {
     let narrow_cards = *category == Category::Kind(ItemKind::Card) && cards != CardFilter::All;
     let mut kept: Vec<&Entry> = entries
@@ -418,15 +356,13 @@ pub fn list(entries: &[Entry], category: &Category, query: &Query, sort: Sort, c
     kept.into_iter().map(|entry| entry.id).collect()
 }
 
-/// [`list`] of the vault's items, in the list's custom order for [`Sort::Custom`] in a tag or in
-/// Favorites ([`crate::vault::UnlockedVault::list_order`], [`custom_order`]); one without an
-/// order, or another category, lists as [`Sort::Changed`] then. What the apps list with.
+/// [`list`] with the vault's saved custom order for [`Sort::Custom`]. What the apps call.
 pub fn list_vault(vault: &crate::vault::UnlockedVault, category: &Category, query: &Query, sort: Sort, cards: CardFilter) -> Vec<ItemId> {
     let ids = list(vault.entries(), category, query, sort, cards);
     if sort != Sort::Custom {
         return ids;
     }
-    // The saved order as kept: ids no longer in the list are skipped by `custom_order`.
+    // `custom_order` skips ids no longer in the list.
     let order = match category {
         Category::Tag(tag) => vault.prefs().tag_order(tag),
         Category::Favorites => vault.prefs().favorites_order(),
@@ -438,12 +374,8 @@ pub fn list_vault(vault: &crate::vault::UnlockedVault, category: &Category, quer
     }
 }
 
-/// `ids` (a list, in the order it came in) put in the custom `order`: the ids `order` holds
-/// first, in its order, then the rest as they came. Ids of `order` not among `ids` (items gone
-/// from the tag, or filtered out by a search) are ignored. [`list`] with [`Sort::Custom`] gives
-/// the order the ones not placed yet keep: last changed first (adding the tag changes an item, so
-/// those tagged last come first among them). Grouping by site afterwards
-/// ([`crate::group_by_site`]) puts a site's row where its first login is.
+/// Ids in `order` first, in that order, then the rest as they came. Unknown ids in `order` are
+/// ignored.
 pub fn custom_order<T: Eq + std::hash::Hash + Clone>(ids: Vec<T>, order: &[T]) -> Vec<T> {
     let listed: std::collections::HashSet<&T> = ids.iter().collect();
     let mut placed: std::collections::HashSet<&T> = std::collections::HashSet::new();
@@ -452,20 +384,10 @@ pub fn custom_order<T: Eq + std::hash::Hash + Clone>(ids: Vec<T>, order: &[T]) -
     out
 }
 
-/// What a drag in a tag's list or in Favorites saves
-/// ([`crate::vault::UnlockedVault::set_list_order`]): the
-/// whole list `visible` (the ids in the order on screen, the members of a site's group where they
-/// are listed) with the `moving` ids taken out and put back together as one block, in the order
-/// `visible` has them, at `to_index`.
-///
-/// `to_index` is a gap of `visible` as it is BEFORE anything is taken out: `0` before the first
-/// id, `i` just before the id now at `i`, `visible.len()` (or more) after the last. The block
-/// lands just before the first id at or after `to_index` that isn't moving (at the end when there
-/// is none), so dropping a row onto its own place, or into a gap next to it, changes nothing.
-/// For rows that hold several ids (a site's group): the gap before a row is the index of its
-/// first id; dragging a group row moves all its members, dragging one login of an open group only
-/// that login. Ids of `moving` not in `visible` are ignored (and repeats); no `moving` id left:
-/// `visible` as it is.
+/// Moves the `moving` ids, as one block in `visible` order, to the gap `to_index` of `visible`.
+/// `to_index` counts gaps BEFORE removal (0 before the first id, len after the last); the block
+/// lands before the first non-moving id at or after it, so dropping in place changes nothing.
+/// Unknown or repeated `moving` ids are ignored.
 pub fn move_in_order<T: Eq + std::hash::Hash + Clone>(visible: &[T], moving: &[T], to_index: usize) -> Vec<T> {
     let moving: std::collections::HashSet<&T> = moving.iter().collect();
     let mut taken: std::collections::HashSet<&T> = std::collections::HashSet::new();
@@ -490,8 +412,7 @@ pub fn move_in_order<T: Eq + std::hash::Hash + Clone>(visible: &[T], moving: &[T
     rest
 }
 
-/// Puts entries in `sort`'s order, ties broken by name, then id. [`Sort::Custom`] (no order
-/// known here) as [`Sort::Changed`].
+/// Ties broken by name, then id. [`Sort::Custom`] sorts as [`Sort::Changed`] here.
 pub fn sort_entries(entries: &mut [&Entry], sort: Sort) {
     let recency = |overview: &Overview| overview.used_at.filter(|used| *used > 0).unwrap_or(overview.updated_at);
     match sort {
@@ -507,7 +428,6 @@ pub fn sort_entries(entries: &mut [&Entry], sort: Sort) {
     }
 }
 
-/// How many items each category holds.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Counts {
     /// Neither trashed nor archived.
@@ -518,15 +438,14 @@ pub struct Counts {
     pub trash: usize,
     /// By kind, neither trashed nor archived.
     pub kinds: BTreeMap<ItemKind, usize>,
-    /// The items of the locked protected section, not trashed, by kind. Counted nowhere else.
+    /// Locked protected-section items by kind, not trashed. Counted nowhere else.
     pub locked: BTreeMap<ItemKind, usize>,
-    /// The tags in use, as a tree with each tag's count ([`organize::tag_tree`]).
+    /// Tag tree with counts ([`organize::tag_tree`]).
     pub tags: Vec<TagNode>,
 }
 
 impl Counts {
-    /// How many items the category lists. The protected section's locked items are not among
-    /// them; add [`Counts::locked_of`] where they should count under their kind.
+    /// Excludes locked items; add [`Counts::locked_of`] where they should count.
     pub fn of(&self, category: &Category) -> usize {
         match category {
             Category::All => self.all,
@@ -542,26 +461,22 @@ impl Counts {
         }
     }
 
-    /// The locked protected section's items of a kind.
     pub fn locked_of(&self, kind: ItemKind) -> usize {
         self.locked.get(&kind).copied().unwrap_or(0)
     }
 
-    /// Every locked item.
     pub fn locked_total(&self) -> usize {
         self.locked.values().sum()
     }
 
-    /// The everyday and the technical categories that have items, each in [`everyday_order`]
-    /// and [`technical_order`]: what a home screen shows. All and Favorites always have a place
-    /// and are not among them.
+    /// Non-empty everyday and technical categories, in order, for a home screen. All and Favorites
+    /// are not included.
     pub fn present(&self) -> (Vec<Category>, Vec<Category>) {
         let has = |category: &Category| self.of(category) > 0;
         (everyday_order().into_iter().filter(has).collect(), technical_order().into_iter().filter(has).collect())
     }
 }
 
-/// Counts every category in one pass over the items.
 pub fn counts(entries: &[Entry]) -> Counts {
     let mut counts = Counts::default();
     for entry in entries {
@@ -589,8 +504,7 @@ pub fn counts(entries: &[Entry]) -> Counts {
     counts
 }
 
-/// [`counts`] of the vault's items, the tag tree as [`organize::vault_tag_tree`]: with the tags
-/// made without items (counting 0 until items carry them) and the icons.
+/// Includes tags without items (count 0) and icons ([`organize::vault_tag_tree`]).
 pub fn vault_counts(vault: &crate::vault::UnlockedVault) -> Counts {
     let mut counts = counts(vault.entries());
     counts.tags = organize::vault_tag_tree(vault);
@@ -629,7 +543,6 @@ mod tests {
         assert!(query("git work"));
         assert!(query("WORK   ada"));
         assert!(query("code github.com/login"));
-        // The desktop used to look for the whole text in one field.
         assert!(query("ada github"));
         assert!(!query("github gitlab"));
         // A word never runs from one field into the next.
@@ -754,7 +667,7 @@ mod tests {
     fn custom_order_puts_the_placed_first_then_the_rest_as_listed() {
         // The list as `list` gives it for Sort::Custom: last changed first.
         let listed = vec!["new", "e", "d", "c", "b", "a"];
-        // Saved earlier: some since gone from the tag ("gone"), a repeat, "new" never placed.
+        // Saved earlier: "gone" left the tag, a repeat, "new" never placed.
         let order = ["c", "gone", "a", "e", "c", "b", "d"];
         assert_eq!(custom_order(listed.clone(), &order), ["c", "a", "e", "b", "d", "new"]);
         // Nothing saved: as listed. A search narrows both.
@@ -786,8 +699,7 @@ mod tests {
         // Onto its own place, or the gap right after it: nothing changes.
         assert_eq!(moved(&["c"], 2), list);
         assert_eq!(moved(&["c"], 3), list);
-        // A block (a site's group, or marked items) stays together, in the list's order,
-        // wherever its members were.
+        // A block stays together, in list order, wherever its members were.
         assert_eq!(moved(&["e", "b"], 0), ["b", "e", "a", "c", "d"]);
         assert_eq!(moved(&["a", "c"], 4), ["b", "d", "a", "c", "e"]);
         assert_eq!(moved(&["a", "c"], 5), ["b", "d", "e", "a", "c"]);

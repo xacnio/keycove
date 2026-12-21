@@ -1,10 +1,5 @@
-# Builds Keycove for release and lays it out the way it runs:
-#
-#   target\dist\Keycove\keycove.exe        the app
-#   target\dist\Keycove\keycove-host.exe   the browser's native messaging host
-#   target\dist\Keycove\extension\         the Chromium extension, to load unpacked
-#
-# and zips that folder. The extension signing key (extension\key.pem) is never copied.
+# Release build into target\dist\Keycove (keycove.exe, keycove-host.exe, unpacked extension\), then zipped.
+# extension\key.pem is never copied.
 param([switch]$NoZip)
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent

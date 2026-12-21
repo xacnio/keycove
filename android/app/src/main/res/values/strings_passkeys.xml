@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Passkeys and one-time codes through the system's AutoFill / Credential Manager (also read by scripts/ios_strings.py). -->
+<!-- Passkeys and one-time codes in system autofill. Also read by scripts/ios_strings.py. -->
 <resources>
     <string name="passkey_sign_in_title">Sign in with a passkey</string>
     <string name="passkey_unlock_to_sign_in">Unlock to sign in to %1$s</string>
@@ -14,12 +14,12 @@
     <string name="otp_fill_title">Fill a one-time code</string>
     <string name="otp_unlock_to_fill">Unlock to fill a code for %1$s</string>
     <string name="otp_none">No one-time code saved for %1$s yet.</string>
-    <!-- Logins as passwords in the Credential Manager. -->
+    <!-- Passwords in the Credential Manager -->
     <string name="password_create_description">A login for %1$s, kept in your Keycove vault</string>
     <string name="password_fill_failed">Couldn’t use the password.</string>
     <string name="password_save_failed">Couldn’t save the password.</string>
     <string name="password_never_save">%1$s is among the sites excluded from save prompts, so Keycove doesn’t save new logins there.</string>
-    <!-- Share › Keycove: the logins for a shared page or app link. -->
+    <!-- Share sheet -->
     <string name="share_unlock">Unlock to see your logins for %1$s</string>
     <string name="share_logins_title">Logins for %1$s</string>
     <string name="share_logins_subtitle">Tap one to open it in Keycove</string>

@@ -27,7 +27,7 @@ RUST = ROOT / "crates/keycove-i18n/src/tr"
 ANDROID = ROOT / "android/app/src/main/res"
 IOS = ROOT / "ios/Strings"
 
-# One Rust tuple entry: ("English", "Türkçe"), the strings possibly spanning lines.
+# One Rust tuple entry: ("English", "Turkish"), possibly spanning lines.
 ENTRY = re.compile(r'\(\s*"((?:[^"\\]|\\.)*)"\s*,\s*"((?:[^"\\]|\\.)*)"\s*,?\s*\)', re.S)
 
 
@@ -69,8 +69,8 @@ def read_android(folder: str) -> dict:
 PLACEHOLDER = re.compile(r"\{[A-Za-z_][A-Za-z0-9_]*\}|%(?:\d+\$)?[-+ 0#]*\d*(?:\.\d+)?[sdf@]")
 
 
-# Same English, different role, so different Turkish on purpose: phone id -> (phone Turkish,
-# desktop Turkish, why). A pair shows up again as soon as either side's Turkish changes.
+# Same English, different role, deliberately different Turkish: phone id -> (phone Turkish,
+# desktop Turkish, why). Reported again once either Turkish changes.
 ALLOWED = {
     "archive_action": ("Arşivle", "Arşiv", "phones: the action; desktop's \"Archive\" is the section, its action is \"Move to archive\" (Arşivle)"),
     "favorite": ("Favori", "Favorile", "phones: the star's label (a state); desktop: the menu action, next to \"Unfavorite\""),

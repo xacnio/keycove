@@ -1,29 +1,24 @@
 import Foundation
 import KeycoveCore
 
-/// Saving a login the person hands over, AutoFill's save sheet and the Share sheet alike: one path, by the core's capture
-/// rules (the same on every app). The login saved for the site and username gets the new password; otherwise a new login,
-/// unless the site is on the vault's never-save list; with no address at all, a login with only a name.
-///
-/// Every call reads or writes the vault (and saving may fetch the site's icon): call them off the main thread.
+/// One save path for AutoFill's save sheet and the Share sheet, by the core's capture rules.
+/// Every call touches the vault (and may fetch a site icon): call off the main thread.
 enum SaveLogin {
-    /// The pages to ask the core about: the address in the form, or none (a login with only a name).
+    /// The form's address, or none for a name-only login.
     static func pages(_ address: String) -> [String] {
         let text = address.trimmingCharacters(in: .whitespacesAndNewlines)
         return text.isEmpty ? [] : [text]
     }
 
-    /// What saving would do: `add` (its `title` is the core's name for it; empty with no address), `update` or `same` (login
-    /// `id`, called `existingTitle`), `never` (a new login on a never-save site, `site` names it) or `none`. Nil while the
-    /// vault is locked.
+    /// add (title: the core's name), update/same (login id, existingTitle), never (site names it)
+    /// or none. Nil while locked.
     static func offer(address: String, username: String, password: String) -> SaveOffer? {
         try? KeycoveCore.saveOfferOn(
             pages: pages(address), packageName: nil, appName: nil, username: username, password: password
         )
     }
 
-    /// Saves, and says what was done (`SaveResult.action`: `added`, `updated`, `unchanged`, `refused`). An empty `title`
-    /// takes the core's name for a new login; with no address either, the core asks for one (the error "Enter a title.").
+    /// An empty title takes the core's name; with no address too, the core errors ("Enter a title.").
     static func save(address: String, title: String, username: String, password: String, notes: String? = nil) throws -> SaveResult {
         let name = title.trimmingCharacters(in: .whitespaces)
         let note = (notes ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -35,7 +30,7 @@ enum SaveLogin {
         )
     }
 
-    /// What to tell the person after a save; nil for `refused` (nothing was written: the form, asked again, says why).
+    /// Nil for refused: the re-asked form says why.
     static func message(_ result: SaveResult) -> String? {
         switch result.action {
         case "added": return L("ios_share_saved")
@@ -45,7 +40,7 @@ enum SaveLogin {
         }
     }
 
-    /// "Never ask on this site": new logins for `site` are no longer offered, on every device (the list is in the vault).
+    /// Synced: the list lives in the vault.
     static func neverAsk(site: String) throws {
         _ = try KeycoveCore.setNeverSaveSite(siteOrUrl: site, on: true)
     }

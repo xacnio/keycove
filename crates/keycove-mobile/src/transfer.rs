@@ -1,10 +1,5 @@
-//! Moving items in and out: other managers' exports, a plaintext CSV, and the cost of guessing
-//! the master password.
-//!
-//! An import is read in two steps so its secrets never cross to Kotlin or Swift: [`import_open`]
-//! reads the file (or [`import_exchange`] what another app handed over) into memory here and
-//! hands back only counts for the preview, and
-//! [`import_commit`] adds what was read. [`import_cancel`] wipes it.
+//! Import, CSV export and unlock cost. Imports are held here between [`import_open`] and
+//! [`import_commit`] so their secrets never cross to Kotlin or Swift; only counts do.
 
 use crate::{KeycoveError, Result, secret, with_vault};
 use keycove_core::import::{self, Imported, Locked, OpenError};
@@ -15,7 +10,6 @@ use keycove_i18n::{t, tr};
 use std::path::Path;
 use std::sync::Mutex;
 
-/// The file read by [`import_open`], waiting for [`import_commit`].
 struct Pending {
     imported: Imported,
     duplicates: Vec<bool>,
@@ -23,19 +17,19 @@ struct Pending {
 
 static PENDING: Mutex<Option<Pending>> = Mutex::new(None);
 
-/// The kind of password the file last asked for, to ask again in the same words after a wrong one.
+/// The password kind the file last asked for, to re-ask in the same words after a wrong one.
 static ASKED: Mutex<Option<Locked>> = Mutex::new(None);
 
 fn pending() -> std::sync::MutexGuard<'static, Option<Pending>> {
     PENDING.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// What a read file holds, for the preview. No values.
+/// Import preview counts. No values.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ImportPreview {
-    /// The source: "CSV", "Bitwarden export", ...
+    /// "CSV", "Bitwarden export", ...
     pub format: String,
-    /// Whether the file itself was readable by anyone: then deleting it is offered.
+    /// The file was plaintext: offer to delete it.
     pub plaintext: bool,
     pub total: u32,
     pub logins: u32,
@@ -45,30 +39,28 @@ pub struct ImportPreview {
     pub authenticators: u32,
     pub passkeys: u32,
     pub documents: u32,
-    /// Logins that bring their two-factor key.
+    /// Logins with a TOTP key.
     pub with_totp: u32,
-    /// Items that look like ones already in the vault.
+    /// Likely duplicates of existing items.
     pub duplicates: u32,
-    /// Files that will be added to their items.
+    /// Attachments to add.
     pub attachments: u32,
-    /// Records that held nothing worth keeping, or couldn't be read.
+    /// Empty or unreadable records.
     pub skipped: u32,
-    /// Files the source held that can't come along.
+    /// Source attachments that can't be imported.
     pub lost_files: u32,
 }
 
 #[derive(Debug, Clone, uniffi::Enum)]
 pub enum ImportStep {
-    /// Read; show the preview, then [`import_commit`] or [`import_cancel`].
+    /// Show the preview, then [`import_commit`] or [`import_cancel`].
     Ready { preview: ImportPreview },
-    /// The file is encrypted: say `prompt` (why a password is asked), label the field `label`, and
-    /// call [`import_open`] again with the password. `wrong` when the password just given didn't
-    /// open it.
+    /// Encrypted: show `prompt`, label the field `label`, and call [`import_open`] again with the
+    /// password. `wrong` after a failed attempt.
     NeedsPassword { prompt: String, label: String, wrong: bool },
 }
 
-/// Reads an export of another password manager (or a Keycove CSV) at `path`. Call first without
-/// a password. The file is only read; the app deletes its own temporary copy afterwards.
+/// Reads another manager's export (or a Keycove CSV). Call first without a password. Read-only.
 #[uniffi::export]
 pub fn import_open(path: String, password: Option<Vec<u8>>) -> Result<ImportStep> {
     *pending() = None;
@@ -93,9 +85,8 @@ pub fn import_open(path: String, password: Option<Vec<u8>>) -> Result<ImportStep
     Ok(ImportStep::Ready { preview: hold(imported)? })
 }
 
-/// Reads what another app handed over through Credential Exchange (iOS 26's
-/// `ASCredentialImportManager`): its accounts as CXF JSON. Like [`import_open`], only counts come
-/// back; then [`import_commit`] or [`import_cancel`].
+/// Reads a Credential Exchange (iOS 26 `ASCredentialImportManager`) CXF JSON payload. Like
+/// [`import_open`], returns only counts.
 #[uniffi::export]
 pub fn import_exchange(json: Vec<u8>) -> Result<ImportPreview> {
     *pending() = None;
@@ -103,7 +94,7 @@ pub fn import_exchange(json: Vec<u8>) -> Result<ImportPreview> {
     let nothing = || KeycoveError::Failed(t("The other app sent nothing Keycove can import.").into());
     let imported = match import::read_exchange(&json) {
         Ok(imported) => imported,
-        // Not CXF: the file import's "unrecognized file" would not fit.
+        // Not CXF: the file import's "unrecognized file" message would not fit.
         Err(OpenError::Unrecognised) => return Err(nothing()),
         Err(error) => return Err(KeycoveError::Failed(error.to_string())),
     };
@@ -114,7 +105,6 @@ pub fn import_exchange(json: Vec<u8>) -> Result<ImportPreview> {
     hold(imported)
 }
 
-/// Keeps what was read for [`import_commit`] and counts it for the preview.
 fn hold(imported: Imported) -> Result<ImportPreview> {
     let duplicates = with_vault(|vault| {
         let existing: Vec<_> = vault
@@ -165,11 +155,10 @@ fn asking(locked: Locked, wrong: bool) -> ImportStep {
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ImportResult {
     pub added: u32,
-    /// Files that couldn't be added to their items.
     pub failed_files: u32,
 }
 
-/// Adds what [`import_open`] read, leaving out the likely copies when `skip_duplicates`.
+/// Adds what [`import_open`] read, skipping likely duplicates when `skip_duplicates`.
 #[uniffi::export]
 pub fn import_commit(skip_duplicates: bool) -> Result<ImportResult> {
     let Some(Pending { imported, duplicates }) = pending().take() else {
@@ -186,7 +175,7 @@ pub fn import_commit(skip_duplicates: bool) -> Result<ImportResult> {
     let added = items.len() as u32;
     with_vault(|vault| {
         let ids = vault.add_many(items)?;
-        // The files go into their items once those exist.
+        // Attachments go in once their items exist.
         let mut failed_files = 0u32;
         for file in imported.attachments {
             let Some(at) = kept.iter().position(|index| *index == file.item) else {
@@ -200,15 +189,14 @@ pub fn import_commit(skip_duplicates: bool) -> Result<ImportResult> {
     })
 }
 
-/// Forgets (and wipes) a file read by [`import_open`].
+/// Forgets and wipes a pending import.
 #[uniffi::export]
 pub fn import_cancel() {
     *pending() = None;
 }
 
-/// The vault's items as a plaintext CSV (with a byte order mark so spreadsheets read every
-/// letter), after checking the master password. Fails while the protected section is locked, so
-/// the file is never silently missing items.
+/// Plaintext CSV export (BOM so spreadsheets decode every letter), after a master password check.
+/// Fails while the protected section is locked so the file never silently misses items.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct CsvExport {
     pub bytes: Vec<u8>,
@@ -243,7 +231,7 @@ pub fn export_csv(password: Vec<u8>, secret_key: String) -> Result<CsvExport> {
     })
 }
 
-/// The file name a CSV export is offered under, with today's date.
+/// CSV export file name with today's date.
 #[uniffi::export]
 pub fn export_csv_name(date: String) -> String {
     tr!("Keycove-export-{date}.csv", date)
@@ -257,12 +245,11 @@ pub struct UnlockCostLevel {
 
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct UnlockCost {
-    /// The levels a phone offers, from the cheapest.
+    /// Levels a phone offers, cheapest first.
     pub levels: Vec<UnlockCostLevel>,
-    /// The vault's level, if it is one of the offered ones (a vault set to the costliest level
-    /// on a computer shows none chosen).
+    /// The vault's level if offered (a desktop-only costliest level shows none).
     pub current: Option<u32>,
-    /// The vault's setting in words: "128 MiB of memory, 3 passes".
+    /// "128 MiB of memory, 3 passes".
     pub summary: String,
 }
 
@@ -284,9 +271,8 @@ pub fn unlock_cost() -> Result<UnlockCost> {
     })
 }
 
-/// Changes the cost of guessing the master password after checking it. The items aren't
-/// re-encrypted; the new setting reaches the other devices with the next sync. A wrong password
-/// fails with "Incorrect master password."
+/// Changes the KDF cost after checking the master password. Items are not re-encrypted; other
+/// devices get it on the next sync. A wrong password fails with "Incorrect master password."
 #[uniffi::export]
 pub fn set_unlock_cost(level: u32, password: Vec<u8>, secret_key: String) -> Result<()> {
     let level = level as usize;
@@ -326,21 +312,20 @@ mod tests {
     fn an_exchange_that_is_not_cxf_is_refused() {
         assert!(import_exchange(b"not json".to_vec()).is_err());
         assert!(import_exchange(br#"{"name": "x"}"#.to_vec()).is_err());
-        // CXF, but nothing Keycove keeps: refused before the vault is asked.
+        // CXF with nothing Keycove keeps: refused before the vault is touched.
         let wifi = br#"{"items": [{"id": "aQ", "title": "Home", "credentials": [{"type": "wifi"}]}]}"#;
         assert!(import_exchange(wifi.to_vec()).is_err());
     }
 }
 
-/// The name a backup file is offered under, in the app's language, with the local day:
-/// `Keycove-backup-2026-12-19.kcbackup` (`Keycove-yedek-…` in Turkish). `offset_minutes`: the
-/// device's time zone, east of UTC.
+/// Localized backup file name with the local date: `Keycove-backup-2026-12-19.kcbackup`.
+/// `offset_minutes`: time zone, east of UTC.
 #[uniffi::export]
 pub fn backup_file_name(now_ms: i64, offset_minutes: i32) -> String {
     keycove_core::export::backup_file_name(now_ms, offset_minutes)
 }
 
-/// The name an exported CSV is offered under: `Keycove-export-2026-12-19.csv`.
+/// `Keycove-export-2026-12-19.csv`.
 #[uniffi::export]
 pub fn csv_file_name(now_ms: i64, offset_minutes: i32) -> String {
     keycove_core::export::csv_file_name(now_ms, offset_minutes)

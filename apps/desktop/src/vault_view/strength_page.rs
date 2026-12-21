@@ -1,9 +1,4 @@
-//! How hard the master password is to guess, set in the settings: the cost of the key derivation
-//! (Argon2id) that turns the password into the key to the vault.
-//!
-//! A costlier setting makes every guess of an attacker who has the vault file cost more, and every
-//! unlock of yours take longer. The setting lives in the vault's header, so every device that
-//! unlocks the vault derives with it.
+//! Argon2id cost setting. Stored in the vault header, so every device derives with it.
 
 use super::VaultView;
 use super::settings_page::section;

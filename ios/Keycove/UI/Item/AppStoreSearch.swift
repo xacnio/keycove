@@ -1,7 +1,6 @@
 import SwiftUI
 import KeycoveCore
 
-/// An app found on the App Store: what an iOS app link keeps (bundle ID, name) and what the list shows.
 struct StoreApp: Identifiable {
     let trackId: Int
     let bundleId: String
@@ -12,8 +11,7 @@ struct StoreApp: Identifiable {
     var id: Int { trackId }
 }
 
-/// Apple's public iTunes Search API, for apps by name. Asked only when the person submits a search; the term and the
-/// phone's region go to Apple, nothing from the vault.
+/// iTunes Search API. Called only on submit; only the term and region go to Apple, nothing from the vault.
 enum AppStoreSearch {
     private struct Reply: Decodable {
         let results: [Found]
@@ -28,10 +26,9 @@ enum AppStoreSearch {
         let artworkUrl60: String?
     }
 
-    /// No cookies or cache kept between searches.
+    /// No cookies or cache between searches.
     private static let session = URLSession(configuration: .ephemeral)
 
-    /// The App Store region of this phone (two letters, lowercase); `us` when it has none.
     private static var country: String {
         let region: String?
         if #available(iOS 16, *) {
@@ -71,8 +68,7 @@ enum AppStoreSearch {
     }
 }
 
-/// "Add app" on iOS: a search of the App Store by name (iOS lists no installed apps), run only when the person submits
-/// it; the results with their artwork, name and seller, those already linked marked. Manual entry stays at the bottom.
+/// iOS can't list installed apps, so "Add app" searches the App Store on submit. Linked apps are marked.
 struct AppStorePicker: View {
     let linked: [AppLinkInput]
     let onPick: (StoreApp) -> Void
@@ -178,8 +174,6 @@ struct AppStorePicker: View {
         linked.contains { $0.platform == "ios" && $0.id.caseInsensitiveCompare(app.bundleId) == .orderedSame }
     }
 
-    /// Searches for what was typed, a moment after the last submit (several in a row ask once); nothing for an empty
-    /// field or the term already shown.
     private func search() {
         let query = term.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return }
@@ -203,7 +197,6 @@ struct AppStorePicker: View {
         }
     }
 
-    /// A short message: offline, or the search failed.
     private static func message(for failure: Error) -> String {
         let offline: [URLError.Code] = [.notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff]
         if let url = failure as? URLError, offline.contains(url.code) {

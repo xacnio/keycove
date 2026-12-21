@@ -12,22 +12,19 @@ import uniffi.keycove_mobile.giveAppIcon
 import uniffi.keycove_mobile.isUnlocked
 
 /**
- * Logins used only in an app (saved from autofill or the accessibility service: an app link, no
- * address) take the app's own icon, as logins of a site take the site's. The icon comes from the
- * phone (the package manager), drawn once per app while the process lives; nothing goes online.
- * Only apps this phone can see are handled: the one just signed into, and those the manifest's
- * launcher query shows (no QUERY_ALL_PACKAGES).
+ * App icons for app-only logins, read from the package manager; nothing goes online.
+ * Only apps visible to Keycove (no QUERY_ALL_PACKAGES).
  */
 object LoginAppIcons {
-    /** Side of the icon handed to the library, which shrinks it like a site icon. */
+    /** Icon side in px; the library scales it like a site icon. */
     private const val SIDE = 96
 
-    /** The drawn icon per package this session; null when the phone has none to give. */
+    /** Per package; null when the phone has none. */
     private val drawn = HashMap<String, ByteArray?>()
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "keycove-app-icons").apply { isDaemon = true } }
     private val main = Handler(Looper.getMainLooper())
 
-    /** A login was just saved for app [packageName]: its icon, even if the phone hid it earlier. */
+    /** Retries even if the app was hidden earlier. */
     fun saved(context: Context, packageName: String?) {
         val app = context.applicationContext
         val name = packageName?.takeIf { it.isNotBlank() } ?: return
@@ -37,13 +34,11 @@ object LoginAppIcons {
         }
     }
 
-    /** After unlocking or a change: the icons of installed apps whose logins have none. */
     fun soon(context: Context) {
         val app = context.applicationContext
         worker.execute { run(app) }
     }
 
-    /** On the worker thread: gives every app that waits its icon; the list is read again after. */
     private fun run(context: Context) {
         if (!isUnlocked()) return
         val waiting = try {
@@ -61,14 +56,14 @@ object LoginAppIcons {
                 0u
             }
         }
-        // The list again, which also syncs the change soon.
+        // Also schedules a sync.
         if (given > 0u) main.post { if (isUnlocked()) Session.reload() }
     }
 
-    /** The app's icon as a [SIDE] px PNG (adaptive icons drawn in the phone's shape); null when not visible or iconless. */
+    /** Adaptive icons are drawn in the phone's shape. Null when not visible or iconless. */
     private fun draw(context: Context, packageName: String): ByteArray? = try {
         val packages = context.packageManager
-        // An app without an icon of its own would get the system's generic one.
+        // Skip the system's generic icon.
         if (packages.getApplicationInfo(packageName, 0).icon == 0) {
             null
         } else {
@@ -82,7 +77,7 @@ object LoginAppIcons {
             out.toByteArray()
         }
     } catch (_: Exception) {
-        // Not installed, or hidden from Keycove by package visibility.
+        // Not installed, or hidden by package visibility.
         null
     }
 }

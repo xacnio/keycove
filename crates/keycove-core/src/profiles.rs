@@ -1,18 +1,11 @@
-//! Profiles: separate vaults on one device (personal, work…), each with its own master
-//! password, items, sync and look, switched between from the lock screen or the app. Nothing of
-//! one shows in another.
-//!
-//! The list lives in `profiles.json` in the app's data folder, the same file on every platform.
-//! The first profile is the folder itself (where the vault always was), so a device that never
-//! made a second profile has nothing new on disk; every other profile has a folder of its own,
-//! `profiles/<id>/`, holding what the app keeps next to a vault (the vault, the device's Secret
-//! Key, the sync session and state, the look).
+//! Profiles: separate vaults on one device, each with its own password, items, sync and look.
+//! The first profile is the data folder itself; others live in `profiles/<id>/`.
 
 use keycove_i18n::t;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-/// What went wrong, in words for the person.
+/// Errors as user-facing text.
 pub type Result<T> = std::result::Result<T, String>;
 
 fn io(error: std::io::Error) -> String {
@@ -26,16 +19,13 @@ fn missing() -> String {
 /// The first profile's id: its files are the data folder's own.
 pub const FIRST: &str = "default";
 
-/// The list's file in the data folder.
 pub const FILE: &str = "profiles.json";
 
-/// Where the other profiles' folders are, in the data folder.
 pub const FOLDER: &str = "profiles";
 
-/// How many profiles a device may have.
 pub const MAX: usize = 10;
 
-/// The colours a profile can have (its badge), as 0xRRGGBB: the desktop's accents.
+/// Badge colours (0xRRGGBB), the desktop's accents.
 pub const COLORS: [u32; 8] = [0x7C5CFF, 0x3B82F6, 0x10B981, 0xF59E0B, 0xEF4444, 0xEC4899, 0x06B6D4, 0x84CC16];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,10 +33,9 @@ pub struct Profile {
     /// [`FIRST`], or 32 lowercase hex characters.
     pub id: String,
     pub name: String,
-    /// 0xRRGGBB, one of [`COLORS`] as made.
+    /// 0xRRGGBB, one of [`COLORS`].
     pub color: u32,
-    /// Its vault's id once known (hex), so sync can tell the vaults of this device's profiles
-    /// apart from a stranger's in the same account.
+    /// Hex vault id once known, so sync can tell this device's profiles from strangers'.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vault_id: Option<String>,
     pub created_at: i64,
@@ -54,37 +43,29 @@ pub struct Profile {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Profiles {
-    /// The profile the app opens.
     pub active: String,
     pub list: Vec<Profile>,
-    /// A profile just added and still in its first-run setup, and the one it was added from.
-    /// Kept in the file, so the way back survives the app being closed meanwhile; absent in files
-    /// from before it existed.
+    /// Profile in first-run setup and the one it was added from. Persisted to survive a restart.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub setup: Option<SetupReturn>,
 }
 
-/// The way back from a new profile's setup.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetupReturn {
-    /// The profile being set up.
     pub added: String,
-    /// The profile it was added from.
     pub back: String,
 }
 
-/// What [`Profiles::cancel_setup`] did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CancelSetup {
     /// The profile now active: open it.
     pub open: String,
-    /// The profile left behind and removed with its folder, if it was one just added with nothing
-    /// in it (`hello`, keychain and other per-profile secrets of it can go too).
+    /// The just-added empty profile, removed with its folder. Drop its per-profile secrets too.
     pub removed: Option<String>,
 }
 
 impl Profiles {
-    /// The list kept in `root`; just the first profile when there is none yet (or it can't be read).
+    /// Just the first profile when the list is missing or unreadable.
     pub fn load(root: &Path) -> Profiles {
         let loaded = std::fs::read(root.join(FILE))
             .ok()
@@ -111,7 +92,7 @@ impl Profiles {
         }
     }
 
-    /// Writes the list to `root` (whole, through a temporary file).
+    /// Writes the whole list through a temporary file.
     pub fn save(&self, root: &Path) -> Result<()> {
         let bytes = serde_json::to_vec_pretty(self).map_err(|error| error.to_string())?;
         let temporary = root.join(format!("{FILE}.tmp"));
@@ -128,12 +109,12 @@ impl Profiles {
         self.get(&self.active).unwrap_or(&self.list[0])
     }
 
-    /// Whether there is more than the first profile (the apps show the switcher only then).
+    /// More than the first profile (apps show the switcher only then).
     pub fn several(&self) -> bool {
         self.list.len() > 1
     }
 
-    /// The folder holding `id`'s files, under the data folder `root`. Not made here.
+    /// `id`'s folder under the data folder `root`. Not created here.
     pub fn folder(root: &Path, id: &str) -> PathBuf {
         if id == FIRST {
             root.to_path_buf()
@@ -142,8 +123,7 @@ impl Profiles {
         }
     }
 
-    /// Adds a profile named `name` (trimmed; must not be empty or taken, in any case) and makes
-    /// its folder. It is not made active.
+    /// Adds `name` (trimmed, non-empty, unique ignoring case) and makes its folder. Not made active.
     pub fn add(&mut self, root: &Path, name: &str) -> Result<Profile> {
         let name = self.check_name(name, None)?;
         if self.list.len() >= MAX {
@@ -171,9 +151,8 @@ impl Profiles {
         Ok(())
     }
 
-    /// Notes `id`'s vault id (when its vault is made, joined or opened). A vault for the profile
-    /// being set up ends its setup ([`Self::setup`]): it is no longer removed on the way back.
-    /// Returns whether anything changed (save the list then).
+    /// Records `id`'s vault id. A vault for the profile in setup ends the setup.
+    /// Returns whether anything changed (save then).
     pub fn set_vault_id(&mut self, id: &str, vault_id: Option<String>) -> bool {
         let mut changed = false;
         if vault_id.is_some() && self.setup.as_ref().is_some_and(|setup| setup.added == id) {
@@ -189,8 +168,7 @@ impl Profiles {
         }
     }
 
-    /// Notes that `added` (just made with [`Self::add`]) starts its setup, coming from the active
-    /// profile. Call before switching to it.
+    /// Marks `added` as in setup, coming from the active profile. Call before switching to it.
     pub fn begin_setup(&mut self, added: &str) -> Result<()> {
         if self.get(added).is_none() || added == self.active {
             return Err(missing());
@@ -199,9 +177,7 @@ impl Profiles {
         Ok(())
     }
 
-    /// Where the active profile's first-run setup can go back to: the profile a new one was added
-    /// from, else (a profile whose vault was removed) the first other profile. `None` with a
-    /// single profile.
+    /// Where setup can go back to: the profile it was added from, else the first other one.
     pub fn setup_back(&self) -> Option<&Profile> {
         if !self.several() {
             return None;
@@ -215,11 +191,8 @@ impl Profiles {
         recorded.or_else(|| self.list.iter().find(|profile| profile.id != self.active))
     }
 
-    /// Leaves the active profile's first-run setup for [`Self::setup_back`]: that one becomes
-    /// active, and the profile left goes with its folder when it was added for this setup, is not
-    /// the first and has no vault (`has_vault`: whether the library found one in its folder). A
-    /// profile whose vault was removed stays, with its name and colour. Lock the open vault and
-    /// let sync finish first; then open [`CancelSetup::open`].
+    /// Leaves setup for [`Self::setup_back`]. The left profile and its folder go if it was added
+    /// for this setup, is not the first and has no vault. Lock the vault and let sync finish first.
     pub fn cancel_setup(&mut self, root: &Path, has_vault: bool) -> Result<CancelSetup> {
         let back = self.setup_back().ok_or_else(missing)?.id.clone();
         let leaving = self.active.clone();
@@ -235,7 +208,6 @@ impl Profiles {
         Ok(CancelSetup { open: back, removed })
     }
 
-    /// Makes `id` the one the app opens.
     pub fn set_active(&mut self, id: &str) -> Result<()> {
         if self.get(id).is_none() {
             return Err(missing());
@@ -244,8 +216,7 @@ impl Profiles {
         Ok(())
     }
 
-    /// Takes a profile off the list and deletes its folder with everything in it. Not the active
-    /// one (switch first) nor the first (its files are the data folder's own: reset it instead).
+    /// Removes a profile and its folder. Not the active one, nor the first (reset that instead).
     pub fn remove(&mut self, root: &Path, id: &str) -> Result<()> {
         if id == self.active || id == FIRST {
             return Err(t("This profile can’t be removed").to_owned());
@@ -262,7 +233,7 @@ impl Profiles {
         Ok(())
     }
 
-    /// The vault ids of the profiles other than `id`: what `id`'s sync keeps alongside.
+    /// Vault ids of the other profiles, which `id`'s sync keeps alongside.
     pub fn sibling_vaults(&self, id: &str) -> Vec<String> {
         self.list
             .iter()

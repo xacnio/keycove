@@ -1,9 +1,5 @@
-//! The shortcut that opens quick search from any program, and what the system tells about the
-//! window the person was in: its program and title, for putting that program's logins first.
-//!
-//! Windows registers the shortcut with `RegisterHotKey` on a thread of its own. macOS registers
-//! it with Carbon's `RegisterEventHotKey`, which needs no Accessibility permission. Linux asks
-//! the desktop portal on Wayland and grabs the keys on X11 (`global_key/linux.rs`).
+//! Global quick search shortcut and the focused window's program and title. Windows uses
+//! `RegisterHotKey`, macOS Carbon (no Accessibility permission), Linux see `global_key/linux.rs`.
 
 use keycove_i18n::t;
 use futures::channel::mpsc::UnboundedSender;
@@ -11,13 +7,12 @@ use keycove_core::apps::Focus;
 use serde::{Deserialize, Serialize};
 use std::sync::{Mutex, OnceLock};
 
-/// A key with modifiers, as the settings keep it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Shortcut {
     pub ctrl: bool,
     pub alt: bool,
     pub shift: bool,
-    /// The Windows key (Command on macOS, Super on Linux).
+    /// Command on macOS, Super on Linux.
     #[serde(default)]
     pub win: bool,
     /// "Space", or a letter or digit: "A", "7".
@@ -31,13 +26,12 @@ impl Default for Shortcut {
 }
 
 impl Shortcut {
-    /// The default before Ctrl+Alt+A: what `store::move_old_shortcut` moves on from.
+    /// Pre-Ctrl+Alt+A default, migrated by `store::move_old_shortcut`.
     pub fn old_default() -> Self {
         Self { key: "X".into(), ..Self::default() }
     }
 
-    /// A pressed key as a shortcut: Space, a letter or a digit, with Ctrl, Alt or Win (Shift alone
-    /// would take a capital letter from every program). `key` is GPUI's name for the key.
+    /// Needs Ctrl, Alt or Win: Shift alone would steal capitals. `key` is GPUI's key name.
     pub fn from_keys(ctrl: bool, alt: bool, shift: bool, win: bool, key: &str) -> Result<Self, &'static str> {
         let key = match key {
             "space" => "Space".to_owned(),
@@ -57,8 +51,7 @@ impl Shortcut {
         Ok(Self { ctrl, alt, shift, win, key })
     }
 
-    /// The keys one by one, for drawing them as key caps: "Ctrl", "Shift", "Space".
-    /// macOS names them its own way and in its own order: "Control", "Option", "Shift", "Command".
+    /// Key cap labels. macOS uses its own names and order (Control, Option, Shift, Command).
     pub fn parts(&self) -> Vec<&str> {
         let mut parts = Vec::new();
         let names = if cfg!(target_os = "macos") {
@@ -80,25 +73,23 @@ impl Shortcut {
         self.parts().join(" + ")
     }
 
-    /// Ctrl+Alt is AltGr on Windows. When this shortcut is Ctrl+Alt+key and AltGr+key types a
-    /// character on one of the person's keyboards (Turkish Q: AltGr+Q is @), the character it
-    /// would take over.
+    /// Ctrl+Alt is AltGr on Windows: the character this would take over on an installed layout
+    /// (Turkish Q: AltGr+Q is @).
     pub fn altgr_clash(&self) -> Option<char> {
         (self.ctrl && self.alt && !self.win).then(|| imp::altgr_char(&self.key, self.shift)).flatten()
     }
 }
 
-/// The program and window the shortcut was pressed in. `window` is a handle to give the focus
-/// back to after copying, so the person can paste right away.
+/// `window` gets the focus back after copying so the user can paste right away.
 #[derive(Debug, Clone, Default)]
 pub struct Pressed {
     pub focus: Option<Focus>,
     pub window: isize,
-    /// The logical origin of the display that window is on, to open quick search there.
+    /// Logical origin of that window's display, to open quick search there.
     pub monitor: Option<(f32, f32)>,
 }
 
-/// Where presses go, set once at start.
+/// Set once at start.
 static SENDER: OnceLock<UnboundedSender<Pressed>> = OnceLock::new();
 static RUNNING: Mutex<Option<imp::Handle>> = Mutex::new(None);
 
@@ -106,11 +97,10 @@ pub fn connect(sender: UnboundedSender<Pressed>) {
     let _ = SENDER.set(sender);
 }
 
-/// Registers `shortcut`, replacing the one before; `None` turns quick search's shortcut off.
-/// An error says why the shortcut could not be had (another program holds it, say).
+/// Replaces the previous one; `None` turns it off. Errors say why (e.g. another program holds it).
 pub fn apply(shortcut: Option<&Shortcut>) -> Result<(), String> {
     let mut running = RUNNING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    // Dropping the old registration first frees the keys for the new one.
+    // Free the keys before registering the new ones.
     running.take();
     let (Some(shortcut), Some(sender)) = (shortcut, SENDER.get()) else {
         return Ok(());
@@ -119,12 +109,11 @@ pub fn apply(shortcut: Option<&Shortcut>) -> Result<(), String> {
     Ok(())
 }
 
-/// The programs with windows open now (one per program and title), for linking a login to one.
+/// One per program and title, for linking a login.
 pub fn open_windows() -> Vec<Focus> {
     imp::open_windows()
 }
 
-/// Gives the focus back to the window the shortcut was pressed in.
 pub fn restore(window: isize) {
     if window != 0 {
         imp::restore(window);
@@ -181,7 +170,7 @@ mod imp {
         }
     }
 
-    /// What AltGr+`key` (with Shift when `shift`) types on any of the installed keyboard layouts.
+    /// Across all installed keyboard layouts.
     pub fn altgr_char(key: &str, shift: bool) -> Option<char> {
         let vk = virtual_key(key)?;
         let mut state = [0u8; 256];
@@ -198,7 +187,7 @@ mod imp {
         let count = unsafe { GetKeyboardLayoutList(Some(&mut layouts)) }.clamp(0, 32) as usize;
         layouts[..count].iter().find_map(|&layout| {
             let mut typed = [0u16; 8];
-            // SAFETY: plain lookups; flag 4 keeps the keyboard's dead-key state as it is.
+            // SAFETY: plain lookups; flag 4 keeps the keyboard's dead-key state.
             let written = unsafe {
                 let scan = MapVirtualKeyExW(vk, MAPVK_VK_TO_VSC, layout);
                 ToUnicodeEx(vk, scan, &state, &mut typed, 4, layout)
@@ -229,7 +218,7 @@ mod imp {
         Ok(Handle { thread })
     }
 
-    /// Owns the registration: it belongs to the thread that made it, which waits for presses.
+    /// The registration belongs to the thread that made it, which then waits for presses.
     fn listen(modifiers: HOT_KEY_MODIFIERS, key: u32, sender: UnboundedSender<Pressed>, ready: std::sync::mpsc::Sender<Result<u32, String>>) {
         // SAFETY: the registration and the message loop stay on this thread; it is undone before
         // the thread ends.
@@ -276,7 +265,7 @@ mod imp {
         pid
     }
 
-    /// The executable's file name: "chrome.exe".
+    /// "chrome.exe".
     fn program(pid: u32) -> String {
         // SAFETY: the handle is closed; the buffer length is passed and updated.
         unsafe {
@@ -353,8 +342,7 @@ mod imp {
         Pressed { window: if focus.is_some() { hwnd.0 as isize } else { 0 }, focus, monitor: monitor(hwnd) }
     }
 
-    /// The top-left corner of the window's display in GPUI's logical pixels: physical pixels
-    /// divided by that display's scale, as GPUI places its displays.
+    /// GPUI logical pixels: physical divided by that display's scale.
     fn monitor(hwnd: HWND) -> Option<(f32, f32)> {
         use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
         use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
@@ -403,7 +391,7 @@ mod imp {
     }
 
     pub fn restore(window: isize) {
-        // SAFETY: a stale handle is refused by Windows; nothing else happens.
+        // SAFETY: Windows refuses a stale handle; nothing else happens.
         unsafe {
             let _ = SetForegroundWindow(HWND(window as *mut _));
         }
@@ -472,22 +460,21 @@ mod imp {
     /// eventHotKeyExistsErr: another app registered the same keys.
     const TAKEN: OSStatus = -9878;
 
-    /// The registration and its handler, undone on drop. Made and dropped on the main thread,
-    /// where Carbon delivers the presses.
+    /// Undone on drop. Made and dropped on the main thread, where Carbon delivers presses.
     pub struct Handle {
         hotkey: EventHotKeyRef,
         handler: EventHandlerRef,
         sender: *mut UnboundedSender<Pressed>,
     }
 
-    // SAFETY: the pointers are only used on the main thread (`apply` runs there); the mutex that
-    // keeps the handle only needs to move it.
+    // SAFETY: the pointers are only used on the main thread (`apply` runs there); the mutex
+    // only moves the handle.
     unsafe impl Send for Handle {}
 
     impl Drop for Handle {
         fn drop(&mut self) {
-            // SAFETY: both were made by `register` and are undone once; the handler is gone
-            // before the sender it reads is freed.
+            // SAFETY: both were made by `register` and are undone once; the handler is gone before
+            // the sender it reads is freed.
             unsafe {
                 if !self.hotkey.is_null() {
                     UnregisterEventHotKey(self.hotkey);
@@ -500,7 +487,7 @@ mod imp {
         }
     }
 
-    /// The ANSI keyboard's virtual key codes (kVK_ANSI_*, kVK_Space).
+    /// kVK_ANSI_* and kVK_Space.
     fn virtual_key(key: &str) -> Option<u32> {
         let code = match key {
             "Space" => 0x31,
@@ -515,8 +502,7 @@ mod imp {
         Some(code)
     }
 
-    /// Option takes the place of AltGr on macOS, and the shortcut always holds Control or Command
-    /// besides: nothing to clash with.
+    /// Option replaces AltGr on macOS and the shortcut always has Control or Command: no clash.
     pub fn altgr_char(_: &str, _: bool) -> Option<char> {
         None
     }
@@ -542,8 +528,8 @@ mod imp {
         }
         let mut handle = Handle { hotkey: std::ptr::null_mut(), handler: std::ptr::null_mut(), sender: Box::into_raw(Box::new(sender)) };
         let types = [EventTypeSpec { class: KEYBOARD_EVENTS, kind: HOT_KEY_PRESSED }];
-        // SAFETY: called on the main thread; the handler and the sender it is given live in
-        // `handle`, which undoes them in this order on drop (also when this fails half-way).
+        // SAFETY: called on the main thread; the handler and its sender live in `handle`, which
+        // undoes them in this order on drop (also after a partial failure).
         unsafe {
             let target = GetApplicationEventTarget();
             let status = InstallEventHandler(target, pressed, types.len(), types.as_ptr(), handle.sender.cast(), &mut handle.handler);
@@ -564,7 +550,7 @@ mod imp {
         Ok(handle)
     }
 
-    /// An NSString as a Rust string; nil gives an empty one.
+    /// nil gives an empty string.
     unsafe fn string(text: *mut Object) -> String {
         if text.is_null() {
             return String::new();
@@ -580,9 +566,8 @@ mod imp {
         std::process::id() as i32
     }
 
-    /// An NSRunningApplication as a Focus: its bundle id (its name when it has none) and, for a
-    /// program other than a browser, its name as the title. A browser's page title would need
-    /// the Screen Recording permission, so `window_title` gives it only when that is granted.
+    /// Bundle id (or name) and, for non-browsers, the name as title. Browser page titles need
+    /// Screen Recording, see `window_title`.
     unsafe fn describe(app: *mut Object) -> Option<(Focus, i32)> {
         if app.is_null() {
             return None;
@@ -607,8 +592,7 @@ mod imp {
         }
     }
 
-    /// The title of `pid`'s front window, when the system shares it: macOS gives other apps'
-    /// window titles only to apps with the Screen Recording permission, and asks nothing here.
+    /// Only available with the Screen Recording permission; nothing is requested here.
     fn window_title(pid: i32) -> Option<String> {
         #[link(name = "CoreGraphics", kind = "framework")]
         unsafe extern "C" {
@@ -616,8 +600,8 @@ mod imp {
         }
         // kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements
         const ON_SCREEN: u32 = 1 | 16;
-        // SAFETY: the array is owned here and released; its dictionaries are read only. A CFArray
-        // and CFDictionary are an NSArray and NSDictionary.
+        // SAFETY: the array is owned here and released; its dictionaries are read only. CFArray and
+        // CFDictionary are toll-free bridged to NSArray and NSDictionary.
         unsafe {
             let windows = CGWindowListCopyWindowInfo(ON_SCREEN, 0);
             if windows.is_null() {
@@ -638,7 +622,7 @@ mod imp {
                 if owner != pid || layer != 0 {
                     continue;
                 }
-                // Windows are listed front to back: the first one is the front window.
+                // Listed front to back.
                 let name: *mut Object = msg_send![info, objectForKey: title];
                 found = Some(string(name)).filter(|name| !name.is_empty());
                 break;
@@ -663,7 +647,7 @@ mod imp {
         Pressed { focus: Some(focus), window: pid as isize, monitor: None }
     }
 
-    /// One entry per app that shows in the Dock (regular apps), Keycove left out.
+    /// One per regular (Dock) app, Keycove excluded.
     pub fn open_windows() -> Vec<Focus> {
         let mut found: Vec<Focus> = Vec::new();
         // SAFETY: NSWorkspace reads on autoreleased objects, used within this call.
@@ -692,7 +676,7 @@ mod imp {
         found
     }
 
-    /// Brings the app with this process id back to the front.
+    /// `window` is a process id here.
     pub fn restore(window: isize) {
         let Ok(pid) = i32::try_from(window) else {
             return;
@@ -704,15 +688,15 @@ mod imp {
         unsafe {
             let app: *mut Object = msg_send![class!(NSRunningApplication), runningApplicationWithProcessIdentifier: pid];
             if !app.is_null() {
-                // NSApplicationActivateIgnoringOtherApps; macOS 14 and later ignore the flag and
-                // let the app come forward because Keycove, in front, yields to it.
+                // NSApplicationActivateIgnoringOtherApps. macOS 14+ ignores the flag but lets the
+                // app come forward because Keycove yields to it.
                 let _: objc::runtime::BOOL = msg_send![app, activateWithOptions: 2usize];
             }
         }
     }
 }
 
-/// Linux: the desktop portal on Wayland, a key grab on X11.
+/// Linux: desktop portal on Wayland, key grab on X11.
 #[cfg(target_os = "linux")]
 #[path = "global_key/linux.rs"]
 pub mod linux;
@@ -759,7 +743,6 @@ mod tests {
         assert_eq!(Shortcut::old_default().label(), "Ctrl + Alt + X");
         let other = Shortcut { ctrl: true, alt: false, shift: true, win: false, key: "K".into() };
         assert_eq!(other.label(), "Ctrl + Shift + K");
-        // Without Ctrl+Alt there is no AltGr to clash with.
         assert_eq!(other.altgr_clash(), None);
     }
 

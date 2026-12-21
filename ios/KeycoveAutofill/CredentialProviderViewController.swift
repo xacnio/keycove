@@ -3,31 +3,25 @@ import SwiftUI
 import UIKit
 import KeycoveCore
 
-/// Keycove as an AutoFill provider ("Settings → Passwords → AutoFill Passwords → Keycove"). The system opens this when the
-/// person taps a sign-in field and picks Keycove, or one of its suggestions above the keyboard.
-///
-/// The vault is in this process's own copy of the Rust library: it starts locked, so a fill asks for Face ID / Touch ID
-/// (or the master password) first. After that it stays open for a short while (`AutofillGrace`), so filling the
-/// password right after the username doesn't ask again. The Secret Key and the biometric key come from the Keychain
-/// group the app shares.
+/// Runs its own copy of the Rust vault, starting locked. After an unlock a short grace
+/// (AutofillGrace) skips re-asking for the next field. Keys come from the shared Keychain group.
 final class CredentialProviderViewController: ASCredentialProviderViewController {
     private var hosting: UIHostingController<AnyView>?
 
-    /// The sheet went away (also when the system's own Cancel dismissed it): lock whatever was open in this process.
-    /// A grace that a fill started stays for the next fill (`AutofillGrace`).
+    /// Also called on the system's Cancel: lock this process. A grace started by a fill persists.
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         KeycoveCore.lock()
     }
 
-    // MARK: The person picks a login
+    // MARK: The user picks a login
 
     override func prepareCredentialList(for serviceIdentifiers: [ASCredentialServiceIdentifier]) {
         Shared.startVault()
         show(AutofillTarget.list(domains: Self.sites(of: serviceIdentifiers)))
     }
 
-    /// A passkey sign-in where the person picks (iOS 17): the site's passkeys first, then its logins.
+    /// iOS 17 passkey sign-in: the site's passkeys first, then its logins.
     @available(iOSApplicationExtension 17.0, *)
     override func prepareCredentialList(
         for serviceIdentifiers: [ASCredentialServiceIdentifier],
@@ -46,7 +40,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         )
     }
 
-    /// A one-time code field (iOS 18): the logins and authenticators with a code for the site.
+    /// iOS 18 one-time code field.
     @available(iOSApplicationExtension 18.0, *)
     override func prepareOneTimeCodeCredentialList(for serviceIdentifiers: [ASCredentialServiceIdentifier]) {
         Shared.startVault()
@@ -55,9 +49,8 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
 
     // MARK: Text for any field (iOS 18)
 
-    /// "AutoFill › Passwords" in a text field's menu, in any app (the capability `ProvidesTextToInsert`): every login,
-    /// searchable; the person picks one, then its username, password or current one-time code goes into the field
-    /// (`AutofillModel.offerText`). No secret is read before the pick.
+    /// "AutoFill › Passwords" in any app's text field (ProvidesTextToInsert). No secret is read
+    /// before the pick.
     @available(iOSApplicationExtension 18.0, *)
     override func prepareInterfaceForUserChoosingTextToInsert() {
         Shared.startVault()
@@ -98,8 +91,6 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
 
     // MARK: Saving a new passkey (iOS 17)
 
-    /// The site asked to create a passkey and the person chose Keycove: unlock, then make it, save it and hand the public
-    /// part to the site.
     @available(iOSApplicationExtension 17.0, *)
     override func prepareInterface(forPasskeyRegistration registrationRequest: ASCredentialRequest) {
         guard let request = registrationRequest as? ASPasskeyCredentialRequest,
@@ -107,7 +98,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
             fail(.failed)
             return
         }
-        // What the site accepts and already has: the library refuses (ES256 keys only; one passkey per account).
+        // The library refuses unsupported keys (ES256 only) and accounts that already have a passkey.
         let algorithms = request.supportedAlgorithms.map { Int64($0.rawValue) }
         var excluded: [Data] = []
         if #available(iOSApplicationExtension 18.0, *) {
@@ -132,7 +123,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         )
     }
 
-    // iOS 15 and 16 call these for a password (they have no passkeys); iOS 17 and later call the `ASCredentialRequest` ones.
+    // iOS 15/16 call these for passwords (no passkeys); iOS 17+ call the ASCredentialRequest ones.
     override func provideCredentialWithoutUserInteraction(for credentialIdentity: ASPasswordCredentialIdentity) {
         fillWithoutAsking(credentialIdentity.recordIdentifier)
     }
@@ -152,11 +143,8 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
 
 #if KEYCOVE_SAVE_PASSWORD_API
     // MARK: Saving a new password (iOS 26.2 and later)
-    //
-    // The system hands a password the person just made or typed to the chosen AutoFill provider. The two entry points must be
-    // declared in the class itself (they override Objective-C methods); the work is in `SavePasswordSupport.swift`. Both names are
-    // as Bitwarden's iOS extension uses them: they come from a third-party implementation and are checked against the SDK on
-    // the first build with Xcode 26.2 (see ios/README.md, "Save password").
+    // Entry points must be declared here (they override ObjC methods); work is in SavePasswordSupport.
+    // Names come from Bitwarden's extension, not Apple docs: verify on the 26.2 SDK (ios/README.md).
 
     @available(iOSApplicationExtension 26.2, *)
     override func prepareInterface(for savePasswordRequest: ASSavePasswordRequest) {
@@ -171,7 +159,6 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
 
     // MARK: Filling
 
-    /// What the system asked for by a suggestion's identity.
     private enum Request {
         case password(record: String)
         case passkey(record: String?, credentialID: Data, rpId: String, clientDataHash: Data)
@@ -217,7 +204,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         }
     }
 
-    /// Signs in with a passkey: the signature is made in the Rust vault, the private key never leaves it.
+    /// The private key never leaves the Rust vault.
     @available(iOSApplicationExtension 17.0, *)
     private func completeAssertion(record: String?, credentialID: Data, rpId: String, clientDataHash: Data) {
         do {
@@ -242,15 +229,13 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         }
     }
 
-    /// Makes and saves a new passkey, tells the system's AutoFill about it, and hands the site its public part. The
-    /// library checks the request (a key kind Keycove makes, an account it has no passkey for yet, the names).
+    /// The library validates the request (key kind, no existing passkey for the account, names).
     @available(iOSApplicationExtension 17.0, *)
     private func register(_ request: PasskeyRequest) {
         do {
             let result = try KeycoveCore.passkeyRegister(request: request)
             guard let made = result.registration else {
-                // `excluded`: Keycove has a passkey for this account already; `unsupported`: the site takes no key kind
-                // Keycove makes.
+                // excluded: a passkey exists for this account; unsupported: no key kind Keycove makes.
                 guard result.outcome == "excluded" else { return fail(.failed) }
                 if #available(iOSApplicationExtension 18.0, *) {
                     fail(.matchedExcludedCredential)
@@ -280,14 +265,12 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         }
     }
 
-    /// Puts text the person chose into the field (iOS 18).
     @available(iOSApplicationExtension 18.0, *)
     private func completeInsert(_ text: String) {
         extensionContext.completeRequest(withTextToInsert: text, completionHandler: nil)
         KeycoveCore.lock()
     }
 
-    /// Fills a one-time code (iOS 18).
     private func completeCode(_ id: String) {
         guard #available(iOSApplicationExtension 18.0, *) else {
             fail(.failed)
@@ -305,7 +288,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         }
     }
 
-    /// Only within the grace of a recent unlock; otherwise the system is told to show the interface.
+    /// Fills only within a recent unlock's grace; otherwise asks the system for the UI.
     private func fillWithoutAsking(_ record: String?) {
         Shared.startVault()
         guard let record, AutofillGrace.resume() else {
@@ -320,14 +303,14 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
             let credentials = try KeycoveCore.credentials(id: id, markUsed: true)
             let credential = ASPasswordCredential(user: credentials.username, password: credentials.password)
             extensionContext.completeRequest(withSelectedCredential: credential, completionHandler: nil)
-            // This process never keeps it open; the grace (if any) opens it again for the next fill.
+            // Never kept open in this process; the grace reopens it for the next fill.
             KeycoveCore.lock()
         } catch {
             fail(.failed)
         }
     }
 
-    /// (Not private: the save-password support in `SavePasswordSupport.swift` ends requests the same way.)
+    /// Internal: SavePasswordSupport.swift ends requests the same way.
     func fail(_ code: ASExtensionError.Code) {
         AutofillGrace.end()
         extensionContext.cancelRequest(withError: NSError(domain: ASExtensionErrorDomain, code: code.rawValue))
@@ -335,8 +318,8 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
 
     // MARK: The screen
 
-    /// `pick` defaults to filling the login picked; `passkey` runs for a passkey picked in a passkey sign-in; `insert` puts
-    /// text into the field, for "AutoFill › Passwords".
+    /// `pick` defaults to filling the login; `passkey` is for passkey sign-ins;
+    /// `insert` is for "AutoFill › Passwords".
     private func show(
         _ target: AutofillTarget,
         heading: String? = nil,
@@ -369,8 +352,8 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         hosting = controller
     }
 
-    /// The sites the sign-in is for: a host, or the page's whole address when the system gives one, so the library knows its
-    /// scheme (a login saved for an https address is never offered on an http page) and ranks the closest address first.
+    /// Full URL when given, so the library knows the scheme (https logins never go to http pages)
+    /// and ranks the closest address first.
     private static func sites(of identifiers: [ASCredentialServiceIdentifier]) -> [String] {
         var sites: [String] = []
         for identifier in identifiers {
@@ -386,20 +369,19 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     }
 }
 
-/// After the person unlocks for a fill, the next fills of the following minute don't ask again (the password field after
-/// the username field, or the next page of a sign-in). Each fill runs in a new extension process, so the vault key is kept
-/// in the Keychain (`Keys.saveGrace`) with its deadline rather than in memory. A cancel ends it.
+/// One unlock covers fills for the next minute (password after username). A cancel ends it.
+/// Each fill is a new process, so the vault key and deadline live in the Keychain (Keys.saveGrace).
 @MainActor
 enum AutofillGrace {
     static let seconds: TimeInterval = 60
 
-    /// The person just unlocked in this process (Face ID / Touch ID or the master password).
+    /// Just unlocked in this process.
     static func start() {
         guard let key = try? KeycoveCore.vaultKey() else { return }
         Keys.saveGrace(vaultKey: key, until: Date().addingTimeInterval(seconds))
     }
 
-    /// Opens this process's vault from the grace, if one is running. True when the vault is open.
+    /// Opens the vault from a running grace. True when open.
     static func resume() -> Bool {
         if KeycoveCore.isUnlocked() { return true }
         guard let key = Keys.graceKey() else { return false }

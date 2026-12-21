@@ -1,6 +1,4 @@
-//! The person's own fields in the detail view (`keycove_core::detail` rows of the `fields`
-//! panel), each shown as its kind asks: hidden ones behind dots, several lines as a block, an
-//! address with a button that opens it.
+//! Custom fields in the detail view, drawn by kind (secret, multiline, address).
 
 use keycove_i18n::tr;
 use super::{VaultView, dots, row};
@@ -13,7 +11,7 @@ use std::time::Instant;
 
 impl VaultView {
     pub(super) fn custom_row(&self, item: &Row, cx: &mut Context<Self>) -> AnyElement {
-        // Hidden lines stay folded with their count; the rest are drawn as any value.
+        // Secret blocks stay folded; everything else draws as a plain value.
         if item.style != "secret_block" {
             return self.field_row(item, cx);
         }

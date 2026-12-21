@@ -1,10 +1,5 @@
-//! XposedOrNot's breach analytics, asked about one email address at a time. Unlike the password
-//! check, the address itself is sent: the service has no hashed lookup for emails. Its free tier
-//! allows 2 requests a second, 25 an hour and 100 a day for each IP, so callers pace themselves
-//! ([`PAUSE`]) and stop at [`Error::Limited`]. Its terms ask that the data be credited to it.
-//!
-//! The connection is the one every breach check uses ([`crate::check_agent`]): the same on
-//! every platform, a generic User-Agent, 20 s for an answer.
+//! XposedOrNot email breach lookup; the address itself is sent (no hashed lookup). Credit required.
+//! Free tier: 2/s, 25/h, 100/day per IP; pace with [`PAUSE`] and stop at [`Error::Limited`].
 
 use crate::{check_agent, urlencode};
 use keycove_core::emails::{Breach, parse_breaches};
@@ -13,16 +8,14 @@ use std::time::Duration;
 
 const ANALYTICS: &str = "https://api.xposedornot.com/v1/breach-analytics?email=";
 
-/// How long to wait between two addresses, to stay under 2 requests a second.
+/// Stays under 2 requests a second.
 pub const PAUSE: Duration = Duration::from_millis(700);
 
 #[derive(Debug)]
 pub enum Error {
-    /// No connection, or no answer.
     Offline(String),
-    /// Too many checks for now; try again after this many seconds (when the service said).
+    /// Retry after this many seconds, if the service said.
     Limited(Option<u64>),
-    /// The service answered with something else than breach data.
     Unreadable(u16),
 }
 
@@ -41,31 +34,25 @@ impl std::fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// The longest wait a limit is taken to ask for: a day (the free tier's longest window). A
-/// service asking for more is read as a day.
+/// Longest honoured retry: a day, the free tier's longest window.
 pub const MAX_RETRY: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// Minutes to wait after a limit that asked for `seconds`: rounded up once, at least 1, at most a
-/// day ([`MAX_RETRY`]).
+/// Rounded up, clamped to 1..=[`MAX_RETRY`].
 pub fn retry_minutes(seconds: u64) -> u64 {
     seconds.min(MAX_RETRY.as_secs()).div_ceil(60).max(1)
 }
 
-/// How a run of checks ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stopped {
-    /// Every address was asked about (some may have failed).
+    /// Every address was asked (some may have failed).
     Done,
-    /// The service's limit was reached: the addresses after this one were not asked about (every
-    /// one would hit it too). `retry_minutes` when it said how long ([`retry_minutes`]).
+    /// Later addresses were skipped since each would hit the limit too.
     Limited { retry_minutes: Option<u64> },
-    /// The caller stopped it.
     Cancelled,
 }
 
-/// Asks about `addresses` one at a time, [`PAUSE`] apart, as the desktop and both phones do.
-/// `on_each(index, address, answer)` gets each answer (a limit included) and returns whether to
-/// go on. Stops at the first limit. Blocks: run it off the main thread.
+/// One at a time, [`PAUSE`] apart. `on_each` returns whether to go on. Stops at the first limit.
+/// Blocking.
 pub fn check_all<S: AsRef<str>>(addresses: &[S], on_each: impl FnMut(usize, &str, &Result<Vec<Breach>, Error>) -> bool) -> Stopped {
     check_all_with(addresses, PAUSE, breaches, on_each)
 }
@@ -93,31 +80,25 @@ fn check_all_with<S: AsRef<str>>(
     Stopped::Done
 }
 
-/// What a page of addresses knows from its checks while the app runs: each address's last answer,
-/// and how the latest run went. One for the desktop's page and the phones' (each kept per vault):
-/// the results, what is left to check, and the message after a run.
+/// In-memory results for an address page, shared by desktop and phones (one per vault).
 #[derive(Debug, Clone, Default)]
 pub struct Run {
-    /// Each address asked about, its last answer: the breaches, or `None` when it couldn't be
-    /// checked. In the order they came.
+    /// In arrival order; `None` when the address couldn't be checked.
     results: Vec<(String, Option<Vec<Breach>>)>,
-    /// The latest run: how many addresses it was given, asked about, found in a breach, and the
-    /// last problem (not a limit).
+    /// Latest run's counts and last non-limit problem.
     total: usize,
     checked: usize,
     found: usize,
     problem: Option<String>,
 }
 
-/// How a run ended, in words for the person.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ending {
-    /// What to show, in the person's language: the limit, a failure, or how it went.
+    /// Localized.
     pub message: String,
-    /// Whether it is a problem (a limit or an address that couldn't be checked: show it where
-    /// errors go) rather than news (a toast).
+    /// Show where errors go (limit or failed address) rather than as a toast.
     pub problem: bool,
-    /// Several addresses were checked, none failed and none is in a breach.
+    /// Several addresses checked, none failed, none breached.
     pub none_found: bool,
 }
 
@@ -126,18 +107,17 @@ impl Run {
         Self::default()
     }
 
-    /// Every address asked about and its last answer (`None`: couldn't be checked), in order.
+    /// In order; `None` means couldn't be checked.
     pub fn results(&self) -> &[(String, Option<Vec<Breach>>)] {
         &self.results
     }
 
-    /// One address's last answer: `None` never asked; `Some(None)` couldn't be checked.
+    /// `None`: never asked. `Some(None)`: couldn't be checked.
     pub fn result(&self, address: &str) -> Option<Option<&[Breach]>> {
         self.results.iter().find(|(known, _)| known == address).map(|(_, answer)| answer.as_deref())
     }
 
-    /// The addresses among `addresses` still to check: never asked about, or that couldn't be
-    /// checked, in their order. Non-empty: "Check the rest"; empty: "Check again" (all of them).
+    /// Unasked or failed addresses, in order. Non-empty: "Check the rest"; empty: "Check again".
     pub fn remaining<S: AsRef<str>>(&self, addresses: &[S]) -> Vec<String> {
         addresses
             .iter()
@@ -147,13 +127,12 @@ impl Run {
             .collect()
     }
 
-    /// A run of `total` addresses begins (the answers so far stay).
+    /// Earlier answers are kept.
     pub fn start(&mut self, total: usize) {
         (self.total, self.checked, self.found, self.problem) = (total, 0, 0, None);
     }
 
-    /// Keeps one answer of the run (from [`check_all`]'s `on_each`). A limit is no answer: the
-    /// address is asked again next time.
+    /// A limit is not an answer: the address is asked again next time.
     pub fn record(&mut self, address: &str, answer: &Result<Vec<Breach>, Error>) {
         let kept = match answer {
             Err(Error::Limited(_)) => return,
@@ -171,17 +150,15 @@ impl Run {
         self.results.push((address.to_owned(), kept));
     }
 
-    /// How many addresses the latest run asked about.
     pub fn checked(&self) -> usize {
         self.checked
     }
 
-    /// The latest run checked several addresses, none failed and none is in a breach.
     pub fn none_found(&self, stopped: Stopped) -> bool {
         stopped == Stopped::Done && self.found == 0 && self.problem.is_none() && self.total > 1
     }
 
-    /// What to say once the run `stopped`: always a text, the same on every platform.
+    /// Always a text, the same on every platform.
     pub fn ending(&self, stopped: Stopped) -> Ending {
         let none_found = self.none_found(stopped);
         let (message, problem) = match (stopped, &self.problem) {
@@ -205,7 +182,7 @@ impl Run {
     }
 }
 
-/// The breaches `email` appears in, newest first; empty when none.
+/// Newest first.
 pub fn breaches(email: &str) -> Result<Vec<Breach>, Error> {
     let mut response = check_agent()
         .get(format!("{ANALYTICS}{}", urlencode(email.trim())))
@@ -230,7 +207,7 @@ pub fn breaches(email: &str) -> Result<Vec<Breach>, Error> {
             .and_then(|value| value.get("retry_after").and_then(serde_json::Value::as_u64));
         return Err(Error::Limited(retry_after.or(in_body)));
     }
-    // 404 is how it says "no data found".
+    // 404 means "no data found".
     if status == 404 {
         return Ok(Vec::new());
     }
@@ -287,7 +264,7 @@ mod tests {
         let ending = run.ending(Stopped::Done);
         assert!(ending.none_found && !ending.problem);
         assert!(run.remaining(&addresses).is_empty());
-        // One address alone: no "none found" toast, but still a text.
+        // A single address: no "none found" toast, but still a text.
         run.start(1);
         run.record("a@x", &Ok(Vec::new()));
         assert_eq!(run.ending(Stopped::Done).message, "1 address checked · none found in known breaches");

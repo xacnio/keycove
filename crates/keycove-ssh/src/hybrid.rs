@@ -1,11 +1,7 @@
-//! `ssh-mldsa44-ed25519`: a post-quantum ML-DSA-44 key and a classic Ed25519 key that sign
-//! together, so the signature holds as long as either of them does (draft-ietf-sshm-composite-sigs,
-//! OpenSSH 10.6 and later).
-//!
-//! - Public key: the 1312-byte ML-DSA public key followed by the 32-byte Ed25519 one.
-//! - Private key: the two 32-byte seeds, ML-DSA's first. The expanded keys are rebuilt from them.
-//! - Signature: both sign `M' = Prefix || Label || 0 || SHA-512(M)`, ML-DSA with the label as its
-//!   context; the 2420-byte ML-DSA signature is followed by the 64-byte Ed25519 one.
+//! `ssh-mldsa44-ed25519` (draft-ietf-sshm-composite-sigs, OpenSSH 10.6+): holds if either half does.
+//! Public: ML-DSA (1312) || Ed25519 (32). Private: the two 32-byte seeds, ML-DSA first.
+//! Signature: both sign `M' = Prefix || Label || 0 || SHA-512(M)` (ML-DSA with Label as context);
+//! ML-DSA (2420) || Ed25519 (64).
 
 use crate::KeyError;
 use crate::container::{self, put_string, take_string};
@@ -15,7 +11,7 @@ use ssh_key::rand_core::{OsRng, RngCore};
 use zeroize::Zeroizing;
 
 pub const NAME: &str = "ssh-mldsa44-ed25519";
-/// The name the experimental support in OpenSSH 10.4 used; those keys must be made again.
+/// OpenSSH 10.4's experimental name; such keys must be regenerated.
 pub const OLD_NAME: &str = "ssh-mldsa44-ed25519@openssh.com";
 
 const PREFIX: &[u8] = b"CompositeAlgorithmSignatures2025";
@@ -26,9 +22,8 @@ const MLDSA_SIGNATURE: usize = 2420;
 const SEED: usize = 32;
 
 pub(crate) struct Keypair {
-    /// The ML-DSA seed, then the Ed25519 one.
+    /// ML-DSA seed, then Ed25519.
     seed: Zeroizing<[u8; 2 * SEED]>,
-    /// The two public keys, side by side.
     public: Vec<u8>,
 }
 
@@ -52,7 +47,7 @@ impl Keypair {
         Self { seed, public }
     }
 
-    /// The public key in SSH's wire form.
+    /// SSH wire form.
     pub fn public_blob(&self) -> Vec<u8> {
         let mut blob = Vec::with_capacity(4 + NAME.len() + 4 + self.public.len());
         put_string(&mut blob, NAME.as_bytes());
@@ -60,10 +55,10 @@ impl Keypair {
         blob
     }
 
-    /// Signs `data` and returns the signature in SSH's wire form: the name, then both signatures.
+    /// SSH wire form: the name, then both signatures.
     pub fn sign(&self, data: &[u8]) -> Vec<u8> {
         let message = composite_message(data);
-        // Hedged signing, as FIPS 204 recommends: fresh randomness besides the key.
+        // Hedged signing (FIPS 204): fresh randomness besides the key.
         let mut random = Zeroizing::new([0u8; 32]);
         OsRng.fill_bytes(random.as_mut());
         let random = B32::from(*random);
@@ -81,13 +76,13 @@ impl Keypair {
         blob
     }
 
-    /// The private key file, as `ssh-keygen -t mldsa44-ed25519` writes it.
+    /// Same format as `ssh-keygen -t mldsa44-ed25519`.
     pub fn to_openssh(&self, comment: &str, passphrase: Option<&str>) -> Result<Zeroizing<String>, KeyError> {
         container::write(&self.public_blob(), NAME, &[&self.public, self.seed.as_ref()], comment, passphrase)
     }
 }
 
-/// Reads the key out of its file: the key and its comment.
+/// Returns the key and its comment.
 pub(crate) fn open(file: &container::File, passphrase: Option<&str>) -> Result<(Keypair, String), KeyError> {
     let opened = file.open(passphrase, 2)?;
     if opened.kind != NAME {
@@ -95,14 +90,14 @@ pub(crate) fn open(file: &container::File, passphrase: Option<&str>) -> Result<(
     }
     let seed: [u8; 2 * SEED] = opened.fields[1].as_slice().try_into().map_err(|_| KeyError::NotAKey)?;
     let key = Keypair::from_seed(Zeroizing::new(seed));
-    // The seeds must give the public key the file shows, or the file is damaged.
+    // The seeds must reproduce the file's public key, else the file is damaged.
     if key.public != *opened.fields[0] || key.public_blob() != file.public() {
         return Err(KeyError::NotAKey);
     }
     Ok((key, opened.comment))
 }
 
-/// Checks a signature in SSH's wire form against a public key blob.
+/// SSH wire-form signature against a public key blob.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn verify(public_blob: &[u8], data: &[u8], signature_blob: &[u8]) -> bool {
     (|| {
@@ -127,7 +122,7 @@ pub(crate) fn verify(public_blob: &[u8], data: &[u8], signature_blob: &[u8]) -> 
     .unwrap_or(false)
 }
 
-/// `M' = Prefix || Label || len(ctx) || ctx || SHA-512(M)`, with SSH's context always empty.
+/// `M' = Prefix || Label || len(ctx) || ctx || SHA-512(M)`; SSH's context is always empty.
 fn composite_message(data: &[u8]) -> Vec<u8> {
     let mut message = Vec::with_capacity(PREFIX.len() + LABEL.len() + 1 + 64);
     message.extend_from_slice(PREFIX);
@@ -158,7 +153,7 @@ mod tests {
         digits.chunks(2).map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap()).collect()
     }
 
-    /// The example key in draft-ietf-sshm-composite-sigs-01, Appendix B.
+    /// Example key from draft-ietf-sshm-composite-sigs-01, Appendix B.
     #[test]
     fn matches_the_drafts_example_key() {
         let seed: [u8; 64] = Sha512::digest(b"Astride of a grave and a difficult birth").into();
@@ -180,7 +175,7 @@ mod tests {
         assert_eq!(signature.len(), 4 + NAME.len() + 4 + MLDSA_SIGNATURE + 64);
         assert!(verify(&key.public_blob(), b"session", &signature));
         assert!(!verify(&key.public_blob(), b"other", &signature));
-        // Either half alone failing breaks the whole signature.
+        // Either half failing breaks the whole signature.
         for at in [signature.len() - 10, 4 + NAME.len() + 4 + 10] {
             let mut broken = signature.clone();
             broken[at] ^= 1;
@@ -188,7 +183,7 @@ mod tests {
         }
     }
 
-    /// What `ssh-keygen -Y sign` signs: the SSHSIG preamble, then the message's SHA-512.
+    /// SSHSIG preamble, then the message's SHA-512.
     fn sshsig_data(namespace: &str, message: &[u8]) -> Vec<u8> {
         let mut data = b"SSHSIG".to_vec();
         put_string(&mut data, namespace.as_bytes());
@@ -198,7 +193,7 @@ mod tests {
         data
     }
 
-    /// A signature `ssh-keygen -Y sign -n git` (OpenSSH 10.6p2) made on "hello\n".
+    /// Made by `ssh-keygen -Y sign -n git` (OpenSSH 10.6p2) on "hello\n".
     #[test]
     fn checks_a_signature_openssh_made() {
         use base64ct::{Base64, Encoding};
@@ -217,13 +212,12 @@ mod tests {
         assert_eq!(public, file.public());
         assert!(verify(&public, &sshsig_data("git", b"hello\n"), &signature));
         assert!(!verify(&public, &sshsig_data("file", b"hello\n"), &signature));
-        // And the same key, read from its file, makes signatures that check the same way.
         let (key, _) = open(&file, None).unwrap();
         assert!(verify(&public, b"x", &key.sign(b"x")));
     }
 
-    /// Writes a key and a `ssh-keygen -Y` signature made here into `KEYCOVE_PQ_OUT`, for
-    /// `ssh-keygen -Y check-novalidate -n git -f key.pub -s hello.sig < hello` to check.
+    /// Writes a key and signature to `KEYCOVE_PQ_OUT` for
+    /// `ssh-keygen -Y check-novalidate -n git -f key.pub -s hello.sig < hello`.
     #[test]
     #[ignore]
     fn writes_a_signature_for_openssh() {
@@ -245,7 +239,7 @@ mod tests {
         std::fs::write(dir.join("hello"), b"hello\n").unwrap();
         let public = format!("{NAME} {} keycove\n", Base64::encode_string(&key.public_blob()));
         std::fs::write(dir.join("key.pub"), public).unwrap();
-        // The private key files too, for `ssh-keygen -y` to read.
+        // Private key files too, for `ssh-keygen -y`.
         std::fs::write(dir.join("key"), key.to_openssh("keycove", None).unwrap().as_bytes()).unwrap();
         std::fs::write(dir.join("key_enc"), key.to_openssh("keycove", Some("parola")).unwrap().as_bytes()).unwrap();
     }

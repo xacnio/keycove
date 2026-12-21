@@ -1,11 +1,5 @@
-//! Embeds Keycove's Google OAuth client and CloudKit API token from the workspace `.env` (or the
-//! environment), masked, and the CloudKit environment in plain text.
-//!
-//! Each value is XORed with a pad of the same length, drawn fresh for every build, and the two
-//! are stored apart; the plain text never appears in the binary, so `strings` finds nothing.
-//! This only hides the values from casual inspection: a program has to unmask them to use them,
-//! and Google treats a desktop app's client secret as public anyway (PKCE carries the security).
-//! The values never reach git because `.env` is ignored.
+//! Embeds the Google OAuth client and CloudKit token from `.env`, XOR-masked with a per-build pad
+//! so `strings` finds nothing. Obfuscation only: desktop client secrets are public anyway (PKCE).
 
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
@@ -16,7 +10,7 @@ const KEYS: [(&str, &str); 3] = [
     ("KEYCOVE_GOOGLE_CLIENT_SECRET", "CLIENT_SECRET"),
     ("KEYCOVE_CLOUDKIT_API_TOKEN", "CLOUDKIT_TOKEN"),
 ];
-/// `development` or `production` (the default): which CloudKit environment the app syncs in.
+/// `development` or `production` (default).
 const CLOUDKIT_ENV: &str = "KEYCOVE_CLOUDKIT_ENV";
 
 fn main() {
@@ -50,7 +44,7 @@ fn main() {
     fs::write(path, out).expect("write credentials.rs");
 }
 
-/// Randomness from the standard library's per-process hash keys (seeded by the OS).
+/// From std's per-process hash keys (OS-seeded).
 fn random_bytes(len: usize) -> Vec<u8> {
     let state = RandomState::new();
     (0..len)

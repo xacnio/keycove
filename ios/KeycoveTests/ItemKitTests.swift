@@ -15,9 +15,8 @@ final class ItemKitTests: XCTestCase {
     // MARK: Tile colours
 
     func testTileColourIsTheCoresScheme() {
-        // The one scheme every app draws (`tint::tile_color`), pinned by the core's own test.
+        // The shared scheme (tint::tile_color), pinned by the core's own test.
         XCTAssertEqual(KeycoveCore.tileColor(kind: "login", title: "GitHub"), 0x512FDA)
-        // The tile draws exactly that colour.
         XCTAssertEqual(rgb(Color(rgb: KeycoveCore.tileColor(kind: "login", title: "GitHub"))), 0x512FDA)
     }
 
@@ -41,7 +40,7 @@ final class ItemKitTests: XCTestCase {
         XCTAssertEqual(kindSymbol("nope"), "tag.fill")
     }
 
-    // MARK: Card expiry (the library's, as every platform reads it)
+    // MARK: Card expiry
 
     func testCardExpiryFormats() {
         XCTAssertEqual(KeycoveCore.cardExpiryState(expiry: "12/2099"), "valid")
@@ -54,7 +53,7 @@ final class ItemKitTests: XCTestCase {
     }
 
     func testCardExpiryAroundThisMonth() {
-        // The library counts months in UTC: this month is still good (and soon over), last month is not.
+        // The library counts months in UTC: this month is still valid, last month isn't.
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!
         let now = calendar.dateComponents([.year, .month], from: Date())
@@ -80,7 +79,7 @@ final class ItemKitTests: XCTestCase {
         XCTAssertEqual(KeycoveCore.cardNetworkName(network: "diners"), "Diners Club")
         XCTAssertEqual(KeycoveCore.cardNetworkName(network: "MIR"), "Mir")
         XCTAssertEqual(KeycoveCore.cardNetworkName(network: "visa"), "Visa")
-        // The marks are drawn by key, whatever spelling the card was saved with.
+        // Marks are keyed, whatever spelling the card was saved with.
         XCTAssertEqual(KeycoveCore.cardNetworkKey(network: "Mastercard"), "mastercard")
         XCTAssertEqual(KeycoveCore.cardNetworkKey(network: "American Express"), "amex")
         XCTAssertNil(KeycoveCore.cardNetworkKey(network: "Nonesuch"))

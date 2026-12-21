@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- iPhone: item screens (detail, editor, files). -->
+<!-- iOS item screens (detail, editor, files). -->
 <resources>
     <plurals name="ios_versions">
         <item quantity="one">%d version</item>

@@ -1,12 +1,10 @@
 import SwiftUI
 import KeycoveCore
 
-// The drawn payment card (Android's `CardArt.kt`): front and back, a thumbnail for lists, and the detail's card
-// section that turns over on a tap or a sideways drag. Every size on the card scales with its width, as on the desktop
-// (designed at 360 wide), and none of it follows Dynamic Type: the card does not grow, so larger text must not push the
-// bottom line out of it.
+// Drawn payment card. Sizes scale with width (designed at 360 wide, as on the desktop) and ignore
+// Dynamic Type so larger text can't push the bottom line off the card.
 
-/// Width to height of a payment card.
+/// Width to height (ID-1 card).
 let cardRatio: CGFloat = 1.586
 
 private func white(_ alpha: Double) -> Color { Color.white.opacity(alpha) }
@@ -22,16 +20,14 @@ private func cardGradient(_ colors: CardColors) -> LinearGradient {
 private func geist(_ size: CGFloat, _ weight: String = "Regular") -> Font { .custom("Geist-\(weight)", fixedSize: size) }
 private func geistMono(_ size: CGFloat) -> Font { .custom("GeistMono-Medium", fixedSize: size) }
 
-/// What the card shows, from the number lookup.
 struct CardLook {
     var colors: CardColors
     var issuer: String?
     var productLine: String
-    /// The network's key for its mark (`visa`, `mastercard`, `amex`), or its name when the library doesn't know it.
+    /// Mark key (`visa`, `mastercard`, `amex`), or the name when the core doesn't know it.
     var network: String?
 }
 
-/// A card-shaped area: `content` gets the scale (width ÷ 360) and fills it.
 private struct CardCanvas<Content: View>: View {
     let content: (CGFloat) -> Content
 
@@ -53,8 +49,6 @@ private struct CardCanvas<Content: View>: View {
 
 // MARK: - Front
 
-/// The front of the card. Each printed value copies itself through `onCopy` ("number", "holder", "expiry") when given;
-/// `reveal` shows the whole number; `accessory` sits at the end of the number line.
 struct CardFront: View {
     let look: CardLook
     let digits: String
@@ -68,7 +62,6 @@ struct CardFront: View {
     var body: some View {
         CardCanvas { k in
             let shape = RoundedRectangle(cornerRadius: 14 * k, style: .continuous)
-            // The library reads the expiry as every platform does (`MM/YY`, `MM/YYYY`, with `/`, `-`, `.` or a space).
             let expired = KeycoveCore.cardExpiryState(expiry: expiry) == "expired"
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .top, spacing: 12 * k) {
@@ -101,7 +94,6 @@ struct CardFront: View {
                     VStack(alignment: .leading, spacing: 3 * k) {
                         CardCaption(text: L("itm_card_holder_caption"), k: k)
                         CardPrinted(key: "holder", onCopy: holder.isEmpty ? nil : onCopy, k: k) {
-                            // One line that shrinks to fit a long name, and only then ends in "…".
                             Text((holder.isEmpty ? L("itm_card_full_name") : holder).uppercased())
                                 .font(geist(12 * k, "Medium"))
                                 .foregroundStyle(white(holder.isEmpty ? 0.45 : 0.92))
@@ -153,7 +145,6 @@ private struct CardCaption: View {
     }
 }
 
-/// A printed value that copies itself when tapped.
 private struct CardPrinted<Content: View>: View {
     let key: String
     let onCopy: ((String) -> Void)?
@@ -183,7 +174,6 @@ private struct CardPrinted<Content: View>: View {
     }
 }
 
-/// The contact chip.
 private struct CardChip: View {
     let k: CGFloat
 
@@ -202,7 +192,6 @@ private struct CardChip: View {
 
 // MARK: - Back
 
-/// A secret printed on the back: its caption, the value (or dots) and its buttons.
 struct BackValue {
     var label: String
     var shown: String
@@ -211,7 +200,6 @@ struct BackValue {
     var onCopy: () -> Void
 }
 
-/// The back: magnetic stripe, the signature panel with the security code, then the PIN.
 struct CardBack: View {
     let look: CardLook
     let values: [BackValue]
@@ -274,7 +262,6 @@ private struct BackValueBox: View {
         }
     }
 
-    /// The signature strip, rounded on its leading side only.
     @ViewBuilder private var signatureStrip: some View {
         let fill = LinearGradient(colors: [hsl(0, 0, 0.9), hsl(0, 0, 0.8)], startPoint: .leading, endPoint: .trailing)
         if #available(iOS 16.0, *) {
@@ -289,7 +276,7 @@ private struct BackValueBox: View {
     }
 }
 
-/// A rectangle with its leading corners rounded, for iOS 15 (`UnevenRoundedRectangle` is iOS 16's).
+/// Leading corners rounded; `UnevenRoundedRectangle` needs iOS 16.
 private struct LeadingRoundedRectangle: Shape {
     let radius: CGFloat
 
@@ -302,7 +289,6 @@ private struct LeadingRoundedRectangle: Shape {
     }
 }
 
-/// A round button drawn on the card.
 struct CardRoundButton: View {
     let symbol: String
     let action: () -> Void
@@ -321,12 +307,10 @@ struct CardRoundButton: View {
 
 // MARK: - Network marks
 
-/// The network's mark: a wordmark, or Mastercard's (and Maestro's) two circles. `network` is its key (`CardSummary.networkKey`,
-/// `CardInfo.networkKey`); a name, for a network the library doesn't know, is printed as it is.
+/// Wordmark, or Mastercard/Maestro circles. `network` is a key (`networkKey`) or a raw name printed as is.
 struct NetworkMark: View {
     let network: String
     let k: CGFloat
-    /// A wordmark wider than the space it is given shrinks to fit it (a small square tile); otherwise it keeps its size.
     var fits = false
 
     var body: some View {
@@ -363,8 +347,6 @@ struct NetworkMark: View {
     }
 }
 
-/// A card's badge in lists and headers, as the desktop draws it: a square tile the size and corner of the other tiles,
-/// on the bank's colour, with the network's mark in the middle.
 struct CardTile: View {
     let colors: CardColors
     let network: String?
@@ -377,7 +359,7 @@ struct CardTile: View {
         }
         .padding(size * 0.1)
         .frame(width: size, height: size)
-        // The gradient filled into the shape rather than clipped to it: a list of cards then needs no mask per row.
+        // Filled rather than clipped, so lists need no per-row mask.
         .background(shape.fill(cardGradient(colors)))
         .overlay(shape.stroke(white(0.1), lineWidth: 1))
     }
@@ -385,12 +367,11 @@ struct CardTile: View {
 
 // MARK: - The detail's card section
 
-/// Both sides of the card: tap it or drag it sideways to turn it over; its printed values copy themselves.
 struct CardSection: View {
     let full: ItemFull
     @ObservedObject var context: DetailContext
 
-    /// The card's turn in degrees at rest: a multiple of 180. A drag adds to it while it lasts.
+    /// Rotation at rest in degrees, a multiple of 180; a drag adds to it.
     @State private var rest: Double = 0
     @State private var dragged: Double = 0
     @State private var width: CGFloat = 360
@@ -412,7 +393,7 @@ struct CardSection: View {
         let look = CardLook(colors: info.colors, issuer: info.issuer, productLine: info.productLine, network: info.networkKey ?? info.network)
         return VStack(alignment: .leading, spacing: 8) {
             let date = card.expiry.trimmingCharacters(in: .whitespaces)
-            // A card saved before the library read `MM-YY` and the like has no stored state yet: read its expiry here.
+            // Cards saved before the core parsed `MM-YY` have no stored state: compute it here.
             let state = full.expiry ?? KeycoveCore.cardExpiryState(expiry: card.expiry)
             if state == "expired" {
                 Banner(text: L("itm_card_expired", date), color: Palette.danger, symbol: "clock")
@@ -452,11 +433,11 @@ struct CardSection: View {
             .rotation3DEffect(.degrees(angle), axis: (x: 0, y: 1, z: 0), perspective: 0.5)
             .contentShape(Rectangle())
             .onTapGesture { flip() }
-            // Dragging across the whole card turns it half way round; a quarter of that is enough.
+            // A full-width drag turns it halfway; a quarter of that suffices.
             .simultaneousGesture(
                 DragGesture(minimumDistance: 8)
                     .onChanged { value in
-                        // Mostly vertical drags belong to the page's scrolling.
+                        // Mostly vertical drags belong to page scrolling.
                         guard abs(value.translation.width) > abs(value.translation.height) else { dragged = 0; return }
                         dragged = min(max(Double(value.translation.width / max(width, 1)) * 180, -180), 180)
                     }

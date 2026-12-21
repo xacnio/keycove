@@ -1,6 +1,4 @@
-//! The password generator page. Like the phones' it fits the window without scrolling: the
-//! password with its strength, length and actions on top, then tiles that open the rest
-//! (characters, templates, symbols, history, the checker) in a sheet over the page.
+//! Password generator page. Fits the window without scrolling; tiles open the rest in a sheet.
 
 use keycove_i18n::{t, tr};
 use crate::secure_input::{SecureInput, SecureInputEvent};
@@ -20,26 +18,22 @@ use keycove_core::strength::{Analysis, Scenario, Strength, analyze, crack_time_t
 use keycove_core::vault::prefs::{GeneratedEntry, GeneratorTemplate, same_rules};
 use std::time::{Duration, Instant};
 
-/// What the page asks of the vault it has no hold of: the vault view does it and hands the
-/// lists back through [`GeneratorView::show_prefs`].
+/// Handled by the vault view, which answers through [`GeneratorView::show_prefs`].
 pub enum GeneratorEvent {
-    /// A password was copied: it joins the history.
+    /// Joins the history.
     Used(SecretString),
-    /// Remove one password from the history, by its id.
+    /// By id.
     Forget(String),
     ClearHistory,
-    /// Keep the history this many hours (0 turns it off).
+    /// Hours; 0 turns it off.
     KeepFor(u32),
     SaveTemplate(String, PasswordRules),
     DeleteTemplate(String),
-    /// How many logins use the password being tried: answer with
-    /// [`GeneratorView::show_use_count`], giving back the number.
+    /// Answered with [`GeneratorView::show_use_count`], echoing the number.
     CountUses(SecretString, u64),
-    /// A copied password was wiped from the clipboard: say so.
     ClipboardCleared,
 }
 
-/// The breach check of the password being tried.
 enum Breach {
     Idle,
     Checking,
@@ -48,7 +42,6 @@ enum Breach {
     Failed(String),
 }
 
-/// What a tile opens: the choices that would make the page long, each in a sheet of its own.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Sheet {
     Characters,
@@ -95,37 +88,29 @@ pub struct GeneratorView {
     password: Option<SecretString>,
     clipboard_seconds: u32,
     copied: bool,
-    /// When the current password started decoding out of random glyphs.
     scramble: Option<Instant>,
-    /// The chosen symbols side by side, to edit by typing.
     symbols_input: Entity<InputState>,
-    /// The vault's generator history, newest first, and how many hours it is kept (0 = off).
+    /// Newest first.
     history: Vec<GeneratedEntry>,
     history_hours: u32,
-    /// The history entry shown in clear, and the one last copied.
     revealed: Option<String>,
     copied_entry: Option<String>,
-    /// The vault's templates, by name.
     templates: Vec<GeneratorTemplate>,
-    /// The name a new template is saved under.
     template_name: Entity<InputState>,
-    /// "Try a password": the text lives only in the field (wiped when its sheet closes, the page
-    /// hides or the vault locks); the rest is what was found about it.
+    /// Lives only in the field; wiped when the sheet closes, the page hides or the vault locks.
     check_input: Entity<SecureInput>,
     check: Option<Analysis>,
-    /// How many logins of the vault use it, once the vault has counted.
     check_uses: Option<usize>,
     breach: Breach,
-    /// Goes up with every change of the tried text, so an answer about an older text is dropped.
+    /// Bumped on every edit so stale answers are dropped.
     check_run: u64,
     _check_count: Option<Task<()>>,
-    /// The sheet open over the page, how many have opened (each rises in anew), its scroll, and
-    /// the focus it holds for Esc to close it.
+    /// Its open count (each rises in anew), scroll, and the focus Esc needs.
     sheet: Option<Sheet>,
     sheet_serial: u64,
     sheet_scroll: gpui::ScrollHandle,
     sheet_focus: FocusHandle,
-    /// Where the length slider was drawn, for a click on it.
+    /// For clicks on the slider.
     length_track: crate::slider::Track,
     _ticker: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -133,18 +118,15 @@ pub struct GeneratorView {
 
 impl EventEmitter<GeneratorEvent> for GeneratorView {}
 
-/// The column's widest; a wider window centres it.
 const COLUMN_WIDTH: f32 = 680.;
 
-/// A tile's height: its title and what is chosen, one line each.
+/// Title and selection, one line each.
 const TILE_HEIGHT: f32 = 48.;
 
-/// The password box's height: two lines of the biggest type. A longer password takes smaller type
-/// instead of a taller box, so nothing under it moves as the length changes.
+/// Two lines of the largest type. Longer passwords shrink the type so nothing below moves.
 const PASSWORD_BOX_HEIGHT: f32 = 78.;
 
-/// The type size a password of `length` characters fits the box in (two lines down to 104
-/// characters, three lines of the smallest up to the longest, 128, at the narrowest window).
+/// Two lines up to 104 characters, three of the smallest up to 128 at the narrowest window.
 fn password_type_size(length: usize) -> f32 {
     match length {
         0..=80 => 18.,
@@ -153,12 +135,10 @@ fn password_type_size(length: usize) -> f32 {
     }
 }
 
-/// How long a new password takes to settle, for one of `length` characters.
 pub(crate) fn scramble_time(length: usize) -> Duration {
     Duration::from_millis((160 + 10 * length as u64).min(560))
 }
 
-/// The characters a scramble may show, from the classes the rules allow.
 pub(crate) fn glyph_pool(rules: &PasswordRules) -> Vec<u8> {
     let mut pool = Vec::new();
     if rules.lowercase {
@@ -179,7 +159,6 @@ pub(crate) fn glyph_pool(rules: &PasswordRules) -> Vec<u8> {
     pool
 }
 
-/// How far a scramble that started `elapsed` ago has settled, and its glyph frame.
 pub(crate) fn scramble_progress(elapsed: Duration, length: usize) -> Option<(usize, u64)> {
     let total = scramble_time(length);
     if elapsed >= total {
@@ -190,7 +169,7 @@ pub(crate) fn scramble_progress(elapsed: Duration, length: usize) -> Option<(usi
     Some(((eased * length as f32) as usize, elapsed.as_millis() as u64 / 45))
 }
 
-/// A throwaway glyph for position `index` at `frame`: decoration only, never part of the password.
+/// Decoration only, never part of the password.
 pub(crate) fn glyph(pool: &[u8], index: usize, frame: u64) -> char {
     let mut x = (frame << 20) ^ (index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xD1B5_4A32_D192_ED03;
     x ^= x >> 30;
@@ -201,7 +180,7 @@ pub(crate) fn glyph(pool: &[u8], index: usize, frame: u64) -> char {
     char::from(pool[(x % pool.len() as u64) as usize])
 }
 
-/// The kinds of character on, in short, as the phones write them: "a–z · A–Z · 0–9 · !@#".
+/// As the phones write it: "a–z · A–Z · 0–9 · !@#".
 fn characters_summary(rules: &PasswordRules) -> String {
     let mut parts: Vec<String> = Vec::new();
     if rules.lowercase {
@@ -221,7 +200,7 @@ fn characters_summary(rules: &PasswordRules) -> String {
 
 impl GeneratorView {
     pub fn new(clipboard_seconds: u32, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        // The profile's options, as the editor's generator and the phones keep them.
+        // Per-profile options, shared with the editor's generator and the phones.
         let rules = crate::store::generator_options();
         let (symbols_input, typed) = crate::symbols::field(
             rules.symbol_mask,
@@ -271,7 +250,6 @@ impl GeneratorView {
         }
     }
 
-    /// The vault's history, its keeping time and the templates, as they are now.
     pub fn show_prefs(&mut self, history: Vec<GeneratedEntry>, hours: u32, templates: Vec<GeneratorTemplate>, cx: &mut Context<Self>) {
         if self.revealed.as_ref().is_some_and(|id| !history.iter().any(|entry| &entry.id == id)) {
             self.revealed = None;
@@ -282,7 +260,7 @@ impl GeneratorView {
         cx.notify();
     }
 
-    /// Drops the history's passwords (the vault is locking).
+    /// Called when the vault locks.
     pub fn forget_prefs(&mut self, cx: &mut Context<Self>) {
         self.history.clear();
         self.templates.clear();
@@ -293,15 +271,12 @@ impl GeneratorView {
         cx.notify();
     }
 
-    /// The page hides: its sheet closes, and a password being tried goes with it.
     pub fn page_hidden(&mut self, cx: &mut Context<Self>) {
         self.sheet = None;
         self.clear_check(cx);
         cx.notify();
     }
 
-    /// Empties "Try a password" and forgets what was found (its sheet closes, the page hides, or
-    /// the vault locks).
     pub fn clear_check(&mut self, cx: &mut Context<Self>) {
         if self.check_input.read(cx).is_empty() && self.check.is_none() {
             return;
@@ -318,7 +293,7 @@ impl GeneratorView {
         cx.notify();
     }
 
-    /// The vault counted the logins using the tried password (`run` is the one it was asked in).
+    /// `run` identifies the request.
     pub fn show_use_count(&mut self, run: u64, count: usize, cx: &mut Context<Self>) {
         if run == self.check_run {
             self.check_uses = Some(count);
@@ -326,9 +301,8 @@ impl GeneratorView {
         }
     }
 
-    /// The tried text changed: it is analysed at once (that is cheap and offline), the vault
-    /// counts its uses a moment after typing stops, and the breach answer goes away (the check
-    /// runs only on the button).
+    /// Analysed at once (cheap, offline); uses are counted after typing stops. The breach result
+    /// clears; that check runs only on the button.
     fn check_changed(&mut self, cx: &mut Context<Self>) {
         self.check_run += 1;
         self.check_uses = None;
@@ -350,8 +324,7 @@ impl GeneratorView {
         cx.notify();
     }
 
-    /// Asks Have I Been Pwned about the tried password, off the UI thread. Only the first five
-    /// hex digits of its SHA-1 leave the device; it runs only when the button is pressed.
+    /// HIBP k-anonymity: only the first five hex digits of the SHA-1 leave the device. Button only.
     fn check_breaches(&mut self, cx: &mut Context<Self>) {
         if matches!(self.breach, Breach::Checking) {
             return;
@@ -369,7 +342,7 @@ impl GeneratorView {
                 .spawn(async move { keycove_drive::pwned::count_of(password.expose()) })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                // The text changed meanwhile: the answer is about something else.
+                // The text changed meanwhile.
                 if this.check_run != run {
                     return;
                 }
@@ -384,7 +357,6 @@ impl GeneratorView {
         .detach();
     }
 
-    /// A template was saved: the name field empties.
     pub fn template_saved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.template_name.update(cx, |input, cx| input.set_value("", window, cx));
         cx.notify();
@@ -394,8 +366,7 @@ impl GeneratorView {
         self.clipboard_seconds = seconds;
     }
 
-    /// Opens a tile's sheet over the page, with the focus in it so Esc closes it (in the checker's
-    /// field, for the checker).
+    /// Focus goes into the sheet so Esc closes it.
     fn open_sheet(&mut self, sheet: Sheet, window: &mut Window, cx: &mut Context<Self>) {
         self.sheet = Some(sheet);
         self.sheet_serial += 1;
@@ -407,7 +378,7 @@ impl GeneratorView {
         cx.notify();
     }
 
-    /// Closes the sheet; a password tried in the checker goes with it, as on the phones.
+    /// A password tried in the checker goes with it, as on the phones.
     fn close_sheet(&mut self, cx: &mut Context<Self>) {
         if self.sheet.take() == Some(Sheet::Check) {
             self.clear_check(cx);
@@ -415,7 +386,6 @@ impl GeneratorView {
         cx.notify();
     }
 
-    /// Makes a new password and lets it decode out of random glyphs, left to right.
     fn regenerate(&mut self, cx: &mut Context<Self>) {
         self.password = generate(&self.rules).ok();
         self.copied = false;
@@ -456,7 +426,7 @@ impl GeneratorView {
         self.regenerate(cx);
     }
 
-    /// A new length, from the slider, its steps or a preset; the same length changes nothing.
+    /// Same length is a no-op.
     fn set_length(&mut self, length: usize, cx: &mut Context<Self>) {
         let length = PasswordRules::clamp_length(length);
         if length != self.rules.length {
@@ -476,8 +446,7 @@ impl GeneratorView {
         cx.notify();
     }
 
-    /// Puts a password on the clipboard and takes it off again after the set time, unless
-    /// something else was copied meanwhile.
+    /// Cleared after the set time unless something else was copied meanwhile.
     fn copy_secret(&self, password: &SecretString, cx: &mut Context<Self>) {
         let token = crate::platform::copy_secret(password.expose(), cx);
         let seconds = self.clipboard_seconds;
@@ -492,7 +461,7 @@ impl GeneratorView {
         .detach();
     }
 
-    /// Copies a password from the history (it stays where it is in the list).
+    /// Keeps its place in the list.
     fn copy_entry(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(entry) = self.history.iter().find(|entry| entry.id == id) else {
             return;
@@ -503,7 +472,6 @@ impl GeneratorView {
         cx.notify();
     }
 
-    /// Applies a template's rules and makes a password with them.
     fn apply_template(&mut self, rules: PasswordRules, cx: &mut Context<Self>) {
         self.change(cx, |current| *current = rules);
     }
@@ -516,18 +484,14 @@ impl GeneratorView {
         cx.emit(GeneratorEvent::SaveTemplate(name, self.rules));
     }
 
-    /// The template whose rules are the ones in use, if any.
     fn matching_template(&self) -> Option<&GeneratorTemplate> {
         self.templates.iter().find(|template| same_rules(&template.rules, &self.rules))
     }
 
-    // The page.
-
-    /// The password, its strength, its length and the two actions: everything a visit needs.
     fn render_password(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let bits = self.rules.entropy_bits();
         let (label, color) = rating(bits);
-        // While a new password decodes, characters past `settled` show random glyphs.
+        // While decoding, characters past `settled` show random glyphs.
         let length = self.password.as_ref().map_or(0, |password| password.expose().chars().count());
         let (settled, frame) = match self.scramble.and_then(|start| scramble_progress(start.elapsed(), length)) {
             Some(progress) => progress,
@@ -586,7 +550,7 @@ impl GeneratorView {
                     .line_height(px(password_type_size(length) * 1.4))
                     .children(characters.unwrap_or_default()),
             );
-        // "84 bits · centuries": the time to crack it from a fast-hash leak, on the meter's line.
+        // Offline fast-hash crack time, e.g. "84 bits · centuries".
         let crack = crack_time_text(crack_times_of_bits(bits).offline_fast);
         let strength = div()
             .h(px(18.))
@@ -630,8 +594,6 @@ impl GeneratorView {
                 .when(!enabled, |button| button.opacity(0.35))
                 .on_click(cx.listener(move |this, _, _, cx| this.set_length(to, cx)))
         };
-        // "Length 20" with the common lengths on its right (never squeezed), and under it the
-        // slider over every length, a step either way at its ends.
         let length_rows = div()
             .flex()
             .flex_col()
@@ -710,7 +672,6 @@ impl GeneratorView {
             .into_any_element()
     }
 
-    /// A tile: what it holds, what is chosen in it, and a chevron; a click opens its sheet.
     fn tile(&self, sheet: Sheet, summary: String, cx: &mut Context<Self>) -> Stateful<Div> {
         theme::tabbable(div().id(SharedString::from(format!("gen-tile-{}", sheet.id()))))
             .flex_1()
@@ -738,7 +699,7 @@ impl GeneratorView {
             .on_click(cx.listener(move |this, _, window, cx| this.open_sheet(sheet, window, cx)))
     }
 
-    /// The tiles, two by two and then the checker, as on the phones.
+    /// Two by two, then the checker, as on the phones.
     fn render_tiles(&self, cx: &mut Context<Self>) -> AnyElement {
         let characters = characters_summary(&self.rules);
         let template = self.matching_template().map_or_else(|| t("Custom").to_owned(), |template| template.name.clone());
@@ -782,11 +743,7 @@ impl GeneratorView {
             .into_any_element()
     }
 
-    // The sheets.
-
-    /// The sheet over the page: it rises from the bottom only as high as it needs (scrolling
-    /// past the page's height), over a light shade so the password above stays readable while
-    /// its choices change. Esc, the close button or a click outside closes it.
+    /// Rises only as high as needed, over a light shade so the password stays readable.
     fn render_sheet(&self, sheet: Sheet, cx: &mut Context<Self>) -> AnyElement {
         let body = match sheet {
             Sheet::Characters => self.render_characters(cx),
@@ -838,7 +795,7 @@ impl GeneratorView {
         div()
             .id("generator-sheet")
             .absolute()
-            // Over the page's margins too (`VaultView::render`'s `page`): the whole content area.
+            // Covers the page margins too (`VaultView::render`'s `page`).
             .top(px(-20.))
             .left(px(-24.))
             .right(px(-24.))
@@ -870,7 +827,6 @@ impl GeneratorView {
             .into_any_element()
     }
 
-    /// A character class on or off, as a row with a switch.
     fn class_toggle(&self, id: &'static str, label: &'static str, on: bool, edit: fn(&mut PasswordRules), cx: &mut Context<Self>) -> Stateful<Div> {
         theme::tabbable(
             div()
@@ -914,7 +870,6 @@ impl GeneratorView {
             .into_any_element()
     }
 
-    /// Symbols on or off, and which: presets, the field and one key per symbol.
     fn render_symbols(&self, cx: &mut Context<Self>) -> AnyElement {
         div()
             .flex()
@@ -933,8 +888,6 @@ impl GeneratorView {
             .into_any_element()
     }
 
-    /// The templates, one per row (a click applies it and closes the sheet; the bin deletes it),
-    /// and the rules in use saved under a name.
     fn render_templates(&self, cx: &mut Context<Self>) -> AnyElement {
         let matching = self.matching_template().map(|template| template.id.clone());
         let rows = self.templates.iter().enumerate().map(|(index, template)| {
@@ -1010,7 +963,6 @@ impl GeneratorView {
             .into_any_element()
     }
 
-    /// The passwords copied or used lately, with how long they are kept.
     fn render_history(&self, cx: &mut Context<Self>) -> AnyElement {
         let keep = |hours: u32| {
             theme::choice(SharedString::from(format!("keep-{hours}")), self.history_hours == hours)
@@ -1121,7 +1073,6 @@ impl GeneratorView {
     }
 }
 
-/// A keeping time's name.
 fn keep_label(hours: u32) -> &'static str {
     match hours {
         0 => t("Off"),
@@ -1132,14 +1083,12 @@ fn keep_label(hours: u32) -> &'static str {
     }
 }
 
-/// A generated password's rating by its entropy (`keycove_core::strength::rating_of_bits`) and
-/// the colour it is shown in.
+/// Rating by entropy (`keycove_core::strength::rating_of_bits`) and its colour.
 pub(crate) fn rating(bits: f64) -> (&'static str, u32) {
     let strength = keycove_core::strength::rating_of_bits(bits);
     (strength.label(), strength_color(strength))
 }
 
-/// The colour a strength is shown in.
 fn strength_color(strength: Strength) -> u32 {
     match strength {
         Strength::VeryStrong | Strength::Strong => SUCCESS,
@@ -1148,18 +1097,15 @@ fn strength_color(strength: Strength) -> u32 {
     }
 }
 
-/// "Cracked in: …" for passwords of `bits` of entropy: the time against a leaked database with
-/// a fast hash, the worst of the cases.
+/// Worst case: a leaked database with a fast hash.
 pub(crate) fn crack_line(bits: f64) -> String {
     tr!("Cracked in: {time}", time = crack_time_text(crack_times_of_bits(bits).offline_fast))
 }
 
-/// A section's heading in the checker.
 fn check_heading(text: &'static str) -> gpui::Div {
     div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child(text)
 }
 
-/// A line with a coloured icon in front.
 fn check_line(glyph: &'static str, color: u32, text: impl Into<SharedString>) -> gpui::Div {
     div()
         .flex()
@@ -1170,8 +1116,6 @@ fn check_line(glyph: &'static str, color: u32, text: impl Into<SharedString>) ->
 }
 
 impl GeneratorView {
-    /// "Try a password": a masked field, then how strong the text is, how long it takes to crack,
-    /// what to improve and whether it is reused or breached.
     fn render_check(&self, cx: &mut Context<Self>) -> AnyElement {
         let details = self.check.as_ref().map(|analysis| {
             let estimate = analysis.estimate;
@@ -1282,7 +1226,7 @@ impl GeneratorView {
 impl Render for GeneratorView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::symbols::follow(&self.symbols_input, self.rules.symbol_mask, window, cx);
-        // The history hides what expired since it was read, as the vault's own listing would.
+        // Hide entries expired since the history was read.
         if self.history_hours > 0 {
             let cutoff = keycove_core::now_ms() - i64::from(self.history_hours) * 3_600_000;
             self.history.retain(|entry| entry.at >= cutoff);
@@ -1290,8 +1234,7 @@ impl Render for GeneratorView {
         let password = self.render_password(cx);
         let tiles = self.render_tiles(cx);
         let sheet = self.sheet.map(|sheet| self.render_sheet(sheet, cx));
-        // Nothing scrolls: the column fits the smallest window (860 × 560: about 564 × 484 here),
-        // centred once the window is wider than it.
+        // Nothing scrolls: the column fits the smallest window (860 × 560, about 564 × 484 here).
         div()
             .relative()
             .flex_1()

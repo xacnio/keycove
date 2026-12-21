@@ -1,8 +1,5 @@
 import SwiftUI
 
-// What lets one set of screens serve the iPhone and the iPad: a readable column width, the sidebar marker, the placeholder
-// the detail column shows before anything is opened.
-
 private struct ReadableWidth: ViewModifier {
     let maxWidth: CGFloat
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -15,8 +12,8 @@ private struct ReadableWidth: ViewModifier {
 }
 
 extension View {
-    /// On wide screens (iPad, large landscape) keeps the content in a centred column that reads well; on a phone it does
-    /// nothing. Put it on the content *inside* a `ScrollView` or `List`, so scrolling still works across the whole width.
+    /// Centred readable column on wide screens; no-op on a phone.
+    /// Apply inside the `ScrollView` or `List` so scrolling spans the full width.
     func readableWidth(_ maxWidth: CGFloat = 680) -> some View {
         modifier(ReadableWidth(maxWidth: maxWidth))
     }
@@ -27,14 +24,13 @@ private struct InSidebarKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    /// True inside the iPad's sidebar (the home screen there): what is opened from it replaces the detail column.
+    /// True in the iPad sidebar: opened screens replace the detail column.
     var inSidebar: Bool {
         get { self[InSidebarKey.self] }
         set { self[InSidebarKey.self] = newValue }
     }
 }
 
-/// The detail column before anything is opened.
 struct DetailPlaceholder: View {
     var body: some View {
         VStack(spacing: 12) {

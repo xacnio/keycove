@@ -2,8 +2,7 @@ import SwiftUI
 import AuthenticationServices
 import KeycoveCore
 
-/// The settings: the categories in the desktop's order, each opening its own page. (Android's `SettingsScreen`, the
-/// desktop's `settings_page.rs` `Section`.) The desktop's Browser category is AutoFill here, at its place.
+/// Categories in the desktop's order; its Browser category is AutoFill here.
 struct SettingsScreen: View {
     @EnvironmentObject private var router: Router
     @EnvironmentObject private var session: Session
@@ -16,14 +15,12 @@ struct SettingsScreen: View {
 
     var body: some View {
         PrefPage(title: L("settings")) {
-            // Which vault these settings are for, first: with more than one profile, a tap switches.
             if profiles.several {
                 PrefGroup {
                     ProfileSwitchRow()
                 }
             }
 
-            // While screen recording protection is off, a line says so (and how long is left); a tap goes to the setting.
             if capture.allowance != .on {
                 PrefGroup {
                     TimelineView(.periodic(from: Date(), by: 15)) { context in
@@ -41,7 +38,7 @@ struct SettingsScreen: View {
                 }
             }
 
-            // In Groups of a few: a builder block takes at most ten views on older toolchains.
+            // Split into groups: older toolchains cap a builder block at ten views.
             PrefGroup {
                 Group {
                     topic("general", L("ios_settings_general"), prefLanguageName(), "gearshape", PrefHue.app)
@@ -75,7 +72,6 @@ struct SettingsScreen: View {
                 }
             }
 
-            // Not settings, but reached from here as before: the vault-wide helpers.
             PrefGroup {
                 topic("tools", L("home_tools"), nil, "wrench.and.screwdriver", PrefHue.tools)
             }
@@ -106,7 +102,7 @@ struct SettingsScreen: View {
         }
     }
 
-    // MARK: Values (one short line each, at the row's end)
+    // MARK: Values
 
     private var autofillValue: String? {
         guard let autofillOn else { return nil }
@@ -126,7 +122,6 @@ struct SettingsScreen: View {
         return status.provider != nil && !status.busy && (status.error != nil || status.needsSignIn || !status.conflict.isEmpty)
     }
 
-    /// The provider's name, or Off.
     private var syncValue: String {
         sync.status.provider?.name ?? prefSentence(L("settings_state_off"))
     }
@@ -142,14 +137,13 @@ struct SettingsScreen: View {
     }
 }
 
-/// The language Keycove shows, in its own name ("Türkçe").
 func prefLanguageName() -> String {
     let code = Bundle.main.preferredLocalizations.first ?? prefSystemLanguageCode() ?? "en"
     let own = Locale(identifier: code).localizedString(forLanguageCode: code) ?? code
     return prefSentence(own)
 }
 
-/// The device's language, as a code (`Locale.Language` is iOS 16's).
+/// Device language code (Locale.Language is iOS 16+).
 private func prefSystemLanguageCode() -> String? {
     if #available(iOS 16.0, *) {
         return Locale.current.language.languageCode?.identifier
@@ -157,13 +151,11 @@ private func prefSystemLanguageCode() -> String? {
     return Locale.current.languageCode
 }
 
-/// Keycove's page in the Settings app (its language, notifications, AutoFill).
 func prefOpenAppSettings() {
     guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
     UIApplication.shared.open(url)
 }
 
-/// Whether Keycove is switched on as an AutoFill provider in the Settings app.
 func prefAutofillEnabled() async -> Bool {
     await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
         ASCredentialIdentityStore.shared.getState { state in
@@ -172,7 +164,7 @@ func prefAutofillEnabled() async -> Bool {
     }
 }
 
-/// "On" for "on": the first letter up, the rest as it is.
+/// Capitalizes the first letter only.
 func prefSentence(_ text: String) -> String {
     guard let first = text.first else { return text }
     return first.uppercased() + text.dropFirst()
@@ -211,7 +203,6 @@ func prefPhotoName(_ id: String) -> String {
     }
 }
 
-/// One page of the settings, by the name the route carries.
 struct SettingsPageScreen: View {
     let page: String
 

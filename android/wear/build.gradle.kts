@@ -1,6 +1,4 @@
-// Keycove on a Wear OS watch: the one-time codes the phone app sends over the Data Layer
-// (WatchSync there), computed here. Same application id and signing key as the phone app, which
-// the Data Layer needs to pair the two.
+// Wear OS app. Same application id and signing key as the phone app: the Data Layer requires it.
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -22,7 +20,7 @@ android {
 
     buildTypes {
         release {
-            // The phone app's release is signed with the debug key too: both must match.
+            // The phone's release is debug-signed too; the Data Layer needs matching keys.
             signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = true
             isShrinkResources = true

@@ -1,21 +1,12 @@
-//! The names of a vault's files in an account, the same on every platform:
-//!
-//! - `kc-<vault id>-<device id>.kcsnap`: one device's sealed snapshot; each device writes only its own.
-//! - `kc-<vault id>-look.kclook`: the vault's look, shared by its devices.
-//! - `kc-<vault id>-picture.kcpic`: the look's custom background picture.
-//! - `kc-<vault id>-label.kclabel`: the vault's masked profile name and colour, in the clear, so a
-//!   joining device can tell the account's vaults apart (`crate::label`).
-//! - `kc-<vault id>-blob-<sha256>.kcblob`: one file of an item, sealed as the vault keeps it, named
-//!   by the SHA-256 of those sealed bytes (64 lowercase hex characters); snapshots from version 5
-//!   on name these instead of carrying the files. Written once, never replaced.
-//!
-//! Ids are 32 lowercase hex characters. Only snapshot names name a vault ([`vault_of`]): the
-//! other files (and an older build) pass them by.
+//! Account file names (ids are 32 lowercase hex): `kc-<vault>-<device>.kcsnap` (each device's own
+//! snapshot), `-look.kclook`, `-picture.kcpic`, `-label.kclabel` (plaintext, `crate::label`) and
+//! `-blob-<sha256>.kcblob` (a sealed attachment, named by the hash of the sealed bytes, written
+//! once). Only snapshot names identify a vault ([`vault_of`]), so older builds skip the rest.
 
 use keycove_core::VaultId;
 use keycove_core::vault::sync::DeviceId;
 
-/// What every Keycove file's name starts with: listing it lists the whole account.
+/// Common prefix: listing it lists the whole account.
 pub const ALL: &str = "kc-";
 pub const SNAPSHOT: &str = ".kcsnap";
 const LOOK: &str = "look.kclook";
@@ -24,53 +15,47 @@ const LABEL: &str = "label.kclabel";
 pub const BLOB: &str = ".kcblob";
 const BLOB_TAG: &str = "blob-";
 
-/// What the names of `vault`'s files start with.
 pub fn prefix(vault: VaultId) -> String {
     format!("kc-{vault}-")
 }
 
-/// This device's snapshot of `vault`.
 pub fn snapshot(vault: VaultId, device: DeviceId) -> String {
     format!("kc-{vault}-{}{SNAPSHOT}", device.to_hex())
 }
 
-/// The vault's look, shared by all its devices: accent and background.
 pub fn look(vault: VaultId) -> String {
     format!("kc-{vault}-{LOOK}")
 }
 
-/// The vault's custom background picture, shared by all its devices.
 pub fn picture(vault: VaultId) -> String {
     format!("kc-{vault}-{PICTURE}")
 }
 
-/// The vault's label: its profile's masked name and colour, readable without the vault key.
+/// Readable without the vault key.
 pub fn label(vault: VaultId) -> String {
     format!("kc-{vault}-{LABEL}")
 }
 
-/// The blob of `vault` whose sealed bytes have this SHA-256 (64 lowercase hex characters).
+/// `sha256` of the sealed bytes, 64 lowercase hex characters.
 pub fn blob(vault: VaultId, sha256: &str) -> String {
     format!("kc-{vault}-{BLOB_TAG}{sha256}{BLOB}")
 }
 
-/// The SHA-256 a blob file of `vault` is named by; `None` for any other file (another vault's too).
+/// The blob's SHA-256; `None` for any other file, including another vault's blobs.
 pub fn blob_of(name: &str, vault: VaultId) -> Option<&str> {
     let sha = name.strip_prefix(&prefix(vault))?.strip_prefix(BLOB_TAG)?.strip_suffix(BLOB)?;
     (sha.len() == 64 && sha.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))).then_some(sha)
 }
 
-/// The vault a label file belongs to, read from its name; `None` for any other file.
 pub fn vault_of_label(name: &str) -> Option<VaultId> {
     parse_vault_id(name.strip_prefix(ALL)?.strip_suffix(LABEL)?.strip_suffix('-')?)
 }
 
-/// The vault a snapshot file belongs to, read from its name; `None` for any other file.
 pub fn vault_of(name: &str) -> Option<VaultId> {
     parse_vault_id(name.strip_prefix(ALL)?.strip_suffix(SNAPSHOT)?.split('-').next()?)
 }
 
-/// A vault id from its 32 lowercase hex characters.
+/// From 32 lowercase hex characters.
 pub fn parse_vault_id(hex: &str) -> Option<VaultId> {
     if hex.len() != 32 || !hex.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) {
         return None;

@@ -34,11 +34,7 @@ import androidx.compose.ui.unit.dp
 import dev.xacnio.keycove.R
 import dev.xacnio.keycove.sync.CloudSync
 
-/**
- * Sync at a glance, next to the lock (the desktop's status pill): a cloud that is ticked, turning,
- * or warning. Its menu says where and when the vault last synced and syncs now; without a sync
- * provider it opens the sync settings.
- */
+/** Sync status pill next to the lock. Without a provider it opens the sync settings. */
 @Composable
 fun SyncButton(onSettings: () -> Unit) {
     val status by CloudSync.status.collectAsState()
@@ -57,7 +53,7 @@ fun SyncButton(onSettings: () -> Unit) {
                         infiniteRepeatable(tween(1000, easing = LinearEasing), RepeatMode.Restart),
                         label = "sync turn",
                     )
-                    // Turns the other way round, as the arrows point.
+                    // Counter-rotated to match the arrows' direction.
                     Icon(Icons.Outlined.Sync, summary, tint = Palette.Dim, modifier = Modifier.rotate(-turn))
                 }
                 trouble -> Icon(Icons.Outlined.SyncProblem, summary, tint = Palette.Warn)
@@ -65,7 +61,7 @@ fun SyncButton(onSettings: () -> Unit) {
             }
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = Palette.Raised, shape = RoundedCornerShape(14.dp)) {
-            // Attachments moving: how far (the summary's), not an earlier round's error.
+            // Show transfer progress instead of an earlier round's error.
             val moving = progress != null
             Text(
                 if (moving) summary else status.error ?: summary,

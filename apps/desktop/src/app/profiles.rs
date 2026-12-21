@@ -1,11 +1,5 @@
-//! Switching between profiles (separate vaults on this device) and adding one.
-//!
-//! Switching locks the open vault the usual way (a last change goes up first), points the app at
-//! the other profile's folder, takes on its look and shows its lock screen, or the first-run
-//! setup when it has no vault yet. A new profile starts at that setup, with a way back to the
-//! profile it was added from while it is still empty. That way back is kept in `profiles.json`
-//! (`keycove_core::profiles::Profiles::setup`, the same on every platform), so it outlasts a
-//! restart.
+//! Switching and adding profiles. The way back from a new profile's setup is kept in
+//! `profiles.json` (`Profiles::setup`) so it survives a restart.
 
 use super::{Keycove, Phase, join};
 use crate::profile_switcher::{self, Pick, Switcher};
@@ -17,7 +11,6 @@ use gpui_component::input::{Input, InputEvent, InputState};
 use keycove_core::vault::Vault;
 use keycove_i18n::{t, tr};
 
-/// Asking for the new profile's name.
 pub(super) struct NewProfile {
     name: Entity<InputState>,
     error: Option<SharedString>,
@@ -29,7 +22,7 @@ impl Keycove {
         &mut self.profile_switcher
     }
 
-    /// The lock screen's pill, while the device has more than one profile.
+    /// Only when the device has more than one profile.
     pub(super) fn render_profile_pill(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let profiles = store::profiles();
         if !profiles.several() {
@@ -57,7 +50,6 @@ impl Keycove {
         )
     }
 
-    /// Opens the profile `id`: locks this one, then shows that one's lock screen (or its setup).
     pub(crate) fn switch_profile(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy || id == store::active_profile() {
             return;
@@ -74,7 +66,6 @@ impl Keycove {
         self.enter_profile(false, window, cx);
     }
 
-    /// Closes everything of the profile in use, as a lock does, before another takes its place.
     fn leave_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.lock(window, cx);
         self.cancel_pairing();
@@ -83,18 +74,15 @@ impl Keycove {
         if let Phase::Join(join::Stage::SignIn { cancel: Some(cancel) }) = &self.phase {
             cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         }
-        // Quick search showed this profile's items.
         if let Some(open) = self.quick_window.take() {
             let _ = open.update(cx, |_, window, _| window.remove_window());
         }
-        // The system's AutoFill suggestions were this vault's (macOS).
         crate::identity_store::replace(Vec::new());
         self.browser_unlock = Default::default();
     }
 
-    /// Takes on the active profile: its look, then its lock screen, or the setup without a vault.
     pub(super) fn enter_profile(&mut self, offer_hello: bool, window: &mut Window, cx: &mut Context<Self>) {
-        // The app's settings stay; the look is the profile's.
+        // App settings stay; the look is per profile.
         self.settings = store::load_settings();
         theme::set_accent(&self.settings.accent);
         theme::set_backdrop(&self.settings.backdrop);
@@ -120,7 +108,6 @@ impl Keycove {
         cx.notify();
     }
 
-    /// Asks for the new profile's name, over whatever is showing.
     pub(crate) fn ask_new_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy || store::profiles().list.len() >= keycove_core::profiles::MAX {
             return;
@@ -147,7 +134,6 @@ impl Keycove {
         cx.notify();
     }
 
-    /// Makes the profile named, switches to it and starts its setup.
     fn add_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(asking) = self.new_profile.as_mut() else {
             return;
@@ -165,7 +151,6 @@ impl Keycove {
         };
         self.new_profile = None;
         self.leave_profile(window, cx);
-        // Its setup remembers the profile it was added from, for the way back.
         let entered = store::change_profiles(|profiles| {
             profiles.begin_setup(&profile.id)?;
             profiles.set_active(&profile.id)
@@ -178,22 +163,20 @@ impl Keycove {
         self.enter_profile(false, window, cx);
     }
 
-    /// The profile a profile just added (the active one, still in its setup) goes back to.
     pub(super) fn setup_return() -> Option<keycove_core::profiles::Profile> {
         let profiles = store::profiles();
         let adding = profiles.setup.as_ref().is_some_and(|setup| setup.added == profiles.active);
         adding.then(|| profiles.setup_back().cloned()).flatten()
     }
 
-    /// Leaves the setup of a profile just added and opens the one it was added from again. The
-    /// new one goes when it has nothing yet (`keycove_core::profiles::Profiles::cancel_setup`).
+    /// The new profile is removed if still empty (`Profiles::cancel_setup`).
     fn cancel_profile_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy || Self::setup_return().is_none() {
             return;
         }
         let leaving = store::active_profile();
         self.leave_profile(window, cx);
-        // Nothing of the new profile is left open: the setup screen held no file.
+        // The setup screen held no file, so nothing is left open.
         self.phase = Phase::Broken(SharedString::default());
         let root = store::app_dir();
         let has_vault = keycove_core::profiles::Profiles::folder(&root, &leaving).join(store::VAULT_FILE).exists();
@@ -208,7 +191,6 @@ impl Keycove {
         self.enter_profile(false, window, cx);
     }
 
-    /// Under the setup of a profile just added: the way back to the one it was added from.
     pub(super) fn render_setup_return(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let name = Self::setup_return()?.name;
         Some(
@@ -231,7 +213,6 @@ impl Keycove {
         )
     }
 
-    /// The new profile's name, asked in a dialog over the window.
     pub(super) fn render_new_profile(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let asking = self.new_profile.as_ref()?;
         let dialog = theme::float_pane()

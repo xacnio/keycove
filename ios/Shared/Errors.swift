@@ -2,7 +2,7 @@ import Foundation
 import KeycoveCore
 
 extension KeycoveError {
-    /// The message, already in words for the person (translated by the Rust side).
+    /// Already localized by the Rust side.
     var text: String {
         switch self {
         case .WrongCredentials(let message), .Locked(let message), .Failed(let message):
@@ -16,8 +16,7 @@ extension KeycoveError {
     }
 }
 
-/// The words to show for any error: the vault's own, the sync's (the core's text, the same on every app; empty for a
-/// sign-in the person cancelled), or the system's.
+/// Vault, sync (core text; empty for a cancelled sign-in) or system message.
 func describe(_ error: Error) -> String {
     if let error = error as? KeycoveError { return error.text }
     if let error = error as? SyncError { return KeycoveCore.syncErrorText(error: error) }

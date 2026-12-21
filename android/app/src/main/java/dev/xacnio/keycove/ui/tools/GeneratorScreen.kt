@@ -114,7 +114,6 @@ import uniffi.keycove_mobile.generatorHistoryHours
 import uniffi.keycove_mobile.saveGeneratorTemplate
 import uniffi.keycove_mobile.setGeneratorHistoryHours
 
-/** The lengths the generator takes, the library's (the same on every device). */
 private val limits by lazy { generatorLimits() }
 private val MIN_LENGTH: Int get() = limits.min.toInt()
 private val MAX_LENGTH: Int get() = limits.max.toInt()
@@ -125,7 +124,6 @@ private fun generate(options: PasswordOptions): String = try {
     ""
 }
 
-/** The password generator on its own, like the desktop's. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun GeneratorScreen(onBack: (() -> Unit)?) {
@@ -133,7 +131,7 @@ fun GeneratorScreen(onBack: (() -> Unit)?) {
     var options by remember { mutableStateOf(GeneratorChoices.load()) }
     var password by remember { mutableStateOf(generate(options)) }
     var copied by remember { mutableStateOf(false) }
-    // When the current password started settling out of random glyphs.
+    // When the current password started settling from random glyphs.
     var scrambleStart by remember { mutableLongStateOf(0L) }
     val rating = remember(options) { optionsRating(options) }
     val symbols = remember { allSymbols() }
@@ -147,7 +145,7 @@ fun GeneratorScreen(onBack: (() -> Unit)?) {
 
     fun change(edit: (PasswordOptions) -> PasswordOptions) {
         val next = edit(options).let { it.copy(length = clampPasswordLength(it.length)) }
-        // At least one kind of character, and at least one symbol when symbols are on.
+        // Needs one character kind, and a symbol when symbols are on.
         if (!(next.lowercase || next.uppercase || next.digits || next.symbols)) return
         if (next.symbols && next.symbolChars.isEmpty()) return
         if (next == options) return
@@ -156,12 +154,10 @@ fun GeneratorScreen(onBack: (() -> Unit)?) {
         regenerate()
     }
 
-    // The sheet over the lower half, if one is up: "chars", "symbols", "history", "templates" or
-    // "check". The password stays in sight above it and changes as the choices do.
+    // Open sheet: "chars", "symbols", "history", "templates" or "check"; null for none.
     var sheet by remember { mutableStateOf<String?>(null) }
 
-    // The vault's history and templates (synced): read again after a change here or a sync round
-    // that merged another device's, and each minute for the times shown (expired ones drop out).
+    // Synced history and templates; re-read on change, on sync and every minute (expiry).
     val scope = rememberCoroutineScope()
     val revision by GeneratorChoices.revision.collectAsState()
     var minute by remember { mutableIntStateOf(0) }
@@ -186,7 +182,7 @@ fun GeneratorScreen(onBack: (() -> Unit)?) {
     LaunchedEffect(revision) { templates = GeneratorChoices.templates() }
     LaunchedEffect(options, templates) { matching = if (templates.isEmpty()) null else GeneratorChoices.matching(options) }
 
-    /** A change to the history or the templates; a refusal (a name taken, too many) is said in a toast. */
+    /** A refusal (name taken, too many) shows as a toast. */
     fun edit(change: () -> Unit, after: () -> Unit = {}) {
         scope.launch {
             try {
@@ -199,16 +195,14 @@ fun GeneratorScreen(onBack: (() -> Unit)?) {
     }
 
     FormScreen(stringResource(R.string.tools_gen_title), onBack, scrollable = false) {
-        // The password, decoding out of random glyphs after each change, with its length under it.
-        // The whole page fits on the screen: the choices that take room open in sheets.
+        // The page fits without scrolling: roomy choices open in sheets.
         Panel {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 ScrambledPassword(password, scrambleStart, options, symbols)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Meter(rating.fraction, scoreColor(rating.score.toInt()), Modifier.weight(1f))
                     Text(rating.label, color = scoreColor(rating.score.toInt()), style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                    // "84 bits · centuries": the time to crack it from a fast-hash leak, on the same
-                    // line so the page still fits without scrolling.
+                    // Crack time from a fast-hash leak, on the same line so the page fits.
                     val bits = pluralStringResource(R.plurals.tools_gen_bits, rating.bits.roundToInt(), rating.bits.roundToInt())
                     Text(
                         if (rating.crackTime.isEmpty()) bits else "$bits · ${rating.crackTime}",
@@ -219,7 +213,6 @@ fun GeneratorScreen(onBack: (() -> Unit)?) {
                     )
                 }
                 Column {
-                    // "Length 20" and the common lengths over the slider, with a step either way at its ends.
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(stringResource(R.string.tools_gen_length), color = Palette.Dim, style = MaterialTheme.typography.labelLarge)
                         Text(
@@ -292,9 +285,7 @@ fun GeneratorScreen(onBack: (() -> Unit)?) {
             }
         }
 
-        // Two by two, then the checker: the whole page fits without scrolling. Each line takes an
-        // equal share of what room is left and no more than it needs, so on a short screen (or
-        // with big type) the lines get shorter instead of the page scrolling.
+        // Lines share the leftover height, so short screens shrink them instead of scrolling.
         Panel(Modifier.weight(1f, fill = false)) {
             Column {
                 val chosen = options.symbolChars.toSet()
@@ -348,7 +339,7 @@ fun GeneratorScreen(onBack: (() -> Unit)?) {
         }
         "symbols" -> GeneratorSheet(stringResource(R.string.tools_gen_special), { sheet = null }) {
             val chosen = options.symbolChars.toSet()
-            // The chosen symbols side by side, to edit by typing: anything else typed is dropped.
+            // Chosen symbols, editable; other typed characters are dropped.
             var typed by remember { mutableStateOf(options.symbolChars) }
             LaunchedEffect(options.symbolChars) {
                 if (typed.toSet() != chosen) typed = options.symbolChars
@@ -400,7 +391,7 @@ fun GeneratorScreen(onBack: (() -> Unit)?) {
                     Text(stringResource(R.string.tools_gen_history_empty), color = Palette.Mute, style = MaterialTheme.typography.bodyMedium)
                 }
             } else {
-                // Masked until tapped; copying from here keeps the entry where it is.
+                // Masked until tapped; copying here doesn't reorder the entry.
                 var revealed by remember { mutableStateOf(setOf<String>()) }
                 var copiedId by remember { mutableStateOf<String?>(null) }
                 Panel {
@@ -454,7 +445,7 @@ fun GeneratorScreen(onBack: (() -> Unit)?) {
                     }
                 }
             }
-            // The choices as they are now, under a name; a name already used is saved over.
+            // A taken name is overwritten.
             var name by remember { mutableStateOf("") }
             val saved = stringResource(R.string.tools_gen_template_saved)
             fun save() {
@@ -486,7 +477,7 @@ fun GeneratorScreen(onBack: (() -> Unit)?) {
     }
 }
 
-/** How long the history keeps a password: 1, 24, 168 or 720 hours, or 0 (off). */
+/** History lifetime: 1, 24, 168 or 720 hours, or 0 (off). */
 @Composable
 private fun keepLabel(hours: Int): String = when (hours) {
     0 -> stringResource(R.string.tools_gen_history_keep_off)
@@ -497,19 +488,16 @@ private fun keepLabel(hours: Int): String = when (hours) {
     else -> "$hours h"
 }
 
-/** A line of the rows panel: tiles side by side, as tall as the tallest. */
 @Composable
 private fun TileLine(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
     Row(modifier.fillMaxWidth().height(IntrinsicSize.Min), content = content)
 }
 
-/** The thin rule between two tiles of a line. */
 @Composable
 private fun TileDivider() {
     Box(Modifier.width(1.dp).fillMaxHeight().padding(vertical = 12.dp).background(Palette.Line))
 }
 
-/** A tile of the rows panel: a title, what is chosen under it, a chevron. */
 @Composable
 private fun HalfRow(title: String, shown: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
     Row(
@@ -528,7 +516,6 @@ private fun HalfRow(title: String, shown: String, modifier: Modifier = Modifier,
     }
 }
 
-/** A password from the history: dots until tapped, how long ago, copy and remove. */
 @Composable
 private fun HistoryRow(
     entry: GeneratedPassword,
@@ -570,7 +557,6 @@ private fun HistoryRow(
     }
 }
 
-/** A saved template: its name and choices in short; tapping applies it. */
 @Composable
 private fun TemplateRow(template: GeneratorTemplate, selected: Boolean, onApply: () -> Unit, onDelete: () -> Unit) {
     Row(
@@ -598,7 +584,6 @@ private fun TemplateRow(template: GeneratorTemplate, selected: Boolean, onApply:
     }
 }
 
-/** The kinds of character on, in short: "a–z · A–Z · 0–9 · !@#". */
 private fun charactersSummary(options: PasswordOptions): String = buildList {
     if (options.lowercase) add("a–z")
     if (options.uppercase) add("A–Z")
@@ -606,10 +591,7 @@ private fun charactersSummary(options: PasswordOptions): String = buildList {
     if (options.symbols) add(options.symbolChars.take(3))
 }.joinToString(" · ")
 
-/**
- * A sheet that rises only as high as its content, with a light shade, so the password above it
- * stays readable while the choices in it change.
- */
+/** Content-height sheet with a light scrim, so the password above stays readable. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun GeneratorSheet(title: String, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
@@ -635,7 +617,7 @@ private fun GeneratorSheet(title: String, onDismiss: () -> Unit, content: @Compo
     }
 }
 
-/** [chosen] in the order the full symbol list has them. */
+/** [chosen] in the full list's order. */
 private fun inOrder(all: String, chosen: Set<Char>): String = all.filter { it in chosen }
 
 @Composable
@@ -654,10 +636,10 @@ private fun SymbolKey(symbol: Char, on: Boolean, onClick: () -> Unit) {
     }
 }
 
-/** How long a password of [length] characters takes to settle, as on the desktop. */
+/** Settle duration, as on the desktop. */
 private fun scrambleMillis(length: Int): Long = (160L + 10L * length).coerceAtMost(560L)
 
-/** The password in big type: digits in the accent, symbols in amber, settling left to right. */
+/** Digits in the accent, symbols in amber, settling left to right. */
 @Composable
 private fun ScrambledPassword(password: String, start: Long, options: PasswordOptions, symbols: String) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -704,11 +686,11 @@ private fun ScrambledPassword(password: String, start: Long, options: PasswordOp
             .padding(horizontal = 14.dp, vertical = 10.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
-        // The biggest type the whole password fits in, so the box never changes height as it grows.
+        // Largest type the password fits, so the box never changes height.
         val width = constraints.maxWidth
         val room = constraints.maxHeight
-        // Sized for the length (so it stays put between passwords), and for this password too in case
-        // its symbols break the lines earlier.
+        // Sized for the length so it stays put between passwords, and for this one in case
+        // its symbols wrap early.
         val size = remember(password, width, room) {
             val sample = "W".repeat(password.length.coerceAtLeast(1))
             (21 downTo 10).firstOrNull { size ->
@@ -721,7 +703,7 @@ private fun ScrambledPassword(password: String, start: Long, options: PasswordOp
     }
 }
 
-/** The box the password sits in: two lines of the biggest type, more lines of smaller type. */
+/** Fits two lines of the largest type. */
 private val PasswordBoxHeight = 84.dp
 
 private fun passwordStyle(size: Int) = TextStyle(
@@ -740,7 +722,7 @@ private fun glyphPool(options: PasswordOptions): String = buildString {
     if (isEmpty()) append('#')
 }
 
-/** A throwaway glyph for position [index] at [frame]: decoration only, never the password. */
+/** Decoration only, never the password. */
 private fun glyph(pool: String, index: Int, frame: Long): Char {
     var x = (frame shl 20) xor (index.toLong() * -0x61c8864680b583ebL) xor -0x2e4ab5cd2e6d12fdL
     x = x xor (x ushr 30)
@@ -751,7 +733,6 @@ private fun glyph(pool: String, index: Int, frame: Long): Char {
     return pool[java.lang.Long.remainderUnsigned(x, pool.length.toLong()).toInt()]
 }
 
-/** Where the "Check breaches" button is: not pressed yet, looking, or what it found. */
 private sealed interface BreachCheck {
     data object Idle : BreachCheck
     data object Checking : BreachCheck
@@ -760,11 +741,7 @@ private sealed interface BreachCheck {
     data class Failed(val reason: String) : BreachCheck
 }
 
-/**
- * Rates a password typed in, the way the vault rates saved ones: how long it takes to crack, what
- * makes it weak, and whether the vault already uses it. Breaches are looked up only on the button,
- * never as it is typed.
- */
+/** Rates a typed password like saved ones. Breaches are checked only on the button. */
 @Composable
 private fun PasswordChecker() {
     var typed by remember { mutableStateOf("") }
@@ -773,7 +750,7 @@ private fun PasswordChecker() {
     var breach by remember { mutableStateOf<BreachCheck>(BreachCheck.Idle) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(typed) {
-        // A breach result was for the text before: it goes as soon as the text changes.
+        // A breach result is stale once the text changes.
         breach = BreachCheck.Idle
         if (typed.isEmpty()) {
             analysis = null
@@ -797,7 +774,7 @@ private fun PasswordChecker() {
                     BreachCheck.Failed(failed.message.orEmpty())
                 }
             }
-            // Typed over while it looked: the answer is for another password.
+            // Typed over while checking: the result is for another password.
             if (typed == checked) breach = result
         }
     }
@@ -870,7 +847,7 @@ private fun PasswordChecker() {
             BreachCheck.Checking -> CircularProgressIndicator(Modifier.size(20.dp), color = Palette.Accent, strokeWidth = 2.dp)
             is BreachCheck.Found -> {
                 val quantity = state.count.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-                // The count with its digits grouped ("1.234.567"), in place of the bare number.
+                // Grouped digits ("1.234.567").
                 val text = pluralStringResource(R.plurals.tools_gen_breach_found, quantity, state.count)
                     .replace(state.count.toString(), NumberFormat.getIntegerInstance().format(state.count))
                 Text(text, color = Palette.Danger, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
@@ -881,7 +858,6 @@ private fun PasswordChecker() {
     }
 }
 
-/** A titled panel of the checker. */
 @Composable
 private fun CheckerSection(title: String, content: @Composable ColumnScope.() -> Unit) {
     Column {
@@ -892,7 +868,6 @@ private fun CheckerSection(title: String, content: @Composable ColumnScope.() ->
     }
 }
 
-/** One attack: what it is on the left, how long it takes on the right. */
 @Composable
 private fun CrackRow(scenario: String, time: String) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {

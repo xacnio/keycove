@@ -1,19 +1,5 @@
-//! Credential Exchange (FIDO CXF 1.0): what Apple's Passwords app or another password manager
-//! hands over straight to Keycove, without a file. On iOS 26 the app receives Apple's
-//! `ASImportableAccount`s and encodes them back to CXF JSON with `JSONEncoder` (Apple's types
-//! are CXF's, field for field), so the mapping is done here, once, for every platform.
-//!
-//! Accepted: a CXF header (`{"version", "exporterRpId", "accounts": […]}`), a list of accounts,
-//! or one account (`{"items": […]}`). Each item holds credentials told apart by `type`:
-//! * `basic-auth` (username, password), `totp` and `note` make one login: an authenticator when
-//!   there is no password, a secure note when there is only a note. A second `basic-auth` or
-//!   `totp` in the same item becomes a login or authenticator of its own.
-//! * `passkey`: a passkey item of its own, when its key is one Keycove signs with (P-256).
-//! * `custom-fields`: fields of the item's login, authenticator or note.
-//! * Everything else (cards, addresses, Wi-Fi, files, …) is counted as skipped.
-//!
-//! Values are `EditableField`s (`{"fieldType": "string", "value": "…"}`); binary values are
-//! base64url, the TOTP secret base32, times Unix seconds.
+//! Credential Exchange (FIDO CXF 1.0). iOS 26 re-encodes received `ASImportableAccount`s as CXF
+//! JSON, so the mapping lives here once. Unsupported credential types count as skipped.
 
 use super::loose::Loose;
 use super::{Format, Imported, OpenError, field};
@@ -26,7 +12,7 @@ use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use keycove_i18n::t;
 use zeroize::Zeroizing;
 
-/// Reads the CXF JSON; [`OpenError::Unrecognised`] when it is not CXF at all.
+/// [`OpenError::Unrecognised`] when not CXF.
 pub(super) fn read(raw: &[u8]) -> Result<Imported, OpenError> {
     let doc = Loose::parse(raw).ok_or(OpenError::Unrecognised)?;
     let accounts: Vec<&Loose> = match &doc {
@@ -55,7 +41,7 @@ pub(super) fn read(raw: &[u8]) -> Result<Imported, OpenError> {
     })
 }
 
-/// What an item has in common for every Keycove item made from it.
+/// Shared by every Keycove item made from one CXF item.
 struct Common {
     title: String,
     urls: Vec<String>,
@@ -82,7 +68,7 @@ impl Common {
         overview
     }
 
-    /// The item's title, else its site's name, else `fallback` (a username, an issuer), else `last`.
+    /// Title, else site name, else `fallback`, else `last`.
     fn title_or(&self, fallback: Option<&str>, last: &str) -> String {
         if !self.title.is_empty() {
             return self.title.clone();
@@ -96,7 +82,7 @@ impl Common {
     }
 }
 
-/// Adds the Keycove items one CXF item makes. Returns how many of its credentials were left out.
+/// Returns how many credentials were left out.
 fn read_item(item: &Loose, out: &mut Vec<(Overview, Details)>) -> usize {
     let seconds = |key: &str| item.get(key).and_then(Loose::int).filter(|seconds| *seconds > 0).map(|seconds| seconds.saturating_mul(1000));
     let common = Common {
@@ -210,14 +196,14 @@ fn value(credential: &Loose, key: &str) -> Option<SecretString> {
     .map(SecretString::new)
 }
 
-/// A TOTP generator, when Keycove can make its codes (base32 secret, SHA-1/256/512, 6–10 digits).
+/// Only setups Keycove can generate: base32 secret, SHA-1/256/512, 6–10 digits.
 fn totp(credential: &Loose) -> Option<Totp> {
     let mut code = Totp::from_secret(credential.text("secret")?).ok()?;
     code.algorithm = match credential.text("algorithm").unwrap_or("sha1").to_ascii_lowercase().as_str() {
         "sha1" => Algorithm::Sha1,
         "sha256" => Algorithm::Sha256,
         "sha512" => Algorithm::Sha512,
-        // Steam codes and whatever comes later.
+        // Steam and unknown algorithms.
         _ => return None,
     };
     if let Some(digits) = credential.get("digits").and_then(Loose::int) {
@@ -231,7 +217,7 @@ fn totp(credential: &Loose) -> Option<Totp> {
     Some(code)
 }
 
-/// A `custom-fields` credential's fields: concealed ones hidden, the rest as text.
+/// Concealed fields hidden, the rest as text.
 fn custom_fields(credential: &Loose, out: &mut Vec<CustomField>) {
     for entry in credential.list("fields") {
         let Some(text) = entry.get("value").and_then(Loose::scalar) else {
@@ -248,7 +234,7 @@ fn custom_fields(credential: &Loose, out: &mut Vec<CustomField>) {
     }
 }
 
-/// A passkey as a passkey item, when it is one Keycove can sign with (a P-256 key).
+/// Only P-256 keys Keycove can sign with.
 fn passkey(credential: &Loose, common: &Common) -> Option<(Overview, Details)> {
     let rp_id = normalize_rp_id(credential.text("rpId")?)?;
     let id = decode(credential.text("credentialId")?)?;

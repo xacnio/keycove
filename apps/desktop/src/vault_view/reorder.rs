@@ -1,12 +1,5 @@
-//! The list's order: the sort button over the list, and the own order of a tag's list or of
-//! Favorites, made by dragging its rows (`keycove_core::listing::{Sort::Custom, move_in_order}`,
-//! synced with the vault: `UnlockedVault::list_order`).
-//!
-//! A row is lifted by pressing it and moving the pointer; it follows the pointer while a line
-//! shows where it would land, the list scrolls near its edges, and letting go there keeps the
-//! new order as the list's. Esc, or letting go outside the list, puts it back. A plain click
-//! never moves the pointer far enough to lift anything, so clicking, Ctrl/Shift clicking and
-//! the right-click menu work as before.
+//! List sort button, and custom order for tag lists and Favorites by dragging rows
+//! (`listing::{Sort::Custom, move_in_order}`, synced via `UnlockedVault::list_order`).
 
 use super::{Category, ListLine, VaultView, item_badge};
 use crate::theme::{self, DIM, MUTE, TEXT, accent_text, icon, one_line, px, rgb};
@@ -24,75 +17,61 @@ use keycove_i18n::tr;
 use std::collections::HashMap;
 use std::time::Duration;
 
-/// A list row's height and the 1 px under it (`VaultView::list_row`): every row of the long
-/// list is this tall, which places the pointer between rows.
+/// Row height plus its 1 px divider (`VaultView::list_row`); maps the pointer to a gap.
 const ROW_PITCH: f32 = 55.;
 
-/// How near the list's top or bottom edge the pointer starts scrolling it, and how fast it
-/// scrolls at most (per frame).
+/// Edge distance where auto-scroll starts, and the max scroll speed per frame.
 const SCROLL_ZONE: f32 = 48.;
 const SCROLL_STEP: f32 = 14.;
 
-/// How far in from the row's sides the lifted row is drawn.
 const LIFT_INSET: f32 = 14.;
 
 #[derive(Default)]
 pub(super) struct State {
-    /// The order each list that can have its own (a tag's, Favorites) was put in this session,
-    /// by `sort_key`. A list not in it opens in its own order when it has one.
+    /// Per-session order of each orderable list, by `sort_key`; others use their own order.
     list_sorts: HashMap<String, Sort>,
-    /// The rows being dragged, while they are.
     drag: Option<Drag>,
-    /// Scrolls the list while the pointer is near its edges during a drag.
     scroller: Option<Task<()>>,
 }
 
 impl State {
-    /// Ends a drag: drops what it knew and stops the scrolling.
     fn end(&mut self) -> Option<Drag> {
         self.scroller = None;
         self.drag.take()
     }
 }
 
-/// A drag of list rows under way.
 struct Drag {
-    /// What moves: the dragged row's items, or every chosen item when the row is one of them.
+    /// The dragged row's items, or every picked item when the row is one of them.
     moving: Vec<ItemId>,
-    /// The list's items in their order on screen when the drag started (a site's logins
-    /// together), what the move is worked out on.
+    /// Items in on-screen order at drag start (a site's logins together); the move works on it.
     shown: Vec<ItemId>,
-    /// For each gap between rows (before the first row … after the last), where it falls in
-    /// `shown`.
+    /// For each gap between rows (before the first … after the last), its index in `shown`.
     gaps: Vec<usize>,
-    /// The gap the rows would land in, if they were let go now; `None` off the list, or where
-    /// they would land where they are.
+    /// Gap the rows would land in; `None` off the list or where dropping changes nothing.
     gap: Option<usize>,
-    /// Where the pointer is, in the window.
     pointer: Point<Pixels>,
 }
 
-/// What a list row carries while it is dragged: the items it stands for.
 #[derive(Clone)]
 pub(super) struct RowDrag {
     ids: Vec<ItemId>,
 }
 
-/// The lifted row under the pointer: its picture, its name, and how many items move with it.
 #[derive(Default)]
 pub(super) struct Lifted {
     overview: Option<keycove_core::Overview>,
     title: String,
     line: String,
-    /// Shown when more rows than the one lifted move with it (the chosen items).
+    /// Count badge when more than the lifted row moves (picked items).
     count: Option<usize>,
     width: Pixels,
 }
 
 impl gpui::Render for Lifted {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        // Drawn on its own over the window, so it brings its own text style. A little in from the
-        // row's edges, so the line where it would land shows on both sides.
+        // Drawn over the window, so it sets its own text style. Inset so the drop line shows on
+        // both sides.
         theme::float_pane()
             .ml(px(LIFT_INSET))
             .w((self.width - px(2. * LIFT_INSET)).max(px(160.)))
@@ -134,9 +113,8 @@ impl gpui::Render for Lifted {
 impl VaultView {
     // The sort.
 
-    /// The order the list is in. A tag's list and Favorites keep the one chosen in them this
-    /// session, else their own order when they have one; every other list shares one (never the
-    /// custom order).
+    /// Tag lists and Favorites keep the order chosen this session, else their own order. Other
+    /// lists share one sort (never custom).
     pub(super) fn list_sort(&self) -> Sort {
         if let Some(list) = self.orderable_list() {
             if let Some(sort) = self.reorder.list_sorts.get(&sort_key(&list)) {
@@ -149,8 +127,6 @@ impl VaultView {
         if self.sort == Sort::Custom { Sort::Used } else { self.sort }
     }
 
-    /// The list showing when it can have its own order (`listing::Category::orderable`): an open
-    /// tag's, or Favorites.
     fn orderable_list(&self) -> Option<listing::Category> {
         if self.category == Category::Tag && self.organize.tag.is_none() {
             return None;
@@ -168,8 +144,6 @@ impl VaultView {
         cx.notify();
     }
 
-    /// "⇅ Recently used ▾" over the list: a menu of the orders, the current one ticked. A tag's
-    /// list and Favorites also offer their own order.
     pub(super) fn sort_button(&self, cx: &mut Context<Self>) -> AnyElement {
         let current = self.list_sort();
         let orderable = self.orderable_list().is_some();
@@ -207,14 +181,12 @@ impl VaultView {
 
     // Dragging rows.
 
-    /// Whether the list's rows can be dragged into the list's own order: only a tag's list or
-    /// Favorites, and not while a search narrows it.
+    /// Only a tag's list or Favorites, and not while a search narrows it.
     pub(super) fn can_reorder(&self, cx: &Context<Self>) -> bool {
         self.orderable_list().is_some() && self.query(cx).is_empty()
     }
 
-    /// A list row standing for `ids`, made draggable in a tag's list or Favorites, and faded while it is being
-    /// dragged (its place still shows where it came from).
+    /// Draggable in a tag's list or Favorites; faded while dragged so its origin still shows.
     pub(super) fn draggable_row(&self, row: Stateful<Div>, ids: Vec<ItemId>, cx: &Context<Self>) -> Stateful<Div> {
         let lifted = self.reorder.drag.as_ref().is_some_and(|drag| ids.iter().all(|id| drag.moving.contains(id)));
         let row = row.when(lifted, |row| row.opacity(0.35));
@@ -229,8 +201,7 @@ impl VaultView {
         })
     }
 
-    /// The line between rows where the dragged ones would land, on the row at `index`: over it,
-    /// or under the last row.
+    /// Drop line above row `index`, or under the last row.
     pub(super) fn drop_mark(&self, index: usize) -> Option<AnyElement> {
         let drag = self.reorder.drag.as_ref()?;
         let gap = drag.gap?;
@@ -253,8 +224,6 @@ impl VaultView {
         Some(if top { line.top(px(if index == 0 { 1. } else { -1.5 })) } else { line.bottom(px(0.)) }.into_any_element())
     }
 
-    /// A row was lifted: what moves with it (the chosen items when it is one of them), and the
-    /// row drawn under the pointer.
     fn start_reorder(&mut self, ids: &[ItemId], pointer: Point<Pixels>, cx: &mut Context<Self>) -> Lifted {
         let moving = if self.marking() && ids.iter().any(|id| self.organize.marked.contains(id)) {
             self.marked_shown(cx)
@@ -274,7 +243,6 @@ impl VaultView {
             }
         }));
         cx.notify();
-        // The lifted row as it looks in the list.
         let vault = self.vault();
         let overview = ids.first().and_then(|id| vault.entry(*id)).map(|entry| entry.overview.clone());
         let (title, line) = match (ids, overview.as_ref()) {
@@ -283,7 +251,7 @@ impl VaultView {
                 (overview.title.clone(), line)
             }
             (_, Some(overview)) => {
-                // As the group's row says it (`VaultView::site_row`).
+                // Same label as the group's row (`VaultView::site_row`).
                 let site = keycove_core::site_of(overview).unwrap_or_default();
                 let (name, count) = (self.site_name(&site, ids), tr!("{count} {count|account|accounts}", count = ids.len()));
                 let line = if name == site { count } else { format!("{site} · {count}") };
@@ -295,7 +263,6 @@ impl VaultView {
         Lifted { overview, title, line, count: (moving.len() > ids.len()).then_some(moving.len()), width }
     }
 
-    /// The pointer moved during a drag of rows (anywhere in the window).
     pub(super) fn drag_moved(&mut self, pointer: Point<Pixels>, cx: &mut Context<Self>) {
         if let Some(drag) = self.reorder.drag.as_mut() {
             drag.pointer = pointer;
@@ -303,7 +270,6 @@ impl VaultView {
         self.aim(cx);
     }
 
-    /// Works out the gap under the pointer again (it moved, or the list scrolled under it).
     fn aim(&mut self, cx: &mut Context<Self>) {
         let bounds = self.list_scroll.0.borrow().base_handle.bounds();
         let offset = self.list_scroll.0.borrow().base_handle.offset().y;
@@ -313,7 +279,7 @@ impl VaultView {
             let at = (drag.pointer.y - bounds.top() - offset) / px(ROW_PITCH);
             (at.round().max(0.) as usize).min(rows)
         });
-        // No line where letting go would change nothing.
+        // No line where dropping changes nothing.
         let gap = gap.filter(|gap| listing::move_in_order(&drag.shown, &drag.moving, drag.gaps[*gap]) != drag.shown);
         if gap != drag.gap {
             drag.gap = gap;
@@ -321,8 +287,7 @@ impl VaultView {
         }
     }
 
-    /// One step of scrolling the list while the pointer is near its top or bottom during a drag.
-    /// `false` once the drag is over.
+    /// One auto-scroll step near the list's top or bottom. `false` once the drag is over.
     fn auto_scroll(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(drag) = self.reorder.drag.as_ref() else { return false };
         if !cx.has_active_drag() {
@@ -344,7 +309,7 @@ impl VaultView {
         if speed == 0. {
             return true;
         }
-        // The rows and the space under them (`render_list`), less what shows.
+        // Rows plus the space under them (`render_list`), minus the visible height.
         let most = (rows as f32 * ROW_PITCH + 8. - f32::from(bounds.size.height)).max(0.);
         let to = (f32::from(offset.y) - speed * SCROLL_STEP).clamp(-most, 0.);
         if to != f32::from(offset.y) {
@@ -355,8 +320,8 @@ impl VaultView {
         true
     }
 
-    /// The rows were let go over the list: the tag or Favorites keeps the new order (from the
-    /// order on screen when another sort was showing), and shows it.
+    /// Saves the new order to the tag or Favorites (starting from the on-screen order if another
+    /// sort was showing) and switches to it.
     pub(super) fn drop_rows(&mut self, cx: &mut Context<Self>) {
         let Some(drag) = self.reorder.end() else { return };
         cx.notify();
@@ -364,7 +329,7 @@ impl VaultView {
         if !self.can_reorder(cx) {
             return;
         }
-        // Worked out on the list as it is now; if it changed under the drag (a sync), nothing moves.
+        // Computed on the current list; if a sync changed it during the drag, nothing moves.
         let (shown, gaps) = shown_and_gaps(&self.list_lines(&self.visible(cx), cx));
         if shown != drag.shown {
             return;
@@ -382,7 +347,7 @@ impl VaultView {
         }
     }
 
-    /// Esc during a drag puts the rows back. `true` when there was one.
+    /// Esc during a drag puts the rows back. `true` if there was a drag.
     pub(super) fn cancel_reorder(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.reorder.end().is_none() {
             return false;
@@ -392,17 +357,14 @@ impl VaultView {
         true
     }
 
-    /// Forgets a drag that ended without a drop (let go outside the list).
     pub(super) fn settle_reorder(&mut self, cx: &Context<Self>) {
         if self.reorder.drag.is_some() && !cx.has_active_drag() {
             self.reorder.end();
         }
     }
 
-    /// Development: a tag's list with more items to order, site groups among them
-    /// (`organize-order`), already in its own order (`organize-order-custom`), or long enough to
-    /// scroll (`organize-order-long`: everything); Favorites with those items
-    /// (`organize-order-fav`).
+    /// Debug: `organize-order`, `organize-order-custom`, `organize-order-long` (scrolls) and
+    /// `organize-order-fav`.
     #[cfg(debug_assertions)]
     pub(super) fn demo_order(&mut self, page: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.demo_organize("organize-groups", window, cx);
@@ -419,7 +381,7 @@ impl VaultView {
         }
         let long = page == "organize-order-long";
         if long {
-            // Every login on its own row, for a list taller than the window.
+            // One login per row, so the list is taller than the window.
             self.settings.group_sites = false;
         }
         let ids: Vec<ItemId> = self
@@ -450,8 +412,7 @@ impl VaultView {
     }
 }
 
-/// What `State::list_sorts` keeps a list's sort under: its key, a tag's path as compared
-/// (`organize::tag_key`).
+/// Key for `State::list_sorts`: a tag's normalized path (`organize::tag_key`).
 fn sort_key(list: &listing::Category) -> String {
     match list {
         listing::Category::Tag(tag) => format!("tag:{}", organize::tag_key(tag)),
@@ -459,8 +420,8 @@ fn sort_key(list: &listing::Category) -> String {
     }
 }
 
-/// The items of `lines` in their order on screen (a site's logins where its row is), and for each
-/// gap between the lines (`lines.len() + 1` of them) where it falls among those items.
+/// Items in on-screen order, and for each gap between lines (`lines.len() + 1`) its index
+/// among them.
 fn shown_and_gaps(lines: &[ListLine]) -> (Vec<ItemId>, Vec<usize>) {
     let mut shown: Vec<ItemId> = Vec::new();
     let mut gaps = Vec::with_capacity(lines.len() + 1);
@@ -482,8 +443,7 @@ fn shown_and_gaps(lines: &[ListLine]) -> (Vec<ItemId>, Vec<usize>) {
     (shown, gaps)
 }
 
-/// The sort button, as gpui-component's dropdown menu wants its trigger: it lights while the
-/// menu is open.
+/// Sort button as gpui-component's dropdown trigger; lit while the menu is open.
 struct SortButton {
     button: Stateful<Div>,
     open: bool,

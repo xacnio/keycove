@@ -59,18 +59,13 @@ import dev.xacnio.keycove.ui.glass
 import java.util.Locale
 import uniffi.keycove_mobile.KindInfo
 
-/**
- * Every kind a new item can be as the desktop's cover cards, everyday ones first, then a
- * "Technical" group. [first] leads its group (the list being looked at), [selected] is marked
- * (the editor's current kind).
- */
+/** Kind cards, everyday kinds first; [first] leads its group, [selected] is marked. */
 @Composable
 fun KindGrid(onPick: (String) -> Unit, first: String? = null, selected: String? = null, withFiles: Boolean = false, hiding: Boolean = false) {
-    // With [hiding], the kinds the person hid (synced with the look) are left out, each on its own;
-    // the list being looked at stays.
+    // The open list's kind stays even when hidden.
     fun shown(kind: String) = !hiding || kind == first || !dev.xacnio.keycove.Look.kindHidden(kind)
     val addable = Kinds.all.filter { it.addable && shown(it.kind) }
-    // A file item is picked from storage, not typed: offered when adding, never as an editor's kind.
+    // File items are picked from storage, so never offered as an editor kind.
     val file = Kinds.of("document").takeIf { withFiles && shown("document") }
     val everyday = (addable.filter { !it.technical } + listOfNotNull(file)).sortedBy { if (it.kind == first) 0 else 1 }
     val technical = addable.filter { it.technical }.sortedBy { if (it.kind == first) 0 else 1 }
@@ -82,10 +77,7 @@ fun KindGrid(onPick: (String) -> Unit, first: String? = null, selected: String? 
     }
 }
 
-/**
- * Two cards a row on a phone; one, full width, on a narrow screen or under a large system font
- * (so the name and the blurb keep their room); three on a tablet.
- */
+/** Two cards per row; one on a narrow screen or under a large font, three on a tablet. */
 @Composable
 private fun kindColumns(): Int {
     val width = LocalConfiguration.current.screenWidthDp
@@ -97,7 +89,7 @@ private fun kindColumns(): Int {
     return if (LocalDensity.current.fontScale >= 1.3f) (columns - 1).coerceAtLeast(1) else columns
 }
 
-/** [kinds] as cards in rows; every card in a row is as tall as the tallest. Not lazy, to sit in a scrolling sheet. */
+/** Equal-height rows. Not lazy, to sit inside a scrolling sheet. */
 @Composable
 private fun KindCards(kinds: List<KindInfo>, selected: String?, onPick: (String) -> Unit) {
     val columns = kindColumns()
@@ -116,12 +108,6 @@ private fun KindCards(kinds: List<KindInfo>, selected: String?, onPick: (String)
 private val KindCardShape = RoundedCornerShape(12.dp)
 private val IllustrationSize = 46.dp
 
-/**
- * One kind as the desktop's cover card: dark glass with a faint accent glow strongest at the
- * right edge, the kind's illustration large on the right, its name in bold caps bottom-left and
- * what it is for under it. The text stops short of the illustration, so the two never meet. A
- * [selected] card (the editor's current kind) has an accent edge and a check.
- */
 @Composable
 fun KindCard(kind: KindInfo, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val accent = Palette.Accent
@@ -146,7 +132,6 @@ fun KindCard(kind: KindInfo, selected: Boolean, onClick: () -> Unit, modifier: M
             Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
-                // Clear of the illustration and a gap.
                 .padding(end = IllustrationSize + 10.dp, top = if (selected) 22.dp else 0.dp),
         ) {
             FitLine(name.uppercase(Locale.getDefault()))
@@ -183,10 +168,7 @@ fun KindCard(kind: KindInfo, selected: Boolean, onClick: () -> Unit, modifier: M
     }
 }
 
-/**
- * A kind's name on one line in bold caps, 15sp like the desktop's; a name too wide for the card
- * (a long word under a large system font) steps down just enough to fit, then ellipsizes.
- */
+/** One line; steps the size down to fit, then ellipsizes. */
 @Composable
 private fun FitLine(text: String) {
     val base = MaterialTheme.typography.titleSmall.copy(color = Palette.Text, fontWeight = FontWeight.Bold, fontSize = 15.sp, letterSpacing = 0.3.sp)
@@ -214,7 +196,7 @@ private fun FitLine(text: String) {
     }
 }
 
-/** The kind's illustration (the desktop's `assets/illustrations`), drawn in white to be tinted. */
+/** The desktop's `assets/illustrations`, drawn in white to be tinted. */
 @DrawableRes
 fun kindIllustration(kind: String): Int = when (kind) {
     "login" -> R.drawable.illustration_login
@@ -234,7 +216,6 @@ fun kindIllustration(kind: String): Int = when (kind) {
     else -> R.drawable.illustration_other
 }
 
-/** What the kind is for, in a few words (the desktop's blurbs); none for a passkey. */
 @Composable
 fun kindBlurb(kind: String): String? = when (kind) {
     "login" -> R.string.kind_blurb_login

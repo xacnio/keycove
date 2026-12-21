@@ -13,35 +13,23 @@ import uniffi.keycove_mobile.vaultId
 import uniffi.keycove_mobile.vaultKey
 import javax.crypto.Cipher
 
-/**
- * Fingerprint and face unlock. On by default where the phone has a strong biometric: the vault
- * key is sealed silently after each master password unlock, and the lock screens prompt at once.
- * Settings can switch it off, for the open profile (as the iPhone's `Biometric.enabled`).
- */
+/** Fingerprint/face unlock, per profile. On by default where a strong biometric exists. */
 object Biometric {
-    /** In the profile's own prefs, next to its seal: each profile chooses for itself. */
     private const val ENABLED = "biometric_unlock_enabled"
 
     fun available(context: Context): Boolean =
         BiometricManager.from(context).canAuthenticate(BIOMETRIC_STRONG) == BiometricManager.BIOMETRIC_SUCCESS
 
-    /** The person's choice in Settings for the open profile; on until switched off. */
     val enabled: Boolean get() = Profiles.vaultPrefs().getBoolean(ENABLED, true)
 
-    /**
-     * Switches fingerprint unlock on or off for the open profile. Off deletes the sealed vault key
-     * and its Keystore pair, so only the master password opens the vault and nothing is sealed
-     * again after it; on seals the key right away when the vault is open (else at the next unlock).
-     */
+    /** Off deletes the sealed vault key and its Keystore pair; on seals now if the vault is open. */
     fun setEnabled(context: Context, on: Boolean) {
         Profiles.vaultPrefs().edit().putBoolean(ENABLED, on).apply()
         if (on) enroll(context) else Keys.clearBiometric()
     }
 
-    /** Whether the lock screen can offer it for this vault. */
     fun canUnlock(context: Context): Boolean = enabled && available(context) && Keys.hasBiometric(vaultId())
 
-    /** Sets fingerprint unlock up for the open vault, if switched on, the phone can and it is not yet. */
     fun enroll(context: Context) {
         if (!enabled || !isUnlocked() || !available(context)) return
         val id = vaultId() ?: return
@@ -50,20 +38,16 @@ object Biometric {
             try {
                 if (enabled && isUnlocked() && !Keys.hasBiometric(id)) {
                     Keys.sealBiometric(vaultKey(), id)
-                    // Switched off while it was being sealed: nothing may stay behind.
+                    // Switched off while sealing: nothing may stay behind.
                     if (!enabled) Keys.clearBiometric()
                 }
             } catch (_: Exception) {
-                // Stays on the master password; the next unlock tries again.
+                // Next unlock retries.
             }
         }.start()
     }
 
-    /**
-     * Prompts and unlocks. [onFallback] runs when the person turns to the master password: with
-     * null after "use password" or cancel, with a message after an error (too many tries, the
-     * fingerprints changed).
-     */
+    /** [onFallback] gets null on "use password"/cancel, a message on errors. */
     fun unlock(activity: FragmentActivity, onUnlocked: () -> Unit, onFallback: (String?) -> Unit) {
         val cipher = Keys.biometricOpener()
         if (cipher == null) {
@@ -85,12 +69,7 @@ object Biometric {
         }
     }
 
-    /**
-     * Confirms a sensitive change while the vault is open: the fingerprint has to open the sealed
-     * vault key, so only the enrolled person passes. [onPassword] runs when the master password
-     * has to do instead (no fingerprint for this vault, fingerprints changed, "use password", too
-     * many tries: with a message for the last two), [onCancel] when the prompt is dismissed.
-     */
+    /** Confirms a sensitive change: only the enrolled biometric can open the sealed vault key. */
     fun confirm(
         activity: FragmentActivity,
         title: String,

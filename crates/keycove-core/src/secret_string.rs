@@ -4,8 +4,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt;
 use zeroize::Zeroize;
 
-/// Text that must not linger in memory: passwords, TOTP secrets, card numbers, notes.
-/// Lives in [`SecretBytes`] and deserialises straight into it.
+/// Text that must not linger in memory. Deserialises straight into `SecretBytes`.
 pub struct SecretString(SecretBytes);
 
 impl SecretString {

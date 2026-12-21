@@ -77,13 +77,13 @@
     <string name="tile_open">Kilidi açık</string>
     <string name="tile_locked">Kilitli</string>
     <string name="quick_pick_unlock">Parola seçmek için kilidi aç</string>
-    <!-- An older copy of the vault (the desktop's rollback warning) -->
+    <!-- Rollback warning -->
     <string name="older_vault_title">Bu kasa öncekinden daha eski</string>
     <string name="older_vault_text">Bu cihazdaki kasa dosyası, burada en son açtığından daha az değişiklik içeriyor. Bir yedek geri konduğunda ya da eşitleme klasörü geriye gittiğinde böyle olur. Biri dosyayı eski bir kopyayla değiştirdiyse de olur; bu, sildiğin bir parolayı ya da eski ana parolayı geri getirebilir.</string>
     <string name="older_vault_counts">Şimdiki değişiklik sayısı: %1$s. Bu cihazda en son görülen: %2$s.</string>
     <string name="older_vault_advice">Eski bir kopyayı sen geri koymadıysan ana parolanı değiştir ve hesaplarında yapmadığın değişiklik olup olmadığına bak.</string>
     <string name="older_vault_dismiss">Biliyorum, kapat</string>
-    <!-- Sites where autofill never offers to save (synced with the look) -->
+    <!-- Sites where autofill never offers to save -->
     <string name="never_save_here">Bu sitede hiç sorma</string>
     <string name="never_save_added">%1$s için kaydetme artık sorulmayacak</string>
     <string name="never_save_title">Kaydetme sorulmayan siteler</string>

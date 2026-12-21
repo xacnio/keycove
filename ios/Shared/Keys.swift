@@ -2,7 +2,6 @@ import Foundation
 import LocalAuthentication
 import Security
 
-/// Face ID / Touch ID on this device.
 enum Biometry {
     static var available: Bool {
         var error: NSError?
@@ -16,7 +15,6 @@ enum Biometry {
         return context.biometryType
     }
 
-    /// The SF Symbol for the unlock button.
     static var symbol: String {
         switch kind {
         case .faceID: return "faceid"
@@ -35,28 +33,22 @@ enum Biometry {
 }
 
 enum BiometricFailure: Error {
-    /// The person dismissed the prompt (or chose the password).
+    /// Dismissed, or chose the password.
     case cancelled
-    /// The enrolled faces or fingers changed: the sealed key is gone.
+    /// Enrolled biometrics changed: the sealed key is gone.
     case changed
     case lockedOut
     case other(String)
 }
 
-/// What stays on the phone between unlocks, in the Keychain (this device only, never in a backup):
-///
-/// * the Secret Key, so only the master password needs typing;
-/// * for Face ID / Touch ID, the vault key, behind an access control that asks for the current
-///   biometrics when it is read. It is sealed silently after a password unlock (adding needs no
-///   prompt) and is destroyed by the system when the set of enrolled faces or fingers changes.
-///
-/// Both the app and its AutoFill extension read them (same Keychain access group). Each profile has its own
-/// (`Shared.scoped`): the first keeps the names they always had.
+/// Keychain items, this device only, never backed up: the Secret Key, and for biometrics the vault
+/// key behind current-biometry access control (sealed silently, destroyed on enrollment change).
+/// Shared with AutoFill. Per profile (Shared.scoped); the first profile keeps the original names.
 enum Keys {
     private static var secretAccount: String { Shared.scoped("secret_key") }
     private static var biometricAccount: String { Shared.scoped("vault_key.biometric") }
     private static var graceAccount: String { Shared.scoped("vault_key.autofill_grace") }
-    /// The id of the vault the biometric key opens, in the shared settings.
+    /// Id of the vault the biometric key opens.
     private static var biometricVaultKey: String { Shared.scoped("biometric_vault") }
     private static var defaults: UserDefaults { Shared.defaults }
 
@@ -87,14 +79,14 @@ enum Keys {
         return String(data: data, encoding: .utf8)
     }
 
-    /// Forgets the stored Secret Key (e.g. after switching to a password-only vault).
+    /// E.g. after switching to a password-only vault.
     static func clearSecretKey() {
         SecItemDelete(base(secretAccount) as CFDictionary)
     }
 
     // MARK: Biometric unlock
 
-    /// Whether Face ID / Touch ID unlock is set up for the vault with this id (never prompts).
+    /// Set up for this vault id. Never prompts.
     static func hasBiometric(_ vaultId: String?) -> Bool {
         guard let vaultId, defaults.string(forKey: biometricVaultKey) == vaultId else { return false }
         let context = LAContext()
@@ -106,7 +98,7 @@ enum Keys {
         return status == errSecSuccess || status == errSecInteractionNotAllowed
     }
 
-    /// Seals `vaultKey` for biometric unlock, without asking the person.
+    /// Sealing needs no prompt.
     static func sealBiometric(vaultKey: Data, vaultId: String) throws {
         clearBiometricItem()
         var failure: Unmanaged<CFError>?
@@ -123,8 +115,7 @@ enum Keys {
         defaults.set(vaultId, forKey: biometricVaultKey)
     }
 
-    /// Reads the vault key behind the biometric check: shows the system prompt and blocks until it is
-    /// answered, so call it off the main thread.
+    /// Shows the system prompt and blocks until answered: call off the main thread.
     static func openBiometric(reason: String) throws -> Data {
         let context = LAContext()
         context.localizedReason = reason
@@ -162,9 +153,8 @@ enum Keys {
 
     // MARK: AutoFill grace
 
-    /// Keeps the vault key for the AutoFill extension's next fills until `until`. The system starts a new extension
-    /// process for each fill, so the open vault can't simply stay in memory. Readable only while the iPhone is
-    /// unlocked, never leaves it, and is thrown away when read after the deadline.
+    /// Each fill is a new extension process, so the key can't stay in memory. Readable only while
+    /// unlocked, this device only, discarded when read past the deadline.
     static func saveGrace(vaultKey: Data, until: Date) {
         clearGrace()
         var stamp = until.timeIntervalSince1970.bitPattern.bigEndian
@@ -176,7 +166,7 @@ enum Keys {
         SecItemAdd(query as CFDictionary, nil)
     }
 
-    /// The kept vault key while its deadline hasn't passed (never prompts).
+    /// Nil past the deadline. Never prompts.
     static func graceKey() -> Data? {
         var query = base(graceAccount)
         query[kSecReturnData as String] = true
@@ -186,7 +176,7 @@ enum Keys {
               let data = result as? Data, data.count > MemoryLayout<UInt64>.size else { return nil }
         let raw = data.prefix(MemoryLayout<UInt64>.size).reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
         let until = Date(timeIntervalSince1970: Double(bitPattern: raw))
-        // A deadline far ahead means the clock was turned back or the item is not ours: don't trust it either.
+        // A deadline far ahead means a clock turned back or a foreign item: distrust it too.
         guard until > Date(), until.timeIntervalSinceNow < 600 else {
             clearGrace()
             return nil
@@ -198,14 +188,14 @@ enum Keys {
         SecItemDelete(base(graceAccount) as CFDictionary)
     }
 
-    /// Everything, when the vault is removed from the phone.
+    /// When the vault is removed from the phone.
     static func clearAll() {
         clearGrace()
         clearBiometric()
         SecItemDelete(base(secretAccount) as CFDictionary)
     }
 
-    /// Everything of a profile being removed (never the one in use): its Secret Key, Face ID key and AutoFill grace.
+    /// For a profile being removed (never the active one).
     static func forget(profile id: String) {
         for name in ["secret_key", "vault_key.biometric", "vault_key.autofill_grace"] {
             SecItemDelete(base(Shared.scoped(name, profile: id)) as CFDictionary)

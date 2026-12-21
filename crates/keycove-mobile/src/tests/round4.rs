@@ -1,7 +1,3 @@
-//! The rules the apps used to keep themselves, now asked of the core: sharing a login, the
-//! never-save list, bulk actions, the tag and card lists, AutoFill's identities and pages, the
-//! watch's payloads, profile setup, shredding, the email run's memory and the audit's ignore list.
-
 use super::serial;
 use crate::*;
 use crate::emails::{email_remaining, email_results};
@@ -49,7 +45,7 @@ fn shares_a_login_with_a_note_and_keeps_the_never_save_list() {
     assert_eq!(detail.item.title, "My GitHub");
     assert_eq!(detail.notes, "from Safari");
 
-    // The same login again with a new password: the note goes after the old one.
+    // Same login, new password: the new note goes after the old one.
     let again = save_shared(Some("github.com".into()), None, "ada".into(), "second".into(), Some("changed".into()), vec![]).unwrap();
     assert_eq!(again.as_deref(), Some(id.as_str()));
     let detail = item_detail(id.clone()).unwrap();
@@ -111,7 +107,7 @@ fn autofill_gets_its_pages_and_identities_from_the_core() {
     let github = login("GitHub", "https://github.com", "ada", "pw", Some("JBSWY3DPEHPK3PXP"));
     login("Local", "ftp://files.example.com", "ada", "pw", None);
 
-    // The frame's page or the top page: whichever fits best.
+    // Frame page or top page: whichever fits best.
     let found = find_logins_on(vec!["https://ads.example.net".into(), "https://github.com".into()], None).unwrap();
     assert_eq!(found.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(), [github.as_str()]);
     assert_eq!(find_one_time_codes_on(vec!["https://github.com".into()], None).unwrap().len(), 1);

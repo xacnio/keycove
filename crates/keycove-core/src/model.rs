@@ -1,12 +1,5 @@
-//! Items are split in two:
-//!
-//! * [`Overview`] holds what lists, search and site matching need (title, username, URLs). All
-//!   overviews are decrypted when the vault unlocks.
-//! * [`Details`] holds the secrets (password, TOTP secret, card number, notes). They are
-//!   decrypted one item at a time, only when needed, and wiped afterwards.
-//!
-//! Unknown fields from newer Keycove versions are kept in `extra` and written back unchanged,
-//! so an older device never drops data a newer one added.
+//! Items split into [`Overview`] (decrypted at unlock, for lists and matching) and [`Details`]
+//! (secrets, decrypted per item and wiped). Unknown fields round-trip through `extra`.
 
 use keycove_i18n::t;
 use crate::SecretString;
@@ -27,22 +20,18 @@ pub enum ItemKind {
     Authenticator,
     Passkey,
     Document,
-    /// A machine to connect to: SSH, FTP, remote desktop, a database.
     Server,
     SshKey,
-    /// A crypto wallet: its recovery phrase, addresses and PIN.
     Wallet,
     ApiKey,
     License,
     Wifi,
-    /// A TLS certificate, its private key and chain.
     Certificate,
-    /// Anything else: a title, the common fields and fields of one's own.
     Other,
 }
 
 impl ItemKind {
-    /// Every kind, in the order they are declared.
+    /// In declaration order.
     pub const ALL: [ItemKind; 15] = [
         ItemKind::Login,
         ItemKind::Card,
@@ -61,13 +50,12 @@ impl ItemKind {
         ItemKind::Other,
     ];
 
-    /// The kinds kept as named values, described in [`crate::kinds`].
+    /// Kinds kept as named values ([`crate::kinds`]).
     pub fn has_values(self) -> bool {
         !crate::kinds::specs(self).is_empty()
     }
 
-    /// The kind's name as stored and as the phone apps know it: `login`, `ssh_key`, `api_key`.
-    /// The same as its serialized form.
+    /// Stored name, same as the serde form: `login`, `ssh_key`, `api_key`.
     pub fn key(self) -> &'static str {
         match self {
             ItemKind::Login => "login",
@@ -123,9 +111,7 @@ pub struct Overview {
 }
 
 impl Overview {
-    /// Where a login keeps its site's icon: a small PNG, base64, sealed with the rest of the
-    /// overview. It comes from the browser the login was used in, or from the site itself when
-    /// the person allows that; never from a third-party icon service.
+    /// Site icon: small base64 PNG from the browser or the site, never a third-party icon service.
     pub const ICON_KEY: &'static str = "icon";
 
     pub fn icon(&self) -> Option<&str> {
@@ -142,10 +128,7 @@ impl Overview {
         };
     }
 
-    /// A login's place among its site's logins, as the person put them in order (0 first). Kept in
-    /// the overview so it syncs; every list of a site's logins (the desktop, the browser
-    /// extension, autofill on the phones) shows them in it. Logins never put in order have none
-    /// and come after the others.
+    /// Position among the site's logins (0 first), synced in the overview. Unranked logins come last.
     pub const SITE_RANK_KEY: &'static str = "site_rank";
 
     pub fn site_rank(&self) -> Option<u32> {
@@ -159,21 +142,20 @@ impl Overview {
         };
     }
 
-    /// Sorts before another login of the same site: ranked ones first, by rank.
+    /// Ranked logins first, by rank.
     pub fn rank_key(&self) -> u32 {
         self.site_rank().unwrap_or(u32::MAX)
     }
 
-    /// Set (to `false`) only on logins the browser must not fill by itself when a page opens.
+    /// Set (to `false`) only on logins the browser must not fill on page load.
     pub const AUTOFILL_KEY: &'static str = "autofill";
 
-    /// Whether the browser may fill this login as soon as its page shows the fields. On unless
-    /// the person turned it off for this login.
+    /// Whether the browser may fill on page load. On unless turned off for this login.
     pub fn autofill(&self) -> bool {
         self.extra.get(Self::AUTOFILL_KEY).and_then(serde_json::Value::as_bool) != Some(false)
     }
 
-    /// Records the choice (the default, on, leaves no trace).
+    /// The default (on) leaves no trace.
     pub fn set_autofill(&mut self, on: bool) {
         if on {
             self.extra.remove(Self::AUTOFILL_KEY);
@@ -182,8 +164,7 @@ impl Overview {
         }
     }
 
-    /// What the vault key shows of an item in the protected section: its kind and times, for
-    /// syncing to pick the newer copy, and nothing of what it is called or holds.
+    /// What the vault key shows of a protected-section item: kind and times for sync, nothing else.
     pub fn stub(&self) -> Self {
         let mut stub = Self::new(self.kind, "");
         stub.created_at = self.created_at;
@@ -217,9 +198,8 @@ const SECOND_LEVEL: &[&str] = &[
     "pol", "tsk", "name", "tv",
 ];
 
-/// Hosting domains where every subdomain belongs to someone else (the private part of the
-/// Public Suffix List, the ones people meet most): `alice.github.io` and `evil.github.io` are
-/// different sites, so a login saved for one is never offered on the other.
+/// Hosting suffixes from the PSL private section: `alice.github.io` and `evil.github.io` are
+/// different sites, so a login for one is never offered on the other.
 const SHARED_SUFFIXES: &[&str] = &[
     "github.io",
     "gitlab.io",
@@ -293,9 +273,7 @@ pub fn registrable_domain(url: &str) -> String {
     labels[count.saturating_sub(keep)..].join(".")
 }
 
-/// The site a login belongs to, for showing a site's logins together in a list: the registrable
-/// domain of its first address (`id.kick.com` and `kick.com` are both `kick.com`). Other kinds of
-/// items, and logins without an address, have none.
+/// Registrable domain of a login's first address, for grouping. None for other kinds.
 pub fn site_of(overview: &Overview) -> Option<String> {
     if overview.kind != ItemKind::Login {
         return None;
@@ -303,21 +281,18 @@ pub fn site_of(overview: &Overview) -> Option<String> {
     overview.urls.iter().map(|url| registrable_domain(url).to_lowercase()).find(|site| !site.is_empty())
 }
 
-/// A list row once logins are put together by site: an item on its own, or the logins of one site.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SiteRow<T> {
     One(T),
     Site { site: String, members: Vec<T> },
 }
 
-/// Puts the items of one site together, keeping the list's order: a site's group sits where its
-/// first login was, with its logins in their order. A site with one login stays a plain row.
+/// A group sits where its first login was, logins in order. A single-login site stays a plain row.
 pub fn group_by_site<T>(items: Vec<T>, site: impl Fn(&T) -> Option<String>) -> Vec<SiteRow<T>> {
     group_by_site_with(items, site, false)
 }
 
-/// [`group_by_site`], and with `keep_single` a site with one login is a group too: the phones
-/// open every site on its own screen (with "Add account"), however many logins it has.
+/// With `keep_single`, a one-login site is a group too (phones open every site on its own screen).
 pub fn group_by_site_with<T>(items: Vec<T>, site: impl Fn(&T) -> Option<String>, keep_single: bool) -> Vec<SiteRow<T>> {
     let rows = group_all_by_site(items, site);
     if keep_single {
@@ -331,8 +306,7 @@ pub fn group_by_site_with<T>(items: Vec<T>, site: impl Fn(&T) -> Option<String>,
         .collect()
 }
 
-/// A site group's name: its logins' title when they all share it ("Kick"), the site's domain
-/// otherwise.
+/// The title all logins share ("Kick"), else the domain.
 pub fn site_group_name<'a>(site: &str, titles: impl IntoIterator<Item = &'a str>) -> String {
     let mut titles = titles.into_iter().map(str::trim);
     let Some(first) = titles.next().filter(|first| !first.is_empty()) else {
@@ -364,14 +338,12 @@ fn group_all_by_site<T>(items: Vec<T>, site: impl Fn(&T) -> Option<String>) -> V
     rows
 }
 
-/// Whether two URLs belong to the same site, for offering and filling logins.
 pub fn same_site(a: &str, b: &str) -> bool {
     let a = registrable_domain(a);
     !a.is_empty() && a == registrable_domain(b)
 }
 
-/// How narrowly a login's addresses must match the page before the browser offers or fills it.
-/// The vault itself always groups logins by their domain.
+/// How narrowly a login's addresses must match the page. The vault still groups by domain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum UrlMatch {
     /// Any page of the site: `mail.example.com` for a login saved on `example.com`.
@@ -399,7 +371,7 @@ impl UrlMatch {
         Self::ALL.into_iter().find(|mode| mode.key() == key)
     }
 
-    /// The login's setting; the domain when none was chosen.
+    /// The domain when none was chosen.
     pub fn of(overview: &Overview) -> Self {
         overview
             .extra
@@ -409,7 +381,7 @@ impl UrlMatch {
             .unwrap_or_default()
     }
 
-    /// Records the setting (the default leaves no trace).
+    /// The default leaves no trace.
     pub fn stamp(self, extra: &mut Extra) {
         if self == UrlMatch::Domain {
             extra.remove(Self::KEY);
@@ -418,7 +390,6 @@ impl UrlMatch {
         }
     }
 
-    /// Whether a login saved for `saved` belongs on the page `page`.
     pub fn matches(self, saved: &str, page: &str) -> bool {
         match self {
             UrlMatch::Domain => same_site(saved, page),
@@ -440,10 +411,8 @@ impl UrlMatch {
     }
 }
 
-/// The address of a page as a login keeps it: scheme, host and path, without credentials, query
-/// or fragment (those can carry session or reset tokens). `https://a.com/login?next=x#y` →
-/// `https://a.com/login`; a bare `https://a.com/` → `https://a.com`. Kept whole so the login can
-/// later be narrowed to this address.
+/// Scheme, host and path only: query and fragment can carry session or reset tokens.
+/// `https://a.com/login?next=x#y` → `https://a.com/login`.
 pub fn page_address(url: &str) -> String {
     let url = url.trim();
     let (scheme, rest) = url.split_once("://").unwrap_or(("https", url));
@@ -461,8 +430,7 @@ fn path_of(url: &str) -> String {
     rest.find('/').map(|slash| rest[slash..].to_owned()).unwrap_or_default()
 }
 
-/// A display name for a site: `https://accounts.google.com/x` → `Google`,
-/// `www.example.co.uk` → `Example`.
+/// `https://accounts.google.com/x` → `Google`, `www.example.co.uk` → `Example`.
 pub fn site_name(url: &str) -> String {
     let host = host_of(url);
     if host.parse::<std::net::IpAddr>().is_ok() || !host.contains('.') {
@@ -477,8 +445,7 @@ pub fn site_name(url: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Usernames and URLs are less sensitive than passwords but still personal: wipe them when the
-/// vault locks.
+/// Usernames and URLs are personal too: wipe them on lock.
 impl Drop for Overview {
     fn drop(&mut self) {
         self.title.zeroize();
@@ -496,8 +463,7 @@ pub struct Details {
     pub password: Option<SecretString>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub totp: Option<Totp>,
-    /// The one-time codes a site gives when two-factor sign-in is set up, for when the
-    /// authenticator is not at hand. Kept apart from the notes, and shown only when asked for.
+    /// Two-factor backup codes, kept apart from the notes and shown only when asked for.
     #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "backup_codes_or_text")]
     pub backup_codes: Vec<BackupCode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -510,37 +476,35 @@ pub struct Details {
     pub fields: Vec<CustomField>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub password_history: Vec<PastPassword>,
-    /// The named values of servers, SSH keys, wallets and the other kinds in [`crate::kinds`].
+    /// Named values of the kinds in [`crate::kinds`].
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub values: BTreeMap<String, SecretString>,
-    /// Files kept with the item. Only their names and sizes are here; the bytes are sealed
-    /// apart (see [`crate::vault::files`]).
+    /// Names and sizes only; the bytes are sealed apart ([`crate::vault::files`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<Attachment>,
     #[serde(flatten)]
     pub extra: Extra,
 }
 
-/// A file kept with an item, as the item's details list it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Attachment {
-    /// The file's own id, 32 hex digits.
+    /// 32 hex digits.
     pub id: String,
     pub name: String,
     pub size: u64,
-    /// When it was added, ms since the Unix epoch.
+    /// ms since the Unix epoch.
     #[serde(default)]
     pub added_at: i64,
 }
 
 impl Details {
-    /// One of the named values, empty when not set.
+    /// Empty when not set.
     pub fn value(&self, key: &str) -> &str {
         self.values.get(key).map(SecretString::expose).unwrap_or_default()
     }
 
-    /// A second copy, secrets included (each in wiped memory of its own). Details are not
-    /// `Clone` so that copies of secrets are never made by accident.
+    /// Copy with each secret in its own wiped memory.
+    /// Details aren't `Clone` so secrets are never copied by accident.
     pub fn duplicate(&self) -> Self {
         Self {
             username: copy(&self.username),
@@ -563,7 +527,7 @@ fn copy(value: &Option<SecretString>) -> Option<SecretString> {
     value.as_ref().map(SecretString::try_clone)
 }
 
-/// Reads backup codes as a list, or as the plain text early builds kept them in.
+/// Accepts a list or the legacy plain-text form.
 fn backup_codes_or_text<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<BackupCode>, D::Error> {
     #[derive(Deserialize)]
     #[serde(untagged)]
@@ -577,7 +541,7 @@ fn backup_codes_or_text<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Re
     })
 }
 
-/// One two-factor backup code. Each works once; a used one stays listed, marked.
+/// Each works once; a used one stays listed, marked.
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub struct BackupCode {
     pub code: SecretString,
@@ -586,8 +550,7 @@ pub struct BackupCode {
 }
 
 impl BackupCode {
-    /// Codes as a site lists them: one a line (numbering and bullets dropped), or several on
-    /// one line between commas. A code already in `before` keeps its "used" mark.
+    /// One per line (numbering, bullets dropped) or comma-separated. Codes in `before` keep "used".
     pub fn parse(text: &str, before: &[BackupCode]) -> Vec<BackupCode> {
         let strip = |line: &str| -> String {
             let line = line.trim();
@@ -622,7 +585,7 @@ impl BackupCode {
         Self { code: self.code.try_clone(), used_at: self.used_at }
     }
 
-    /// The codes one a line, as they are typed.
+    /// One per line.
     pub fn text(codes: &[BackupCode]) -> zeroize::Zeroizing<String> {
         let mut text = zeroize::Zeroizing::new(String::new());
         for (index, code) in codes.iter().enumerate() {
@@ -737,7 +700,7 @@ pub enum FieldKind {
 }
 
 impl FieldKind {
-    /// In the order the "add a field" menu lists them.
+    /// In "add a field" menu order.
     pub const ALL: [FieldKind; 7] = [
         Self::Text,
         Self::Hidden,
@@ -914,7 +877,7 @@ mod site_name_tests {
         // Items saved before the field existed read as having none.
         let old: Details = serde_json::from_str(r#"{"notes":"x"}"#).unwrap();
         assert!(old.backup_codes.is_empty() && old.extra.is_empty());
-        // Early builds kept them as one text.
+        // Legacy plain-text form.
         let text: Details = serde_json::from_str(r#"{"backup_codes":"a1b2\nc3d4"}"#).unwrap();
         assert_eq!(text.backup_codes.len(), 2);
         assert_eq!(text.backup_codes[1].code.expose(), "c3d4");

@@ -2,16 +2,12 @@ import SwiftUI
 import UIKit
 import KeycoveCore
 
-// The rows of an item's page (Android's `Detail.kt`), each drawn by its style.
-
-/// Opens an address, a mail or phone app, or a connection in whatever app takes it.
 @MainActor
 func detailOpen(_ text: String) {
     guard let url = URL(string: text) else { return }
     UIApplication.shared.open(url)
 }
 
-/// A row: its label over its value, buttons at the end; tapping it copies when `onTap` is set.
 struct DetailRowShell<Buttons: View, Content: View>: View {
     let label: String
     var onTap: (() -> Void)?
@@ -70,7 +66,6 @@ private struct DetailRevealButton: View {
     }
 }
 
-/// The bullets a hidden value shows as.
 private struct DetailDots: View {
     var count = 10
 
@@ -82,7 +77,6 @@ private struct DetailDots: View {
 
 // MARK: - A row by its style
 
-/// One of `ItemFull.rows`, drawn by its style.
 struct DetailFieldRow: View {
     let field: Field
     let full: ItemFull
@@ -108,7 +102,7 @@ struct DetailFieldRow: View {
                 } else {
                     DetailDots(count: field.value.count)
                 }
-                // Rated again for the words the library has ("Very common" too); the item's own rating says there is one.
+                // Re-rated for the core's localized label ("Very common" too).
                 if key == "password", full.passwordStrength != nil {
                     StrengthBar(rating: KeycoveCore.passwordRating(password: field.value)).padding(.top, 8).padding(.trailing, 8)
                 }
@@ -159,7 +153,7 @@ struct DetailFieldRow: View {
         } else if field.style == "email" || field.style == "phone" {
             let email = field.style == "email"
             DetailRowShell(field.label, onTap: copyClick, buttons: {
-                // `mailto:` / `tel:` from the core (a number keeps only `+0-9*#,;`).
+                // `mailto:` / `tel:` from the core (numbers keep only `+0-9*#,;`).
                 if let uri = field.actionUri {
                     ItemIconButton(
                         symbol: email ? "envelope" : "phone",
@@ -172,7 +166,7 @@ struct DetailFieldRow: View {
             })
         } else if key == "connection" {
             DetailRowShell(field.label, onTap: copyClick, buttons: {
-                // `ssh://user@host:port` (or sftp, telnet) for an SSH app; none for a database.
+                // `ssh://user@host:port` (or sftp, telnet) for an SSH app; none for databases.
                 if let uri = field.actionUri {
                     ItemIconButton(symbol: "arrow.up.right.square", label: L("itm_connect")) { detailOpen(uri) }
                 }
@@ -205,8 +199,7 @@ struct DetailFieldRow: View {
     }
 }
 
-/// What a row's "save" button writes under `Field.saveAs`: the certificate with its chain for `fullchain.pem`, else
-/// the value itself (a JSON key, a private key). Nil when there is nothing to save.
+/// The certificate with its chain for `fullchain.pem`, else the value itself. nil when nothing to save.
 private func detailSavedText(_ field: Field, _ full: ItemFull) -> String? {
     guard let name = field.saveAs else { return nil }
     if name == "fullchain.pem" { return full.fullchain }
@@ -215,7 +208,6 @@ private func detailSavedText(_ field: Field, _ full: ItemFull) -> String? {
 
 // MARK: - Secret blocks
 
-/// A private key, licence key, recovery phrase or JSON key: hidden, then whole when asked for.
 private struct SecretBlockRow: View {
     let field: Field
     let full: ItemFull
@@ -226,7 +218,6 @@ private struct SecretBlockRow: View {
         let shown = context.isRevealed(field.key)
         let seed = field.key == "value.seed"
         let copy: () -> Void = { context.copy(field.value, secret: field.secret) }
-        // What a tool reads from a file can be saved as one, under the name the core gives (`key.json`, `privkey.pem`).
         let fileName = field.saveAs
 
         VStack(alignment: .leading, spacing: 0) {
@@ -326,7 +317,6 @@ private struct WifiQrRow: View {
 
 // MARK: - Certificate
 
-/// The certificate's state in chips: validity, whether its key fits, key type, self-signed.
 struct DetailCertificateStatus: View {
     let info: CertificateInfo
 
@@ -357,7 +347,6 @@ struct DetailCertificateStatus: View {
 
 // MARK: - One-time code
 
-/// The one-time code, refreshed every second, with its countdown.
 struct DetailTotpRow: View {
     let id: String
     @ObservedObject var context: DetailContext
@@ -365,7 +354,7 @@ struct DetailTotpRow: View {
     @Environment(\.look) private var look
 
     var body: some View {
-        // Never empty: an empty Group drops its modifiers, and the task would never run to fetch the first code.
+        // Never empty: an empty Group drops its modifiers and the task would never run.
         ZStack {
             if let now = code {
                 let low = now.remaining <= 5
@@ -379,7 +368,6 @@ struct DetailTotpRow: View {
                             CountdownRing(period: now.period, low: low, size: 30)
                             Text("\(now.remaining)").font(.geist(10)).foregroundStyle(Palette.mute)
                         }
-                        // In even groups, as every app shows codes: "482 913", "1234 5678".
                         Text(KeycoveCore.groupCode(code: now.code))
                             .font(.geistMono(28)).tracking(2)
                             .foregroundStyle(low ? Palette.warn : look.accentText)
@@ -391,9 +379,9 @@ struct DetailTotpRow: View {
         }
         .task(id: id) {
             while !Task.isCancelled {
-                // Asked of the vault once a period; the seconds left come from the clock.
+                // Fetched once per period; seconds left come from the clock.
                 code = TotpCache.code(id)
-                // On the second's edge, so the number and the smooth ring turn over together.
+                // Align to the second so the number and the ring turn over together.
                 let millis = Int(Date().timeIntervalSince1970 * 1000) % 1000
                 try? await Task.sleep(nanoseconds: UInt64(1000 - millis) * 1_000_000)
             }
@@ -403,7 +391,6 @@ struct DetailTotpRow: View {
 
 // MARK: - Backup codes, history, apps
 
-/// 2FA backup codes: hidden; open, each can be copied and ticked off once used.
 struct DetailBackupCodesRow: View {
     let id: String
     let codes: [BackupCodeInfo]
@@ -471,7 +458,6 @@ struct DetailBackupCodesRow: View {
     }
 }
 
-/// Earlier passwords, newest first, each hidden until shown.
 struct DetailHistoryRow: View {
     let history: [PastPasswordInfo]
     @ObservedObject var context: DetailContext
@@ -515,7 +501,6 @@ struct DetailHistoryRow: View {
     }
 }
 
-/// A login's app links, as the desktop lists them.
 struct DetailAppsRow: View {
     let apps: [AppLinkInput]
     private let labels: [String: String] = Dictionary(

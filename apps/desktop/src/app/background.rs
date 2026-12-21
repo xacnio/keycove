@@ -1,5 +1,4 @@
-//! Running in the background: the tray icon, closing to the tray, and requests from the tray or a
-//! second launch.
+//! Tray icon, close-to-tray and requests from the tray or a second launch.
 
 use super::{Keycove, Phase};
 use crate::shell::{Command, Launch, ProfileMenu, Tray};
@@ -15,7 +14,6 @@ impl Keycove {
             mut commands,
         } = launch;
         crate::notify::start(sender.clone());
-        // Started by a click on a renewal notification.
         if renewals {
             let _ = sender.unbounded_send(Command::Renewals);
         }
@@ -34,12 +32,11 @@ impl Keycove {
         if hidden && self.tray.is_none() {
             crate::platform::show(window);
         }
-        // macOS: a start at sign-in sits in the menu bar only, out of the Dock.
         #[cfg(target_os = "macos")]
         if hidden && self.tray.is_some() {
             crate::platform::show_in_dock(false);
         }
-        // Wayland shows every new window: a start at sign-in leaves it for the tray instead.
+        // Wayland shows every new window, so a sign-in start stays in the tray.
         #[cfg(all(unix, not(target_os = "macos")))]
         if hidden && self.tray.is_some() {
             crate::platform::hide(window);
@@ -75,18 +72,17 @@ impl Keycove {
                 if id == crate::store::active_profile() {
                     self.reveal(window, cx);
                 } else {
-                    // As picked in the switcher: no Hello for the profile switched to.
                     self.switch_profile(id, window, cx);
                     crate::platform::show_in_dock(true);
                     crate::platform::bring_to_front(window);
                 }
-                // The menu ticked the entry clicked: the tick goes back to the active profile.
+                // The menu ticked the clicked entry. Move the tick back to the active profile.
                 self.sync_tray();
             }
         }
     }
 
-    /// Opens the window from the tray. Like a fresh launch, a locked vault offers Hello.
+    /// Like a fresh launch, a locked vault offers Hello.
     fn reveal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let was_hidden = crate::platform::is_hidden(window);
         crate::platform::show_in_dock(true);
@@ -96,7 +92,6 @@ impl Keycove {
         }
     }
 
-    /// The reminders' list, now if the vault is open, else as soon as it is.
     fn show_renewals(&mut self, cx: &mut Context<Self>) {
         match &self.phase {
             Phase::Open(view) => view.update(cx, |view, cx| view.show_renewals(cx)),
@@ -104,8 +99,7 @@ impl Keycove {
         }
     }
 
-    /// Our own close button (Linux draws the window frame itself): the same choice as the system's
-    /// close, tray or quit. Windows routes it through WM_CLOSE, which asks `on_close`.
+    /// Linux draws its own frame. Windows routes this through WM_CLOSE, which asks `on_close`.
     pub(super) fn close_button(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if cfg!(windows) {
             crate::platform::request_close(window);
@@ -114,14 +108,13 @@ impl Keycove {
         }
     }
 
-    /// The window's close button and Alt+F4. Returns whether the window may really close.
+    /// Returns whether the window may close.
     fn on_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.tray.is_some() && self.close_to_tray(cx) && crate::platform::hide(window) {
-            // macOS: only the menu-bar icon stays.
             crate::platform::show_in_dock(false);
             return false;
         }
-        // Quitting: lock first, so the vault is wiped from memory and the last change syncs.
+        // Lock first so the vault is wiped from memory and the last change syncs.
         self.lock(window, cx);
         true
     }

@@ -1,9 +1,4 @@
-//! TLS certificates as people paste them: PEM blocks (`fullchain.pem`, `cert.pem`, a CA bundle)
-//! and the private key that goes with them.
-//!
-//! Reading takes what Keycove shows and warns about: the names the certificate is for, who
-//! issued it, when it runs out and its fingerprint. Checking a key tells whether it is the one
-//! the certificate was made for, the mix-up that breaks a server's TLS.
+//! Reads pasted PEM certificates and checks that a private key belongs to them.
 
 use keycove_i18n::t;
 use der::{Decode, DecodePem, Encode};
@@ -26,7 +21,6 @@ const P384: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.132.0.34");
 const P521: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.132.0.35");
 const ED25519: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.101.112");
 
-/// Days before the end that count as running out.
 pub const SOON_DAYS: i64 = 30;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,30 +40,26 @@ impl std::fmt::Display for CertError {
 
 impl std::error::Error for CertError {}
 
-/// What Keycove shows of a certificate.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CertInfo {
-    /// The common name, or the whole subject when it has none.
+    /// Common name, or the whole subject without one.
     pub subject: String,
-    /// The issuer's common name, or its organisation.
+    /// Common name, or organisation.
     pub issuer: String,
-    /// The DNS names and addresses it is valid for.
     pub domains: Vec<String>,
     /// Unix seconds.
     pub not_before: i64,
     pub not_after: i64,
-    /// SHA-256 of the certificate, `AB:CD:…`.
+    /// SHA-256, `AB:CD:…`.
     pub fingerprint: String,
     pub serial: String,
     pub self_signed: bool,
-    /// "RSA 2048", "ECDSA P-256", "Ed25519".
     pub key_type: String,
-    /// The certificate's public key, to check a private key against.
     public_key: SubjectPublicKeyInfoOwned,
 }
 
 impl CertInfo {
-    /// The names, the subject first when it is not among them.
+    /// Subject first when not already among the names.
     pub fn names(&self) -> Vec<String> {
         let mut names = self.domains.clone();
         if !self.subject.is_empty() && !names.contains(&self.subject) && !self.subject.contains('=') {
@@ -79,7 +69,6 @@ impl CertInfo {
     }
 }
 
-/// Where a certificate stands at `now` (Unix seconds).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Validity {
     NotYet,
@@ -99,7 +88,7 @@ impl Validity {
         }
     }
 
-    /// Days left (valid, soon) or since it expired; 0 when not valid yet.
+    /// Days left, or days since expiry; 0 when not valid yet.
     pub fn days(self) -> i64 {
         match self {
             Validity::Valid { days_left } | Validity::Soon { days_left } => days_left,
@@ -108,7 +97,6 @@ impl Validity {
         }
     }
 
-    /// What every app shows for it: "Valid · 40 days left", "Expires today", "Expired 3 days ago"…
     pub fn label(self) -> String {
         match self {
             Validity::Valid { days_left } => keycove_i18n::tr!("Valid · {days_left} {days_left|day|days} left", days_left),
@@ -133,8 +121,7 @@ pub fn validity(not_before: i64, not_after: i64, now: i64) -> Validity {
     }
 }
 
-/// The PEM certificate blocks in a text, in order, each from its BEGIN line to its END line.
-/// Anything around them (openssl's `subject=` lines, comments) is left out.
+/// BEGIN..END blocks in order; text around them (openssl `subject=` lines) is dropped.
 pub fn blocks(text: &str) -> Vec<&str> {
     const BEGIN: &str = "-----BEGIN CERTIFICATE-----";
     const END: &str = "-----END CERTIFICATE-----";
@@ -151,7 +138,7 @@ pub fn blocks(text: &str) -> Vec<&str> {
     out
 }
 
-/// Reads every certificate in a PEM text; the first is normally the server's own.
+/// The first is normally the server's own.
 pub fn read(text: &str) -> Result<Vec<CertInfo>, CertError> {
     let text = text.replace('\r', "");
     let blocks = blocks(&text);
@@ -253,24 +240,19 @@ fn key_type(spki: &SubjectPublicKeyInfoOwned) -> String {
     }
 }
 
-/// A certificate as Keycove saves it: the server's own in its field, any others in the chain.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Prepared {
-    /// The first certificate block only.
     pub leaf: String,
-    /// Every other certificate pasted, once each, joined by new lines.
+    /// Other certificates, deduplicated, newline-joined.
     pub chain: String,
-    /// When the server's certificate runs out, Unix seconds.
+    /// Unix seconds.
     pub not_after: i64,
-    /// What a list shows under the title: the names it covers, or its issuer.
+    /// Names covered, or the issuer.
     pub subtitle: String,
-    /// A title to fall back on: its first name, or its subject.
     pub title: String,
 }
 
-/// Reads the pasted certificate and checks the key against it, as an item is saved. A
-/// `fullchain.pem` pasted whole is split: the first certificate stays, the rest go to the chain.
-/// The error is in words for the person.
+/// Splits a pasted `fullchain.pem` into leaf and chain. Errors are user-facing text.
 pub fn prepare(text: &str, chain: &str, key: &str, password: &str) -> Result<Prepared, String> {
     if text.is_empty() {
         return Err(t("Paste the certificate.").into());
@@ -313,17 +295,14 @@ pub fn prepare(text: &str, chain: &str, key: &str, password: &str) -> Result<Pre
     })
 }
 
-/// The certificate and its chain together, as servers take them (`fullchain.pem`).
 pub fn fullchain(certificate: &str, chain: &str) -> String {
     let (cert, chain) = (certificate.trim(), chain.trim());
     if chain.is_empty() { format!("{cert}\n") } else { format!("{cert}\n{chain}\n") }
 }
 
-/// The largest key or certificate file Keycove takes.
 pub const MAX_FILE: u64 = 1024 * 1024;
 
-/// The text of a key, certificate or JSON key file loaded into a field. A binary (DER)
-/// certificate is turned into PEM when `certificate` is set. `extension` is the file's, any case.
+/// DER certificates become PEM when `certificate` is set. `extension` is case-insensitive.
 pub fn file_text(bytes: &[u8], extension: &str, certificate: bool) -> Result<String, String> {
     if bytes.len() as u64 > MAX_FILE {
         return Err(t("This file is too large for a key or certificate.").into());
@@ -344,22 +323,18 @@ pub fn file_text(bytes: &[u8], extension: &str, certificate: bool) -> Result<Str
     }
 }
 
-/// How a private key stands against a certificate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyCheck {
     Matches,
-    /// A readable key, but another certificate's.
     Mismatch,
-    /// Encrypted, and no password was given.
     NeedsPassword,
     WrongPassword,
-    /// No private key in the text, or one of a kind Keycove does not read.
+    /// Also keys of a type Keycove does not read.
     Unreadable,
 }
 
 impl KeyCheck {
-    /// `matches`, `mismatch`, `needs_password` (also a wrong password: the person sees one state)
-    /// or `unreadable`.
+    /// `matches`, `mismatch`, `needs_password` (also wrong password) or `unreadable`.
     pub fn key(self) -> &'static str {
         match self {
             KeyCheck::Matches => "matches",
@@ -369,7 +344,6 @@ impl KeyCheck {
         }
     }
 
-    /// What every app shows for it.
     pub fn label(self) -> &'static str {
         match self {
             KeyCheck::Matches => t("Key matches"),
@@ -380,7 +354,7 @@ impl KeyCheck {
     }
 }
 
-/// Whether `key_pem` is the private key of `cert`. `password` opens an encrypted PKCS#8 key.
+/// `password` opens an encrypted PKCS#8 key.
 pub fn check_key(cert: &CertInfo, key_pem: &str, password: &str) -> KeyCheck {
     match public_key_of(key_pem, password) {
         Ok(public_key) => {
@@ -392,7 +366,6 @@ pub fn check_key(cert: &CertInfo, key_pem: &str, password: &str) -> KeyCheck {
     }
 }
 
-/// The first private key block in a text: its label and its DER bytes.
 fn private_block(text: &str) -> Option<(String, zeroize::Zeroizing<Vec<u8>>)> {
     let start = text.find("-----BEGIN ")?;
     let label_end = start + text[start..].find("-----\n")?;
@@ -404,7 +377,7 @@ fn private_block(text: &str) -> Option<(String, zeroize::Zeroizing<Vec<u8>>)> {
     let end = start + text[start..].find(&end_marker)? + end_marker.len();
     let block = &text[start..end];
     if block.contains("Proc-Type: 4,ENCRYPTED") {
-        // The old OpenSSL encryption: report it as needing a password Keycove cannot use.
+        // Legacy OpenSSL encryption: reported as needing a password Keycove cannot use.
         return Some((format!("LEGACY {label}"), zeroize::Zeroizing::new(Vec::new())));
     }
     let (_, der) = der::pem::decode_vec(block.as_bytes()).ok()?;

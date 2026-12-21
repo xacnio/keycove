@@ -1,13 +1,5 @@
-//! KeePass databases (KDBX 3.1 and 4.x), opened with their password through the `keepass`
-//! crate. Databases that also need a key file (or a YubiKey) can't be opened: to the reader
-//! that looks like a wrong password.
-//!
-//! An entry's standard fields (Title, UserName, Password, URL, Notes) fill the login; its other
-//! string fields become custom fields, hidden when KeePass protects them. One-time passwords come
-//! from the `otp` field (an `otpauth://` link, as KeePassXC keeps it), KeePass 2.47's
-//! `TimeOtp-Secret-*` fields, or KeePassXC's older `TOTP Seed` / `TOTP Settings`. Extra
-//! addresses in `KP2A_URL*` fields join the item's URLs. The entry's group path becomes a tag;
-//! the Recycle Bin and everything in it is left out. Attachments are kept as files.
+//! KeePass KDBX 3.1 and 4.x via the `keepass` crate. Databases needing a key file or YubiKey
+//! fail as a wrong password. The Recycle Bin is skipped; the group path becomes a tag.
 
 use super::{Format, Imported, ImportedFile, OpenError, field, totp_from};
 use crate::SecretString;
@@ -24,15 +16,12 @@ use zeroize::Zeroizing;
 /// KDBX's signature: 0x9AA2D903 then 0xB54BFB67 (KeePass 2), little-endian.
 const MAGIC: [u8; 8] = [0x03, 0xd9, 0xa2, 0x9a, 0x67, 0xfb, 0x4b, 0xb5];
 
-/// Whether the bytes start like a KeePass 2 (KDBX) database.
 pub(super) fn is_kdbx(bytes: &[u8]) -> bool {
     bytes.starts_with(&MAGIC)
 }
 
-/// The most a database may ask of its key derivation before we refuse to run it. A file sets
-/// its own cost and the reader runs it in full before it can tell a wrong password, so a crafted
-/// one could take the whole memory or keep the app busy for hours. KeePass's and KeePassXC's
-/// defaults (Argon2 at 64 MB, AES-KDF calibrated to a second) sit far below these.
+/// KDF cost limits. The file sets its own cost and runs in full before a wrong password shows,
+/// so a crafted one could exhaust memory or CPU. KeePass/KeePassXC defaults sit far below.
 const MAX_ARGON2_MEMORY: u64 = 512 * 1024 * 1024;
 /// Memory times passes: 8 GB is 512 MB done 16 times, 64 MB done 128 times.
 const MAX_ARGON2_WORK: u128 = 8 * 1024 * 1024 * 1024;
@@ -42,12 +31,12 @@ const MAX_AES_ROUNDS: u64 = 300_000_000;
 const UUID_AES_KDF: [u8; 16] = [0xc9, 0xd9, 0xf3, 0x9a, 0x62, 0x8a, 0x44, 0x60, 0xbf, 0x74, 0x0d, 0x08, 0xc1, 0x8a, 0x4f, 0xea];
 const UUID_AES_KDF_KDBX3: [u8; 16] = [0x7c, 0x02, 0xbb, 0x82, 0x79, 0xa7, 0x4a, 0xc0, 0x92, 0x7d, 0x11, 0x4a, 0x00, 0x64, 0x82, 0x38];
 
-/// What the database asks of the key derivation, read from its unencrypted header.
+/// KDF cost, read from the unencrypted header.
 #[derive(Debug, PartialEq, Eq)]
 enum Kdf {
     Aes { rounds: u64 },
     Argon2 { memory: u64, iterations: u64, parallelism: u64 },
-    /// Not one we can tell (a damaged header): the reader will say what is wrong.
+    /// Damaged header: the reader reports the error.
     Unknown,
 }
 
@@ -121,8 +110,7 @@ fn kdf_parameters(data: &[u8]) -> Kdf {
     }
 }
 
-/// Refuses a database whose key derivation costs more than this device should spend on it.
-/// Checked before the password is asked, so nobody types one for a file that can't be opened.
+/// Runs before the password prompt, so nobody types one for a file that can't be opened.
 pub(super) fn check_cost(bytes: &[u8]) -> Result<(), OpenError> {
     let too_much = match kdf_of(bytes) {
         Kdf::Aes { rounds } if rounds > MAX_AES_ROUNDS => Some(format!("AES-KDF · {rounds}")),
@@ -144,7 +132,6 @@ pub(super) fn check_cost(bytes: &[u8]) -> Result<(), OpenError> {
     }
 }
 
-/// Opens the database with its password and reads its entries.
 pub(super) fn read(bytes: &[u8], password: &[u8]) -> Result<Imported, OpenError> {
     let password = std::str::from_utf8(password).map_err(|_| OpenError::WrongPassword)?;
     let db = Database::parse(bytes, DatabaseKey::new().with_password(password)).map_err(|error| match error {
@@ -271,7 +258,7 @@ fn read_entry(entry: &keepass::db::Entry, path: &[String]) -> Option<(Overview, 
         });
     }
     if let (None, Some(seed)) = (&totp, text("TOTP Seed").or_else(|| text(fields::OTP))) {
-        // A setup Keycove can't make codes from (Steam's, say) is kept as it was.
+        // Setups Keycove can't generate (Steam) are kept as a field.
         details.fields.push(field(t("Secret key"), seed, FieldKind::Hidden));
     }
 
@@ -328,7 +315,7 @@ fn read_entry(entry: &keepass::db::Entry, path: &[String]) -> Option<(Overview, 
     Some((overview, details))
 }
 
-/// The entry's one-time password setup, in whichever of the usual forms it is kept.
+/// From `otp`, `TimeOtp-Secret-*` (KeePass 2.47+) or KeePassXC's old `TOTP Seed`.
 fn totp_of(entry: &keepass::db::Entry) -> Option<Totp> {
     let text = |key: &str| entry.get(key).map(str::trim).filter(|value| !value.is_empty());
     if let Some(totp) = text(fields::OTP).and_then(totp_from) {
@@ -519,8 +506,7 @@ pub(super) mod tests {
         assert_eq!(imported.attachments[0].bytes.expose(), b"dummy");
     }
 
-    /// A KDBX 3.1 database written here from KeePass's format description (AES-KDF, AES-256-CBC,
-    /// hashed blocks, no compression), so the reader is checked on files the crate didn't write.
+    /// Hand-written KDBX 3.1 (AES-KDF, AES-256-CBC, hashed blocks): files the crate didn't write.
     pub(crate) fn write_kdbx3(password: &str, xml: &str) -> Vec<u8> {
         use aes::cipher::{BlockEncrypt, BlockEncryptMut, KeyInit, KeyIvInit, block_padding::Pkcs7, generic_array::GenericArray};
         use sha2::{Digest, Sha256};

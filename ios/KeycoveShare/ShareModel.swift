@@ -1,15 +1,12 @@
 import SwiftUI
 import KeycoveCore
 
-/// The state behind the Share sheet: unlock (Face ID / Touch ID, else the master password), then a small form that saves
-/// the shared page as a login (or updates the password of the one already saved for that site and username), by the
-/// core's capture rules as every app saves a login it saw (`SaveLogin`, the AutoFill save sheet's path too).
-/// Light on purpose, like the AutoFill extension: no backdrop, no pictures, nothing of the app's own UI.
+/// Share sheet state: unlock, then save the shared page as a login by the core's capture rules
+/// (SaveLogin). Kept light like the AutoFill extension.
 @MainActor
 final class ShareModel: ObservableObject {
     enum Phase {
         case starting
-        /// No vault on this iPhone yet.
         case missing
         case locked
         case form
@@ -32,20 +29,18 @@ final class ShareModel: ObservableObject {
     @Published var username = ""
     @Published var password = ""
     @Published var notes = ""
-    /// What saving would do, by the core's rules: `add`, `update` (login `id` gets the new password), `same` (it already
-    /// has it), `never` (a new login on a site the person said never to save logins for) or `none` (no password). Nil
-    /// until the vault is open.
+    /// add, update (login id gets the password), same, never (never-save site), none (no password).
+    /// Nil until the vault is open.
     @Published private(set) var offer: SaveOffer?
-    /// The message shown after saving.
     @Published private(set) var savedText = ""
 
     private var content = SharedContent()
-    /// The last password the generator filled in: saved as it is, it goes into the generator's history.
+    /// If saved unchanged, it goes into the generator's history.
     private var generated: String?
     private var ready = false
-    /// The address, username (trimmed) and password `offer` answers.
+    /// Address, trimmed username and password that `offer` answers.
     private var offered: [String] = []
-    /// The question about the form as it is now, while the person types.
+    /// Debounced while typing.
     private var asking: Task<Void, Never>?
     private let done: () -> Void
     private let cancel: () -> Void
@@ -57,7 +52,7 @@ final class ShareModel: ObservableObject {
 
     func dismiss() { cancel() }
 
-    /// What the sharing app handed over. Called before `start()`.
+    /// Call before start().
     func prefill(_ shared: SharedContent) {
         content = shared
         website = shared.url
@@ -65,44 +60,37 @@ final class ShareModel: ObservableObject {
         title = shared.title
     }
 
-    /// The address in the form, trimmed; empty for none.
     private var address: String { website.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    /// A login for this site with this username (the stored one, trimmed, any case) is saved already: saving gives it the
-    /// password (and the notes), never a second login.
+    /// Same site and username (trimmed, any case) exists: saving updates it, never a second login.
     var isUpdating: Bool { offer?.action == "update" || offer?.action == "same" }
 
-    /// The name of the login saving updates (the offer's).
     var existingTitle: String? { isUpdating ? offer?.existingTitle : nil }
 
-    /// A new login on a site the person said never to save logins for: nothing is written.
+    /// New login on a never-save site.
     var refused: Bool { offer?.action == "never" }
 
-    /// A new login for a site: "Never ask on this site" is offered with it.
     var canNeverAsk: Bool { offer?.action == "add" && offer?.site != nil }
 
-    /// A login for this site (and username, when one is typed) already has this very password.
     var unchanged: Bool { offer?.action == "same" }
 
-    /// Nothing to write: the login already has this password and there is no note to add to it, by an offer about what the
-    /// form holds now (not typed over a moment ago). The button closes the sheet.
+    /// Nothing to write and the offer matches the current form: the button closes the sheet.
     var closes: Bool {
         unchanged
             && notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && offered == [address, username.trimmingCharacters(in: .whitespaces), password]
     }
 
-    /// The username field is empty: the person may type it.
     var noUsername: Bool { username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
-    /// The site as the notice names it: the never-save list's entry, else the address's host.
+    /// Never-save entry, else the address's host.
     var site: String {
         if refused, let site = offer?.site { return site }
         let host = KeycoveCore.hostOf(url: address)
         return host.isEmpty ? address : host
     }
 
-    /// A login is a password to keep: without one the core saves nothing.
+    /// Without a password the core saves nothing.
     var canSave: Bool { !busy && !password.isEmpty && !refused }
 
     // MARK: Starting and unlocking
@@ -171,12 +159,11 @@ final class ShareModel: ObservableObject {
         ready = true
         phase = .form
         Task {
-            // A never-save list from before it moved into the vault goes there first, so the offer counts it.
+            // Migrate a pre-vault never-save list first so the offer counts it.
             await Task.detached(priority: .userInitiated) { Shared.moveNeverSaveIntoVault() }.value
             await ask()
             if title.trimmingCharacters(in: .whitespaces).isEmpty, !address.isEmpty {
-                // A new login's name, when the page gave none: the core's (the name its site's other logins are grouped
-                // under, else the site's name).
+                // The core's name for a new login when the page gave none (its site's group, else the site).
                 if let offered = offer, offered.action == "add", !offered.title.isEmpty {
                     title = offered.title
                 } else {
@@ -186,7 +173,7 @@ final class ShareModel: ObservableObject {
         }
     }
 
-    /// The address, username or password changed: asks the core again in a moment (a burst of keys asks once).
+    /// Debounced: a burst of keys asks once.
     func refreshOffer() {
         guard ready else { return }
         asking?.cancel()
@@ -197,20 +184,19 @@ final class ShareModel: ObservableObject {
         }
     }
 
-    /// Asks the core, off the main thread, what saving what the form holds now would do.
     private func ask() async {
         let (page, user, secret) = (address, username.trimmingCharacters(in: .whitespaces), password)
         let next = await Task.detached(priority: .userInitiated) {
             SaveLogin.offer(address: page, username: user, password: secret)
         }.value
-        // Typed on meanwhile: the newer question's answer is the one to show.
+        // Typed on meanwhile: only the newest answer counts.
         guard page == address, user == username.trimmingCharacters(in: .whitespaces), secret == password else { return }
         offer = next
         offered = [page, user, secret]
     }
 
     func generate() {
-        // The generator's options as the person last set them (the tools' generator, the editor's), this profile's.
+        // Use this profile's generator options, migrating legacy ones first.
         Shared.moveGeneratorOptions()
         let options = KeycoveCore.generatorOptions()
         do {
@@ -223,9 +209,8 @@ final class ShareModel: ObservableObject {
 
     // MARK: Saving
 
-    /// Saves by the core's rules, off the main thread: the login saved for this site and username gets the new password
-    /// (the old one goes to its history) with the notes after its own, nothing else of it changes; otherwise a new login,
-    /// unless the site is on the never-save list. Text shared with no address makes a login with only a name.
+    /// Off main. A login for the site and username gets the new password (old one to history) and
+    /// the notes appended; otherwise a new login unless never-save. No address: name-only login.
     func save() {
         if closes, !busy {
             done()
@@ -242,13 +227,12 @@ final class ShareModel: ObservableObject {
                     try SaveLogin.save(address: page, title: name, username: user, password: secret, notes: note)
                 }.value
                 guard let message = SaveLogin.message(result) else {
-                    // Nothing was written (the site went on the never-save list meanwhile): the form, asked again, says so.
+                    // Nothing written (site went on the never-save list meanwhile): re-ask to show it.
                     await ask()
                     busy = false
                     return
                 }
-                // A generated password was used: into the generator's history (synced with the vault; nothing while
-                // the history is off).
+                // A generated password was used: add it to the generator's history (no-op while off).
                 if let made = generated, made == secret {
                     await Task.detached(priority: .userInitiated) { _ = try? KeycoveCore.rememberGenerated(password: made) }.value
                 }
@@ -263,8 +247,7 @@ final class ShareModel: ObservableObject {
         }
     }
 
-    /// "Never ask on this site", for a new login: the site goes on the vault's never-save list (every device's, once
-    /// synced) and the sheet closes with nothing saved.
+    /// Adds the site to the vault's never-save list (synced) and closes without saving.
     func neverAsk() {
         guard !busy, canNeverAsk, let site = offer?.site else { return }
         busy = true

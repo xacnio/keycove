@@ -1,17 +1,15 @@
 import SwiftUI
 
-// Small pieces the tool screens share (Android's `ToolsCommon.kt`). Everything here is prefixed `Tools`
-// so it never meets another area's helpers.
+// Shared tool screen pieces (Android: ToolsCommon.kt). Prefixed Tools to avoid clashes.
 
-/// The meter colour for a 0 – 4 strength score, as the desktop draws it.
+/// 0–4 strength score colour, as on desktop.
 func toolsScoreColor(_ score: Int) -> Color {
     if score <= 1 { return Palette.danger }
     if score == 2 { return Palette.warn }
     return Palette.success
 }
 
-/// A screen with a title and scrolling content, the way Android's `FormScreen` lays it out. With `scrolls: false` the
-/// content fills the screen instead and lays itself out in it.
+/// With `scrolls: false` the content fills the screen and lays itself out.
 struct ToolsForm<Content: View>: View {
     let title: String
     private let scrolls: Bool
@@ -70,7 +68,6 @@ struct ToolsMeter: View {
     }
 }
 
-/// A pill to pick one of a few values.
 struct ToolsChoice: View {
     let text: String
     let selected: Bool
@@ -91,7 +88,6 @@ struct ToolsChoice: View {
     }
 }
 
-/// A whole-row switch with a title and an optional hint under it.
 struct ToolsSwitchRow: View {
     let title: String
     let isOn: Bool
@@ -113,7 +109,6 @@ struct ToolsSwitchRow: View {
     }
 }
 
-/// An outlined secondary button with an optional icon.
 struct ToolsSecondaryButton: View {
     let title: String
     var symbol: String?
@@ -139,14 +134,12 @@ struct ToolsSecondaryButton: View {
     }
 }
 
-/// A thin rule between rows of a panel, indented as Android's.
 struct ToolsRule: View {
     var body: some View {
         Rectangle().fill(Palette.line).frame(height: 1).padding(.horizontal, 16)
     }
 }
 
-/// A small coloured pill (an issue, a breach count).
 struct ToolsChip: View {
     let text: String
     let color: Color
@@ -162,7 +155,6 @@ struct ToolsChip: View {
     }
 }
 
-/// The big icon, title and text at the top of an empty or locked state.
 struct ToolsHero: View {
     let symbol: String
     var tint: Color
@@ -186,7 +178,7 @@ struct ToolsHero: View {
     }
 }
 
-/// Views side by side, wrapping onto the next line when the row is full (Android's `FlowRow`).
+/// Wrapping row (Android: FlowRow).
 struct ToolsFlow<Content: View>: View {
     var spacing: CGFloat = 6
     private let content: Content
@@ -242,7 +234,7 @@ private struct ToolsFlowLayout: Layout {
     }
 }
 
-/// A plural text whose other placeholders follow the count: `toolsPlural("tools_emails_checked_found", 3, 1)`.
+/// Plural with extra placeholders after the count: `toolsPlural("tools_emails_checked_found", 3, 1)`.
 func toolsPlural(_ key: String, _ count: Int, _ more: CVarArg...) -> String {
     String(format: NSLocalizedString(key, comment: ""), locale: Locale.current, arguments: [count as CVarArg] + more)
 }

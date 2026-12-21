@@ -46,16 +46,12 @@ import dev.xacnio.keycove.R
 import uniffi.keycove_mobile.ProfileInfo
 import uniffi.keycove_mobile.profileColors
 
-/** A profile's colour as a small round mark. */
 @Composable
 fun ProfileDot(profile: ProfileInfo, size: Dp = 10.dp) {
     Box(Modifier.size(size).clip(CircleShape).background(Profiles.colorOf(profile)))
 }
 
-/**
- * Which profile is open (its colour and name) as a small pill, shown only while there is more
- * than one; a tap lists the profiles to switch to, and Add profile.
- */
+/** Shown only with several profiles. */
 @Composable
 fun ProfileSwitcher(modifier: Modifier = Modifier) {
     val list by Profiles.list.collectAsState()
@@ -91,7 +87,6 @@ fun ProfileSwitcher(modifier: Modifier = Modifier) {
     if (adding) AddProfileDialog { adding = false }
 }
 
-/** The profiles to switch to (the open one checked), then Add profile. */
 @Composable
 fun ProfileMenu(expanded: Boolean, onDismiss: () -> Unit, onAdd: () -> Unit) {
     val list by Profiles.list.collectAsState()
@@ -121,10 +116,7 @@ fun ProfileMenu(expanded: Boolean, onDismiss: () -> Unit, onAdd: () -> Unit) {
     }
 }
 
-/**
- * Asks a new profile's name, makes it and switches to it: its setup follows (with a way back
- * to the profile it came from).
- */
+/** Creates and switches; its setup can go back to the previous profile. */
 @Composable
 fun AddProfileDialog(onClose: () -> Unit) {
     var name by remember { mutableStateOf("") }
@@ -156,7 +148,6 @@ fun AddProfileDialog(onClose: () -> Unit) {
     )
 }
 
-/** The colours a profile can take, as round swatches; the chosen one ringed. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProfileColors(selected: UInt, onPick: (UInt) -> Unit) {
@@ -181,10 +172,7 @@ fun ProfileColors(selected: UInt, onPick: (UInt) -> Unit) {
     }
 }
 
-/**
- * Under a new profile's setup: the way back to the profile it was added from (the empty new one
- * is removed). With no profile to go back to, nothing.
- */
+/** Back to the profile it was added from (the empty new one is removed). */
 @Composable
 fun CancelSetupButton(modifier: Modifier = Modifier) {
     val target by Profiles.setupBack.collectAsState()

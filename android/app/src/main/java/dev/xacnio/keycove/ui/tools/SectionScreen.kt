@@ -87,7 +87,7 @@ private fun Context.fragmentActivity(): FragmentActivity? {
     return null
 }
 
-/** Seals the open section's key for the fingerprint, when the person wants that and the phone can. */
+/** Seals the section key for biometrics when wanted and supported. */
 private fun armFingerprint(context: Context) {
     if (!SectionLock.wanted || !Biometric.available(context)) return
     val id = vaultId() ?: return
@@ -95,7 +95,6 @@ private fun armFingerprint(context: Context) {
     SectionLock.seal(key, id)
 }
 
-/** The protected section: unlock it, lock it, set it up, change or remove its password. */
 @Composable
 fun SectionScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
     val context = LocalContext.current
@@ -107,7 +106,6 @@ fun SectionScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
     var hidden by remember { mutableIntStateOf(0) }
     var refreshes by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
-    // A result or an error under the form, and whether it is good news.
     var message by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
     val technical = remember { kinds().filter { it.technical }.associate { it.kind to it.name } }
 
@@ -123,7 +121,7 @@ fun SectionScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
             0
         }
     }
-    // Being here counts as using the section: its lock timer starts again.
+    // Being here counts as use: restarts the lock timer.
     LaunchedEffect(state) { if (state == "open") SectionLock.touch() }
 
     val unlocked = stringResource(R.string.tools_section_unlocked_toast)
@@ -134,7 +132,7 @@ fun SectionScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
         try {
             Session.work { armFingerprint(context) }
         } catch (_: Exception) {
-            // Stays on the password; the next unlock tries again.
+            // Stays on the password; the next unlock retries.
         }
         SectionLock.touch()
         Session.reload(quiet = true)
@@ -196,7 +194,7 @@ fun SectionScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
     }
 
     val canFingerprint = state == "locked" && Biometric.available(context) && SectionLock.ready(vaultId())
-    // Like the vault's lock screen: ask for the fingerprint at once, the first time.
+    // Like the vault lock screen: prompt for biometrics once, at first.
     var prompted by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(canFingerprint) {
         if (canFingerprint && !prompted) {
@@ -282,7 +280,7 @@ fun SectionScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
                         try {
                             Session.work {
                                 changeSectionPassword(password.toByteArray(), confirm.toByteArray(), Keys.secretKey().orEmpty())
-                                // The old sealed key is forgotten; a fresh one if fingerprint unlock is on.
+                                // Forget the old sealed key; seal a new one if biometric unlock is on.
                                 SectionLock.clear()
                                 try {
                                     armFingerprint(context)
@@ -328,15 +326,10 @@ fun SectionScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
     }
 }
 
-/**
- * Checks a new section password before the slow work, by the library's rule (at least 8
- * characters, both entries the same) in its words; null when it can go ahead. "Not the master
- * password" is checked when the section is made or changed.
- */
+/** Quick check before the slow work (library rule); null if fine. */
 private fun passwordProblem(password: String, confirm: String): String? =
     checkNewSectionPassword(password.toByteArray(), confirm.toByteArray())?.message
 
-/** The new password and its confirmation, for making the section or changing its password. */
 @Composable
 private fun PasswordPair(
     busy: Boolean,
@@ -485,7 +478,6 @@ private fun OpenSection(
         )
     }
 
-    // The state, with the lock at hand.
     Panel {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(
@@ -529,7 +521,7 @@ private fun OpenSection(
             Text(stringResource(R.string.tools_section_autolock), style = MaterialTheme.typography.bodyLarge)
             Text(stringResource(R.string.tools_section_autolock_hint), color = Palette.Mute, style = MaterialTheme.typography.bodySmall)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                // The library's choices (0: with the vault).
+                // The library's choices (0: lock with the vault).
                 for (value in Session.defaults.sectionLockChoices.map { it.toInt() }) {
                     val label = when (value) {
                         0 -> stringResource(R.string.tools_section_lock_with_vault)
@@ -602,7 +594,6 @@ private fun SectionItemRow(item: Item, kind: String, onClick: () -> Unit) {
     }
 }
 
-/** The big icon, title and text at the top of the locked and set-up states. */
 @Composable
 private fun Hero(icon: androidx.compose.ui.graphics.vector.ImageVector, tint: androidx.compose.ui.graphics.Color, title: String, text: String) {
     Column(

@@ -1,13 +1,6 @@
-//! Keycove's sync, the part every platform shares and that needs no network (see `docs/sync.md`).
-//!
-//! A provider (Google Drive, iCloud, any later one) is a [`Store`]: a dumb mailbox of sealed
-//! files, listed by name prefix. The [`engine`] does the rest the same way whichever provider
-//! carries the files: a round merges the other devices' snapshots, sends this device's, shares
-//! the look, and stops when another vault turns up in the account. What a round has to remember
-//! between runs is one [`SyncState`] the app keeps as bytes.
-//!
-//! The vault and the look stay where the app keeps them: the engine reaches them through
-//! [`LocalVault`] and [`LocalLook`]. The network stores live in `keycove-drive`.
+//! Platform-independent, network-free sync (`docs/sync.md`). A provider is a [`Store`] of sealed
+//! files; the [`engine`] runs rounds; the app persists one [`SyncState`]. Network stores live in
+//! `keycove-drive`.
 
 use keycove_i18n::{t, tr};
 use zeroize::Zeroizing;
@@ -28,8 +21,7 @@ pub use progress::{Direction, ProgressView, SyncProgress};
 pub use report::RoundReport;
 pub use state::SyncState;
 
-/// Where a vault syncs. A device uses one at a time; every device of a vault must use the same
-/// one to see the others.
+/// Every device of a vault must use the same provider to see the others.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Provider {
     Google,
@@ -39,7 +31,7 @@ pub enum Provider {
 impl Provider {
     pub const ALL: [Provider; 2] = [Provider::Google, Provider::ICloud];
 
-    /// The id stored with the session, the same on every platform.
+    /// Stored with the session, the same on every platform.
     pub fn id(self) -> &'static str {
         match self {
             Provider::Google => "google",
@@ -51,7 +43,7 @@ impl Provider {
         Provider::ALL.into_iter().find(|provider| provider.id() == id)
     }
 
-    /// The product's name, the same in every language.
+    /// Product name, not localized.
     pub fn name(self) -> &'static str {
         match self {
             Provider::Google => "Google Drive",
@@ -60,74 +52,64 @@ impl Provider {
     }
 }
 
-/// A file at the provider, as [`Store::list`] gives it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteFile {
-    /// The provider's handle for the file; it stays the same across uploads.
+    /// Stable across uploads.
     pub id: String,
     pub name: String,
-    /// UTC RFC 3339 with milliseconds; changes on every upload, so it tells whether a download
-    /// is needed. Text order is time order within one provider.
+    /// UTC RFC 3339 with milliseconds; changes on every upload. Text order is time order within
+    /// one provider.
     pub modified: String,
     pub size: u64,
 }
 
-/// A signed-in account at a provider. Every call blocks; run them off the UI thread.
+/// A signed-in provider account. Every call blocks; run off the UI thread.
 pub trait Store: Send {
     fn provider(&self) -> Provider;
-    /// Who is signed in, for the person to recognise: an email, or empty when the provider
-    /// doesn't say.
+    /// Email to show, or empty when the provider doesn't say.
     fn account(&self) -> String;
-    /// Files whose names start with `prefix`.
     fn list(&mut self, prefix: &str) -> Result<Vec<RemoteFile>>;
     fn download(&mut self, id: &str) -> Result<Vec<u8>>;
-    /// Creates `name`, or replaces the file `existing`; returns it as `list` would.
+    /// Creates `name` or replaces `existing`; returns it as `list` would.
     fn upload(&mut self, name: &str, existing: Option<&str>, bytes: &[u8]) -> Result<RemoteFile>;
-    /// [`Store::download`], telling `progress` the bytes received so far as they come (for the
-    /// attachments' progress). The default reports the whole size once it is in.
+    /// Reports bytes received so far. The default reports the whole size once done.
     fn download_with(&mut self, id: &str, progress: &mut dyn FnMut(u64)) -> Result<Vec<u8>> {
         let bytes = self.download(id)?;
         progress(bytes.len() as u64);
         Ok(bytes)
     }
-    /// [`Store::upload`], telling `progress` the bytes sent so far as they go. The default
-    /// reports the whole size once it is up.
+    /// Reports bytes sent so far. The default reports the whole size once done.
     fn upload_with(&mut self, name: &str, existing: Option<&str>, bytes: &[u8], progress: &mut dyn FnMut(u64)) -> Result<RemoteFile> {
         let file = self.upload(name, existing, bytes)?;
         progress(bytes.len() as u64);
         Ok(file)
     }
-    /// Removes a file; one already gone is no error.
+    /// Deleting a missing file is not an error.
     fn delete(&mut self, id: &str) -> Result<()>;
-    /// True once after the session changed (a refreshed token) and should be saved again.
+    /// True once after the session changed (e.g. a refreshed token).
     fn take_session_changed(&mut self) -> bool;
-    /// What to keep between runs to use the account again; empty when the provider keeps it
-    /// itself. Store it sealed.
+    /// What to persist (sealed) to reuse the account; empty when the provider keeps it.
     fn session(&self) -> Zeroizing<Vec<u8>>;
-    /// Withdraws Keycove's access where the provider allows it. Best effort: the app drops the
-    /// stored session anyway.
+    /// Revokes access where the provider allows it. Best effort.
     fn disconnect(self: Box<Self>);
 }
 
-/// What went wrong in sync. The first four come from the provider and name it, so the message
-/// can say which; the rest from this device's side.
+/// Sync errors. The first four come from the provider and name it.
 #[derive(Debug)]
 pub enum Error {
-    /// This build lacks what the provider needs (an OAuth client, an API token).
+    /// This build lacks provider config (OAuth client, API token).
     NotConfigured(Provider),
-    /// The account was disconnected or the access revoked; sign in again.
+    /// Disconnected or access revoked; sign in again.
     SignedOut(Provider),
-    /// No connection (or the provider did not answer).
+    /// No connection or no answer.
     Offline(Provider, String),
-    /// The provider answered with an error.
     Api(Provider, u16, String),
-    /// The vault here is locked.
     Locked,
-    /// The vault here refused: wrong credentials, a damaged copy.
+    /// Wrong credentials or a damaged copy.
     Vault(keycove_core::Error),
-    /// The vault asked for is no longer in the account.
+    /// The requested vault is no longer in the account.
     Gone(Provider),
-    /// A copy in the account isn't what its name says.
+    /// A copy in the account doesn't match its name.
     Inconsistent(Provider),
 }
 
@@ -153,7 +135,6 @@ impl std::fmt::Display for Error {
     }
 }
 
-/// "Google Drive isn’t available in this build".
 pub fn not_configured(provider: Provider) -> String {
     tr!("{provider} isn’t available in this build", provider = provider.name())
 }

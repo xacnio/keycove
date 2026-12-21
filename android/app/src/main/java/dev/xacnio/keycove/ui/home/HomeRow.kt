@@ -63,10 +63,6 @@ import uniffi.keycove_mobile.credentials
 import uniffi.keycove_mobile.totpCode
 import uniffi.keycove_mobile.groupCode
 
-/**
- * What a home row asks of the list around it. [archive] moves an item in or out of the archive;
- * with a [selection], the row's menu offers Select and taps choose rows while it is on.
- */
 class RowActions(
     val open: (Item) -> Unit,
     val favorite: (Item) -> Unit,
@@ -76,11 +72,7 @@ class RowActions(
     val selection: Selection? = null,
 )
 
-/**
- * A list row on home: tap opens it, a long press offers copying, the star and the trash.
- * (No swipe actions: scrolling a long list set them off by mistake.) [codes] shows the live
- * one-time code at the end, as the desktop's Authenticator page does.
- */
+/** Home list row. No swipe actions: scrolling long lists triggered them by mistake. */
 @Composable
 fun HomeRow(
     item: Item,
@@ -93,15 +85,12 @@ fun HomeRow(
 ) {
     var menu by remember { mutableStateOf(false) }
     var tagging by remember { mutableStateOf<Tagging?>(null) }
-    // While choosing, a tap (or a long press) takes the row in or out of the choice.
     val selection = actions.selection?.takeIf { it.active }
     val chosen = selection != null && item.id in selection.ids
     val shape = RoundedCornerShape(14.dp)
     val longPress = { if (selection != null) selection.toggle(item.id) else menu = true }
-    // In a list with its own order (Favorites, a tag) the hold drags the row; let go without moving, it is this long press.
+    // In a custom-order list the hold starts a drag; released without moving, it's a long press.
     RegisterLongPress(reorder, item.id, longPress)
-    // One of a site's logins sits a step in, under its site's row; its own pane of glass, so the
-    // row reads on any background.
     Box(
         modifier
             .padding(start = if (nested) 22.dp else 0.dp, top = 3.dp, bottom = 3.dp)
@@ -127,13 +116,8 @@ fun HomeRow(
     TagOne(item, tagging, actions.toast) { tagging = null }
 }
 
-/** Which tag dialog a row's menu has up: add one, or take one off. */
 private enum class Tagging { Add, Remove }
 
-/**
- * Adds a tag to the row's item (or takes one off), as the bar does for many: the library's bulk
- * change off the main thread, then the list read again and how many it changed.
- */
 @Composable
 private fun TagOne(item: Item, tagging: Tagging?, toast: (String) -> Unit, onClose: () -> Unit) {
     val context = LocalContext.current
@@ -249,7 +233,7 @@ internal fun MenuRow(icon: ImageVector, label: String, tint: Color = Palette.Dim
     )
 }
 
-/** Copies one of the item's secrets; using it counts as use, so it rises in "Recently used". */
+/** Copying counts as use (bumps "Recently used"). */
 internal fun copyCredential(
     context: Context,
     item: Item,
@@ -271,7 +255,6 @@ internal fun copyCredential(
     }
 }
 
-/** The current one-time code with its countdown; tap to copy. */
 @Composable
 internal fun LiveCode(id: String) {
     val context = LocalContext.current

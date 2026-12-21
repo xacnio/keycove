@@ -1,7 +1,7 @@
 import Foundation
 import KeycoveCore
 
-/// Where a vault syncs (docs/sync.md). The id is what the settings store and what every platform calls it.
+/// The raw value is the id stored in settings and shared across platforms.
 enum CloudProvider: String, CaseIterable {
     case google
     case icloud
@@ -10,14 +10,11 @@ enum CloudProvider: String, CaseIterable {
         self = provider == .google ? .google : .icloud
     }
 
-    /// The name the person reads.
     var name: String { L(self == .google ? "cloud_provider_google" : "cloud_provider_icloud") }
 
-    /// As the shared sync engine calls it.
     var sync: SyncProvider { self == .google ? .google : .iCloud }
 
-    /// The provider's store, for the sync engine; blocks (call it on the sync thread). Google is asked for the account's
-    /// address over the network when `email` is nil. iCloud uses the device's account.
+    /// Blocks: call on the sync thread. Google fetches the account address when `email` is nil.
     func store(email: String?) throws -> RemoteStore {
         switch self {
         case .google: return try googleDriveStore(tokens: GoogleTokenSource(), email: email)
@@ -36,8 +33,8 @@ func remoteTime(_ iso: String) -> Int64? {
     return Int64(date.timeIntervalSince1970 * 1000)
 }
 
-/// Runs async work to the end from a thread that may block (the sync thread, never the main thread nor Swift
-/// concurrency's pool): the work itself runs on the pool, so waiting here can't starve it.
+/// Runs async work to completion from a blocking thread (the sync thread, never main or the pool).
+/// The work runs on the pool, so waiting here can't starve it.
 func blocking<T>(_ work: @escaping () async throws -> T) throws -> T {
     let box = BlockingResult<T>()
     let done = DispatchSemaphore(value: 0)

@@ -1,5 +1,4 @@
-//! A small window of its own for a login added from the browser: the person types it in Keycove,
-//! without the whole vault opening, and nothing secret passes through the extension.
+//! Small window for adding a login from the browser. No secret passes through the extension.
 
 use keycove_i18n::{t, tr};
 use super::VaultView;
@@ -51,7 +50,7 @@ impl QuickAdd {
                 }
             }
         })];
-        // Locking drops the open vault: the window goes with it.
+        // Locking drops the vault, and the window with it.
         if let Some(vault) = vault.upgrade() {
             subscriptions.push(cx.observe_release_in(&vault, window, |_, _, window, _| window.remove_window()));
         }
@@ -65,7 +64,7 @@ impl QuickAdd {
 
 impl Render for QuickAdd {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Everything but the close button moves the window, the title included.
+        // Everything but the close button drags the window.
         let titlebar = div()
             .h(px(40.))
             .flex_shrink_0()
@@ -127,19 +126,19 @@ impl Render for QuickAdd {
 }
 
 impl VaultView {
-    /// The extension's "+": opens (or brings back) the small window for a new login on `url`.
+    /// The extension's "+": opens (or focuses) the window for a new login on `url`.
     pub fn new_login_from_browser(&mut self, url: &str, icon: Option<&str>, cx: &mut Context<Self>) -> Response {
         if !(url.starts_with("https://") || url.starts_with("http://")) || url.len() > 2048 {
             return Response::error(ErrorCode::BadRequest, t("Invalid URL"));
         }
-        // One at a time: a second "+" brings the open window forward.
+        // One at a time: a second "+" focuses the open window.
         if let Some(handle) = self.quick_add
             && handle.update(cx, |_, window, _| crate::platform::bring_to_front(window)).is_ok()
         {
             return Response::Ok;
         }
         let title = site_name(url);
-        // The whole page address (no query or fragment), so the login can be narrowed to it.
+        // Full page address (no query or fragment) so the login can be narrowed to it.
         let page = keycove_core::model::page_address(url);
         let host: SharedString = keycove_core::model::host_of(url).into();
         let icon = icon.and_then(crate::site_icon::from_browser);
@@ -147,7 +146,7 @@ impl VaultView {
         self.refresh_capture(cx);
         let vault = cx.entity().downgrade();
         let bounds = Bounds::centered(None, size(px(480.), px(640.)), cx);
-        // Demo runs open it without taking the focus.
+        // Demo runs don't take focus.
         #[cfg(debug_assertions)]
         let quiet = crate::demo::quiet();
         #[cfg(not(debug_assertions))]
@@ -168,7 +167,7 @@ impl VaultView {
         let opened = cx.open_window(options, |window, cx| {
             crate::platform::dark_frame(window);
             crate::platform::apply_capture_protection(window);
-            // Stays above the browser it was opened from while the login is typed.
+            // Stays above the browser while the login is typed.
             crate::platform::keep_on_top(window);
             crate::platform::hide_window_buttons(window);
             let editor = cx.new(|cx| Editor::new(None, ItemKind::Login, window, cx));
@@ -190,7 +189,7 @@ impl VaultView {
         match opened {
             Ok(handle) => {
                 self.quick_add = Some(handle);
-                // Taken from the browser: ask for the foreground once the window is on screen.
+                // Opened from the browser: request foreground once the window is on screen.
                 cx.spawn(async move |_, cx| {
                     cx.background_executor().timer(Duration::from_millis(150)).await;
                     let _ = handle.update(cx, |_, window, _| crate::platform::bring_to_front(window));

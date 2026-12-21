@@ -1,18 +1,6 @@
-//! OpenSSH's private key file (`PROTOCOL.key`), read and written here for the key types ssh-key
-//! 0.6 cannot name: it only accepts unknown algorithms as `name@domain`, and the hybrid
-//! post-quantum names have no domain.
-//!
-//! ```text
-//! "openssh-key-v1\0"
-//! string ciphername, string kdfname, string kdfoptions
-//! uint32 number of keys (1)
-//! string public key
-//! string private section (encrypted unless the cipher is "none")
-//! [16-byte tag for AEAD ciphers]
-//! ```
-//!
-//! The private section is two equal check numbers, the key type, the key's own fields, the
-//! comment, then padding 1, 2, 3… to the cipher's block size.
+//! OpenSSH private key file (`PROTOCOL.key`) for key types ssh-key 0.6 can't name (it requires
+//! `name@domain` for unknown algorithms). Private section: two check ints, key type, key fields,
+//! comment, then padding 1, 2, 3… to the cipher block size.
 
 use crate::KeyError;
 use base64ct::{Base64, Encoding};
@@ -35,10 +23,9 @@ pub(crate) struct File {
     tag: Option<[u8; TAG]>,
 }
 
-/// What the private section holds, once opened.
 pub(crate) struct Opened {
     pub kind: String,
-    /// The key's own fields, each an SSH string.
+    /// Each an SSH string.
     pub fields: Vec<Zeroizing<Vec<u8>>>,
     pub comment: String,
 }
@@ -68,7 +55,6 @@ impl File {
         &self.public
     }
 
-    /// The key type the public key names.
     pub fn algorithm(&self) -> Option<String> {
         let mut rest = self.public.as_slice();
         String::from_utf8(take_string(&mut rest)?).ok()
@@ -78,7 +64,7 @@ impl File {
         self.cipher.is_some()
     }
 
-    /// Decrypts the private section and reads it: a key type with `count` fields of its own.
+    /// Expects a key type with `count` fields.
     pub fn open(&self, passphrase: Option<&str>, count: usize) -> Result<Opened, KeyError> {
         let mut secret = Zeroizing::new(self.secret.clone());
         if self.encrypted() {
@@ -89,7 +75,7 @@ impl File {
         let mut rest = secret.as_slice();
         let (first, second) = (take_u32(&mut rest), take_u32(&mut rest));
         if first.is_none() || first != second {
-            // Without an authentication tag, a wrong passphrase shows only here.
+            // Without an auth tag, a wrong passphrase shows only here.
             return Err(if self.encrypted() { KeyError::WrongPassphrase } else { KeyError::NotAKey });
         }
         let kind = take_string(&mut rest).and_then(|kind| String::from_utf8(kind).ok()).ok_or(KeyError::NotAKey)?;
@@ -103,8 +89,7 @@ impl File {
     }
 }
 
-/// A private key file for one key, encrypted with aes256-ctr and bcrypt like `ssh-keygen` does
-/// when a passphrase is given.
+/// aes256-ctr + bcrypt, as `ssh-keygen` does with a passphrase.
 pub(crate) fn write(public: &[u8], kind: &str, fields: &[&[u8]], comment: &str, passphrase: Option<&str>) -> Result<Zeroizing<String>, KeyError> {
     let passphrase = passphrase.filter(|passphrase| !passphrase.is_empty());
     let (cipher, kdf) = match passphrase {

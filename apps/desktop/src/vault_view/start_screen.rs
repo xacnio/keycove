@@ -1,10 +1,6 @@
-//! Where the vault opens after unlocking (Settings › General › Start screen): a list picked
-//! there, or the one open when the vault was last left. Both are kept on this device only
-//! (`Settings::{start_screen, last_place}`, sealed beside the folded tags: tag names are the
-//! vault's), as short keys:
-//!
-//! `all`, `fav`, `kind:<id>` (`crate::item_kinds::id`; `kind:otp` is Authenticator), `archive`,
-//! `trash`, `generator`, `audit`, `emails`, `tag:<path>`, and for the setting `last`.
+//! Where the vault opens after unlock: a chosen list or the last place, both device-local.
+//! Keys: `all`, `fav`, `kind:<id>` (`kind:otp` is Authenticator), `archive`, `trash`,
+//! `generator`, `audit`, `emails`, `tag:<path>`, and `last` for the setting.
 
 use super::select::Choice;
 use super::settings_page::section;
@@ -15,18 +11,15 @@ use gpui::{AnyElement, Context, SharedString, div};
 use keycove_core::organize;
 use keycove_i18n::t;
 
-/// The setting that opens where the vault was last left.
 pub(super) const LAST: &str = "last";
-/// The default: every item.
 pub(super) const ALL: &str = "all";
 const TAG: &str = "tag:";
 const KIND: &str = "kind:";
 
-/// The select's key and width (room for a tag's path).
+/// Select key and width (room for a tag path).
 const SELECT: &str = "start-screen";
 const WIDTH: f32 = 220.;
 
-/// A list the vault can open on: a category, and for `Category::Tag` the tag's path.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Place {
     pub(super) category: Category,
@@ -39,8 +32,7 @@ impl Place {
     }
 }
 
-/// The key of a list (`tag`: the open tag's path, for `Category::Tag`). `None` for the settings,
-/// which the vault never opens on, and for a tag list without its tag.
+/// `None` for settings (never a start screen) and for a tag list without its tag.
 pub(super) fn key_of(category: Category, tag: Option<&str>) -> Option<String> {
     Some(match category {
         Category::All => ALL.to_owned(),
@@ -63,8 +55,6 @@ pub(super) fn key_of(category: Category, tag: Option<&str>) -> Option<String> {
     })
 }
 
-/// Every category the vault can open on: All, the sidebar's entries that can be hidden, the
-/// archive and the trash.
 fn categories() -> Vec<Category> {
     let mut list = vec![Category::All];
     list.extend(nav_entries().into_iter().map(|entry| entry.category));
@@ -72,8 +62,7 @@ fn categories() -> Vec<Category> {
     list
 }
 
-/// The list a key names. `None` for a key this build doesn't know, and for `last`, which names
-/// none by itself.
+/// `None` for unknown keys and for `last`, which names no list by itself.
 pub(super) fn parse(key: &str) -> Option<Place> {
     if let Some(path) = key.strip_prefix(TAG) {
         let path = organize::clean_tag(path);
@@ -85,15 +74,12 @@ pub(super) fn parse(key: &str) -> Option<Place> {
         .map(|category| Place { category, tag: None })
 }
 
-/// Whether the sidebar hides `category` (`Settings::hidden_nav`). All, the archive and the trash
-/// it never hides.
+/// All, archive and trash are never hidden.
 fn hidden(category: Category, hidden_nav: &[String]) -> bool {
     nav_entries().iter().any(|entry| entry.category == category && entry.hidden(hidden_nav))
 }
 
-/// Where the vault opens: the start screen (`last`: the last place) while the sidebar still has
-/// it. A tag that is gone, a category hidden from the sidebar and a key not known open All.
-/// `tags`: the vault's tag paths; the tag opens as the vault spells it.
+/// Hidden categories, missing tags and unknown keys open All. `tags` gives the vault's spelling.
 pub(super) fn resolve<S: AsRef<str>>(start: &str, last: &str, hidden_nav: &[String], tags: &[S]) -> Place {
     let key = if start == LAST { last } else { start };
     let Some(mut place) = parse(key) else {
@@ -112,8 +98,7 @@ pub(super) fn resolve<S: AsRef<str>>(start: &str, last: &str, hidden_nav: &[Stri
     place
 }
 
-/// A kept key after the tag `from` was renamed to `to` (deleted: `to` empty): a tag's key follows
-/// its tag (`keycove_core::organize::moved_path`), and is All once its tag is gone.
+/// Key after tag `from` was renamed to `to` (`to` empty: deleted); All once the tag is gone.
 pub(super) fn moved(key: &str, from: &str, to: &str) -> String {
     match key.strip_prefix(TAG) {
         Some(path) => organize::moved_path(path, from, to).map_or_else(|| ALL.to_owned(), |path| format!("{TAG}{path}")),
@@ -121,7 +106,7 @@ pub(super) fn moved(key: &str, from: &str, to: &str) -> String {
     }
 }
 
-/// Whether two keys name the same list: a tag in any case, an empty key as All.
+/// Tags compare case-insensitively; an empty key means All.
 fn same(a: &str, b: &str) -> bool {
     let normal = |key: &str| match key.strip_prefix(TAG) {
         Some(path) => format!("{TAG}{}", organize::tag_key(path)),
@@ -132,8 +117,6 @@ fn same(a: &str, b: &str) -> bool {
 }
 
 impl VaultView {
-    /// Opens the list the vault starts on (`resolve`): after unlocking, also again after a lock
-    /// or a profile switch, which open the vault anew.
     pub(super) fn open_start(&mut self, cx: &mut Context<Self>) {
         let place = resolve(&self.settings.start_screen, &self.settings.last_place, &self.settings.hidden_nav, &self.tag_paths());
         match place.tag {
@@ -142,8 +125,7 @@ impl VaultView {
         }
     }
 
-    /// Notes the list open now as the last place; written only when it changed. The settings
-    /// don't count: the vault never opens on them.
+    /// Records the open list as the last place, writing only on change. Settings don't count.
     pub(super) fn note_place(&mut self) {
         let Some(key) = key_of(self.category, self.organize.tag.as_deref()) else {
             return;
@@ -155,8 +137,7 @@ impl VaultView {
         let _ = store::save_start_screen(&self.settings);
     }
 
-    /// The start screen and the last place after the tag `from` was renamed to `to` (deleted:
-    /// `to` empty), as the folded tags follow it.
+    /// Follows a tag rename (`to` empty: deleted), as folded tags do.
     pub(super) fn follow_tag_start(&mut self, from: &str, to: &str) {
         let start = moved(&self.settings.start_screen, from, to);
         let last = moved(&self.settings.last_place, from, to);
@@ -167,8 +148,6 @@ impl VaultView {
         }
     }
 
-    /// Settings › General › Start screen: "Last place", All and Favorites, the categories, the
-    /// places and tools, then the tags with their paths.
     pub(super) fn render_start_screen(&self, cx: &mut Context<Self>) -> AnyElement {
         let hidden_nav = &self.settings.hidden_nav;
         let mut keys: Vec<String> = Vec::new();
@@ -192,13 +171,12 @@ impl VaultView {
         for entry in shown(NavGroup::Tools) {
             add(key_of(entry.category, None).unwrap_or_default(), entry.label.into(), entry.glyph, None, false);
         }
-        // Each tag by its whole path, "Work / Dev", with its icon in its colour.
         for (index, node) in self.tag_nodes().into_iter().enumerate() {
             let label = node.path.split('/').collect::<Vec<_>>().join(" / ");
             let look = tag_icons::Look::of(node.icon.as_deref(), node.color.as_deref());
             add(format!("{TAG}{}", node.path), label.into(), look.glyph, look.own(), index == 0);
         }
-        // A start no longer offered (its tag gone, its category hidden) shows as what opens: All.
+        // A start no longer offered (tag gone, category hidden) shows as what opens: All.
         let current = keys
             .iter()
             .position(|key| same(key, &self.settings.start_screen))
@@ -210,7 +188,7 @@ impl VaultView {
             current,
             WIDTH,
             move |this, index, _, cx| {
-                // All is the default: kept as none.
+                // All is the default, stored as empty.
                 let key = keys.get(index).filter(|key| *key != ALL).cloned().unwrap_or_default();
                 this.set_setting(cx, |settings| settings.start_screen = key);
             },
@@ -219,8 +197,6 @@ impl VaultView {
         section("Home", t("Start screen"), t("Which list Keycove opens on. Kept on this device."), div().flex().child(select).into_any_element())
     }
 
-    /// Development: tags to choose from (enough for the list to scroll) and the start screen's
-    /// list open on one of them.
     #[cfg(debug_assertions)]
     pub(super) fn demo_start_screen(&mut self, cx: &mut Context<Self>) {
         if let Some(vault) = self.vault.as_mut() {
@@ -255,10 +231,8 @@ mod tests {
         assert_eq!(key_of(Category::Kind(ItemKind::SshKey), None).as_deref(), Some("kind:ssh_key"));
         assert_eq!(key_of(Category::Favorites, None).as_deref(), Some("fav"));
         assert_eq!(parse("kind:otp"), Some(place(Category::Authenticator, None)));
-        // A tag keeps its whole path, cleaned.
         assert_eq!(key_of(Category::Tag, Some(" Work / Dev ")).as_deref(), Some("tag:Work/Dev"));
         assert_eq!(parse("tag:Work/Dev"), Some(place(Category::Tag, Some("Work/Dev"))));
-        // The settings, a tag list without its tag, and keys not known name nothing.
         assert_eq!(key_of(Category::Settings, None), None);
         assert_eq!(key_of(Category::Tag, None), None);
         assert_eq!(key_of(Category::Tag, Some(" / ")), None);
@@ -272,22 +246,19 @@ mod tests {
         let none: [&str; 0] = [];
         let tags = ["Work", "Work/Dev", "Personal"];
         let shown = Vec::new();
-        // The default, and keys not known.
         assert_eq!(resolve("", "fav", &shown, &tags), Place::all());
         assert_eq!(resolve("spaceship", "", &shown, &tags), Place::all());
         assert_eq!(resolve("fav", "trash", &shown, &tags), place(Category::Favorites, None));
         assert_eq!(resolve("kind:card", "", &shown, &none), place(Category::Kind(ItemKind::Card), None));
         assert_eq!(resolve("archive", "", &shown, &none), place(Category::Archive, None));
-        // "Last place": where the vault was left, else All.
         assert_eq!(resolve(LAST, "audit", &shown, &tags), place(Category::Audit, None));
         assert_eq!(resolve(LAST, "", &shown, &tags), Place::all());
         assert_eq!(resolve(LAST, LAST, &shown, &tags), Place::all());
-        // A tag opens as the vault spells it; one that is gone opens All.
         assert_eq!(resolve("tag:work/dev", "", &shown, &tags), place(Category::Tag, Some("Work/Dev")));
         assert_eq!(resolve(LAST, "tag:Personal", &shown, &tags), place(Category::Tag, Some("Personal")));
         assert_eq!(resolve("tag:Old", "", &shown, &tags), Place::all());
         assert_eq!(resolve(LAST, "tag:Work/Dev", &shown, &none), Place::all());
-        // A category the sidebar hides opens All; the archive and trash are never hidden.
+        // The archive and trash are never hidden.
         let hidden = vec!["card".to_owned(), "ssh_key".to_owned(), "fav".to_owned(), "otp".to_owned(), "archive".to_owned()];
         assert_eq!(resolve("kind:card", "", &hidden, &tags), Place::all());
         assert_eq!(resolve("kind:ssh_key", "", &hidden, &tags), Place::all());
@@ -302,7 +273,6 @@ mod tests {
         assert_eq!(moved("tag:Work/Dev", "Work", "Job"), "tag:Job/Dev");
         assert_eq!(moved("tag:work", "Work", "Job/Office"), "tag:Job/Office");
         assert_eq!(moved("tag:Workshop", "Work", "Job"), "tag:Workshop");
-        // Deleted, the tag's list is gone: All.
         assert_eq!(moved("tag:Work/Dev", "Work", ""), ALL);
         assert_eq!(moved("tag:Personal", "Work", ""), "tag:Personal");
         for key in ["", LAST, "fav", "kind:login"] {

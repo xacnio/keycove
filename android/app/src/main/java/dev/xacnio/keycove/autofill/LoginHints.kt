@@ -14,34 +14,25 @@ import uniffi.keycove_mobile.loginPlaceKeys
 import uniffi.keycove_mobile.placeKeysOf
 
 /**
- * Where the vault has a login or a one-time code, for while it is locked: autofill then offers
- * "Unlock Keycove" only where unlocking can find something, not on every sign-in form.
- *
- * As [NeverSave]'s hints: the library names every place an item could match (`login_place_keys`:
- * `site:…`, `app:…`, words of package names), the profile's plain prefs keep an HMAC of each
- * under a key in the Android Keystore that never leaves this phone, and a fill request looks up
- * its own places (`place_keys_of`). The library's keys are broader than its matching, never
- * narrower, so a place with a match is always hinted.
+ * Where the vault has logins, for while it is locked, so "Unlock Keycove" shows only where useful.
+ * HMACs of `login_place_keys` in plain prefs, keyed in the Keystore. The keys are broader than the
+ * matching, never narrower, so a place with a match is always hinted.
  */
 object LoginHints {
     private const val HINTS = "login_places_keyed"
-    /** An HMAC of the whole key list the hints were made from: unchanged, nothing is redone. */
+    /** HMAC of the full key list: unchanged means nothing to redo. */
     private const val DIGEST = "login_places_digest"
 
-    /** The Keystore alias of the hint key; other profiles' are named after it (Profiles.scoped). */
+    /** Other profiles derive theirs (Profiles.scoped). */
     const val ALIAS = "keycove.login_places.hmac"
 
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "keycove-login-hints").apply { isDaemon = true } }
     private val pending = AtomicBoolean(false)
 
-    /** The profile (and its prefs) the waiting refresh is for: the last one asked. */
+    /** Last profile asked; coalesces pending refreshes. */
     @Volatile private var next: Pair<String, SharedPreferences>? = null
 
-    /**
-     * After unlocking and after the vault changed (an item added, edited, moved, trashed or
-     * restored; a sync merged): the hints again, off the main thread, merged with any refresh
-     * still waiting. Locked meanwhile, the old hints stay. On the main thread.
-     */
+    /** Call on main; runs off it, coalesced. Locked meanwhile, the old hints stay. */
     fun refresh() {
         next = Profiles.activeId to Profiles.vaultPrefs()
         if (!pending.compareAndSet(false, true)) return
@@ -54,7 +45,7 @@ object LoginHints {
 
     private fun write(profile: String, prefs: SharedPreferences) {
         val keys = loginPlaceKeys()
-        // Another profile opened meanwhile: its own refresh follows.
+        // Another profile opened meanwhile; its own refresh follows.
         if (Profiles.activeId != profile) return
         val mac = mac(profile)
         val digest = hex(mac.doFinal(keys.joinToString("\n").toByteArray()))
@@ -64,11 +55,7 @@ object LoginHints {
         prefs.edit().putString(HINTS, hints.joinToString(",")).putString(DIGEST, digest).apply()
     }
 
-    /**
-     * Whether the vault may have a login or code for [pages] or the app [packageName], by the
-     * hints (works while locked); null when this profile has none yet (not unlocked since), so
-     * the caller does as before.
-     */
+    /** Works while locked; null when this profile has no hints yet. */
     fun hinted(pages: List<String>, packageName: String?): Boolean? {
         val prefs = Profiles.vaultPrefs()
         val stored = prefs.getString(HINTS, null) ?: return null
@@ -80,7 +67,7 @@ object LoginHints {
         }.getOrNull()
     }
 
-    /** The vault left this phone: its hints go (the profile's key stays for the next one). */
+    /** The profile's key stays for the next vault. */
     fun clear() {
         Profiles.vaultPrefs().edit().remove(HINTS).remove(DIGEST).apply()
     }
@@ -89,7 +76,7 @@ object LoginHints {
 
     private fun mac(profile: String): Mac = Mac.getInstance(KeyProperties.KEY_ALGORITHM_HMAC_SHA256).apply { init(key(profile)) }
 
-    /** The profile's hint key, made on first use; usable without the person (no auth). */
+    /** No user auth required. */
     private fun key(profile: String): SecretKey {
         val alias = Profiles.scoped(ALIAS, profile)
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }

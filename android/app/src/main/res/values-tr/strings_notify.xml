@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Renewal reminder notifications and their setting (all platforms share these). -->
+<!-- Renewal reminders (shared by all platforms). -->
 <resources>
     <string name="notifications_group">Bildirimler</string>
     <string name="renewal_notify_channel">Yenileme hatırlatıcıları</string>

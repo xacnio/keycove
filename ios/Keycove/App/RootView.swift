@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// Setup, the lock screen or the open vault, by the session's state.
 struct RootView: View {
     @EnvironmentObject private var session: Session
     @ObservedObject private var profiles = ProfileList.shared
@@ -9,7 +8,6 @@ struct RootView: View {
     var body: some View {
         Group {
             if profiles.switching {
-                // A moment while one profile's vault locks and the next one's opens.
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .keycoveScreen()
@@ -21,12 +19,10 @@ struct RootView: View {
                 }
             }
         }
-        // Each profile's screens start fresh: a lock screen or setup keeps nothing (a typed field, a kept Secret Key) of the
-        // last profile's.
+        // Fresh screens per profile: nothing typed carries over.
         .id(profiles.active.id)
         .animation(.easeInOut(duration: 0.25), value: session.state)
-        // The "get ready" screen, over the open vault only: after the first setup, or opened from Settings › General.
-        // Closed only by its own buttons; a lock takes it away (`vaultLocked`).
+        // "Get ready" screen over the open vault; closes only via its buttons or a lock.
         .fullScreenCover(
             isPresented: Binding(
                 get: { onboarding.showing && session.state == .unlocked && !profiles.switching },
@@ -38,14 +34,11 @@ struct RootView: View {
         .onChangeCompat(of: session.state) { _, state in
             if state != .unlocked { onboarding.vaultLocked() }
         }
-        // Logins another app (Passwords, another manager) hands over: read once the vault is open, then the import preview.
         .credentialExchange()
     }
 }
 
-/// The open vault. On a phone: the home screen and the screens pushed over it (Android's `Vault()` routes). On an iPad
-/// (regular width): a split view, the home screen as the sidebar and the opened screen in the detail column. Before iOS 16
-/// (no split view with a path) an iPad shows the phone's layout.
+/// iPad uses a split view; iOS 15 has no path-based one, so it gets the phone layout.
 private struct VaultStack: View {
     @EnvironmentObject private var router: Router
     @EnvironmentObject private var session: Session
@@ -66,9 +59,8 @@ private struct VaultStack: View {
         }
         .onAppear { router.setRegular(regular) }
         .onChangeCompat(of: regular) { _, now in router.setRegular(now) }
-        // Drive holds another vault than this phone's: sync waits for the person's choice.
         .vaultConflictSheet()
-        // The vault just unlocked is an older copy than this phone last saw (the desktop's rollback warning).
+        // The unlocked vault is older than the last one seen here (rollback warning).
         .alert(
             L("older_vault_title"),
             isPresented: Binding(get: { session.olderVault != nil }, set: { if !$0 { session.olderVault = nil } }),
@@ -88,7 +80,6 @@ private struct VaultStack: View {
         }
     }
 
-    /// The phone's root: the floating bar's tab, swapped in place.
     @ViewBuilder private var tabRoot: some View {
         switch router.tab {
         case .generator: GeneratorScreen()
@@ -98,7 +89,6 @@ private struct VaultStack: View {
     }
 }
 
-/// The iPad's split view: the home screen as the sidebar, the detail column's own stack beside it.
 @available(iOS 16.0, *)
 private struct SplitVault: View {
     @EnvironmentObject private var router: Router
@@ -123,7 +113,7 @@ private struct SplitVault: View {
         .navigationSplitViewStyle(.balanced)
     }
 
-    /// The screen opened from the sidebar; a new one starts fresh (`id`), as if pushed.
+    /// A new selection starts fresh (`id`), as if pushed.
     @ViewBuilder private var detailRoot: some View {
         if let root = router.root {
             RouteScreen(route: root).id(root)
@@ -133,7 +123,6 @@ private struct SplitVault: View {
     }
 }
 
-/// The screen of a route, in either layout.
 private struct RouteScreen: View {
     let route: Route
 
@@ -146,10 +135,9 @@ private struct RouteScreen: View {
         case .new(let kind):
             if kind == "document" { NewFilesScreen() } else { ItemEditorScreen(id: nil, kind: kind) }
         case .newTagged(let kind, let tag):
-            // Files picked from storage come in untagged; every other kind starts with the tag.
+            // Picked files come in untagged.
             if kind == "document" { NewFilesScreen() } else { ItemEditorScreen(id: nil, kind: kind, tag: tag) }
         case .newFavorite(let kind):
-            // Files picked from storage come in as they are; every other kind starts as a favorite.
             if kind == "document" { NewFilesScreen() } else { ItemEditorScreen(id: nil, kind: kind, favorite: true) }
         case .newForSite(let site): ItemEditorScreen(id: nil, kind: "login", site: site)
         case .trash: TrashScreen()

@@ -1,4 +1,4 @@
-//! Turkish for the vault texts. Keys are the English source text exactly as written in the code.
+//! Turkish for vault texts.
 
 pub(crate) const ENTRIES: &[(&str, &str)] = &[
     ("Credit", "Kredi"),
@@ -283,7 +283,7 @@ pub(crate) const ENTRIES: &[(&str, &str)] = &[
     ("Scan with your phone’s camera to join the network without entering the password.", "Telefonun kamerasıyla okutunca ağa şifre yazmadan bağlanır."),
     ("QR code", "QR kod"),
     ("Couldn’t generate a QR code for this network.", "Bu ağ için QR kod çizilemedi."),
-    // Tags, the archive, renewal reminders and choosing many items (the same words as the phones').
+    // Tags, archive, renewal reminders, multi-select (phone wording).
     ("Archive", "Arşiv"),
     ("Move to archive", "Arşivle"),
     ("Unarchive", "Arşivden çıkar"),
@@ -334,7 +334,7 @@ pub(crate) const ENTRIES: &[(&str, &str)] = &[
     ("Everything in the trash is deleted for good. This can’t be undone.", "Çöp kutusundaki her şey kalıcı olarak silinir. Bu geri alınamaz."),
     ("Deleted {count} {count|item|items} for good", "{count} kayıt kalıcı olarak silindi"),
     ("Ctrl-click or Shift-click rows to choose more. Esc lets them go.", "Daha fazlasını seçmek için satırlara Ctrl ya da Shift ile tıkla. Esc seçimi bırakır."),
-    // Putting existing items in a tag, and tagging from a row's menu.
+    // Adding existing items to a tag, tagging from a row menu.
     ("Choose existing", "Mevcut öğelerden seç"),
     ("Add to tag ({count})", "Etikete ekle ({count})"),
     ("Already tagged", "Zaten etiketli"),

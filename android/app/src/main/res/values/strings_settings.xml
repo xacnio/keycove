@@ -7,12 +7,12 @@
     <string name="settings_language">Language</string>
     <string name="settings_language_system">%1$s, the phone’s language</string>
     <string name="settings_version">Version %1$s</string>
-    <!-- The categories, in the desktop's order (settings_page.rs, Section) -->
+    <!-- Categories, in the desktop's order (settings_page.rs, Section) -->
     <string name="settings_general">General</string>
     <string name="settings_sync">Sync</string>
     <string name="settings_protected">Protected and technical</string>
 
-    <!-- One-line summaries on the home -->
+    <!-- One-line summaries -->
     <string name="settings_state_on">on</string>
     <string name="settings_state_off">off</string>
     <string name="settings_sum_autofill">%1$s</string>
@@ -151,7 +151,7 @@
     <string name="theme_dark">Dark</string>
     <string name="theme_light">Light</string>
     <string name="theme_system">System</string>
-    <!-- Settings › Autofill › Excluded apps, and its quick adds (the floating button's long press, the save prompt). -->
+    <!-- Settings › Autofill › Excluded apps -->
     <string name="excluded_apps">Excluded apps</string>
     <string name="excluded_apps_intro">Keycove stays out of these apps</string>
     <plurals name="excluded_apps_count">

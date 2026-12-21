@@ -35,7 +35,7 @@ class SignInActivity : Activity() {
             text = "Sign in"
             setOnClickListener {
                 result.text = "Signed in as ${user.text}"
-                // Ends the form, so the autofill framework offers to save it.
+                // Finishing lets the autofill framework offer to save.
                 finish()
             }
         })

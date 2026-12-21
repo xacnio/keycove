@@ -53,20 +53,8 @@ import kotlin.math.abs
 import uniffi.keycove_mobile.formFieldKind
 
 /**
- * The floating Keycove button. When a text field of a sign-in form gets the focus in any app or
- * browser, a tab appears on the right edge of the screen (it can be dragged up and down). A tap
- * opens a small list beside it with the logins for that app or site (the browser's address bar
- * tells which site): in a username field it types the username, in a password field the
- * password, with the login just picked on top, and in a one-time code field the code.
- * "All logins" opens a bottom sheet with every login and a search; a locked vault is unlocked
- * in that sheet first. The tab shows how many logins the vault has for the form; with none it
- * is a plus, and a tap (or the list's "Add login for <site>") opens a quick sheet for a new
- * one ([AddLoginActivity]), typed into the form once saved. A long press on the tab offers
- * "Don't show in this app" (Settings › Autofill › Excluded apps); in an excluded app it never shows.
- *
- * Works where the autofill service cannot (browsers without autofill support, apps that turn it
- * off). The button is an accessibility overlay, so no "display over other apps" permission is
- * needed.
+ * Floating fill button for sign-in fields in any app or browser, where the autofill service can't
+ * reach. An accessibility overlay, so no "display over other apps" permission is needed.
  */
 class KeycoveAccessibilityService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
@@ -74,21 +62,20 @@ class KeycoveAccessibilityService : AccessibilityService() {
         checkAt = 0L
         evaluate()
     }
-    /** When the waiting [check] runs (uptime), 0 when none waits. */
+    /** Uptime of the pending [check]; 0 when none. */
     private var checkAt = 0L
     private var bubble: View? = null
     private var bubbleParams: WindowManager.LayoutParams? = null
-    /** The tab sliding out of the screen, removed once it is out; shown again meanwhile, it slides back in. */
+    /** Removed once fully out; if shown again meanwhile it slides back in. */
     private var leaving: View? = null
     private var leavingParams: WindowManager.LayoutParams? = null
-    /** A finger is on the tab (pressed in by 4dp until it lifts). */
+    /** Pressed in by 4dp until released. */
     private var tabPressed = false
-    /** How many logins the tab says the vault has for the form; null: not known (locked). */
+    /** Null while locked. */
     private var tabCount: Int? = null
-    /** Until when the tab stays away: one of Keycove's own screens is on its way to the front. */
+    /** One of Keycove's own screens is coming to the front. */
     private var quietUntil = 0L
     private var list: View? = null
-    /** The small menu a long press on the tab opens ("Don't show in this app"). */
     private var menu: View? = null
     private var menuClosedAt = 0L
     private var listMorph: Morph? = null
@@ -98,32 +85,26 @@ class KeycoveAccessibilityService : AccessibilityService() {
     private var homePackages: Set<String> = emptySet()
     private var lastEditable: AccessibilityNodeInfo? = null
     private var lastEditableAt = 0L
-    /** The login last typed from the list, offered first for the next field of the same form. */
+    /** Offered first for the next field of the same form. */
     private var lastPick: Pick? = null
     private var offered: Pick? = null
 
-    /** Where the button was shown: the app, and the site when it is a browser. */
     data class Target(
         val packageName: String,
-        /** The page as the library matches logins ([pageOf]): `scheme://host` when the URL bar shows the scheme. */
+        /** `scheme://host` when the URL bar shows the scheme ([pageOf]). */
         val page: String?,
     ) {
-        /** The site as the list names it (`example.com`). */
         val place: String? get() = page?.let { placeOf(it) }
     }
 
-    /** What the focused field takes. */
     private enum class Want { Username, Password, Code }
 
     private class Pick(val target: Target, val itemId: String, val at: Long)
 
-    /**
-     * A login picked in [PickerActivity] or [QuickPickActivity], to type into the form once it is
-     * back in front. [copyUnfilled]: a form it can't type into gets the password on the clipboard.
-     */
+    /** [copyUnfilled]: if no field can take it, the password goes to the clipboard. */
     private class Pending(val target: Target, val itemId: String, val at: Long, val copyUnfilled: Boolean = false)
 
-    /** The vault was unlocked in [PickerActivity]: open the list again by the form. */
+    /** The vault was unlocked in [PickerActivity]: reopen the list by the form. */
     private class Reopen(val target: Target, val at: Long)
 
     override fun onServiceConnected() {
@@ -144,11 +125,9 @@ class KeycoveAccessibilityService : AccessibilityService() {
     override fun onInterrupt() = hideBubble(animate = false)
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
-        // Window changes (the keyboard closing, an app going to the background, a dialog over the
-        // form) come with no package at all: they too ask again whether the tab belongs there.
+        // Window changes (keyboard closing, app backgrounded, dialog) carry no package: re-evaluate too.
         val source = event.packageName?.toString()
-        // Keycove's own screens coming to the front send the tab away (evaluate); the rest of its
-        // own events are its overlays and sheets changing.
+        // Our own window-state change hides the tab; other own events are our overlays.
         if (source == packageName && event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         if (source != null && source != packageName &&
             (event.eventType == AccessibilityEvent.TYPE_VIEW_FOCUSED || event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED)
@@ -165,8 +144,7 @@ class KeycoveAccessibilityService : AccessibilityService() {
             else -> 300L
         }
         val now = SystemClock.uptimeMillis()
-        // A window change sees its new state in a check already on its way: it doesn't put off a
-        // field's quick one (the keyboard coming up right after the focus).
+        // A window change doesn't postpone a field's quick check (keyboard right after focus).
         if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED && checkAt > now) return
         handler.removeCallbacks(check)
         checkAt = now + delay
@@ -185,7 +163,7 @@ class KeycoveAccessibilityService : AccessibilityService() {
         val app = root?.packageName?.toString()
         if (root != null && app != null) noteFront(root, app)
         if (root == null || app == null || ignored(app)) {
-            // Keycove itself in front (its sheet) hides the tab; a plan to fill waits in pending.
+            // A pending fill waits in [pending].
             hideBubble()
             return
         }
@@ -202,14 +180,12 @@ class KeycoveAccessibilityService : AccessibilityService() {
             hideBubble()
             return
         }
-        // The person turned the button off for this app (works while locked, by the hints): no
-        // tab, no count, no "add login" either.
+        // Excluded app (works while locked via the hints): no tab at all.
         if (ExcludedApps.isExcluded(app, ExcludedApps.Part.Bubble)) {
             hideBubble()
             return
         }
         if (SystemClock.elapsedRealtime() < quietUntil) {
-            // Keycove's own screen is about to cover the form.
             hideBubble()
             return
         }
@@ -231,17 +207,13 @@ class KeycoveAccessibilityService : AccessibilityService() {
             hideBubble()
             return
         }
-        // An in-app browser (a WebView, not a browser we know): the field has no URL bar, but the
-        // app usually shows the host in its own toolbar. Read it from there — never from the page
-        // itself (a link on the page would be the wrong site), so the list matches the real site
-        // instead of the host app. Autofill already gets this through the framework's webDomain.
+        // In-app WebView: read the host from the app's toolbar, never the page (a link would be the wrong
+        // site). Autofill gets this through webDomain instead.
         if (page == null && !Browsers.isBrowser(app) && inWebView(focused)) {
             page = chromeHost(root)
         }
-        // A login also starts with its username alone (Google, Microsoft: the password comes on
-        // the next page), so a field that says it is one counts, as does a site with a login saved.
-        // A saved login for the app alone is not enough for a field that is clearly something else
-        // (a chat's message box in an app whose login is saved, a search box, a note).
+        // Username-first logins (Google, Microsoft) count, but a saved app login alone doesn't make
+        // any field a sign-in (chat box, search, note).
         if (Features.bubbleOnlyLogins && !focused.isPassword && !hasPassword(root) &&
             !looksLikeUsername(focused) && !(couldBeSignIn(focused) && hasSavedLogin(Target(app, page)))
         ) {
@@ -265,7 +237,7 @@ class KeycoveAccessibilityService : AccessibilityService() {
                 return
             }
         }
-        // Moved on to the password after picking the username: offer that login's password.
+        // Moved on to the password after picking the username.
         val pick = lastPick
         if (list == null && focused.isPassword && pick != null && pick !== offered && pick.target == at && now - pick.at < 5 * 60_000) {
             offered = pick
@@ -277,11 +249,7 @@ class KeycoveAccessibilityService : AccessibilityService() {
         if (dev.xacnio.keycove.BuildConfig.DEBUG) Log.d("Keycove", message())
     }
 
-    /**
-     * The text field with the input focus: by the framework, in the tree, or from the last event.
-     * The last event's field counts only while the keyboard is up ([ime]) or just after it was
-     * reported: a field that kept its focus flag after the keyboard went is not being typed in.
-     */
+    /** The last event's field counts only while the keyboard is up: a stale focus flag isn't typing. */
     private fun focusedField(root: AccessibilityNodeInfo, ime: Boolean = true): AccessibilityNodeInfo? {
         root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable }?.let { return it }
         editables(root).firstOrNull { it.isFocused }?.let { return it }
@@ -290,17 +258,14 @@ class KeycoveAccessibilityService : AccessibilityService() {
         return last.takeIf { it.refresh() && it.isFocused && it.isEditable && it.packageName == root.packageName }
     }
 
-    /** Whether a keyboard is on screen; true when the windows can't be read (as before asking). */
+    /** True when the windows can't be read. */
     private fun imeShown(): Boolean = try {
         windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
     } catch (_: Exception) {
         true
     }
 
-    /**
-     * How many logins the vault has for [at] (only those with a code for a code field), as the
-     * list would show them; null while locked. Kept until the vault's items change or a minute passes.
-     */
+    /** Codes only for a code field; null while locked. Cached until items change or a minute passes. */
     private fun countFor(at: Target, codes: Boolean): Int? {
         if (!isUnlocked()) return null
         val revision = Session.revision.value
@@ -317,7 +282,6 @@ class KeycoveAccessibilityService : AccessibilityService() {
 
     private fun hasPassword(root: AccessibilityNodeInfo): Boolean = editables(root).any { it.isPassword }
 
-    /** Whether [node] sits inside a WebView (an in-app web page). */
     private fun inWebView(node: AccessibilityNodeInfo?): Boolean {
         var current = node
         var depth = 0
@@ -330,9 +294,8 @@ class KeycoveAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * The host the app shows in its own chrome around a WebView — a non-editable label whose text
-     * is a bare domain (`example.com`), skipping the page's own content. A page title with spaces
-     * won't pass [pageOf], which keeps links and headings on the page from being mistaken for it.
+     * A non-editable bare-domain label in the app's chrome around a WebView. Titles with spaces fail
+     * [pageOf], so page headings and links aren't mistaken for it.
      */
     private fun chromeHost(root: AccessibilityNodeInfo): String? {
         val queue = ArrayDeque<AccessibilityNodeInfo>()
@@ -341,7 +304,6 @@ class KeycoveAccessibilityService : AccessibilityService() {
         while (queue.isNotEmpty() && visited < 1500) {
             val node = queue.removeFirst()
             visited++
-            // The page lives inside the WebView: its text is not the app's address label.
             if (node.className?.contains("WebView") == true) continue
             if (!node.isEditable && node.isVisibleToUser) {
                 listOfNotNull(node.text?.toString(), node.contentDescription?.toString())
@@ -353,7 +315,7 @@ class KeycoveAccessibilityService : AccessibilityService() {
         return null
     }
 
-    /** An email or username field, by its type or by what it says it is (its hint, id, label). */
+    /** By input type, or hint/id/label. */
     private fun looksLikeUsername(node: AccessibilityNodeInfo): Boolean {
         val variation = node.inputType and InputType.TYPE_MASK_VARIATION
         if (node.inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT &&
@@ -367,11 +329,7 @@ class KeycoveAccessibilityService : AccessibilityService() {
         return formFieldKind(described) == "username"
     }
 
-    /**
-     * Whether [node] could be a sign-in box that says nothing about itself: one line of plain
-     * text, a phone number or a number. Not a multi-line box, a message or chat box, a search,
-     * a subject, a name or an address, nor one whose words name it as something else.
-     */
+    /** One-line plain text, phone or number field, unless its words name it as something else. */
     private fun couldBeSignIn(node: AccessibilityNodeInfo): Boolean {
         val type = node.inputType
         if (node.isMultiLine || type and InputType.TYPE_TEXT_FLAG_MULTI_LINE != 0 || type and InputType.TYPE_TEXT_FLAG_IME_MULTI_LINE != 0) return false
@@ -396,10 +354,7 @@ class KeycoveAccessibilityService : AccessibilityService() {
         return NOT_SIGN_IN_WORDS.none { it in described }
     }
 
-    /**
-     * Whether the vault has a login for [at]; asked once a minute per form. Locked, by the hints
-     * kept for that ([LoginHints]): none yet counts as no.
-     */
+    /** Checked once a minute per form. Locked, uses [LoginHints]; no hints counts as no. */
     private fun hasSavedLogin(at: Target): Boolean {
         val open = isUnlocked()
         val now = SystemClock.elapsedRealtime()
@@ -415,10 +370,10 @@ class KeycoveAccessibilityService : AccessibilityService() {
     }
 
     private var savedLogins: Triple<Target, Boolean, Long>? = null
-    /** [savedLogins] while locked, by the hints: kept apart so unlocking asks the vault. */
+    /** Kept separate so unlocking queries the vault. */
     private var hintedLogins: Triple<Target, Boolean, Long>? = null
 
-    /** The editable fields of the window in screen order, at most a few hundred nodes deep. */
+    /** In screen order, depth-limited. */
     private fun editables(root: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
         val found = mutableListOf<AccessibilityNodeInfo>()
         val queue = ArrayDeque<AccessibilityNodeInfo>()
@@ -433,13 +388,7 @@ class KeycoveAccessibilityService : AccessibilityService() {
         return found
     }
 
-    // ---- Filling ----
-
-    /**
-     * Notes the app in front (and its site, in a browser) for the Quick Settings tile
-     * ([QuickPickActivity]): the shade and Keycove's own screens leave it as it was, the home
-     * screen clears it.
-     */
+    /** For [QuickPickActivity]. The shade and our own screens keep it, the home screen clears it. */
     private fun noteFront(root: AccessibilityNodeInfo, app: String) {
         if (app in homePackages) {
             front = null
@@ -449,7 +398,7 @@ class KeycoveAccessibilityService : AccessibilityService() {
         val page = Browsers.urlBars[app]
             ?.firstNotNullOfOrNull { id -> root.findAccessibilityNodeInfosByViewId("$app:id/$id").firstOrNull() }
             ?.text?.toString()?.let(::pageOf)
-        // A browser whose address can't be read now keeps the site it showed a moment ago.
+        // A browser whose address can't be read right now keeps the last site.
         val kept = front?.takeIf { it.packageName == app && page == null && Browsers.isBrowser(app) }
         front = kept ?: Target(app, page)
     }
@@ -474,17 +423,16 @@ class KeycoveAccessibilityService : AccessibilityService() {
         if (username != null && login.username.isNotEmpty()) filled = setText(username, login.username) or filled
         if (password != null && login.password.isNotEmpty()) filled = setText(password, login.password) or filled
         if (!filled && focused != null) {
-            // A field Keycove could not place: it gets the password if it is one, else the username.
+            // Unplaced field: password if it is one, else username.
             filled = setText(focused, if (focused.isPassword) login.password else login.username)
         }
-        // Typed into an app: the login remembers it.
         if (filled) AppLinking.remember(this, itemId, at.packageName, at.page)
         login.totp?.let {
             Clipboard.copy(this, "Code", it, secret = true)
             Toast.makeText(this, R.string.code_copied, Toast.LENGTH_SHORT).show()
         }
         if (!filled && copyUnfilled && login.password.isNotEmpty()) {
-            // No field to type into (the tile was used away from a form): ready to paste instead.
+            // No field (tile used away from a form): copy instead.
             Clipboard.copy(this, "Password", login.password, secret = true)
             Toast.makeText(this, R.string.password_copied, Toast.LENGTH_SHORT).show()
         } else if (!filled) {
@@ -499,9 +447,7 @@ class KeycoveAccessibilityService : AccessibilityService() {
         return node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)
     }
 
-    // ---- The edge tab ----
-
-    /** The tab in the accent's colours: the right end of the panel header's gradient (EdgeList). */
+    /** Right end of the panel header gradient (EdgeList). */
     private fun tabBackground(): GradientDrawable {
         val start = androidx.compose.ui.graphics.lerp(Look.accent, Look.accentEnd, 0.85f).toArgb()
         val radius = 32 * resources.displayMetrics.density
@@ -511,11 +457,7 @@ class KeycoveAccessibilityService : AccessibilityService() {
         }
     }
 
-    /**
-     * The window of the tab or its list: flat against the physical right edge of the screen.
-     * Without this, the system keeps a window out of the navigation bar (on the right in
-     * landscape with buttons) and the camera cutout, and the tab floats inside the screen.
-     */
+    /** Flush with the physical right edge; otherwise the system avoids the nav bar and cutout. */
     private fun overlayParams(width: Int, height: Int, flags: Int) = WindowManager.LayoutParams(
         width,
         height,
@@ -524,7 +466,7 @@ class KeycoveAccessibilityService : AccessibilityService() {
             WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
         PixelFormat.TRANSLUCENT,
     ).apply {
-        // The right edge whatever the language's direction: the tab's shape is drawn for it.
+        // Right regardless of layout direction: the tab is drawn for it.
         gravity = Gravity.TOP or Gravity.RIGHT
         x = 0
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -545,7 +487,6 @@ class KeycoveAccessibilityService : AccessibilityService() {
         }
         val manager = getSystemService(WindowManager::class.java)
         leaving?.let { view ->
-            // Still sliding out: it slides back in instead of a second tab.
             leaving = null
             bubble = view
             bubbleParams = leavingParams
@@ -562,14 +503,14 @@ class KeycoveAccessibilityService : AccessibilityService() {
         val view = LayoutInflater.from(this).inflate(R.layout.bubble, null)
         view.background = tabBackground()
         val density = resources.displayMetrics.density
-        // The window gets the tab's size itself: an inflated root without a parent loses it.
+        // Set the size on the window: an inflated root without a parent loses it.
         val tabHeight = (TAB_HEIGHT * density).toInt()
         val tabWidth = (TAB_WIDTH * density).toInt()
         val params = overlayParams(tabWidth, tabHeight, 0).apply {
             y = Session.prefs().getInt("edge_y", (200 * density).toInt()).coerceIn(0, maxY(tabHeight))
         }
         view.findViewById<TextView>(R.id.tab_count)?.apply {
-            // In dp, not sp: a large font size would not fit the 16dp pill on the logo's corner.
+            // dp, not sp: large fonts wouldn't fit the 16dp badge.
             setTextSize(TypedValue.COMPLEX_UNIT_DIP, 10f)
             setTextColor(0xFF14141F.toInt())
             background = GradientDrawable().apply {
@@ -582,7 +523,7 @@ class KeycoveAccessibilityService : AccessibilityService() {
         var downY = 0f
         var startY = 0
         var dragged = false
-        // Held without moving: the menu opens, and the lift is neither a tap nor a drag.
+        // Held still: opens the menu; the lift is neither tap nor drag.
         var held = false
         val hold = Runnable {
             if (dragged || bubble !== view) return@Runnable
@@ -619,7 +560,6 @@ class KeycoveAccessibilityService : AccessibilityService() {
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     tabPressed = false
                     handler.removeCallbacks(hold)
-                    // Back flat against the edge, whatever comes next.
                     touched.animate().translationX(0f).setDuration(120).start()
                     if (dragged) {
                         Session.prefs().edit().putInt("edge_y", params.y).apply()
@@ -630,14 +570,13 @@ class KeycoveAccessibilityService : AccessibilityService() {
             }
             true
         }
-        // For screen readers, whose double tap and hold don't come as touches.
+        // Screen readers' double-tap-and-hold doesn't arrive as touches.
         view.setOnLongClickListener {
             showMenu()
             true
         }
         try {
             manager.addView(view, params)
-            // In from beyond the edge.
             view.translationX = tabWidth.toFloat()
             view.animate().translationX(0f).setDuration(180).setInterpolator(PathInterpolator(0.2f, 0f, 0f, 1f)).start()
             bubble = view
@@ -649,19 +588,14 @@ class KeycoveAccessibilityService : AccessibilityService() {
         }
     }
 
-    /** Back flat against the edge, unless a finger holds it pressed in. */
     private fun settle(view: View) {
         if (tabPressed || view !== bubble) return
         if (view.translationX != 0f) view.animate().translationX(0f).setDuration(120).start()
     }
 
-    /** What the drawn tab shows: [tabCount]'s badge, and its icon ([R.drawable.ic_logo] or the plus). */
     private var tabIcon: Int? = null
 
-    /**
-     * The tab's count: a badge on the logo when the vault has logins for the form, a plus (a tap
-     * adds one) when it has none, the plain logo when it can't tell (locked).
-     */
+    /** Badge with a count, a plus when none, the plain logo when locked. */
     private fun showCount(count: Int?) {
         tabCount = count
         val view = bubble ?: return
@@ -685,7 +619,7 @@ class KeycoveAccessibilityService : AccessibilityService() {
         }
     }
 
-    /** The real height of the screen as it is turned now (the navigation bar and cutout included). */
+    /** Includes the nav bar and cutout. */
     private fun screenHeight(): Int {
         val metrics = DisplayMetrics()
         @Suppress("DEPRECATION")
@@ -697,7 +631,6 @@ class KeycoveAccessibilityService : AccessibilityService() {
 
     private fun maxY(height: Int) = (screenHeight() - height).coerceAtLeast(0)
 
-    /** Turned: the tab moves back onto the screen, at the height it was dragged to as far as it fits. */
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         hideList()
@@ -712,7 +645,7 @@ class KeycoveAccessibilityService : AccessibilityService() {
         }, 150)
     }
 
-    /** Slides the tab out past the screen edge, then takes it away ([animate] false: at once). */
+    /** [animate] false removes it at once. */
     private fun hideBubble(animate: Boolean = true) {
         hideList()
         hideMenu()
@@ -749,14 +682,14 @@ class KeycoveAccessibilityService : AccessibilityService() {
         leavingParams = params
         view.animate().cancel()
         val width = view.width.takeIf { it > 0 } ?: (TAB_WIDTH * resources.displayMetrics.density).toInt()
-        // Ends only when not called back (shown again meanwhile): withEndAction skips a cancel.
+        // withEndAction skips a cancel, so this ends only if not shown again.
         view.animate().translationX(width.toFloat()).setDuration(160).setInterpolator(PathInterpolator(0.4f, 0f, 1f, 1f))
             .withEndAction { if (leaving === view) remove() }
             .start()
     }
 
     private fun tapped() {
-        // The same tap already closed the list or the menu (it was outside of it).
+        // The same tap already closed the list or menu (it was outside it).
         val now = SystemClock.elapsedRealtime()
         if (now - listClosedAt < 300 || now - menuClosedAt < 300) return
         if (list != null) {
@@ -765,7 +698,6 @@ class KeycoveAccessibilityService : AccessibilityService() {
         }
         val at = target ?: return
         if (tabCount == 0) {
-            // No login here: the list would only offer to add one.
             openAdd()
             return
         }
@@ -778,10 +710,6 @@ class KeycoveAccessibilityService : AccessibilityService() {
         showList()
     }
 
-    /**
-     * The tab's long-press menu, beside it on its left: "Don't show in this app", which turns the
-     * button off for the app in front (Settings › Autofill › Excluded apps). A touch outside closes it.
-     */
     @SuppressLint("ClickableViewAccessibility")
     private fun showMenu() {
         val at = target ?: return
@@ -822,7 +750,7 @@ class KeycoveAccessibilityService : AccessibilityService() {
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
         ).apply {
-            // Left of the tab (the window's gravity is the right edge), level with its middle.
+            // Window gravity is the right edge, so x is the offset from it.
             x = dp(TAB_WIDTH + 8)
             y = (tab.y + tabHeight / 2 - dp(24)).coerceIn(0, maxY(dp(48)))
         }
@@ -853,10 +781,7 @@ class KeycoveAccessibilityService : AccessibilityService() {
         runCatching { getSystemService(WindowManager::class.java).removeView(view) }
     }
 
-    /**
-     * "Don't show in this app": the button goes for [at]'s app. Unlocked, at once; locked, the
-     * vault is unlocked first (in [PickerActivity]), which then turns it off.
-     */
+    /** Locked, [PickerActivity] unlocks first and then excludes the app. */
     private fun hideForApp(at: Target) {
         hideMenu()
         if (!isUnlocked()) {
@@ -871,7 +796,6 @@ class KeycoveAccessibilityService : AccessibilityService() {
         }
     }
 
-    /** One of Keycove's screens is opening over the form: the tab stays away until it is in front. */
     private fun quiet() {
         quietUntil = SystemClock.elapsedRealtime() + 1000
     }
@@ -883,7 +807,6 @@ class KeycoveAccessibilityService : AccessibilityService() {
         startActivity(PickerActivity.intent(this, at.packageName, at.page).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
-    /** "Add login for <site>": a bottom sheet over the app, the username already typed into the form filled in. */
     private fun openAdd() {
         val at = target ?: return
         val username = typedUsername()
@@ -892,10 +815,7 @@ class KeycoveAccessibilityService : AccessibilityService() {
         startActivity(AddLoginActivity.intent(this, at.packageName, at.page, username).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
-    /**
-     * What the form's username field already holds: the focused field when it takes a username,
-     * else the field before the password. Never a password, a code, or a hint shown in an empty field.
-     */
+    /** Focused username field, else the one before the password. Never a password, code or hint. */
     private fun typedUsername(): String? {
         val root = try {
             rootInActiveWindow
@@ -914,14 +834,12 @@ class KeycoveAccessibilityService : AccessibilityService() {
         return textOf(fields.getOrNull(fields.indexOf(password) - 1))
     }
 
-    // ---- The list by the tab ----
-
     private fun wantOf(node: AccessibilityNodeInfo): Want {
         if (node.isPassword) return Want.Password
         val described = listOfNotNull(node.hintText, node.viewIdResourceName, node.contentDescription, node.text.takeIf { node.isShowingHintText })
             .joinToString(" ")
             .lowercase(Locale.ROOT)
-        // The library's word lists, the same as autofill's.
+        // The library's word lists, shared with autofill.
         return if (formFieldKind(described) == "code") Want.Code else Want.Username
     }
 
@@ -934,7 +852,7 @@ class KeycoveAccessibilityService : AccessibilityService() {
         hideList()
         Session.touch()
         val want = wantOf(node)
-        // Archived logins stay out of the fill list, as they do in autofill.
+        // Archived logins are never offered, as in autofill.
         val all = runCatching { items() }.getOrDefault(emptyList()).filter { it.kind == "login" && !it.archived && (want != Want.Code || it.hasTotp) }
         val matches = runCatching { findLogins(at.page, at.packageName) }.getOrDefault(emptyList())
             .filter { want != Want.Code || it.hasTotp }
@@ -946,7 +864,6 @@ class KeycoveAccessibilityService : AccessibilityService() {
             shown.removeAll { it.id == picked.id }
             shown.add(0, picked)
         }
-        // Every match, not a handful: the panel scrolls when there are many.
         val rows = shown.take(50).map { item ->
             val secret = when (want) {
                 Want.Username -> null
@@ -981,7 +898,6 @@ class KeycoveAccessibilityService : AccessibilityService() {
         view.measure(View.MeasureSpec.makeMeasureSpec(builder.width, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
         val height = view.measuredHeight
         val screen = screenHeight()
-        // On the right edge, its header where the tab is: the tab opens into it.
         val params = overlayParams(builder.width, WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH).apply {
             y = tab.y.coerceAtMost(screen - height - builder.dp(16)).coerceAtLeast(builder.dp(32))
         }
@@ -993,8 +909,6 @@ class KeycoveAccessibilityService : AccessibilityService() {
                 false
             }
         }
-        // The panel grows out of the tab and shrinks back into it: a rounded rectangle from the
-        // tab's bounds to the panel's, rounded at every step.
         val tabTop = (tab.y - params.y).coerceIn(0, (height - tabHeight).coerceAtLeast(0))
         val morph = Morph(
             view,
@@ -1009,8 +923,7 @@ class KeycoveAccessibilityService : AccessibilityService() {
             view.visibility = View.INVISIBLE
             list = view
             listMorph = morph
-            // Start once the new window is on screen: started earlier, its first frames are lost
-            // and the panel jumps out half open.
+            // Start once the window is on screen, or the first frames are lost and the panel jumps half open.
             view.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
                 override fun onPreDraw(): Boolean {
                     view.viewTreeObserver.removeOnPreDrawListener(this)
@@ -1029,10 +942,8 @@ class KeycoveAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * The panel's shape between the tab (0) and the open panel (1): its outline, which clips
-     * it, is a rounded rectangle whose right side runs past the screen edge, so only the left
-     * corners show rounded. The list fades in over the second half; the tab under it shows
-     * only near 0, where the panel has its shape, so the two hand over without a seam.
+     * 0 = tab, 1 = open panel. The clip's right side runs past the screen edge so only the left
+     * corners round. The list fades in over the second half; the tab shows only near 0, so no seam.
      */
     private class Morph(
         private val view: View,
@@ -1088,7 +999,6 @@ class KeycoveAccessibilityService : AccessibilityService() {
         private fun lerp(a: Float, b: Float, f: Float) = a + (b - a) * f
     }
 
-    /** Shrinks the panel back into the tab, which then takes its place. */
     private fun hideList() {
         val view = list ?: return
         val morph = listMorph
@@ -1117,7 +1027,6 @@ class KeycoveAccessibilityService : AccessibilityService() {
         }
     }
 
-    /** Types the focused field's part of [item]: its username, password or current code. */
     private fun pickItem(item: Item, want: Want) {
         val at = target ?: return
         hideList()
@@ -1144,9 +1053,8 @@ class KeycoveAccessibilityService : AccessibilityService() {
         }
         val pick = Pick(at, item.id, SystemClock.elapsedRealtime())
         lastPick = pick
-        // Picked for an app: the login remembers it.
         AppLinking.remember(this, item.id, at.packageName, at.page)
-        // Offered already for this field: the next password field gets it on its own.
+        // Already offered for this field: the next password field gets it automatically.
         if (want != Want.Username) offered = pick
         if (want == Want.Password) {
             login.totp?.let {
@@ -1159,30 +1067,26 @@ class KeycoveAccessibilityService : AccessibilityService() {
     companion object {
         private var instance: KeycoveAccessibilityService? = null
         private var pending: Pending? = null
-        /** The app last in front, other than Keycove, the shade and the home screen ([noteFront]). */
+        /** Excludes Keycove, the shade and the home screen ([noteFront]). */
         private var front: Target? = null
         private var reopen: Reopen? = null
 
         private const val TAB_WIDTH = 46
         private const val TAB_HEIGHT = 64
 
-        /** Called by [PickerActivity] once the vault is unlocked: open the list again by the form. */
         fun listWhenBack(packageName: String, page: String?) {
             reopen = Reopen(Target(packageName, page), SystemClock.elapsedRealtime())
         }
 
-        /** Called by [AddLoginActivity] once a login was added: the tab counts again. */
         fun loginAdded() {
             instance?.counted = null
         }
 
-        /** Whether the service is on: Keycove can see the app in front and type into it. */
         val running: Boolean get() = instance != null
 
-        /** The app in front when the shade was pulled down (null: the home screen, or the service is off). */
+        /** Null on the home screen or when the service is off. */
         fun inFront(): Target? = if (instance != null) front else null
 
-        /** Called by [PickerActivity] and [QuickPickActivity]: type this login into the form once it is back. */
         fun fillWhenBack(packageName: String, page: String?, itemId: String, copyUnfilled: Boolean = false) {
             pending = Pending(Target(packageName, page), itemId, SystemClock.elapsedRealtime(), copyUnfilled)
             instance?.let { service ->
@@ -1194,7 +1098,6 @@ class KeycoveAccessibilityService : AccessibilityService() {
     }
 }
 
-/** Words naming a box that takes no sign-in: messages, chats, comments, searches, notes. */
 private val NOT_SIGN_IN_WORDS = listOf(
     "message", "mesaj", "chat", "sohbet", "comment", "yorum", "reply", "yanıt", "yanit", "caption", "açıklama",
     "compose", "entry", "status", "durum", "note", "not ekle", "search", "arama", "query", "subject", "konu",

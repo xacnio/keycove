@@ -1,7 +1,6 @@
 import SwiftUI
 import KeycoveCore
 
-/// A choice of the section's lock (`SectionLock.choices`, from the core) in words.
 private func sectionLockLabel(_ minutes: Int) -> String {
     switch minutes {
     case 0: return L("tools_section_lock_with_vault")
@@ -13,13 +12,11 @@ private func sectionLockLabel(_ minutes: Int) -> String {
     }
 }
 
-/// A result or an error under the form, and whether it is good news.
 private struct SectionMessage: Equatable {
     let text: String
     let good: Bool
 }
 
-/// The protected section: unlock it, lock it, set it up, change or remove its password.
 @MainActor
 struct SectionScreen: View {
     @EnvironmentObject private var session: Session
@@ -27,7 +24,7 @@ struct SectionScreen: View {
     @ObservedObject private var lock = SectionLock.shared
     @Environment(\.look) private var look
 
-    /// `off`, `locked`, `open`; nil while it is read.
+    /// off, locked or open; nil while loading.
     @State private var state: String?
     @State private var hidden = 0
     @State private var refreshes = 0
@@ -38,7 +35,7 @@ struct SectionScreen: View {
     @State private var confirmRemove = false
     @State private var minutes = SectionLock.shared.minutes
     @State private var biometric = SectionKeys.wanted
-    /// The Secret Key kept on this device, or the one typed when there is none.
+    /// Stored on this device, or the typed one when none is.
     @State private var savedKey = Keys.secretKey()
     @State private var typedKey = ""
     private let technical: [String: String]
@@ -51,7 +48,7 @@ struct SectionScreen: View {
 
     private var needsKey: Bool { savedKey == nil }
 
-    /// The Secret Key to unlock with: the stored one, or the typed one when it is a valid key.
+    /// The stored key, or the typed one if valid.
     private func resolveKey() -> String? {
         if let savedKey { return savedKey }
         if let normalized = KeycoveCore.normalizeSecretKey(text: typedKey) { return normalized }
@@ -68,7 +65,7 @@ struct SectionScreen: View {
     // MARK: Actions
 
     private func opened() async {
-        // Biometric unlock stays on the password if this fails; the next unlock tries again.
+        // On failure unlock stays password-only; the next unlock retries.
         _ = try? await session.work { try SectionKeys.arm() }
         lock.touch()
         session.reload(quiet: true)
@@ -107,7 +104,7 @@ struct SectionScreen: View {
             try await session.work { try KeycoveCore.unlockSectionWithKey(key: key) }
             await opened()
         } catch BiometricFailure.cancelled {
-            // The person went on with the password.
+            // The user continued with the password.
         } catch BiometricFailure.lockedOut {
             message = SectionMessage(text: L("tools_section_fingerprint_lockout"), good: false)
         } catch BiometricFailure.changed {
@@ -115,7 +112,7 @@ struct SectionScreen: View {
         } catch BiometricFailure.other(let text) {
             message = SectionMessage(text: text, good: false)
         } catch let failed as KeycoveError {
-            // A stale key: ask for the password and seal a new one.
+            // Stale key: ask for the password and seal a new one.
             SectionKeys.clear()
             message = SectionMessage(text: failed.text, good: false)
         } catch {
@@ -157,7 +154,7 @@ struct SectionScreen: View {
             do {
                 try await session.work {
                     try KeycoveCore.changeSectionPassword(password: Data(password.utf8), confirm: Data(confirm.utf8), secretKeyText: key)
-                    // The old sealed key is forgotten; a fresh one if biometric unlock is on.
+                    // Forget the old sealed key; reseal if biometric unlock is on.
                     SectionKeys.clear()
                     _ = try? SectionKeys.arm()
                 }
@@ -229,9 +226,9 @@ struct SectionScreen: View {
             }
         }
         .task(id: [session.all.count, lock.changes, refreshes]) { loadState() }
-        // Being here counts as using the section: its lock timer starts again.
+        // Being here counts as use.
         .onChangeCompat(of: state) { _, now in if now == "open" { lock.touch() } }
-        // Like the vault's lock screen: ask for Face ID at once, the first time.
+        // Like the vault's lock screen: ask for Face ID at once, first time only.
         .task(id: canBiometric) {
             if canBiometric && !prompted {
                 prompted = true
@@ -250,7 +247,7 @@ struct SectionScreen: View {
         session.all.filter { technical[$0.kind] != nil && !$0.trashed }
     }
 
-    /// The Secret Key field, only when this device has none stored.
+    /// Only when no key is stored on this device.
     @ViewBuilder private var keyField: some View {
         if needsKey {
             KcField(label: L("ios_tools_secret_key"), text: $typedKey, mono: true, capitalization: .characters)
@@ -367,7 +364,6 @@ struct SectionScreen: View {
     }
 }
 
-/// The new password and its confirmation, for making the section or changing its password.
 private struct PasswordPair: View {
     let busy: Bool
     let button: String
@@ -378,8 +374,7 @@ private struct PasswordPair: View {
     @State private var password = ""
     @State private var confirm = ""
 
-    /// The core's rules for a new section password (at least 8 characters, the same twice), in its words. That it
-    /// differs from the master password is checked when the section is made or changed.
+    /// Core rules (8+ chars, typed twice). Differing from the master password is checked on save.
     private var problem: String? {
         KeycoveCore.checkNewSectionPassword(password: Data(password.utf8), confirm: Data(confirm.utf8))?.message
     }
@@ -409,7 +404,6 @@ private struct PasswordPair: View {
     }
 }
 
-/// The password field and buttons of the locked state.
 private struct UnlockForm<Extra: View>: View {
     let busy: Bool
     let error: String?

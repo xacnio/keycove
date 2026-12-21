@@ -2,8 +2,7 @@ import SwiftUI
 import UIKit
 import KeycoveCore
 
-/// Deletes the vault from this iPhone (the master password or Secret Key is lost, or the person asks):
-/// stops syncing, removes the vault file and its keys, and starts over from setup. Other devices and Drive keep theirs.
+/// Deletes the vault on this device only (lost password or key): stops sync, removes file and keys.
 @MainActor
 func removeVaultFromDevice() {
     CloudSync.shared.disconnect()
@@ -12,13 +11,12 @@ func removeVaultFromDevice() {
     // The protected section's Face ID key goes with the vault.
     SectionKeys.clear()
     SpotlightIndex.clear()
-    // This profile holds no vault now: the other profiles' sync no longer keeps its old one alongside.
+    // Other profiles' sync no longer keeps this one's old vault alongside.
     ProfileList.shared.forgetVault()
     Session.shared.refresh()
 }
 
-/// The lock screen. Offers Face ID / Touch ID right away when it is set up, and again each time the app
-/// comes back from the background.
+/// Offers biometrics at once and again on each return from the background.
 struct UnlockScreen: View {
     var subtitle: String?
 
@@ -36,10 +34,8 @@ struct UnlockScreen: View {
     @State private var wasInBackground = false
     @State private var biometricReady = false
     @State private var storedKey: String?
-    /// Whether the vault on this phone is protected by a Secret Key at all (false for a password-only vault).
     @State private var vaultNeedsKey = true
 
-    // Ask for the Secret Key only when the vault uses one and it is not already kept on this phone.
     private var needsSecretKey: Bool { vaultNeedsKey && storedKey == nil }
     private var canUnlock: Bool {
         !password.isEmpty && (!needsSecretKey || !secretKeyText.trimmingCharacters(in: .whitespaces).isEmpty)
@@ -59,7 +55,6 @@ struct UnlockScreen: View {
                     .multilineTextAlignment(.center)
                     .padding(.top, 6)
                 VStack(spacing: 14) {
-                    // Which vault this unlocks, with more than one profile; a tap switches or adds one.
                     if profiles.several {
                         ProfileMenu {
                             Divider()
@@ -136,7 +131,7 @@ struct UnlockScreen: View {
         }
         .onChangeCompat(of: phase) { old, new in
             if new == .background { wasInBackground = true }
-            // Back from the background (not from the system's own prompt): ask for the face again.
+            // Back from the background, not from the system prompt: ask again.
             if new == .active, old != .active, wasInBackground {
                 wasInBackground = false
                 storedKey = Keys.secretKey()
@@ -150,18 +145,16 @@ struct UnlockScreen: View {
 
     private func unlockWithBiometrics() {
         guard !prompting, !busy else { return }
-        // The vault locks as the app goes to the background, and this screen appears then: the system's prompt can't
-        // be shown to an app that is not in front. Ask again when it comes back.
+        // The system prompt can't show while the app isn't active; ask on return.
         guard UIApplication.shared.applicationState == .active else {
             wasInBackground = true
             return
         }
         prompting = true
-        // The profile this screen unlocks: one switched to meanwhile (the icon's menu can ask as the app comes back) shows
-        // its own lock screen, which asks for itself.
+        // A profile switched to meanwhile shows its own lock screen, which asks for itself.
         let profile = Shared.profileId
         Task { @MainActor in
-            // A moment for the screen to be in the window before the system's prompt covers it.
+            // Let the screen reach the window before the prompt covers it.
             try? await Task.sleep(nanoseconds: 250_000_000)
             guard UIApplication.shared.applicationState != .background else {
                 prompting = false
@@ -185,7 +178,6 @@ struct UnlockScreen: View {
 
     private func unlock() {
         guard canUnlock, !busy else { return }
-        // A password-only vault opens with the password alone, no Secret Key.
         if !vaultNeedsKey {
             busy = true
             let secret = Data(password.utf8)
@@ -226,14 +218,13 @@ struct UnlockScreen: View {
     }
 }
 
-/// Forgot the master password or the Secret Key: deletes Keycove's vault on this iPhone (after typing the
-/// confirmation word) and starts over from setup. Other devices and Drive keep theirs.
+/// Deletes the vault on this device after typing the confirmation word. Other devices keep theirs.
 struct ResetSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var typed = ""
 
     private var word: String { L("reset_word") }
-    /// Typed in capitals on a Turkish keyboard, "sil" arrives as "SİL": compare with the device's language rules too.
+    /// Turkish keyboards uppercase "sil" with a dotted capital I: compare with locale rules too.
     private var ready: Bool {
         let text = typed.trimmingCharacters(in: .whitespaces)
         return text.caseInsensitiveCompare(word) == .orderedSame

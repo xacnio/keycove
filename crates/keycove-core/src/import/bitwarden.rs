@@ -1,28 +1,8 @@
-//! Bitwarden JSON exports: the plain one, and the "password protected" encrypted one.
-//!
-//! A plain export is `{"encrypted": false, "folders": […], "items": […]}`; each item has a
-//! `type` (1 login, 2 secure note, 3 card, 4 identity, 5 SSH key; newer apps add bank accounts,
-//! driver's licences and passports), its name, notes, custom `fields`, `passwordHistory` and the
-//! object of its type (`login`, `card`, `identity`, `sshKey`…).
-//!
-//! A password-protected export wraps the plain JSON in one encrypted value, as Bitwarden's
-//! clients write it (`libs/tools/export-vault-core`, `libs/legacy-crypto`, read for this):
-//!
-//! * key = PBKDF2-HMAC-SHA256(password, salt, `kdfIterations`, 32 bytes) for `kdfType` 0, or
-//!   Argon2id v1.3(password, SHA-256(salt), `kdfIterations` passes, `kdfMemory` MiB,
-//!   `kdfParallelism` lanes, 32 bytes) for `kdfType` 1. The salt is the `salt` text itself (it
-//!   looks like base64 but is used as its UTF-8 bytes).
-//! * stretched: enc key = HKDF-Expand-SHA256(key, "enc", 32), mac key = HKDF-Expand(key, "mac", 32)
-//! * values are EncStrings type 2: `2.<iv>|<ciphertext>|<mac>` in base64, AES-256-CBC (PKCS#7)
-//!   with HMAC-SHA256(mac key, iv ‖ ciphertext).
-//! * `encKeyValidation_DO_NOT_EDIT` holds a random GUID: when its MAC checks out the password is
-//!   right. `data` holds the plain export.
-//!
-//! The KDF settings are bounded the way Bitwarden's own importer bounds them, so a crafted file
-//! cannot make Argon2 take all the memory.
-//!
-//! An "account restricted" export (`encrypted: true` without `passwordProtected`) is sealed with
-//! the Bitwarden account's own key, which only Bitwarden has: it is refused with a message.
+//! Bitwarden JSON exports, plain and "password protected" (per Bitwarden's `export-vault-core`):
+//! key = PBKDF2-HMAC-SHA256 (`kdfType` 0) or Argon2id over SHA-256(salt) (`kdfType` 1), the salt
+//! being the `salt` text's UTF-8 bytes; enc/mac keys = HKDF-Expand-SHA256(key, "enc"/"mac");
+//! values are EncString type 2 (`2.iv|ct|mac`, AES-256-CBC, HMAC-SHA256 over iv ‖ ct).
+//! KDF settings are bounded like Bitwarden's importer. Account-restricted exports are refused.
 
 use super::loose::Loose;
 use super::{Format, Imported, OpenError, card_subtitle, field, iso_ms, totp_from};
@@ -42,7 +22,6 @@ const ARGON2_ITERATIONS: std::ops::RangeInclusive<i64> = 2..=10;
 const ARGON2_MEMORY_MIB: std::ops::RangeInclusive<i64> = 16..=1024;
 const ARGON2_PARALLELISM: std::ops::RangeInclusive<i64> = 1..=16;
 
-/// What kind of Bitwarden export a JSON document is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
     Plain,
@@ -65,7 +44,6 @@ pub(super) fn kind(doc: &Loose) -> Option<Kind> {
     Some(Kind::AccountRestricted)
 }
 
-/// Reads a plain export.
 pub(super) fn read_plain(doc: &Loose) -> Imported {
     let folders: HashMap<&str, &str> = doc
         .list("folders")
@@ -93,7 +71,6 @@ pub(super) fn read_plain(doc: &Loose) -> Imported {
     }
 }
 
-/// Opens a password-protected export with its password and reads what it holds.
 pub(super) fn read_protected(doc: &Loose, password: &[u8]) -> Result<Imported, OpenError> {
     let (enc, mac) = stretched_key(doc, password)?;
     let check = doc.text("encKeyValidation_DO_NOT_EDIT").ok_or_else(layout_error)?;
@@ -113,7 +90,6 @@ pub(super) fn read_protected(doc: &Loose, password: &[u8]) -> Result<Imported, O
     Ok(imported)
 }
 
-/// The message for an account-restricted export.
 pub(super) fn account_restricted() -> OpenError {
     OpenError::Failed(
         t("This Bitwarden export is locked to your Bitwarden account and can’t be opened outside Bitwarden. Export again as “Password protected” or as unencrypted JSON.")
@@ -125,18 +101,16 @@ fn layout_error() -> OpenError {
     OpenError::Failed(t("This Bitwarden export is damaged or uses a format Keycove doesn’t know yet.").to_owned())
 }
 
-// ---------------------------------------------------------------------------------------------
 // Crypto
 
 enum Fault {
     /// Not an EncString of type 2, or not base64.
     Layout,
-    /// The MAC does not match: the wrong key (or a changed file).
+    /// Wrong key or tampered file.
     Mac,
 }
 
-/// The enc and mac keys made from the password as the export's KDF settings say.
-/// The enc key and the mac key.
+/// (enc key, mac key) derived per the export's KDF settings.
 type Keys = (Zeroizing<[u8; 32]>, Zeroizing<[u8; 32]>);
 
 fn stretched_key(doc: &Loose, password: &[u8]) -> Result<Keys, OpenError> {
@@ -190,10 +164,9 @@ fn open(enc: &[u8; 32], mac_key: &[u8; 32], encoded: &str) -> Result<SecretBytes
     super::kaspersky_vault::cbc_decrypt(enc, &iv, &ciphertext).ok_or(Fault::Layout)
 }
 
-// ---------------------------------------------------------------------------------------------
 // Items
 
-/// An item, the passkeys of a login (items of their own), and how many parts were left out.
+/// The item, its login's passkeys as separate items, and how many parts were left out.
 fn read_item(item: &Loose, folders: &HashMap<&str, &str>) -> ((Overview, Details), Vec<(Overview, Details)>, usize) {
     let kind_number = item.get("type").and_then(Loose::int).unwrap_or(0);
     let name = item.text("name");
@@ -241,7 +214,7 @@ fn read_item(item: &Loose, folders: &HashMap<&str, &str>) -> ((Overview, Details
                         overview.has_totp = true;
                         details.totp = Some(totp);
                     }
-                    // Steam codes and other forms Keycove can't make codes from are kept.
+                    // Steam codes and other unsupported setups are kept as a field.
                     None => details.fields.push(field(t("Secret key"), code, FieldKind::Hidden)),
                 }
             }
@@ -331,8 +304,7 @@ fn read_item(item: &Loose, folders: &HashMap<&str, &str>) -> ((Overview, Details
                 }
             }
         }
-        // Bank accounts, driver's licences, passports and whatever comes later: their values as
-        // fields of an "other" item.
+        // Bank accounts, licences, passports and future types: an "other" item with fields.
         _ => {
             overview.kind = ItemKind::Other;
             let known = ["login", "secureNote", "card", "identity", "sshKey", "fields", "passwordHistory", "fido2Credentials"];
@@ -354,8 +326,7 @@ fn read_item(item: &Loose, folders: &HashMap<&str, &str>) -> ((Overview, Details
     ((overview, details), passkeys, unusable)
 }
 
-/// The item's own fields: text, hidden and true/false ones. Linked fields (type 3) only point
-/// at the login's username or password and are left out.
+/// Text, hidden and boolean fields. Linked fields (type 3) only point at username/password.
 fn custom_fields(item: &Loose, details: &mut Details) {
     for entry in item.list("fields") {
         let kind = match entry.get("type").and_then(Loose::int).unwrap_or(0) {
@@ -376,7 +347,7 @@ fn custom_fields(item: &Loose, details: &mut Details) {
     }
 }
 
-/// A passkey of a login as a passkey item, when it is one Keycove can sign with (ES256).
+/// Only ES256 passkeys Keycove can sign with.
 fn passkey(credential: &Loose, login_name: Option<&str>, favorite: bool) -> Option<(Overview, Details)> {
     use crate::passkey::{CREDENTIAL_ID, DISPLAY_NAME, PRIVATE_KEY, RP_ID, USER_HANDLE, decode, normalize_rp_id};
     let algorithm = credential.text("keyAlgorithm").unwrap_or("ECDSA");
@@ -414,8 +385,7 @@ fn passkey(credential: &Loose, login_name: Option<&str>, favorite: bool) -> Opti
     Some((overview, details))
 }
 
-/// Bitwarden keeps a credential id as a GUID (its 16 bytes in written order), or as `b64.`
-/// followed by base64url for ids made elsewhere.
+/// A GUID (16 bytes in written order), or `b64.` + base64url for ids made elsewhere.
 fn credential_id(text: &str) -> Option<Vec<u8>> {
     if let Some(encoded) = text.strip_prefix("b64.") {
         return crate::passkey::decode(encoded);
@@ -567,8 +537,7 @@ pub(super) mod tests {
 
     #[test]
     fn stretches_the_key_like_bitwarden() {
-        // HKDF-Expand with SHA-256, as RFC 5869 test case 1's expand step (PRK and info from
-        // there, 32 bytes of output).
+        // RFC 5869 test case 1's expand step (its PRK and info, 32 bytes out).
         let prk: [u8; 32] = (0..32)
             .map(|at| u8::from_str_radix(&"077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5"[at * 2..at * 2 + 2], 16).unwrap())
             .collect::<Vec<u8>>()

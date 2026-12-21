@@ -1,4 +1,4 @@
-//! Turkish for the settings texts. Keys are the English source text exactly as written in the code.
+//! Turkish for settings texts.
 
 pub(crate) const ENTRIES: &[(&str, &str)] = &[
     ("Off", "Kapalı"),
@@ -476,7 +476,7 @@ pub(crate) const ENTRIES: &[(&str, &str)] = &[
     ("This backup holds nothing new.", "Bu yedekte yeni bir şey yok."),
     ("Merged: {added} added, {updated} updated, {removed} removed.", "Birleştirildi: {added} eklendi, {updated} güncellendi, {removed} kaldırıldı."),
     ("Couldn’t merge: {error}", "Birleştirilemedi: {error}"),
-    // Profiles: separate vaults on one device (strings_profiles.xml).
+    // Profiles (strings_profiles.xml).
     ("Profiles", "Profiller"),
     ("Separate vaults on this device, each with its own master password, items, sync and look. Nothing of one shows in another.", "Bu cihazda ayrı kasalar: her birinin kendi ana parolası, kayıtları, eşitlemesi ve görünümü var. Birindeki hiçbir şey diğerinde görünmez."),
     ("Add profile", "Profil ekle"),

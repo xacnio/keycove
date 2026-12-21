@@ -1,15 +1,6 @@
-//! Post-quantum public-key encryption for moving keys between devices.
-//!
-//! The KEM is X-Wing (draft-connolly-cfrg-xwing-kem): ML-KEM-768 (FIPS 203) combined with
-//! X25519. The shared secret stays safe while *either* half holds, so a future quantum computer
-//! (which breaks X25519) or a flaw found in the young ML-KEM (which X25519 covers) alone is not
-//! enough. This protects against "harvest now, decrypt later": recorded pairing traffic stays
-//! sealed.
-//!
-//! [`seal_to`] is a small HPKE-style construction: X-Wing encapsulation, HKDF-SHA-512 to a
-//! one-time key, then [`crate::seal`] with the recipient key and KEM ciphertext authenticated.
-//!
-//! Sealed layout: `version (1) | X-Wing ciphertext (1120) | sealed payload`.
+//! X-Wing KEM (ML-KEM-768 + X25519): secure while either half holds (harvest-now-decrypt-later).
+//! [`seal_to`]: X-Wing encap, HKDF-SHA-512 to a one-time key, then [`crate::seal`] binding the
+//! recipient key and KEM ciphertext. Layout: `version (1) | X-Wing ciphertext (1120) | sealed`.
 
 use crate::{Error, Key, Result, SecretBytes, seal};
 use hkdf::Hkdf;
@@ -25,7 +16,7 @@ const VERSION: u8 = 1;
 const LABEL: &[u8] = b"keycove/v1/kem-seal";
 pub const SEED_LEN: usize = 32;
 
-/// A device's long-term X-Wing key pair. Only the 32-byte seed needs storing.
+/// Long-term X-Wing key pair. Only the 32-byte seed is stored.
 pub struct KemKeyPair {
     decapsulation: DecapsulationKeyRejectNonContrib,
 }
@@ -54,7 +45,6 @@ impl KemKeyPair {
         KemPublicKey(self.decapsulation.encapsulation_key().to_bytes().to_vec())
     }
 
-    /// Opens a message from [`seal_to`] addressed to this key pair.
     pub fn open(&self, sealed: &[u8], context: &[u8]) -> Result<SecretBytes> {
         let (&version, rest) = sealed.split_first().ok_or(Error::Malformed)?;
         if version != VERSION {
@@ -99,7 +89,7 @@ impl KemPublicKey {
         &self.0
     }
 
-    /// Short hash for comparing keys by eye during pairing (both screens show the same words).
+    /// Compared by eye during pairing.
     pub fn fingerprint(&self) -> [u8; 16] {
         let digest = Sha256::new()
             .chain_update(b"keycove/v1/fingerprint")
@@ -120,7 +110,6 @@ impl fmt::Debug for KemPublicKey {
     }
 }
 
-/// Encrypts `plaintext` so only the holder of `recipient`'s key pair can read it.
 pub fn seal_to(recipient: &KemPublicKey, plaintext: &[u8], context: &[u8]) -> Result<Vec<u8>> {
     let encapsulation =
         EncapsulationKey::try_from(recipient.as_bytes()).map_err(|_| Error::InvalidPublicKey)?;

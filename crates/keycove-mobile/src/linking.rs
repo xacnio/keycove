@@ -1,18 +1,17 @@
-//! Linking a standalone authenticator to its login (see `keycove_core::linking`), as on desktop.
+//! Links a standalone authenticator to its login (`keycove_core::linking`).
 
 use crate::{Item, KeycoveError, Result, item_of, parse_id, with_vault};
 use keycove_core::linking;
 
-/// An item `link_candidates` offers: a login for an authenticator, or the other way round.
+/// A login for an authenticator, or the other way round.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct LinkCandidate {
     pub item: Item,
-    /// A likely match (the service names agree): shown first, and marked.
+    /// Service names agree: shown first and marked.
     pub suggested: bool,
 }
 
-/// What item `id` can be linked with, best matches first. Empty for an item that can't be linked
-/// (a login that already has a code, a card…).
+/// Link candidates for item `id`, best first. Empty when it can't be linked (a login with a code…).
 #[uniffi::export]
 pub fn link_candidates(id: String) -> Result<Vec<LinkCandidate>> {
     let id = parse_id(&id)?;
@@ -27,7 +26,7 @@ pub fn link_candidates(id: String) -> Result<Vec<LinkCandidate>> {
     })
 }
 
-/// Moves `authenticator`'s code into `login` and trashes the authenticator. Gives the login's title.
+/// Moves the authenticator's code into `login` and trashes the authenticator. Returns the title.
 #[uniffi::export]
 pub fn link_authenticator(login: String, authenticator: String) -> Result<String> {
     let login = parse_id(&login)?;

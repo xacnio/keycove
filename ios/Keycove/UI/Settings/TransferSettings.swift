@@ -2,22 +2,19 @@ import SwiftUI
 import UniformTypeIdentifiers
 import KeycoveCore
 
-/// Settings → Import: another manager's export file into the vault, and a Keycove backup's changes merged in.
-/// (Android's `TransferPage`, the desktop's Import.) The picked file is copied into the app's temporary folder for the
-/// library to read, and that copy is deleted as soon as it has been read; the secrets stay in the library until the
-/// import is confirmed.
+/// The picked file is copied to tmp for the library and deleted once read;
+/// secrets stay in the library until the import is confirmed.
 struct ImportSettingsPage: View {
     @EnvironmentObject private var session: Session
 
     @State private var picking = false
     @State private var reading = false
-    /// The file the person picked, kept to offer deleting it once its items are in.
+    /// Kept to offer deleting it after the import.
     @State private var source: URL?
     @State private var copy: URL?
     @State private var asking: PasswordAsk?
     @State private var preview: PreviewShown?
     @State private var offerDelete = false
-    /// What the file picker is for: a Keycove backup to merge in, or another app's export.
     @State private var pickingBackup = false
 
     var body: some View {
@@ -37,7 +34,6 @@ struct ImportSettingsPage: View {
                 }
             }
 
-            // A Keycove backup file's changes, merged into this vault (was under Sync and backup).
             PrefGroup(L("settings_backup_files")) {
                 PrefRow(
                     title: L("merge_backup"),
@@ -53,14 +49,14 @@ struct ImportSettingsPage: View {
                 }
             }
         }
-        // One picker for both: two file importers in one screen get in each other's way.
+        // One picker for both: two file importers on one screen conflict.
         .fileImporter(
             isPresented: $picking, allowedContentTypes: [pickingBackup ? UTType.data : UTType.item], allowsMultipleSelection: false
         ) { result in
             guard case .success(let urls) = result, let url = urls.first else { return }
             if pickingBackup { merge(url) } else { pick(url) }
         }
-        // Dismissed by hand (not by giving a password, which reads the file again): forget the file.
+        // Dismissed without a password: forget the file.
         .sheet(item: $asking, onDismiss: { if preview == nil && asking == nil && !reading { finish() } }) { ask in
             FilePasswordSheet(prompt: ask.prompt, label: ask.label, wrong: ask.wrong) { password in
                 open(password: password)
@@ -125,7 +121,7 @@ struct ImportSettingsPage: View {
                 case .needsPassword(let prompt, let label, let wrong):
                     asking = PasswordAsk(prompt: prompt, label: label, wrong: wrong)
                 case .ready(let read):
-                    // Read into memory: the plaintext copy is no longer needed.
+                    // In memory now; the plaintext copy can go.
                     removeCopy()
                     preview = PreviewShown(preview: read)
                 }
@@ -175,8 +171,6 @@ struct ImportSettingsPage: View {
     }
 }
 
-/// Settings → Export: the vault out as an encrypted backup or a plaintext CSV. (Android's `TransferPage`, the desktop's
-/// Export.)
 struct ExportSettingsPage: View {
     @State private var exporting = false
     @State private var csv: CsvDocument?
@@ -212,11 +206,11 @@ struct ExportSettingsPage: View {
                 BackupPasswordSheet { bytes in
                     backup = BackupFile(data: bytes)
                     backingUp = false
-                    // The save sheet comes up once this one has gone.
+                    // Wait for this sheet to close before the save sheet.
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { savingBackup = true }
                 }
             }
-            // On its own view: two save sheets on one view get in each other's way.
+            // Own view: two save sheets on one view conflict.
             .fileExporter(isPresented: $savingBackup, document: backup, contentType: .data, defaultFilename: backupName) { result in
                 switch result {
                 case .success: Toaster.shared.show(L("backup_saved"))
@@ -225,7 +219,6 @@ struct ExportSettingsPage: View {
                 backup = nil
             }
 
-            // Where a backup file opens (was under Sync and backup).
             PrefFootnote(L("settings_backup_note"))
         }
         .sheet(isPresented: $exporting) {
@@ -233,7 +226,7 @@ struct ExportSettingsPage: View {
                 csv = CsvDocument(data: export.bytes)
                 csvCount = Int(export.count)
                 exporting = false
-                // The save sheet comes up once this one has gone.
+                // Wait for this sheet to close before the save sheet.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { savingCsv = true }
             }
         }
@@ -257,7 +250,6 @@ struct ExportSettingsPage: View {
     }
 }
 
-/// The CSV handed to the save sheet.
 private struct CsvDocument: FileDocument {
     static var readableContentTypes: [UTType] { [.commaSeparatedText] }
     var data: Data
@@ -285,7 +277,7 @@ private struct PreviewShown: Identifiable {
     let preview: ImportPreview
 }
 
-/// Copies a picked file into the app's temporary folder, keeping its extension (a Kaspersky `.edb` is told by it).
+/// Keeps the extension: some formats (Kaspersky .edb) are detected by it.
 private func copyToTemporary(_ url: URL) throws -> URL {
     let opened = url.startAccessingSecurityScopedResource()
     defer { if opened { url.stopAccessingSecurityScopedResource() } }
@@ -299,8 +291,7 @@ private func copyToTemporary(_ url: URL) throws -> URL {
     return target
 }
 
-/// Overwrites the plaintext copy before deleting it (the library's `shredFile`: zeros in chunks, never the whole file in
-/// memory). Best effort; removing is tried again here if the library couldn't.
+/// Overwrites the plaintext copy before deleting (library's chunked shredFile). Best effort.
 private func shred(_ url: URL) {
     do {
         try KeycoveCore.shredFile(path: url.path)
@@ -309,7 +300,6 @@ private func shred(_ url: URL) {
     }
 }
 
-/// Asks the password of an encrypted export (KeePass, Bitwarden, Kaspersky).
 private struct FilePasswordSheet: View {
     let prompt: String
     let label: String
@@ -352,8 +342,7 @@ private struct FilePasswordSheet: View {
     }
 }
 
-/// What the file holds, before anything is added. Also what another app sent through Credential Exchange
-/// (`CredentialExchange.swift`).
+/// Also used for Credential Exchange imports.
 struct ImportPreviewSheet: View {
     let preview: ImportPreview
     let onImport: (Bool) async throws -> Void
@@ -368,7 +357,7 @@ struct ImportPreviewSheet: View {
                 VStack(alignment: .leading, spacing: 16) {
                     Text(L("import_preview_from", preview.format)).font(PrefFont.title).foregroundStyle(Palette.onBackdropText).onBackdrop()
                     Panel {
-                        // In Groups: a builder block takes at most ten views before iOS 17.
+                        // Groups: a builder block takes at most ten views before iOS 17.
                         VStack(spacing: 8) {
                             Group {
                                 count("import_total", preview.total, strong: true)
@@ -443,8 +432,7 @@ struct ImportPreviewSheet: View {
     }
 }
 
-/// Asks the master password, then makes the CSV.
-/// Asks the master password, then seals the whole vault for a backup file (`onReady` gets its bytes).
+/// Asks the master password, then seals the vault for a backup file.
 struct BackupPasswordSheet: View {
     let onReady: (Data) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -555,8 +543,7 @@ private struct CsvPasswordSheet: View {
     }
 }
 
-/// Now, and this device's offset from UTC: a saved file is named after the local day, and the core writes the name (as
-/// every app does, in the language in use).
+/// Local day and UTC offset: the core names saved files after the local day.
 func fileNameDay() -> (ms: Int64, offsetMinutes: Int32) {
     let now = Date()
     return (Int64(now.timeIntervalSince1970 * 1000), Int32(TimeZone.current.secondsFromGMT(for: now) / 60))

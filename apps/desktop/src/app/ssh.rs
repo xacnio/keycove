@@ -1,5 +1,4 @@
-//! SSH agent requests at the root: the keys are listed once the vault and its protected section
-//! are open, and each signature waits for the person to allow it.
+//! SSH agent requests. Keys are listed once the vault and section are open; each signature asks.
 
 use keycove_i18n::{t, tr};
 use super::{Keycove, Phase, centered};
@@ -18,9 +17,9 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-/// How long a request waits for an unlock or an answer.
+/// Wait for an unlock or an answer.
 const WAIT: Duration = Duration::from_secs(60);
-/// How long "do not ask again" lasts for one program and key.
+/// How long "do not ask again" lasts per program and key.
 const REMEMBER: Duration = Duration::from_secs(10 * 60);
 
 pub(super) struct PendingSign {
@@ -38,18 +37,15 @@ pub(super) struct PendingSign {
 
 #[derive(Default)]
 pub(super) struct State {
-    /// Signatures waiting for an answer, the first one shown.
     queue: VecDeque<PendingSign>,
-    /// Key lists waiting for the vault or the section to open, with the program that asked.
+    /// Key lists waiting for the vault or section to open.
     waiting: Vec<(Client, oneshot::Sender<Vec<u8>>, Instant)>,
-    /// Programs allowed to use a key for a while without asking.
     allowed: Vec<(PathBuf, Vec<u8>, Instant)>,
     remember: bool,
     serial: u64,
 }
 
 impl Keycove {
-    /// Connects the agent to this window and starts it when the setting is on.
     pub(super) fn start_ssh_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // A demo run must not take the pipe from the real app.
         #[cfg(debug_assertions)]
@@ -85,7 +81,6 @@ impl Keycove {
                 Some(Offer::Keys(keys)) => {
                     let _ = reply.send(identities(&keys));
                 }
-                // Locked: bring Keycove up and answer once it is open.
                 _ => {
                     self.ssh.waiting.push((client, reply, Instant::now()));
                     self.ask_for_keys(window, cx);
@@ -125,7 +120,6 @@ impl Keycove {
         }
     }
 
-    /// Raises the window at the lock screen, or at the SSH keys when only the section is locked.
     fn ask_for_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.raise(window, cx);
         match &self.phase {
@@ -136,8 +130,7 @@ impl Keycove {
         cx.notify();
     }
 
-    /// Every second: answers the key lists that can be answered now, and lets the requests
-    /// nobody answered go.
+    /// Answers key lists that can be answered now and expires stale requests.
     pub(super) fn ssh_tick(&mut self, cx: &mut Context<Self>) {
         if !self.ssh.waiting.is_empty() {
             let keys = match self.offer(cx) {
@@ -150,7 +143,7 @@ impl Keycove {
                     Some(keys) => {
                         let _ = reply.send(identities(keys));
                     }
-                    // Nothing on offer after a minute: the client tries its other ways.
+                    // Nothing offered after a minute: the client falls back to other methods.
                     None if since.elapsed() > WAIT => {
                         let _ = reply.send(identities(&[]));
                     }
@@ -171,7 +164,6 @@ impl Keycove {
         }
     }
 
-    /// Refuses everything pending when the vault locks.
     pub(super) fn cancel_ssh(&mut self) {
         for pending in self.ssh.queue.drain(..) {
             let _ = pending.reply.send(agent::failure());
@@ -195,7 +187,7 @@ impl Keycove {
         cx.notify();
     }
 
-    /// Signs off the UI thread: an RSA signature takes a moment.
+    /// Off the UI thread: an RSA signature takes a moment.
     fn sign(&mut self, id: ItemId, data: Vec<u8>, flags: u32, reply: oneshot::Sender<Vec<u8>>, cx: &mut Context<Self>) {
         let secret = match &self.phase {
             Phase::Open(view) => view.read(cx).ssh_secret(id),
@@ -229,7 +221,6 @@ impl Keycove {
         .detach();
     }
 
-    /// Demo: a signature request as `ssh` would make it.
     #[cfg(debug_assertions)]
     pub(super) fn demo_ssh(&mut self, cx: &mut Context<Self>) {
         let Some(Offer::Keys(keys)) = self.offer(cx) else {
@@ -254,7 +245,6 @@ impl Keycove {
         });
     }
 
-    /// Demo: `git` waiting for the keys at the lock screen.
     #[cfg(debug_assertions)]
     pub(super) fn demo_ssh_wait(&mut self) {
         let (reply, _) = oneshot::channel();
@@ -386,7 +376,6 @@ impl Keycove {
         )
     }
 
-    /// A line over the lock screen while a program waits for the keys.
     pub(super) fn render_ssh_waiting(&self) -> Option<AnyElement> {
         let (client, _, _) = self.ssh.waiting.first()?;
         Some(

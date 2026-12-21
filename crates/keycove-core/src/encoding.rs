@@ -1,10 +1,6 @@
-//! JSON in and out of protected memory.
-//!
-//! Serialising first measures the output, then writes it into a [`SecretBytes`] of exactly that
-//! size, so no growing `Vec` leaves partial plaintext copies behind in freed heap. Parsing reads
-//! from the protected buffer; [`crate::SecretString`] fields copy straight into protected memory.
-//! (serde_json briefly uses an unwiped scratch buffer for strings that contain escapes, such as
-//! a password with a `"` or `\`; that residue is a known, accepted gap.)
+//! JSON in and out of protected memory. Serialising measures first and writes into an exact-size
+//! [`SecretBytes`], so no growing `Vec` leaves plaintext in freed heap. Known gap: serde_json's
+//! unwiped scratch buffer for strings with escapes.
 
 use keycove_i18n::t;
 use crate::{Error, Result};

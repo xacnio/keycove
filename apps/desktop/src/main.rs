@@ -1,5 +1,4 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-
 mod app;
 mod app_icon;
 mod autotype;
@@ -44,7 +43,6 @@ use crate::theme::px;
 
 fn main() {
     platform::harden_process();
-    // A second launch only brings the running copy forward.
     let Some(launch) = shell::claim() else {
         return;
     };
@@ -57,8 +55,7 @@ fn main() {
     theme::set_picture_look(settings.picture_blur, settings.picture_dim);
     app_icon::set(&settings.app_icon);
     let hidden = launch.hidden;
-    // macOS: clicking the Dock icon (or opening the app again) while the window is closed to the
-    // menu bar brings it back.
+    // macOS: Dock click reopens a window closed to the menu bar.
     let reopen = launch.sender.clone();
     let application = Application::new().with_assets(theme::Assets);
     application.on_reopen(move |_| {
@@ -68,7 +65,7 @@ fn main() {
         .run(move |cx: &mut App| {
             gpui_component::init(cx);
             theme::apply_component_theme(cx);
-            // However the app ends, a copied secret still waiting for its wipe goes now.
+            // Wipe a copied secret still pending however the app ends.
             cx.on_app_quit(|_| {
                 platform::clear_pending_clipboard();
                 async {}
@@ -77,14 +74,14 @@ fn main() {
             if let Err(error) = cx.text_system().add_fonts(theme::fonts()) {
                 eprintln!("Cannot load Geist: {error}");
             }
-            // The designed size, grown with the text size but never past the screen (taskbar included).
+            // Grown with text size, capped at the screen's work area.
             let (mut window_size, mut min_size) = (size(px(1080.), px(700.)), size(px(860.), px(560.)));
             if let Some(screen) = cx.primary_display().map(|display| display.bounds().size) {
                 let fit = |wanted: gpui::Pixels, room: gpui::Pixels| if wanted > room { room } else { wanted };
                 window_size = size(fit(window_size.width, screen.width * 0.94), fit(window_size.height, screen.height * 0.86));
                 min_size = size(fit(min_size.width, window_size.width), fit(min_size.height, window_size.height));
             }
-            let mut bounds = Bounds::centered(None, window_size, cx);            // Demo runs open off screen and unfocused, so screenshots do not disturb the desktop.
+            let mut bounds = Bounds::centered(None, window_size, cx); // Demo runs open off screen and unfocused.
             #[cfg(debug_assertions)]
             let quiet = demo::quiet();
             #[cfg(not(debug_assertions))]
@@ -99,14 +96,12 @@ fn main() {
                     titlebar: Some(TitlebarOptions {
                         title: Some("Keycove".into()),
                         appears_transparent: true,
-                        // macOS draws its own window buttons: centred in the 40 px title bar,
-                        // where the title bar leaves room for them.
                         traffic_light_position: cfg!(target_os = "macos").then(|| gpui::point(px(14.), px(13.))),
                     }),
                     window_decorations: cfg!(target_os = "linux").then_some(gpui::WindowDecorations::Client),
                     focus: !quiet && !hidden,
                     show: !hidden,
-                    // Linux: ties the window to keycove.desktop (its icon in the dock).
+                    // Linux: ties the window to keycove.desktop.
                     app_id: Some("keycove".into()),
                     ..Default::default()
                 },

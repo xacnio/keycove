@@ -3,8 +3,7 @@ import UIKit
 import AVFoundation
 import Vision
 
-// Scanning the QR code a site shows for two-factor setup: with the camera, or from a picture in Photos.
-// The result is the `otpauth://` address, which Keycove reads when the item is saved.
+// Scans a 2FA setup QR code (camera or Photos) for its `otpauth://` address, parsed on save.
 
 private enum ScanProblem: Error {
     case notCode
@@ -20,7 +19,6 @@ private enum ScanProblem: Error {
     }
 }
 
-/// The address a scanned text stands for, or why it can't be used.
 private func authenticatorAddress(_ raw: String) -> Result<String, ScanProblem> {
     let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     let lower = text.lowercased()
@@ -29,7 +27,6 @@ private func authenticatorAddress(_ raw: String) -> Result<String, ScanProblem> 
     return .failure(.notCode)
 }
 
-/// Every QR code Vision finds in a picture.
 private func qrPayloads(in data: Data) -> [String] {
     let request = VNDetectBarcodesRequest()
     request.symbologies = [.qr]
@@ -38,7 +35,6 @@ private func qrPayloads(in data: Data) -> [String] {
     return (request.results ?? []).compactMap { $0.payloadStringValue }
 }
 
-/// "Scan QR code" under a one-time-code field: opens the scanner and hands back the address it read.
 struct TotpScanAction: View {
     let onCode: (String) -> Void
     @State private var scanning = false
@@ -150,7 +146,7 @@ struct QrScannerSheet: View {
         .padding(.horizontal, 24).padding(.bottom, 24)
     }
 
-    /// A code the camera saw. True when it was taken, so the scanner stops looking.
+    /// True when accepted, so the scanner stops.
     private func found(_ text: String) -> Bool {
         switch authenticatorAddress(text) {
         case .success(let address):
@@ -169,7 +165,6 @@ struct QrScannerSheet: View {
         dismiss()
     }
 
-    /// A QR code in a picture the person chose.
     private func read(_ photo: PickedPhoto) async {
         working = true
         defer { working = false }
@@ -278,7 +273,7 @@ private final class ScannerController: UIViewController, AVCaptureMetadataOutput
         guard !done else { return }
         for object in objects {
             guard let code = object as? AVMetadataMachineReadableCodeObject, let text = code.stringValue else { continue }
-            // A refused code is seen on every frame: say so once in a while, not all the time.
+            // Refused codes appear every frame: report at most every few seconds.
             if let last = rejected, last.text == text, Date().timeIntervalSince(last.at) < 3.5 { continue }
             if onCode(text) {
                 done = true

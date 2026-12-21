@@ -1,10 +1,5 @@
-//! What DPAPI does on Windows, for macOS and Linux. A random key of this device lives in the
-//! user's keychain: the login keychain on macOS, the desktop's keyring (GNOME Keyring, KWallet,
-//! through the Secret Service API) on Linux. Files that hold secrets — the Secret Key, the sync
-//! sign-in — are sealed with it. A copy of the data folder alone, or a backup of it, is then
-//! useless without this computer's keychain.
-//!
-//! Touch ID and Linux's system unlock keep their secret in the same place ([`read`], [`write`]).
+//! DPAPI equivalent for macOS and Linux: secret files are sealed with a per-device key kept
+//! in the OS keychain (Secret Service on Linux), so a copied data folder is useless elsewhere.
 
 use keycove_crypto::seal::{open, seal};
 use keycove_crypto::{Key, SecretBytes};
@@ -12,19 +7,17 @@ use zeroize::Zeroizing;
 
 #[cfg(not(test))]
 const SERVICE: &str = "Keycove";
-/// Tests keep their key apart from the app's.
 #[cfg(test)]
 const SERVICE: &str = "Keycove (test)";
 const ACCOUNT: &str = "device-key";
-/// Starts every sealed file; anything else is from before the keychain (plain bytes).
+/// Header of every sealed file; anything else predates the keychain (plain bytes).
 const MAGIC: &[u8] = b"KCKC1";
 const CONTEXT: &[u8] = b"keycove/v1/macos-keychain";
 
-/// The key once read: the keychain is asked once a run, not for every file. An app the keychain
-/// does not know yet (each new unsigned build on macOS) makes it ask for the login password.
+/// Read once per run: an unknown app (each unsigned macOS build) makes the keychain prompt.
 static CACHED: std::sync::Mutex<Option<Zeroizing<[u8; Key::LEN]>>> = std::sync::Mutex::new(None);
 
-/// This computer's key, made and kept in the keychain the first time.
+/// Created in the keychain on first use.
 fn device_key() -> Result<Key, String> {
     let mut cached = CACHED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if cached.is_none() {
@@ -59,7 +52,7 @@ pub fn unprotect(data: &[u8]) -> Result<SecretBytes, String> {
     }
 }
 
-/// Seals `data` with this computer's key, bound to `bound` as well: it opens only with the same.
+/// Also bound to `bound`: opens only with the same value.
 pub fn seal_bound(data: &[u8], bound: &[u8]) -> Result<Vec<u8>, String> {
     seal(&device_key()?, data, &[CONTEXT, b"/bound/", bound].concat()).map_err(|error| error.to_string())
 }
@@ -68,13 +61,12 @@ pub fn open_bound(data: &[u8], bound: &[u8]) -> Result<SecretBytes, String> {
     open(&device_key()?, data, &[CONTEXT, b"/bound/", bound].concat()).map_err(|error| error.to_string())
 }
 
-/// Whether `data` was written before the keychain and should be sealed again.
+/// Written before the keychain and due for resealing.
 pub fn is_plain(data: &[u8]) -> bool {
     !data.starts_with(MAGIC)
 }
 
-/// Whether there is a keychain to use. Always on macOS; on Linux, when a keyring answers on the
-/// session bus (a desktop without one, or a server, keeps files as they were).
+/// On Linux, only when a keyring answers on the session bus; otherwise files stay plain.
 pub fn available() -> bool {
     #[cfg(target_os = "macos")]
     return true;
@@ -85,12 +77,11 @@ pub fn available() -> bool {
     }
 }
 
-/// A secret kept under `service` and `account`, if there is one.
 pub fn read(service: &str, account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
     store::read(service, account)
 }
 
-/// Keeps `secret` under `service` and `account`, replacing what was there.
+/// Replaces any existing value.
 pub fn write(service: &str, account: &str, secret: &[u8]) -> Result<(), String> {
     store::write(service, account, secret)
 }
@@ -104,7 +95,6 @@ mod store {
     use security_framework::passwords::{delete_generic_password, get_generic_password, set_generic_password};
     use zeroize::Zeroizing;
 
-    /// `errSecItemNotFound`.
     const NOT_FOUND: i32 = -25300;
 
     pub fn read(service: &str, account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
@@ -124,8 +114,7 @@ mod store {
     }
 }
 
-/// The Secret Service API on the session bus. Items carry `application=keycove` and the service
-/// and account as attributes; a locked keyring is unlocked through the desktop's own prompt.
+/// Secret Service API. Items carry `application=keycove`; locked keyrings use the desktop prompt.
 #[cfg(not(target_os = "macos"))]
 mod store {
     use secret_service::EncryptionType;
@@ -195,14 +184,11 @@ mod tests {
         assert!(!is_plain(&sealed));
         assert!(!sealed.windows(secret.len()).any(|window| window == secret));
         assert_eq!(unprotect(&sealed).unwrap().expose(), secret);
-        // A file from before the keychain is read as it is, and marked to be sealed.
         assert!(is_plain(secret));
         assert_eq!(unprotect(secret).unwrap().expose(), secret);
-        // Tampering is refused.
         let mut broken = sealed.clone();
         *broken.last_mut().unwrap() ^= 1;
         assert!(unprotect(&broken).is_err());
-        // Bound to a value: opens only with the same one.
         let bound = seal_bound(secret, b"boot-1").unwrap();
         assert_eq!(open_bound(&bound, b"boot-1").unwrap().expose(), secret);
         assert!(open_bound(&bound, b"boot-2").is_err());

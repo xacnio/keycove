@@ -2,8 +2,6 @@ import SwiftUI
 import UIKit
 import KeycoveCore
 
-// The editor for every kind, driven by the kind's `EditorField`s as the desktop's form is (Android's `Editor.kt`).
-
 private func keyboardFor(kind: String, key: String) -> UIKeyboardType {
     switch key {
     case "card.number", "card.expiry", "card.cvv", "card.pin", "value.port": return .numberPad
@@ -25,14 +23,13 @@ private func capitalizationFor(_ key: String) -> TextInputAutocapitalization {
     }
 }
 
-/// Groups a card number's digits as its network prints them, keeping the stored digits bare.
+/// Display grouping only; stored digits stay bare.
 private func groupedCardNumber(_ digits: String) -> String {
     if digits.isEmpty || digits.contains(where: { !$0.isNumber }) { return digits }
     let formatted = KeycoveCore.cardInfo(number: digits, title: "").formatted
     return formatted.filter { $0.isNumber }.count == digits.count ? formatted : digits
 }
 
-/// Every field of the form, in the kind's on-screen order.
 struct EditorFields: View {
     @ObservedObject var model: EditorModel
     let form: ItemInput
@@ -79,17 +76,16 @@ private struct FormRow: View {
                     tags: Binding(get: { form.tags }, set: { value in var next = form; next.tags = value; model.set(next) }),
                     known: model.knownTags
                 )
-                // Every kind may ask to be renewed: a password, a key, a licence, a card's PIN.
                 RenewalChoice(days: form.renewEveryDays) { days in
                     var next = form
                     next.renewEveryDays = days
                     model.set(next)
-                    // The first reminder is when the system is asked for notifications (never at launch).
+                    // The first reminder triggers the notification prompt (never at launch).
                     if days != nil { RenewalNotifications.shared.reminderSet() }
                 }
             }
         } else if field.style == "choice" && field.options.count > 4 {
-            // A long list (a server's protocol) is a menu, grouped, rather than a wall of chips.
+            // Long option lists (a server's protocol) use a grouped menu instead of chips.
             VStack(alignment: .leading, spacing: 8) {
                 SectionLabel(field.label).padding(.top, 4)
                 ChoiceMenu(field: field, selected: form.read(field.key)) { model.set(form.write(field.key, $0)) }
@@ -151,7 +147,7 @@ private struct FormRow: View {
         }
     }
 
-    /// A title the number filled in follows the number until it is typed over.
+    /// A number-derived title follows the number until typed over.
     private func cardNumberChanged(_ next: ItemInput) -> ItemInput {
         let suggested = KeycoveCore.cardInfo(number: next.card.number, title: "").suggestedTitle
         let title = next.title
@@ -163,7 +159,6 @@ private struct FormRow: View {
         return result
     }
 
-    /// One text field of the form, with its filter, keyboard and buttons.
     private func valueField(hint: String?, transform: @escaping (ItemInput) -> ItemInput = { $0 }) -> some View {
         let value = form.read(field.key)
         let isCardNumber = field.input == "card_number"
@@ -174,7 +169,6 @@ private struct FormRow: View {
                 secret: field.hidden, mono: field.mono, multiline: field.multiline,
                 keyboard: keyboardFor(kind: form.kind, key: field.key),
                 capitalization: capitalizationFor(field.key),
-                // Saving failed on this field: the core's words under it.
                 error: model.problemKey == field.key ? model.error : nil,
                 show: { isCardNumber ? groupedCardNumber($0) : $0 },
                 accept: { typed, previous in accept(typed, previous) },
@@ -193,7 +187,7 @@ private struct FormRow: View {
         }
     }
 
-    /// What typing may do to a value of this field: keep it, change it, or be refused.
+    /// Returns the value to store, or nil to refuse the input.
     private func accept(_ typed: String, _ previous: String) -> String? {
         switch field.input {
         case "":
@@ -212,7 +206,6 @@ private struct FormRow: View {
 
 // MARK: - Extras under a field
 
-/// What Keycove reads from a value while it is typed: key type, phrase check, certificate.
 private struct FieldExtras: View {
     @ObservedObject var model: EditorModel
     let field: EditorField
@@ -269,7 +262,7 @@ private struct SshKeyHint: View {
     }
 
     var body: some View {
-        // Never empty: an empty Group drops its modifiers, and the task below would never run.
+        // Never empty: an empty Group drops its modifiers and the task below would never run.
         ZStack(alignment: .leading) {
             if let key = info {
                 if key.unreadable {
@@ -328,7 +321,7 @@ private struct CertificateHint: View {
     }
 
     var body: some View {
-        // Never empty: an empty Group drops its modifiers, and the task below would never run.
+        // Never empty: an empty Group drops its modifiers and the task below would never run.
         ZStack(alignment: .leading) {
             if let info {
                 if let problem = info.error {
@@ -372,7 +365,6 @@ private struct CertificateHint: View {
     }
 }
 
-/// The command that opens the server, as it will be saved.
 private struct ConnectionPreview: View {
     let form: ItemInput
 
@@ -395,7 +387,6 @@ private struct ConnectionPreview: View {
 
 // MARK: - Logins
 
-/// A login's addresses, one field each.
 private struct UrlsEditor: View {
     let field: EditorField
     let form: ItemInput
@@ -437,7 +428,6 @@ private struct UrlsEditor: View {
     }
 }
 
-/// Browser matching for a login: whole domain, this host, or pages under the exact address.
 private struct UrlMatchChoice: View {
     let form: ItemInput
     let onForm: (ItemInput) -> Void
@@ -471,13 +461,11 @@ private struct UrlMatchChoice: View {
 
 // MARK: - Cards
 
-/// The card's picture, drawn live from what is typed.
 private struct CardPreview: View {
     let form: ItemInput
     let found: CardInfo
     let kindOptions: [CardKindOption]
 
-    /// The small line under the issuer: product, kind, business, virtual.
     private var productLine: String {
         let kind = form.card.kind ?? found.kind
         let virtual = form.card.virtualCard ?? found.virtualCard
@@ -496,7 +484,6 @@ private struct CardPreview: View {
     }
 }
 
-/// The card's kind and the virtual switch: read from the number, open to correction.
 private struct CardTypeChoice: View {
     let form: ItemInput
     let found: CardInfo
@@ -511,7 +498,7 @@ private struct CardTypeChoice: View {
             ItemFlow {
                 ForEach(kindOptions, id: \.key) { option in
                     ChoiceChip(text: option.label, selected: kind == option.key) {
-                        // Kept only where it differs from what the number says.
+                        // Stored only when it differs from the number's.
                         var next = form
                         next.card.kind = option.key == found.kind ? nil : option.key
                         onForm(next)
@@ -536,8 +523,6 @@ private struct CardTypeChoice: View {
     }
 }
 
-/// A choice with many options as one field that opens a menu, its options in groups with an icon each (a server's
-/// protocol: command line, file transfer, remote desktop, databases), as the desktop's editor shows it.
 struct ChoiceMenu: View {
     let field: EditorField
     let selected: String

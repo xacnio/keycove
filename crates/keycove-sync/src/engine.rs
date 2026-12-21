@@ -1,15 +1,6 @@
-//! The sync rounds, the same on every platform and with every provider.
-//!
-//! A round lists the account, stops if another vault is in it, merges the snapshots other
-//! devices uploaded since the last round, fetches the files (blobs) they name that this device
-//! lacks, uploads this device's snapshot when it changed (its new blobs first), shares the look,
-//! and now and then clears blobs no snapshot names. Everything blocks: run it off the UI thread.
-//! The vault and the look are reached through [`LocalVault`] and [`LocalLook`], so the app keeps
-//! them wherever it does.
-//!
-//! Snapshots name their files' blobs from version 5 on; a device writes version 5 only once
-//! every other device's latest snapshot is version 5 (older builds read up to 4), and version 4,
-//! every file inline, while one isn't ([`SyncState::snapshot_version`]).
+//! Sync rounds, shared by every platform and provider. Blocking: run off the UI thread.
+//! Version-5 snapshots reference blobs; a device writes v5 only once every peer's latest is v5,
+//! else v4 with files inline ([`SyncState::snapshot_version`]).
 
 use crate::label::Label;
 use crate::look::{self, Decision, Look, MAX_PICTURE, sha256_hex};
@@ -23,36 +14,33 @@ use keycove_core::{UnlockedVault, VaultId};
 use std::collections::{BTreeMap, BTreeSet};
 use zeroize::Zeroizing;
 
-/// How often a device clears blobs no snapshot names, and how old such a blob must be: another
-/// device may have just sent it, with the snapshot that names it still to come.
+/// GC interval and minimum age of an unreferenced blob: another device may have just sent it,
+/// with its snapshot still to come.
 const GC_EVERY_MS: i64 = 24 * 60 * 60 * 1000;
 const BLOB_GRACE_MS: i64 = 24 * 60 * 60 * 1000;
 
-/// This device's open vault, as a round needs it.
 pub trait LocalVault {
     fn vault_id(&mut self) -> Result<VaultId>;
     fn device_id(&mut self) -> Result<DeviceId>;
     /// Changes whenever a snapshot would carry something new.
     fn fingerprint(&mut self) -> Result<[u8; 32]>;
-    /// A version-4 snapshot: every file inline, readable by every build.
+    /// Every file inline; readable by every build.
     fn export_snapshot(&mut self) -> Result<Vec<u8>>;
-    /// A version-5 snapshot and the blobs it names (`UnlockedVault::export_snapshot_v5`).
+    /// Snapshot plus the blobs it names (`UnlockedVault::export_snapshot_v5`).
     fn export_snapshot_v5(&mut self) -> Result<(Vec<u8>, Vec<BlobRef>)>;
     fn merge_snapshot(&mut self, snapshot: &[u8]) -> Result<MergeReport>;
-    /// The blobs this device's version-5 snapshot names, held here or still to come
-    /// (`UnlockedVault::blob_refs`).
+    /// Blobs this device's v5 snapshot names, held or still to come.
     fn blob_refs(&mut self) -> Result<Vec<BlobRef>>;
-    /// A blob's bytes as kept here; `None` when no file here has it.
+    /// `None` when no local file has it.
     fn sealed_blob(&mut self, sha256: &str) -> Result<Option<Vec<u8>>>;
-    /// Keeps a fetched blob for the files waiting for it; refuses bytes that don't match its
-    /// name. Whether a file wanted it.
+    /// Stores a fetched blob; refuses bytes that don't match the hash. Returns whether a file
+    /// wanted it.
     fn store_blob(&mut self, sha256: &str, sealed: &[u8]) -> Result<bool>;
-    /// Seals what the vault's devices share besides the items (`shared::LOOK`, `shared::PICTURE`).
+    /// Seals non-item shared data (`shared::LOOK`, `shared::PICTURE`).
     fn seal_shared(&mut self, label: &str, plain: &[u8]) -> Result<Vec<u8>>;
     fn open_shared(&mut self, label: &str, sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>>;
-    /// Takes in the never-save sites an older device still sends with the look
-    /// (`UnlockedVault::import_never_save`): the list lives in the vault now. Returns whether it
-    /// changed. The default does nothing, for a vault that can't keep it.
+    /// Imports never-save sites an older device still sends with the look. Returns whether it
+    /// changed. Default: no-op.
     fn import_never_save(&mut self, sites: &[String]) -> Result<bool> {
         let _ = sites;
         Ok(false)
@@ -109,65 +97,55 @@ impl LocalVault for UnlockedVault {
     }
 }
 
-/// This device's look and its pictures, as the app keeps them.
 pub trait LocalLook {
-    /// The look here, or `None` when the look doesn't sync on this device. Its
-    /// `picture_sha256` is not needed.
+    /// `None` when look sync is off here. `picture_sha256` is not needed.
     fn current(&mut self) -> Option<Look>;
-    /// The custom picture `name` as it is here.
     fn picture(&mut self, name: &str) -> Option<Vec<u8>>;
-    /// Keeps a picture from another device under `name`; false if it couldn't.
+    /// Stores a picture from another device; false on failure.
     fn save_picture(&mut self, name: &str, bytes: &[u8]) -> bool;
-    /// Takes over the vault's look, its `changed_at` too. Without its picture (`picture_ready`
-    /// false) a custom background stays as it is here; the rest comes over.
+    /// Takes the vault's look. Without its picture (`picture_ready` false) a custom background
+    /// stays as is here.
     fn adopt(&mut self, look: &Look, picture_ready: bool);
-    /// The look here counts as changed at `at` (Unix ms): one chosen before the look synced.
+    /// Marks the local look changed at `at` (Unix ms), for a look chosen before sync.
     fn mark_changed(&mut self, at: i64);
-    /// The name and colour (0xRRGGBB) of the profile this vault is open in, for the vault's label
-    /// in the account (`crate::label`; the name is masked before it goes up). A rename or recolour
-    /// goes up with the next round. The default, `None`, writes no label.
+    /// Profile name and colour (0xRRGGBB) for the vault label (`crate::label`; masked before
+    /// upload). Default `None` writes no label.
     fn profile_label(&mut self) -> Option<(String, Option<u32>)> {
         None
     }
 }
 
-/// What a round did.
 #[derive(Debug, Default)]
 pub struct Round {
-    /// Other vaults synced into the same account, newest first. When there is one the round
-    /// stopped before merging anything: the person picks which vault the account keeps.
+    /// Other vaults in the same account, newest first. When non-empty the round stopped before
+    /// merging: the user picks which vault the account keeps.
     pub others: Vec<OtherVault>,
-    /// Items changed here (merged from other devices).
+    /// Items merged from other devices.
     pub changed: bool,
-    /// The master password changed on another device; the next unlock needs the new one.
     pub password_changed: bool,
-    /// The vault's settings changed (merged from other devices): the never-save list, the
-    /// generator's history and templates.
+    /// Merged vault settings: never-save list, generator history and templates.
     pub prefs_changed: bool,
-    /// A copy from another device that couldn't be merged. The round went on without it.
+    /// A copy that couldn't be merged; the round went on without it.
     pub problem: Option<Error>,
-    /// How many other devices have a copy in the account.
+    /// Other devices with a copy.
     pub devices: usize,
 }
 
-/// A different vault found in the account next to this one. The fields are all readable without
-/// the vault's credentials; its contents (how many items, their names) stay sealed and unknown.
+/// Another vault in the account. All fields are readable without its credentials.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OtherVault {
     pub vault: VaultId,
-    /// How many devices uploaded a copy of it.
     pub devices: usize,
-    /// When its newest copy was uploaded (UTC RFC 3339).
+    /// Newest copy's upload time (UTC RFC 3339).
     pub modified: String,
-    /// The size in bytes of its newest encrypted snapshot (the vault database, not the item count).
+    /// Newest encrypted snapshot size in bytes.
     pub size: u64,
-    /// Whether it is protected by a Secret Key (false for a password-only vault). Read from the
-    /// snapshot header, which carries this in the clear so a joining device knows what to ask for.
+    /// From the snapshot header, which carries it in clear so a joining device knows what to ask.
     pub needs_secret_key: bool,
 }
 
-/// One sync round trip. `state` keeps what it got through even when it fails halfway.
-/// `progress` follows the attachments moving (for the app to poll); idle again when it returns.
+/// One round trip. `state` keeps progress even when it fails halfway. `progress` tracks
+/// attachment transfers for polling.
 pub fn round(
     store: &mut dyn Store,
     vault: &mut dyn LocalVault,
@@ -179,14 +157,14 @@ pub fn round(
     let vault_id = vault.vault_id()?;
     let own = names::snapshot(vault_id, vault.device_id()?);
     state.bind(store.provider(), vault_id);
-    // The whole account, so another vault synced into it shows up.
+    // The whole account, so another vault in it shows up.
     let everything = store.list(names::ALL)?;
     let mut others = other_vaults(&everything, vault_id);
-    // Vaults kept here on purpose (another profile's) are no conflict.
+    // Vaults kept alongside on purpose (other profiles) are no conflict.
     others.retain(|other| !state.is_alongside(other.vault));
     if !others.is_empty() {
-        // Read each other vault's type from its newest snapshot (readable without its credentials),
-        // so the conflict screen can say what it is and ask for a Secret Key only when there is one.
+        // Read each vault's type from its newest snapshot header so the conflict screen asks for a
+        // Secret Key only when needed.
         for other in &mut others {
             let newest = everything
                 .iter()
@@ -195,20 +173,19 @@ pub fn round(
             if let Some(file) = newest
                 && let Ok(bytes) = store.download(&file.id)
             {
-                // The true encrypted size, since some providers (iCloud) don't report it on `list`.
+                // Some providers (iCloud) report no size on `list`.
                 other.size = bytes.len() as u64;
                 if let Ok(needs) = keycove_core::vault::sync::snapshot_needs_secret_key(&bytes) {
                     other.needs_secret_key = needs;
                 }
             }
         }
-        // Nothing is merged or uploaded until the person has chosen.
+        // Nothing merges or uploads until the user chooses.
         return Ok(Round { others, ..Round::default() });
     }
     state.checked = true;
     let prefix = names::prefix(vault_id);
     let files: Vec<RemoteFile> = everything.into_iter().filter(|file| file.name.starts_with(&prefix)).collect();
-    // The vault's blobs in the account, by SHA-256.
     let blobs: BTreeMap<String, RemoteFile> = files
         .iter()
         .filter_map(|file| names::blob_of(&file.name, vault_id).map(|sha| (sha.to_owned(), file.clone())))
@@ -222,13 +199,13 @@ pub fn round(
     state.peers.retain(|id, _| theirs.iter().any(|file| file.id == *id));
     for file in theirs {
         round.devices += 1;
-        // Read before, with its version and blobs known: nothing new.
+        // Seen before, version and blobs known: nothing new.
         let known = state.peers.get(&file.id).is_some_and(|peer| peer.modified == file.modified);
         if known && state.seen.get(&file.id) == Some(&file.modified) {
             continue;
         }
         let bytes = store.download(&file.id)?;
-        // One this build can't read counts as an older one: version 4 stays readable for it.
+        // Unreadable versions count as older, so v4 stays readable for them.
         let version = keycove_core::vault::sync::snapshot_version(&bytes).unwrap_or(0);
         let mut peer = Peer { modified: file.modified.clone(), version, reads: version, blobs: None };
         match vault.merge_snapshot(&bytes) {
@@ -238,19 +215,18 @@ pub fn round(
                 round.prefs_changed |= report.prefs_changed;
                 state.seen.insert(file.id.clone(), file.modified.clone());
                 peer.blobs = Some(report.blobs.into_iter().collect());
-                // A version-4 snapshot of a build that reads 5 says so.
+                // A v4 snapshot from a build that can read v5 says so.
                 peer.reads = peer.reads.max(report.reads);
             }
             Err(Error::Locked) => return Err(Error::Locked),
-            // Keep going: one bad file must not stop the rest from syncing.
+            // One bad file must not stop the rest from syncing.
             Err(error) => round.problem = Some(error),
         }
         state.peers.insert(file.id.clone(), peer);
     }
     state.peer_min_version = state.peers.values().map(|peer| peer.reads.max(peer.version)).min();
 
-    // The files merged snapshots name whose bytes aren't here yet. One whose blob isn't in the
-    // account (yet) or doesn't come down stays waiting for the next round.
+    // Fetch blobs merged snapshots name. One missing or failing stays pending for the next round.
     let mut fetched = false;
     let mut seen = BTreeSet::new();
     let wanted: Vec<(String, &RemoteFile, u64)> = vault
@@ -259,7 +235,7 @@ pub fn round(
         .filter(|blob| !blob.held && seen.insert(blob.sha256.clone()))
         .filter_map(|blob| {
             let file = blobs.get(&blob.sha256)?;
-            // The size listed, or the one the snapshot names where the provider lists none.
+            // Listed size, or the snapshot's where the provider lists none.
             let size = if file.size > 0 { file.size } else { blob.size };
             Some((blob.sha256, file, size))
         })
@@ -276,38 +252,36 @@ pub fn round(
         match vault.store_blob(&sha256, &bytes) {
             Ok(stored) => fetched |= stored,
             Err(Error::Locked) => return Err(Error::Locked),
-            // Bytes that don't match their name: refused, and the file keeps waiting.
+            // Hash mismatch: refused, the file keeps waiting.
             Err(error) => round.problem = Some(error),
         }
     }
     progress.reset();
-    // Files arrived: what shows them reloads.
     round.changed |= fetched;
 
     let version = state.snapshot_version();
     let fingerprint = vault.fingerprint()?;
     let mut existing = files.iter().find(|file| file.name == own).map(|file| file.id.clone());
-    // A version-4 snapshot carries the files that just arrived to the devices that can't fetch them.
+    // A v4 snapshot carries the newly arrived files to devices that can't fetch blobs.
     let refresh = fetched && version < LATEST_VERSION;
     if existing.is_none() || !state.is_uploaded(&fingerprint) || !state.uploaded_as(version) || refresh {
         existing = Some(upload_snapshot(store, vault, state, vault_id, &own, existing.as_deref(), &fingerprint, version, progress)?);
     } else if version >= LATEST_VERSION {
-        // The snapshot up there names blobs the account lacks (an upload cut short, or cleared
-        // by hand): sent again from here.
+        // Our remote snapshot names blobs the account lacks (cut-short upload or manual delete):
+        // resend them.
         let refs = vault.blob_refs()?;
         send_blobs(store, vault, state, vault_id, &refs, progress)?;
     }
 
     if let Some(local) = look.current() {
         share_look(store, vault, look, state, vault_id, &files, local)?;
-        // The look brought never-save sites into the vault (from an older device): they go to
-        // the other devices now, not a round later.
+        // Never-save sites imported from an older device's look go out now, not a round later.
         let fingerprint = vault.fingerprint()?;
         if !state.is_uploaded(&fingerprint) {
             upload_snapshot(store, vault, state, vault_id, &own, existing.as_deref(), &fingerprint, version, progress)?;
         }
     }
-    // Only a name tag: a failed upload doesn't fail the round, and is tried again by the next.
+    // Best effort: a failed label upload doesn't fail the round; the next one retries.
     let _ = share_label(store, look, state, vault_id, &files);
     let now = keycove_core::now_ms();
     state.last_sync = Some(now);
@@ -317,8 +291,7 @@ pub fn round(
     Ok(round)
 }
 
-/// Uploads this device's snapshot in `version`; for version 5, the blobs it names that the
-/// account lacks go first. Returns the snapshot's file id.
+/// Uploads this device's snapshot; for v5 the missing blobs go first. Returns the file id.
 #[allow(clippy::too_many_arguments)]
 fn upload_snapshot(
     store: &mut dyn Store,
@@ -343,8 +316,7 @@ fn upload_snapshot(
     Ok(file.id)
 }
 
-/// Uploads the blobs held here among `refs` that the account doesn't have. A blob is never
-/// uploaded again once its name is there.
+/// Uploads blobs in `refs` the account lacks. A blob already present is never re-uploaded.
 fn send_blobs(
     store: &mut dyn Store,
     vault: &mut dyn LocalVault,
@@ -363,7 +335,7 @@ fn send_blobs(
     }
     progress.start(Direction::Uploading, missing.len(), missing.iter().map(|blob| blob.size).sum());
     for blob in missing {
-        // Its file removed meanwhile: nothing to send, and the next snapshot no longer names it.
+        // File removed meanwhile: nothing to send, and the next snapshot won't name it.
         let Some(bytes) = vault.sealed_blob(&blob.sha256)? else {
             progress.file_done(blob.size);
             continue;
@@ -376,9 +348,9 @@ fn send_blobs(
     Ok(())
 }
 
-/// Deletes the vault's blobs no device's latest snapshot names, at most once a day and only
-/// when every snapshot (this device's too) is version 5, so every name is known. A blob younger
-/// than a day stays: its snapshot may be on the way. Best effort: what fails goes another day.
+/// Deletes unreferenced blobs, at most daily and only when every latest snapshot (ours too) is v5,
+/// so every reference is known. Blobs younger than a day stay: their snapshot may be on the way.
+/// Best effort.
 fn collect_garbage(
     store: &mut dyn Store,
     vault: &mut dyn LocalVault,
@@ -416,7 +388,6 @@ fn collect_garbage(
     state.last_gc = Some(now);
 }
 
-/// The look part of a round.
 fn share_look(
     store: &mut dyn Store,
     vault: &mut dyn LocalVault,
@@ -432,8 +403,7 @@ fn share_look(
     match look_file {
         Some(file) if state.look_seen.as_ref() != Some(&file.modified) => {
             let sealed = store.download(&file.id)?;
-            // Seen whatever it holds: a file this device can't read is replaced, not fetched
-            // again and again.
+            // Mark seen whatever it holds, so an unreadable file is replaced, not refetched forever.
             state.look_remote = match vault.open_shared(shared::LOOK, &sealed) {
                 Ok(plain) => Look::parse(&plain),
                 Err(Error::Locked) => return Err(Error::Locked),
@@ -441,16 +411,15 @@ fn share_look(
             };
             state.look_seen = Some(file.modified.clone());
         }
-        // Unchanged since the last round: the one kept from then holds.
+        // Unchanged since the last round.
         Some(_) => {}
         None => {
             state.look_remote = None;
             state.look_seen = None;
         }
     }
-    // The never-save list lives in the vault now: one an older device still sends with the look
-    // is taken in there, and the look no longer carries it either way.
-    // This device's own list (kept with its look before) goes in the same way, once.
+    // Never-save sites from an older device's look (or this device's old look) move into the
+    // vault once; the look no longer carries them.
     for sites in [state.look_remote.as_ref().and_then(|remote| remote.never_save.as_ref()), local.never_save.as_ref()].into_iter().flatten() {
         if let Err(Error::Locked) = vault.import_never_save(sites) {
             return Err(Error::Locked);
@@ -459,8 +428,7 @@ fn share_look(
     let remote = state.look_remote.clone().map(|remote| Look { never_save: None, ..remote });
     local.never_save = None;
     let decision = match &remote {
-        // Joining: take the look the vault's other devices already share, whatever was chosen
-        // here before. After that the newest change wins.
+        // Joining adopts the look the other devices share. After that the newest change wins.
         Some(_) if !state.look_joined => Decision::Adopt,
         _ => look::decide(&local, remote.as_ref()),
     };
@@ -478,7 +446,7 @@ fn share_look(
         }
         (Decision::Upload, remote) => {
             if local.changed_at == 0 && !local.is_default() {
-                // A look chosen before syncing it existed: from now on it counts as changed.
+                // A look chosen before sync existed counts as changed now.
                 local.changed_at = keycove_core::now_ms();
                 look.mark_changed(local.changed_at);
             }
@@ -494,7 +462,7 @@ fn share_look(
                 }
                 local.picture_sha256 = Some(sha);
             }
-            // The picture first, then the look that names it.
+            // Picture first, then the look that names it.
             if let Some(sealed) = sealed_picture {
                 store.upload(&picture_name, picture_file.map(|file| file.id.as_str()), &sealed)?;
             }
@@ -509,10 +477,8 @@ fn share_look(
     Ok(())
 }
 
-/// Puts this device's profile label up when the profile was renamed or recoloured here since
-/// this device last wrote it, or when the account has none. One another device of the vault wrote
-/// stays while this device's profile doesn't change (the last writer wins), also the one found
-/// when this device first has a label to give: the account already names the vault.
+/// Uploads the profile label when renamed or recoloured here since our last write, or when the
+/// account has none. Otherwise another device's label stays (last writer wins).
 fn share_label(store: &mut dyn Store, look: &mut dyn LocalLook, state: &mut SyncState, vault_id: VaultId, files: &[RemoteFile]) -> Result<()> {
     let Some(local) = look.profile_label().and_then(|(name, color)| Label::of(&name, color)) else {
         return Ok(());
@@ -533,7 +499,7 @@ fn share_label(store: &mut dyn Store, look: &mut dyn LocalLook, state: &mut Sync
     Ok(())
 }
 
-/// Whether the picture `remote` names is here with the right bytes, fetching it if needed.
+/// Whether the picture `remote` names is here with the right bytes; fetches it if needed.
 fn picture_ready(
     store: &mut dyn Store,
     vault: &mut dyn LocalVault,
@@ -545,7 +511,7 @@ fn picture_ready(
     let have = look.picture(name).map(|bytes| sha256_hex(&bytes));
     Ok(match (have, remote.picture_sha256.as_deref(), file) {
         (Some(have), Some(expected), _) if have == expected => true,
-        // Nothing to check against: the picture of that name here will do.
+        // No hash to check against: the local picture of that name will do.
         (Some(_), None, _) => true,
         (_, Some(expected), Some(file)) => {
             let sealed = store.download(&file.id)?;
@@ -561,7 +527,7 @@ fn picture_ready(
     })
 }
 
-/// The vaults with copies in `files` other than `vault`, newest first.
+/// Vaults other than `vault` in `files`, newest first.
 fn other_vaults(files: &[RemoteFile], vault: VaultId) -> Vec<OtherVault> {
     let mut found: Vec<OtherVault> = Vec::new();
     for file in files {
@@ -581,7 +547,7 @@ fn other_vaults(files: &[RemoteFile], vault: VaultId) -> Vec<OtherVault> {
                 devices: 1,
                 modified: file.modified.clone(),
                 size: file.size,
-                // Filled from the snapshot in `round`; a two-secret vault until then.
+                // Filled from the snapshot in `round`; assume two-secret until then.
                 needs_secret_key: true,
             }),
         }
@@ -590,24 +556,21 @@ fn other_vaults(files: &[RemoteFile], vault: VaultId) -> Vec<OtherVault> {
     found
 }
 
-/// This device's snapshot, ready to go up on the way to locking, with the blobs it names that
-/// the account may lack.
+/// Snapshot to upload while locking, with blobs the account may lack.
 pub struct Prepared {
     vault: VaultId,
     name: String,
     snapshot: Vec<u8>,
     fingerprint: [u8; 32],
     version: u8,
-    /// Every blob the snapshot names (version 5).
+    /// Every blob the snapshot names (v5).
     named: BTreeSet<String>,
-    /// Those held here that weren't in the account at the last look: SHA-256 and bytes.
+    /// Held here and missing from the account at the last listing: SHA-256 and bytes.
     blobs: Vec<(String, Vec<u8>)>,
 }
 
-/// The snapshot to upload before the vault locks: only when a round has checked the account
-/// in this run, and something changed since the last upload. Needs the vault, not the network.
-/// In version 5 it takes the bytes of the new blobs along; when it can't, it falls back to
-/// version 4, every file inline.
+/// Snapshot to upload before locking, only if a round checked the account this run and something
+/// changed since. Needs the vault, not the network. Falls back to v4 if blobs can't be read.
 pub fn prepare_flush(vault: &mut dyn LocalVault, state: &SyncState) -> Result<Option<Prepared>> {
     if !state.checked {
         return Ok(None);
@@ -651,8 +614,7 @@ pub fn prepare_flush(vault: &mut dyn LocalVault, state: &SyncState) -> Result<Op
 }
 
 impl Prepared {
-    /// Uploads it, the blobs the account lacks first; works with the vault locked. `progress`
-    /// follows the blobs going up; idle again when it returns.
+    /// Uploads missing blobs then the snapshot; works while locked.
     pub fn send(self, store: &mut dyn Store, state: &mut SyncState, progress: &SyncProgress) -> Result<()> {
         let _idle = IdleOnDrop(progress);
         let listed = store.list(&names::prefix(self.vault))?;
@@ -679,27 +641,23 @@ impl Prepared {
     }
 }
 
-/// A vault found in the account, for setting up a device from it.
+/// A vault in the account, to set up a device from.
 pub struct Found {
     pub vault: VaultId,
-    /// How many devices uploaded a copy of it.
     pub devices: usize,
-    /// When its newest copy was uploaded (UTC RFC 3339).
+    /// Newest copy's upload time (UTC RFC 3339).
     pub modified: String,
-    /// Its newest copy.
     pub snapshot: Vec<u8>,
-    /// Its profile's name, masked ("K•••••l"), from its label file; `None` without one (a vault
-    /// last synced by an older build, or by a device that doesn't give a label).
+    /// Masked profile name ("K•••••l") from the label file; `None` without one.
     pub label: Option<String>,
-    /// Its profile's colour (0xRRGGBB), from the label file.
+    /// Profile colour (0xRRGGBB) from the label file.
     pub color: Option<u32>,
-    /// Whether opening it takes a Secret Key as well as the master password (false for a
-    /// password-only vault). Read from its newest copy, without its credentials.
+    /// Needs a Secret Key too; read from the newest copy without credentials.
     pub needs_secret_key: bool,
 }
 
-/// Every vault in the account with its newest copy, the most recently synced first. An account
-/// can hold more than one (a vault made again after a reset).
+/// Every vault in the account, most recently synced first. Several can exist (one recreated after
+/// a reset).
 pub fn find_vaults(store: &mut dyn Store) -> Result<Vec<Found>> {
     let mut newest: Vec<(VaultId, RemoteFile, usize)> = Vec::new();
     let mut labels: Vec<(VaultId, String)> = Vec::new();
@@ -721,7 +679,7 @@ pub fn find_vaults(store: &mut dyn Store) -> Result<Vec<Found>> {
             None => newest.push((vault, file, 1)),
         }
     }
-    // Every provider writes its times in the same RFC 3339 form, so text order is time order.
+    // Every provider writes RFC 3339 in the same form, so text order is time order.
     newest.sort_by(|a, b| b.1.modified.cmp(&a.1.modified));
     let mut found = Vec::with_capacity(newest.len());
     for (vault, file, devices) in newest {
@@ -731,14 +689,13 @@ pub fn find_vaults(store: &mut dyn Store) -> Result<Vec<Found>> {
             _ => return Err(Error::Inconsistent(store.provider())),
         }
         let needs_secret_key = keycove_core::vault::sync::snapshot_needs_secret_key(&snapshot).unwrap_or(true);
-        // Only a name tag: one that can't be fetched or read leaves the vault unnamed.
+        // Best effort: an unreadable label leaves the vault unnamed.
         let label = labels
             .iter()
             .find(|(id, _)| *id == vault)
             .and_then(|(_, file)| store.download(file).ok())
             .and_then(|bytes| Label::parse(&bytes));
-        // Masked again, so a name some writer left whole never shows whole here (the same for
-        // one already masked).
+        // Mask again so a name some writer left unmasked never shows whole.
         let (label, color) = match label {
             Some(label) => (Some(crate::label::mask(&label.name)).filter(|name| !name.is_empty()), label.color),
             None => (None, None),
@@ -748,7 +705,7 @@ pub fn find_vaults(store: &mut dyn Store) -> Result<Vec<Found>> {
     Ok(found)
 }
 
-/// Deletes every file of `vault` from the account: its copies, blobs, look, picture and label.
+/// Deletes every file of `vault`: copies, blobs, look, picture and label.
 pub fn remove_vault(store: &mut dyn Store, vault: VaultId) -> Result<()> {
     for file in store.list(&names::prefix(vault))? {
         store.delete(&file.id)?;
@@ -756,10 +713,9 @@ pub fn remove_vault(store: &mut dyn Store, vault: VaultId) -> Result<()> {
     Ok(())
 }
 
-/// Puts the vault `other` from the account in place of `own`, the vault here. `stage` opens
-/// other's newest copy (with that vault's master password and Secret Key) next to this vault
-/// and gives what the app needs to swap them; then this vault's files leave the account, as its
-/// copies would only stop the next round again. If they can't, `cancel` drops the staged vault.
+/// Replaces `own` with `other` from the account. `stage` opens other's newest copy beside this
+/// vault; then this vault's files leave the account (they would stop the next round again). If
+/// that fails, `cancel` drops the staged vault.
 pub fn take_over<T>(
     store: &mut dyn Store,
     own: VaultId,

@@ -1,13 +1,6 @@
-//! The account Secret Key: 128 random bits generated on the first device and kept only on
-//! the user's devices and Emergency Kit, never in the synced vault.
-//!
-//! It is mixed into key derivation together with the master password, so a stolen vault file
-//! cannot be attacked by guessing passwords alone: the attacker would also have to guess 128
-//! random bits. This is the same two-secret design 1Password uses.
-//!
-//! Text form: `K1-` followed by 28 Crockford base32 characters in groups of four. The 28
-//! characters encode the 16 key bytes plus one checksum byte, so typos are caught before an
-//! expensive unlock attempt.
+//! Account Secret Key: 128 random bits mixed into key derivation, kept on devices and the
+//! Emergency Kit, never in the synced vault. Text: `K1-` + 28 Crockford base32 chars in groups
+//! of four, encoding 16 key bytes plus one checksum byte so typos fail before an expensive unlock.
 
 use crate::{Error, Result, SecretBytes};
 use sha2::{Digest, Sha256};
@@ -27,7 +20,7 @@ impl AccountSecretKey {
         SecretBytes::random(KEY_LEN).map(Self)
     }
 
-    /// Restores a key kept in the device's protected store.
+    /// From the device's protected store.
     pub fn from_bytes(bytes: &[u8; KEY_LEN]) -> Self {
         Self(SecretBytes::from_slice(bytes))
     }
@@ -36,7 +29,7 @@ impl AccountSecretKey {
         self.0.expose()
     }
 
-    /// Formats as `K1-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX` for the Emergency Kit.
+    /// `K1-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX`.
     pub fn to_display(&self) -> Zeroizing<String> {
         let mut raw = Zeroizing::new([0u8; KEY_LEN + 1]);
         raw[..KEY_LEN].copy_from_slice(self.as_bytes());
@@ -53,8 +46,7 @@ impl AccountSecretKey {
         out
     }
 
-    /// Accepts any case, with or without dashes and spaces, and the usual Crockford
-    /// confusions (O for 0, I and L for 1).
+    /// Any case, dashes and spaces optional; accepts Crockford confusions (O for 0, I/L for 1).
     pub fn parse(text: &str) -> Result<Self> {
         let text = text.trim();
         let body = text

@@ -4,7 +4,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** The RFC 6238 appendix B vectors (8 digits, 30 s). */
+/** RFC 6238 appendix B vectors (8 digits, 30 s). */
 class TotpTest {
     private fun ascii(text: String) = text.toByteArray(Charsets.US_ASCII)
     private val sha1 = Totp(ascii("12345678901234567890"), "HmacSHA1", 8, 30)
@@ -46,7 +46,7 @@ class TotpTest {
 
     @Test
     fun parsedFieldsFromThePhone() {
-        // "12345678901234567890" in base32, as the phone's library sends it.
+        // "12345678901234567890" in base32.
         val secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
         val made = Totp.of(secret, "SHA1", 8, 30)!!
         assertEquals("94287082", made.code(59_000))
@@ -62,12 +62,12 @@ class TotpTest {
     fun linkFieldsLikeThePhonesLibrary() {
         val secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
         fun read(vararg fields: Pair<String, String>) = Totp.fromQuery(mapOf("secret" to secret, *fields)::get)
-        // Absent: 6 digits every 30 s.
+        // Absent: 6 digits, 30 s.
         val plain = read()!!
         assertEquals(6, plain.digits)
         assertEquals(30, plain.period)
         assertEquals("94287082", read("digits" to "8")!!.code(59_000))
-        // There but not a number: refused (an older watch read it as the default).
+        // Present but not a number: refused.
         assertEquals(null, read("digits" to "eight"))
         assertEquals(null, read("digits" to ""))
         assertEquals(null, read("period" to "30s"))

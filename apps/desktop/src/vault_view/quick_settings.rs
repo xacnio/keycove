@@ -1,5 +1,4 @@
-//! Settings for quick search: on or off, the shortcut, recorded by pressing it, and where on the
-//! screen the window opens.
+//! Quick search settings: on/off, the shortcut (recorded by pressing it) and window position.
 
 use keycove_i18n::{t, tr};
 use super::VaultView;
@@ -11,7 +10,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, KeyDownEvent, SharedString, Window, div};
 use crate::theme::rgb;
 
-/// Registers `shortcut` with the system, or takes it away. Demo runs never touch the real one.
+/// Registers or unregisters `shortcut` system-wide. Demo runs never touch the real one.
 fn register(shortcut: Option<&Shortcut>) -> Result<(), String> {
     #[cfg(debug_assertions)]
     if crate::demo::enabled() {
@@ -37,8 +36,8 @@ impl VaultView {
         }
     }
 
-    /// Waits for the next key press. The current shortcut lets go meanwhile, or pressing it
-    /// would open quick search instead of reaching this page.
+    /// Waits for the next key press. The current shortcut is released meanwhile, or pressing it
+    /// would open quick search.
     fn record_shortcut(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let _ = register(None);
         self.settings_page.recording = true;
@@ -47,7 +46,6 @@ impl VaultView {
         cx.notify();
     }
 
-    /// Stops recording and puts back the shortcut in the settings.
     pub(super) fn stop_recording(&mut self, cx: &mut Context<Self>) {
         if !self.settings_page.recording {
             return;
@@ -86,7 +84,6 @@ impl VaultView {
                 self.set_setting(cx, |settings| settings.quick_shortcut = shortcut);
             }
             Err(error) => {
-                // Keep the one that worked.
                 if on {
                     let _ = register(Some(&self.settings.quick_shortcut));
                 }
@@ -96,7 +93,7 @@ impl VaultView {
         }
     }
 
-    /// The desktop's answer about the shortcut (Wayland) changes the page when it comes.
+    /// On Wayland the desktop answers about the shortcut later; updates the page then.
     pub(super) fn watch_system_keys(cx: &mut Context<Self>) {
         #[cfg(target_os = "linux")]
         {
@@ -115,14 +112,14 @@ impl VaultView {
         let _ = cx;
     }
 
-    /// Opens the desktop's own dialog for the keys, or asks again after a cancelled one.
+    /// Opens the desktop's shortcut dialog, or asks again after a cancelled one.
     fn change_system_keys(&mut self, failed: bool, cx: &mut Context<Self>) {
         let result = if failed { register(Some(&self.settings.quick_shortcut)) } else { configure_system_keys() };
         self.settings_page.shortcut_error = result.err().map(Into::into);
         cx.notify();
     }
 
-    /// Hidden where there is no system-wide shortcut (other Unix systems).
+    /// `None` where there is no system-wide shortcut (other Unix systems).
     pub(super) fn render_quick_settings(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !cfg!(any(windows, target_os = "macos", target_os = "linux")) {
             return None;
@@ -196,7 +193,7 @@ impl VaultView {
                         .cursor_pointer()
                         .child(toggle(on))
                         .child(
-                            // min_w_0: the description wraps instead of running past the card.
+                            // min_w_0 lets the description wrap instead of overflowing the card.
                             div()
                                 .flex_1()
                                 .min_w_0()
@@ -242,7 +239,7 @@ impl VaultView {
 }
 
 impl VaultView {
-    /// Auto-type's Enter after the login: on by default, kept on this device.
+    /// Enter after auto-type: on by default, per device.
     fn render_type_enter(&self, cx: &mut Context<Self>) -> AnyElement {
         let on = self.settings.quick_type_enter;
         theme::tabbable(div().id("quick-type-enter-toggle"))
@@ -272,8 +269,7 @@ impl VaultView {
             .into_any_element()
     }
 
-    /// Where the window opens: six cells laid out like the screen, the chosen one in the accent.
-    /// It counts from the next time the window opens.
+    /// Six cells laid out like the screen. Takes effect the next time the window opens.
     fn render_quick_position(&self, cx: &mut Context<Self>) -> AnyElement {
         let chosen = self.settings.quick_position;
         let cell = |position: Position| {
@@ -294,7 +290,6 @@ impl VaultView {
                 .on_click(cx.listener(move |this, _, _, cx| this.set_setting(cx, |settings| settings.quick_position = position)))
         };
         let row = |positions: &[Position]| div().flex().justify_between().children(positions.iter().map(|&position| cell(position)));
-        // A small screen: the top row at its top edge, the bottom row at its bottom.
         let screen = div()
             .id("quick-position")
             .w(px(96.))
@@ -326,7 +321,7 @@ impl VaultView {
     }
 }
 
-/// On Wayland the desktop, not Keycove, keeps the keys: what it made of them.
+/// On Wayland the desktop, not Keycove, owns the shortcut: its current binding.
 #[derive(Clone)]
 enum SystemKeys {
     Waiting,
@@ -391,8 +386,8 @@ fn note(color: u32, text: impl Into<SharedString>) -> AnyElement {
 }
 
 impl VaultView {
-    /// System, Turkish or English. Texts drawn from now on change at once; a few made earlier
-    /// (an open form's hints) follow after Keycove starts again.
+    /// System, Turkish or English. Most text updates at once; a few (an open form's hints) only
+    /// after a restart.
     fn set_language(&mut self, code: &'static str, window: &mut Window, cx: &mut Context<Self>) {
         self.set_setting(cx, |settings| settings.language = code.to_owned());
         keycove_i18n::set(self.settings.lang());

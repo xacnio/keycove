@@ -1,10 +1,7 @@
 <!DOCTYPE html>
 <!--
-  iCloud sign-in return page for Keycove (the CloudKit API token's "Sign In Callback").
-
-  Apple only accepts https callbacks for Production tokens, so Apple sends the browser here and this page hands the
-  sign-in straight on to the Keycove app waiting on this computer or phone (http://127.0.0.1:53682/cloudkit).
-  Nothing is stored or sent anywhere else: the page has no scripts from elsewhere, no analytics and no referrer.
+  CloudKit "Sign In Callback". Production tokens need an https callback, so this page forwards the
+  sign-in to the local app at http://127.0.0.1:53682/cloudkit. No external scripts, analytics or referrer.
 -->
 <html lang="en">
 <head>

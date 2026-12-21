@@ -1,5 +1,4 @@
-//! The main window's side of quick search: it listens for the shortcut, opens the small window
-//! and unlocks the vault when that window asks.
+//! Main window's side of quick search: listens for the shortcut and unlocks for the window.
 
 use super::{Keycove, Phase};
 use crate::global_key::{self, Pressed};
@@ -44,7 +43,6 @@ impl Keycove {
         let _ = global_key::apply(shortcut);
     }
 
-    /// Opens quick search, or closes it when it is already open.
     pub(super) fn toggle_quick(&mut self, press: Pressed, cx: &mut Context<Self>) {
         if let Some(open) = self.quick_window.take()
             && open.update(cx, |_, window, _| window.remove_window()).is_ok()
@@ -54,12 +52,12 @@ impl Keycove {
         let Some(asks) = self.quick_asks.clone() else {
             return;
         };
-        // Changed in the settings page, the open vault's settings are newer than this copy.
+        // The open vault's settings may be newer than this copy.
         let position = match &self.phase {
             Phase::Open(view) => view.read(cx).settings().quick_position,
             _ => self.settings.quick_position,
         };
-        // The new window draws at once and reads this entity, so it opens after this update.
+        // The new window reads this entity while drawing, so open it after this update.
         let root = cx.entity().downgrade();
         cx.defer(move |cx| {
             let opened = quick::open(root.clone(), asks, press, position, cx);
@@ -67,9 +65,7 @@ impl Keycove {
         });
     }
 
-    /// Demo: quick search as if the shortcut were pressed in a browser on GitHub (`quick`), in
-    /// Discord (`quick-app`), right after copying GitHub's username (`quick-pinned`), or while
-    /// the vault is locked (`quick-locked`).
+    /// Demo variants: `quick`, `quick-app`, `quick-pinned`, `quick-locked`.
     #[cfg(debug_assertions)]
     pub(super) fn demo_quick(&mut self, screen: &str, cx: &mut Context<Self>) {
         use keycove_core::apps::{Focus, Platform};
@@ -88,7 +84,6 @@ impl Keycove {
         self.toggle_quick(Pressed { focus: Some(focus), window: 0, monitor: None }, cx);
     }
 
-    /// The vault as quick search sees it.
     pub(crate) fn quick_vault(&self) -> quick::Vault {
         match &self.phase {
             Phase::Open(view) => quick::Vault::Open(view.clone()),

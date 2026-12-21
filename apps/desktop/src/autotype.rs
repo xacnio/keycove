@@ -1,16 +1,7 @@
-//! Auto-type: quick search types a login into the window that was in front when its shortcut was
-//! pressed, as KeePass does. Username, Tab, password, then Enter (a setting); a login with only
-//! one of the two types that one, and a 2FA-only item types its code.
-//!
-//! Only ever on the person's explicit action, once. Before anything is sent the target window
-//! must be the foreground one again and the person's keys (the modifiers, and Enter from
-//! Ctrl+Enter) let go; the foreground is checked again before every character, so nothing is
-//! typed into a window that took its place. Full-screen windows without a caption (most likely a
-//! game) and programs running as administrator (Windows drops input sent to them) are refused
-//! before quick search closes.
-//!
-//! Windows only: characters go through `SendInput` as Unicode (independent of the keyboard
-//! layout), Tab and Enter as virtual keys. Elsewhere the action is hidden.
+//! Auto-type into the window that was in front when the shortcut was pressed (Windows only).
+//! Explicit action only. The target must be in front again and the keys released; the foreground
+//! is rechecked before every character. Captionless full-screen and elevated targets are refused.
+//! Characters go through `SendInput` as Unicode, independent of the keyboard layout.
 
 #![cfg_attr(not(windows), allow(dead_code))]
 
@@ -18,10 +9,8 @@ use keycove_i18n::t;
 use std::time::Duration;
 use zeroize::Zeroizing;
 
-/// Whether this system can type into other programs.
 pub const SUPPORTED: bool = cfg!(windows);
 
-/// One thing to type.
 pub enum Step {
     Text(Zeroizing<String>),
     Tab,
@@ -39,8 +28,7 @@ impl std::fmt::Debug for Step {
     }
 }
 
-/// A login's sequence: the username, Tab and the password, then Enter when `enter` is set. An
-/// empty or missing value is left out with its Tab; with neither there is nothing to type.
+/// Empty values are skipped with their Tab; with neither there is nothing to type.
 pub fn login_steps(username: Option<Zeroizing<String>>, password: Option<Zeroizing<String>>, enter: bool) -> Vec<Step> {
     let username = username.filter(|text| !text.is_empty());
     let password = password.filter(|text| !text.is_empty());
@@ -60,7 +48,6 @@ pub fn login_steps(username: Option<Zeroizing<String>>, password: Option<Zeroizi
     steps
 }
 
-/// One value on its own (a 2FA code), then Enter when `enter` is set.
 pub fn field_steps(value: Zeroizing<String>, enter: bool) -> Vec<Step> {
     if value.is_empty() {
         return Vec::new();
@@ -72,8 +59,7 @@ pub fn field_steps(value: Zeroizing<String>, enter: bool) -> Vec<Step> {
     steps
 }
 
-/// The key events typing `c` takes: each UTF-16 unit pressed and let go (`true`: up). A
-/// character outside the Basic Multilingual Plane is its surrogate pair, high unit first.
+/// Each UTF-16 unit down then up (`true`: up); non-BMP chars as a surrogate pair, high first.
 pub fn char_events(c: char) -> ([(u16, bool); 4], usize) {
     let mut units = [0u16; 2];
     let units = c.encode_utf16(&mut units);
@@ -85,20 +71,17 @@ pub fn char_events(c: char) -> ([(u16, bool); 4], usize) {
     (events, units.len() * 2)
 }
 
-/// Why Keycove did not type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
-    /// No window was in front, or it was one of Keycove's own.
+    /// No window in front, or one of Keycove's own.
     NoWindow,
-    /// It covers its whole display and has no title bar: most likely a game.
+    /// Covers its display without a title bar: most likely a game.
     FullScreen,
-    /// It runs as administrator and Keycove does not: Windows would drop the keys.
+    /// Elevated while Keycove isn't: Windows would drop the keys.
     Elevated,
-    /// Another window came to the front.
     WindowChanged,
-    /// A key (Ctrl, Alt, Shift, Win or Enter) stayed down.
+    /// Ctrl, Alt, Shift, Win or Enter.
     KeysHeld,
-    /// Windows refused the keys.
     Blocked,
 }
 
@@ -115,16 +98,14 @@ impl Refusal {
     }
 }
 
-/// What is known of the target window before typing.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Facts {
-    /// A window still there, and not one of Keycove's.
+    /// Still exists and isn't one of Keycove's.
     pub other_window: bool,
     pub full_screen: bool,
     pub elevated_above_us: bool,
 }
 
-/// Whether to type into a window with these facts.
 pub fn verdict(facts: Facts) -> Result<(), Refusal> {
     if !facts.other_window {
         Err(Refusal::NoWindow)
@@ -137,36 +118,29 @@ pub fn verdict(facts: Facts) -> Result<(), Refusal> {
     }
 }
 
-/// A window `window` (left, top, right, bottom) that covers all of its `monitor`, has no title
-/// bar and is not merely maximized: an exclusive-looking full-screen window, most likely a game.
+/// Covers all of `monitor` (LTRB), no title bar, not merely maximized.
 pub fn looks_full_screen(window: [i32; 4], monitor: [i32; 4], caption: bool, maximized: bool) -> bool {
     let covers = window[0] <= monitor[0] && window[1] <= monitor[1] && window[2] >= monitor[2] && window[3] >= monitor[3];
     covers && !caption && !maximized
 }
 
-/// What Keycove could read of the target program's elevation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Elevation {
     Elevated,
     Normal,
-    /// Its token could not be opened: a program with more rights than Keycove.
+    /// Token couldn't be opened: more rights than Keycove.
     Denied,
-    /// Its process could not be asked at all.
     Unknown,
 }
 
-/// Whether Windows would drop keys sent to a program at `theirs` from Keycove (elevated or not).
-/// Unknown goes ahead: if Windows drops them, `SendInput` says so and typing stops.
+/// Unknown goes ahead: if Windows drops the keys, `SendInput` reports it and typing stops.
 pub fn above_us(ours_elevated: bool, theirs: Elevation) -> bool {
     !ours_elevated && matches!(theirs, Elevation::Elevated | Elevation::Denied)
 }
 
-/// How long the target has to come back to the front.
 pub const FOCUS_WAIT: Duration = Duration::from_millis(1000);
-/// How long the person has to let go of the shortcut's keys.
 pub const KEYS_WAIT: Duration = Duration::from_millis(2500);
 
-/// What waiting for the target says, `elapsed` after quick search closed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Wait {
     Go,
@@ -186,14 +160,12 @@ pub fn wait(elapsed: Duration, in_front: bool, keys_held: bool) -> Wait {
     }
 }
 
-/// Checks the window the shortcut was pressed in (`target`, a window handle) before quick search
-/// closes, so a refusal can show there.
+/// Runs before quick search closes so a refusal can show there.
 pub fn check(target: isize) -> Result<(), Refusal> {
     imp::check(target)
 }
 
-/// Waits for `target` to be in front and the keys to be let go, then types `steps`. Blocks for
-/// as long as that takes (a second or two): call it off the UI thread.
+/// Blocks for a second or two: call off the UI thread.
 pub fn run(target: isize, steps: &[Step]) -> Result<(), Refusal> {
     // A demo run never sends keys.
     #[cfg(debug_assertions)]
@@ -217,11 +189,10 @@ mod imp {
     };
     use windows::Win32::UI::WindowsAndMessaging::{GWL_STYLE, GetForegroundWindow, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsWindow, IsZoomed, WS_CAPTION};
 
-    /// Between polls of the foreground window.
     const POLL: Duration = Duration::from_millis(15);
-    /// After the target is back in front, for it to put the caret in its field again.
+    /// Lets the target put the caret back in its field.
     const SETTLE: Duration = Duration::from_millis(60);
-    /// Between characters, so slow programs keep up.
+    /// Slow programs keep up.
     const BETWEEN: Duration = Duration::from_millis(8);
 
     fn hwnd(target: isize) -> HWND {
@@ -233,7 +204,7 @@ mod imp {
             return Err(Refusal::NoWindow);
         }
         let window = hwnd(target);
-        // SAFETY: plain queries on a window handle; a stale one is refused by Windows.
+        // SAFETY: plain queries on a window handle; Windows refuses a stale one.
         let (exists, pid) = unsafe {
             let mut pid = 0u32;
             let exists = IsWindow(window).as_bool();
@@ -275,7 +246,7 @@ mod imp {
         }
     }
 
-    /// The elevation of process `pid`, or of Keycove's own (`None`).
+    /// `None` means Keycove's own.
     fn elevation(pid: Option<u32>) -> Elevation {
         // SAFETY: the handles opened here are closed before returning; the struct is sized as
         // Windows expects.
@@ -318,7 +289,7 @@ mod imp {
         unsafe { GetForegroundWindow() == window }
     }
 
-    /// Whether the person still holds a modifier, or Enter (from Ctrl+Enter).
+    /// Enter counts because of Ctrl+Enter.
     fn keys_held() -> bool {
         [VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN, VK_RETURN]
             .into_iter()
@@ -326,8 +297,7 @@ mod imp {
             .any(|key| unsafe { GetAsyncKeyState(i32::from(key.0)) } as u16 & 0x8000 != 0)
     }
 
-    /// Stops when another window came in front, or the person pressed a key that would turn the
-    /// characters into shortcuts.
+    /// Stops when another window comes in front or a key would turn characters into shortcuts.
     fn guard(window: HWND) -> Result<(), Refusal> {
         if !in_front(window) {
             Err(Refusal::WindowChanged)
@@ -363,7 +333,7 @@ mod imp {
                             *input = key(VIRTUAL_KEY(0), unit, KEYEVENTF_UNICODE, up);
                         }
                         let sent = send(&mut inputs[..count]);
-                        // The character's code stays in no buffer of Keycove's.
+                        // Don't leave the character in any buffer.
                         wipe(&mut inputs);
                         sent?;
                         std::thread::sleep(BETWEEN);
@@ -372,7 +342,7 @@ mod imp {
                 Step::Tab | Step::Enter => {
                     guard(window)?;
                     let virtual_key = if matches!(step, Step::Tab) { VK_TAB } else { VK_RETURN };
-                    // The scan code too, for programs that read it rather than the virtual key.
+                    // Scan code too, for programs that read it instead of the virtual key.
                     // SAFETY: plain query.
                     let scan = unsafe { MapVirtualKeyW(u32::from(virtual_key.0), MAPVK_VK_TO_VSC) } as u16;
                     let mut inputs = [key(virtual_key, scan, KEYBD_EVENT_FLAGS(0), false), key(virtual_key, scan, KEYBD_EVENT_FLAGS(0), true)];
@@ -392,10 +362,10 @@ mod imp {
         }
     }
 
-    /// Sends the events at once, so nothing comes between them; fewer taken than sent means
-    /// Windows refused them (an elevated window, or the secure desktop).
+    /// All in one call so nothing interleaves; a short count means Windows refused (elevated
+    /// window or secure desktop).
     fn send(inputs: &mut [INPUT]) -> Result<(), Refusal> {
-        // SAFETY: the slice holds initialised keyboard inputs of the size given.
+        // SAFETY: the slice holds initialised keyboard inputs of the given size.
         let sent = unsafe { SendInput(inputs, size_of::<INPUT>() as i32) };
         if sent as usize == inputs.len() { Ok(()) } else { Err(Refusal::Blocked) }
     }
@@ -475,7 +445,6 @@ mod tests {
         assert_eq!(&events[..count], &[(0x015F, false), (0x015F, true)]);
         let (events, count) = char_events('I');
         assert_eq!(&events[..count], &[(0x0049, false), (0x0049, true)]);
-        // A surrogate pair: both halves, high first, each pressed and let go.
         let (events, count) = char_events('𝄞');
         assert_eq!(&events[..count], &[(0xD834, false), (0xD834, true), (0xDD1E, false), (0xDD1E, true)]);
     }
@@ -487,7 +456,6 @@ mod tests {
         assert_eq!(verdict(Facts::default()), Err(Refusal::NoWindow));
         assert_eq!(verdict(Facts { full_screen: true, ..fine }), Err(Refusal::FullScreen));
         assert_eq!(verdict(Facts { elevated_above_us: true, ..fine }), Err(Refusal::Elevated));
-        // No window wins over what a gone window looked like.
         assert_eq!(verdict(Facts { other_window: false, full_screen: true, elevated_above_us: true }), Err(Refusal::NoWindow));
     }
 
@@ -495,13 +463,10 @@ mod tests {
     fn full_screen_means_the_whole_display_and_no_title_bar() {
         let screen = [0, 0, 1920, 1080];
         assert!(looks_full_screen([0, 0, 1920, 1080], screen, false, false));
-        // A borderless window spilling past the edges still covers it.
         assert!(looks_full_screen([-8, -8, 1928, 1088], screen, false, false));
         assert!(!looks_full_screen([0, 0, 1920, 1080], screen, true, false));
-        // Maximized with the taskbar hidden: an ordinary window.
         assert!(!looks_full_screen([0, 0, 1920, 1080], screen, false, true));
         assert!(!looks_full_screen([0, 0, 1920, 1040], screen, false, false));
-        // On a second display.
         assert!(looks_full_screen([1920, 0, 4480, 1440], [1920, 0, 4480, 1440], false, false));
         assert!(!looks_full_screen([0, 0, 1920, 1080], [1920, 0, 4480, 1440], false, false));
     }
@@ -525,7 +490,6 @@ mod tests {
         assert_eq!(wait(ms(999), false, false), Wait::Again);
         assert_eq!(wait(FOCUS_WAIT, false, false), Wait::Stop(Refusal::WindowChanged));
         assert_eq!(wait(FOCUS_WAIT, false, true), Wait::Stop(Refusal::WindowChanged));
-        // Ctrl still down after the window is back: a little longer to let go.
         assert_eq!(wait(ms(1500), true, true), Wait::Again);
         assert_eq!(wait(KEYS_WAIT, true, true), Wait::Stop(Refusal::KeysHeld));
         assert_eq!(wait(ms(3000), true, false), Wait::Go);

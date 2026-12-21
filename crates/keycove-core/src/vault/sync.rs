@@ -1,38 +1,15 @@
-//! Syncing a vault between devices through snapshots that hold nothing readable.
-//!
-//! Every device writes one snapshot of its whole vault: the item rows exactly as they are stored
-//! (already sealed), the deletion records, and the vault header. Any transport (a hidden Google
-//! Drive folder, a LAN peer) only ever carries these bytes.
+//! Vault sync through sealed snapshots: any transport only ever carries ciphertext.
 //!
 //! ```text
 //! "KCSNAP05" | vault id | device id | header len u32 | header | body sealed by vault key
-//! (the body holds the snapshot counter and the header-changed time, so neither leaks in the
-//! clear; versions 01–03 kept the counter in the envelope and the time in the header)
 //! ```
+//! v2 adds the protected section, v3 inline files, v4 moves the counter and header time into the
+//! body, v5 names file blobs (SHA-256) instead of carrying them. All are read; v4 is still written
+//! while some device can't read v5. The clear header (needed to derive the key) is bound into the
+//! body's context.
 //!
-//! Version 2 adds each item's protected overview and the protected section's header (with when
-//! it last changed) to the body. Version 3 adds the items' files (see [`super::files`]), sealed
-//! as they are stored. Versions 1 and 2 are still read; they carry no files, so merging them never
-//! removes one.
-//!
-//! Version 5 no longer carries the files' bytes: it names each file's blob (the file's sealed
-//! bytes exactly as stored, named by their SHA-256) with its size, and sync moves every blob once
-//! ([`UnlockedVault::blob_refs`], [`UnlockedVault::sealed_blob`], [`UnlockedVault::store_blob`]).
-//! A file a merged snapshot lists whose blob isn't here yet waits as *pending* (the item lists
-//! it, [`UnlockedVault::has_file`] says no) and this device's own version-5 snapshot keeps
-//! naming it. Version 4 (every file inline) is still written while an older device of the vault
-//! can't read version 5 ([`UnlockedVault::export_snapshot_as`]); everything from 1 to 5 is read.
-//! A version-4 snapshot from this build says it reads version 5 ([`MergeReport::reads`]) in one
-//! more file of the item no snapshot holds, which older builds skip: so two devices that both
-//! wrote version 4 for an older one move on to 5 together once it is gone or updated.
-//!
-//! The header stays outside the seal because a new device needs it to derive the vault key from
-//! the password and Secret Key; it is bound into the body's context, so it cannot be swapped.
-//!
-//! Merging is last writer wins per item (by `updated_at`, then revision, then bytes, so every
-//! device reaches the same result in any order). An item deleted on one device stays deleted
-//! unless another device changed it after the deletion. Each device counts its snapshots, and a
-//! counter lower than one already merged is refused as a rollback.
+//! Merge: last writer wins per item (`updated_at`, then revision, then bytes). A deletion wins
+//! unless the item changed after it. A device counter going back is refused as a rollback.
 
 use keycove_i18n::t;
 use super::{Header, SealedRow, UnlockedVault, Vault, connect, context, content_context, write_header};
@@ -51,15 +28,14 @@ const MAGIC_V3: &[u8; 8] = b"KCSNAP03";
 const MAGIC_V2: &[u8; 8] = b"KCSNAP02";
 const MAGIC_V1: &[u8; 8] = b"KCSNAP01";
 const MAX_BLOB: usize = 16 * 1024 * 1024;
-/// The file id that says, in a version-4 snapshot, which version its writer reads (one byte),
-/// filed under the item no snapshot holds (`super::prefs::SNAPSHOT_ITEM`) as older builds skip it.
+/// File id under `prefs::SNAPSHOT_ITEM` saying, in a v4 snapshot, which version the writer reads.
 const READS_FILE: [u8; 16] = *b"keycove-reads-01";
-/// The largest sealed file a blob may be: the largest file and the seal's overhead, with room.
+/// Largest file plus seal overhead, with room.
 const MAX_SEALED_FILE: usize = super::files::MAX_FILE_SIZE + 4096;
 
-/// The newest snapshot version, written once every device of the vault reads it.
+/// Written once every device of the vault reads it.
 pub const LATEST_VERSION: u8 = 5;
-/// The newest version that carries the files inline, which every older build reads.
+/// Newest version with inline files, readable by every older build.
 pub const INLINE_VERSION: u8 = 4;
 
 /// The version a snapshot was written in (1–5), from its first bytes.
@@ -74,8 +50,7 @@ pub fn snapshot_version(snapshot: &[u8]) -> Result<u8> {
     }
 }
 
-/// A blob's id: the SHA-256 of its bytes (a file's sealed bytes), 64 lowercase hex characters.
-/// It says nothing about the file inside.
+/// SHA-256 of a file's sealed bytes, 64 lowercase hex. Reveals nothing about the file.
 pub fn blob_sha256(sealed: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     hex(&Sha256::digest(sealed))
@@ -86,10 +61,8 @@ pub fn blob_sha256(sealed: &[u8]) -> String {
 pub struct BlobRef {
     /// [`blob_sha256`] of the file's sealed bytes.
     pub sha256: String,
-    /// The sealed bytes' length.
     pub size: u64,
-    /// Whether this device holds the bytes; false while they are still to come from another
-    /// device.
+    /// False while the bytes are still to come from another device.
     pub held: bool,
 }
 
@@ -108,7 +81,6 @@ impl DeviceId {
     }
 }
 
-/// What a merge changed.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct MergeReport {
     pub added: usize,
@@ -120,15 +92,11 @@ pub struct MergeReport {
     pub section_changed: bool,
     /// The snapshot was already merged (or is this device's own).
     pub unchanged: bool,
-    /// The vault's settings changed (`super::prefs`: the never-save sites, the generator's
-    /// history and templates).
+    /// The vault's synced settings (`super::prefs`) changed.
     pub prefs_changed: bool,
-    /// The blobs a version-5 snapshot names ([`BlobRef::sha256`]), also when it was already
-    /// merged; empty for older versions.
+    /// Blobs a v5 snapshot names, even if already merged; empty for older versions.
     pub blobs: Vec<String>,
-    /// The newest snapshot version its writer reads: 5 for a version-5 snapshot or a version-4
-    /// one from a build that reads 5, otherwise the snapshot's own version. 0 when it wasn't
-    /// opened (this device's own, or one already refused before opening).
+    /// Newest version the writer reads (5 for v5, or v4 from a build that reads 5). 0 when unopened.
     pub reads: u8,
 }
 
@@ -151,8 +119,7 @@ pub fn peek(snapshot: &[u8]) -> Result<SnapshotInfo> {
     Ok(parse(snapshot)?.info)
 }
 
-/// Whether the vault in this snapshot is protected by a Secret Key, so a joining device knows
-/// whether to ask for one. Readable without the password (it is in the cleartext header).
+/// Whether a joining device must ask for a Secret Key. Read from the cleartext header.
 pub fn snapshot_needs_secret_key(snapshot: &[u8]) -> Result<bool> {
     Ok(parse(snapshot)?.header.header.needs_secret_key)
 }
@@ -210,13 +177,11 @@ fn device_id(conn: &Connection) -> Result<DeviceId> {
 }
 
 impl Vault {
-    /// This device's sync identity.
     pub fn device_id(&self) -> Result<DeviceId> {
         device_id(&self.conn)
     }
 
-    /// Makes a new vault on this device from another device's snapshot. Needs the same password
-    /// and Secret Key as that device; nothing is written if they are wrong.
+    /// Needs the same password and Secret Key; nothing is written if they are wrong.
     pub fn join(
         path: &Path,
         snapshot: &[u8],
@@ -226,8 +191,7 @@ impl Vault {
         Self::join_opt(path, snapshot, password, Some(secret_key))
     }
 
-    /// As [`Self::join`], for a vault that may be password-only. A two-secret vault still needs its
-    /// Secret Key; a password-only vault ignores any key passed.
+    /// A two-secret vault needs its Secret Key; a password-only one ignores it.
     pub fn join_opt(
         path: &Path,
         snapshot: &[u8],
@@ -289,8 +253,7 @@ fn vault_files(path: &Path) -> [std::path::PathBuf; 3] {
     })
 }
 
-/// Where a vault taken over from another device is built before it takes the place of the one
-/// at `path`.
+/// Staging path for a vault replacing the one at `path`.
 fn incoming_path(path: &Path) -> std::path::PathBuf {
     path.with_extension("incoming")
 }
@@ -308,10 +271,8 @@ impl Vault {
         Ok(())
     }
 
-    /// First half of replacing the vault at `path` with another vault from its snapshot: checks
-    /// the password and Secret Key and builds the new vault next to `path`, which stays as it
-    /// is. Returns the new vault's key for [`Vault::finish_replacement`]. Wrong credentials leave
-    /// nothing behind.
+    /// Checks credentials and builds the replacement next to `path`, leaving it untouched.
+    /// Returns the key for [`Vault::finish_replacement`]. Wrong credentials leave nothing behind.
     pub fn stage_replacement(
         path: &Path,
         snapshot: &[u8],
@@ -321,8 +282,7 @@ impl Vault {
         Self::stage_replacement_opt(path, snapshot, password, Some(secret_key))
     }
 
-    /// Like [`Vault::stage_replacement`], but the Secret Key is optional: a password-only vault is
-    /// staged with the password alone (`secret_key` is `None`).
+    /// Secret Key optional, for password-only vaults.
     pub fn stage_replacement_opt(
         path: &Path,
         snapshot: &[u8],
@@ -338,8 +298,7 @@ impl Vault {
         Ok(key)
     }
 
-    /// Second half: once the caller has closed the vault at `path`, the staged vault takes its
-    /// place and opens with `vault_key`.
+    /// Once the caller has closed `path`, swaps the staged vault in and opens it with `vault_key`.
     pub fn finish_replacement(path: &Path, vault_key: keycove_crypto::Key) -> Result<UnlockedVault> {
         let incoming = incoming_path(path);
         if !incoming.exists() {
@@ -361,34 +320,29 @@ impl Vault {
 }
 
 impl UnlockedVault {
-    /// This device's sync identity.
     pub fn device_id(&self) -> Result<DeviceId> {
         device_id(&self.conn)
     }
 
-    /// Seals the whole vault into a snapshot for other devices, every file inline (version 4:
-    /// what every build reads, and what a backup keeps). Each call counts up, so other devices
-    /// can tell a newer snapshot from a replayed older one.
+    /// Version 4 with every file inline (readable by all builds, used for backups). Each call
+    /// bumps the counter so replays are detectable.
     pub fn export_snapshot(&mut self) -> Result<Vec<u8>> {
         Ok(self.export(INLINE_VERSION, true)?.0)
     }
 
-    /// A version-4 snapshot as builds from before version 5 wrote it: without saying it reads
-    /// version 5. For tests of devices running an older build.
+    /// A v4 snapshot without the "reads v5" marker, as older builds write it. For tests.
     #[doc(hidden)]
     pub fn export_snapshot_as_older_build(&mut self) -> Result<Vec<u8>> {
         Ok(self.export(INLINE_VERSION, false)?.0)
     }
 
-    /// The snapshot in `version`: [`INLINE_VERSION`] carries the files, [`LATEST_VERSION`]
-    /// names their blobs (see [`UnlockedVault::export_snapshot_v5`]).
+    /// [`INLINE_VERSION`] carries the files; [`LATEST_VERSION`] names their blobs.
     pub fn export_snapshot_as(&mut self, version: u8) -> Result<Vec<u8>> {
         Ok(self.export(version, true)?.0)
     }
 
-    /// A version-5 snapshot and the blobs it names: every file this device holds, and every one
-    /// still to come from another device (whose reference stays until the item drops it). The
-    /// blobs held here must be in the account before the snapshot is.
+    /// A v5 snapshot and the blobs it names, held or still pending. Upload the held blobs before
+    /// the snapshot.
     pub fn export_snapshot_v5(&mut self) -> Result<(Vec<u8>, Vec<BlobRef>)> {
         let (snapshot, refs) = self.export(LATEST_VERSION, true)?;
         Ok((snapshot, refs.iter().map(FileRef::blob_ref).collect()))
@@ -455,8 +409,7 @@ impl UnlockedVault {
                     files.push((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?, row.get::<_, Vec<u8>>(2)?));
                 }
             }
-            // The vault's settings ride as one more file, of an item no snapshot holds (see
-            // `super::prefs`): older builds skip it.
+            // Settings ride as a file of an item no snapshot holds; older builds skip it.
             if let Some(sealed) = super::prefs::load_sealed(&self.conn)? {
                 files.push((super::prefs::SNAPSHOT_FILE.to_vec(), super::prefs::SNAPSHOT_ITEM.as_bytes().to_vec(), sealed));
             }
@@ -500,8 +453,7 @@ impl UnlockedVault {
         Ok((out, refs))
     }
 
-    /// Changes whenever something other devices would need to hear about: an item added,
-    /// edited or deleted, or the password changed. Cheap enough to check every second.
+    /// Changes whenever other devices would need to hear about something. Cheap enough per second.
     pub fn sync_fingerprint(&self) -> [u8; 32] {
         use sha2::{Digest, Sha256};
         let mut items: Vec<_> = self
@@ -525,7 +477,6 @@ impl UnlockedVault {
         out
     }
 
-    /// Merges another device's snapshot into this vault.
     pub fn merge_snapshot(&mut self, snapshot: &[u8]) -> Result<MergeReport> {
         let parsed = parse(snapshot)?;
         if parsed.info.vault_id != self.header.vault_id {
@@ -566,7 +517,7 @@ impl UnlockedVault {
                 .and_then(|file| file.data.first().copied())
                 .map_or(parsed.version, |reads| reads.max(parsed.version))
         };
-        // Version 4 keeps the counter inside the body: the same rollback check, now after decrypting.
+        // From v4 the counter is inside the body: same rollback check, after decrypting.
         if parsed.version >= 4 {
             let counter = body.counter.unwrap_or(parsed.info.counter);
             if seen.is_some_and(|seen| counter < seen) {
@@ -588,7 +539,7 @@ impl UnlockedVault {
         let counter = body.counter.unwrap_or(parsed.info.counter);
         let changed_at = body.header_changed_at.unwrap_or(parsed.header.changed_at);
 
-        // A newer header (a password change elsewhere) must still wrap the key we hold.
+        // A newer header (password changed elsewhere) must still wrap the key held here.
         let header_is_newer = changed_at > header_changed_at(&self.conn)?;
         let new_header = if header_is_newer && !same_header(&parsed.header.header, &self.header) {
             let candidate = parsed.header.header.clone();
@@ -607,8 +558,7 @@ impl UnlockedVault {
             *slot = (*slot).max(*deleted_at);
         }
 
-        // A newer protected section (made, re-keyed or removed elsewhere) replaces ours. If its
-        // key is not the one held here, the section locks until its password is given.
+        // A newer section replaces ours; if its key differs, it locks until its password is given.
         let new_section = match &body.section {
             Some((changed_at, section)) if *changed_at > super::section::changed_at(&self.conn)? && *section != self.section => {
                 Some((*changed_at, section.clone()))
@@ -625,9 +575,7 @@ impl UnlockedVault {
             }
         }
 
-        // The other device's settings, merged entry by entry, then without the generator history
-        // that has expired (it may bring some, or a shorter time). One that doesn't open is left
-        // out: only settings, they never hold up the items.
+        // Merge settings, then prune expired history. Settings that don't open are skipped.
         let merged_prefs = body
             .files
             .iter()
@@ -668,8 +616,7 @@ impl UnlockedVault {
         for file in &body.refs {
             remote_files.entry(file.item).or_default().insert(file.id);
         }
-        // The items whose files follow the other device's: those it won, and those both hold
-        // alike (whose files this device may not have yet).
+        // Items whose files follow the remote: those it won, and those equal on both sides.
         let mut follow_remote = HashSet::new();
 
         let tx = self.conn.transaction()?;
@@ -738,8 +685,7 @@ impl UnlockedVault {
                 report.removed += 1;
             }
         }
-        // Files: the other device's set for the items that follow it (from version 3 on: older
-        // snapshots carry no files), and none for items that are gone.
+        // Files follow the remote for its items (v3+), and go with deleted items.
         if parsed.version >= 3 {
             for file in &new_files {
                 // Also a file still to come from elsewhere, whichever copy of its item won.
@@ -760,8 +706,7 @@ impl UnlockedVault {
                     )?;
                 }
             }
-            // The other device holds every file its copy of the item lists, so a file it lacks
-            // was removed there.
+            // The remote holds every file its item lists, so one it lacks was removed there.
             for id in &follow_remote {
                 let keep = remote_files.get(id);
                 let local: Vec<Vec<u8>> = {
@@ -838,8 +783,7 @@ impl UnlockedVault {
         Ok(out)
     }
 
-    /// Every file a version-5 snapshot of this vault names, by file id: those held here (their
-    /// blob ids worked out once and kept) and those still to come.
+    /// Every file a v5 snapshot names: held ones (blob ids cached) and pending ones.
     fn file_refs(&self) -> Result<Vec<FileRef>> {
         use sha2::{Digest, Sha256};
         let unknown: Vec<(Vec<u8>, Vec<u8>)> = {
@@ -887,14 +831,13 @@ impl UnlockedVault {
         Ok(out)
     }
 
-    /// The blobs this device's version-5 snapshot names: the files held here and those still to
-    /// come from other devices ([`BlobRef::held`]).
+    /// Blobs this device's v5 snapshot names, held or pending ([`BlobRef::held`]).
     pub fn blob_refs(&self) -> Result<Vec<BlobRef>> {
         Ok(self.file_refs()?.iter().map(FileRef::blob_ref).collect())
     }
 
-    /// The blob `sha256` names, the file's sealed bytes as kept here; `None` when no file here
-    /// has it. Call [`UnlockedVault::blob_refs`] first: it works the names out.
+    /// The sealed bytes named `sha256`, if held here.
+    /// Call [`UnlockedVault::blob_refs`] first: it computes the names.
     pub fn sealed_blob(&self, sha256: &str) -> Result<Option<Vec<u8>>> {
         let Some(sha) = parse_sha(sha256) else {
             return Ok(None);
@@ -907,13 +850,12 @@ impl UnlockedVault {
                 |row| row.get(0),
             )
             .optional()?;
-        // A kept name that no longer fits its bytes is no blob of theirs.
+        // A cached name that no longer matches its bytes is not that blob.
         Ok(data.filter(|data| blob_sha256(data) == sha256))
     }
 
-    /// Keeps a blob fetched from the account for the files still to come that name it. Refuses
-    /// bytes whose SHA-256 isn't `sha256`, or that don't open as the file they claim to be.
-    /// Whether any file wanted it.
+    /// Stores a fetched blob for the pending files naming it. Refuses bytes whose hash differs or
+    /// that don't open as the claimed file. Returns whether any file wanted it.
     pub fn store_blob(&mut self, sha256: &str, sealed: &[u8]) -> Result<bool> {
         let mismatch = || Error::Sync(t("a synced file doesn’t match its name"));
         let sha = parse_sha(sha256).ok_or_else(mismatch)?;
@@ -942,8 +884,7 @@ impl UnlockedVault {
                 self.conn.execute("DELETE FROM pending_files WHERE id = ?1", params![&file[..]])?;
                 continue;
             };
-            // A file of the protected section is kept as it came, like its item's inner layers;
-            // its name, inside a snapshot only the vault key seals, vouches for it.
+            // Protected-section files are kept as they came; the vault-key-sealed snapshot vouches.
             if !protected {
                 let damaged = || Error::Sync(t("the snapshot holds a damaged file"));
                 let item_key = open_key(&self.vault_key, &key, &self.item_key_context(item)).map_err(|_| damaged())?;
@@ -972,9 +913,7 @@ impl UnlockedVault {
         Ok(out)
     }
 
-    /// Opens a remote file with its item's key, so a damaged or foreign file is refused before
-    /// it is stored. A file of the protected section is kept as it came, like its item's inner
-    /// layers.
+    /// Refuses damaged or foreign files before storing. Protected-section files are kept as they came.
     fn check_file(&self, item: &RemoteItem, file: &RemoteFile) -> Result<()> {
         if item.row.protected_overview.is_some() {
             return Ok(());
@@ -985,13 +924,11 @@ impl UnlockedVault {
         Ok(())
     }
 
-    /// Opens a remote row's key, overview and details, so a damaged or foreign row is refused
-    /// before it is stored.
+    /// Refuses damaged or foreign rows before storing.
     fn check_row(&self, item: &RemoteItem) -> Result<Overview> {
         let damaged = || Error::Sync(t("the snapshot holds a damaged item"));
         if item.row.protected_overview.is_some() {
-            // In the protected section: the vault key opens the outer layers; the inner ones are
-            // kept as they came, inside a snapshot only a holder of the vault key could seal.
+            // Protected section: the vault key opens the outer layers; inner ones are kept as they came.
             if !self.protected_key_opens(item.id, &item.row.key) {
                 return Err(damaged());
             }
@@ -1037,8 +974,8 @@ fn load_tombstones(conn: &Connection) -> Result<Vec<(ItemId, i64)>> {
 }
 
 fn body_context(version: u8, info: &SnapshotInfo, header: &[u8]) -> Vec<u8> {
-    // Version 4 seals the counter inside the body, so it is no longer part of the context.
-    // Version 5's body reads differently, so its seal names it.
+    // From v4 the counter is inside the body, not the context. v5 parses differently, so its seal
+    // names the version.
     if version >= 5 {
         context("sync-snapshot-v5", &[info.vault_id.as_bytes(), info.device.as_bytes(), header])
     } else if version >= 4 {
@@ -1088,7 +1025,6 @@ struct RemoteFile {
     data: Vec<u8>,
 }
 
-/// A file a version-5 snapshot names: its blob's SHA-256 and size.
 struct FileRef {
     id: [u8; 16],
     item: ItemId,
@@ -1105,16 +1041,16 @@ impl FileRef {
 }
 
 struct Body {
-    /// Version 4 on: the counter and header-changed time, moved out of the cleartext envelope.
+    /// v4+: counter and header-changed time, moved out of the cleartext envelope.
     counter: Option<u64>,
     header_changed_at: Option<i64>,
     items: Vec<RemoteItem>,
-    /// The items' files (version 3 on; from version 5 on only the vault's settings).
+    /// v3+; from v5 only the vault's settings.
     files: Vec<RemoteFile>,
-    /// The files named by their blobs (version 5 on).
+    /// Files named by their blobs (v5+).
     refs: Vec<FileRef>,
     tombstones: Vec<(ItemId, i64)>,
-    /// When the sender's protected section last changed, and what it is (version 2 only).
+    /// When the sender's protected section last changed, and its header (v2+).
     section: Option<(i64, Option<super::section::SectionHeader>)>,
 }
 
@@ -1264,7 +1200,6 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// A blob id from its 64 lowercase hex characters.
 fn parse_sha(text: &str) -> Option<[u8; 32]> {
     if text.len() != 64 || !text.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) {
         return None;
@@ -1747,11 +1682,9 @@ mod tests {
         for _ in 0..40 {
             snap = a.export_snapshot().unwrap();
         }
-        // Magic says version 4, and the envelope no longer carries a u64 counter after the ids.
+        // Magic says version 4, and the envelope carries no u64 counter after the ids.
         assert_eq!(&snap[..8], b"KCSNAP04");
-        // The 20 bytes after the device id (where a small counter and its zero-padding would sit)
-        // must not be a readable low integer: in v4 they are the sealed body's header length and
-        // ciphertext, which look random.
+        // The bytes after the device id must not read as a small counter: in v4 they are sealed.
         let after_ids = &snap[40..60];
         assert!(after_ids.iter().any(|byte| *byte != 0), "nothing but zeros where the counter was");
         // The move does not change behaviour: the snapshot still merges, and a replay is refused.

@@ -1,7 +1,4 @@
-//! Site icons: whatever arrives (from the browser or the site) is decoded, shrunk to at most
-//! 64 px and stored as a fresh PNG in the login's sealed overview, so no file outside the vault
-//! tells which sites it holds. Formats that can carry scripts (SVG) are never accepted.
-//! The checks live in `keycove_drive::site_icon`; this draws the stored icons.
+//! Draws site icons. Stored re-encoded as small PNGs inside the sealed overview; SVG is refused.
 
 use crate::theme::{self, px};
 use base64::Engine;
@@ -13,11 +10,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// Decoding, shrinking, the size limits and how an icon sits in its tile are shared with the
-/// phones.
 pub use keycove_drive::site_icon::{IconLook as Look, from_browser, normalize};
 
-/// A decoded icon ready to draw.
 #[derive(Clone)]
 struct Loaded {
     image: Arc<Image>,
@@ -53,12 +47,11 @@ fn load(icon: &str) -> Option<Loaded> {
     })
 }
 
-/// How a stored icon is drawn (the extension's popup draws its own tile).
+/// The extension popup draws its own tile.
 pub fn look(icon: &str) -> Option<Look> {
     load(icon).map(|loaded| loaded.look)
 }
 
-/// The icon in a rounded tile of `size`, or None when there is no usable icon.
 pub fn tile(icon: &str, size: f32) -> Option<AnyElement> {
     let loaded = load(icon)?;
     let radius = px(size * 0.25);

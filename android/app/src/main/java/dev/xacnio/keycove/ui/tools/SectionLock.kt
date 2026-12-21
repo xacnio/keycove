@@ -30,14 +30,12 @@ import javax.crypto.spec.OAEPParameterSpec
 import javax.crypto.spec.PSource
 
 /**
- * The protected section's own lock on this phone: its key sealed for fingerprint unlock (a
- * Keystore RSA pair of its own, apart from the vault's, like [dev.xacnio.keycove.Keys]: sealing
- * needs no fingerprint, opening does, and new fingerprints kill it), and the timer that locks the
- * section again after a while.
+ * Protected section lock: its own Keystore RSA pair, apart from the vault's. Sealing needs no
+ * biometric, opening does, new enrolments invalidate it. Also the idle relock timer.
  */
 internal object SectionLock {
     private const val STORE = "AndroidKeyStore"
-    /** The first profile's alias; the others' are named after it (Profiles.scoped). */
+    /** First profile's alias; the others derive from it (Profiles.scoped). */
     const val ALIAS = "keycove.section.rsa"
     private const val RSA = "RSA/ECB/OAEPWithSHA-256AndMGF1Padding"
     private val OAEP = OAEPParameterSpec("SHA-256", "MGF1", MGF1ParameterSpec.SHA1, PSource.PSpecified.DEFAULT)
@@ -55,7 +53,7 @@ internal object SectionLock {
 
     // ---- Fingerprint ----
 
-    /** The person turned fingerprint unlock on for the section (kept across a stale key). */
+    /** User wants biometric unlock; survives an invalidated key. */
     var wanted: Boolean
         get() = prefs().getBoolean(WANTED, false)
         set(value) {
@@ -63,7 +61,6 @@ internal object SectionLock {
             if (!value) clear()
         }
 
-    /** Whether a sealed section key for this vault is waiting behind the fingerprint. */
     fun ready(vaultId: String?): Boolean = try {
         wanted && vaultId != null && prefs().getString(VAULT, null) == vaultId &&
             prefs().contains(SEALED) && keyStore().containsAlias(alias)
@@ -94,7 +91,7 @@ internal object SectionLock {
         null
     }
 
-    /** Seals [key] with the public half, without asking; wipes [key]. */
+    /** Seals [key] with the public half (no prompt), then wipes [key]. */
     fun seal(key: ByteArray, vaultId: String) {
         try {
             if (keyStore().containsAlias(alias) && privateCipher() == null) keyStore().deleteEntry(alias)
@@ -109,7 +106,7 @@ internal object SectionLock {
         }
     }
 
-    /** A cipher to open the section key with; null (and forgotten) when the fingerprints changed. */
+    /** Null, and the key is forgotten, when enrolments changed. */
     fun opener(): Cipher? {
         if (!prefs().contains(SEALED)) return null
         return try {
@@ -124,7 +121,7 @@ internal object SectionLock {
 
     fun open(cipher: Cipher): ByteArray = cipher.doFinal(Base64.decode(prefs().getString(SEALED, null), Base64.NO_WRAP))
 
-    /** Forgets the sealed key (the wish to use the fingerprint stays). */
+    /** Forgets the sealed key; the preference stays. */
     fun clear() {
         prefs().edit().remove(SEALED).remove(VAULT).apply()
         try {
@@ -133,7 +130,7 @@ internal object SectionLock {
         }
     }
 
-    /** Asks for a strong biometric to use [cipher]. [onFallback] gets null when dismissed. */
+    /** Strong biometric for [cipher]; [onFallback] gets null when dismissed. */
     fun prompt(
         activity: FragmentActivity,
         title: String,
@@ -176,15 +173,15 @@ internal object SectionLock {
     private val handler = Handler(Looper.getMainLooper())
     private val lockLater = Runnable { check() }
 
-    /** When the open section was last used ([SystemClock.elapsedRealtime], deep sleep included). */
+    /** Last use, by [SystemClock.elapsedRealtime] (counts deep sleep). */
     private var lastUse = SystemClock.elapsedRealtime()
 
     private val _changes = MutableStateFlow(0)
 
-    /** Goes up whenever the section was locked here, for screens showing its state. */
+    /** Bumps whenever the section locks here. */
     val changes: StateFlow<Int> = _changes
 
-    /** Minutes the open section stays open without use; 0 locks it only with the vault. The default and choices are the library's. */
+    /** Idle minutes before relock; 0 = only with the vault. Default and choices: the library's. */
     var minutes: Int
         get() = prefs().getInt(MINUTES, Session.defaults.sectionLockMinutes.toInt())
         set(value) {
@@ -192,7 +189,6 @@ internal object SectionLock {
             touch()
         }
 
-    /** The section was used: its lock timer starts again. */
     fun touch() {
         lastUse = SystemClock.elapsedRealtime()
         handler.removeCallbacks(lockLater)
@@ -200,7 +196,7 @@ internal object SectionLock {
         if (minutes > 0) handler.postDelayed(lockLater, minutes * 60_000L)
     }
 
-    /** Locks once unused for the chosen time (the library's rule); a timer late after deep sleep still counts the real time. */
+    /** Locks after the idle time; a timer late from deep sleep still counts real time. */
     fun check() {
         handler.removeCallbacks(lockLater)
         val minutes = minutes
@@ -221,7 +217,7 @@ internal object SectionLock {
                 Session.reload(quiet = true)
             }
         } catch (_: KeycoveException) {
-            // The vault itself is locked: so is the section.
+            // The vault is locked, so is the section.
         }
         _changes.value++
     }

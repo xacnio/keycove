@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Profiles: separate vaults on one device (all platforms share these). -->
+<!-- Profiles: separate vaults on one device (shared by all platforms). -->
 <resources>
     <string name="profiles">Profiller</string>
     <string name="profile">Profil</string>

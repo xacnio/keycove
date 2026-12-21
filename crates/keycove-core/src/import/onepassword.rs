@@ -1,18 +1,5 @@
-//! 1Password unencrypted exports (`.1pux`), as described in 1Password's "1PUX format" page.
-//!
-//! The file is a ZIP holding `export.attributes`, `export.data` (JSON: accounts → vaults →
-//! items) and `files/` with attachments and documents, each named after its document id
-//! (`<documentId>__<file name>`). An item has a `categoryUuid` (001 login, 002 credit card,
-//! 003 secure note, 004 identity, 005 password, 006 document, 100 software licence, 102
-//! database, 109 wireless router, 110 server, 112 API credential, 114 SSH key, …), an
-//! `overview` (title, urls, tags), `details` (`loginFields`, `notesPlain`, `password`,
-//! `passwordHistory`, `documentAttributes` and `sections` of fields whose `value` is an object
-//! naming its type: `{"concealed": "…"}`, `{"totp": "…"}`, `{"monthYear": 202512}`…).
-//!
-//! Every item is kept, whatever its category: fields Keycove has no place for become custom
-//! fields. Archived items go to the archive; items in the trash (a
-//! `state` of `trashed` or `deleted`, which 1Password normally leaves out of exports) are
-//! skipped and counted.
+//! 1Password `.1pux` exports (a ZIP with `export.data` JSON and `files/<documentId>__<name>`).
+//! Every category is kept; unknown fields become custom fields. Trashed items are skipped.
 
 use super::loose::Loose;
 use super::{Format, Imported, ImportedFile, OpenError, card_subtitle, date_text, field, totp_from};
@@ -26,10 +13,9 @@ use std::collections::HashMap;
 use std::io::{Cursor, Read};
 use zeroize::Zeroizing;
 
-/// The export's JSON is text; anything larger than this is not a real export.
+/// Larger than this is not a real export.
 const MAX_DATA: u64 = 512 * 1024 * 1024;
 
-/// Whether `bytes` is a ZIP with an `export.data` in it.
 pub(super) fn is_export(bytes: &[u8]) -> bool {
     bytes.starts_with(b"PK\x03\x04")
         && zip::ZipArchive::new(Cursor::new(bytes)).is_ok_and(|archive| archive.index_for_name("export.data").is_some())
@@ -110,7 +96,7 @@ pub(super) fn read(bytes: &[u8]) -> Result<Imported, OpenError> {
     Ok(out)
 }
 
-/// A file's bytes from the archive, if it is there, readable and small enough.
+/// `None` if missing, unreadable or too large.
 fn document(archive: &mut zip::ZipArchive<Cursor<&[u8]>>, index: Option<usize>) -> Option<SecretBytes> {
     let entry = archive.by_index(index?).ok()?;
     if entry.size() > MAX_FILE_SIZE as u64 {
@@ -121,7 +107,6 @@ fn document(archive: &mut zip::ZipArchive<Cursor<&[u8]>>, index: Option<usize>) 
     (bytes.len() <= MAX_FILE_SIZE).then(|| SecretBytes::from_slice(&bytes))
 }
 
-/// One section field, read.
 struct Field {
     id: String,
     title: String,
@@ -130,7 +115,7 @@ struct Field {
     used: bool,
 }
 
-/// The item, and the attachments (document id, file name) it wants.
+/// Also returns the attachments it wants: (document id, file name).
 fn read_item(item: &Loose) -> (Overview, Details, Vec<(String, String)>) {
     let overview_doc = item.get("overview").unwrap_or(&Loose::Null);
     let details_doc = item.get("details").unwrap_or(&Loose::Null);

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The app icon (Violet) for autofill suggestions: the mark in the accent's gradient on a dark tile. -->
+<!-- Violet app icon for inline autofill suggestions. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt"
     android:width="24dp"

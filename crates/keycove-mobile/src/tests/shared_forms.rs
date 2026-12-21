@@ -1,6 +1,3 @@
-//! The editor, "save this login?", the password rules and the small shared rules, through the
-//! phones' API: what used to be copied per app and is now the core's.
-
 use super::serial;
 use crate::*;
 use crate::organize::{site_sorts, sort_site_items};
@@ -29,7 +26,7 @@ fn unknown() -> Extra {
     extra
 }
 
-/// Adds an item as an import or a newer app would, with what the form doesn't show.
+/// Adds an item the way an import or newer app would, with data the form doesn't show.
 fn add(overview: Overview, details: &Details) -> String {
     with_vault(|vault| Ok(vault.add(overview, details)?.to_string())).unwrap()
 }
@@ -44,7 +41,7 @@ fn saving_a_form_keeps_what_it_does_not_show() {
     let _serial = serial();
     let dir = fresh_vault("forms");
 
-    // An identity with a birth date, an ID number and values of another app.
+    // An identity with values from another app.
     let mut overview = Overview::new(ItemKind::Identity, "Me");
     overview.extra = unknown();
     let identity = Identity {
@@ -225,7 +222,6 @@ fn new_passwords_follow_the_rules() {
 
 #[test]
 fn the_small_shared_rules() {
-    // Locking.
     let policy = LockPolicy { idle_minutes: 5, leave_seconds: 60, with_screen: false };
     assert!(!should_lock(policy, LockEvent::Idle { seconds: 299 }));
     assert!(should_lock(policy, LockEvent::Idle { seconds: 300 }));
@@ -238,7 +234,6 @@ fn the_small_shared_rules() {
     let defaults = settings_defaults();
     assert_eq!((defaults.section_lock_minutes, defaults.section_lock_choices), (5, vec![0, 1, 5, 15, 60]));
 
-    // Files.
     assert_eq!(file_kind("scan.PDF".into(), vec![]), "pdf");
     assert_eq!(file_kind("notes".into(), b"plain text\n".to_vec()), "text");
     assert_eq!(file_kind("blob".into(), vec![0, 1, 2]), "other");

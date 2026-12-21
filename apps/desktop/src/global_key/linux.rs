@@ -1,13 +1,6 @@
-//! Quick search's shortcut on Linux.
-//!
-//! On Wayland no program may watch the keyboard, so the shortcut goes through the desktop
-//! portal's GlobalShortcuts (GNOME 48 and later, KDE Plasma, Hyprland): Keycove suggests its keys,
-//! the desktop asks the person to confirm them, keeps them in its own keyboard settings and
-//! tells Keycove when they are pressed. The desktop has the last word on the keys, so
-//! [`status`] reports what it actually bound. Which window was in front is not shared there.
-//!
-//! On X11 the keys are grabbed on the root window with `XGrabKey`, and the window in front is
-//! read from `_NET_ACTIVE_WINDOW`.
+//! Linux shortcut. Wayland goes through the GlobalShortcuts portal, where the desktop has the
+//! last word on the keys ([`status`]) and doesn't share the focused window. X11 uses `XGrabKey`
+//! on the root window and `_NET_ACTIVE_WINDOW`.
 
 use super::{Pressed, Shortcut};
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
@@ -15,24 +8,21 @@ use keycove_core::apps::Focus;
 use keycove_i18n::t;
 use std::sync::Mutex;
 
-/// What the desktop made of the shortcut, on Wayland. X11 grabs the keys as asked and stays
-/// [`Status::Off`].
+/// Wayland only; X11 grabs the keys as asked and stays [`Status::Off`].
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Status {
     #[default]
     Off,
-    /// The desktop's dialog is asking the person to confirm the keys.
     Waiting,
-    /// Bound: the keys as the desktop describes them ("Ctrl+Alt+X"), empty when it assigned none.
+    /// As the desktop describes them ("Ctrl+Alt+X"); empty when it assigned none.
     Bound(String),
-    /// The person cancelled the dialog, or the desktop refused.
+    /// Cancelled by the user or refused by the desktop.
     Failed(String),
 }
 
 static STATUS: Mutex<Status> = Mutex::new(Status::Off);
 static WATCHERS: Mutex<Vec<UnboundedSender<()>>> = Mutex::new(Vec::new());
 
-/// The shortcut as the desktop has it (Wayland).
 pub fn status() -> Status {
     STATUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
 }
@@ -42,33 +32,32 @@ fn set_status(status: Status) {
     WATCHERS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).retain(|watcher| watcher.unbounded_send(()).is_ok());
 }
 
-/// A message whenever [`status`] changes.
 pub fn watch() -> UnboundedReceiver<()> {
     let (sender, receiver) = unbounded();
     WATCHERS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(sender);
     receiver
 }
 
-/// The desktop, not Keycove, decides the keys: a Wayland session.
+/// Wayland: the desktop decides the keys.
 pub fn system_keys() -> bool {
     std::env::var_os("WAYLAND_DISPLAY").is_some_and(|display| !display.is_empty())
 }
 
-/// Held only to be dropped: dropping it lets the shortcut go.
+/// Held only to be dropped: dropping it releases the shortcut.
 #[allow(dead_code)]
 pub enum Handle {
     Portal(portal::Session),
     X11(x11::Grab),
 }
 
-/// Ctrl+Alt is not AltGr on Linux: AltGr is a key of its own there.
+/// AltGr is its own key on Linux.
 pub fn altgr_char(_: &str, _: bool) -> Option<char> {
     None
 }
 
 pub fn register(shortcut: &Shortcut, sender: UnboundedSender<Pressed>) -> Result<Handle, String> {
     if system_keys() {
-        // Kept for the settings page too: the start-up registration has no one to tell.
+        // Also for the settings page: the start-up registration has no one to tell.
         return portal::register(shortcut, sender).map(Handle::Portal).inspect_err(|error| set_status(Status::Failed(error.clone())));
     }
     if std::env::var_os("DISPLAY").is_some() {
@@ -77,7 +66,7 @@ pub fn register(shortcut: &Shortcut, sender: UnboundedSender<Pressed>) -> Result
     Err(t("Quick search shortcuts aren’t available on this system yet.").into())
 }
 
-/// Opens the desktop's own place for changing the shortcut (Wayland, portal version 2).
+/// Wayland, portal version 2.
 pub fn configure() -> Result<(), String> {
     portal::configure()
 }
@@ -92,17 +81,15 @@ pub fn restore(window: isize) {
     }
 }
 
-/// Before quick search's X11 window first shows: GPUI makes pop-ups notifications, which window
-/// managers never give the keyboard; a dialog that stays on top and out of the taskbar gets it.
+/// GPUI makes pop-ups notifications, which never get the keyboard; a dialog kept on top and
+/// out of the taskbar does.
 pub fn prepare_x11(window: u32) {
     x11::make_dialog(window);
 }
 
-/// Brings one of Keycove's own X11 windows (quick search) to the front. GPUI's own request is
-/// refused by window managers that prevent focus stealing while another program is in front.
+/// GPUI's own request is refused by window managers that prevent focus stealing.
 pub fn activate_x11(window: u32) {
-    // The window manager ignores the request until it has taken the new window on: wait for it
-    // to show, off the UI thread.
+    // The WM ignores the request until it has mapped the window: wait off the UI thread.
     std::thread::spawn(move || {
         x11::wait_until_shown(window);
         x11::activate(window);
@@ -123,17 +110,15 @@ mod portal {
     const PATH: &str = "/org/freedesktop/portal/desktop";
     const SHORTCUTS: &str = "org.freedesktop.portal.GlobalShortcuts";
     const ID: &str = "quick-search";
-    /// keycove.desktop: the portal finds the app, its name and icon by it. It is also the
-    /// Wayland app id the windows carry (see main.rs).
+    /// keycove.desktop: the portal finds name and icon by it. Also the Wayland app id (main.rs).
     const APP_ID: &str = "keycove";
 
-    /// The session that holds the shortcut, closed on drop.
+    /// Closed on drop.
     pub struct Session {
         bus: Connection,
         path: OwnedObjectPath,
     }
 
-    /// The live session, for [`configure`].
     static ACTIVE: Mutex<Option<(Connection, OwnedObjectPath)>> = Mutex::new(None);
 
     impl Drop for Session {
@@ -145,7 +130,7 @@ mod portal {
         }
     }
 
-    /// The shortcuts spec's trigger: "CTRL+ALT+x", with xkb's key names.
+    /// "CTRL+ALT+x", with xkb key names.
     fn trigger(shortcut: &Shortcut) -> String {
         let mut parts = Vec::new();
         for (on, name) in [(shortcut.ctrl, "CTRL"), (shortcut.alt, "ALT"), (shortcut.shift, "SHIFT"), (shortcut.win, "LOGO")] {
@@ -163,7 +148,6 @@ mod portal {
         format!("keycove{}_{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed))
     }
 
-    /// Where the portal puts a request or session made with `token`.
     fn handle_path(bus: &Connection, kind: &str, token: &str) -> String {
         let sender = bus.unique_name().map(|name| name.trim_start_matches(':').replace('.', "_")).unwrap_or_default();
         format!("{PATH}/{kind}/{sender}/{token}")
@@ -177,7 +161,7 @@ mod portal {
             .spawn(move || {
                 if let Err(error) = listen(&preferred, &sender, &ready) {
                     eprintln!("keycove: global shortcut: {error}");
-                    // Before the session stood, the caller still waits for this.
+                    // The session isn't up yet, so the caller still waits for this.
                     let _ = ready.send(Err(error));
                 }
             })
@@ -193,12 +177,12 @@ mod portal {
         let Some((bus, path)) = active else {
             return Err(t("Turn the shortcut on first.").into());
         };
-        // GNOME's Settings drops ConfigureShortcuts from an app id without a dot ("keycove"),
-        // without an error; its page for the app has the same shortcut editor.
+        // GNOME Settings silently drops ConfigureShortcuts for a dotless app id ("keycove"); its
+        // per-app page has the same editor.
         let gnome = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|desktop| desktop.split(':').any(|name| name.eq_ignore_ascii_case("GNOME")));
         if gnome && !APP_ID.contains('.') {
             return std::process::Command::new("gnome-control-center").args(["applications", APP_ID]).spawn().map(|mut settings| {
-                // Reaped when it closes, so it leaves no zombie behind.
+                // Reaped on close to avoid a zombie.
                 std::thread::spawn(move || settings.wait());
             }).map_err(|error| {
                 eprintln!("keycove: gnome-control-center: {error}");
@@ -214,7 +198,6 @@ mod portal {
             })
     }
 
-    /// A variant's content: the portal's dictionaries hold their values as variants.
     fn inner<'a>(value: &'a Value<'a>) -> &'a Value<'a> {
         match value {
             Value::Value(boxed) => inner(boxed),
@@ -222,8 +205,7 @@ mod portal {
         }
     }
 
-    /// The trigger the portal reports for quick search in a list of shortcuts, a(sa{sv}), as
-    /// "Ctrl+Alt+X". Empty when the person left it without keys.
+    /// a(sa{sv}) to "Ctrl+Alt+X". Empty when the user left it without keys.
     fn bound_keys(shortcuts: &Value) -> Option<String> {
         let Value::Array(list) = inner(shortcuts) else {
             return None;
@@ -246,11 +228,10 @@ mod portal {
         })
     }
 
-    /// GNOME describes the keys as "Press <Control><Alt>x", in the desktop's language; KDE as
-    /// "Ctrl+Alt+X". Both come out as "Ctrl+Alt+X".
+    /// GNOME says "Press <Control><Alt>x" (localized), KDE "Ctrl+Alt+X". Both become "Ctrl+Alt+X".
     fn readable(description: &str) -> String {
         let Some(start) = description.find('<') else {
-            // No accelerator: drop a "Press:"-like lead-in, keep the rest.
+            // No accelerator: drop a "Press:"-like lead-in.
             return description.rsplit(": ").next().unwrap_or(description).trim().to_owned();
         };
         let mut rest = &description[start..];
@@ -280,7 +261,6 @@ mod portal {
         parts.join("+")
     }
 
-    /// Waits for the Response of the request at `path`: its code and results.
     fn response(messages: &mut MessageIterator, path: &str) -> Result<(u32, HashMap<String, OwnedValue>), String> {
         for message in messages.by_ref() {
             let message = message.map_err(|error| error.to_string())?;
@@ -292,12 +272,11 @@ mod portal {
         Err("the portal connection closed".into())
     }
 
-    /// Opens the session, binds the shortcut and passes on its presses until the session closes.
-    /// Errors before the session stands go to `ready` through the caller.
+    /// Runs until the session closes. Errors before the session is up go to `ready`.
     fn listen(preferred: &str, sender: &UnboundedSender<Pressed>, ready: &std::sync::mpsc::Sender<Result<Session, String>>) -> Result<(), String> {
         let unavailable = || -> String { t("Your desktop doesn’t let apps set shortcuts, so quick search can’t have one here.").into() };
         let bus = Connection::session().map_err(|error| error.to_string())?;
-        // A program outside Flatpak tells the portal which app it is, before any other call.
+        // Outside Flatpak the app must register with the portal before any other call.
         if let Err(error) = bus.call_method(Some(DESKTOP), PATH, Some("org.freedesktop.host.portal.Registry"), "Register", &(APP_ID, HashMap::<&str, Value>::new())) {
             eprintln!("keycove: portal Register: {error}");
         }
@@ -439,14 +418,13 @@ mod x11 {
     use std::sync::atomic::{AtomicU32, Ordering};
     use x11rb::rust_connection::RustConnection;
 
-    /// The server time of the last press: window managers take a request to bring a window
-    /// forward with it as one the person made.
+    /// Server time of the last press: window managers treat a raise with it as user-initiated.
     static LAST_PRESS: AtomicU32 = AtomicU32::new(0);
 
-    /// The grab, released by the thread that waits for presses once told to stop.
+    /// Released by the press thread once told to stop.
     pub struct Grab {
         conn: Arc<RustConnection>,
-        /// An unmapped window of our own that the stop message goes to.
+        /// An unmapped window of our own that receives the stop message.
         wake: Window,
     }
 
@@ -462,7 +440,7 @@ mod x11 {
     const SUPER_L: u32 = 0xffeb;
     const SUPER_R: u32 = 0xffec;
 
-    /// The keysym of Keycove's key name: lowercase letters, digits, space.
+    /// Lowercase letters, digits, space.
     fn keysym(key: &str) -> Option<u32> {
         match key {
             "Space" => Some(0x20),
@@ -488,7 +466,7 @@ mod x11 {
             Some(Self { min, per_code: reply.keysyms_per_keycode as usize, syms: reply.keysyms })
         }
 
-        /// Every keycode whose first two keysyms (plain, Shift) include `sym`.
+        /// Keycodes whose first two keysyms (plain, Shift) include `sym`.
         fn codes(&self, sym: u32) -> Vec<u8> {
             if self.per_code == 0 {
                 return Vec::new();
@@ -503,7 +481,7 @@ mod x11 {
         }
     }
 
-    /// The modifier bit that holds a key with one of `syms` (NumLock is usually Mod2, Super Mod4).
+    /// NumLock is usually Mod2, Super Mod4.
     fn modifier_of(conn: &RustConnection, keyboard: &Keyboard, syms: &[u32], fallback: u16) -> u16 {
         let codes: Vec<u8> = syms.iter().flat_map(|&sym| keyboard.codes(sym)).collect();
         let Some(map) = conn.get_modifier_mapping().ok().and_then(|cookie| cookie.reply().ok()) else {
@@ -545,7 +523,7 @@ mod x11 {
         if modifiers == 0 {
             return Err(t("At least one modifier key is required.").into());
         }
-        // The same keys with Caps Lock or Num Lock on are other combinations to X.
+        // Caps Lock and Num Lock make other combinations to X.
         let lock = u16::from(ModMask::LOCK);
         let variants = [0, lock, num_lock, lock | num_lock].map(|extra| modifiers | extra);
         let mut grabbed = Vec::new();
@@ -587,7 +565,7 @@ mod x11 {
 
     fn listen(conn: &RustConnection, root: Window, wake: Window, codes: &[u8], variants: &[u16], sender: &UnboundedSender<Pressed>) {
         let relevant = variants.iter().fold(0u16, |all, mask| all | mask);
-        // Holding the keys repeats them as release + press at the same moment: not a new press.
+        // Key repeat sends release + press at the same time: not a new press.
         let mut released: Option<(u8, u32)> = None;
         while let Ok(event) = conn.wait_for_event() {
             match event {
@@ -628,8 +606,7 @@ mod x11 {
         Some(u32::from_ne_bytes(value.get(..4)?.try_into().ok()?))
     }
 
-    /// A window as a Focus: WM_CLASS's class in lower case ("firefox", "google-chrome") and its
-    /// title. Keycove's own windows give none.
+    /// WM_CLASS class in lower case ("firefox") and the title. Keycove's own windows give none.
     fn describe(conn: &RustConnection, window: Window) -> Option<Focus> {
         if window == 0 {
             return None;
@@ -679,7 +656,6 @@ mod x11 {
         found
     }
 
-    /// Asks the window manager to bring the window back to the front.
     pub fn restore(window: isize) {
         if let Ok(window) = u32::try_from(window) {
             activate(window);
@@ -703,7 +679,6 @@ mod x11 {
         let _ = conn.flush();
     }
 
-    /// Waits up to a second for `window` to be on screen.
     pub fn wait_until_shown(window: u32) {
         let Ok((conn, _)) = x11rb::connect(None) else {
             return;
@@ -729,7 +704,7 @@ mod x11 {
         let Some(active) = atom(&conn, "_NET_ACTIVE_WINDOW") else {
             return;
         };
-        // 2: the request comes from a pager-like tool, which window managers honour.
+        // 2: source is a pager, which window managers honour.
         let message = ClientMessageEvent::new(32, window, active, [2, LAST_PRESS.load(Ordering::Relaxed), 0, 0, 0]);
         let _ = conn.send_event(false, root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, message);
         let _ = conn.flush();

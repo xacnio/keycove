@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Araçlar (üreteç, güvenlik taraması, e-postalar, korumalı bölüm) için iPhone'a özel metinler. -->
+<!-- iOS texts for the tools (generator, security check, emails, protected section). -->
 <resources>
     <string name="tools_section_fingerprint">Face ID veya Touch ID ile aç</string>
     <string name="tools_section_fingerprint_changed">Face ID veya Touch ID değişti. Bölüm parolanla aç; kendiliğinden geri gelir.</string>

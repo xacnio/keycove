@@ -1,13 +1,4 @@
-//! Colours and the shared building blocks.
-//!
-//! Dark surfaces with a cool indigo tint, separated by thin lines. Surfaces go from the window
-//! background up through panels, fields and raised controls. The accent marks the primary action,
-//! the selection and focus, with a soft gradient where it fills; each category has its own colour.
-//!
-//! Glass: soft colour clouds ([`aurora`]) lie behind the main window's content, and the side
-//! panel and the panels over them are see-through with light edges. Where Windows frosts what is
-//! behind the window (Acrylic, with "Transparency effects" on) the window's own fill is
-//! see-through too. GPUI cannot blur behind a single element; the only blur is the system's.
+//! Colours and shared building blocks. GPUI can't blur behind an element; only the OS backdrop can.
 
 use gpui::prelude::*;
 use gpui::{
@@ -20,20 +11,19 @@ use std::borrow::Cow;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-/// How much larger than designed the interface is drawn. GPUI follows the display's DPI by
-/// itself but not the Windows "Text size" setting, which every other app honours.
+/// UI scale. GPUI follows DPI but not the Windows "Text size" setting, which other apps honour.
 pub fn scale() -> f32 {
     static SCALE: OnceLock<f32> = OnceLock::new();
     *SCALE.get_or_init(system_text_scale)
 }
 
-/// Layout pixels, grown with the system text size. Every size in the interface goes through here.
+/// Layout pixels scaled by the system text size. Every UI size goes through here.
 pub fn px(value: f32) -> Pixels {
     gpui::px(value * scale())
 }
 
 fn system_text_scale() -> f32 {
-    // Demo screenshots stay at the designed size unless one asks for a scale.
+    // Demo screenshots stay at the designed size unless a scale is requested.
     #[cfg(debug_assertions)]
     if crate::demo::enabled() {
         return std::env::var("KEYCOVE_SCALE").ok().and_then(|scale| scale.parse().ok()).unwrap_or(1.);
@@ -44,7 +34,7 @@ fn system_text_scale() -> f32 {
         use windows::core::w;
         let mut value = 0u32;
         let mut size = std::mem::size_of::<u32>() as u32;
-        // SAFETY: the value is a DWORD and the buffer is one, with its size given.
+        // SAFETY: the value and buffer are one DWORD, with its size given.
         let status = unsafe {
             RegGetValueW(
                 HKEY_CURRENT_USER,
@@ -63,7 +53,6 @@ fn system_text_scale() -> f32 {
     1.
 }
 
-/// Dark (the default), light, or as the system has it; chosen in Settings › Appearance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ThemeChoice {
@@ -84,7 +73,6 @@ impl ThemeChoice {
         }
     }
 
-    /// Whether this choice draws light, given whether the system is light.
     pub fn is_light(self, system_light: bool) -> bool {
         match self {
             Self::Dark => false,
@@ -96,7 +84,7 @@ impl ThemeChoice {
 
 static LIGHT: AtomicBool = AtomicBool::new(false);
 
-/// Draws the light theme from now on (or the dark one); the caller refreshes the windows.
+/// The caller refreshes the windows.
 pub fn set_light(on: bool) {
     LIGHT.store(on, Ordering::Relaxed);
 }
@@ -107,7 +95,7 @@ pub fn is_light() -> bool {
 
 static CHOICE: AtomicU32 = AtomicU32::new(0);
 
-/// Keeps the person's choice; [`follow`] applies it.
+/// Stores the choice; [`follow`] applies it.
 pub fn set_choice(choice: ThemeChoice) {
     let index = ThemeChoice::ALL.iter().position(|known| *known == choice).unwrap_or(0);
     CHOICE.store(index as u32, Ordering::Relaxed);
@@ -117,8 +105,7 @@ pub fn theme_choice() -> ThemeChoice {
     ThemeChoice::ALL.get(CHOICE.load(Ordering::Relaxed) as usize).copied().unwrap_or_default()
 }
 
-/// Draws in the chosen theme (the system's, for "System default"): at start, when the choice
-/// changes, and when the system switches between light and dark.
+/// Applies the chosen theme: at start, on change, and when the system flips light/dark.
 pub fn follow(window: &mut gpui::Window, cx: &mut gpui::App) {
     set_light(theme_choice().is_light(system_light(window)));
     apply_component_theme(cx);
@@ -126,12 +113,11 @@ pub fn follow(window: &mut gpui::Window, cx: &mut gpui::App) {
     cx.refresh_windows();
 }
 
-/// Whether the system's apps are light (Windows: Settings › Personalisation › Colours).
 pub fn system_light(window: &gpui::Window) -> bool {
     matches!(window.appearance(), gpui::WindowAppearance::Light | gpui::WindowAppearance::VibrantLight)
 }
 
-/// The palette below is the dark theme's. The light theme paints each of its colours as this.
+/// Light-theme replacements for the dark palette colours below.
 const LIGHT_PALETTE: [(u32, u32); 14] = [
     (BG, 0xf1f1f6),
     (SIDEBAR, 0xeaeaf1),
@@ -149,7 +135,7 @@ const LIGHT_PALETTE: [(u32, u32); 14] = [
     (LINK, 0x2563d6),
 ];
 
-/// A colour of the palette as the current theme paints it; others stay as they are.
+/// Palette colours mapped to the current theme; others pass through.
 pub fn paint(color: u32) -> u32 {
     if !is_light() {
         return color;
@@ -157,18 +143,17 @@ pub fn paint(color: u32) -> u32 {
     LIGHT_PALETTE.iter().find(|(dark, _)| *dark == color).map_or(color, |(_, light)| *light)
 }
 
-/// `gpui::rgb` through the theme: every colour of the interface is drawn with this one.
+/// Every UI colour goes through this.
 pub fn rgb(color: u32) -> gpui::Rgba {
     gpui::rgb(paint(color))
 }
 
-/// A tint that stands out from the surface: light on the dark theme, dark on the light one
-/// (edges, hover, faint marks).
+/// Contrasting tint: light on dark, dark on light (edges, hover, faint marks).
 pub fn ink(strength: f32) -> Hsla {
     if is_light() { hsla(0., 0., 0., strength * 0.7) } else { hsla(0., 0., 1., strength) }
 }
 
-/// The fill of a pane of glass: white, and thicker on the light theme, where glass is milky.
+/// Glass fill: white, thicker (milky) on the light theme.
 pub fn sheen(strength: f32) -> Hsla {
     if is_light() { hsla(0., 0., 1., (strength * 6.).min(0.75)) } else { hsla(0., 0., 1., strength) }
 }
@@ -178,7 +163,6 @@ pub const BG: u32 = 0x0d0d14;
 pub const SIDEBAR: u32 = 0x13131d;
 pub const PANEL: u32 = 0x161621;
 pub const RAISED: u32 = 0x20202d;
-/// Under the pointer while the button is held down.
 pub const PRESSED: u32 = 0x302d4d;
 
 // Lines.
@@ -190,19 +174,17 @@ pub const TEXT: u32 = 0xf0f0f5;
 pub const DIM: u32 = 0xacacc0;
 pub const MUTE: u32 = 0x77778e;
 
-// The accent, chosen in the settings: fills use `accent()`, text and small icons the lighter
-// `accent_text()`. The others are worked out from it in `keycove_core::look`, the same sums the
-// phones use.
+// Fills use `accent()`, text and small icons `accent_text()`. Derived colours come from
+// `keycove_core::look`, shared with the phones.
 static ACCENT: AtomicU32 = AtomicU32::new(0);
 
-/// Uses the accent with this settings id; an unknown id keeps the first.
+/// Unknown ids keep the first accent.
 pub fn set_accent(id: &str) {
     let known = look::known_accent(id);
     let index = look::ACCENTS.iter().position(|(id, _)| *id == known).unwrap_or(0);
     ACCENT.store(index as u32, Ordering::Relaxed);
 }
 
-/// The accent's settings id.
 fn accent_id() -> &'static str {
     look::ACCENTS.get(ACCENT.load(Ordering::Relaxed) as usize).map_or(look::DEFAULT_ACCENT, |(id, _)| id)
 }
@@ -211,7 +193,6 @@ pub fn accent() -> u32 {
     look::accent_rgb(accent_id())
 }
 
-/// The colours made from the accent, for the current theme.
 fn palette() -> look::Palette {
     look::palette(accent_id(), is_light())
 }
@@ -224,12 +205,11 @@ pub fn accent_pressed() -> u32 {
     palette().accent_pressed.hex()
 }
 
-/// Light enough to read on the dark surfaces; dark enough on the light ones.
 pub fn accent_text() -> u32 {
     palette().accent_text.hex()
 }
 
-/// Where the accent's gradient ends: a little further round the colour wheel.
+/// Gradient end: slightly further round the colour wheel.
 pub fn accent_end() -> u32 {
     palette().accent_end.hex()
 }
@@ -244,7 +224,7 @@ pub const LINK: u32 = 0x7aa7ff;
 
 pub const MONO: &str = "Geist Mono";
 
-/// The window: a faint glow of the accent from the top left over the background.
+/// Faint accent glow from the top left over the background.
 pub fn backdrop() -> Background {
     let glow = palette().glow.hex();
     if is_light() {
@@ -255,7 +235,7 @@ pub fn backdrop() -> Background {
         };
     }
     if frosted() {
-        // A touch lighter than the glow: the system's frosting under it darkens it.
+        // Slightly lighter than the glow: the system frosting darkens it.
         let tint = look::shift(accent(), 0., -0.4, |_| 0.15).hex();
         linear_gradient(150., linear_color_stop(alpha(tint, 0.62), 0.), linear_color_stop(alpha(BG, 0.74), 0.6))
     } else {
@@ -265,7 +245,7 @@ pub fn backdrop() -> Background {
 
 static FROSTED: AtomicBool = AtomicBool::new(false);
 
-/// Whether the system frosts what is behind the main window, so its own fill can be see-through.
+/// The system frosts behind the main window, so its fill can be translucent.
 pub fn set_frosted(on: bool) {
     FROSTED.store(on, Ordering::Relaxed);
 }
@@ -274,36 +254,29 @@ fn frosted() -> bool {
     FROSTED.load(Ordering::Relaxed)
 }
 
-/// How far glass surfaces (cards, the side panel, the title bar) blur what is behind them.
 pub const GLASS_BLUR: f32 = 20.;
 
-/// The title bar and the side panel: a pane of glass.
 pub fn chrome_fill() -> Background {
     sheen(0.035).into()
 }
 
-/// A sunken area inside a panel, darker than its surroundings.
 pub fn sunken_fill() -> Background {
     if is_light() { hsla(0., 0., 0., 0.045).into() } else { hsla(0., 0., 0., 0.28).into() }
 }
 
-/// The edge of a glass surface: a faint light line.
 pub fn edge() -> Hsla {
     if is_light() { hsla(0., 0., 0., 0.09) } else { alpha(0xffffff, 0.08) }
 }
 
-/// What lies behind the main window's content: colour clouds (all backdrops but "plain"), one of
-/// the pictures that come with Keycove, or one of the person's own. Ids, tables and the reading
-/// of the setting are `keycove_core::look`'s.
+/// Clouds, a bundled picture or the user's own. Ids and parsing live in `keycove_core::look`.
 pub use look::Wallpaper;
 
-/// The picture behind the window as drawn on the current theme: Keycove's own have a light
-/// version for the light theme (a white veil over a dark picture only turns it grey).
+/// Bundled pictures have a light variant: a white veil over a dark picture only turns it grey.
 #[derive(Clone, PartialEq, Eq, Debug)]
 enum Picture {
-    /// One that comes with Keycove, by its file name without `.jpg`.
+    /// Bundled file name without `.jpg`.
     Bundled(String),
-    /// One the person chose, by its file name in the profile's backgrounds folder.
+    /// File name in the profile's backgrounds folder.
     Own(String),
 }
 
@@ -316,7 +289,7 @@ impl Picture {
         }
     }
 
-    /// Tells the pictures apart for the blurred copies (the light and the dark version too).
+    /// Cache key for blurred copies, distinct per light/dark variant.
     fn key(&self) -> String {
         match self {
             Self::Bundled(file) => format!("photo:{file}"),
@@ -331,7 +304,6 @@ impl Picture {
         }
     }
 
-    /// The picture's file, from the app itself or the profile's folder.
     fn bytes(&self) -> Option<Vec<u8>> {
         match self {
             Self::Bundled(file) => BACKGROUNDS.get_file(format!("{file}.jpg")).map(|file| file.contents().to_vec()),
@@ -340,7 +312,6 @@ impl Picture {
     }
 }
 
-/// The picture of `wallpaper` as the current theme shows it, if it is one.
 pub fn wallpaper_image(wallpaper: &Wallpaper) -> Option<gpui::ImageSource> {
     Picture::of(wallpaper).map(|picture| picture.source())
 }
@@ -359,7 +330,7 @@ pub fn wallpaper() -> Wallpaper {
         .unwrap_or(Wallpaper::Clouds(look::DEFAULT_BACKDROP))
 }
 
-/// How much a background picture is blurred and darkened, in percent; set from the settings.
+/// Background blur and dim percent, from the settings.
 static PICTURE_BLUR: AtomicU32 = AtomicU32::new(0);
 static PICTURE_DIM: AtomicU32 = AtomicU32::new(look::DEFAULT_DIM as u32);
 
@@ -368,30 +339,25 @@ pub fn set_picture_look(blur: u8, dim: u8) {
     PICTURE_DIM.store(u32::from(dim.min(100)), Ordering::Relaxed);
 }
 
-/// The blurred pictures. GPUI cannot blur an image as it draws it, so a copy is made off the
-/// main thread and drawn in its place. While a slider moves, one copy is made at a time, always
-/// for the newest level, and the last one made stays on show meanwhile: the blur follows the
-/// thumb instead of flashing back to the sharp picture.
+/// GPUI can't blur images while drawing, so blurred copies are made off the main thread. While a
+/// slider moves, one copy at a time for the newest level; the last one stays shown meanwhile.
 struct BlurCache {
-    /// The last copy made: for which picture (its id) and level.
+    /// Last copy: picture id, level, image.
     made: Option<(String, u32, std::sync::Arc<gpui::RenderImage>)>,
-    /// The copy asked for next, when it differs from `made`.
+    /// Next requested copy, when it differs from `made`.
     wanted: Option<(Picture, u32)>,
-    /// A copy is being made.
     busy: bool,
-    /// The picture brought down to `BLUR_SIZE`, so each level only blurs.
+    /// Picture downscaled to `BLUR_SIZE`, so each level only blurs.
     source: Option<(String, std::sync::Arc<image::RgbaImage>)>,
 }
 
 static BLURRED: std::sync::Mutex<BlurCache> =
     std::sync::Mutex::new(BlurCache { made: None, wanted: None, busy: false, source: None });
 
-/// The picture's longer side is brought down to this before blurring: it is blurred anyway, and
-/// a smaller one blurs quickly.
+/// Longer side before blurring: it gets blurred anyway and smaller is faster.
 const BLUR_SIZE: u32 = 960;
 
-/// The blurred picture to show for `blur`: the copy for that level when made, else the last copy
-/// of this picture (while the new one is made), else `None`.
+/// The copy for `blur` if made, else the last copy of this picture, else `None`.
 fn blurred_picture(chosen: &Picture, blur: u32, cx: &mut gpui::App) -> Option<std::sync::Arc<gpui::RenderImage>> {
     let id = chosen.key();
     let mut cache = BLURRED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -410,7 +376,7 @@ fn blurred_picture(chosen: &Picture, blur: u32, cx: &mut gpui::App) -> Option<st
     shown
 }
 
-/// Makes the copies asked for, one after another, until the newest one asked for is made.
+/// Makes requested copies one after another until the newest exists.
 fn make_blurred(cx: &mut gpui::App) {
     cx.spawn(async move |cx| {
         loop {
@@ -439,7 +405,7 @@ fn make_blurred(cx: &mut gpui::App) {
             let id = chosen.key();
             let old = {
                 let mut cache = BLURRED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                // Asked for again meanwhile only if it moved on: otherwise done (made or not).
+                // Requested again only if it moved on; otherwise done.
                 if cache.wanted.as_ref().is_some_and(|(wanted, level)| wanted.key() == id && *level == blur) {
                     cache.wanted = None;
                 }
@@ -453,7 +419,7 @@ fn make_blurred(cx: &mut gpui::App) {
             };
             let _ = cx.update(|cx| {
                 if let Some((_, _, old)) = old {
-                    // Its texture would otherwise stay on the graphics card.
+                    // Otherwise the texture stays on the GPU.
                     cx.drop_image(old, None);
                 }
                 cx.refresh_windows();
@@ -463,15 +429,14 @@ fn make_blurred(cx: &mut gpui::App) {
     .detach();
 }
 
-/// The picture brought down to `BLUR_SIZE`.
 fn small_picture(bytes: &[u8]) -> Option<image::RgbaImage> {
     let picture = image::load_from_memory(bytes).ok()?;
     Some(picture.resize(BLUR_SIZE, BLUR_SIZE, image::imageops::FilterType::Triangle).into_rgba8())
 }
 
-/// `small` blurred by `blur` percent, ready for GPUI (which wants BGRA).
+/// GPUI wants BGRA.
 fn blur_picture(small: &image::RgbaImage, blur: u32) -> gpui::RenderImage {
-    // At full strength the blur is about a twentieth of the picture's width.
+    // At full strength the blur is about 1/20 of the picture width.
     let mut blurred = image::imageops::fast_blur(small, blur as f32 * 0.45);
     for pixel in blurred.chunks_exact_mut(4) {
         pixel.swap(0, 2);
@@ -479,23 +444,21 @@ fn blur_picture(small: &image::RgbaImage, blur: u32) -> gpui::RenderImage {
     gpui::RenderImage::new(vec![image::Frame::new(blurred)])
 }
 
-/// Behind the main window's content: the chosen picture under a dark veil, or the clouds.
+/// The chosen picture under a dark veil, or the clouds.
 pub fn wallpaper_layer(cx: &mut gpui::App) -> AnyElement {
     let chosen = wallpaper();
     match (Picture::of(&chosen), &chosen) {
         (Some(picture), _) => {
             let blur = PICTURE_BLUR.load(Ordering::Relaxed);
-            // The sharp picture shows until the blurred one is ready.
+            // Sharp picture until the blurred one is ready.
             let source = match blur {
                 0 => picture.source(),
                 _ => blurred_picture(&picture, blur, cx).map_or_else(|| picture.source(), gpui::ImageSource::Render),
             };
-            // The veil keeps text readable on a bright picture; a little thicker at the bottom,
-            // white on the light theme (see `look::veil`).
+            // Veil keeps text readable; thicker at the bottom, white on the light theme (`look::veil`).
             let dim = PICTURE_DIM.load(Ordering::Relaxed).min(100) as u8;
             let veil = look::veil(dim, is_light(), matches!(picture, Picture::Own(_)));
-            // A covering picture is wider or taller than the window; clipped, or on Linux it spills
-            // over the clear margin round the window that is there for its shadow.
+            // Clip: a covering picture overflows, and on Linux would spill over the shadow margin.
             div()
                 .absolute()
                 .inset_0()
@@ -516,9 +479,7 @@ pub fn wallpaper_layer(cx: &mut gpui::App) -> AnyElement {
     }
 }
 
-/// The clouds of `backdrop` for the current accent, as GPUI draws them: (centre as a fraction of
-/// the window, radius in pixels, colour, strength at the centre). A touch softer on the light
-/// theme, where they read as washes of colour.
+/// (centre as window fraction, radius px, colour, centre strength). Softer on the light theme.
 fn clouds(backdrop: &str) -> Vec<((f32, f32), f32, u32, f32)> {
     let soften = if is_light() { 0.95 } else { 1. };
     look::clouds(backdrop, accent_id())
@@ -527,22 +488,18 @@ fn clouds(backdrop: &str) -> Vec<((f32, f32), f32, u32, f32)> {
         .collect()
 }
 
-/// Soft clouds of colour behind the main window's content, for the glass to show. Each is one
-/// disc with a wide Gaussian blur, worked out in the shader in full precision. (Stacking many
-/// faint rings instead rounds each to 8 bits on the way, and GPUs round differently: the same
-/// backdrop came out orange on one machine and violet on another.)
+/// One disc per cloud with a wide Gaussian blur computed in the shader at full precision.
+/// Stacked faint rings round to 8 bits differently per GPU and shift the hue.
 fn aurora(backdrop: &str) -> impl IntoElement {
     let clouds = clouds(backdrop);
     gpui::canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
-            // The clouds are bigger than the window; kept inside it, or on Linux they paint over
-            // the clear margin round the window that is there for its shadow and resize handles.
+            // Clip: on Linux the clouds would paint over the shadow and resize margin.
             window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
                 for &((x, y), radius, color, strength) in &clouds {
                     let center = bounds.origin + point(bounds.size.width * x, bounds.size.height * y);
-                    // A core a little over half the cloud's size, blurred (sigma) so that it fades
-                    // out at about its radius, as the clouds always did.
+                    // Core ~half the cloud size, blurred to fade out at about its radius.
                     let core = radius * 0.55;
                     let disc = gpui::Bounds::new(center - point(px(core), px(core)), gpui::size(px(2. * core), px(2. * core)));
                     window.paint_shadows(
@@ -564,10 +521,7 @@ fn aurora(backdrop: &str) -> impl IntoElement {
     .size_full()
 }
 
-/// A small picture of a backdrop as the window shows it, for the settings.
-///
-/// GPUI cannot clip the clouds (shadows) to rounded corners, so here they are drawn into a small
-/// picture instead, which it can round like the other tiles.
+/// Backdrop thumbnail. GPUI can't clip shadows to rounded corners, so the clouds are rasterized.
 pub fn backdrop_preview(backdrop: &'static str, radius: f32) -> AnyElement {
     div()
         .size_full()
@@ -586,11 +540,10 @@ pub fn backdrop_preview(backdrop: &'static str, radius: f32) -> AnyElement {
         .into_any_element()
 }
 
-/// The previews' pictures, by backdrop, theme and accent (the clouds follow both).
+/// Thumbnails keyed by backdrop, theme and accent.
 static CLOUD_PICTURES: std::sync::Mutex<Vec<(String, std::sync::Arc<gpui::RenderImage>)>> = std::sync::Mutex::new(Vec::new());
 
-/// The clouds of `backdrop` as the window shows them (see [`aurora`]), for a window 1100 wide,
-/// shrunk into a 264 × 152 picture with a clear ground.
+/// Clouds for an 1100 px wide window, rasterized to 264x152 on a clear ground.
 fn cloud_picture(backdrop: &str) -> std::sync::Arc<gpui::RenderImage> {
     const WIDTH: u32 = 264;
     const HEIGHT: u32 = 152;
@@ -605,13 +558,13 @@ fn cloud_picture(backdrop: &str) -> std::sync::Arc<gpui::RenderImage> {
         .map(|((x, y), radius, color, strength)| {
             let radius = radius * shrink;
             let [_, r, g, b] = color.to_be_bytes().map(|channel| f32::from(channel) / 255.);
-            // As the shader draws a shadow: a disc of the core's size blurred by sigma.
+            // Like the shader's shadow: a core-sized disc blurred by sigma.
             ((x * WIDTH as f32, y * HEIGHT as f32), radius * 0.55, radius * 0.25, [r, g, b], strength)
         })
         .collect();
     let mut picture = image::RgbaImage::new(WIDTH, HEIGHT);
     for (px_x, px_y, pixel) in picture.enumerate_pixels_mut() {
-        // Each cloud laid over the ones before, in premultiplied colour.
+        // Composited in premultiplied colour.
         let (mut color, mut cover) = ([0f32; 3], 0f32);
         for &((cx, cy), core, sigma, rgb, strength) in &clouds {
             let distance = ((px_x as f32 + 0.5 - cx).powi(2) + (px_y as f32 + 0.5 - cy).powi(2)).sqrt();
@@ -630,15 +583,14 @@ fn cloud_picture(backdrop: &str) -> std::sync::Arc<gpui::RenderImage> {
     picture
 }
 
-/// The error function (Abramowitz and Stegun 7.1.26: within 1.5e-7).
+/// Abramowitz and Stegun 7.1.26 (error within 1.5e-7).
 fn erf(x: f32) -> f32 {
     let t = 1. / (1. + 0.327_591_1 * x.abs());
     let poly = t * (0.254_829_6 + t * (-0.284_496_7 + t * (1.421_413_7 + t * (-1.453_152 + t * 1.061_405_4))));
     (1. - poly * (-x * x).exp()).copysign(x)
 }
 
-/// The colours GPUI's components (text fields, menus, scroll bars) take from the theme: at start,
-/// and again when the theme or the accent changes.
+/// Theme colours for gpui-component widgets. Call at start and when theme or accent changes.
 pub fn apply_component_theme(cx: &mut gpui::App) {
     let mode = if is_light() { gpui_component::ThemeMode::Light } else { gpui_component::ThemeMode::Dark };
     if gpui_component::Theme::global(cx).mode != mode {
@@ -669,42 +621,35 @@ pub fn apply_component_theme(cx: &mut gpui::App) {
     theme.colors.selection = alpha(accent(), 0.35);
 }
 
-/// The accent as a fill: the primary button, badges.
 pub fn accent_fill() -> Background {
     linear_gradient(120., linear_color_stop(rgb(accent()), 0.), linear_color_stop(rgb(accent_end()), 1.))
 }
 
-/// A selected row: the accent, strong at the left and fading out.
+/// Accent strong at the left, fading out.
 pub fn selected_fill() -> Background {
     linear_gradient(90., linear_color_stop(alpha(accent(), 0.30), 0.), linear_color_stop(alpha(accent(), 0.10), 1.))
 }
 
-/// A selected chip or row: the accent, faint.
 pub fn selected() -> Hsla {
     alpha(accent(), 0.22)
 }
 
-/// Text fields and sunken spots: a darker tint of whatever is behind.
 pub fn field() -> Hsla {
     if is_light() { hsla(0., 0., 1., 0.72) } else { hsla(0., 0., 0., 0.26) }
 }
 
-/// Under the pointer: a lighter tint of whatever is behind.
 pub fn hover() -> Hsla {
     ink(0.07)
 }
 
-/// Under the pointer while the button is held down.
 pub fn pressed() -> Hsla {
     ink(0.11)
 }
 
-/// Raised controls (secondary buttons, chips) on glass.
 pub fn raised() -> Hsla {
     if is_light() { hsla(0., 0., 1., 0.75) } else { alpha(0xffffff, 0.06) }
 }
 
-/// A soft accent glow under the primary button.
 pub fn accent_glow() -> Vec<BoxShadow> {
     vec![BoxShadow {
         color: alpha(accent(), 0.35),
@@ -720,15 +665,12 @@ pub fn alpha(color: u32, alpha: f32) -> Hsla {
     color
 }
 
-/// How much floating panes (menus, dialogs, toasts) blur what is behind them.
+/// Blur for floating panes (menus, dialogs, toasts).
 pub const FLOAT_BLUR: f32 = 12.;
-/// How much the veil under a dialog blurs the window.
 pub const VEIL_BLUR: f32 = 10.;
 
-/// A floating pane of frosted glass (menus, dialogs, toasts): what is behind shows through
-/// blurred under a dark tint, so its text reads over anything. Callers set the corner radius.
-/// Nothing should be layered inside it edge to edge: GPUI doesn't clip children to rounded
-/// corners.
+/// Frosted floating pane (menus, dialogs, toasts). Callers set the radius. GPUI doesn't clip
+/// children to rounded corners, so nothing should sit edge to edge inside.
 pub fn float_pane() -> Div {
     div()
         .backdrop_blur(px(FLOAT_BLUR))
@@ -738,8 +680,7 @@ pub fn float_pane() -> Div {
         .shadow(popover_shadow())
 }
 
-/// A list that drops down over the page (a select's choices): frosted glass like the component
-/// menus, but thick enough that the text under it can't be read through its own.
+/// Dropdown list: thicker than component menus so text underneath can't read through.
 pub fn menu_pane() -> Div {
     div()
         .backdrop_blur(px(FLOAT_BLUR))
@@ -749,15 +690,13 @@ pub fn menu_pane() -> Div {
         .shadow(popover_shadow())
 }
 
-/// A small window of its own over other programs (quick search): the main window's backdrop, the
-/// accent's glow over the background, nearly opaque. Nothing of Keycove is behind it to frost,
-/// and it has to read over any desktop.
+/// Quick search fill: nearly opaque, as nothing of Keycove is behind it to frost.
 pub fn pop_up_fill() -> Background {
     let glow = palette().glow.hex();
     linear_gradient(150., linear_color_stop(alpha(glow, 0.97), 0.), linear_color_stop(alpha(BG, 0.97), 0.6))
 }
 
-/// Under that window's panel: short, so it fits in the see-through room around it.
+/// Short, to fit in the transparent room around the panel.
 pub fn pop_up_shadow() -> Vec<BoxShadow> {
     vec![BoxShadow {
         color: hsla(0., 0., 0., if is_light() { 0.18 } else { 0.45 }),
@@ -767,9 +706,7 @@ pub fn pop_up_shadow() -> Vec<BoxShadow> {
     }]
 }
 
-/// Under a dialog: the window behind, out of focus under a dark veil. Covers its parent, and with
-/// `over_title` the title bar above it too (a dialog inside the window's body), so the whole
-/// window is frosted alike.
+/// Dialog veil: blurred, darkened window behind. `over_title` also covers the title bar.
 pub fn veil(over_title: bool) -> Div {
     div()
         .absolute()
@@ -781,7 +718,7 @@ pub fn veil(over_title: bool) -> Div {
         .bg(alpha(BG, 0.55))
 }
 
-/// Dialogs and toasts float above the window; nothing else casts a shadow.
+/// Only dialogs and toasts cast shadows.
 pub fn popover_shadow() -> Vec<BoxShadow> {
     vec![BoxShadow {
         color: hsla(0., 0., 0., if is_light() { 0.16 } else { 0.5 }),
@@ -791,7 +728,7 @@ pub fn popover_shadow() -> Vec<BoxShadow> {
     }]
 }
 
-/// A card: a pane of frosted glass with a light edge. Callers set the corner radius.
+/// Frosted glass card with a light edge. Callers set the radius.
 pub fn panel() -> Div {
     div()
         .backdrop_blur(px(GLASS_BLUR))
@@ -800,7 +737,6 @@ pub fn panel() -> Div {
         .border_color(edge())
 }
 
-/// A group of fields inside a pane.
 pub fn well() -> Div {
     panel().rounded(px(10.))
 }
@@ -813,9 +749,8 @@ pub fn icon(name: &str, color: u32, size: f32) -> Svg {
         .flex_shrink_0()
 }
 
-/// A two-tone picture of an item kind, for the new-item grid and empty lists. Tinted one colour
-/// like `icon`, but its soft and strong areas come from the SVG's own opacity, so it reads as an
-/// illustration rather than a flat glyph. `name` is the kind's id, as `item_kinds::id` gives it.
+/// Two-tone kind illustration. Soft and strong areas come from the SVG's own opacity.
+/// `name` is the `item_kinds::id`.
 pub fn illustration(name: &str, color: u32, size: f32) -> Svg {
     svg()
         .path(format!("illustrations/{name}.svg"))
@@ -824,7 +759,6 @@ pub fn illustration(name: &str, color: u32, size: f32) -> Svg {
         .flex_shrink_0()
 }
 
-/// The app icon chosen in the settings.
 pub fn logo_tile(size: f32) -> Div {
     let picture = crate::app_icon::picture(crate::app_icon::current());
     div()
@@ -833,18 +767,18 @@ pub fn logo_tile(size: f32) -> Div {
         .child(gpui::img(gpui::ImageSource::Image(picture)).size(px(size)))
 }
 
-// Keyboard focus. The ring shows only after Tab, never for mouse clicks.
+// Focus ring: shown only after Tab, never for mouse clicks.
 
 static KEYBOARD: AtomicBool = AtomicBool::new(false);
 
-/// Called on Tab (true) and on any mouse press (false). Returns whether it changed.
+/// Called on Tab (true) and mouse press (false). Returns whether it changed.
 pub fn set_keyboard_focus(on: bool) -> bool {
     KEYBOARD.swap(on, Ordering::Relaxed) != on
 }
 
-/// An accent ring 2px away from the control, with the backdrop showing in between.
+/// Accent ring 2 px out, backdrop showing in between.
 fn focus_ring() -> Vec<BoxShadow> {
-    // Never a zero blur: the shadow shader divides by it, and zero draws nothing.
+    // Never zero blur: the shadow shader divides by it.
     let ring = |color, spread| BoxShadow {
         color,
         offset: point(px(0.), px(0.)),
@@ -854,13 +788,12 @@ fn focus_ring() -> Vec<BoxShadow> {
     vec![ring(alpha(accent_text(), 1.), 3.5), ring(alpha(BG, 1.), 1.5)]
 }
 
-/// A row of a side menu: icon, label and room for a count, roomy like Shotcove's. The icon is
-/// grey; only the chosen row takes the accent.
+/// Side menu row. Grey icon; only the selected row takes the accent.
 pub fn nav_row(id: impl Into<SharedString>, glyph: &str, label: impl Into<SharedString>, on: bool) -> Stateful<Div> {
     nav_row_tinted(id, glyph, None, label, on)
 }
 
-/// [`nav_row`] whose icon keeps `tint` (a tag's colour), chosen or not, when given.
+/// [`nav_row`] whose icon keeps `tint` (a tag colour) when given.
 pub fn nav_row_tinted(id: impl Into<SharedString>, glyph: &str, tint: Option<u32>, label: impl Into<SharedString>, on: bool) -> Stateful<Div> {
     tabbable(div().id(id.into()))
         .h(px(34.))
@@ -881,14 +814,13 @@ pub fn nav_row_tinted(id: impl Into<SharedString>, glyph: &str, tint: Option<u32
         .child(div().flex_1().min_w_0().child(label.into()))
 }
 
-/// Makes a control reachable with Tab; Enter and Space then click it.
+/// Tab-reachable; Enter and Space click it.
 pub fn tabbable(element: Stateful<Div>) -> Stateful<Div> {
     element
         .tab_index(0)
         .when(KEYBOARD.load(Ordering::Relaxed), |element| element.focus(|style| style.shadow(focus_ring())))
 }
 
-/// The main action: solid accent.
 pub fn primary_button(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Stateful<Div> {
     tabbable(
         div()
@@ -912,7 +844,6 @@ pub fn primary_button(id: impl Into<SharedString>, label: impl Into<SharedString
     )
 }
 
-/// Everything else: raised, outlined.
 pub fn secondary_button(id: impl Into<SharedString>) -> Stateful<Div> {
     tabbable(
         div()
@@ -936,7 +867,6 @@ pub fn secondary_button(id: impl Into<SharedString>) -> Stateful<Div> {
     )
 }
 
-/// Icon-only button.
 pub fn icon_button(id: impl Into<SharedString>, glyph: &str, color: u32) -> Stateful<Div> {
     tabbable(
         div()
@@ -954,7 +884,7 @@ pub fn icon_button(id: impl Into<SharedString>, glyph: &str, color: u32) -> Stat
     )
 }
 
-/// One option of a set (segmented controls, presets, kind pickers).
+/// Segmented controls, presets, kind pickers.
 pub fn choice(id: impl Into<SharedString>, on: bool) -> Stateful<Div> {
     tabbable(
         div()
@@ -980,7 +910,6 @@ pub fn choice(id: impl Into<SharedString>, on: bool) -> Stateful<Div> {
     )
 }
 
-/// An on/off switch, drawn inside a clickable row.
 pub fn toggle(on: bool) -> AnyElement {
     div()
         .w(px(32.))
@@ -995,7 +924,6 @@ pub fn toggle(on: bool) -> AnyElement {
         .into_any_element()
 }
 
-/// A thin progress bar.
 pub fn bar(fraction: f32, color: u32, width: f32, height: f32) -> Div {
     div()
         .w(px(width))
@@ -1006,7 +934,7 @@ pub fn bar(fraction: f32, color: u32, width: f32, height: f32) -> Div {
         .child(div().h_full().w(gpui::relative(fraction.clamp(0.02, 1.))).rounded_full().bg(rgb(color)))
 }
 
-/// Small label with an icon. `good` tints the icon with the accent.
+/// `good` tints the icon with the accent.
 pub fn chip(text: impl Into<SharedString>, glyph: &str, good: bool) -> Div {
     div()
         .flex()
@@ -1024,7 +952,6 @@ pub fn chip(text: impl Into<SharedString>, glyph: &str, good: bool) -> Div {
         .child(text.into())
 }
 
-/// One line with an ellipsis.
 pub fn one_line(text: impl Into<SharedString>) -> Div {
     div()
         .w_full()
@@ -1034,9 +961,7 @@ pub fn one_line(text: impl Into<SharedString>) -> Div {
         .child(text.into())
 }
 
-/// A tile with the first letter of the item title, for items without a picture of their own:
-/// the letter (`keycove_core::listing::initial`) in white on the item's colour
-/// (`keycove_core::tint::tile_color`), as every app draws it.
+/// First-letter tile (`listing::initial`) on the item colour (`tint::tile_color`), as in all apps.
 pub fn monogram(kind: keycove_core::ItemKind, title: &str, size: f32) -> AnyElement {
     let letter = keycove_core::listing::initial(title).unwrap_or_else(|| "•".into());
     div()
@@ -1054,12 +979,11 @@ pub fn monogram(kind: keycove_core::ItemKind, title: &str, size: f32) -> AnyElem
         .into_any_element()
 }
 
-/// A tile like [`monogram`] with the kind's glyph instead of a letter: servers, keys, wallets.
+/// Like [`monogram`] with the kind's glyph: servers, keys, wallets.
 pub fn glyph_tile(glyph: &str, size: f32) -> AnyElement {
     quiet_tile(size).child(icon(glyph, DIM, (size * 0.46).round())).into_any_element()
 }
 
-/// The square behind a kind's glyph: plain glass in one grey for every item.
 fn quiet_tile(size: f32) -> Div {
     div()
         .size(px(size))
@@ -1081,7 +1005,7 @@ pub struct Assets;
 
 impl gpui::AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
-        // Ours are named `EyeOff.svg`; gpui-component's widgets ask for `eye-off.svg`.
+        // Ours are `EyeOff.svg`; gpui-component asks for `eye-off.svg`.
         if let Some(name) = path.strip_prefix("backgrounds/") {
             return Ok(BACKGROUNDS.get_file(name).map(|file| Cow::Borrowed(file.contents())));
         }
@@ -1106,7 +1030,7 @@ impl gpui::AssetSource for Assets {
     }
 }
 
-/// `eye-off.svg` → `EyeOff.svg`
+/// `eye-off.svg` -> `EyeOff.svg`
 fn pascal_case(name: &str) -> String {
     name.split('-')
         .map(|word| {

@@ -52,7 +52,6 @@ import dev.xacnio.keycove.ui.Palette
 import dev.xacnio.keycove.ui.Panel
 import dev.xacnio.keycove.ui.SectionLabel
 
-/** The colours of the settings categories, one each, the same on the home and in its pages. */
 object Hue {
     val Autofill = Color(0xFF2E9BFF)
     val Security = Color(0xFF22C55E)
@@ -63,16 +62,12 @@ object Hue {
     val About = Color(0xFF77778E)
 }
 
-/**
- * A settings page: back, title, and its groups scrolling under them. Without [scroll] the page
- * fills the rest of the screen and scrolls its own list (a LazyColumn given `weight(1f)`), which
- * also keeps clear of the floating bar ([LocalBarRoom]).
- */
+/** Without [scroll] the page fills the screen and scrolls its own LazyColumn. */
 @Composable
 internal fun SettingsPage(title: String, onBack: (() -> Unit)?, scroll: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            // A tab of the floating bar has no way back, only the bar.
+            // Floating bar tabs have no back.
             if (onBack != null) {
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = stringResource(R.string.back))
@@ -103,13 +98,11 @@ internal fun SettingsPage(title: String, onBack: (() -> Unit)?, scroll: Boolean 
     }
 }
 
-/** The plain words at the top of a page: what it is for. */
 @Composable
 internal fun PageIntro(text: String) {
     Text(text, color = Palette.Dim, style = MaterialTheme.typography.bodySmall.copy(shadow = TextLift), modifier = Modifier.padding(horizontal = 4.dp))
 }
 
-/** A labelled panel of rows, with an optional note under it. */
 @Composable
 internal fun SettingsGroup(label: String?, note: String? = null, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth()) {
@@ -119,7 +112,6 @@ internal fun SettingsGroup(label: String?, note: String? = null, content: @Compo
     }
 }
 
-/** The red group at the bottom of the home, apart from the rest. */
 @Composable
 internal fun DangerGroup(label: String, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
@@ -146,10 +138,7 @@ internal fun Note(text: String, color: Color = Palette.Dim) {
     Text(text, color = color, style = MaterialTheme.typography.bodySmall.copy(shadow = TextLift), modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp))
 }
 
-/**
- * The row's icon, plain and quiet: one tone for every row, so the titles lead, and large enough
- * to find a row by. Only the danger zone keeps its red. [size] is the column the icon sits in.
- */
+/** [size] is the width of the icon's column. */
 @Composable
 internal fun IconBadge(icon: ImageVector, color: Color, size: Dp = 28.dp, solid: Boolean = false) {
     Box(Modifier.size(size), contentAlignment = Alignment.Center) {
@@ -157,10 +146,6 @@ internal fun IconBadge(icon: ImageVector, color: Color, size: Dp = 28.dp, solid:
     }
 }
 
-/**
- * The one row of every settings page: an icon badge, a title, a line or two under it, and on the
- * right a switch, a value, a status or a chevron.
- */
 @Composable
 internal fun SettingRow(
     title: String,
@@ -226,7 +211,7 @@ internal fun Spinner() {
     CircularProgressIndicator(Modifier.size(20.dp), color = Palette.AccentText, strokeWidth = 2.dp)
 }
 
-/** On / Off with a dot, then a chevron: for parts switched in Android's own settings. */
+/** For features toggled in Android's own settings. */
 @Composable
 internal fun StatusTrailing(on: Boolean, chevron: Boolean = true) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -240,7 +225,7 @@ internal fun StatusTrailing(on: Boolean, chevron: Boolean = true) {
     }
 }
 
-/** Between rows, starting under the text so the badges stand in a column. */
+/** Starts under the text so the badges form a column. */
 @Composable
 internal fun RowDivider(inset: Dp = 58.dp) {
     HorizontalDivider(color = Palette.Line, modifier = Modifier.padding(start = inset))

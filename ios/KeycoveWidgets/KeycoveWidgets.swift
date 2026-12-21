@@ -2,8 +2,7 @@ import SwiftUI
 import WidgetKit
 import AppIntents
 
-// Keycove on the Home Screen, the Lock Screen and in Control Center. None of them shows anything of the vault: each is a
-// way in that opens the app at the generator, a new login or search (keycove:// links, `QuickActions` in the app).
+// Widgets and controls never show vault data: each opens the app via keycove:// (QuickActions).
 
 @main
 struct KeycoveWidgetBundle: WidgetBundle {
@@ -102,7 +101,7 @@ private struct QuickWidgetView: View {
 }
 
 private extension View {
-    /// iOS 17 asks every widget for its background this way; before, it is drawn behind.
+    /// iOS 17 asks for the background this way; before, it's drawn behind.
     @ViewBuilder
     func widgetBackground(_ color: Color) -> some View {
         if #available(iOSApplicationExtension 17.0, *) {

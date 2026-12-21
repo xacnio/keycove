@@ -1,11 +1,5 @@
-//! Another vault in the synced account: sync stops and the person picks which vault the account
-//! keeps.
-//!
-//! Each vault syncs its own files (`kc-<vault id>-…`), so two vaults in one account would never
-//! see each other and only one of them could ever be set up on a new device. That happens after
-//! Keycove was reset on one device and a new vault was made there. Keeping this vault removes the
-//! other one's files from the account; taking the other one replaces the vault here, after its
-//! master password and Secret Key opened it, and removes this vault's files from the account.
+//! Another vault in the synced account: sync stops until the user picks one. Each vault syncs
+//! its own `kc-<vault id>-…` files, so two would never see each other (e.g. after a reset).
 
 use keycove_i18n::{t, tr};
 use super::{VaultEvent, VaultView};
@@ -24,9 +18,7 @@ use keycove_sync::engine::{self, OtherVault};
 use keycove_sync::Provider;
 
 pub(super) struct Conflict {
-    /// The newest other vault: the one offered to take over.
     pub(super) other: OtherVault,
-    /// Every other vault in the account, removed when this one is kept.
     pub(super) others: Vec<OtherVault>,
     step: Step,
     busy: bool,
@@ -35,7 +27,7 @@ pub(super) struct Conflict {
 
 enum Step {
     Choose,
-    /// Asked once more before the other vault's files go.
+    /// Confirm before the other vault's files are deleted.
     Keep,
     TakeOver {
         password: Entity<SecureInput>,
@@ -49,7 +41,6 @@ impl Conflict {
     }
 }
 
-/// The name of the provider the conflict is in.
 fn remote_name(view: &VaultView) -> &'static str {
     view.sync_provider().map_or("", Provider::name)
 }
@@ -91,7 +82,6 @@ impl VaultView {
         self.conflict_step(Step::TakeOver { password, secret_key }, cx);
     }
 
-    /// Keeps this vault: the other vaults' files leave the account, then sync goes on.
     fn keep_this_vault(&mut self, cx: &mut Context<Self>) {
         let Some(conflict) = self.cloud.conflict.as_mut() else {
             return;
@@ -136,10 +126,10 @@ impl VaultView {
         .detach();
     }
 
-    /// Opens the other vault with its credentials; once they work, this vault's files leave
-    /// the account and the app puts the other vault in this one's place.
+    /// Once the other vault's credentials open it, deletes this vault's files from the account
+    /// and replaces the local vault.
     fn take_over(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        // A password-only vault opens with the password alone; a two-secret one needs its key too.
+        // Password-only vaults need just the password; two-secret ones need the key too.
         let needs_key = self.cloud.conflict.as_ref().map(|conflict| conflict.other.needs_secret_key).unwrap_or(true);
         let Some(conflict) = self.cloud.conflict.as_mut() else {
             return;
@@ -178,7 +168,7 @@ impl VaultView {
             let (remote, result) = cx
                 .background_executor()
                 .spawn(async move {
-                    // An old reading of the keys moves to the typed password at the next unlock.
+                    // A legacy key reading migrates to the typed password at the next unlock.
                     let result = engine::take_over(
                         remote.as_mut(),
                         own,
@@ -213,8 +203,7 @@ impl VaultView {
         .detach();
     }
 
-    /// Keeps both: the other vaults stay in the account next to this one (another profile's) and
-    /// sync goes on for each.
+    /// Keeps both in the account (e.g. another profile's) and resumes sync for each.
     fn keep_both(&mut self, cx: &mut Context<Self>) {
         let Some(conflict) = self.cloud.conflict.take_if(|conflict| !conflict.busy) else {
             return;
@@ -224,13 +213,12 @@ impl VaultView {
         cx.notify();
     }
 
-    /// Stops syncing instead of choosing now. The question comes back on the next connection.
+    /// Stops syncing instead; the question returns on the next connection.
     fn conflict_disconnect(&mut self, cx: &mut Context<Self>) {
         self.cloud.conflict = None;
         self.disconnect(cx);
     }
 
-    /// Demo screens: another vault in the account, at each step of the question.
     #[cfg(debug_assertions)]
     pub(super) fn demo_conflict(&mut self, page: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.cloud.account = Some((Provider::Google, cloud::label(Provider::Google, "ornek@gmail.com").into()));

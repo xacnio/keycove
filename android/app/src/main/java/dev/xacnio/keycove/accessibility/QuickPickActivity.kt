@@ -25,12 +25,8 @@ import uniffi.keycove_mobile.credentials
 import uniffi.keycove_mobile.findLogins
 
 /**
- * The "Passwords" Quick Settings tile's bottom sheet ([PasswordsTileService]), over whatever app
- * was in front, for the forms autofill and the floating button don't reach. With the
- * accessibility service on, it knows that app (and the site, in a browser): its logins come first,
- * and the one picked is typed into the form once the sheet closes (the password is copied when
- * there is no field to type into). Without the service, any login can be searched and its
- * password is copied.
+ * Quick Settings tile sheet. With the accessibility service on, the front app's logins come first
+ * and the pick is typed into the form; otherwise the password is copied.
  */
 class QuickPickActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -46,11 +42,10 @@ class QuickPickActivity : FragmentActivity() {
     }
 
     private fun show() {
-        // Read once, as the sheet opens: Keycove itself is in front from now on.
+        // Read once: Keycove is in front from now on.
         val front = KeycoveAccessibilityService.inFront()
         val fills = KeycoveAccessibilityService.running && front != null
         val place = front?.let { it.page?.let(::placeOf) ?: appLabel(this, it.packageName) }
-        // As the floating button's list names it when it fills; a list to copy from otherwise.
         val title = getString(if (fills) R.string.fill_with_keycove else R.string.process_text_title)
         val subtitle = if (fills) place else getString(R.string.process_text_subtitle)
         setContent {
@@ -74,7 +69,6 @@ class QuickPickActivity : FragmentActivity() {
                             finish()
                         }, onClose = close, addLabel = place?.let { getString(R.string.edge_add_login, it) }, onAdd = front?.let { at ->
                             {
-                                // A new login for the app (or site) in front, in the same sheet over it.
                                 startActivity(AddLoginActivity.intent(this, at.packageName, at.page, null))
                                 finish()
                             }

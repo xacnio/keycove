@@ -1,13 +1,9 @@
 import SwiftUI
 import KeycoveCore
 
-// The settings pages other than Profiles (`ProfileViews.swift`), Sync (`SyncSettingsPage`), Import and Export
-// (`TransferSettings.swift`), Appearance (`AppearanceSettings.swift`) and About (`AboutSettings.swift`).
-
 // MARK: - AutoFill
 
-/// iPhone's AutoFill is a switch in the Settings app, not something an app can turn on: this says whether it is on and where to
-/// go. (Android's `AutofillPage`, which also offers the floating button; iOS has none.)
+/// Apps can't enable AutoFill themselves: show its state and where to turn it on.
 struct AutofillSettingsPage: View {
     @State private var enabled: Bool?
     @State private var offerSave = Shared.defaults.object(forKey: "autofill_save_enabled") as? Bool ?? true
@@ -39,7 +35,7 @@ struct AutofillSettingsPage: View {
                 PrefFootnote(L("ios_autofill_note"))
             }
 
-            // iOS 26.2+: the system offers Keycove new passwords; the extension reads this switch (SavePasswordSupport.defaultsKey).
+            // iOS 26.2+ offers Keycove new passwords; the extension reads SavePasswordSupport.defaultsKey.
             PrefGroup(L("ios_autofill_save_title"), note: L("ios_autofill_save_note")) {
                 PrefSwitchRow(
                     title: L("ios_autofill_save_offer"),
@@ -60,7 +56,7 @@ struct AutofillSettingsPage: View {
 
             SiteIconsGroup()
 
-            // Off: iOS 18 asks right here, iOS 17 opens the AutoFill providers, older Keycove's page (the steps are above).
+            // iOS 18 asks in place, iOS 17 opens the providers list, older opens Keycove's page.
             if enabled == false {
                 PrimaryButton(title: L("onboard_set_up")) {
                     Task {
@@ -92,8 +88,7 @@ struct AutofillSettingsPage: View {
     }
 }
 
-/// The sites where saving a new login is never offered (each added by "Never ask on this site" in a save sheet): the
-/// vault's list, synced with the items, the same on every device. "Ask again" takes a site off. (Android's `NeverSaveGroup`.)
+/// Sites never offered a save. Stored in the vault, so synced.
 private struct NeverSaveGroup: View {
     @EnvironmentObject private var session: Session
     @State private var sites: [String] = []
@@ -118,7 +113,7 @@ private struct NeverSaveGroup: View {
         .task { await load() }
     }
 
-    /// The vault's list, read off the main thread; empty while it is locked.
+    /// Off the main thread; empty while locked.
     private func load() async {
         sites = (try? await session.work { try KeycoveCore.neverSaveList() }) ?? []
     }
@@ -127,7 +122,6 @@ private struct NeverSaveGroup: View {
         Task {
             do {
                 let changed = try await session.work { try KeycoveCore.setNeverSaveSite(siteOrUrl: site, on: false) }
-                // The vault changed: the other devices learn it with the next sync.
                 if changed { CloudSync.shared.soon() }
             } catch {
                 Toaster.shared.show(describe(error))
@@ -137,8 +131,6 @@ private struct NeverSaveGroup: View {
     }
 }
 
-/// Whether logins without an icon get one from their own site, and how far that download is. (The desktop's Browser ›
-/// Site icons.)
 private struct SiteIconsGroup: View {
     @EnvironmentObject private var session: Session
     @State private var iconStatus: String?
@@ -153,7 +145,7 @@ private struct SiteIconsGroup: View {
                 isOn: Binding(get: { session.fetchSiteIcons }, set: { session.fetchSiteIcons = $0 })
             )
         }
-        // The icon download's progress, read again every second while the page is open.
+        // Polled every second while open.
         .task(id: session.fetchSiteIcons) {
             while !Task.isCancelled {
                 iconStatus = Session.shared.fetchSiteIcons ? KeycoveCore.siteIconStatus() : nil
@@ -165,8 +157,6 @@ private struct SiteIconsGroup: View {
 
 // MARK: - General
 
-/// The language, the renewal notifications, the Apple Watch and the first setup's "get ready" screen: what belongs to no
-/// other category. (The desktop's General.)
 struct GeneralSettingsPage: View {
     @ObservedObject private var renewalAlerts = RenewalNotifications.shared
     @State private var choosingHour = false
@@ -187,7 +177,6 @@ struct GeneralSettingsPage: View {
                 }
             }
 
-            // The renewal reminders as notifications, for the profile in use.
             PrefGroup(L("ios_renewal_group"), note: L("ios_renewal_notifications_text")) {
                 PrefSwitchRow(
                     title: L("ios_renewal_notifications"),
@@ -208,7 +197,7 @@ struct GeneralSettingsPage: View {
                         PrefChevron()
                     }
                     if renewalAlerts.undecided {
-                        // On by default, but never asked yet (the prompt never comes by itself at launch).
+                        // Never asked yet: the prompt doesn't come by itself at launch.
                         PrefDivider()
                         PrefRow(
                             title: L("ios_renewal_allow"),
@@ -234,7 +223,6 @@ struct GeneralSettingsPage: View {
 
             WatchSettingsGroup()
 
-            // The "get ready" screen of the first setup, again: AutoFill, notifications, Face ID.
             PrefGroup {
                 PrefRow(
                     title: L("onboard_reopen"),
@@ -246,7 +234,7 @@ struct GeneralSettingsPage: View {
                 }
             }
         }
-        // Whether the system lets them show, again on the way back from its Settings.
+        // Re-check on return from the Settings app.
         .task { await renewalAlerts.recheck() }
         .onChangeCompat(of: scenePhase) { _, phase in
             if phase == .active { Task { await renewalAlerts.recheck() } }
@@ -264,8 +252,6 @@ struct GeneralSettingsPage: View {
 
 // MARK: - Security
 
-/// When Keycove locks itself, how long copied and shown secrets stay, whether Face ID opens it, and whether items show
-/// in Spotlight. (Android's `SecurityPage`, the desktop's Security.)
 struct SecuritySettingsPage: View {
     @EnvironmentObject private var session: Session
     @State private var choosingLock = false
@@ -278,7 +264,7 @@ struct SecuritySettingsPage: View {
     @State private var biometricOn = Biometric.enabled
     @ObservedObject private var capture = ScreenCapture.shared
     @State private var choosingCapture = false
-    /// An Off choice of screen recording protection waiting for the master password (Face ID was not there or declined).
+    /// Off choice awaiting the master password (Face ID unavailable or declined).
     @State private var captureAsk: ScreenCapture.Choice?
     @Environment(\.look) private var look
 
@@ -362,7 +348,7 @@ struct SecuritySettingsPage: View {
             }
 
             PrefGroup {
-                // "Off · 12 min left" counts down while the page is open.
+                // Counts down "Off · 12 min left".
                 TimelineView(.periodic(from: Date(), by: 15)) { context in
                     PrefRow(
                         title: L("ios_capture_protection"),
@@ -442,7 +428,7 @@ struct SecuritySettingsPage: View {
         seconds == 60 ? L("one_minute") : L("seconds_n", seconds)
     }
 
-    /// The choice ticked in the list (a timed allowance ticks none: what is left shows on the row).
+    /// Timed allowances tick none; the row shows what's left.
     private func captureChosen(_ choice: ScreenCapture.Choice) -> Bool {
         switch capture.allowance {
         case .on: return choice == .on
@@ -452,7 +438,7 @@ struct SecuritySettingsPage: View {
         }
     }
 
-    /// On at once; Off only after Face ID (where it opens this vault) or else the master password.
+    /// On at once; Off needs Face ID or the master password.
     private func pickCapture(_ choice: ScreenCapture.Choice) {
         Task { @MainActor in
             if choice == .on {
@@ -496,7 +482,6 @@ func sectionText(_ section: HomeSectionInfo) -> String {
 
 // MARK: - Master password
 
-/// Changing the master password, how costly it is to guess, and the Secret Key. (The desktop's Master password.)
 struct MasterPasswordSettingsPage: View {
     @State private var showingKey = false
     @State private var changingPassword = false
@@ -548,7 +533,6 @@ struct MasterPasswordSettingsPage: View {
 
 // MARK: - Protected and technical
 
-/// The protected section, and whether the technical items stay out of the lists. (The desktop's Protected and technical.)
 struct ProtectedSettingsPage: View {
     @EnvironmentObject private var router: Router
     @ObservedObject private var places = HomePlaces.shared
@@ -582,7 +566,7 @@ struct ProtectedSettingsPage: View {
     }
 }
 
-/// "Show Secret Key": asks for the master password again, then shows the key kept in this iPhone's Keychain.
+/// Re-asks the master password, then shows the Secret Key from the Keychain.
 private struct SecretKeySheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var password = ""
@@ -648,10 +632,8 @@ private struct SecretKeySheet: View {
     }
 }
 
-/// Confirming it is the person before screen recording protection goes off.
 enum CaptureConfirm {
-    /// Face ID / Touch ID: the vault's biometric key read behind the system's prompt (as the lock screen does), so a
-    /// changed set of faces or fingers can't pass. False when declined or failed: the master password is asked instead.
+    /// Reads the biometric-bound key so a changed biometry set can't pass. False: ask the password.
     static func biometric() async -> Bool {
         do {
             _ = try await Task.detached(priority: .userInitiated) {
@@ -664,7 +646,6 @@ enum CaptureConfirm {
     }
 }
 
-/// Turning screen recording protection off with the master password, when Face ID can't confirm it.
 private struct CapturePasswordSheet: View {
     let choice: ScreenCapture.Choice
     @Environment(\.dismiss) private var dismiss
@@ -724,8 +705,7 @@ private struct CapturePasswordSheet: View {
     }
 }
 
-/// How costly guessing the master password is (Argon2id). Applying asks for the master password; the items aren't
-/// re-encrypted, and the other devices get the setting when they sync. Phones offer only the levels they can afford.
+/// Argon2id cost. Items aren't re-encrypted; phones offer only levels they can afford.
 private struct UnlockCostSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.look) private var look
@@ -811,9 +791,7 @@ private struct UnlockCostSheet: View {
     }
 }
 
-/// Changes the vault's master password: asks for the current one and the new one twice. The Secret
-/// Key (for a two-secret vault) comes from this iPhone's Keychain, so it is not asked for. The new
-/// password reaches the other devices on the next sync.
+/// The Secret Key comes from the Keychain, so only the passwords are asked.
 private struct ChangePasswordSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var current = ""
@@ -870,8 +848,7 @@ private struct ChangePasswordSheet: View {
         guard !current.isEmpty, !next.isEmpty, !confirm.isEmpty, !busy else { return }
         let currentData = Data(current.utf8)
         let nextData = Data(next.utf8)
-        // The core's rules for a new master password (at least 10 characters, the same twice, at least fair when the
-        // vault has no Secret Key); changing checks them again.
+        // Core rules: 10+ chars, typed twice, at least fair without a Secret Key. Change re-checks.
         let passwordOnly = !KeycoveCore.vaultNeedsSecretKey()
         if let problem = KeycoveCore.checkNewMasterPassword(password: nextData, confirm: Data(confirm.utf8), passwordOnly: passwordOnly) {
             error = problem.message
@@ -901,7 +878,6 @@ private struct ChangePasswordSheet: View {
 
 // MARK: - Tools
 
-/// The helpers that work on the whole vault. (Android's `ToolsPage`.) The renewal notifications are under General.
 struct ToolsSettingsPage: View {
     @EnvironmentObject private var router: Router
     @EnvironmentObject private var session: Session
@@ -950,8 +926,6 @@ struct ToolsSettingsPage: View {
 
 // MARK: - Manage data
 
-/// Settings › Manage data: what removes things in bulk. Items (a whole category to the trash, emptying the trash), the
-/// sync provider's copy (stop syncing, or delete it there too), and this phone's vault. (Android's `ManageDataPage`.)
 struct ManageDataPage: View {
     @EnvironmentObject private var session: Session
     @EnvironmentObject private var router: Router
@@ -971,7 +945,6 @@ struct ManageDataPage: View {
         let count: Int
     }
 
-    /// The kinds that have items, with how many, in the order the vault lists its kinds.
     private var kinds: [KindCount] {
         var counts: [String: Int] = [:]
         for item in session.all { counts[item.kind, default: 0] += 1 }

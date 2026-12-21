@@ -5,9 +5,7 @@
 //! items: id | revision | item_key (sealed by vault key) | overview (sealed by vault key) | details (sealed by item key)
 //!        | protected_overview (only in the protected section, see [`section`])
 //! ```
-//!
-//! Every blob's context names its purpose and binds the vault id, item id and (for content)
-//! the revision, so blobs cannot be swapped between items, vaults or purposes.
+//! Each blob's context binds purpose, vault id, item id and revision, so blobs can't be swapped.
 
 use keycove_i18n::t;
 use crate::encoding::{from_secret_json, to_secret_json};
@@ -59,8 +57,7 @@ pub struct Header {
     pub format: u32,
     pub vault_id: VaultId,
     pub kdf: KdfParams,
-    /// Whether the vault is protected by a Secret Key as well as the master password. A
-    /// password-only vault (`false`) rests on the master password alone.
+    /// `false` for a password-only vault (master password alone).
     pub needs_secret_key: bool,
     salt: [u8; SALT_LEN],
     wrapped_vault_key: Vec<u8>,
@@ -100,7 +97,7 @@ pub struct Vault {
     header: Header,
 }
 
-/// Returned when unlocking fails, handing the locked vault back for another try.
+/// Hands the locked vault back for another try.
 pub struct UnlockError {
     pub vault: Box<Vault>,
     pub error: Error,
@@ -113,8 +110,7 @@ impl std::fmt::Debug for UnlockError {
 }
 
 impl Vault {
-    /// Creates a new vault and returns it unlocked, together with the new Secret Key that the
-    /// caller must show to the user (Emergency Kit) and store on this device.
+    /// Returns it unlocked with a new Secret Key for the caller to show (Emergency Kit) and store.
     pub fn create(path: &Path, password: &SecretBytes) -> Result<(UnlockedVault, AccountSecretKey)> {
         Self::create_with(path, password, KdfParams::RECOMMENDED)
     }
@@ -162,9 +158,7 @@ impl Vault {
         Ok((vault, secret_key))
     }
 
-    /// Creates a vault protected by the master password alone — no Secret Key. Nothing extra needs
-    /// to be shown or kept, but the master password is then the only thing protecting the file, so
-    /// the caller should insist on a strong one. Returns it unlocked.
+    /// No Secret Key: the master password alone protects the file, so insist on a strong one.
     pub fn create_password_only(path: &Path, password: &SecretBytes, kdf: KdfParams) -> Result<UnlockedVault> {
         let mut conn = connect(path, true)?;
         let existing: i64 = conn.query_row("SELECT COUNT(*) FROM meta", [], |row| row.get(0))?;
@@ -198,9 +192,7 @@ impl Vault {
         })
     }
 
-    /// Creates a vault with a master password the person just chose, checked against the rule
-    /// every app shares ([`strength::new_master_problem`]): long enough, and strong enough when
-    /// `password_only`. Returns it unlocked, with the Secret Key unless it is password-only.
+    /// Checks the password with [`strength::new_master_problem`]. Secret Key unless `password_only`.
     pub fn create_checked(
         path: &Path,
         password: &SecretBytes,
@@ -227,17 +219,16 @@ impl Vault {
         &self.header
     }
 
-    /// How many changes this file has had (see `writes` in the schema).
+    /// Change count (`writes` in the schema).
     pub fn writes(&self) -> Result<u64> {
         read_writes(&self.conn)
     }
 
-    /// Whether this vault is protected by a Secret Key as well as the master password.
     pub fn needs_secret_key(&self) -> bool {
         self.header.needs_secret_key
     }
 
-    /// Derives the unlock key (up to about a second on a phone; run it off the UI thread) and opens the vault.
+    /// Up to about a second on a phone: run off the UI thread.
     pub fn unlock(
         self,
         password: &SecretBytes,
@@ -246,9 +237,7 @@ impl Vault {
         self.unlock_opt(password, Some(secret_key))
     }
 
-    /// Opens a vault that may be password-only. A two-secret vault still needs its Secret Key
-    /// (`None` is refused); a password-only vault ignores any key passed and derives from the
-    /// password alone.
+    /// A two-secret vault needs its Secret Key (`None` is refused); a password-only one ignores it.
     pub fn unlock_opt(
         self,
         password: &SecretBytes,
@@ -293,8 +282,7 @@ impl Vault {
                     section,
                     section_key: None,
                 };
-                // Generator passwords that expired while it was locked leave the file now. Only
-                // a cleanup: listing leaves them out anyway, so a failure doesn't stop the unlock.
+                // Prune expired generator passwords. Listing skips them anyway, so failure is ignored.
                 let _ = vault.prune_generated();
                 Ok(vault)
             }
@@ -312,7 +300,7 @@ pub struct Entry {
     pub id: ItemId,
     pub revision: i64,
     pub overview: Overview,
-    /// In the protected section while it is locked: the overview holds only the kind and times.
+    /// Locked protected-section item: the overview holds only kind and times.
     pub locked: bool,
 }
 
@@ -336,7 +324,7 @@ impl std::fmt::Debug for UnlockedVault {
 }
 
 impl UnlockedVault {
-    /// How many changes this file has had (see `writes` in the schema).
+    /// Change count (`writes` in the schema).
     pub fn writes(&self) -> Result<u64> {
         read_writes(&self.conn)
     }
@@ -370,7 +358,7 @@ impl UnlockedVault {
         Ok(id)
     }
 
-    /// Adds many items in one transaction: all of them are stored, or none.
+    /// All or none, in one transaction.
     pub fn add_many(&mut self, items: Vec<(Overview, Details)>) -> Result<Vec<ItemId>> {
         let mut sealed = Vec::with_capacity(items.len());
         for (overview, details) in &items {
@@ -410,7 +398,7 @@ impl UnlockedVault {
         from_secret_json(&plaintext)
     }
 
-    /// Replaces an item's overview, and its details when given (otherwise they are kept).
+    /// Details are kept when `None`.
     pub fn update(&mut self, id: ItemId, overview: Overview, details: Option<&Details>) -> Result<()> {
         self.write(id, overview, details, true)
     }
@@ -453,16 +441,14 @@ impl UnlockedVault {
         self.update(id, overview, None)
     }
 
-    /// Like [`edit_overview`](Self::edit_overview) for bookkeeping the person did not do (a
-    /// site icon arriving): a new revision, but the item keeps its "last changed" time. Merging
-    /// still works: an edit made elsewhere is newer and wins, and the icon comes back later.
+    /// For bookkeeping the user didn't do (an icon arriving): new revision, "last changed" kept.
     pub fn edit_overview_quietly(&mut self, id: ItemId, edit: impl FnOnce(&mut Overview)) -> Result<()> {
         let mut overview = self.entry(id).ok_or(Error::NotFound)?.overview.clone();
         edit(&mut overview);
         self.write(id, overview, None, false)
     }
 
-    /// Removes an item for good. (Moving to the trash is `edit_overview` with `trashed`.)
+    /// Deletes for good; trashing is `edit_overview` with `trashed`.
     pub fn delete(&mut self, id: ItemId) -> Result<()> {
         let tx = self.conn.transaction()?;
         let removed = tx.execute("DELETE FROM items WHERE id = ?1", params![&id.as_bytes()[..]])?;
@@ -471,7 +457,7 @@ impl UnlockedVault {
         }
         tx.execute("DELETE FROM files WHERE item = ?1", params![&id.as_bytes()[..]])?;
         tx.execute("DELETE FROM pending_files WHERE item = ?1", params![&id.as_bytes()[..]])?;
-        // Remembered so other devices delete it too instead of syncing it back.
+        // Tombstone so other devices delete it too instead of syncing it back.
         tx.execute(
             "INSERT OR REPLACE INTO tombstones (id, deleted_at) VALUES (?1, ?2)",
             params![&id.as_bytes()[..], crate::now_ms()],
@@ -481,8 +467,7 @@ impl UnlockedVault {
         Ok(())
     }
 
-    /// Removes every item in the trash for good, except those of a locked protected section
-    /// (they wait until it opens). Returns how many went.
+    /// Skips a locked section's items. Returns how many went.
     pub fn empty_trash(&mut self) -> Result<usize> {
         let trashed: Vec<ItemId> =
             self.entries.iter().filter(|entry| entry.overview.trashed && !entry.locked).map(|entry| entry.id).collect();
@@ -492,8 +477,7 @@ impl UnlockedVault {
         Ok(trashed.len())
     }
 
-    /// Checks the current password (and Secret Key, if the vault has one) without changing
-    /// anything. Costs one key derivation.
+    /// Changes nothing. Costs one key derivation.
     pub fn verify_password(&self, password: &SecretBytes, secret_key: &AccountSecretKey) -> Result<bool> {
         self.verify_password_opt(password, Some(secret_key))
     }
@@ -504,13 +488,11 @@ impl UnlockedVault {
         Ok(open_key(&unlock_key, &self.header.wrapped_vault_key, &self.header.vault_key_context()).is_ok())
     }
 
-    /// Whether this vault is protected by a Secret Key as well as the master password.
     pub fn needs_secret_key(&self) -> bool {
         self.header.needs_secret_key
     }
 
-    /// Re-wraps the vault key under a new password with a fresh salt. Items are untouched. A
-    /// vault set to a costlier derivation keeps it.
+    /// Re-wraps the vault key under a new password and salt; items untouched. A costlier KDF is kept.
     pub fn change_password(
         &mut self,
         new_password: &SecretBytes,
@@ -535,9 +517,7 @@ impl UnlockedVault {
         self.rewrap_opt(new_password, secret_key, kdf)
     }
 
-    /// Changes the master password to one the person just chose, checked against the rule every
-    /// app shares ([`strength::new_master_problem`]; a vault without a Secret Key needs a strong
-    /// one). Check the current password first ([`Self::verify_password_opt`]).
+    /// Checks the new password with [`strength::new_master_problem`]. Verify the current one first.
     pub fn change_master_password(&mut self, new_password: &SecretBytes, secret_key: Option<&AccountSecretKey>) -> Result<()> {
         if let Some(problem) = strength::new_master_problem(new_password.expose(), !self.needs_secret_key()) {
             return Err(Error::NewPassword(problem));
@@ -545,16 +525,13 @@ impl UnlockedVault {
         self.change_password_opt(new_password, secret_key)
     }
 
-    /// Records that the item was just used (a value copied, a login filled), so it comes first
-    /// among the recent ones. Quiet: the item keeps its "last changed" time. It syncs like any
-    /// other change (a new revision), the same as the phones' autofill always did.
+    /// Marks the item just used (sorts first among recent). Keeps "last changed"; syncs as a revision.
     pub fn record_use(&mut self, id: ItemId) -> Result<()> {
         self.edit_overview_quietly(id, |overview| overview.used_at = Some(crate::now_ms()))
     }
 
-    /// Re-wraps the vault key under `password` (the same one, to only change the cost of guessing
-    /// it) with a fresh salt and the key derivation `kdf`. Items are untouched. The new cost
-    /// reaches the other devices with the header, and each of them must have the memory for it.
+    /// Re-wraps the vault key with a fresh salt and `kdf` (same password to only change the cost).
+    /// The cost syncs with the header; every device must have the memory for it.
     pub fn rewrap(
         &mut self,
         password: &SecretBytes,

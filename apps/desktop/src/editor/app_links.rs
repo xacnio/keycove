@@ -1,6 +1,4 @@
-//! The apps a login is used in besides its sites: picked from the windows open now, or typed in
-//! for any platform (a phone app by its package or bundle id). Quick search puts the login first
-//! when the shortcut is pressed in one of them.
+//! Apps a login is used in, picked from open windows or typed in. Quick search ranks them first.
 
 use keycove_i18n::{t, tr};
 use super::Editor;
@@ -11,7 +9,6 @@ use crate::theme::rgb;
 use gpui_component::input::{Input, InputState};
 use keycove_core::apps::{AppLink, Focus, Platform, app_stem};
 
-/// The form for typing an app in.
 pub(super) struct AppForm {
     platform: Platform,
     id: Entity<InputState>,
@@ -26,7 +23,7 @@ pub(crate) fn platform_glyph(platform: Platform) -> &'static str {
     }
 }
 
-/// "Windows · discord.exe · başlıkta “Sunucu”", for under an app's name.
+/// Subtitle under an app's name, e.g. "Windows · discord.exe".
 pub(crate) fn describe(link: &AppLink) -> String {
     let mut parts = vec![link.platform.label().to_owned()];
     if !link.id.is_empty() && link.id != link.name {
@@ -39,8 +36,7 @@ pub(crate) fn describe(link: &AppLink) -> String {
 }
 
 impl Editor {
-    /// Opens the list of programs with windows now. Browsers are left out: a site belongs in the
-    /// address field, and linking the browser itself would match every page.
+    /// Browsers are left out: sites go in the address field, and a browser matches every page.
     fn pick_window(&mut self, cx: &mut Context<Self>) {
         self.app_form = None;
         let windows: Vec<Focus> = crate::global_key::open_windows().into_iter().filter(|focus| !focus.is_browser()).collect();
@@ -75,7 +71,6 @@ impl Editor {
         cx.notify();
     }
 
-    /// Demo: the form, filled in for an iPhone app.
     #[cfg(debug_assertions)]
     pub fn demo_app_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_app_form(window, cx);

@@ -1,4 +1,4 @@
-//! Turkish for the app texts. Keys are the English source text exactly as written in the code.
+//! Turkish for app texts.
 
 pub(crate) const ENTRIES: &[(&str, &str)] = &[
     ("Master password (at least 10 characters)", "Ana parola (en az 10 karakter)"),

@@ -16,11 +16,7 @@ import androidx.compose.ui.unit.dp
 import dev.xacnio.keycove.R
 import dev.xacnio.keycove.Session
 
-/**
- * The vault just unlocked has fewer changes than the last time it was open on this phone: a
- * backup put back, a copy that went back in time, or a file swapped for an old one (the
- * desktop's "This vault is older than before").
- */
+/** The unlocked vault has fewer changes than last seen here: a restored backup or swapped file. */
 @Composable
 fun OlderVaultDialog() {
     val notice by Session.olderVault.collectAsState()

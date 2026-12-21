@@ -2,15 +2,11 @@ import SwiftUI
 import ImageIO
 import KeycoveCore
 
-/// Theme, accent colour, app icon, background and whether the look follows the vault to other devices.
-/// (Android's `LookSettings.kt`; the desktop has the same choices.)
 struct AppearanceSettingsPage: View {
     @ObservedObject private var lookModel = Look.shared
     @Environment(\.look) private var colors
     @State private var icon: AppIcons.Icon?
-    /// A site's logins under one row in the lists (`HomeSiteGrouping`).
     @AppStorage(HomeSiteGrouping.key, store: Shared.defaults) private var groupSites = true
-    /// Kinds with no items out of the category grid (`HomeEmptyKinds`).
     @AppStorage(HomeEmptyKinds.key, store: Shared.defaults) private var hideEmptyKinds = true
 
     var body: some View {
@@ -37,7 +33,7 @@ struct AppearanceSettingsPage: View {
                 backgroundPanel
             }
 
-            // How the lists show items: this device's choice, not synced with the look.
+            // Per-device, not synced with the look.
             VStack(alignment: .leading, spacing: 6) {
                 SectionLabel(L("home_items"))
                 Panel {
@@ -70,14 +66,13 @@ struct AppearanceSettingsPage: View {
                     )
                 }
             }
-            // "Hide technical items" is under Protected and technical, as on the desktop.
+            // "Hide technical items" is under Protected, as on desktop.
         }
         .onAppear { icon = AppIcons.current() }
     }
 
     // MARK: Theme
 
-    /// Dark (the default), light, or as the system: three choices side by side.
     private var themePanel: some View {
         Panel {
             HStack(spacing: 8) {
@@ -225,7 +220,7 @@ struct AppearanceSettingsPage: View {
                         PrefWallpaperTile(label: prefBackdropName(id), selected: wallpaper == .clouds(id), action: {
                             lookModel.setWallpaper(id)
                         }) {
-                            // Flattened into one picture: a dozen soft gradients per tile are slow to draw as layers.
+                            // Flattened: many soft gradients per tile are slow as layers.
                             PrefCloudsPreview(backdrop: id, colors: colors).drawingGroup()
                         }
                     }
@@ -272,7 +267,6 @@ struct AppearanceSettingsPage: View {
         }
     }
 
-    /// The picture chosen as the background, or why it can't be.
     private func choosePicture(_ photo: PickedPhoto) {
         Task { @MainActor in
             if let data = await photo.data() {
@@ -283,7 +277,6 @@ struct AppearanceSettingsPage: View {
         }
     }
 
-    /// Back to the default background, and the picture's file is not kept.
     private func removePicture(_ name: String) {
         Look.shared.setWallpaper("violet")
         if let file = Look.shared.pictureFile(name) { try? FileManager.default.removeItem(at: file) }
@@ -292,7 +285,6 @@ struct AppearanceSettingsPage: View {
 
 // MARK: - Pieces
 
-/// A wallpaper in the grid: a small preview with its name under it, ringed when it is the one in use.
 private struct PrefWallpaperTile<Preview: View>: View {
     let label: String
     let selected: Bool
@@ -318,8 +310,7 @@ private struct PrefWallpaperTile<Preview: View>: View {
     private var content: some View {
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         return VStack(spacing: 6) {
-            // The tile's own size comes first; the preview fills it and is cut to it, so a wide picture can't push the
-            // tile out of its column.
+            // Fixed tile size first so a wide picture can't push it out of its column.
             Color.clear
                 .frame(maxWidth: .infinity)
                 .aspectRatio(1.5, contentMode: .fit)
@@ -345,7 +336,6 @@ private struct PrefWallpaperTile<Preview: View>: View {
     }
 }
 
-/// The colour clouds of a backdrop, as the screen draws them, small.
 private struct PrefCloudsPreview: View {
     let backdrop: String
     let colors: LookColors
@@ -373,7 +363,7 @@ private struct PrefCloudsPreview: View {
     }
 }
 
-/// A bundled or chosen picture, small. Read off the main thread; `version` draws it again when the same name got new bytes.
+/// Decoded off the main thread; `version` redraws when the same name gets new bytes.
 private struct PrefPicturePreview: View {
     let wallpaper: Look.Wallpaper
     let version: Int
@@ -382,7 +372,7 @@ private struct PrefPicturePreview: View {
     init(wallpaper: Look.Wallpaper, version: Int) {
         self.wallpaper = wallpaper
         self.version = version
-        // One already made shows at once, without a blank first frame.
+        // A cached image shows without a blank first frame.
         _image = State(initialValue: PrefThumbnails.cached(wallpaper))
     }
 
@@ -400,7 +390,7 @@ private struct PrefPicturePreview: View {
     }
 }
 
-/// Small pictures for the grid, kept by name. (Not `Look`'s own cache, which holds the one the screen draws.)
+/// Grid thumbnails by name, separate from Look's full-size cache.
 private enum PrefThumbnails {
     private static let cache = NSCache<NSString, UIImage>()
 
@@ -438,7 +428,7 @@ private enum PrefThumbnails {
     }
 }
 
-/// A slider with its name and value, for a picture's blur and darkening: it changes the screen as it moves and syncs when let go.
+/// Updates the screen while sliding, syncs on release.
 private struct PrefLevelRow: View {
     let label: String
     let value: Int
@@ -472,7 +462,7 @@ private struct PrefLevelRow: View {
     }
 }
 
-/// An app icon's preview, decoded and drawn at its small size off the main thread once, then kept.
+/// Decoded off the main thread once, then cached.
 private struct PrefIconThumb: View {
     let name: String
     @State private var image: UIImage?

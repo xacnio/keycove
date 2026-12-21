@@ -1,7 +1,3 @@
-//! Round 5: the never-save list in the vault, the sealed local prefs (folded tags) and the
-//! generator options, saving with several pages or none, the watch bundle, tile colours and the
-//! tags of chosen items, the tags' icons, and tags made without items.
-
 use super::serial;
 use crate::*;
 use crate::organize::{bulk_apply, delete_tag, folded_tags, import_folded_tags, moved_tag_path, rename_tag, set_folded_tags, tags_of_items, toggle_folded_tag};
@@ -40,7 +36,7 @@ fn the_never_save_list_lives_in_the_vault() {
     let dir = fresh_vault();
     let id = login("Kick", "https://kick.com", "ada", "old", None);
 
-    // The plain list the app kept moves in once; repeating it changes nothing.
+    // The app's plain list migrates once; repeating changes nothing.
     assert!(import_never_save(vec!["https://www.Kick.com/".into(), "bank.example".into()]).unwrap());
     assert!(!import_never_save(vec!["kick.com".into()]).unwrap());
     assert_eq!(never_save_list().unwrap(), ["bank.example", "kick.com"]);
@@ -54,7 +50,7 @@ fn the_never_save_list_lives_in_the_vault() {
     let old = save_offer(Some("kick.com".into()), None, None, "bob".into(), "pw".into(), vec![]).unwrap();
     assert_eq!((old.action.as_str(), old.site.as_deref()), ("none", Some("kick.com")));
 
-    // The locked check compares the page's site, which works without the vault.
+    // The locked check compares the page's site without the vault.
     lock();
     assert_eq!(never_save_site_of("https://id.kick.com/x".into()), "kick.com");
     assert_eq!(never_save_site_of("ID.Kick.com".into()), "kick.com");
@@ -213,7 +209,7 @@ fn tags_can_be_made_without_items() {
     assert_eq!(shown(shown_tags(tree, vec!["work".into()])).len(), 2);
     assert_eq!(tags().unwrap(), ["Home", "Work/Servers"]);
 
-    // Renaming or deleting it changes no item (0) but moves or deletes it.
+    // Renaming or deleting changes no item (0) but still moves or deletes the tag.
     assert_eq!(rename_tag("Work".into(), "Job".into()).unwrap(), 0);
     assert_eq!(shown(tag_tree().unwrap())[2], ("Job/Servers".to_owned(), 0, Some("server".to_owned())));
     assert_eq!(delete_tag("job".into()).unwrap(), 0);

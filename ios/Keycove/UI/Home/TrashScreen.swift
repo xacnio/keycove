@@ -1,7 +1,6 @@
 import SwiftUI
 import KeycoveCore
 
-/// What was moved to the trash: restore it, delete it for good, or empty the trash. (Android's `TrashScreen`.)
 struct TrashScreen: View {
     @EnvironmentObject private var session: Session
     @State private var items: [Item] = []
@@ -107,7 +106,6 @@ struct TrashScreen: View {
         }
         .padding(.horizontal, 20).padding(.vertical, 24)
         .frame(maxWidth: .infinity)
-        // A pane of glass, so the words read on any backdrop.
         .glass(RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
         .padding(.horizontal, 4)
         .padding(.top, 48)
@@ -115,10 +113,10 @@ struct TrashScreen: View {
         .listRowSeparator(.hidden)
     }
 
-    /// Read off the main thread, so the screen slides in at once.
+    /// Off the main thread so the screen slides in at once.
     private func load() {
         Task {
-            // In the library's order, as on every app: the last changed first.
+            // Core order, as on every app: last changed first.
             let filter = ListFilter(category: "trash", query: "", sort: "changed", cardFilter: "all", limit: nil)
             items = (try? await session.work { try KeycoveCore.listItems(filter: filter) }) ?? []
             loaded = true

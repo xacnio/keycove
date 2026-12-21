@@ -1,6 +1,4 @@
-//! Operating-system calls GPUI does not offer: window backdrop and capture exclusion, crash-dump
-//! opt-out, DPAPI for the device-held Secret Key, and a clipboard that keeps secrets out of
-//! clipboard history.
+//! OS calls GPUI lacks: backdrop, capture exclusion, crash-dump opt-out, DPAPI, secret clipboard.
 
 use keycove_i18n::{t, tr};
 use gpui::Window;
@@ -16,7 +14,6 @@ fn hwnd(window: &Window) -> Option<windows::Win32::Foundation::HWND> {
     }
 }
 
-/// macOS: the NSWindow behind a GPUI window.
 #[cfg(target_os = "macos")]
 fn ns_window(window: &Window) -> Option<*mut objc::runtime::Object> {
     use objc::runtime::Object;
@@ -30,8 +27,7 @@ fn ns_window(window: &Window) -> Option<*mut objc::runtime::Object> {
     (!ns_window.is_null()).then_some(ns_window)
 }
 
-/// Dark window frame, and on Windows 11 a border in the app's line colour instead of the accent
-/// colour Windows would pick.
+/// Dark frame; on Windows 11 the border uses the app's line colour instead of the accent.
 pub fn dark_frame(window: &Window) {
     #[cfg(windows)]
     if let Some(hwnd) = hwnd(window) {
@@ -40,8 +36,7 @@ pub fn dark_frame(window: &Window) {
         // COLORREF is 0x00BBGGRR.
         let line = crate::theme::paint(crate::theme::LINE);
         let border = ((line & 0xff) << 16) | (line & 0xff00) | ((line >> 16) & 0xff);
-        // SAFETY: the values outlive the calls; the window belongs to this thread. Older Windows
-        // ignores the border attribute.
+        // SAFETY: values outlive the calls; window belongs to this thread. Older Windows ignores it.
         unsafe {
             let _ = DwmSetWindowAttribute(
                 hwnd,
@@ -60,8 +55,7 @@ pub fn dark_frame(window: &Window) {
     let _ = window;
 }
 
-/// No frame of the system's at all: no border, no rounded corners clipping the window and no
-/// shadow, on Windows 11. For a window that draws its own shape on a see-through background.
+/// No system frame, corners or shadow on Windows 11, for windows that draw their own shape.
 pub fn bare_frame(window: &Window) {
     #[cfg(windows)]
     if let Some(hwnd) = hwnd(window) {
@@ -72,8 +66,7 @@ pub fn bare_frame(window: &Window) {
         let policy = DWMNCRP_DISABLED;
         let corners = DWMWCP_DONOTROUND;
         let border = DWMWA_COLOR_NONE;
-        // SAFETY: the values outlive the calls; the window belongs to this thread. Older Windows
-        // ignores what it does not know.
+        // SAFETY: values outlive the calls; window belongs to this thread.
         unsafe {
             let _ = DwmSetWindowAttribute(hwnd, DWMWA_NCRENDERING_POLICY, std::ptr::from_ref(&policy).cast(), size_of_val(&policy) as u32);
             let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, std::ptr::from_ref(&corners).cast(), size_of_val(&corners) as u32);
@@ -83,8 +76,7 @@ pub fn bare_frame(window: &Window) {
     let _ = window;
 }
 
-/// Lets Windows 11 frost what is behind the window (Acrylic), when "Transparency effects" are on.
-/// Returns whether it did.
+/// Windows 11 Acrylic backdrop when transparency effects are on. Returns whether it applied.
 pub fn frost(window: &Window) -> bool {
     #[cfg(windows)]
     if let Some(hwnd) = hwnd(window).filter(|_| transparency_enabled()) {
@@ -94,8 +86,7 @@ pub fn frost(window: &Window) -> bool {
         use windows::Win32::UI::Controls::MARGINS;
         let backdrop = DWMSBT_TRANSIENTWINDOW;
         let everywhere = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
-        // SAFETY: the values outlive the calls; the window belongs to this thread. Windows 10 has
-        // no system backdrop and says so.
+        // SAFETY: values outlive the calls; window belongs to this thread. Windows 10 reports an error.
         return unsafe {
             DwmExtendFrameIntoClientArea(hwnd, &everywhere).is_ok()
                 && DwmSetWindowAttribute(
@@ -132,12 +123,9 @@ fn transparency_enabled() -> bool {
     status.is_ok() && value != 0
 }
 
-/// Screenshots, screen recordings and screen sharing see a black window, unless the person turned
-/// the protection off for now (`capture::allowed`). Called as each window opens and again on
-/// every window when the choice changes or runs out.
+/// Blacks the window out in screenshots and recordings unless `capture::allowed` says otherwise.
 pub fn apply_capture_protection(window: &Window) {
-    // Demo runs are for looking at (and screenshotting) the interface, unless
-    // `KEYCOVE_DEMO_PROTECT` asks to see the protection itself.
+    // Demo runs stay capturable unless `KEYCOVE_DEMO_PROTECT` is set.
     #[cfg(debug_assertions)]
     if crate::demo::enabled() && std::env::var_os("KEYCOVE_DEMO_PROTECT").is_none() {
         return;
@@ -156,15 +144,13 @@ pub fn apply_capture_protection(window: &Window) {
     let _ = window;
 }
 
-/// macOS: hides the system's window buttons (the traffic lights) of a small window that draws
-/// its own close button, so they do not sit over its header. Elsewhere there are none to hide.
+/// macOS: hides the traffic lights of a small window that draws its own close button.
 pub fn hide_window_buttons(window: &Window) {
     #[cfg(target_os = "macos")]
     if let Some(ns_window) = ns_window(window) {
         use objc::runtime::{Object, YES};
         use objc::{msg_send, sel, sel_impl};
-        // SAFETY: AppKit calls on the main thread; the standard buttons (close, minimise, zoom)
-        // belong to this window.
+        // SAFETY: AppKit calls on the main thread; the standard buttons belong to this window.
         unsafe {
             for kind in 0u64..3 {
                 let button: *mut Object = msg_send![ns_window, standardWindowButton: kind];
@@ -177,7 +163,6 @@ pub fn hide_window_buttons(window: &Window) {
     let _ = window;
 }
 
-/// Keeps the window above other programs' windows, the browser included.
 pub fn keep_on_top(window: &Window) {
     #[cfg(windows)]
     if let Some(hwnd) = hwnd(window) {
@@ -192,7 +177,6 @@ pub fn keep_on_top(window: &Window) {
     let _ = window;
 }
 
-/// Where a window should go, in physical pixels: see [`place`].
 pub struct Placement {
     #[cfg(windows)]
     hwnd: windows::Win32::Foundation::HWND,
@@ -201,23 +185,15 @@ pub struct Placement {
     rect: [i32; 4],
 }
 
-/// Where a pop-up window opens: the logical bounds to open it with (GPUI's, on the display it
-/// belongs on) and, on Windows, the physical rectangle worked out from that display's own work
-/// area and scale, which [`placement`] then takes as it is.
+/// Pop-up position: logical bounds and, on Windows, the physical rect from the monitor's work area.
 #[derive(Clone, Copy, Debug)]
 pub struct Spot {
     pub bounds: gpui::Bounds<gpui::Pixels>,
     pub physical: Option<[i32; 4]>,
 }
 
-/// Where a window `size` big (logical pixels) goes on `display`: in its work area (the screen
-/// without the taskbar, the Dock or the menu bar), `margin` logical pixels in from its edges,
-/// `anchor` of the way across and down the room left over (0, ½ or 1 each: left or top, middle,
-/// right or bottom).
-///
-/// Windows: the monitor's work area in physical pixels, at that monitor's own scale, with room
-/// kept for auto-hidden taskbars. macOS: the screen's visible frame. Elsewhere: the display's
-/// bounds.
+/// Places a `size` (logical px) window in `display`'s work area, `margin` in from the edges.
+/// `anchor` is the fraction across and down (0, 0.5 or 1). Auto-hidden taskbars are kept clear.
 pub fn spot_on(display: &dyn gpui::PlatformDisplay, size: gpui::Size<gpui::Pixels>, anchor: (f32, f32), margin: f32) -> Spot {
     let logical = [f32::from(size.width), f32::from(size.height)];
     let to_bounds = |[x, y, width, height]: [f32; 4]| gpui::Bounds::new(gpui::point(gpui::px(x), gpui::px(y)), gpui::size(gpui::px(width), gpui::px(height)));
@@ -237,10 +213,8 @@ pub fn spot_on(display: &dyn gpui::PlatformDisplay, size: gpui::Size<gpui::Pixel
     Spot { bounds: to_bounds(spot(area, 1., logical, anchor, margin)), physical: None }
 }
 
-/// The rectangle (x, y, width, height) for a window `size` logical pixels big in `area`, whose
-/// units are `scale` to the logical pixel (physical pixels on Windows). `margin` and `anchor` are
-/// [`spot_on`]'s. A window with no room for the margins keeps what room there is on both sides;
-/// one bigger than the area keeps to its top-left corner.
+/// Window rect in `area` (units of `scale` per logical px). Too-small areas split the margin
+/// evenly; oversized windows pin to the top-left.
 fn spot(area: [f32; 4], scale: f32, size: [f32; 2], anchor: (f32, f32), margin: f32) -> [f32; 4] {
     let [x, y, width, height] = area;
     let (window_width, window_height) = (size[0] * scale, size[1] * scale);
@@ -252,9 +226,7 @@ fn spot(area: [f32; 4], scale: f32, size: [f32; 2], anchor: (f32, f32), margin: 
     [along(x, width, window_width, anchor.0), along(y, height, window_height, anchor.1), window_width, window_height]
 }
 
-/// The work area (left, top, width, height in physical pixels) and scale of the monitor GPUI
-/// places at `display`: the one whose top-left corner, divided by its own scale, is that
-/// display's origin.
+/// Work area (physical px) and scale of the monitor whose origin / scale is `display`'s origin.
 #[cfg(windows)]
 fn work_area(display: gpui::Bounds<gpui::Pixels>) -> Option<([i32; 4], f32)> {
     use windows::Win32::Foundation::{BOOL, LPARAM, RECT};
@@ -294,7 +266,7 @@ fn work_area(display: gpui::Bounds<gpui::Pixels>) -> Option<([i32; 4], f32)> {
     })
 }
 
-/// A screen edge, as Windows numbers them for taskbars (`ABE_LEFT`…`ABE_BOTTOM`).
+/// Taskbar edge, numbered like `ABE_LEFT`..`ABE_BOTTOM`.
 #[cfg(any(windows, test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Edge {
@@ -304,8 +276,7 @@ enum Edge {
     Bottom,
 }
 
-/// The auto-hidden taskbars on `monitor`'s edges and how thick each is (physical pixels). Hidden,
-/// a taskbar leaves the work area whole, yet it slides out over whatever is at its edge.
+/// Auto-hidden taskbars on `monitor` and their thickness (physical px). They overlap the work area.
 #[cfg(windows)]
 fn hidden_taskbars(monitor: windows::Win32::Foundation::RECT) -> Vec<(Edge, i32)> {
     use windows::Win32::Foundation::{HWND, RECT};
@@ -331,9 +302,7 @@ fn hidden_taskbars(monitor: windows::Win32::Foundation::RECT) -> Vec<(Edge, i32)
     found
 }
 
-/// `work` (left, top, right, bottom) with `thickness` kept free along `edge` of `monitor`, as far
-/// as the work area does not already leave it. A thickness that is none (or half the screen or
-/// more, which no taskbar is) changes nothing.
+/// Keeps `thickness` free along `edge` of `work`. Zero or >= half the screen changes nothing.
 #[cfg(any(windows, test))]
 fn keep_clear(monitor: [i32; 4], mut work: [i32; 4], edge: Edge, thickness: i32) -> [i32; 4] {
     let [left, top, right, bottom] = monitor;
@@ -353,8 +322,7 @@ fn keep_clear(monitor: [i32; 4], mut work: [i32; 4], edge: Edge, thickness: i32)
     work
 }
 
-/// macOS: the visible frame of the screen behind `display` (without the menu bar and the Dock),
-/// as x, y, width, height from the screen's top-left corner: how GPUI places a window on it.
+/// macOS: the screen's visible frame as x, y, w, h from its top-left, as GPUI places windows.
 #[cfg(target_os = "macos")]
 fn visible_frame(display: &dyn gpui::PlatformDisplay) -> Option<[f32; 4]> {
     use objc::runtime::Object;
@@ -386,7 +354,7 @@ fn visible_frame(display: &dyn gpui::PlatformDisplay) -> Option<[f32; 4]> {
             }
             let frame: Rect = msg_send![screen, frame];
             let visible: Rect = msg_send![screen, visibleFrame];
-            // AppKit counts up from the bottom; GPUI places windows from the screen's top.
+            // AppKit counts from the bottom; GPUI from the top.
             let top = (frame.y + frame.height) - (visible.y + visible.height);
             return Some([(visible.x - frame.x) as f32, top as f32, visible.width as f32, visible.height as f32]);
         }
@@ -394,9 +362,7 @@ fn visible_frame(display: &dyn gpui::PlatformDisplay) -> Option<[f32; 4]> {
     None
 }
 
-/// Works out the physical position and size for `spot`: its physical rectangle when it has one,
-/// else its logical bounds at the window's scale. GPUI opens pop-up windows at the system's
-/// default size on Windows, so they are placed by hand.
+/// Physical position and size for `spot`. GPUI opens pop-ups at the default size on Windows.
 pub fn placement(window: &Window, spot: Spot) -> Option<Placement> {
     let scale = window.scale_factor();
     let physical = |value: gpui::Pixels| (f32::from(value) * scale).round() as i32;
@@ -410,8 +376,7 @@ pub fn placement(window: &Window, spot: Spot) -> Option<Placement> {
     return Some(Placement { rect });
 }
 
-/// Moves, sizes and shows the window, taking the focus when `activate` is set. Call it outside
-/// any update of the app, or GPUI misses the new size.
+/// Moves, sizes and shows the window. Call outside any app update or GPUI misses the new size.
 pub fn place(placement: Placement, activate: bool) {
     #[cfg(windows)]
     {
@@ -423,11 +388,10 @@ pub fn place(placement: Placement, activate: bool) {
         if !activate {
             flags |= SWP_NOACTIVATE;
         }
-        // SAFETY: the window belongs to this thread; it moves, shows and may take the focus.
+        // SAFETY: the window belongs to this thread.
         unsafe {
             let _ = SetWindowPos(placement.hwnd, None, x, y, width, height, flags);
-            // Moved onto a display with another scale, Windows resized it for that scale
-            // (WM_DPICHANGED), on top of a rectangle already worked out for it: put it back.
+            // WM_DPICHANGED resized it after a move across monitors: restore the computed rect.
             let mut now = windows::Win32::Foundation::RECT::default();
             if windows::Win32::UI::WindowsAndMessaging::GetWindowRect(placement.hwnd, &mut now).is_ok()
                 && [now.left, now.top, now.right - now.left, now.bottom - now.top] != placement.rect
@@ -439,8 +403,7 @@ pub fn place(placement: Placement, activate: bool) {
             }
         }
     }
-    // macOS opens it at the size asked for; it only has to be shown. A pop-up is a
-    // non-activating panel: it takes the keys while the app below stays the active one.
+    // macOS opens it at the requested size. Pop-ups are non-activating panels.
     #[cfg(target_os = "macos")]
     {
         use objc::runtime::Object;
@@ -458,7 +421,6 @@ pub fn place(placement: Placement, activate: bool) {
     let _ = (placement.rect, activate);
 }
 
-/// Sets the default value of `HKEY_CURRENT_USER\<key>` to a string, creating the key.
 #[cfg(windows)]
 pub fn set_registry_default(key: &str, value: &str) -> Result<(), String> {
     use windows::Win32::System::Registry::{
@@ -494,7 +456,6 @@ pub fn set_registry_default(key: &str, value: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Shows the window if it was hidden in the tray or minimized, and brings it to the front.
 pub fn bring_to_front(window: &gpui::Window) {
     show(window);
     #[cfg(debug_assertions)]
@@ -509,9 +470,8 @@ pub fn bring_to_front(window: &gpui::Window) {
     window.activate_window();
 }
 
-/// Windows lets only the foreground program raise a window; a request coming through the
-/// browser bridge arrives while the browser is in front. Sharing the foreground thread's input
-/// queue for a moment lifts that lock. If Windows still refuses, the taskbar button flashes.
+/// Only the foreground program may raise a window. Attaching to the foreground thread's input
+/// queue lifts that lock; otherwise the taskbar button flashes.
 #[cfg(windows)]
 fn take_foreground(hwnd: windows::Win32::Foundation::HWND) {
     use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
@@ -543,13 +503,11 @@ fn take_foreground(hwnd: windows::Win32::Foundation::HWND) {
     }
 }
 
-/// Shows a hidden or minimized window without taking the foreground.
 pub fn show(window: &Window) {
     #[cfg(windows)]
     if let Some(hwnd) = hwnd(window) {
         use windows::Win32::UI::WindowsAndMessaging::{IsIconic, SW_RESTORE, SW_SHOW, ShowWindowAsync};
-        // SAFETY: the window belongs to this thread. Asynchronous, because a synchronous show
-        // repaints while GPUI holds the window.
+        // SAFETY: the window belongs to this thread. Async: a sync show repaints while GPUI holds it.
         unsafe {
             let command = if IsIconic(hwnd).as_bool() { SW_RESTORE } else { SW_SHOW };
             let _ = ShowWindowAsync(hwnd, command);
@@ -575,7 +533,6 @@ pub fn show(window: &Window) {
     let _ = window;
 }
 
-/// Hides the window to the tray. Returns false where that is not possible.
 pub fn hide(window: &Window) -> bool {
     #[cfg(windows)]
     if let Some(hwnd) = hwnd(window) {
@@ -596,9 +553,7 @@ pub fn hide(window: &Window) -> bool {
         }
         return true;
     }
-    // Linux: the window is unmapped (X11) or loses its toplevel (Wayland), which takes it out of
-    // the taskbar and dock; the tray icon brings it back. Should that fail, it goes down to the
-    // dock instead.
+    // Linux: unmapped (X11) or toplevel dropped (Wayland); minimizes if that fails.
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         if !window.set_window_shown(false) {
@@ -614,19 +569,17 @@ pub fn hide(window: &Window) -> bool {
     }
 }
 
-/// Linux: the window was sent down by closing it, and not brought back since.
+/// Linux: the window was hidden by closing it and not shown since.
 #[cfg(all(unix, not(target_os = "macos")))]
 static TUCKED_AWAY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// macOS: whether Keycove has a Dock icon (and a place in the app switcher). It leaves the Dock
-/// while only the menu-bar icon is left, and comes back with the main window. Quick search and
-/// the other small windows open without it. Elsewhere nothing changes.
+/// macOS: toggles the Dock icon. Hidden while only the menu-bar icon remains.
 pub fn show_in_dock(shown: bool) {
     #[cfg(target_os = "macos")]
     {
         use objc::runtime::Object;
         use objc::{class, msg_send, sel, sel_impl};
-        // NSApplicationActivationPolicyRegular and NSApplicationActivationPolicyAccessory.
+        // Regular and Accessory activation policies.
         let policy: isize = if shown { 0 } else { 1 };
         // SAFETY: AppKit calls on the main thread.
         unsafe {
@@ -640,7 +593,6 @@ pub fn show_in_dock(shown: bool) {
     let _ = shown;
 }
 
-/// True while the window sits in the tray.
 pub fn is_hidden(window: &Window) -> bool {
     #[cfg(windows)]
     if let Some(hwnd) = hwnd(window) {
@@ -665,7 +617,7 @@ pub fn is_hidden(window: &Window) -> bool {
     }
 }
 
-/// Closes the window the way Alt+F4 does, so the close handler decides (tray or quit).
+/// Closes like Alt+F4 so the close handler decides between tray and quit.
 pub fn request_close(window: &mut Window) {
     #[cfg(windows)]
     if let Some(hwnd) = hwnd(window) {
@@ -680,8 +632,7 @@ pub fn request_close(window: &mut Window) {
     window.remove_window();
 }
 
-/// Gives the window the app icon chosen in the settings: the title bar's small one and the
-/// taskbar's large one, at the window's DPI.
+/// Sets the chosen app icon, small and large, at the window's DPI.
 pub fn set_window_icon(window: &Window) {
     #[cfg(windows)]
     if let Some(hwnd) = hwnd(window) {
@@ -693,8 +644,7 @@ pub fn set_window_icon(window: &Window) {
         };
         use windows::core::PCWSTR;
         let resource = crate::app_icon::current().resource;
-        // SAFETY: the window belongs to this thread; the resource id names an icon build.rs
-        // embedded (MAKEINTRESOURCE). The icons stay alive with the window.
+        // SAFETY: the window belongs to this thread; the id names an icon embedded by build.rs.
         unsafe {
             let Ok(module) = GetModuleHandleW(None) else {
                 return;
@@ -720,7 +670,6 @@ pub fn set_window_icon(window: &Window) {
     let _ = window;
 }
 
-/// Side of a small icon (the notification area's) at the system DPI.
 pub fn small_icon_size() -> u32 {
     #[cfg(windows)]
     {
@@ -733,14 +682,13 @@ pub fn small_icon_size() -> u32 {
     16
 }
 
-/// Native menus (the tray's) follow the app's dark look instead of the light default.
+/// Native (tray) menus follow the dark theme.
 #[cfg(windows)]
 pub fn dark_menus() {
     use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
     use windows::core::{PCSTR, w};
-    // SAFETY: uxtheme exports SetPreferredAppMode (ordinal 135) and FlushMenuThemes (136) since
-    // Windows 10 1903 with these signatures; earlier builds have AllowDarkModeForApp(BOOL) at 135,
-    // which a non-zero argument also turns on.
+    // SAFETY: uxtheme exports SetPreferredAppMode (135) and FlushMenuThemes (136) since 1903.
+    // Earlier builds have AllowDarkModeForApp(BOOL) at 135, which a non-zero argument also enables.
     unsafe {
         let Ok(uxtheme) = LoadLibraryW(w!("uxtheme.dll")) else {
             return;
@@ -762,7 +710,7 @@ const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 #[cfg(windows)]
 const RUN_VALUE: &str = "Keycove";
 
-/// The command Windows runs at sign-in: this executable, hidden in the tray.
+/// Sign-in command: this executable, hidden in the tray.
 #[cfg(windows)]
 fn autostart_command() -> Option<String> {
     let exe = std::env::current_exe().ok()?;
@@ -795,7 +743,7 @@ fn read_run_value() -> Option<String> {
     }
 }
 
-/// The system and processor for the About page: "Windows 11 Pro 24H2 (build 26100.2605) · x64".
+/// e.g. "Windows 11 Pro 24H2 (build 26100.2605) · x64".
 pub fn system_name() -> String {
     let processor = match std::env::consts::ARCH {
         "x86_64" => "x64",
@@ -812,8 +760,7 @@ pub fn system_name() -> String {
     format!("{system} · {processor}")
 }
 
-/// What Windows says about itself in the registry. `ProductName` still reads "Windows 10" on
-/// Windows 11 (the number never changed), so the build number decides which it is.
+/// Windows version from the registry. `ProductName` says "Windows 10" on 11, so the build decides.
 #[cfg(windows)]
 fn windows_version() -> Option<String> {
     use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW};
@@ -846,7 +793,6 @@ fn windows_version() -> Option<String> {
     };
     let build: u32 = text("CurrentBuildNumber")?.trim().parse().ok()?;
     let product = text("ProductName").unwrap_or_default();
-    // "Windows 10 Pro" -> "Pro".
     let edition = product.trim_start_matches("Windows").trim().trim_start_matches(|c: char| c.is_ascii_digit()).trim();
     let release = text("DisplayVersion").or_else(|| text("ReleaseId")).unwrap_or_default();
     let mut name = String::from(if build >= 22_000 { "Windows 11" } else { "Windows 10" });
@@ -863,7 +809,6 @@ fn windows_version() -> Option<String> {
     Some(format!("{name} (build {build})"))
 }
 
-/// Whether Keycove starts when the user signs in.
 pub fn autostart_enabled() -> bool {
     #[cfg(debug_assertions)]
     if crate::demo::enabled() {
@@ -875,7 +820,6 @@ pub fn autostart_enabled() -> bool {
     autostart_file().is_some_and(|file| file.exists())
 }
 
-/// macOS: a LaunchAgent of the user's. Linux: an XDG autostart entry.
 #[cfg(not(windows))]
 fn autostart_file() -> Option<std::path::PathBuf> {
     let home = std::path::PathBuf::from(std::env::var_os("HOME")?);
@@ -888,7 +832,6 @@ fn autostart_file() -> Option<std::path::PathBuf> {
     }
 }
 
-/// What starts Keycove at sign-in, in the background.
 #[cfg(not(windows))]
 fn autostart_entry() -> Option<String> {
     let exe = std::env::current_exe().ok()?;
@@ -910,8 +853,7 @@ fn autostart_entry() -> Option<String> {
     #[cfg(not(target_os = "macos"))]
     {
         let _ = escape;
-        // The Exec key quotes arguments with double quotes; backslashes, quotes, dollars and
-        // backticks inside are escaped.
+        // Exec key quoting: escape backslashes, quotes, dollars and backticks.
         let quoted: String = exe.chars().flat_map(|c| if matches!(c, '"' | '`' | '$' | '\\') { vec!['\\', c] } else { vec![c] }).collect();
         Some(format!(
             "[Desktop Entry]\nType=Application\nName=Keycove\nExec=\"{quoted}\" {}\nX-GNOME-Autostart-enabled=true\nNoDisplay=true\n",
@@ -920,9 +862,8 @@ fn autostart_entry() -> Option<String> {
     }
 }
 
-/// Adds or removes the sign-in entry under HKCU\…\Run.
 pub fn set_autostart(on: bool) -> Result<(), String> {
-    // A development build would leave the system starting a file in target/debug.
+    // A debug build would register a file in target/debug.
     if cfg!(debug_assertions) {
         return Err(if cfg!(windows) {
             t("Start with Windows is disabled in development builds")
@@ -973,7 +914,7 @@ pub fn set_autostart(on: bool) -> Result<(), String> {
     }
 }
 
-/// After the folder moved, points the sign-in entry at this copy.
+/// Points the sign-in entry at this copy after the folder moved.
 pub fn refresh_autostart() {
     #[cfg(all(windows, not(debug_assertions)))]
     if let (Some(current), Some(wanted)) = (read_run_value(), autostart_command())
@@ -989,15 +930,14 @@ pub fn refresh_autostart() {
     }
 }
 
-/// True while Windows shows the lock screen (Win+L, screen saver lock, switching user).
+/// True while the lock screen is up (Win+L, screen saver lock, user switch).
 pub fn session_locked() -> bool {
     #[cfg(windows)]
     {
         use windows::Win32::System::StationsAndDesktops::{
             CloseDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_SWITCHDESKTOP, OpenInputDesktop, SwitchDesktop,
         };
-        // SAFETY: the handle is closed before returning. When the secure desktop is active the
-        // input desktop cannot be opened or switched to.
+        // SAFETY: the handle is closed before returning. The secure desktop cannot be opened.
         unsafe {
             let Ok(desktop) = OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_SWITCHDESKTOP) else {
                 return true;
@@ -1013,8 +953,7 @@ pub fn session_locked() -> bool {
     return linux_session_locked();
 }
 
-/// macOS: the screen is locked (Control-Command-Q, the screen saver with a password, sleep), or
-/// another user has the screen.
+/// macOS: the screen is locked or another user has it.
 #[cfg(target_os = "macos")]
 fn mac_session_locked() -> bool {
     use objc::runtime::{BOOL, NO, Object, YES};
@@ -1023,8 +962,7 @@ fn mac_session_locked() -> bool {
     unsafe extern "C" {
         fn CGSessionCopyCurrentDictionary() -> *mut Object;
     }
-    // SAFETY: the dictionary is owned here (Copy) and released; it is toll-free bridged to
-    // NSDictionary, whose values for these keys are NSNumbers.
+    // SAFETY: the dictionary is owned (Copy) and released; toll-free bridged, values are NSNumbers.
     unsafe {
         let session = CGSessionCopyCurrentDictionary();
         if session.is_null() {
@@ -1044,7 +982,7 @@ fn mac_session_locked() -> bool {
     }
 }
 
-/// Linux: logind's word on this session (GNOME, KDE and others tell it when they lock).
+/// Linux: asks logind whether this session is locked.
 #[cfg(all(unix, not(target_os = "macos")))]
 fn linux_session_locked() -> bool {
     static BUS: std::sync::OnceLock<Option<zbus::blocking::Connection>> = std::sync::OnceLock::new();
@@ -1062,8 +1000,7 @@ fn linux_session_locked() -> bool {
     session.get_property::<bool>("LockedHint").unwrap_or(false)
 }
 
-/// Keeps crash dumps (which would hold decrypted memory) from being written or sent, and stops
-/// other programs of the same user from opening this process to read its memory.
+/// Blocks crash dumps (they hold decrypted memory) and same-user memory reads of this process.
 pub fn harden_process() {
     #[cfg(windows)]
     if let Ok(exe) = std::env::current_exe() {
@@ -1083,16 +1020,8 @@ pub fn harden_process() {
     block_injection();
 }
 
-/// Closes the ways other programs push code into Keycove without opening it:
-///
-/// - legacy extension points: global window hooks (`SetWindowsHookEx` DLLs), AppInit DLLs,
-///   Winsock LSPs and legacy IMEs no longer load here. Keyboard layouts and modern (TSF) input
-///   methods keep working.
-/// - DLLs come only from System32 and Keycove's own folder, never from the working directory
-///   or `PATH`, and never from a network share or a low-integrity location (a file a browser
-///   download or sandbox could write).
-///
-/// Each step is best effort: an older Windows that lacks one keeps the rest.
+/// Blocks code injection: no hook/AppInit/LSP/legacy IME DLLs, and DLLs load only from System32
+/// and the app folder (not cwd, PATH, shares or low-integrity paths). Best effort per step.
 #[cfg(windows)]
 fn block_injection() {
     use windows::Win32::System::LibraryLoader::{
@@ -1102,7 +1031,6 @@ fn block_injection() {
         PROCESS_MITIGATION_POLICY, ProcessExtensionPointDisablePolicy, ProcessImageLoadPolicy,
         SetProcessMitigationPolicy,
     };
-    // Both policies are a DWORD of flags.
     const DISABLE_EXTENSION_POINTS: u32 = 1;
     const NO_REMOTE_IMAGES: u32 = 1;
     const NO_LOW_LABEL_IMAGES: u32 = 1 << 1;
@@ -1124,10 +1052,8 @@ fn block_injection() {
     set(ProcessImageLoadPolicy, NO_REMOTE_IMAGES | NO_LOW_LABEL_IMAGES | PREFER_SYSTEM32_IMAGES, "image load policy");
 }
 
-/// Replaces the process DACL: the user may only query, wait for and end Keycove; SYSTEM keeps
-/// full access. A program running as the same user can no longer open it with memory read or
-/// write rights, inject a thread or duplicate its handles (KeePass does the same). The owner can
-/// still rewrite the DACL, so this raises the bar rather than closing the door.
+/// Process DACL: user may only query, wait and terminate; SYSTEM keeps full access. Blocks
+/// same-user memory access and injection. The owner can still rewrite the DACL.
 #[cfg(windows)]
 fn restrict_process_access() -> Result<(), String> {
     use windows::Win32::Foundation::{BOOL, HLOCAL, LocalFree};
@@ -1142,9 +1068,7 @@ fn restrict_process_access() -> Result<(), String> {
     use windows::Win32::System::Threading::GetCurrentProcess;
     use windows::core::HSTRING;
 
-    // PROCESS_TERMINATE | PROCESS_QUERY_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION |
-    // SYNCHRONIZE: taskkill and Task Manager can still end Keycove, and the browser bridge can
-    // check which program owns the pipe. None of these reach memory.
+    // Terminate and query rights let Task Manager end it and the bridge identify the pipe owner.
     let sid = keycove_bridge::pipe::user_sid().map_err(|error| error.to_string())?;
     let sddl = HSTRING::from(format!("D:P(A;;0x101401;;;{sid})(A;;GA;;;SY)"));
     // SAFETY: the descriptor is freed with LocalFree; the DACL points into it and is used before.
@@ -1177,8 +1101,7 @@ fn restrict_process_access() -> Result<(), String> {
 
 const DPAPI_ENTROPY: &[u8] = b"keycove/v1/device-secret-key";
 
-/// Seals `data` so only this computer opens it: with a key kept in the TPM when there is one
-/// (`tpm.rs`), else with DPAPI, which any program of this Windows user can ask to open it.
+/// Seals `data` to this computer: TPM key if present (`tpm.rs`), else DPAPI (any same-user app).
 #[cfg(windows)]
 pub fn protect(data: &[u8]) -> Result<Vec<u8>, String> {
     if crate::tpm::available() {
@@ -1190,7 +1113,6 @@ pub fn protect(data: &[u8]) -> Result<Vec<u8>, String> {
     dpapi_protect(data)
 }
 
-/// Opens what [`protect`] sealed, whichever way it was sealed.
 #[cfg(windows)]
 pub fn unprotect(data: &[u8]) -> Result<keycove_crypto::SecretBytes, String> {
     if crate::tpm::is_sealed(data) {
@@ -1232,7 +1154,6 @@ fn dpapi_protect(data: &[u8]) -> Result<Vec<u8>, String> {
     }
 }
 
-/// Decrypts straight into protected memory.
 #[cfg(windows)]
 fn dpapi_unprotect(data: &[u8]) -> Result<keycove_crypto::SecretBytes, String> {
     use windows::Win32::Security::Cryptography::{
@@ -1277,7 +1198,7 @@ unsafe fn free_blob(blob: windows::Win32::Security::Cryptography::CRYPT_INTEGER_
     }
 }
 
-/// macOS seals with a key of this device kept in the keychain (`keychain.rs`).
+/// macOS seals with a device key kept in the keychain (`keychain.rs`).
 #[cfg(target_os = "macos")]
 pub fn protect(data: &[u8]) -> Result<Vec<u8>, String> {
     crate::keychain::protect(data)
@@ -1288,11 +1209,11 @@ pub fn unprotect(data: &[u8]) -> Result<keycove_crypto::SecretBytes, String> {
     crate::keychain::unprotect(data)
 }
 
-/// Whether a file was written unsealed (before the keychain was used) and should be sealed now.
+/// The file was written unsealed and should be sealed now.
 pub fn is_unprotected(data: &[u8]) -> bool {
     #[cfg(unix)]
     return crate::keychain::is_plain(data) && crate::keychain::available();
-    // Sealed by DPAPI before this computer's TPM key was made (or while it was out of reach).
+    // DPAPI-sealed before the TPM key existed or while it was unavailable.
     #[cfg(windows)]
     return !crate::tpm::is_sealed(data) && crate::tpm::available();
     #[cfg(not(any(unix, windows)))]
@@ -1302,8 +1223,7 @@ pub fn is_unprotected(data: &[u8]) -> bool {
     }
 }
 
-/// Linux seals with a key of this device kept in the desktop's keyring (`keychain.rs`). Without a
-/// keyring (a server, a bare window manager) the file relies on its permissions alone.
+/// Linux seals with a device key in the desktop keyring. Without one, file permissions only.
 #[cfg(all(unix, not(target_os = "macos")))]
 pub fn protect(data: &[u8]) -> Result<Vec<u8>, String> {
     if crate::keychain::available() {
@@ -1318,8 +1238,7 @@ pub fn unprotect(data: &[u8]) -> Result<keycove_crypto::SecretBytes, String> {
     crate::keychain::unprotect(data)
 }
 
-/// Puts a secret on the clipboard, marked so Windows keeps it out of clipboard history and
-/// cloud clipboard. Returns a token for [`clear_clipboard_if_unchanged`].
+/// Copies a secret excluded from clipboard history and cloud clipboard. Returns a wipe token.
 pub fn copy_secret(text: &str, cx: &mut gpui::App) -> u32 {
     #[cfg(windows)]
     if let Some(sequence) = windows_clipboard::copy(text) {
@@ -1330,17 +1249,16 @@ pub fn copy_secret(text: &str, cx: &mut gpui::App) -> u32 {
     0
 }
 
-/// The token of the last secret copied and not yet wiped (0: none), for the wipe on lock and quit.
+/// Token of the last unwiped secret copy (0: none).
 #[cfg(windows)]
 static PENDING_CLIPBOARD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
-/// Empties the clipboard if it still holds what we put there. Returns whether it did.
+/// Empties the clipboard if it still holds our copy. Returns whether it did.
 pub fn clear_clipboard_if_unchanged(token: u32, cx: &mut gpui::App) -> bool {
     let _ = cx;
     #[cfg(windows)]
     if token != 0 {
         use std::sync::atomic::Ordering;
-        // This copy is no longer waiting, whatever happens to it here.
         let _ = PENDING_CLIPBOARD.compare_exchange(token, 0, Ordering::SeqCst, Ordering::SeqCst);
         return windows_clipboard::clear_if(token);
     }
@@ -1348,7 +1266,7 @@ pub fn clear_clipboard_if_unchanged(token: u32, cx: &mut gpui::App) -> bool {
     false
 }
 
-/// Wipes the last copied secret now if it is still on the clipboard: on lock and on quit.
+/// Wipes the last copied secret if still on the clipboard. Used on lock and quit.
 pub fn clear_pending_clipboard() -> bool {
     #[cfg(windows)]
     {
@@ -1372,7 +1290,6 @@ mod windows_clipboard {
     use windows::core::w;
     use zeroize::Zeroize;
 
-    /// Copies `bytes` into a movable global block the clipboard can own.
     unsafe fn global(bytes: &[u8]) -> Option<HANDLE> {
         // SAFETY: the block is at least `bytes.len()` long and locked while written.
         unsafe {
@@ -1387,8 +1304,7 @@ mod windows_clipboard {
         }
     }
 
-    /// Opens the clipboard, waiting a little if another program has it open: a secret must not
-    /// fall back to the plain copy (which Win+V history keeps) only because of a busy moment.
+    /// Retries a busy clipboard: a secret must not fall back to the plain copy Win+V keeps.
     unsafe fn open() -> bool {
         for attempt in 0..5 {
             if attempt > 0 {
@@ -1402,7 +1318,6 @@ mod windows_clipboard {
         false
     }
 
-    /// Zeroes and frees a block from [`global`] the clipboard did not take.
     unsafe fn discard(block: HANDLE) {
         let block = HGLOBAL(block.0);
         // SAFETY: the block came from `global` and nobody else owns it.
@@ -1428,9 +1343,8 @@ mod windows_clipboard {
                 None
             } else {
                 let _ = EmptyClipboard();
-                // Keeps the entry out of Win+V history, cloud clipboard and clipboard monitors:
-                // the two "Can…" formats hold a DWORD 0, the exclusion one only has to be there
-                // (its data is ignored). Listeners hear of the change only on CloseClipboard.
+                // Excludes the entry from Win+V history, cloud clipboard and monitors. The "Can…" formats hold
+                // DWORD 0; the exclusion format's data is ignored. Listeners hear only on CloseClipboard.
                 for name in [
                     w!("ExcludeClipboardContentFromMonitorProcessing"),
                     w!("CanIncludeInClipboardHistory"),
@@ -1447,7 +1361,6 @@ mod windows_clipboard {
                 let placed = global(text_bytes).is_some_and(|block| {
                     let placed = SetClipboardData(u32::from(CF_UNICODETEXT.0), block).is_ok();
                     if !placed {
-                        // Still ours when the clipboard refused it: wiped and freed here.
                         discard(block);
                     }
                     placed
@@ -1460,8 +1373,7 @@ mod windows_clipboard {
         result
     }
 
-    /// Empties the clipboard if its contents are still the ones of `sequence`. Returns whether
-    /// it did. Another program may hold the clipboard open for a moment: tried a few times.
+    /// Empties the clipboard if its sequence is still `sequence`. Retries if another app holds it.
     pub fn clear_if(sequence: u32) -> bool {
         for attempt in 0..5 {
             if attempt > 0 {
@@ -1475,7 +1387,7 @@ mod windows_clipboard {
                 if OpenClipboard(HWND::default()).is_err() {
                     continue;
                 }
-                // Checked again now that nobody else can change it.
+                // Rechecked while the clipboard is held.
                 let cleared = GetClipboardSequenceNumber() == sequence && EmptyClipboard().is_ok();
                 let _ = CloseClipboard();
                 return cleared;
@@ -1494,23 +1406,20 @@ mod tests {
 
     #[test]
     fn spots_in_a_plain_work_area() {
-        // 1920 × 1080 at 100 %, taskbar 48 px at the bottom.
+        // 1920x1080 at 100 %, 48 px taskbar at the bottom.
         let area = [0., 0., 1920., 1032.];
         assert_eq!(spot(area, 1., SIZE, (0., 0.), MARGIN), [20., 20., 480., 340.]);
         assert_eq!(spot(area, 1., SIZE, (0.5, 0.), MARGIN), [720., 20., 480., 340.]);
         assert_eq!(spot(area, 1., SIZE, (1., 0.), MARGIN), [1420., 20., 480., 340.]);
-        // Bottom: above the taskbar, never on it.
         assert_eq!(spot(area, 1., SIZE, (0., 1.), MARGIN), [20., 672., 480., 340.]);
         assert_eq!(spot(area, 1., SIZE, (1., 1.), MARGIN), [1420., 672., 480., 340.]);
     }
 
     #[test]
     fn keeps_clear_of_a_taskbar_on_the_left_or_top() {
-        // Taskbar 62 px on the left: the work area starts after it.
         let left = [62., 0., 1858., 1080.];
         assert_eq!(spot(left, 1., SIZE, (0., 0.), MARGIN)[..2], [82., 20.]);
         assert_eq!(spot(left, 1., SIZE, (1., 1.), MARGIN)[..2], [1420., 720.]);
-        // Taskbar 48 px on top.
         let top = [0., 48., 1920., 1032.];
         assert_eq!(spot(top, 1., SIZE, (0.5, 0.), MARGIN)[..2], [720., 68.]);
         assert_eq!(spot(top, 1., SIZE, (0.5, 1.), MARGIN)[..2], [720., 720.]);
@@ -1518,8 +1427,7 @@ mod tests {
 
     #[test]
     fn scales_on_a_monitor_left_of_and_above_the_main_one() {
-        // A 4K monitor at 150 % to the left of and above the main one: negative physical origin,
-        // its taskbar (72 physical px) on the right.
+        // 4K at 150 % left of and above the main monitor, 72 px taskbar on the right.
         let area = [-3840., -400., 3768., 2160.];
         let scale = 1.5;
         let [x, y, width, height] = spot(area, scale, SIZE, (1., 0.), MARGIN);
@@ -1528,32 +1436,26 @@ mod tests {
         assert_eq!(y, -400. + 30.);
         let [x, y, ..] = spot(area, scale, SIZE, (0., 1.), MARGIN);
         assert_eq!([x, y], [-3840. + 30., -400. + 2160. - 30. - 510.]);
-        // Centered stays inside, whatever the origin.
         let [x, ..] = spot(area, scale, SIZE, (0.5, 0.), MARGIN);
         assert_eq!(x, -3840. + (3768. - 720.) / 2.);
     }
 
     #[test]
     fn a_small_area_gives_up_the_margin_first() {
-        // 500 logical px across: 10 px each side instead of 20.
+        // 500 px across: 10 px margins instead of 20.
         assert_eq!(spot([0., 0., 500., 360.], 1., SIZE, (1., 1.), MARGIN), [10., 10., 480., 340.]);
-        // Smaller than the window: its top-left corner.
         assert_eq!(spot([100., 50., 300., 200.], 1., SIZE, (1., 1.), MARGIN)[..2], [100., 50.]);
     }
 
     #[test]
     fn leaves_room_for_auto_hidden_taskbars() {
         let monitor = [0, 0, 1920, 1080];
-        // Auto-hidden, the taskbar leaves the work area the whole monitor.
         assert_eq!(keep_clear(monitor, monitor, Edge::Bottom, 48), [0, 0, 1920, 1032]);
         assert_eq!(keep_clear(monitor, monitor, Edge::Left, 62), [62, 0, 1920, 1080]);
         assert_eq!(keep_clear(monitor, monitor, Edge::Top, 48), [0, 48, 1920, 1080]);
         assert_eq!(keep_clear(monitor, monitor, Edge::Right, 62), [0, 0, 1858, 1080]);
-        // A work area that already leaves the room keeps it as it is.
         assert_eq!(keep_clear(monitor, [0, 0, 1920, 1000], Edge::Bottom, 48), [0, 0, 1920, 1000]);
-        // On a monitor with a negative origin.
         assert_eq!(keep_clear([-1920, -200, 0, 880], [-1920, -200, 0, 880], Edge::Left, 48), [-1872, -200, 0, 880]);
-        // No thickness, or an absurd one: nothing changes.
         assert_eq!(keep_clear(monitor, monitor, Edge::Bottom, 0), monitor);
         assert_eq!(keep_clear(monitor, monitor, Edge::Bottom, 900), monitor);
     }

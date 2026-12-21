@@ -56,7 +56,7 @@ def build():
     def version_key(package):
         return [int(x) if x.isdigit() else 0 for x in package["version"].replace("-", ".").split(".")]
 
-    # Oldest first, so that of two versions of one crate the newest decides the license and the link.
+    # Oldest first, so a crate's newest version decides the license and link.
     for package_id in sorted(seen, key=lambda i: (packages[i]["name"], version_key(packages[i]))):
         package = packages[package_id]
         # The workspace's own crates are Keycove itself; the vendored gpui is a third party.

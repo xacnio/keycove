@@ -1,18 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Ayarlar ana sayfası -->
+    <!-- Settings home -->
     <string name="settings_autofill">Otomatik doldurma</string>
     <string name="settings_sync_backup">Eşitleme ve yedek</string>
     <string name="settings_app">Uygulama</string>
     <string name="settings_language">Dil</string>
     <string name="settings_language_system">%1$s, telefonun dili</string>
     <string name="settings_version">Sürüm %1$s</string>
-    <!-- Kategoriler, masaüstündeki sırayla (settings_page.rs, Section) -->
+    <!-- Categories, in the desktop's order (settings_page.rs, Section) -->
     <string name="settings_general">Genel</string>
     <string name="settings_sync">Eşitleme</string>
     <string name="settings_protected">Korumalı ve teknik</string>
 
-    <!-- Ana sayfadaki tek satırlık özetler -->
+    <!-- One-line summaries -->
     <string name="settings_state_on">açık</string>
     <string name="settings_state_off">kapalı</string>
     <string name="settings_sum_autofill">%1$s</string>
@@ -30,12 +30,12 @@
         <item quantity="other">Çöp kutusunda %d öğe</item>
     </plurals>
 
-    <!-- Otomatik doldurma -->
+    <!-- Autofill -->
     <string name="settings_autofill_intro">Keycove, diğer uygulama ve tarayıcılardaki girişlerini iki yolla doldurabilir. Birini ya da ikisini birden aç.</string>
     <string name="settings_autofill_note">Android aynı anda tek bir otomatik doldurma hizmetine izin verir. Keycove’u seçmek, Google’ınki gibi mevcut hizmetin yerini alır.</string>
     <string name="settings_floating_note">Otomatik doldurmanın görünmediği uygulama ve tarayıcılar için. Keycove’un giriş alanlarını fark edebilmesi için Android erişilebilirlik izni ister.</string>
 
-    <!-- Güvenlik -->
+    <!-- Security -->
     <string name="settings_security_intro">Keycove kendini kilitler; böylece kilidi açık bırakılmış bir telefonda kimse kasanı açamaz.</string>
     <string name="settings_locking">Kilitleme</string>
     <string name="settings_auto_lock">Otomatik kilitle</string>
@@ -54,13 +54,13 @@
     <string name="settings_fingerprint_off_text">Bu telefonda henüz parmak izi ya da yüz tanıma yok. Burada kullanmak için Android ayarlarından ekle.</string>
     <string name="settings_master_note">Ana parolan her zaman çalışır; parmak iziyle açma kullanılamadığında da.</string>
 
-    <!-- Eşitleme ve yedek -->
+    <!-- Sync and backup -->
     <string name="settings_sync_intro">Bu telefonu ve diğer cihazlarını Google Drive veya iCloud üzerinden eşit tut ya da kasayı bir yedek dosyasıyla elle taşı.</string>
     <string name="settings_sync_note">Keycove her değişiklikten kısa süre sonra kendiliğinden eşitler.</string>
     <string name="settings_backup_files">Yedek dosyaları</string>
     <string name="settings_backup_note">Yedek dosyaları bilgisayarındaki Keycove’da da açılır. Güvenli bir yerde sakla.</string>
 
-    <!-- Görünüm -->
+    <!-- Appearance -->
     <string name="settings_appearance_intro">Keycove’un kullandığı renk ve arka plan. Masaüstü uygulamasında da aynı seçenekler var.</string>
     <string name="settings_other_devices">Diğer cihazlar</string>
     <string name="accent_indigo">Çivit</string>
@@ -72,10 +72,10 @@
     <string name="accent_pink">Pembe</string>
     <string name="accent_red">Kırmızı</string>
 
-    <!-- Araçlar -->
+    <!-- Tools -->
     <string name="settings_tools_intro">Tüm kasan üzerinde çalışan yardımcı araçlar.</string>
 
-    <!-- Hakkında -->
+    <!-- About -->
     <string name="settings_about">Keycove hakkında</string>
     <string name="about_tagline">Yerel öncelikli parola yöneticisi ve doğrulayıcı.</string>
     <string name="about_privacy">Keycove hesabı da Keycove sunucusu da yok: kasan bu cihazda şifrelenir ve yalnızca senin seçtiğin yere eşitlenir.</string>
@@ -116,7 +116,7 @@
     <string name="icloud_sign_in_again">Yeniden giriş yap</string>
     <string name="icloud_unavailable">Bu sürümde kullanılamıyor.</string>
     <string name="join_icloud">iCloud’dan</string>
-    <!-- Ayarlar › Veri yönetimi -->
+    <!-- Settings › Manage data -->
     <string name="manage_title">Veri yönetimi</string>
     <string name="manage_items">Öğeler</string>
     <string name="manage_trash_category">Bir kategoriyi çöpe at</string>
@@ -150,7 +150,7 @@
     <string name="theme_dark">Koyu</string>
     <string name="theme_light">Açık</string>
     <string name="theme_system">Sistem</string>
-    <!-- Ayarlar › Otomatik doldurma › Hariç tutulan uygulamalar, ve hızlı eklemeleri. -->
+    <!-- Settings › Autofill › Excluded apps -->
     <string name="excluded_apps">Hariç tutulan uygulamalar</string>
     <string name="excluded_apps_intro">Keycove bu uygulamalara karışmaz</string>
     <plurals name="excluded_apps_count">

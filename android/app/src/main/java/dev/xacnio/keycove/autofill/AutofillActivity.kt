@@ -25,10 +25,7 @@ import uniffi.keycove_mobile.Item
 import uniffi.keycove_mobile.findLoginsOn
 import uniffi.keycove_mobile.findOneTimeCodesOn
 
-/**
- * Opened from an autofill suggestion: unlocks when needed, then fills the login the person
- * picks. With exactly one login for the site and [EXTRA_AUTO] set, it fills that one at once.
- */
+/** Unlocks if needed, then fills the pick. With one match and [EXTRA_AUTO], fills it at once. */
 class AutofillActivity : FragmentActivity() {
     private lateinit var form: Form
 
@@ -65,15 +62,13 @@ class AutofillActivity : FragmentActivity() {
         emptyList()
     } else {
         runCatching {
-            // The top page and the sign-in frame, ranked together by the library (the app counts
-            // only without a page: the library's rule).
+            // Top page and sign-in frame ranked together; the app counts only without a page.
             if (form.isCodeOnly) findOneTimeCodesOn(form.pages, form.packageName) else findLoginsOn(form.pages, form.packageName)
         }.getOrDefault(emptyList())
     }
 
     private fun pick(item: Item) {
         val dataset: Dataset = Datasets.picked(this, form, item)
-        // Picked for an app: the login remembers it.
         AppLinking.remember(this, item.id, form.packageName, form.pages.firstOrNull())
         setResult(RESULT_OK, Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, dataset))
         finish()

@@ -1,23 +1,6 @@
-//! Reads exports of other password managers into Keycove items.
-//!
-//! Supported:
-//! * Kaspersky Password Manager "export to text file" (sections of `Key: value` records split
-//!   by `---`), with English and Turkish labels. Unknown labels are kept as custom fields.
-//! * CSV from browsers and password managers (Chrome, Edge, Firefox, Bitwarden, 1Password,
-//!   Proton Pass, KeePass, Kaspersky web), matched by column names.
-//! * Plain lists of `otpauth://` links (Aegis, 2FAS and most authenticator exports).
-//! * Kaspersky Password Manager encrypted vault backups (`.edb`), opened with the main password:
-//!   see [`kaspersky_vault`]. Unlike the text export they carry authenticator keys and passkeys.
-//! * Bitwarden JSON exports, plain or "password protected" (see `bitwarden`).
-//! * 1Password `.1pux` exports, with their files (see `onepassword`).
-//! * KeePass KDBX 3.1 and 4.x databases opened with their password (see `keepass`).
-//! * Credential Exchange (FIDO CXF): what another app hands over without a file, through
-//!   [`read_exchange`] (see `credential_exchange`).
-//!
-//! Apps call [`read_path`]: it tells the formats apart by their content, not the file name, and
-//! says when a password is needed. Plaintext exports should be deleted afterwards. The file is
-//! read into protected memory; parsing copies values straight into [`SecretString`]s and
-//! scratch strings are wiped when dropped.
+//! Reads other password managers' exports: Kaspersky (text and `.edb`), browser/manager CSV,
+//! otpauth lists, Bitwarden, 1Password, KeePass and Credential Exchange. Input stays in
+//! protected memory; values copy straight into [`SecretString`]s.
 
 use keycove_i18n::t;
 use crate::model::{CustomField, Details, FieldKind, ItemKind, Overview, site_name};
@@ -39,32 +22,28 @@ pub enum Format {
     Csv,
     OtpAuthList,
     KasperskyVault,
-    /// A Bitwarden JSON export without encryption.
     BitwardenJson,
-    /// A Bitwarden JSON export protected with a password of its own.
+    /// Encrypted with its own password.
     BitwardenEncrypted,
-    /// A 1Password `.1pux` export.
     OnePassword,
-    /// A KeePass KDBX database.
     Keepass,
-    /// Handed over by another app through Credential Exchange (FIDO CXF), not read from a file.
+    /// Handed over by another app, not read from a file.
     CredentialExchange,
 }
 
 pub struct Imported {
     pub format: Format,
     pub items: Vec<(Overview, Details)>,
-    /// Records that held nothing worth keeping, or could not be read.
+    /// Records with nothing worth keeping, or unreadable.
     pub skipped: usize,
-    /// Files and pictures the source held that couldn't be imported (too large, unreadable).
+    /// Files that couldn't be imported (too large, unreadable).
     pub files: usize,
-    /// The files to seal into their items once the items are added.
+    /// Sealed into their items once the items are added.
     pub attachments: Vec<ImportedFile>,
 }
 
-/// A file of an imported item.
 pub struct ImportedFile {
-    /// Its item's index in [`Imported::items`].
+    /// Index in [`Imported::items`].
     pub item: usize,
     pub name: String,
     pub bytes: keycove_crypto::SecretBytes,
@@ -83,7 +62,6 @@ impl std::fmt::Debug for Imported {
 }
 
 impl Format {
-    /// The source's name, for the preview ("Read from …").
     pub fn label(self) -> &'static str {
         match self {
             Self::KasperskyText => t("Kaspersky text export"),
@@ -98,25 +76,22 @@ impl Format {
         }
     }
 
-    /// Whether the file it came from was readable by anyone (then deleting it is offered). A
-    /// Credential Exchange leaves no file behind.
+    /// The source file was plaintext, so deleting it is offered. Credential Exchange leaves none.
     pub fn plaintext(self) -> bool {
         !matches!(self, Self::KasperskyVault | Self::BitwardenEncrypted | Self::Keepass | Self::CredentialExchange)
     }
 }
 
-/// A file that needs a password before it can be read.
+/// An encrypted file awaiting its password.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Locked {
     KasperskyVault,
-    /// A Bitwarden export protected with a password of its own.
+    /// Encrypted with its own password.
     BitwardenJson,
-    /// A KeePass database.
     Keepass,
 }
 
 impl Locked {
-    /// What the password field asks for.
     pub fn prompt(self) -> &'static str {
         match self {
             Self::KasperskyVault => t("Enter the Kaspersky main password."),
@@ -125,7 +100,6 @@ impl Locked {
         }
     }
 
-    /// What the file is, as the preview will name it once it is open.
     pub fn format(self) -> Format {
         match self {
             Self::KasperskyVault => Format::KasperskyVault,
@@ -134,7 +108,7 @@ impl Locked {
         }
     }
 
-    /// A short name for the password field: "Kaspersky main password".
+    /// "Kaspersky main password".
     pub fn placeholder(self) -> &'static str {
         match self {
             Self::KasperskyVault => t("Kaspersky main password"),
@@ -143,7 +117,7 @@ impl Locked {
         }
     }
 
-    /// A sentence or two under the file name, saying why the password is asked for.
+    /// Why the password is asked for, shown under the file name.
     pub fn explanation(self) -> &'static str {
         match self {
             Self::KasperskyVault => t("This backup is encrypted. Enter the main password you use in Kaspersky Password Manager. Keycove uses it only to open this file and doesn’t keep it."),
@@ -153,12 +127,10 @@ impl Locked {
     }
 }
 
-/// Why a file could not be imported.
 #[derive(Debug)]
 pub enum OpenError {
-    /// Not a format Keycove reads.
     Unrecognised,
-    /// The file is encrypted: ask for its password and read it again.
+    /// Ask for the password and read again.
     NeedsPassword(Locked),
     WrongPassword,
     Failed(String),
@@ -179,9 +151,8 @@ impl std::fmt::Display for OpenError {
 
 impl std::error::Error for OpenError {}
 
-/// Reads any supported export at `path`: the one way in for every app. The format is told by
-/// the file's content. An encrypted file without `password` gives [`OpenError::NeedsPassword`];
-/// ask for it and call again. `password` is the UTF-8 text typed in.
+/// The one way in for every app; the format is told by content. Without `password`, an encrypted
+/// file gives [`OpenError::NeedsPassword`]. `password` is the typed UTF-8 text.
 pub fn read_path(path: &std::path::Path, password: Option<&[u8]>) -> Result<Imported, OpenError> {
     if kaspersky_vault::is_vault(path) {
         let Some(password) = password else {
@@ -202,8 +173,7 @@ pub fn read_path(path: &std::path::Path, password: Option<&[u8]>) -> Result<Impo
     read_bytes(&bytes, password)
 }
 
-/// [`read_path`] for a file already read into memory. Kaspersky vault backups (SQLite) need
-/// their path and are not recognised here.
+/// [`read_path`] for bytes in memory. Kaspersky `.edb` backups (SQLite) need a path.
 pub fn read_bytes(bytes: &SecretBytes, password: Option<&[u8]>) -> Result<Imported, OpenError> {
     let raw = bytes.expose();
     if keepass::is_kdbx(raw) {
@@ -235,14 +205,13 @@ pub fn read_bytes(bytes: &SecretBytes, password: Option<&[u8]>) -> Result<Import
     parse(text).ok_or(OpenError::Unrecognised)
 }
 
-/// What another app handed over through Credential Exchange, as CXF JSON (a CXF header, a list of
-/// accounts or one account): on iOS 26 the app encodes the `ASImportableAccount`s it received.
+/// CXF JSON: a header, a list of accounts or one account. iOS 26 encodes the received
+/// `ASImportableAccount`s as such.
 pub fn read_exchange(json: &SecretBytes) -> Result<Imported, OpenError> {
     credential_exchange::read(json.expose())
 }
 
-/// An export's text, in protected memory: UTF-8 (with or without BOM), or UTF-16 with a BOM,
-/// which Windows tools often write. `None` when it is neither.
+/// UTF-8 (BOM optional) or UTF-16 with a BOM, as Windows tools write, into protected memory.
 fn decode_text(bytes: &[u8]) -> Option<SecretBytes> {
     let utf16 = |little: bool| -> Option<SecretBytes> {
         let units = bytes[2..].as_chunks::<2>().0.iter().map(|pair| {
@@ -269,10 +238,9 @@ fn decode_text(bytes: &[u8]) -> Option<SecretBytes> {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Helpers the importers share
+// Shared helpers
 
-/// A one-time password setup as exports keep it: an `otpauth://` link or a bare base32 secret.
+/// An `otpauth://` link or a bare base32 secret.
 fn totp_from(text: &str) -> Option<Totp> {
     let text = text.trim();
     if text.starts_with("otpauth://") {
@@ -290,7 +258,6 @@ fn field(name: &str, value: &str, kind: FieldKind) -> CustomField {
     }
 }
 
-/// A card's line under its title: the holder and the last four digits.
 fn card_subtitle(holder: Option<&SecretString>, number: Option<&SecretString>) -> String {
     let digits: Zeroizing<String> =
         Zeroizing::new(number.map(|number| number.expose().chars().filter(char::is_ascii_digit).collect()).unwrap_or_default());
@@ -303,7 +270,7 @@ fn card_subtitle(holder: Option<&SecretString>, number: Option<&SecretString>) -
     }
 }
 
-/// An ISO 8601 time (`2024-01-02T03:04:05.678Z`, an offset or none) as ms since the Unix epoch.
+/// ISO 8601 (`2024-01-02T03:04:05.678Z`, with an offset or none) to Unix ms.
 fn iso_ms(text: &str) -> Option<i64> {
     let text = text.trim();
     let number = |range: std::ops::Range<usize>| text.get(range)?.parse::<i64>().ok();
@@ -337,7 +304,7 @@ fn iso_ms(text: &str) -> Option<i64> {
     Some((((days * 24 + hour) * 60 + minute - offset) * 60 + second) * 1000 + ms)
 }
 
-/// Unix seconds as a date, `2024-01-31` (UTC).
+/// `2024-01-31` from Unix seconds (UTC).
 fn date_text(seconds: i64) -> String {
     let days = seconds.div_euclid(86_400);
     // Days since 1970-01-01 to a civil date (Howard Hinnant's algorithm).
@@ -363,7 +330,6 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-/// Recognises the export and reads it. `None` when the format is not recognised.
 pub fn parse(data: &str) -> Option<Imported> {
     let data = data.strip_prefix('\u{feff}').unwrap_or(data);
     if looks_like_otpauth_list(data) {
@@ -375,7 +341,6 @@ pub fn parse(data: &str) -> Option<Imported> {
     csv(data)
 }
 
-// ---------------------------------------------------------------------------------------------
 // Kaspersky text
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -606,7 +571,6 @@ fn kaspersky_item(record: &Record) -> Option<(Overview, Details)> {
     Some((overview, details))
 }
 
-// ---------------------------------------------------------------------------------------------
 // CSV
 
 #[derive(Default)]
@@ -783,7 +747,6 @@ fn csv_rows(data: &str, delimiter: char) -> Vec<Vec<Zeroizing<String>>> {
     rows
 }
 
-// ---------------------------------------------------------------------------------------------
 // otpauth lists
 
 fn looks_like_otpauth_list(data: &str) -> bool {
@@ -822,8 +785,7 @@ fn otpauth_list(data: &str) -> Imported {
     }
 }
 
-/// Items already in the vault with the same kind, first URL host, username and title are
-/// probably the same account. Returns, for each imported item, whether it looks like a copy.
+/// Same kind, first URL host, username and title as an existing item: probably a copy.
 pub fn mark_duplicates(existing: &[(Overview, Option<String>)], imported: &[(Overview, Details)]) -> Vec<bool> {
     let key = |overview: &Overview, username: Option<&str>| {
         (

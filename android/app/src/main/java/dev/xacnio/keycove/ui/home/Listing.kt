@@ -20,15 +20,11 @@ private fun listed(filter: ListFilter): List<Item> = try {
     emptyList()
 }
 
-/**
- * The items a list shows, as the library lists them (the same search, categories and order on
- * every device). Read off the main thread whenever [filter] changes (every keystroke) or the
- * vault's items do; the last answer stays on screen meanwhile. A null [filter] lists nothing.
- */
+/** Items for [filter], listed by the library off the main thread; the last result stays meanwhile. */
 @Composable
 fun rememberListed(filter: ListFilter?): List<Item> {
     val revision by Session.revision.collectAsState()
-    // The first answer at once, so a list opens filled rather than empty for a frame.
+    // First result synchronously so the list doesn't flash empty.
     val shown = remember { mutableStateOf(filter?.let(::listed).orEmpty()) }
     LaunchedEffect(filter, revision) {
         shown.value = if (filter == null) emptyList() else Session.work { listed(filter) }
@@ -36,7 +32,6 @@ fun rememberListed(filter: ListFilter?): List<Item> {
     return shown.value
 }
 
-/** How many items each place of home holds, which places have items, and the tag tree. */
 @Composable
 fun rememberCounts(): HomeCounts? {
     val revision by Session.revision.collectAsState()
@@ -49,5 +44,4 @@ fun rememberCounts(): HomeCounts? {
     }
 }
 
-/** A category's count in [counts] (0 when it has none or they could not be read). */
 fun HomeCounts?.of(category: String): Int = this?.counts?.get(category)?.toInt() ?: 0

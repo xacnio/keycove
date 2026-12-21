@@ -1,5 +1,4 @@
-//! Choosing the punctuation a generated password may use: some sites refuse quotes, slashes or
-//! characters that break URLs and form encoding.
+//! Symbol picker for generated passwords. Some sites reject quotes, slashes or URL-breaking chars.
 
 use keycove_i18n::{t, tr};
 use crate::theme::{self, DIM, MONO, MUTE, px};
@@ -9,9 +8,7 @@ use crate::theme::rgb;
 use gpui_component::input::{Input, InputEvent, InputState};
 use keycove_core::generator::{ALL_SYMBOLS, SYMBOL_PRESETS, symbol_chars, symbol_mask};
 
-/// The field that holds the chosen symbols side by side, to edit them by typing. Typing changes the
-/// mask through `change` (anything that isn't one of the symbols is ignored, and an empty field
-/// changes nothing); leaving the field writes the choice back in order.
+/// Editable field of chosen symbols. Non-symbols are ignored, an empty field changes nothing.
 pub fn field<V: 'static>(
     mask: u32,
     window: &mut Window,
@@ -37,8 +34,7 @@ pub fn field<V: 'static>(
     (input, subscription)
 }
 
-/// Writes `mask` into the field when it says something else and isn't being typed in (a preset or
-/// a key was clicked, or the field was left half-edited).
+/// Syncs the field to `mask` unless it is being edited.
 pub fn follow(input: &Entity<InputState>, mask: u32, window: &mut Window, cx: &mut App) {
     if input.read(cx).focus_handle(cx).is_focused(window) {
         return;
@@ -49,7 +45,7 @@ pub fn follow(input: &Entity<InputState>, mask: u32, window: &mut Window, cx: &m
     }
 }
 
-/// Presets, the [`field`] and one key per symbol. `change` receives the new mask; an empty mask is never sent.
+/// Presets, the [`field`] and one key per symbol. An empty mask is never sent.
 pub fn picker<V: 'static>(
     id: &'static str,
     mask: u32,

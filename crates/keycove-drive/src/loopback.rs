@@ -1,7 +1,5 @@
-//! The one-shot local web server a browser sign-in comes back to (RFC 8252's loopback redirect).
-//!
-//! It answers every request, takes the first one the caller accepts and ignores the rest: a
-//! favicon, another local program guessing the port, a redirect meant for someone else.
+//! One-shot loopback redirect server (RFC 8252). Answers everything, takes the first request the
+//! caller accepts and ignores the rest (favicons, port probes, stray redirects).
 
 use crate::AuthError;
 use keycove_sync::Provider;
@@ -12,18 +10,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
-/// How long a sign-in may take in the browser.
 pub(crate) const WAIT: Duration = Duration::from_secs(300);
 
-/// What a redirect's query string means to the sign-in.
 pub(crate) enum Answer<T> {
-    /// Not ours: answered and ignored.
     Ignore,
-    /// The browser came back; the page says whether it worked.
+    /// The page says whether it worked.
     Done(Result<T, AuthError>),
 }
 
-/// A listener on `address` (`127.0.0.1:0` for any free port), ready for [`wait`].
+/// `127.0.0.1:0` for any free port.
 pub(crate) fn listen(address: &str) -> Result<TcpListener, AuthError> {
     let failed = |error: std::io::Error| AuthError::Failed(error.to_string());
     let listener = TcpListener::bind(address).map_err(failed)?;
@@ -31,7 +26,7 @@ pub(crate) fn listen(address: &str) -> Result<TcpListener, AuthError> {
     Ok(listener)
 }
 
-/// Serves `listener` until `answer` takes a `GET` on `path`, `cancel` is set, or [`WAIT`] passes.
+/// Until `answer` takes a `GET` on `path`, `cancel` is set, or [`WAIT`] passes.
 pub(crate) fn wait<T>(
     listener: &TcpListener,
     path: &str,
@@ -69,7 +64,6 @@ pub(crate) fn wait<T>(
     }
 }
 
-/// The query string of a `GET` on `path`; `None` for anything else.
 fn read_query(stream: &mut TcpStream, path: &str) -> Option<Zeroizing<String>> {
     stream.set_nonblocking(false).ok()?;
     stream.set_read_timeout(Some(Duration::from_secs(10))).ok()?;
@@ -91,7 +85,7 @@ fn read_query(stream: &mut TcpStream, path: &str) -> Option<Zeroizing<String>> {
     (found == path).then(|| Zeroizing::new(query.to_owned()))
 }
 
-/// The value of `key` in a query string, decoded.
+/// Decoded.
 pub(crate) fn param(query: &str, key: &str) -> Option<Zeroizing<String>> {
     query
         .split('&')
@@ -131,7 +125,6 @@ fn result_page(provider: Provider, connected: bool) -> String {
         .replace("{message}", &escape(message))
 }
 
-/// Makes text safe to put between HTML tags.
 fn escape(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
@@ -163,7 +156,6 @@ pub(crate) fn urldecode(text: &str) -> String {
 pub(crate) mod tests {
     use super::*;
 
-    /// Sends each request to `port` in turn, reading every answer, on another thread.
     pub(crate) fn send(port: u16, requests: Vec<String>) -> std::thread::JoinHandle<Vec<String>> {
         std::thread::spawn(move || {
             requests

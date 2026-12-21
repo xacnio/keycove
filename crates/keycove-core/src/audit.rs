@@ -1,11 +1,5 @@
-//! Security audit: weak, reused and old passwords, and sites that offer 2FA you have not set up.
-//!
-//! Runs entirely offline. Each item's secrets are opened, checked and wiped one at a time;
-//! reuse is found by comparing SHA-256 digests, which are wiped when the audit ends.
-//!
-//! The breach check is separate and opt-in: [`breach_query`] gives the SHA-1 digests the Have I
-//! Been Pwned range API needs (only their first five hex digits leave the computer), and
-//! [`Report::apply_breaches`] folds the answers in.
+//! Offline password audit: weak, reused and old passwords, missing 2FA.
+//! The opt-in breach check (HIBP range API) sends only the first five hex digits of each SHA-1.
 
 use crate::model::{ItemKind, Overview};
 use crate::strength::{Strength, estimate};
@@ -17,10 +11,9 @@ use sha2::{Digest, Sha256};
 use zeroize::{Zeroize, Zeroizing};
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
-/// Passwords older than this are suggested for a change.
 pub const OLD_AFTER_DAYS: i64 = 365;
 
-/// Sites known to offer authenticator-app 2FA (matched on the URL's host).
+/// Sites known to offer TOTP 2FA, matched on the URL's host.
 const TOTP_SITES: &[&str] = &[
     "google.com", "gmail.com", "youtube.com", "microsoft.com", "live.com", "outlook.com", "office.com",
     "apple.com", "icloud.com", "github.com", "gitlab.com", "bitbucket.org", "amazon.com", "amazon.com.tr",
@@ -38,14 +31,12 @@ const TOTP_SITES: &[&str] = &[
     "sahibinden.com", "turkiye.gov.tr",
 ];
 
-/// Where an item that the audit should leave alone is marked, in its overview's extra values.
+/// Overview extra key marking an item the audit ignores.
 const IGNORED: &str = "audit_ignored";
 
-/// When each problem was first found, in the overview's extra values: `{"breached": ms, "weak":
-/// ms, "reused": ms}`. Kept with the item so every device shows the same dates.
+/// Overview extra with first-found times: `{"breached": ms, "weak": ms, "reused": ms}`.
 const FOUND: &str = "audit_found";
 
-/// The problems a discovery date is kept for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Finding {
     Breached,
@@ -73,14 +64,12 @@ impl Finding {
     }
 }
 
-/// When `finding` was first seen on this item, if it was.
 pub fn found_at(overview: &Overview, finding: Finding) -> Option<i64> {
     overview.extra.get(FOUND)?.get(finding.key())?.as_i64()
 }
 
-/// Notes when each problem in `report` was first found, and forgets the dates of problems gone
-/// (a password changed since). Without a breach check, breach dates are left as they were. Writes
-/// only items whose dates change, quietly: the item's "last changed" time stays.
+/// Records first-found dates and drops dates of fixed problems. Writes quietly, only on change.
+/// Without a breach check, breach dates are kept.
 pub fn stamp_findings(vault: &mut UnlockedVault, report: &Report, breach_checked: bool, now_ms: i64) -> Result<()> {
     for (id, issues) in &report.items {
         let Some(entry) = vault.entry(*id) else {
@@ -119,7 +108,6 @@ pub fn stamp_findings(vault: &mut UnlockedVault, report: &Report, breach_checked
     Ok(())
 }
 
-/// Whether the person asked the audit to leave this item alone.
 pub fn is_ignored(overview: &Overview) -> bool {
     overview.extra.get(IGNORED).and_then(serde_json::Value::as_bool).unwrap_or(false)
 }
@@ -135,19 +123,19 @@ pub fn set_ignored(overview: &mut Overview, ignored: bool) {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Issues {
     pub weak: Option<Strength>,
-    /// How many other items share this password.
+    /// Other items sharing this password.
     pub reused_with: usize,
-    /// Days since the password was last changed, when that is more than a year.
+    /// Days since the last change, only past a year.
     pub old_days: Option<i64>,
     pub missing_2fa: bool,
-    /// How often the password appears in known breaches, once the breach check ran.
+    /// Breach count, once the breach check ran.
     pub breached: Option<u64>,
-    /// When the password was last set, ms since the Unix epoch.
+    /// Last password change, Unix ms.
     pub changed_at: i64,
 }
 
 impl Issues {
-    /// Breached, weak or reused: what makes a password unsafe, as opposed to a suggestion.
+    /// Breached, weak or reused. Old and missing 2FA are only suggestions.
     pub fn at_risk(&self) -> bool {
         self.weak.is_some() || self.reused_with > 0 || self.breached.is_some()
     }
@@ -161,7 +149,6 @@ impl Issues {
     }
 }
 
-/// The filters of the phones' audit list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Filter {
     All,
@@ -170,14 +157,13 @@ pub enum Filter {
     Reused,
     Missing2fa,
     Old,
-    /// Renewal reminders: listed from [`crate::organize::renewals`], not from these issues.
+    /// Listed from [`crate::organize::renewals`], not from issues.
     Renewal,
 }
 
 impl Filter {
     pub const ALL: [Filter; 7] = [Filter::All, Filter::Breached, Filter::Weak, Filter::Reused, Filter::Missing2fa, Filter::Old, Filter::Renewal];
 
-    /// `all`, `breached`, `weak`, `reused`, `missing_2fa`, `old`, `renewal`.
     pub fn key(self) -> &'static str {
         match self {
             Filter::All => "all",
@@ -194,7 +180,6 @@ impl Filter {
         Self::ALL.into_iter().find(|filter| filter.key() == key.trim())
     }
 
-    /// Whether a login with these issues is listed under the filter.
     pub fn keeps(self, issues: &Issues) -> bool {
         match self {
             Filter::All => true,
@@ -210,11 +195,10 @@ impl Filter {
 
 #[derive(Debug, Clone, Default)]
 pub struct Report {
-    /// Logins with a password that were checked (the ignored ones left out).
+    /// Logins with a password, ignored ones excluded.
     pub checked: usize,
-    /// Every checked login, in the vault's order, with what is wrong with it (often nothing).
+    /// Every checked login in vault order, with its issues.
     pub items: Vec<(ItemId, Issues)>,
-    /// Logins the person asked the audit to leave alone.
     pub ignored: Vec<ItemId>,
     /// Neither breached, weak nor reused.
     pub strong: usize,
@@ -223,12 +207,11 @@ pub struct Report {
     pub old: usize,
     pub missing_2fa: usize,
     pub breached: usize,
-    /// 0–100: share of healthy passwords, with breached, weak and reused ones counting most.
+    /// 0–100. Breached, weak and reused passwords weigh most.
     pub score: u8,
 }
 
-/// How the score reads, the same on every app: 90 and up excellent, 75 good, 50 needs
-/// improvement, below that at risk.
+/// 90+ excellent, 75+ good, 50+ needs improvement, else at risk. Same on every app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Level {
     Excellent,
@@ -247,7 +230,6 @@ impl Level {
         }
     }
 
-    /// `excellent`, `good`, `needs_improvement`, `at_risk`.
     pub fn key(self) -> &'static str {
         match self {
             Level::Excellent => "excellent",
@@ -268,15 +250,13 @@ impl Level {
 }
 
 impl Report {
-    /// How the score reads ([`Level::of`]).
     pub fn level(&self) -> Level {
         Level::of(self.score)
     }
 
-    /// Marks the items whose passwords were found in breaches, with how often.
     pub fn apply_breaches(&mut self, found: impl IntoIterator<Item = (ItemId, u64)>) {
         for (id, count) in found {
-            // An item not checked (ignored meanwhile) stays out.
+            // Items ignored since the audit are skipped.
             if let Some((_, issues)) = self.items.iter_mut().find(|(item, _)| *item == id) {
                 issues.breached = Some(count);
             }
@@ -324,15 +304,14 @@ impl Report {
     }
 }
 
-/// What the breach check needs: each login's id and the SHA-1 of its password. The digests are
-/// wiped when dropped.
+/// Login ids and SHA-1 digests for the breach check. Wiped on drop.
 pub struct BreachQuery {
     pub ids: Vec<ItemId>,
     pub digests: Zeroizing<Vec<[u8; 20]>>,
 }
 
 impl BreachQuery {
-    /// A digest in upper-case hex, as the range API lists them.
+    /// Upper-case hex, as the range API lists them.
     pub fn hex(&self, index: usize) -> Zeroizing<String> {
         let mut out = Zeroizing::new(String::with_capacity(40));
         for byte in &self.digests[index] {
@@ -341,7 +320,7 @@ impl BreachQuery {
         out
     }
 
-    /// The first five hex digits of every digest, each once: all the range API is asked about.
+    /// Unique 5-digit prefixes: all the range API is asked about.
     pub fn prefixes(&self) -> Vec<String> {
         let mut prefixes: Vec<String> = (0..self.ids.len()).map(|index| self.hex(index)[..5].to_owned()).collect();
         prefixes.sort_unstable();
@@ -349,8 +328,7 @@ impl BreachQuery {
         prefixes
     }
 
-    /// The items found in the range answers (`range(prefix)` gives the answer for a prefix, when
-    /// it was asked), with how often.
+    /// Breached items with counts. `range(prefix)` returns the API answer for that prefix.
     pub fn found<'a>(&self, range: impl Fn(&str) -> Option<&'a str>) -> Vec<(ItemId, u64)> {
         let mut found = Vec::new();
         for (index, id) in self.ids.iter().enumerate() {
@@ -366,8 +344,7 @@ impl BreachQuery {
     }
 }
 
-/// How often the digest ending in `suffix` (its last 35 hex digits) appears in an answer of the
-/// range API: lines of `SUFFIX:COUNT`. 0 when it is not there (or only as padding).
+/// Count for `suffix` (last 35 hex digits) in a `SUFFIX:COUNT` answer. 0 if absent or padding.
 pub fn range_count(range: &str, suffix: &str) -> u64 {
     range
         .lines()
@@ -377,22 +354,19 @@ pub fn range_count(range: &str, suffix: &str) -> u64 {
         .unwrap_or(0)
 }
 
-/// The SHA-1 the breach check asks about: only its first five hex digits leave the device.
+/// Only the first five hex digits leave the device.
 pub fn breach_digest(password: &str) -> Zeroizing<[u8; 20]> {
     Zeroizing::new(Sha1::digest(password.as_bytes()).into())
 }
 
-/// What reuse is compared by, in [`audit`] and [`UnlockedVault::password_use_count`]: the
-/// password's SHA-256. Wipe it after use.
+/// Password SHA-256 used to detect reuse. Wipe after use.
 fn reuse_digest(password: &str) -> [u8; 32] {
     Sha256::digest(password.as_bytes()).into()
 }
 
 impl UnlockedVault {
-    /// How many logins have `password` as their password, compared as [`audit`] compares for
-    /// reuse. The trash doesn't count; archived logins and those the audit ignores do. Logins
-    /// of a locked protected section can't be read and are left out. 0 for an empty password.
-    /// Opens each login's secrets one at a time.
+    /// Logins using `password`, compared as the audit does. Counts archived and ignored, not trash.
+    /// Logins in a locked section are skipped. 0 for an empty password.
     pub fn password_use_count(&self, password: &str) -> Result<usize> {
         if password.is_empty() {
             return Ok(0);
@@ -595,7 +569,7 @@ mod tests {
         assert!(report.score < before);
         assert_eq!(report.strong, 2);
 
-        // Discovery dates: noted once, kept while the problem stays, gone when it does.
+        // Dates: noted once, kept while the problem stays, dropped when fixed.
         stamp_findings(&mut vault, &report, true, 1_000).unwrap();
         let overview = |vault: &UnlockedVault, id| vault.entry(id).unwrap().overview.clone();
         assert_eq!(found_at(&overview(&vault, weak), Finding::Weak), Some(1_000));

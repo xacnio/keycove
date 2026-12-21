@@ -1,11 +1,5 @@
-//! Every kind, read whole and saved whole: one input record for the form, the values Keycove
-//! works out on saving (an SSH key's fingerprint, a card's bank, a certificate's chain), the
-//! password history, and the display rows of the detail view.
-//!
-//! The rules live in the core, shared with the desktop: `keycove_core::editor` builds an item
-//! from the form starting from the item as it was, so whatever the form does not show is kept
-//! (an imported identity's extra data, a note's backup codes, values from a newer Keycove), and
-//! `keycove_core::detail` makes the rows. This is their record form for the phones.
+//! Item read/save records for the phones over `keycove_core::editor` and `keycove_core::detail`.
+//! Saving starts from the stored item, so fields the form doesn't show are kept.
 
 use crate::catalog::{field_kind_key, field_kind_of, platform_key, platform_of};
 use crate::tools::{self, CardInfo, CertificateInfo, JsonKeyInfo, SeedCheckInfo, SshKeyInfo};
@@ -17,21 +11,18 @@ use keycove_core::totp::{Totp, unix_seconds};
 use keycove_core::{Details, ItemId, ItemKind, Overview, UnlockedVault, cards, detail, strength};
 use keycove_i18n::t;
 
-// ---- The form ----
-
 #[derive(Debug, Clone, Default, uniffi::Record)]
 pub struct CardInput {
     pub holder: String,
-    /// Any spacing; saved in its printed groups.
+    /// Any spacing; saved in printed groups.
     pub number: String,
     /// `MM/YY`.
     pub expiry: String,
     pub cvv: String,
     pub pin: String,
-    /// The person's correction of what the number says: `credit`, `debit`, `prepaid` (`None`:
-    /// as the number says).
+    /// User override: `credit`, `debit`, `prepaid`; `None` follows the number.
     pub kind: Option<String>,
-    /// The person's correction of the virtual flag (`None`: as the number says).
+    /// User override of the virtual flag; `None` follows the number.
     pub virtual_card: Option<bool>,
 }
 
@@ -44,7 +35,6 @@ pub struct IdentityInput {
     pub city: String,
     pub postal_code: String,
     pub country: String,
-    /// On every form now (the desktop used to leave them out, and lose them on saving).
     pub birth_date: String,
     pub national_id: String,
 }
@@ -68,60 +58,58 @@ pub struct CustomFieldInput {
 pub struct AppLinkInput {
     /// `windows`, `macos`, `linux`, `android`, `ios`.
     pub platform: String,
-    /// The executable, bundle id or package name.
+    /// Executable, bundle id or package name.
     pub id: String,
-    /// A window title it must contain (desktop platforms), or empty.
+    /// Window title substring (desktop platforms), or empty.
     pub title: String,
-    /// The app's name as shown.
     pub name: String,
 }
 
-/// Everything the editor of any kind holds. Get one from [`new_item`] or from
-/// [`ItemFull::input`], change what the form changed, and pass it to [`save_item`].
+/// Editor state for any kind: from [`new_item`] or [`ItemFull::input`], passed to [`save_item`].
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ItemInput {
     /// `None` adds a new item.
     pub id: Option<String>,
-    /// The kind of a new item; an existing item keeps its own.
+    /// Ignored for an existing item.
     pub kind: String,
-    /// Empty: worked out on saving (the site, the card's bank, the server's host…).
+    /// Empty: derived on save (site, card bank, server host…).
     pub title: String,
     pub username: String,
     pub password: String,
-    /// Web addresses; an entry may also hold several split by commas or spaces.
+    /// An entry may hold several addresses split by commas or spaces.
     pub urls: Vec<String>,
     /// An `otpauth://` link or a base32 secret; empty: none.
     pub totp: String,
-    /// The two-factor backup codes, one a line. Codes still there keep their "used" mark.
+    /// One per line. Codes still present keep their "used" mark.
     pub backup_codes: String,
     pub notes: String,
-    /// An authenticator's account (what its list shows under the title).
+    /// Authenticator subtitle.
     pub account: String,
     pub card: CardInput,
     pub identity: IdentityInput,
-    /// The named values of the technical kinds. Choices hold the option's key.
+    /// Choices hold the option's key.
     pub values: Vec<NamedValue>,
     pub custom_fields: Vec<CustomFieldInput>,
     pub tags: Vec<String>,
-    /// How narrowly the browser matches a login's addresses: `domain`, `host`, `url`.
+    /// `domain`, `host`, `url`.
     pub url_match: String,
-    /// The browser fills this login by itself when its page opens.
+    /// Fill automatically when the page opens.
     pub autofill: bool,
     pub apps: Vec<AppLinkInput>,
     pub favorite: bool,
-    /// Every how many days the item asks to be renewed; `None`: no reminder.
+    /// Renewal reminder interval; `None`: no reminder.
     pub renew_every_days: Option<u32>,
 }
 
 
-/// An empty form for a new item of a kind, with its choices on their first option.
+/// Choices start on their first option.
 #[uniffi::export]
 pub fn new_item(kind: String) -> Result<ItemInput> {
     Ok(input_of_form(None, &ItemForm::new(parse_kind(&kind)?)))
 }
 
-/// A new login for a site the vault has ("add another account"): the name its logins share and
-/// the first address one of them has (`https://` and the site when none has one).
+/// New login for a known site ("add another account"): the shared name and first address
+/// (`https://` + site when none has one).
 #[uniffi::export]
 pub fn new_item_for_site(site: String) -> Result<ItemInput> {
     with_vault(|vault| {
@@ -134,9 +122,8 @@ pub fn new_item_for_site(site: String) -> Result<ItemInput> {
     })
 }
 
-/// A new item's form moved to another kind (picked after typing): the title, notes, own fields,
-/// tags and renewal stay, and the username, password and addresses when the new kind has them.
-/// Everything else starts as the new kind's empty form.
+/// Converts a new item's form to another kind. Keeps title, notes, custom fields, tags, renewal,
+/// and username, password and addresses when the new kind has them.
 #[uniffi::export]
 pub fn switch_item_kind(input: ItemInput, kind: String) -> Result<ItemInput> {
     let kind = parse_kind(&kind)?;
@@ -144,8 +131,7 @@ pub fn switch_item_kind(input: ItemInput, kind: String) -> Result<ItemInput> {
     Ok(input_of_form(id, &editor::switch_kind(&form, kind)))
 }
 
-/// What saving keeps of the form's lists, to compare two forms ("unsaved changes?"): addresses
-/// split and trimmed, tags cleaned, a card number's ASCII digits, empty own fields dropped.
+/// Normalized form lists, for "unsaved changes?" comparisons.
 #[uniffi::export]
 pub fn tidy_item(input: ItemInput) -> Result<ItemInput> {
     let (id, mut form) = form_of_input(input)?;
@@ -153,21 +139,18 @@ pub fn tidy_item(input: ItemInput) -> Result<ItemInput> {
     Ok(input_of_form(id, &form))
 }
 
-/// What is wrong with one of the person's own fields, in words to show under it ("Website: a
-/// web address can’t contain spaces."); a field without a name is called by its kind. `None`
-/// when it is fine. [`save_item`] fails with the same text: no need to check before saving.
+/// Localized problem with a custom field ("Website: a web address can’t contain spaces.");
+/// `None` when fine. [`save_item`] fails with the same text.
 #[uniffi::export]
 pub fn check_custom_field(kind: String, name: String, value: String) -> Option<String> {
     editor::check_field(field_kind_of(&kind), &name, &value)
 }
 
-/// Why a form can't be saved, and the field to point at.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct FormProblem {
-    /// The editor field's key (`title`, `totp`, `card.expiry`, `value.port`, `password`…), or
-    /// `field.<n>` for the person's n-th own field.
+    /// Editor field key (`title`, `card.expiry`, `value.port`…), or `field.<n>` for a custom field.
     pub key: String,
-    /// In words for the person; the same text [`save_item`] fails with.
+    /// Localized; the same text [`save_item`] fails with.
     pub message: String,
 }
 
@@ -177,7 +160,7 @@ impl From<FormError> for FormProblem {
     }
 }
 
-/// What [`save_item`] would refuse the form for, without saving; `None` when it would save.
+/// What [`save_item`] would refuse; `None` when it would save.
 #[uniffi::export]
 pub fn item_problem(input: ItemInput) -> Result<Option<FormProblem>> {
     let (id, form) = form_of_input(input)?;
@@ -187,13 +170,10 @@ pub fn item_problem(input: ItemInput) -> Result<Option<FormProblem>> {
     })
 }
 
-// ---- Between the record and the core's form ----
-
 fn card_kind_of(key: Option<&str>) -> Option<cards::Kind> {
     key.and_then(cards::Kind::from_key)
 }
 
-/// The core's form of the record, and the item it edits.
 fn form_of_input(input: ItemInput) -> Result<(Option<ItemId>, ItemForm)> {
     let id = input.id.as_deref().map(parse_id).transpose()?;
     let ItemInput {
@@ -247,7 +227,7 @@ fn form_of_input(input: ItemInput) -> Result<(Option<ItemId>, ItemForm)> {
         birth_date: identity.birth_date,
         national_id: identity.national_id,
     };
-    // A value given twice: the last one counts.
+    // Duplicate keys: the last one wins.
     form.values = values.into_iter().map(|value| (value.key, value.value)).collect();
     form.custom_fields = custom_fields
         .into_iter()
@@ -272,7 +252,6 @@ fn form_of_input(input: ItemInput) -> Result<(Option<ItemId>, ItemForm)> {
     Ok((id, form))
 }
 
-/// The record of the core's form.
 fn input_of_form(id: Option<ItemId>, form: &ItemForm) -> ItemInput {
     ItemInput {
         id: id.map(|id| id.to_string()),
@@ -305,7 +284,7 @@ fn input_of_form(id: Option<ItemId>, form: &ItemForm) -> ItemInput {
             birth_date: form.identity.birth_date.clone(),
             national_id: form.identity.national_id.clone(),
         },
-        // In the kind's order, as the editor asks for them.
+        // Kind's spec order, as the editor asks.
         values: keycove_core::kinds::specs(form.kind)
             .iter()
             .filter_map(|spec| form.values.get(spec.key).map(|value| (spec.key, value)))
@@ -339,7 +318,7 @@ fn input_of_form(id: Option<ItemId>, form: &ItemForm) -> ItemInput {
     }
 }
 
-/// The item being edited, as stored (`None` for a new one). A locked one can't be.
+/// The stored item (`None` when new). Fails for a locked item.
 fn original_of(vault: &UnlockedVault, id: Option<ItemId>) -> Result<Option<(Overview, Details)>> {
     let Some(id) = id else { return Ok(None) };
     let entry = vault.entry(id).ok_or_else(not_found)?;
@@ -350,11 +329,9 @@ fn original_of(vault: &UnlockedVault, id: Option<ItemId>) -> Result<Option<(Over
     Ok(Some((overview, vault.details(id)?)))
 }
 
-// ---- Reading ----
-
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct TotpInfo {
-    /// The setup link, to show as a QR code or move to another app.
+    /// The setup link, for a QR code or another app.
     pub uri: String,
     /// Base32.
     pub secret: String,
@@ -364,7 +341,6 @@ pub struct TotpInfo {
     pub algorithm: String,
     pub digits: u8,
     pub period: u32,
-    /// The code now and the seconds until it changes.
     pub code: String,
     pub remaining: u32,
 }
@@ -374,51 +350,49 @@ pub struct BackupCodeInfo {
     /// For [`crate::set_backup_code_used`].
     pub index: u32,
     pub code: String,
-    /// When it was marked used, ms.
+    /// Ms.
     pub used_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct PastPasswordInfo {
     pub password: String,
-    /// When it was replaced, ms.
+    /// Ms.
     pub replaced_at: i64,
 }
 
-/// One item, everything of it, secrets included (the screen hides them until asked).
+/// One item with secrets included.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ItemFull {
     pub item: Item,
-    /// How many versions it has had ("2 min ago · 3 versions").
+    /// Version count ("2 min ago · 3 versions").
     pub revision: i64,
-    /// The editor's form, filled.
     pub input: ItemInput,
-    /// The detail view's rows, in the desktop's order (see API.md).
+    /// Detail rows in desktop order (see API.md).
     pub rows: Vec<Field>,
     pub totp: Option<TotpInfo>,
     pub backup_codes: Vec<BackupCodeInfo>,
     /// Newest first.
     pub password_history: Vec<PastPasswordInfo>,
-    /// 0 – 4, for the password's meter; `None` without one, and for a wallet's PIN.
+    /// 0–4; `None` without a password, and for a wallet's PIN.
     pub password_strength: Option<u8>,
-    /// What the card's number says, with the person's corrections.
+    /// Derived from the number, with user overrides.
     pub card: Option<CardInfo>,
     /// `valid`, `soon`, `expired` for a card with an expiry or a certificate.
     pub expiry: Option<String>,
-    /// The command that opens a server.
+    /// Command that opens a server.
     pub connection: Option<String>,
     pub ssh: Option<SshKeyInfo>,
     pub certificate: Option<CertificateInfo>,
-    /// The certificate and its chain together (`fullchain.pem`).
+    /// Certificate plus chain (`fullchain.pem`).
     pub fullchain: Option<String>,
     pub json_key: Option<JsonKeyInfo>,
-    /// Whether a wallet's recovery phrase is a valid BIP39 phrase.
+    /// BIP39 validity of a wallet's recovery phrase.
     pub seed: Option<SeedCheckInfo>,
-    /// What a phone camera reads to join a Wi-Fi network: show it as a QR code.
+    /// Wi-Fi join string for a QR code.
     pub wifi_qr: Option<String>,
-    /// The files sealed with it, in the order they were added.
+    /// In the order added.
     pub files: Vec<crate::files::FileInfo>,
-    /// Where its renewal reminder stands, when it has one.
     pub renewal: Option<crate::organize::RenewalInfo>,
 }
 
@@ -427,7 +401,6 @@ fn expose(value: &Option<keycove_core::SecretString>) -> String {
     value.as_ref().map(|value| value.expose().to_owned()).unwrap_or_default()
 }
 
-/// The record of one of the core's detail rows.
 pub(crate) fn field_of(mut row: detail::Row) -> Field {
     Field {
         key: std::mem::take(&mut row.key),
@@ -446,7 +419,6 @@ pub(crate) fn field_of(mut row: detail::Row) -> Field {
     }
 }
 
-/// The rows of the detail view (see `keycove_core::detail`).
 pub(crate) fn rows_of(overview: &Overview, details: &Details) -> Vec<Field> {
     detail::rows(overview, details).into_iter().map(field_of).collect()
 }
@@ -525,7 +497,7 @@ pub(crate) fn full_of(id: &str, overview: &Overview, revision: i64, details: &De
     })
 }
 
-/// One item whole: its form, its rows and what Keycove makes of its values.
+/// One item whole: form, rows and derived values.
 #[uniffi::export]
 pub fn item_full(id: String) -> Result<ItemFull> {
     let parsed = parse_id(&id)?;
@@ -540,12 +512,8 @@ pub fn item_full(id: String) -> Result<ItemFull> {
     })
 }
 
-// ---- Saving ----
-
-/// Adds or changes an item of any kind. Returns its id. Starts from the item as it was and
-/// changes only what its kind's form shows, so nothing else it holds is lost. The error is in
-/// words for the person (an empty title, a bad TOTP, a port out of range, a custom field that
-/// doesn't fit its kind…): show it as it is (see [`item_problem`] for the field it is about).
+/// Adds or updates an item; returns its id. Starts from the stored item so fields the form
+/// doesn't show are kept. Errors are localized (see [`item_problem`] for the field).
 #[uniffi::export]
 pub fn save_item(input: ItemInput) -> Result<String> {
     let (id, form) = form_of_input(input)?;
@@ -560,7 +528,7 @@ pub fn save_item(input: ItemInput) -> Result<String> {
             }
             None => vault.add(overview, &details)?,
         };
-        // A login without an icon takes the one another login on its host has (no network).
+        // Borrow another login's icon on the same host (no network).
         keycove_core::site_icons::borrow(vault, id);
         Ok(id.to_string())
     })

@@ -1,5 +1,3 @@
-// Never shipped. This target exists so Xcode makes the Mac app's provisioning profile (its App ID,
-// team, App Group and AutoFill entitlement); scripts/macos-app.sh embeds that profile in the Rust app, Keycove.app,
-// and signs it with the same entitlements. macOS lists an AutoFill extension in System Settings
-// only when the app around it carries them.
+// Never shipped. Exists so Xcode makes the Mac app's provisioning profile, which scripts/macos-app.sh embeds
+// in Keycove.app. macOS lists an AutoFill extension only if the app carries the same entitlements.
 print("Keycove")

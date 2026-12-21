@@ -1,5 +1,4 @@
-//! Linking a standalone authenticator to the login it belongs to: the code moves into the login,
-//! so the login shows its 2FA code next to the password and the browser extension can fill it.
+//! Moves a standalone authenticator's code into its login so the extension can fill it.
 
 use keycove_i18n::{t, tr};
 use super::{Category, VaultView};
@@ -13,13 +12,12 @@ use keycove_core::model::ItemKind;
 use keycove_core::ItemId;
 
 impl VaultView {
-    /// What `id` can be linked with, best matches first: logins without a code for a standalone
-    /// authenticator, standalone authenticators for a login without one. With the match score.
+    /// Best matches first, with score: logins without a code for an authenticator, and vice versa.
     fn link_candidates(&self, id: ItemId) -> Vec<(ItemId, u32)> {
         linking::candidates(self.vault(), id)
     }
 
-    /// Moves `authenticator`'s code into `login` and puts the authenticator in the trash.
+    /// Moves `authenticator`'s code into `login` and trashes the authenticator.
     pub(super) fn link(&mut self, login: ItemId, authenticator: ItemId, cx: &mut Context<Self>) {
         let Some(vault) = self.vault.as_mut() else {
             return;
@@ -39,7 +37,6 @@ impl VaultView {
         }
     }
 
-    /// From an authenticator tile: shows the item with its link choices open.
     pub(super) fn start_link(&mut self, id: ItemId, cx: &mut Context<Self>) {
         self.set_category(Category::All, cx);
         self.select(Some(id), cx);
@@ -47,7 +44,6 @@ impl VaultView {
         cx.notify();
     }
 
-    /// The detail pane's linking panel, for a standalone authenticator or a login without a code.
     pub(super) fn render_link(&self, id: ItemId, cx: &mut Context<Self>) -> Option<AnyElement> {
         let kind = self.vault().entry(id)?.overview.kind;
         let candidates = self.link_candidates(id);
@@ -56,7 +52,7 @@ impl VaultView {
         }
         let from_login = kind == ItemKind::Login;
         let suggested: Vec<_> = candidates.iter().filter(|(_, score)| *score >= SUGGESTED).copied().collect();
-        // A login only offers itself when a matching authenticator exists, or when asked.
+        // A login offers linking only when a match exists or when asked.
         if from_login && suggested.is_empty() && !self.link_open {
             return Some(
                 theme::secondary_button("link-open")
@@ -126,8 +122,7 @@ impl VaultView {
                         .gap(px(10.))
                         .child(div().pt(px(1.)).child(icon("Link", MUTE, 14.)))
                         .child(
-                            // Without a floor of zero the text sets the width and runs past the panel
-                            // instead of wrapping.
+                            // Zero min width, or the text sets the width and overflows instead of wrapping.
                             div()
                                 .flex_1()
                                 .min_w_0()

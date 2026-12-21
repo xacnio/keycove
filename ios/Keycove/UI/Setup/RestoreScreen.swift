@@ -3,40 +3,34 @@ import UniformTypeIdentifiers
 import AuthenticationServices
 import KeycoveCore
 
-/// Bring a vault to this iPhone: from a backup file, or from the Google Drive or iCloud account the other device syncs to.
-/// Opens with the master password and Secret Key of the vault being brought (Android's `RestoreScreen`). Two steps: where
-/// the vault is (it moves on by itself once one is found), then its master password and Secret Key.
+/// Two steps: find the vault (advances once found), then its master password and Secret Key.
 struct RestoreScreen: View {
     @EnvironmentObject private var session: Session
     @Environment(\.look) private var look
 
     @State private var file: Data?
-    /// From a provider: every vault in the account, newest first (`file` is the first one's).
+    /// From a provider: every vault in the account, newest first.
     @State private var vaults: [FoundVault] = []
     @State private var fileName = ""
     @State private var password = ""
     @State private var secretKey = ""
     @State private var busy = false
     @State private var error: String?
-    /// The provider `vaults` came from; nil for a backup file.
+    /// Nil for a backup file.
     @State private var source: CloudProvider?
-    /// The provider being searched, while it is.
     @State private var finding: CloudProvider?
     @State private var picking = false
     @State private var step = 1
-    /// A backup file: whether it is protected by a Secret Key, so we know whether to ask for one.
     @State private var fileNeedsKey = true
-    /// With more than one vault in the account: the one picked (its id), tried first. The newest until another is tapped.
+    /// Picked vault id, tried first. Defaults to the newest.
     @State private var chosen: String?
 
     private var fromFile: Bool { file != nil && source == nil }
     private var fromAccount: Bool { source != nil && !vaults.isEmpty }
-    /// The account holds more than one vault: they are listed to pick from.
     private var choosing: Bool { fromAccount && vaults.count > 1 }
     private var chosenVault: FoundVault? { vaults.first { $0.vaultId == chosen } ?? vaults.first }
 
-    /// What the credentials are tried on, in order: the vault picked first, then the account's others (a wrong pick still
-    /// opens the right one), each with whether it takes the Secret Key; or the backup file.
+    /// Picked vault first, then the account's others, so a wrong pick still opens the right one.
     private var candidates: [RestoreCandidate] {
         guard fromAccount else {
             return file.map { [RestoreCandidate(snapshot: $0, needsKey: fileNeedsKey)] } ?? []
@@ -46,12 +40,11 @@ struct RestoreScreen: View {
         return ordered.map { RestoreCandidate(snapshot: $0.snapshot, needsKey: $0.needsSecretKey) }
     }
 
-    /// The Secret Key field shows when the vault picked (or the only one) is protected by one.
     private var needsKey: Bool {
         fromAccount ? (chosenVault?.needsSecretKey ?? true) : fileNeedsKey
     }
 
-    /// The key may stay empty while some vault opens with the password alone: those are tried, the others skipped.
+    /// Key may stay empty if some vault is password-only; key-protected ones are then skipped.
     private var keyRequired: Bool {
         needsKey && candidates.allSatisfy { $0.needsKey }
     }
@@ -73,7 +66,6 @@ struct RestoreScreen: View {
         }
     }
 
-    /// Step 1: Google Drive, iCloud or a backup file.
     @ViewBuilder private var sources: some View {
         Text(L("restore_intro")).font(.kcCallout).foregroundStyle(Palette.onBackdropText).onBackdrop()
         ForEach(CloudProvider.allCases, id: \.self) { provider in
@@ -101,7 +93,6 @@ struct RestoreScreen: View {
         }
     }
 
-    /// Step 2: what was found (a tap goes back to choose again), then the vault's master password and Secret Key.
     @ViewBuilder private var credentials: some View {
         sourceRow(
             symbol: source == nil ? "doc" : (source == .google ? "icloud.and.arrow.down" : "icloud"),
@@ -138,7 +129,6 @@ struct RestoreScreen: View {
         PrimaryButton(title: L("restore"), busy: busy, enabled: ready, action: restore)
     }
 
-    /// Something to open was found: note its type (a vault in an account says its own), then on to its credentials.
     private func advance() {
         error = nil
         fileNeedsKey = file.map { KeycoveCore.backupNeedsSecretKey(backup: $0) } ?? true
@@ -148,8 +138,6 @@ struct RestoreScreen: View {
 
     // MARK: Which vault
 
-    /// The account's vaults to pick from, the newest first: each by its profile's colour and masked name, when it last synced
-    /// and on how many devices, and whether it takes a Secret Key.
     @ViewBuilder private var picker: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(L("join_pick_title")).font(.kcHeadline).foregroundStyle(Palette.onBackdropText)
@@ -173,7 +161,7 @@ struct RestoreScreen: View {
                     if let color = vault.color {
                         ProfileDot(color: color, size: 12)
                     } else {
-                        // An older device left no label: no colour to show.
+                        // Older devices left no label, so no colour.
                         Circle().strokeBorder(Palette.mute, lineWidth: 1).frame(width: 12, height: 12)
                     }
                 }
@@ -214,7 +202,7 @@ struct RestoreScreen: View {
         guard let millis = remoteTime(vault.modified) else { return Lp("drive_found", devices) }
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .full
-        // A clock a little ahead of the provider's would say "in 2 seconds".
+        // Clamp: a clock slightly ahead of the provider's would say "in 2 seconds".
         let date = min(Date(timeIntervalSince1970: TimeInterval(millis) / 1000), Date())
         let when = formatter.localizedString(for: date, relativeTo: Date())
         return Lp("join_vault_detail", count: devices, when, devices)
@@ -277,7 +265,7 @@ struct RestoreScreen: View {
             defer { finding = nil }
             do {
                 if provider == .google { _ = try await CloudSync.shared.signInToGoogle() }
-                // A vault another profile on this iPhone holds is left out: that profile syncs it already.
+                // Skip vaults another local profile already syncs.
                 let taken = Set(ProfileList.siblingVaults().map { $0.lowercased() })
                 let found = try await CloudSync.shared.findVaults(provider).filter { !taken.contains($0.vaultId.lowercased()) }
                 guard let newest = found.first else {
@@ -316,8 +304,7 @@ struct RestoreScreen: View {
 
     private func restore() {
         guard ready, !busy, file != nil else { return }
-        // A two-secret vault needs its key; a password-only one is opened by the password alone. The key, when the field
-        // shows and something is typed in it: left empty (allowed while some vault takes none), only those are tried.
+        // Empty key field (allowed while some vault takes none): only password-only vaults are tried.
         let typed = secretKey.trimmingCharacters(in: .whitespaces)
         let key: String?
         if needsKey && !typed.isEmpty {
@@ -329,7 +316,6 @@ struct RestoreScreen: View {
         } else {
             key = nil
         }
-        // Each vault with what it takes: one that needs the key is skipped without it.
         let tries = candidates.filter { !$0.needsKey || key != nil }
         guard !tries.isEmpty else {
             error = L("bad_secret_key")
@@ -340,9 +326,9 @@ struct RestoreScreen: View {
         let joined = source
         Task { @MainActor in
             do {
-                // Whether the vault opened is the key's (so it is kept for this one).
+                // Whether the opened vault used the key, so it is kept.
                 let usedKey = try await session.work { () throws -> Bool in
-                    // The first vault these credentials open; wrong for all of them: the last error.
+                    // First vault these credentials open; else the last error.
                     var failure: KeycoveError?
                     for candidate in tries {
                         do {
@@ -361,7 +347,7 @@ struct RestoreScreen: View {
                 }
                 if usedKey, let key { Keys.saveSecretKey(key) }
                 if let joined { CloudSync.shared.joined(joined) }
-                // The first vault on this iPhone: the "get ready" screen comes over it once it is open.
+                // First vault on this device: show the "get ready" screen once open.
                 Onboarding.shared.vaultSetUp()
                 Session.shared.refresh()
             } catch {
@@ -372,7 +358,6 @@ struct RestoreScreen: View {
     }
 }
 
-/// A vault to try the credentials on: its newest copy, and whether it takes the Secret Key as well as the password.
 private struct RestoreCandidate {
     let snapshot: Data
     let needsKey: Bool

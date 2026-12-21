@@ -58,7 +58,6 @@ import dev.xacnio.keycove.ui.SectionLabel
 import uniffi.keycove_mobile.TagNode
 import uniffi.keycove_mobile.categoryOrder
 
-/** One box in a grid: a plain icon, a label and, when it has one, a count. */
 class Tile(
     val key: String,
     val icon: ImageVector,
@@ -71,12 +70,7 @@ class Tile(
 
 private val TileShape = RoundedCornerShape(16.dp)
 
-/**
- * The box itself; the home's categories, the category sheet and the kind pickers all use it.
- * Quiet on purpose: one tone for every icon, the accent only on the chosen box. Laid out from
- * the top left so a long label or a large system font wraps in place instead of pushing the
- * count out.
- */
+/** Laid out from the top left so long labels wrap in place instead of pushing the count out. */
 @Composable
 fun GridTile(tile: Tile, modifier: Modifier = Modifier) {
     val tint = if (tile.selected) Palette.AccentText else Palette.Dim
@@ -108,16 +102,12 @@ fun GridTile(tile: Tile, modifier: Modifier = Modifier) {
     }
 }
 
-/**
- * A tile's label on up to two lines, never broken inside a word: when a word is wider than the
- * box (a long Turkish word under a large system font), the text steps down just enough to fit.
- */
+/** Up to two lines, never broken mid-word: a too-long word shrinks the text instead. */
 @Composable
 private fun TileLabel(label: String) {
     val base = MaterialTheme.typography.labelLarge.copy(color = Palette.Text)
     val measurer = rememberTextMeasurer()
-    // Measured in the layout pass (a plain Layout, so the grid's equal-height rows can ask for
-    // its intrinsic height), drawn from here.
+    // Plain Layout so the grid's equal-height rows can query its intrinsic height.
     var laidOut by remember { mutableStateOf<TextLayoutResult?>(null) }
     Layout(
         modifier = Modifier
@@ -143,11 +133,11 @@ private fun TileLabel(label: String) {
     }
 }
 
-/** Three boxes a row; two when the system font is large, so labels keep their room. */
+/** Three columns, two under a large system font. */
 @Composable
 fun tileColumns(): Int = if (LocalDensity.current.fontScale >= 1.2f) 2 else 3
 
-/** Tiles in rows of [columns]; every box in a row is as tall as the tallest. Not lazy, to sit in any list. */
+/** Rows of equal height. Not lazy, so it can sit inside any list. */
 @Composable
 fun TileGrid(tiles: List<Tile>, modifier: Modifier = Modifier, columns: Int = tileColumns()) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -160,7 +150,6 @@ fun TileGrid(tiles: List<Tile>, modifier: Modifier = Modifier, columns: Int = ti
     }
 }
 
-/** Compact tiles two a row (three on a wide screen); every tile in a row is as tall as the tallest. */
 @Composable
 fun CompactGrid(tiles: List<Tile>, modifier: Modifier = Modifier) {
     val columns = if (LocalConfiguration.current.screenWidthDp >= 600) 3 else 2
@@ -174,10 +163,6 @@ fun CompactGrid(tiles: List<Tile>, modifier: Modifier = Modifier) {
     }
 }
 
-/**
- * A place in the vault as one short glass line: its icon, its name (two lines at most,
- * for a long name under a large system font) and its count.
- */
 @Composable
 fun CompactTile(tile: Tile, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(16.dp)
@@ -192,7 +177,6 @@ fun CompactTile(tile: Tile, modifier: Modifier = Modifier) {
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Icon(tile.icon, null, tint = if (tile.selected) Palette.AccentText else Palette.Dim, modifier = Modifier.size(26.dp))
-        // Never broken inside a word: a word too long for the tile steps the text down instead.
         Box(Modifier.weight(1f)) { TileLabel(tile.label) }
         if (tile.locked) Icon(glyphIcon("Lock"), stringResource(R.string.home_locked), tint = Palette.Dim, modifier = Modifier.size(13.dp))
         if (tile.count != null) {
@@ -206,12 +190,7 @@ fun CompactTile(tile: Tile, modifier: Modifier = Modifier) {
     }
 }
 
-/**
- * The places in the vault as tiles, in the desktop's sidebar order: All, Favorites,
- * Authenticator, every kind with items, the protected section, the archive, the trash; then the
- * tags as a tree. [onPick] gets a category; the section, the archive and the trash go to [onNavigate].
- * [onOpenMoved] gets the category to show when the [selected] tag was renamed or deleted (by default [onPick]).
- */
+/** Home places as tiles in the desktop sidebar order, then the tag tree. */
 @Composable
 fun CategoryGrid(
     section: SectionInfo,
@@ -221,12 +200,9 @@ fun CategoryGrid(
     selected: String? = null,
     onOpenMoved: ((String) -> Unit)? = null,
 ) {
-    // The places that have items, in the order every device lists them, and their counts.
     val counts = rememberCounts()
     fun count(category: String) = counts.of(category)
-    // The kinds the person hid (synced with the look) are left out, each on its own.
     fun shown(category: String) = Category.kindOf(category)?.let { !dev.xacnio.keycove.Look.kindHidden(it) } ?: true
-    // "Hide empty categories" off: every kind in its place, with items or not.
     val hideEmpty = dev.xacnio.keycove.Look.hideEmptyKinds
     val every = remember { runCatching { categoryOrder() }.getOrNull() }
     val everyday = if (hideEmpty || every == null) counts?.everyday.orEmpty() else every.everyday
@@ -257,11 +233,10 @@ fun CategoryGrid(
         if (trashCount > 0) Tile("trash", glyphIcon("Trash"), stringResource(R.string.home_trash), trashCount) { onNavigate("trash") } else null,
     )
     CompactGrid(tiles)
-    // The tags section shows with no tags too, so the first one can be made here ("New tag").
+    // Shown even with no tags, so the first one can be made here.
     if (counts != null) TagsSection(counts.tags, selected, onPick, onOpenMoved ?: onPick)
 }
 
-/** The tags heading (with "New tag") and the tree under it; with no tags, a line to make the first. */
 @Composable
 private fun TagsSection(tags: List<TagNode>, selected: String?, onPick: (String) -> Unit, onOpenMoved: (String) -> Unit) {
     var making by remember { mutableStateOf(false) }
@@ -286,11 +261,9 @@ private fun TagsSection(tags: List<TagNode>, selected: String?, onPick: (String)
     } else {
         NewTagRow { making = true }
     }
-    // Made: its (empty) list opens, as a tap on it would.
     if (making) NewTagSheet(onClose = { making = false }) { path -> onPick(Category.tag(path)) }
 }
 
-/** The tags section with no tags yet: one quiet line to make the first. */
 @Composable
 private fun NewTagRow(onClick: () -> Unit) {
     val shape = RoundedCornerShape(16.dp)
@@ -309,7 +282,6 @@ private fun NewTagRow(onClick: () -> Unit) {
     }
 }
 
-/** A sheet's title and a line under it. */
 @Composable
 fun SheetTitle(title: String, hint: String? = null) {
     Column(Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 14.dp)) {

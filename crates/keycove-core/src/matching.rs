@@ -1,23 +1,5 @@
-//! Which logins belong where the person is signing in, and in what order to offer them: the one
-//! ranking the browser extension (through the desktop app), the phones' autofill and their
-//! one-time code lookups all use, so a login offered first on one is offered first on all.
-//!
-//! What it decided where the apps used to differ:
-//!
-//! * **A login's own address setting** ([`UrlMatch`]) decides whether it belongs on a page
-//!   ([`Place::Here`]). Elsewhere on the same site it is only [`Place::Nearby`]: listed when the
-//!   person asks to see more, never filled by itself, never offered by the phones.
-//! * **Never an https login on an http page**: anyone on the network could read or change what is
-//!   filled there. A login saved for http may be filled on https (the site got safer).
-//! * **The narrowest login first**: one saved for this very address, then for this host, then for
-//!   the whole site ([`specificity`]). The phones used to give every site match the same weight.
-//! * **Then the person's order**: the order they put the site's logins in ([`Overview::rank_key`]),
-//!   then the one used last, then favourites, then by title. What the browser fills by itself
-//!   ([`autofill_choice`]) is the first of this same order, so the list's first is the one filled.
-//! * **[`Overview::autofill`] only stops filling by itself on page load** (the desktop's browser
-//!   extension). It never takes a login out of a list: the phones fill only after a tap.
-//! * **Sites are registrable domains with the shared hosting suffixes** ([`same_site`]):
-//!   `alice.github.io` and `bob.github.io` are different sites.
+//! Ranks the logins that fit a page or app. Shared by the extension and both phones' autofill.
+//! An https login is never offered on an http page.
 
 use crate::ItemId;
 use crate::apps::Platform;
@@ -26,15 +8,11 @@ use crate::model::{ItemKind, Overview, UrlMatch, page_address, registrable_domai
 use crate::vault::Entry;
 use std::cmp::{Ordering, Reverse};
 
-/// Where the person is filling.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Target<'a> {
-    /// The page's address. A bare host (`example.com`, all Android's autofill may give) is taken
-    /// as `https://example.com`; pass the whole address when the scheme is known, so a login
-    /// saved for https is kept off an http page.
+    /// A bare host (all Android may give) is taken as https; pass the full address when known.
     pub page: Option<&'a str>,
-    /// The app being filled, by its package name, bundle id or executable. In a browser this is
-    /// the browser, which no login names, so the page decides.
+    /// Package name, bundle id or executable. In a browser, the page decides instead.
     pub app: Option<(Platform, &'a str)>,
 }
 
@@ -44,27 +22,24 @@ impl<'a> Target<'a> {
     }
 }
 
-/// Where a login stands for a page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Place {
-    /// Within what the login is limited to: offered and filled.
+    /// Within the login's address setting: offered and filled.
     Here,
     /// Elsewhere on the same site: shown only when asked for.
     Nearby,
 }
 
-/// Why a login fits, strongest first (the order sorts by it).
+/// Strongest first; the ranking sorts by it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Reason {
     /// The login names this app.
     App,
     /// The page is within the login's address setting.
     Page,
-    /// The app's package names the login's site: `instagram` of `instagram.com` in
-    /// `com.instagram.android`.
+    /// The package names the login's site: `instagram` in `com.instagram.android`.
     AppName,
-    /// An item without addresses titled as the page's site or a word of the app's package (an
-    /// authenticator added by hand). Only with [`Want::Codes`].
+    /// Addressless item titled as the page's site or a package word. Only with [`Want::Codes`].
     Named,
     /// The login's title is a word of the app's package.
     Title,
@@ -72,42 +47,35 @@ pub enum Reason {
     Nearby,
 }
 
-/// How well an item fits a [`Target`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Fit {
     pub reason: Reason,
-    /// With [`Reason::Page`]: how narrowly the login was saved for the page ([`specificity`]).
-    /// 0 otherwise.
+    /// With [`Reason::Page`], see [`specificity`]; 0 otherwise.
     pub specificity: usize,
 }
 
-/// What a lookup is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Want {
-    /// Logins, to fill a username and password.
     #[default]
     Logins,
-    /// Logins and authenticators with a one-time code, to fill a code. An authenticator without
-    /// addresses may also fit by its title ([`Reason::Named`]).
+    /// Also authenticators; addressless ones may fit by title ([`Reason::Named`]).
     Codes,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Options {
     pub want: Want,
-    /// Also the logins elsewhere on the page's site ([`Reason::Nearby`]), after the others. Only
-    /// when the person asked to see them.
+    /// Also logins elsewhere on the site ([`Reason::Nearby`]), ranked last.
     pub wide: bool,
 }
 
-/// One item that fits, with why.
 #[derive(Debug, Clone, Copy)]
 pub struct Ranked<'a> {
     pub entry: &'a Entry,
     pub fit: Fit,
 }
 
-/// The page as an address: a bare host becomes `https://host`. Empty when there is none.
+/// A bare host becomes `https://host`; empty when there is none.
 pub fn page_of(text: &str) -> String {
     let text = text.trim();
     if text.is_empty() || text.contains("://") {
@@ -117,16 +85,14 @@ pub fn page_of(text: &str) -> String {
     }
 }
 
-/// Never a login kept for an encrypted (https) address on an unencrypted (http) page, where
-/// anyone on the network could read or change what is filled.
+/// False for an https login on an http page, where the network could read or change the fill.
 pub fn scheme_ok(saved: &str, page: &str) -> bool {
     let secure = |url: &str| url.trim_start().get(..8).is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"));
     let plain = |url: &str| url.trim_start().get(..7).is_some_and(|scheme| scheme.eq_ignore_ascii_case("http://"));
     !(secure(saved) && plain(page))
 }
 
-/// Where a login stands for a page; `None` when it belongs to another site (or only to the
-/// https version of this http page).
+/// `None` when the login belongs to another site, or only to this http page's https version.
 pub fn placement(overview: &Overview, page: &str) -> Option<Place> {
     let mode = UrlMatch::of(overview);
     let urls = || overview.urls.iter().filter(|saved| scheme_ok(saved, page));
@@ -139,8 +105,7 @@ pub fn placement(overview: &Overview, page: &str) -> Option<Place> {
     }
 }
 
-/// How narrowly a login that belongs on `page` was saved for it: the whole site (1), a host (2),
-/// or an address (3 and up, the longer the closer).
+/// Site-wide 1, host 2, address 3+ (longer is closer).
 pub fn specificity(overview: &Overview, page: &str) -> usize {
     let mode = UrlMatch::of(overview);
     match mode {
@@ -164,8 +129,7 @@ const NOISE: &[&str] = &[
     "pro", "prod", "release", "www", "co", "uk", "tr", "de",
 ];
 
-/// The words of a package name that can name a site or a service: `com.instagram.android` →
-/// `instagram`.
+/// `com.instagram.android` → `instagram`.
 fn package_words(package: &str) -> Vec<String> {
     package
         .to_lowercase()
@@ -175,7 +139,6 @@ fn package_words(package: &str) -> Vec<String> {
         .collect()
 }
 
-/// How well an item fits the target, if at all.
 pub fn fit(overview: &Overview, target: &Target) -> Option<Fit> {
     let app = target.app.map(|(platform, id)| (platform, id.trim())).filter(|(_, id)| !id.is_empty());
     if let Some((platform, id)) = app {
@@ -209,9 +172,8 @@ pub fn fit(overview: &Overview, target: &Target) -> Option<Fit> {
     (title.chars().count() >= 4 && words.contains(&title)).then_some(Fit { reason: Reason::Title, specificity: 0 })
 }
 
-/// An item without addresses that is titled as the page's site (`GitHub` on `github.com`) or as a
-/// word of the app's package: an authenticator added by hand. One with addresses said where it
-/// belongs, so it never fits by name.
+/// Addressless item titled as the page's site (`GitHub` on `github.com`) or a package word.
+/// Items with addresses never fit by name.
 pub fn fit_by_name(overview: &Overview, target: &Target) -> Option<Fit> {
     if !overview.urls.is_empty() {
         return None;
@@ -227,24 +189,15 @@ pub fn fit_by_name(overview: &Overview, target: &Target) -> Option<Fit> {
     named.then_some(Fit { reason: Reason::Named, specificity: 0 })
 }
 
-/// A title or site name as [`fit_by_name`] compares them: lowercase, without any whitespace.
+/// Lowercase without whitespace.
 fn squash(text: &str) -> String {
     text.trim().to_lowercase().chars().filter(|c| !c.is_whitespace()).collect()
 }
 
-/// Every key under which an item a phone's lookup may offer ([`rank`] / [`rank_pages`] for
-/// [`Want::Logins`] or [`Want::Codes`], not [`Options::wide`]) could fit some target, sorted,
-/// each once. With [`target_place_keys`] it tells, without the items, whether a target may have
-/// any (a locked phone keeps them hashed): if the lookup finds an item, the two share a key.
-/// Broader than the matcher, never narrower:
-///
-/// * `site:<registrable domain>` of each address (a login limited to a host or an address is
-///   listed under its whole site);
-/// * `app:<package>` of each app link for `platform`, lowercase;
-/// * `word:<w>` for what a package word may name: the first label of an address's site, the
-///   title without spaces ([`Reason::AppName`], [`Reason::Title`]) and, for a code item without
-///   addresses, its squashed title ([`Reason::Named`]);
-/// * `name:<title>` for a code item without addresses, as a page's site name matches it.
+/// Every key an item a phone lookup may offer could fit by, sorted, deduplicated. Compared with
+/// [`target_place_keys`] while locked (items hashed): broader than the matcher, never narrower.
+/// Keys: `site:<registrable domain>`, `app:<package>` (lowercase), `word:<w>` (site's first label,
+/// squashed title, code item's title), `name:<title>` (addressless code items).
 pub fn place_keys(entries: &[Entry], platform: Platform) -> Vec<String> {
     let mut keys = std::collections::BTreeSet::new();
     for entry in entries {
@@ -283,9 +236,8 @@ pub fn place_keys(entries: &[Entry], platform: Platform) -> Vec<String> {
     keys.into_iter().collect()
 }
 
-/// The keys of [`place_keys`] a lookup for these pages and app ([`rank_pages`]) would fit an item
-/// by, sorted, each once: each page's site and site name, the app's package and, with no page,
-/// the words of its package.
+/// The [`place_keys`] a [`rank_pages`] lookup could match: each page's site and site name,
+/// the app's package and, with no page, its package words.
 pub fn target_place_keys(pages: &[&str], app: Option<(Platform, &str)>) -> Vec<String> {
     let mut keys = std::collections::BTreeSet::new();
     let app = app.map(|(_, id)| id.trim()).filter(|id| !id.is_empty());
@@ -308,7 +260,6 @@ pub fn target_place_keys(pages: &[&str], app: Option<(Platform, &str)>) -> Vec<S
     keys.into_iter().collect()
 }
 
-/// Whether the item is one a lookup for `want` considers at all.
 fn wanted(entry: &Entry, want: Want) -> bool {
     let overview = &entry.overview;
     if entry.locked || !overview.active() {
@@ -320,9 +271,7 @@ fn wanted(entry: &Entry, want: Want) -> bool {
     }
 }
 
-/// The one order of items that fit: the stronger reason, the narrower address, the person's
-/// order for the site, the one used last, favourites, then by title (and id, so it never
-/// changes between calls).
+/// Reason, specificity, user's site order, last used, favourite, title, then id for stability.
 pub fn compare(a: (&Overview, ItemId, Fit), b: (&Overview, ItemId, Fit)) -> Ordering {
     let key = |(overview, id, fit): (&Overview, ItemId, Fit)| {
         (
@@ -355,9 +304,8 @@ pub fn rank<'a>(entries: &'a [Entry], target: &Target, options: Options) -> Vec<
     found
 }
 
-/// [`rank`] for several pages at once (an iOS AutoFill request names every domain the page
-/// uses): each item fits by its best page, then all are sorted together, each once. With no
-/// pages only the app decides.
+/// [`rank`] over several pages (iOS names every domain the page uses), best page per item.
+/// With no pages only the app decides.
 pub fn rank_pages<'a>(entries: &'a [Entry], pages: &[&str], app: Option<(Platform, &str)>, options: Options) -> Vec<Ranked<'a>> {
     let targets: Vec<Target> = if pages.is_empty() {
         vec![Target { page: None, app }]
@@ -384,12 +332,9 @@ pub fn rank_pages<'a>(entries: &'a [Entry], pages: &[&str], app: Option<(Platfor
     found
 }
 
-/// The page an address bar's text shows, for matching: `scheme://host` when the text starts with
-/// a scheme, else the bare host (`m.example.com/login` → `m.example.com`, taken as https by
-/// [`page_of`]). Lowercase, without user, port, path, query or fragment. `None` for text that
-/// isn't an address: blank, with a space, or a host without a dot or shorter than 4 characters
-/// (headings and links on a page read as text are not mistaken for it). A scheme later in the
-/// text is part of it (a sign-in page's `continue=https://…` is not the site).
+/// Address bar text as `scheme://host` or a bare host, lowercased. `None` for blank text, a space,
+/// or a host without a dot or under 4 chars (page text misread as the bar). A later scheme, as in
+/// `continue=https://…`, is not the site.
 pub fn page_from_address(text: &str) -> Option<String> {
     let text = text.trim();
     if text.is_empty() || text.contains(char::is_whitespace) {
@@ -417,23 +362,18 @@ pub fn page_from_address(text: &str) -> Option<String> {
     })
 }
 
-/// What the system's AutoFill store may suggest (macOS and iOS `ASCredentialIdentityStore`):
-/// sites, names and public ids only, never a secret.
+/// What the system AutoFill store (`ASCredentialIdentityStore`) may suggest. Never a secret.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SystemIdentity {
-    /// A login's password for a site.
     Password { site: String, user: String, record: ItemId },
-    /// A login's or an authenticator's one-time code for a site. `label`: `Title (user)`.
+    /// `label`: `Title (user)`.
     Code { site: String, label: String, record: ItemId },
-    /// A passkey. `user`: its user name, else its display name.
+    /// `user`: user name, else display name.
     Passkey { rp: String, user: String, credential_id: Vec<u8>, user_handle: Vec<u8>, record: ItemId },
 }
 
-/// Everything the system may suggest: logins (password, and code when they have one),
-/// authenticators with addresses, passkeys. Never items in a locked protected section (their
-/// overviews are hidden until it opens), in the trash or the archive. Only web addresses
-/// (http, https or a bare host); the site is the registrable domain (`mail.google.com` →
-/// `google.com`), else the host; each site once per item.
+/// Never items in a locked section, the trash or the archive. Web addresses only; the site is the
+/// registrable domain (`mail.google.com` → `google.com`), else the host, once per item.
 pub fn system_identities(vault: &crate::UnlockedVault) -> Vec<SystemIdentity> {
     let mut identities = Vec::new();
     for entry in vault.entries() {
@@ -496,8 +436,7 @@ pub fn system_identities(vault: &crate::UnlockedVault) -> Vec<SystemIdentity> {
     identities
 }
 
-/// The login the browser may fill by itself when `page` shows its fields: the first of the
-/// [`rank`] order among the logins that belong here and allow it ([`Overview::autofill`]).
+/// What the browser may fill on load: the first ranked login here that allows autofill.
 pub fn autofill_choice<'a>(entries: &'a [Entry], page: &str) -> Option<&'a Entry> {
     rank(entries, &Target::page(page), Options::default())
         .into_iter()
@@ -548,8 +487,7 @@ mod tests {
         let ranks = [&site, &host, &admin, &users].map(|overview| specificity(overview, page));
         assert!(ranks.windows(2).all(|pair| pair[0] < pair[1]), "{ranks:?}");
 
-        // The ranking puts them the other way round, whatever order the vault holds them in
-        // and even when the wider one was used last.
+        // Ranked the other way round, regardless of vault order or last use.
         let mut site = site;
         site.used_at = Some(10);
         let entries = vec![entry(site), entry(users.clone()), entry(host), entry(admin)];
@@ -737,8 +675,7 @@ mod tests {
         assert!(target_place_keys(&[], Some((Platform::Android, "  "))).is_empty());
     }
 
-    /// Whatever a phone's lookup finds, the keys share one: every item of a varied set against
-    /// every target, for logins and for codes.
+    /// Whatever a phone lookup finds shares a key with its target, for logins and codes.
     #[test]
     fn place_keys_cover_every_match() {
         let android = |id: &str| AppLink { platform: Platform::Android, id: id.into(), title: String::new(), name: String::new() };
@@ -880,7 +817,7 @@ mod tests {
         assert_eq!((rp.as_str(), user.as_str(), *record), ("example.com", "Ada L.", passkey.id));
         assert_eq!(identities.len(), 5);
 
-        // Passkeys go into the protected section; while it is locked the system hears nothing of them.
+        // Locked section passkeys are hidden from the system.
         vault.create_section(&SectionPassword::fast(&SecretBytes::from_slice(b"second"), &secret_key).unwrap()).unwrap();
         assert_eq!(system_identities(&vault).len(), 5);
         vault.lock_section().unwrap();

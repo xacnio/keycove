@@ -1,5 +1,4 @@
-//! A slider over whole steps: click anywhere on the track, drag the thumb, or, once it has focus
-//! (a click or Tab), move it with the arrow keys, Page Up/Down, Home and End.
+//! Stepped slider: click, drag, or arrows / Page Up/Down / Home / End once focused.
 
 use crate::theme::{self, TEXT, accent, px, rgb};
 use gpui::prelude::*;
@@ -10,11 +9,9 @@ use gpui::{
 use std::cell::Cell;
 use std::rc::Rc;
 
-/// Where a slider's track was drawn last, for a click to find the step under it. The view that
-/// draws the slider keeps one per slider.
+/// Last drawn track bounds, for hit-testing clicks. One per slider.
 pub type Track = Rc<Cell<Bounds<Pixels>>>;
 
-/// A slider's thumb being dragged, by the slider's id.
 struct SliderDrag(SharedString);
 
 impl Render for SliderDrag {
@@ -23,7 +20,6 @@ impl Render for SliderDrag {
     }
 }
 
-/// The step under `x` on a track of `steps` drawn at `bounds`.
 fn step_at(bounds: Bounds<Pixels>, x: Pixels, steps: u32) -> Option<u32> {
     let width = bounds.size.width;
     if width <= gpui::px(0.) || steps == 0 {
@@ -33,7 +29,6 @@ fn step_at(bounds: Bounds<Pixels>, x: Pixels, steps: u32) -> Option<u32> {
     Some((fraction * steps as f32).round() as u32)
 }
 
-/// The step a key moves a slider at `step` of `steps` to, if the key is one a slider takes.
 fn step_for_key(key: &str, step: u32, steps: u32) -> Option<u32> {
     let page = (steps / 10).max(1);
     Some(match key {
@@ -50,8 +45,7 @@ fn step_for_key(key: &str, step: u32, steps: u32) -> Option<u32> {
 const HEIGHT: f32 = 24.;
 const THUMB: f32 = 18.;
 
-/// A slider at `step` out of `0..=steps`, taking the row's spare width. `change` gets a new step
-/// only when it differs from `step`; `track` is the slider's own (see [`Track`]).
+/// `change` fires only when the step differs.
 pub fn slider<V: 'static>(
     id: impl Into<SharedString>,
     step: u32,
@@ -86,7 +80,7 @@ pub fn slider<V: 'static>(
                 .child(div().h_full().w(relative(fraction)).rounded_full().bg(theme::accent_fill())),
         )
         .child(
-            // The thumb's centre sits on the step; it stays inside at both ends.
+            // Thumb centred on the step, clamped inside at both ends.
             div()
                 .absolute()
                 .top(px((HEIGHT - THUMB) / 2.))
@@ -94,7 +88,7 @@ pub fn slider<V: 'static>(
                 .ml(px(-THUMB * fraction))
                 .size(px(THUMB))
                 .rounded_full()
-                // Filled circles, no border: GPUI smooths a fill's edge better than a ring's.
+                // Fill, no border: GPUI anti-aliases fills better than rings.
                 .bg(rgb(0xffffff))
                 .shadow(theme::accent_glow())
                 .flex()

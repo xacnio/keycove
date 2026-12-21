@@ -1,7 +1,4 @@
-//! Files: the Files category's items (one picked file each, with its picture shown) and the
-//! files added to any other item. Listed under the details, saved out or removed one by one, and
-//! added from disk. They are sealed in the vault with the item's key; a saved copy is plain, so
-//! the toast says so.
+//! Files category items and per-item attachments. Saved copies are unencrypted.
 
 use keycove_i18n::{t, tr};
 use super::{VaultView, group};
@@ -14,13 +11,11 @@ use keycove_core::ItemId;
 use keycove_core::vault::files::MAX_FILE_SIZE;
 
 impl VaultView {
-    /// The files group, when the item has any (a file item always has one).
     pub(super) fn files_group(&self, id: ItemId, kind: ItemKind, files: &[Attachment], trashed: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         if files.is_empty() && kind != ItemKind::Document {
             return None;
         }
         let mut rows: Vec<AnyElement> = Vec::new();
-        // Each file's name, size and actions first; the shown one's preview right under it.
         for file in files {
             rows.push(self.file_row(file, trashed, cx));
             if self.file_preview.as_ref().is_some_and(|preview| preview.file_id == file.id) {
@@ -139,7 +134,7 @@ impl VaultView {
             .into_any_element()
     }
 
-    /// For "New" in the Files category: each picked file becomes an item of its own.
+    /// "New" in Files: each picked file becomes its own item.
     pub(super) fn pick_new_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: true,
@@ -187,7 +182,6 @@ impl VaultView {
         cx.notify();
     }
 
-    /// Asks for files and seals them into the item.
     pub(super) fn pick_files(&mut self, id: ItemId, window: &mut Window, cx: &mut Context<Self>) {
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: true,
@@ -228,7 +222,7 @@ impl VaultView {
         }
     }
 
-    /// Saves a plain copy where the user picks.
+    /// Saves an unencrypted copy where the user picks.
     fn save_file(&mut self, file_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some((id, details)) = self.details.as_ref() else {
             return;
@@ -275,7 +269,6 @@ impl VaultView {
         }
     }
 
-    /// Reads the item's details again after its files changed, keeping the rest of the view.
     fn reload_details(&mut self, id: ItemId, cx: &mut Context<Self>) {
         if self.selected == Some(id)
             && let Ok(details) = self.vault().details(id)
@@ -286,7 +279,6 @@ impl VaultView {
     }
 }
 
-/// A picked file's bytes, refused before reading when it is too large.
 fn read_picked(path: &std::path::Path) -> Result<zeroize::Zeroizing<Vec<u8>>, String> {
     let size = std::fs::metadata(path).map_err(|error| error.to_string())?.len();
     if size > MAX_FILE_SIZE as u64 {
@@ -297,7 +289,6 @@ fn read_picked(path: &std::path::Path) -> Result<zeroize::Zeroizing<Vec<u8>>, St
 
 use keycove_core::vault::files::{file_title, size_text};
 
-/// Makes a file item holding one file; see [`UnlockedVault::add_file_item`].
 pub(crate) fn add_file_item(
     vault: &mut keycove_core::vault::UnlockedVault,
     title: &str,
@@ -308,7 +299,6 @@ pub(crate) fn add_file_item(
     vault.add_file_item(title, name, bytes, notes)
 }
 
-/// For the list's icon only, by the name (`keycove_core::files::kind_of`).
 fn is_image(name: &str) -> bool {
     keycove_core::files::kind_of(name, &[]) == keycove_core::files::FileKind::Image
 }

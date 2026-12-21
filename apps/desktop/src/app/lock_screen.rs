@@ -1,16 +1,12 @@
-//! The lock screen's look: the open app, out of focus, behind a frosted veil, with the unlock
-//! card on a pane of glass in front. Nothing of the vault is drawn behind (it is locked): the
-//! "app" is a sketch of its layout in soft shapes, which reads as the real one blurred.
+//! Lock screen. Nothing of the vault is drawn behind: the app is sketched in blurred shapes.
 
 use crate::theme::{self, px};
 use gpui::prelude::*;
 use gpui::{AnyElement, BoxShadow, Hsla, div, linear_color_stop, linear_gradient, point};
 
-/// How far the shapes behind the glass are out of focus.
 const BLUR: f32 = 14.;
 
-/// A shape seen through frosted glass: no edge at all, only its colour, spread soft by a real
-/// Gaussian blur (a shadow with nothing on top of it).
+/// Edgeless shape drawn as a Gaussian-blurred shadow.
 trait Haze {
     fn haze(self, color: Hsla, blur: f32) -> Self;
 }
@@ -26,18 +22,15 @@ impl Haze for gpui::Div {
     }
 }
 
-/// The width of the open app's sidebar, as `vault_view` lays it out.
+/// Matches `vault_view`'s sidebar width.
 const SIDEBAR: f32 = 248.;
 const LIST: f32 = 320.;
 
-/// A soft bar, the size of a line of text seen out of focus.
 fn bar(width: f32, height: f32, strength: f32) -> gpui::Div {
     div().w(px(width)).h(px(height)).rounded(px(height / 2.)).haze(theme::ink(strength * 4.5), BLUR * 0.6)
 }
 
-/// A list row: a picture and two lines.
 fn ghost_row(index: usize) -> gpui::Div {
-    // Lines of differing lengths, as names and usernames are.
     let widths = [(150., 96.), (118., 132.), (164., 84.), (102., 120.), (138., 100.), (126., 142.)];
     let (title, line) = widths[index % widths.len()];
     div()
@@ -50,7 +43,6 @@ fn ghost_row(index: usize) -> gpui::Div {
         .child(div().flex().flex_col().gap(px(7.)).child(bar(title, 9., 0.075)).child(bar(line, 7., 0.045)))
 }
 
-/// The open app in soft shapes: sidebar, list and a detail pane.
 fn ghost_app() -> AnyElement {
     let sidebar = div()
         .w(px(SIDEBAR - 12.))
@@ -115,10 +107,7 @@ fn ghost_app() -> AnyElement {
         .into_any_element()
 }
 
-/// Behind the whole window while locked, title bar included: the sketched app, out of focus,
-/// and the veil over it.
 pub(crate) fn backdrop() -> AnyElement {
-    // The veil: dark and frosted, a little lighter at the top, so the shapes behind melt into it.
     let veil = div().absolute().inset_0().bg(linear_gradient(
         180.,
         linear_color_stop(theme::alpha(theme::BG, 0.32), 0.),
@@ -132,7 +121,6 @@ pub(crate) fn backdrop() -> AnyElement {
         .into_any_element()
 }
 
-/// The unlock card on a pane of glass, centred over the backdrop.
 pub(super) fn lock_screen(card: AnyElement) -> AnyElement {
     let pane = div()
         .px(px(36.))

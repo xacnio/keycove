@@ -1,21 +1,17 @@
-//! Site icons: whatever arrives (from the browser or the site) is decoded, shrunk to at most
-//! 64 px and stored as a fresh PNG in the login's sealed overview, so no file outside the vault
-//! tells which sites it holds. Formats that can carry scripts (SVG) are never accepted.
-//!
-//! Which logins take an icon is `keycove_core::site_icons`.
+//! Icons are re-encoded as small PNGs inside the sealed overview, so no file outside the vault
+//! reveals its sites. SVG (can carry scripts) is never accepted.
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use std::io::Cursor;
 
-/// Longest side of a stored icon, in pixels.
 pub const MAX_SIDE: u32 = 64;
-/// Larger stored icons are refused; a 64 px PNG is usually a few kilobytes.
+/// A 64 px PNG is usually a few KB.
 pub const MAX_STORED: usize = 24 * 1024;
-/// The most the browser may send, base64.
+/// Base64.
 pub const MAX_FROM_BROWSER: usize = 96 * 1024;
 
-/// An icon sent by the extension (base64 of the image the browser shows for the page).
+/// Base64 of the image the browser shows for the page.
 pub fn from_browser(icon: &str) -> Option<String> {
     if icon.is_empty() || icon.len() > MAX_FROM_BROWSER {
         return None;
@@ -23,20 +19,17 @@ pub fn from_browser(icon: &str) -> Option<String> {
     normalize(&BASE64.decode(icon.trim()).ok()?)
 }
 
-/// Asks the site `url` is on for its icon (see [`crate::favicon`]) and returns it ready to
-/// store. Blocks; run it off the UI thread.
+/// Blocking.
 pub fn fetch(url: &str) -> Option<String> {
     crate::favicon::fetch(url, normalize)
 }
 
-/// Asks the App Store for the icon of the iOS app `bundle_id` (see [`crate::favicon::app_store`])
-/// and returns it ready to store. Blocks; run it off the UI thread.
+/// Blocking.
 pub fn fetch_app_store(bundle_id: &str) -> Option<String> {
     crate::favicon::app_store(bundle_id, normalize)
 }
 
-/// Decodes an image (PNG, ICO, JPEG, GIF, BMP, WebP), shrinks it and encodes it as base64 PNG.
-/// None for anything unreadable, tiny, or blank.
+/// PNG, ICO, JPEG, GIF, BMP or WebP to a shrunk base64 PNG. None if unreadable, tiny or blank.
 pub fn normalize(bytes: &[u8]) -> Option<String> {
     let decoded = decode(bytes)?;
     if decoded.width() < 8 || decoded.height() < 8 {
@@ -60,14 +53,13 @@ pub fn normalize(bytes: &[u8]) -> Option<String> {
     (out.len() <= MAX_STORED).then(|| BASE64.encode(out))
 }
 
-/// How a site icon is drawn in its tile, the same on every platform.
+/// Same on every platform.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IconLook {
-    /// Inset on the dark tile (the usual).
     Inset,
-    /// A dark logo on a see-through background: on a light tile.
+    /// Dark logo on transparency: light tile.
     Light,
-    /// Square and solid to its corners (an app-style icon with its own background): fills the tile.
+    /// Square, solid to the corners: fills the tile.
     Full,
 }
 
@@ -82,10 +74,9 @@ impl IconLook {
     }
 }
 
-/// A corner pixel at least this opaque counts as solid.
 pub const SOLID_ALPHA: u8 = 240;
 
-/// Reads a small image (a stored icon) with limits, at its own size.
+/// With limits, at its own size.
 fn decode(bytes: &[u8]) -> Option<image::DynamicImage> {
     let mut reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?;
     let mut limits = image::Limits::default();
@@ -96,11 +87,8 @@ fn decode(bytes: &[u8]) -> Option<image::DynamicImage> {
     reader.decode().ok()
 }
 
-/// How the icon is drawn, decided on the image at its own size (no rescaling): square, solid at
-/// all four corners (alpha >= [`SOLID_ALPHA`]) and almost nothing see-through (under 2 % of the
-/// pixels below half alpha) fills the tile; mostly see-through (over 10 %) and dark (alpha-weighted
-/// luminance of the straight colours under 0.32) goes on a light tile; anything else is inset.
-/// `None` for something that isn't an image.
+/// At native size. Full: square, all corners alpha >= [`SOLID_ALPHA`], < 2 % pixels below half
+/// alpha. Light: > 10 % see-through and alpha-weighted luminance < 0.32. Otherwise inset.
 pub fn look(image: &[u8]) -> Option<IconLook> {
     let pixels = decode(image)?.to_rgba8();
     let (width, height) = pixels.dimensions();
@@ -127,13 +115,12 @@ pub fn look(image: &[u8]) -> Option<IconLook> {
     Some(if see_through && weight > 0. && luminance / weight < 0.32 { IconLook::Light } else { IconLook::Inset })
 }
 
-/// [`look`] of a stored icon (base64, as the overview keeps it).
+/// Base64 input.
 pub fn look_of_stored(icon: &str) -> Option<IconLook> {
     look(&BASE64.decode(icon.trim()).ok()?)
 }
 
-/// The image as a PNG no larger than `side` px on its longer side (never enlarged), for a watch.
-/// `None` for something that isn't an image or a side of 0.
+/// PNG at most `side` px on the longer side, never enlarged. `None` if not an image or `side` is 0.
 pub fn thumbnail(image: &[u8], side: u32) -> Option<Vec<u8>> {
     if side == 0 {
         return None;
@@ -151,7 +138,7 @@ pub fn thumbnail(image: &[u8], side: u32) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// [`thumbnail`] of a stored icon (base64, as the overview keeps it).
+/// Base64 input.
 pub fn thumbnail_of_stored(icon: &str, side: u32) -> Option<Vec<u8>> {
     thumbnail(&BASE64.decode(icon.trim()).ok()?, side)
 }
@@ -187,11 +174,11 @@ mod tests {
 
     #[test]
     fn one_look_rule() {
-        // Solid square: fills. One corner only 239 opaque: not solid any more.
+        // One corner at 239 alpha is no longer solid.
         assert_eq!(look(&png(16, 16, |_, _| [20, 120, 220, 255])), Some(IconLook::Full));
         assert_eq!(look(&png(16, 16, |x, y| [20, 120, 220, if x == 0 && y == 0 { 239 } else { 255 }])), Some(IconLook::Inset));
         assert_eq!(look(&png(16, 16, |x, y| [20, 120, 220, if x == 0 && y == 0 { 240 } else { 255 }])), Some(IconLook::Full));
-        // A dark logo on clear: light tile. Faint dark pixels don't count for much (alpha-weighted).
+        // Dark logo on transparency: light tile. Faint pixels count little (alpha-weighted).
         let ring = |x: u32, y: u32| (4..12).contains(&x) && (4..12).contains(&y);
         assert_eq!(look(&png(16, 16, |x, y| if ring(x, y) { [10, 10, 10, 255] } else { [0, 0, 0, 0] })), Some(IconLook::Light));
         let white_logo = |x: u32, y: u32| if ring(x, y) { [250, 250, 250, 255] } else { [0, 0, 0, 20] };

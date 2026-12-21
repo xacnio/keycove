@@ -1,18 +1,15 @@
-//! Signing in to a provider and coming back to it, for the apps that do it in Rust (the desktop
-//! app). The provider interface itself is `keycove_sync::Store`.
+//! Provider sign-in and session restore for the desktop. Provider API: `keycove_sync::Store`.
 
 use crate::AuthError;
 use keycove_sync::{Provider, Store};
 use std::sync::atomic::AtomicBool;
 
-/// What this crate adds to a [`Provider`].
 pub trait Connect {
-    /// Whether this build carries what the provider needs (an OAuth client, an API token).
+    /// Whether this build carries the provider's OAuth client or API token.
     fn configured(self) -> bool;
-    /// Signs in through the browser: `open_browser` gets the page to show, then the call blocks
-    /// until the browser comes back, `cancel` is set, or five minutes pass.
+    /// Blocks until the browser returns, `cancel` is set, or five minutes pass.
     fn sign_in(self, open_browser: impl FnOnce(String), cancel: &AtomicBool) -> Result<Box<dyn Store>, AuthError>;
-    /// The signed-in account from a session [`Store::session`] gave earlier.
+    /// From a session [`Store::session`] returned earlier.
     fn restore(self, session: &[u8]) -> Option<Box<dyn Store>>;
 }
 

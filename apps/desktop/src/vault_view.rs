@@ -1,4 +1,4 @@
-//! The open vault: sidebar, item list, item details, authenticator grid and generator.
+//! The open vault: sidebar, item list, details, authenticator grid and generator.
 
 use keycove_i18n::{t, tr};
 use crate::editor::{Editor, EditorEvent};
@@ -67,16 +67,13 @@ mod settings_page;
 mod site_icons;
 pub mod ssh_keys;
 
-/// What the open vault asks of the app around it.
 pub enum VaultEvent {
-    /// Put the vault staged next to this one (see `Vault::stage_replacement`) in its place: the
-    /// person chose another vault from the synced account and its credentials opened it.
+    /// Swap in the vault staged by `Vault::stage_replacement` (another vault from the synced account).
     Replace {
         vault_key: keycove_crypto::Key,
-        /// The other vault's Secret Key, or `None` when it is a password-only vault.
+        /// `None` for a password-only vault.
         secret_key: Option<keycove_crypto::AccountSecretKey>,
     },
-    /// Lock and open another profile.
     SwitchProfile(String),
     /// Ask for a new profile's name, then lock and set it up.
     AddProfile,
@@ -90,7 +87,7 @@ enum Category {
     Favorites,
     Kind(ItemKind),
     Authenticator,
-    /// The items with the open tag (`organize.tag`) or one under it.
+    /// Items with the open tag (`organize.tag`) or a descendant.
     Tag,
     Archive,
     Trash,
@@ -102,7 +99,7 @@ enum Category {
 
 pub struct VaultView {
     vault: Option<UnlockedVault>,
-    /// What the system's AutoFill suggestions were last made from (see `sync_identities`).
+    /// Input of the last system AutoFill sync (see `sync_identities`).
     identity_fingerprint: Option<(usize, i64, usize)>,
     settings: Settings,
     category: Category,
@@ -110,63 +107,54 @@ pub struct VaultView {
     card_filter: CardFilter,
     search: Entity<InputState>,
     selected: Option<ItemId>,
-    /// The site whose logins the detail shows side by side (its row in the list was clicked).
+    /// Site whose logins the detail shows side by side.
     selected_site: Option<String>,
-    /// The open site's sort menu is showing.
     site_sort_open: bool,
-    /// Secrets of the selected item only; dropped (and wiped) when the selection changes.
+    /// Secrets of the selected item only; dropped and wiped when the selection changes.
     details: Option<(ItemId, Details)>,
-    /// The selected item's notes, in a read-only box so they can be selected and copied.
-    /// Made when first shown and dropped with the details.
+    /// Read-only notes box so they can be selected. Created on first show, dropped with the details.
     notes_view: Option<Entity<InputState>>,
-    /// The selected item's 2FA backup codes while they are revealed, likewise.
+    /// Revealed 2FA backup codes, likewise.
     revealed: Option<(SharedString, Instant)>,
     authenticators: Vec<(ItemId, SharedString, SharedString, Totp)>,
-    /// The live codes on screen, each its own small view that redraws every frame (by item, and
-    /// whether it is a card).
-    /// The open form has changes and closing it asks first.
+    /// The open form has changes; closing it asks first.
     discard_ask: bool,
-    /// Where the long item list is scrolled, for its scrollbar.
+    /// Long list scroll, for its scrollbar.
     list_scroll: gpui::UniformListScrollHandle,
-    /// The short list's (cards under their headings, an empty list).
+    /// Short list scroll (cards under headings, empty list).
     rows_scroll: gpui::ScrollHandle,
     live_codes: std::cell::RefCell<std::collections::HashMap<(ItemId, bool), Entity<live_code::LiveCode>>>,
-    /// The linking panel lists every candidate, not just the matching ones.
+    /// Linking panel shows every candidate, not just matches.
     link_open: bool,
-    /// The file whose Remove button is showing, waiting for a second click.
+    /// File whose Remove button awaits a second click.
     removing_file: Option<String>,
-    /// The selected file item's picture, opened to show; dropped with the details.
+    /// Selected file item's preview; dropped with the details.
     file_preview: Option<file_preview::FilePreview>,
-    /// The selected file item's file was hidden by the user, so it isn't shown again by itself.
+    /// The user hid the preview, so it doesn't reopen by itself.
     preview_dismissed: bool,
-    /// PDFs are shown in the dark look (pages turned dark to match the app) rather than as printed.
+    /// Render PDFs with dark pages to match the app.
     pdf_dark: bool,
-    /// The small window a login from the browser is typed in, while it is open.
+    /// Window for typing in a login sent from the browser.
     quick_add: Option<gpui::WindowHandle<gpui_component::Root>>,
-    /// The open "save this login?" window, if any.
     save_offer: Option<gpui::WindowHandle<gpui_component::Root>>,
-    /// The open "add this two-factor key?" window, if any.
     totp_offer: Option<gpui::WindowHandle<gpui_component::Root>>,
     totp_offer_view: Option<gpui::WeakEntity<totp_offer::TotpOffer>>,
-    /// Backup codes copied on a site whose key has not shown yet: (site, codes, when).
+    /// Backup codes copied on a site before its key appeared: (site, codes, when).
     pending_backup_codes: Option<(String, SecretString, Instant)>,
-    /// The item a site's key was just kept with, for the backup codes that may follow.
+    /// Item a site's key was just stored with, for backup codes that may follow.
     recent_totp: Option<(String, ItemId, Instant)>,
-    /// Hashes of the two-factor keys offered since the vault was opened, so a page that shows
-    /// one (or redraws it) asks only once.
+    /// Hashes of 2FA keys offered since unlock, so redrawn pages ask only once.
     offered_totps: std::collections::HashSet<String>,
     editor: Option<Entity<Editor>>,
     generator: Entity<GeneratorView>,
     toast: Option<(SharedString, Instant)>,
-    /// Counts toasts, so each new one plays its entrance.
+    /// Toast counter, so each new toast plays its entrance.
     toast_serial: usize,
-    /// The vault file has fewer changes than this device last saw: (then, now). Shown in the
-    /// security settings until dismissed.
+    /// Vault file has fewer changes than this device last saw: (then, now). Shown until dismissed.
     older_vault: Option<(u64, u64)>,
-    /// Bumped when the page changes, so the new page's rows play their entrance.
+    /// Bumped on page change so the new rows animate in.
     view_epoch: usize,
-    /// When `view_epoch` last changed: rows play their entrance only just after it, not as they
-    /// scroll into view later.
+    /// Rows animate only just after an epoch change, not when scrolled into view later.
     epoch_at: Instant,
     settings_page: settings_page::State,
     site_icons: site_icons::State,
@@ -175,15 +163,13 @@ pub struct VaultView {
     cloud: cloud_sync::State,
     backup: backup_page::State,
     protected: protected::State,
-    /// Settings › Security › Screenshot protection, while an Off choice waits to be confirmed.
+    /// Screenshot protection, while an Off choice awaits confirmation.
     capture: capture_page::State,
-    /// Tags, the archive, reminders and the items chosen together.
     organize: organizing::State,
-    /// The list's sort in each tag, and the rows being dragged into a tag's own order.
+    /// Per-tag sort and rows being dragged into a tag's custom order.
     reorder: reorder::State,
-    /// Settings › Profiles and the sidebar's profile switcher.
     profiles_page: profiles_page::State,
-    /// What the renewal notifications were last worked out from.
+    /// Input of the last renewal notification plan.
     renewal_plan: Option<renewal_alerts::Plan>,
     _subscriptions: Vec<Subscription>,
 }
@@ -200,8 +186,7 @@ impl VaultView {
             }
         })];
         subscriptions.push(cx.subscribe_in(&generator, window, |this, _, event, window, cx| this.generator_event(event, window, cx)));
-        // Esc puts rows being dragged back, wherever the focus is (the dragged row may have
-        // scrolled away with it).
+        // Esc cancels row drags wherever focus is (the dragged row may have scrolled away).
         let view = cx.weak_entity();
         subscriptions.push(cx.intercept_keystrokes(move |event, window, cx| {
             if event.keystroke.key == "escape" && view.update(cx, |this, cx| this.cancel_reorder(window, cx)).unwrap_or(false) {
@@ -216,7 +201,7 @@ impl VaultView {
         subscriptions.extend(protected_subscriptions);
         let (capture, capture_subscription) = capture_page::State::new(window, cx);
         subscriptions.push(capture_subscription);
-        // Unlocked: the allowance kept on this device, if the vault sealed it, applies to every window.
+        // Apply the device-local capture allowance, if the vault sealed one, to every window.
         crate::capture::load(&vault);
         crate::platform::apply_capture_protection(window);
         crate::capture::reapply(cx);
@@ -272,7 +257,7 @@ impl VaultView {
             renewal_plan: None,
             _subscriptions: subscriptions,
         };
-        // Where the person asked the vault to open (`start_screen`), All by default.
+        // User-chosen start list (`start_screen`), All by default.
         view.open_start(cx);
         view.refresh_generator(cx);
         view.move_never_save_into_vault(cx);
@@ -281,7 +266,7 @@ impl VaultView {
         view
     }
 
-    /// Development: start on a given page (`otp`, `generator`, `card`, `edit`).
+    /// Debug: start on a given page (`otp`, `generator`, `card`, `edit`).
     #[cfg(debug_assertions)]
     pub fn show_page(&mut self, page: &str, window: &mut Window, cx: &mut Context<Self>) {
         match page {
@@ -385,7 +370,6 @@ impl VaultView {
                     ("https://panel.example.net/account/security", "otpauth://totp/Example%20Panel:alperen%40example.com?secret=JBSWY3DPEHPK3PXPJBSWY3DP&issuer=Example%20Panel")
                 };
                 if page == "totpoffer-new" {
-                    // Codes copied before the key showed.
                     let codes = SecretString::new("1234 5678\n2345 6789\n3456 7890\n4567 8901\n5678 9012");
                     self.pending_backup_codes = Some(("example.net".into(), codes, Instant::now()));
                 }
@@ -407,7 +391,6 @@ impl VaultView {
                     let codes = SecretString::new("a1b2c-3d4e5\nf6a7b-8c9d0\n1a2b3-c4d5e\n6f7a8-b9c0d\ne1f2a-3b4c5");
                     let _ = self.save_backup_codes(id, codes, cx);
                     self.select(Some(id), cx);
-                    // One already used, a day ago.
                     if let Some(vault) = self.vault.as_mut()
                         && let Ok(mut details) = vault.details(id)
                         && let Some(entry) = vault.entry(id)
@@ -423,7 +406,7 @@ impl VaultView {
                 }
             }
             "icons" => {
-                // Drawn stand-ins for what the browser would send.
+                // Stand-ins for browser-sent icons.
                 for (title, name) in [("GitHub", "dark"), ("Discord", "blurple"), ("Google", "quad"), ("Apple ID", "dark")] {
                     let found = self.vault().entries().iter().find(|entry| entry.overview.title == title).map(|entry| entry.id);
                     if let (Some(id), Some(icon)) = (found, crate::demo::icon_named(name)) {
@@ -474,7 +457,7 @@ impl VaultView {
             page if page.starts_with("capture") => self.demo_capture(page, window, cx),
             "conflict" | "conflict-keep" | "conflict-take" => self.demo_conflict(page, window, cx),
             page if page.starts_with("profiles") => self.demo_profiles(page, window, cx),
-            // A search typed in the list: `search-github work` (words in any field, any order).
+            // `search-github work`: words in any field, any order.
             page if page.starts_with("search-") => {
                 let typed = page["search-".len()..].to_owned();
                 self.search.update(cx, |field, cx| field.set_value(typed, window, cx));
@@ -526,7 +509,7 @@ impl VaultView {
                 self.settings.hidden_nav.retain(|id| id != "ssh_key");
                 self.set_category(Category::Settings, cx);
                 self.settings_page.section = settings_page::Section::Security;
-                // Once laid out, down to the agent's block.
+                // Once laid out, scroll to the agent block.
                 let scroll = self.settings_page.scroll.clone();
                 cx.spawn(async move |_, cx| {
                     cx.background_executor().timer(std::time::Duration::from_millis(600)).await;
@@ -549,7 +532,7 @@ impl VaultView {
             page if page.starts_with("organize-order") => self.demo_order(page, window, cx),
             page if page.starts_with("organize") => self.demo_organize(page, window, cx),
             "site" => {
-                // The site with the most logins, as its cards.
+                // The site with the most logins, as cards.
                 let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
                 let ids: Vec<ItemId> = self.vault().entries().iter().map(|entry| entry.id).collect();
                 for id in ids {
@@ -581,7 +564,7 @@ impl VaultView {
         cx.notify();
     }
 
-    /// Development: a protected section with the password "bolumdemo1".
+    /// Debug: a protected section with the password "bolumdemo1".
     #[cfg(debug_assertions)]
     fn demo_section(&mut self, cx: &mut Context<Self>) {
         let Some(secret_key) = crate::store::load_secret_key() else {
@@ -613,7 +596,7 @@ impl VaultView {
         self.vault.take()
     }
 
-    /// Called once a second by the root view.
+    /// Called every second by the root view.
     pub fn tick(&mut self, cx: &mut Context<Self>) {
         if let Some((_, since)) = self.revealed
             && since.elapsed() > Duration::from_secs(u64::from(self.settings.reveal_seconds)) {
@@ -630,7 +613,7 @@ impl VaultView {
         cx.notify();
     }
 
-    /// macOS: gives the system the logins, passkeys and codes to suggest when the vault changed.
+    /// macOS: hands logins, passkeys and codes to system AutoFill when the vault changed.
     pub fn sync_identities(&mut self) {
         if !cfg!(target_os = "macos") {
             return;
@@ -652,8 +635,7 @@ impl VaultView {
         self.search.read(cx).value().trim().to_lowercase()
     }
 
-    /// The list a page shows, as the shared listing knows it. The tools and settings pages keep
-    /// the whole vault behind them.
+    /// Tools and settings pages keep the whole vault behind them.
     fn list_category(&self, category: Category) -> listing::Category {
         match category {
             Category::All | Category::Generator | Category::Audit | Category::Emails | Category::Settings => listing::Category::All,
@@ -666,13 +648,12 @@ impl VaultView {
         }
     }
 
-    /// The items the list shows, in order (`keycove_core::listing`, as on the phones). What the
-    /// locked section holds has no title to show; its page asks for the password.
+    /// Listed items in order (`keycove_core::listing`, as on the phones). Locked-section items
+    /// have no title; that page asks for the password.
     fn visible(&self, cx: &Context<Self>) -> Vec<ItemId> {
         let Some(vault) = self.vault.as_ref() else {
             return Vec::new();
         };
-        // A tag's page with no tag open lists nothing.
         if self.category == Category::Tag && self.organize.tag.is_none() {
             return Vec::new();
         }
@@ -680,14 +661,12 @@ impl VaultView {
         listing::list_vault(vault, &self.list_category(self.category), &query, self.list_sort(), self.card_filter)
     }
 
-    /// Every category's count, in one pass, and the tag tree with its icons: read once per frame
-    /// by the sidebar.
+    /// All category counts and the tag tree, in one pass per frame for the sidebar.
     fn counts(&self) -> listing::Counts {
         self.vault.as_ref().map(listing::vault_counts).unwrap_or_default()
     }
 
-    /// How many items a sidebar entry counts. The locked section's items count under their own
-    /// kind only.
+    /// Locked-section items count only under their own kind.
     fn count_in(&self, counts: &listing::Counts, category: Category) -> usize {
         let listed = counts.of(&self.list_category(category));
         match category {
@@ -706,8 +685,7 @@ impl VaultView {
         }
         let first = self.visible(cx).first().copied();
         if self.selected.is_none_or(|id| !self.visible(cx).contains(&id)) {
-            // The list's first line is shown as clicking it would: a login with a site opens the
-            // site's cards. A form in use stays (this also runs after a sync).
+            // Select the first row as a click would (a login opens its site). An open form stays.
             if self.groups_sites()
                 && let Some(site) = first.and_then(|id| self.site_of(id))
             {
@@ -721,8 +699,7 @@ impl VaultView {
     }
 
     fn select(&mut self, id: Option<ItemId>, cx: &mut Context<Self>) {
-        // A login of the open site keeps the site (its detail offers the way back); anything else
-        // leaves it.
+        // A login of the open site keeps the site (its detail links back); anything else leaves it.
         if let Some(id) = id
             && self.selected_site.is_some()
             && self.site_of(id) != self.selected_site
@@ -746,10 +723,8 @@ impl VaultView {
         cx.notify();
     }
 
-    /// An item clicked in the list: shown in place of a form left open, as a category change does.
-    /// Not part of `select`, which a sync or a save also calls while a form is in use.
-    /// A login with a site opens the site, even as its only account: its card, and the way to
-    /// add another one beside it.
+    /// A list click: replaces an open form, like a category change. Not in `select`, which sync and
+    /// save also call mid-edit. A login with a site opens the site, even as its only account.
     fn pick(&mut self, id: ItemId, cx: &mut Context<Self>) {
         self.editor = None;
         if self.groups_sites()
@@ -761,14 +736,12 @@ impl VaultView {
         self.select(Some(id), cx);
     }
 
-    /// Whether the list puts a site's logins on one row. The trash and the archive list each item
-    /// on its own: there they are restored one by one.
-    /// Off in the appearance settings, every login has its own row everywhere.
+    /// Trash and archive list items individually for one-by-one restore. Off in appearance settings.
     fn groups_sites(&self) -> bool {
         self.settings.group_sites && !matches!(self.category, Category::Trash | Category::Archive)
     }
 
-    /// Which list is showing, for the site groups opened in it.
+    /// List id, for the site groups opened in it.
     fn list_key(&self) -> String {
         match self.category {
             Category::Kind(kind) => format!("kind:{}", crate::item_kinds::id(kind)),
@@ -778,8 +751,7 @@ impl VaultView {
         }
     }
 
-    /// Whether a site's group shows its logins under it: as opened in this list, and while
-    /// searching every group with matches starts open.
+    /// Open as toggled in this list; while searching, groups with matches start open.
     fn site_open(&self, site: &str, cx: &Context<Self>) -> bool {
         if !self.query(cx).is_empty() {
             return !self.organize.search_folded.contains(site);
@@ -787,7 +759,7 @@ impl VaultView {
         self.organize.open_sites.get(&self.list_key()).is_some_and(|open| open.contains(site))
     }
 
-    /// Opens a site's group in the list, or closes it (`open`: `None` flips it).
+    /// `open`: `None` toggles.
     fn set_site_open(&mut self, site: &str, open: Option<bool>, cx: &mut Context<Self>) {
         let open = open.unwrap_or_else(|| !self.site_open(site, cx));
         if !self.query(cx).is_empty() {
@@ -808,7 +780,7 @@ impl VaultView {
     }
 
     fn set_category(&mut self, category: Category, cx: &mut Context<Self>) {
-        // A password tried on the generator page goes when the page does, and its sheet closes.
+        // Leaving the generator drops the tried password and closes its sheet.
         if self.category == Category::Generator && category != Category::Generator {
             self.generator.update(cx, |generator, cx| generator.page_hidden(cx));
         }
@@ -823,14 +795,14 @@ impl VaultView {
         if category == Category::Authenticator {
             self.load_authenticators(cx);
         }
-        // The audit's answers (breach checks included) stay until the vault locks.
+        // Audit results (breach checks included) stay until the vault locks.
         if category == Category::Audit {
             self.run_audit(cx);
         }
         if category == Category::Emails {
             self.load_emails(cx);
         }
-        // The history hides what expired while the page was away.
+        // The history drops what expired while away.
         if category == Category::Generator {
             self.refresh_generator(cx);
         }
@@ -859,7 +831,7 @@ impl VaultView {
             .collect();
     }
 
-    /// This vault file is older than the one this device last opened (see `rollback.rs`).
+    /// The vault file is older than the one this device last opened (see `rollback.rs`).
     pub fn warn_older_vault(&mut self, was: u64, now: u64, cx: &mut Context<Self>) {
         self.older_vault = Some((was, now));
         self.settings_page.section = settings_page::Section::Security;
@@ -872,14 +844,12 @@ impl VaultView {
         cx.notify();
     }
 
-    /// Copies a value of the selected item and notes the use quietly (`record_use`: "last
-    /// changed" stays). Only a secret (`detail::Row::secret`, a code, a password) is cleared from
+    /// Copies a value and records the use quietly ("last changed" stays). Only secrets are wiped from
     /// the clipboard after the configured time.
     fn copy(&mut self, text: &str, what: &str, secret: bool, cx: &mut Context<Self>) {
         self.copy_for(self.selected, text, what, secret, cx);
     }
 
-    /// [`Self::copy`] for the item `id`.
     fn copy_for(&mut self, id: Option<ItemId>, text: &str, what: &str, secret: bool, cx: &mut Context<Self>) {
         if let Some(id) = id
             && let Some(vault) = self.vault.as_mut()
@@ -894,30 +864,27 @@ impl VaultView {
         }
     }
 
-    /// Copies a text that is no secret and no value of an item (a command, an address from a
-    /// list): it stays on the clipboard.
+    /// Non-secret text that is not an item value (a command, an address); never wiped.
     fn copy_public(&mut self, text: &str, what: &str, cx: &mut Context<Self>) {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_owned()));
         self.notify_toast(tr!("{what} copied", what), cx);
     }
 
-    /// Copies the selected item's value under `key` (see [`Self::secret_text`]), cleared later
-    /// when it is secret.
+    /// Copies the value under `key` (see [`Self::secret_text`]), wiped later if secret.
     fn copy_value(&mut self, key: &str, what: &str, cx: &mut Context<Self>) {
         if let Some((text, secret)) = self.copy_text(key) {
             self.copy(text.expose(), what, secret, cx);
         }
     }
 
-    /// Opens what the selected item's row `key` links to (`detail::Row::action_uri`), read at
-    /// click time like a copy.
+    /// Opens the row's link (`detail::Row::action_uri`), read at click time like a copy.
     fn open_row(&mut self, key: &str, cx: &mut Context<Self>) {
         if let Some(uri) = self.detail_row(key).and_then(|row| row.action_uri.clone()) {
             cx.open_url(&uri);
         }
     }
 
-    /// Copies with the clipboard protections and schedules the wipe. Returns the delay.
+    /// Copies with clipboard protections and schedules the wipe. Returns the delay.
     fn copy_and_clear(&mut self, text: &str, cx: &mut Context<Self>) -> u32 {
         let token = crate::platform::copy_secret(text, cx);
         let seconds = self.settings.clipboard_seconds;
@@ -932,31 +899,30 @@ impl VaultView {
         seconds
     }
 
-    /// A copied secret was wiped from the clipboard (only when it was still there).
+    /// Called only when the secret was still on the clipboard.
     pub(crate) fn clipboard_cleared(&mut self, cx: &mut Context<Self>) {
         self.notify_toast(t("Clipboard cleared"), cx);
     }
 
-    /// A copy the browser extension asked for (a 2FA code or a generated password).
+    /// Copy requested by the browser extension (2FA code or generated password).
     pub(super) fn copy_from_browser(&mut self, text: &str, cx: &mut Context<Self>) {
         let seconds = self.copy_and_clear(text, cx);
         self.notify_toast(tr!("Copied from browser · Clipboard clears in {seconds} sec", seconds), cx);
     }
 
     fn open_editor(&mut self, id: Option<ItemId>, window: &mut Window, cx: &mut Context<Self>) {
-        // Editing opens straight on the item's own form; its kind comes from the item, not the list.
+        // Editing opens the item's own form; kind comes from the item, not the list.
         if let Some(id) = id {
             let kind = self.vault().entry(id).map(|entry| entry.overview.kind).unwrap_or(ItemKind::Login);
             self.open_editor_for(Some(id), kind, window, cx);
             return;
         }
-        // A new file is picked from disk; it needs no form.
+        // A new file is picked from disk; no form.
         if self.category == Category::Kind(ItemKind::Document) {
             self.pick_new_files(window, cx);
             return;
         }
-        // A kind's own list (the authenticator's too) knows what is being added: its form opens
-        // straight away. Anywhere else (All, Favorites, a tag) the kind grid asks first.
+        // A kind's own list opens its form directly; elsewhere the kind grid asks first.
         let kind = match self.category {
             Category::Kind(kind) => Some(kind),
             Category::Authenticator => Some(ItemKind::Authenticator),
@@ -972,7 +938,7 @@ impl VaultView {
         }
     }
 
-    /// Every site the vault has logins for, most logins first, for a new login to join.
+    /// Sites with logins, most logins first, for a new login to join.
     fn site_choices(&self) -> Vec<crate::editor::SiteChoice> {
         let vault = self.vault();
         let logins: Vec<ItemId> = vault
@@ -988,7 +954,7 @@ impl VaultView {
                     keycove_core::SiteRow::Site { site, members } => (site, members),
                     keycove_core::SiteRow::One(id) => (self.site_of(id)?, vec![id]),
                 };
-                // Named and addressed as a new login for it would be (`editor::prefill_for_site`).
+                // Named and addressed as `editor::prefill_for_site` would.
                 members.iter().find_map(|id| vault.entry(*id)?.overview.urls.first())?;
                 let prefilled = keycove_core::editor::prefill_for_site(&site, members.iter().filter_map(|id| Some(&vault.entry(*id)?.overview)));
                 let url = prefilled.urls.first()?.clone();
@@ -999,7 +965,7 @@ impl VaultView {
         sites
     }
 
-    /// A new login for a site, with its name and address already filled in.
+    /// New login prefilled with the site's name and address.
     fn add_to_site(&mut self, site: String, window: &mut Window, cx: &mut Context<Self>) {
         let members = self.site_members(&site, cx);
         let vault = self.vault();
@@ -1023,9 +989,9 @@ impl VaultView {
         let tags = self.tag_paths();
         let tag_looks = self.tag_looks();
         let templates = self.vault().generator_templates();
-        // A new item made from a tag's list starts with that tag.
+        // New items from a tag's list start with that tag.
         let preset: Vec<String> = if id.is_none() && self.category == Category::Tag { self.organize.tag.iter().cloned().collect() } else { Vec::new() };
-        // One made from Favorites starts as a favorite.
+        // From Favorites, as a favorite.
         let favorite = id.is_none() && self.category == Category::Favorites;
         let editor = cx.new(|cx| {
             let mut editor = Editor::new(existing, kind, window, cx);
@@ -1060,7 +1026,7 @@ impl VaultView {
         cx.notify();
     }
 
-    /// Closes the form. With changes in it, it asks first, unless `discard` says they go.
+    /// Asks first if there are changes, unless `discard`.
     fn close_editor(&mut self, discard: bool, cx: &mut Context<Self>) {
         let dirty = self.editor.as_ref().is_some_and(|editor| editor.read(cx).is_dirty(cx));
         if dirty && !discard {
@@ -1072,7 +1038,7 @@ impl VaultView {
         cx.notify();
     }
 
-    /// Writes an edited or new item to the vault and selects it. None when it could not be saved.
+    /// Saves and selects the item. None when saving failed.
     fn store(
         &mut self,
         id: Option<ItemId>,
@@ -1088,7 +1054,7 @@ impl VaultView {
         };
         match result {
             Ok(id) => {
-                // A login saved without an icon takes the one another login on its host has.
+                // A login without an icon borrows one from another login on its host.
                 keycove_core::site_icons::borrow(vault, id);
                 self.fetch_missing_icons(cx);
                 self.search.update(cx, |_, _| {});
@@ -1126,7 +1092,7 @@ impl VaultView {
         self.notify_toast(if trashed { t("Moved to Trash") } else { t("Restored") }, cx);
     }
 
-    /// Whether "Empty trash" has anything to delete (a locked section's items wait).
+    /// Locked-section items wait, so they don't count.
     fn trash_has_items(&self) -> bool {
         self.vault().entries().iter().any(|entry| entry.overview.trashed && !entry.locked)
     }
@@ -1144,7 +1110,6 @@ impl VaultView {
 impl Render for VaultView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.settle_reorder(cx);
-        // Pages that fill the content area get the same margins.
         let page = |content: AnyElement| {
             div()
                 .flex_1()
@@ -1156,7 +1121,7 @@ impl Render for VaultView {
                 .child(content)
                 .into_any_element()
         };
-        // Pages fade in when switched to; an item's details and the editor rise into place.
+        // Pages fade in; details and the editor rise into place.
         let epoch = self.view_epoch;
         let page = |content: AnyElement| {
             crate::motion::fade(div().flex_1().min_w_0().flex().child(page(content)), SharedString::from(format!("page-{epoch}")))
@@ -1178,7 +1143,7 @@ impl Render for VaultView {
                 .min_w_0()
                 .child(self.render_list(cx))
                 .child(crate::motion::enter(
-                    // Spare room goes to the list first, up to its widest, then to the detail.
+                    // Spare room goes to the list first, up to its max, then to the detail.
                     div()
                         .flex_basis(px(DETAIL_WIDTH + 48.))
                         .flex_shrink()
@@ -1207,7 +1172,6 @@ impl Render for VaultView {
     }
 }
 
-/// How long a toast stays.
 const TOAST_LIFE: Duration = Duration::from_millis(2600);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1218,8 +1182,7 @@ enum NavGroup {
     Tools,
 }
 
-/// A sidebar entry that can be hidden in the settings. "All", the trash and the settings
-/// always stay.
+/// Hideable sidebar entry. "All", trash and settings always stay.
 struct NavEntry {
     id: &'static str,
     glyph: &'static str,
@@ -1230,8 +1193,7 @@ struct NavEntry {
 }
 
 impl NavEntry {
-    /// Whether the person hid this entry: a kind as every app reads the synced list
-    /// (`look::kind_hidden`, which knows the phones' ids too), anything else by its own id.
+    /// Kinds go through `look::kind_hidden` (knows the phones' ids too); others by their own id.
     fn hidden(&self, hidden: &[String]) -> bool {
         match self.category {
             Category::Kind(kind) => look::kind_hidden(Some(hidden), kind),
@@ -1241,12 +1203,10 @@ impl NavEntry {
     }
 }
 
-/// A sort chip's element id.
-
 fn nav_entries() -> Vec<NavEntry> {
     let entry = |id, glyph, label, category, group| NavEntry { id, glyph, label, category, group, counted: true };
     let mut entries = vec![entry("fav", "Star", t("Favorites"), Category::Favorites, NavGroup::Top)];
-    // The categories in the order every app lists them (`keycove_core::listing`).
+    // Shared category order (`keycove_core::listing`).
     for category in listing::everyday_order() {
         entries.push(match category {
             listing::Category::Authenticator => entry("otp", "Clock", t("Authenticator"), Category::Authenticator, NavGroup::Categories),
@@ -1282,15 +1242,14 @@ fn nav_entries() -> Vec<NavEntry> {
     entries
 }
 
-/// The sidebar's width, panel and margin together.
+/// Sidebar width, panel and margin together.
 const SIDEBAR: f32 = 248.;
-/// The detail pane's width before the list takes any spare room; past the list's widest it grows.
+/// Detail width before the list takes spare room; grows past the list's max.
 const DETAIL_WIDTH: f32 = 760.;
-/// The item list's narrowest and widest; it takes a wide window's spare room up to `LIST_MAX`.
+/// List min and max widths; it takes spare room up to `LIST_MAX`.
 const LIST_MIN: f32 = 290.;
 const LIST_MAX: f32 = 480.;
 
-/// A page title with an optional count and actions on the right.
 fn page_title(title: impl Into<SharedString>, count: Option<usize>) -> gpui::Div {
     div()
         .flex()
@@ -1325,8 +1284,7 @@ impl VaultView {
         let profile = self.render_sidebar_profile(cx);
         let nav = |id: &'static str, glyph: &'static str, label: &'static str, category: Category, count: Option<usize>| {
             let on = self.category == category;
-            // Prefixed: element ids are only unique along their ancestors' ids, and a bare
-            // "trash" here shared its focus handle with the detail pane's trash button.
+            // Prefixed: ids are only unique along ancestors, and a bare "trash" shared the detail pane's focus.
             theme::nav_row(SharedString::from(format!("nav-{id}")), glyph, label, on)
                 .children(count.map(|count| {
                     div()
@@ -1337,7 +1295,7 @@ impl VaultView {
                 }))
                 .on_click(cx.listener(move |this, _, _, cx| this.set_category(category, cx)))
         };
-        // The entries left after what the person hid, each group with its heading while it has any.
+        // Visible entries; each group keeps its heading while it has any.
         let mut technical_heading = Some(technical_heading);
         let mut tag_rows = tag_rows;
         let mut tags_heading = Some(tags_heading);
@@ -1347,14 +1305,12 @@ impl VaultView {
             let shown: Vec<_> = entries
                 .iter()
                 .filter(|entry| entry.group == group_of && !entry.hidden(&self.settings.hidden_nav))
-                // Empty categories drop out of the sidebar when the person asked for that; the one
-                // open now stays put so it never vanishes from under them while they look at it.
+                // Hide empty kinds if asked, except the open one so it never vanishes underfoot.
                 .filter(|entry| {
                     !self.settings.hide_empty_kinds || !entry.counted || self.category == entry.category || self.count_in(&counts, entry.category) > 0
                 })
                 .collect();
-            // The tags, as a tree, after the kinds and before the tools. The heading stays with
-            // no tags too: its + makes the first one.
+            // Tags as a tree, between kinds and tools. The heading stays with no tags: its + makes the first.
             if group_of == NavGroup::Tools {
                 rows.extend(tags_heading.take());
                 rows.extend(std::mem::take(&mut tag_rows));
@@ -1363,14 +1319,14 @@ impl VaultView {
                 NavGroup::Top => {}
                 NavGroup::Categories if !shown.is_empty() => rows.push(group(t("Categories")).into_any_element()),
                 NavGroup::Technical if !shown.is_empty() => rows.extend(technical_heading.take()),
-                // The trash is always there, so the tools always have their heading.
+                // Trash always exists, so Tools always has its heading.
                 NavGroup::Tools => rows.push(group(t("Tools")).into_any_element()),
                 _ => {}
             }
             for entry in shown {
                 let count = entry.counted.then(|| self.count_in(&counts, entry.category));
                 let row = nav(entry.id, entry.glyph, entry.label, entry.category, count);
-                // The audit tells how many reminders are due, in red, while any are.
+                // Due reminder count on the audit entry, in red.
                 let due = if entry.category == Category::Audit { self.renewals_due() } else { 0 };
                 let row = row.when(due > 0, |row| {
                     row.child(
@@ -1387,7 +1343,7 @@ impl VaultView {
                 rows.push(row.into_any_element());
             }
         }
-        // A floating panel, as in Shotcove: inset from the window's edges, with its own corners.
+        // Floating panel inset from the window edges, with its own corners.
         div()
             .w(px(SIDEBAR - 12.))
             .ml(px(12.))
@@ -1432,17 +1388,16 @@ impl VaultView {
     }
 
 
-    /// One row of the item list. Every row is the same height (`uniform_list` relies on it).
-    /// `member`: one of an open site group's logins, set in under its group's row.
+    /// Rows share one height (`uniform_list` relies on it). `member`: indented site group login.
     fn list_row(&self, id: ItemId, index: usize, slot: f32, animate: bool, member: bool, cx: &Context<Self>) -> Option<AnyElement> {
         let vault = self.vault();
         let entry = vault.entry(id)?;
-        // While choosing, only the chosen rows are lit (not the one open behind the choice).
+        // While choosing, only chosen rows are lit.
         let on = if self.marking() {
             self.is_marked(&[id])
         } else {
             match &self.selected_site {
-                // A site's only login stands for its site in the list.
+                // A site's only login stands for its site.
                 Some(site) if !member => self.groups_sites() && self.site_of(id).as_ref() == Some(site),
                 _ => self.selected == Some(id),
             }
@@ -1490,8 +1445,7 @@ impl VaultView {
                         return;
                     }
                     if member {
-                        // Under its open group a login opens on its own (its detail leads back
-                        // to the site's).
+                        // Under its open group a login opens on its own (its detail links back to the site).
                         this.editor = None;
                         this.select(Some(id), cx);
                     } else {
@@ -1511,10 +1465,7 @@ impl VaultView {
         })
     }
 
-    /// Where the vault lives and whether it syncs, as a small pill in the title bar: a shield (the
-    /// vault is local and encrypted, which its tooltip says), a dot that is green while sync is on,
-    /// and the sync's state. A click opens the sync settings.
-    /// Whether the item form is open over the vault (the title bar clears for it).
+    /// The item form is open (the title bar clears for it).
     pub fn editing(&self) -> bool {
         self.editor.is_some()
     }
@@ -1522,7 +1473,7 @@ impl VaultView {
     pub fn status_pill(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let (sync_text, synced) = self.sync_status();
         let progress = self.cloud.progress.clone();
-        // Screenshot protection is off: a small warning first, its own tooltip saying for how long.
+        // Screenshot protection off: warning first, its tooltip says for how long.
         let capture = crate::capture::state();
         let capture_off = (capture != crate::capture::State::Protected).then(|| {
             div()
@@ -1563,7 +1514,7 @@ impl VaultView {
             .child(div().size(px(6.)).rounded_full().bg(rgb(if synced { theme::SUCCESS } else { MUTE })))
             .child(div().whitespace_nowrap().child(sync_text))
             .tooltip(move |window, cx| {
-                // Read while it shows, so the attachments a round moves count up under the pointer.
+                // Read while shown so the attachment count updates under the pointer.
                 let progress = progress.clone();
                 gpui_component::tooltip::Tooltip::element(move |_, _| {
                     div()
@@ -1583,8 +1534,7 @@ impl VaultView {
             .into_any_element()
     }
 
-    /// The list's rows with each site's logins as one row (`group_by_site` in keycove-core),
-    /// an open group's logins on their own rows under it: one flat list for `uniform_list`.
+    /// Flat rows for `uniform_list`: one per site group (`group_by_site`), open groups' logins below.
     fn list_lines(&self, ids: &[ItemId], cx: &Context<Self>) -> Vec<ListLine> {
         let vault = self.vault();
         let groups = self.groups_sites();
@@ -1604,11 +1554,8 @@ impl VaultView {
         lines
     }
 
-    /// The row of a site with more than one login: its picture, its name and how many logins.
-    /// Clicking it shows them all side by side in the detail.
-    /// The row of a site with more than one login: its picture, its name and how many logins,
-    /// and the chevron that shows them under it (`open`). Clicking it also shows them all side by
-    /// side in the detail.
+    /// Site row with several logins: icon, name, count and chevron (`open`). A click also shows them
+    /// side by side in the detail.
     #[allow(clippy::too_many_arguments)]
     fn site_row(&self, site: &str, ids: &[ItemId], open: bool, index: usize, slot: f32, animate: bool, cx: &Context<Self>) -> Option<AnyElement> {
         let vault = self.vault();
@@ -1623,7 +1570,6 @@ impl VaultView {
             // Its logins show their own selection under it.
             self.selected_site.as_deref() == Some(site) && self.selected.is_none()
         } else {
-            // Marked while the site is open, or one of its logins.
             self.selected_site.as_deref() == Some(site) || self.selected.is_some_and(|id| ids.contains(&id))
         };
         let key = site.to_owned();
@@ -1674,7 +1620,7 @@ impl VaultView {
                     .child(ids.len().to_string()),
             )
             .child(chevron)
-            // → opens the group, ← closes it.
+            // Right opens the group, left closes it.
             .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| match event.keystroke.key.as_str() {
                 "right" => {
                     cx.stop_propagation();
@@ -1688,8 +1634,7 @@ impl VaultView {
             }))
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
                 if !this.click_row(&members, event.modifiers(), cx) {
-                    // The first click only shows the site; a click on the site already showing
-                    // opens or closes its group (the chevron always does).
+                    // First click shows the site; clicking the shown site toggles its group (the chevron always does).
                     let showing = this.selected_site.as_deref() == Some(key.as_str()) && this.selected.is_none();
                     if showing {
                         this.set_site_open(&key, None, cx);
@@ -1707,19 +1652,17 @@ impl VaultView {
         })
     }
 
-    /// The logins' title when they all share it ("Kick"), the site's domain otherwise, as every
-    /// app names a site's group (`model::site_group_name`).
+    /// Shared title if all logins have it, else the domain (`model::site_group_name`).
     fn site_name(&self, site: &str, ids: &[ItemId]) -> String {
         let vault = self.vault();
         let titles = ids.iter().filter_map(|id| vault.entry(*id)).map(|entry| entry.overview.title.as_str());
         keycove_core::model::site_group_name(site, titles)
     }
 
-    /// Cards grouped by bank, in the list's order within each; cards whose bank is unknown come last.
+    /// Cards grouped by bank in list order; unknown banks last.
     fn card_groups(&self, ids: &[ItemId]) -> Vec<(String, Vec<ItemId>)> {
         let vault = self.vault();
-        // The grouping every app shows (`keycove_core::listing::group_by_issuer`): banks in any
-        // case and spacing together, A–Z, the cards without one last.
+        // Shared grouping (`listing::group_by_issuer`): case and spacing insensitive, A-Z, none last.
         keycove_core::listing::group_by_issuer(ids.iter().copied(), |id| {
             vault.entry(*id).and_then(|entry| entry.overview.extra.get(crate::cards::ISSUER_KEY)?.as_str().map(str::to_owned))
         })
@@ -1740,13 +1683,11 @@ impl VaultView {
             Category::Audit => t("Security audit").into(),
             Category::Emails => t("Email addresses").into(),
         };
-        // A tag's list has its icon before the title, in its colour.
         let title_icon = (self.category == Category::Tag)
             .then(|| self.tag_looks().of(self.organize.tag.as_deref().unwrap_or_default()).icon(accent_text(), 15.));
-        // Every picture is a square tile, cards too, so the titles line up.
+        // Square tiles everywhere, cards too, so titles line up.
         let slot = LIST_BADGE;
-        // Rows fade up into place just after the page opens; later (scrolling, searching) they
-        // are simply there.
+        // Rows animate only right after the page opens, not on scroll or search.
         let animate = self.epoch_at.elapsed() < Duration::from_millis(600);
         let mut rows: Vec<AnyElement> = Vec::new();
         if self.category == Category::Kind(ItemKind::Card) {
@@ -1756,7 +1697,7 @@ impl VaultView {
                 rows.extend(members.into_iter().enumerate().filter_map(|(index, id)| self.list_row(id, start + index, slot, animate, false, cx)));
             }
         }
-        // Long lists draw only the rows in view; cards (few, grouped under headings) draw all.
+        // Long lists render only visible rows; cards (few, grouped) render all.
         let virtual_list = rows.is_empty() && !ids.is_empty();
         let lines = std::rc::Rc::new(if virtual_list { self.list_lines(&ids, cx) } else { Vec::new() });
         let ids = std::rc::Rc::new(ids);
@@ -1778,15 +1719,13 @@ impl VaultView {
             .px(px(8.))
             .pb(px(8.))
         });
-        // The long list's own scrollbar, over its right edge. The bar is absolutely placed but sets no
-        // edges, so it sits in a layer pinned to all four sides; on its own it lands below the list.
+        // The scrollbar sets no edges: it needs a layer pinned to all sides or it lands below the list.
         let list = list.map(|list| {
             div()
                 .relative()
                 .flex_1()
                 .min_h_0()
                 .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| this.list_keys(event, cx)))
-                // Rows dragged into a tag's own order (`reorder.rs`).
                 .on_drag_move::<reorder::RowDrag>(cx.listener(|this, event: &gpui::DragMoveEvent<reorder::RowDrag>, _, cx| {
                     this.drag_moved(event.event.position, cx);
                 }))
@@ -1796,7 +1735,7 @@ impl VaultView {
         });
         div()
             .flex_1()
-            // Grows far faster than the detail, so it takes the spare room until LIST_MAX.
+            // Grows much faster than the detail, so it takes spare room until LIST_MAX.
             .map(|mut list| {
                 list.style().flex_grow = Some(1000.);
                 list
@@ -1845,7 +1784,7 @@ impl VaultView {
                                         .child(icon("Plus", theme::ON_ACCENT, 12.))
                                         .flex_row_reverse()
                                         .on_click(cx.listener(|this, _, window, cx| {
-                                            // A tag's list asks first: a new item with the tag, or existing ones.
+                                            // A tag's list asks: a new item with the tag, or existing ones.
                                             if this.category == Category::Tag {
                                                 this.organize.add_menu = true;
                                                 cx.notify();
@@ -1862,8 +1801,7 @@ impl VaultView {
                             .text_size(px(12.5))
                             .prefix(icon("Search", MUTE, 13.)),
                     )
-                    // The order, small under the search and flush right: it fits any width (its
-                    // label shortens at worst).
+                    // Sort control under the search, right-aligned; its label shortens at worst.
                     .child(div().mt(px(-4.)).mb(px(-4.)).flex().justify_end().child(self.sort_button(cx)))
                     .when(self.category == Category::Kind(ItemKind::Card), |header| {
                         header.child(div().flex().gap(px(5.)).children(CardFilter::ALL.map(|filter| {
@@ -1883,8 +1821,7 @@ impl VaultView {
             .children(list)
             .when(virtual_list, |column| column.children(self.locked_note(cx).map(|note| div().px(px(8.)).pb(px(8.)).child(note))))
             .when(!virtual_list, |column| column.child(
-                // Its own scroll handle and bar: `overflow_y_scrollbar` moves the column's style to a wrapper and
-                // leaves the rows only as wide as their text, so a selected row's fill stopped short.
+                // Own scroll handle: `overflow_y_scrollbar` wraps the column and shrinks rows to text width.
                 div()
                     .relative()
                     .flex_1()
@@ -1907,18 +1844,17 @@ impl VaultView {
                     .children(self.locked_note(cx))
                     .when(ids.is_empty() && (self.locked_count() == 0 || self.category == Category::Tag), |list| {
                         let searching = !self.query(cx).is_empty();
-                        // A tag with no items yet (made on its own, or emptied): a way to fill it.
+                        // Empty tag: offer a way to fill it.
                         if self.category == Category::Tag && !searching {
                             return list.child(self.empty_tag_list(cx));
                         }
                         let archive = self.category == Category::Archive && !searching;
-                        // When the list is a single kind, its own picture greets the empty list.
                         let kind = match self.category {
                             Category::Kind(kind) => Some(kind),
                             Category::Authenticator => Some(ItemKind::Authenticator),
                             _ => None,
                         };
-                        // In the middle of the empty list, a little above centre where the eye rests.
+                        // Slightly above centre.
                         list.child(
                             div()
                                 .flex_1()
@@ -1929,7 +1865,6 @@ impl VaultView {
                                 .gap(px(6.))
                                 .pb(px(48.))
                                 .child(match (searching, kind) {
-                                    // A kind's list, when empty, shows that kind's own picture, large.
                                     (false, Some(kind)) => div()
                                         .size(px(96.))
                                         .mb(px(10.))
@@ -1979,12 +1914,11 @@ impl VaultView {
             .children(self.render_add_menu(cx))
     }
 
-    /// The site a login belongs to, as the list groups it.
     fn site_of(&self, id: ItemId) -> Option<String> {
         self.vault().entry(id).and_then(|entry| keycove_core::site_of(&entry.overview))
     }
 
-    /// Shows all of a site's logins in the detail, side by side. A form left open gives way to it.
+    /// Shows the site's logins side by side. An open form gives way.
     fn open_site(&mut self, site: String, cx: &mut Context<Self>) {
         self.editor = None;
         self.site_sort_open = false;
@@ -1993,7 +1927,6 @@ impl VaultView {
         cx.notify();
     }
 
-    /// Copies a value of one of the site's logins straight from its card.
     fn copy_from_card(&mut self, id: ItemId, what: CardCopy, cx: &mut Context<Self>) {
         let Ok(details) = self.vault().details(id) else {
             return;
@@ -2011,7 +1944,7 @@ impl VaultView {
             CardCopy::Password => t("Password"),
             CardCopy::Code => t("Code"),
         };
-        // The username is no secret; the password and the code are cleared again.
+        // The username is not secret; password and code are wiped later.
         self.copy_for(Some(id), &text, label, !matches!(what, CardCopy::Username), cx);
     }
 
@@ -2020,7 +1953,7 @@ impl VaultView {
             if self.details.is_none() {
                 return self.render_site(&site, cx);
             }
-            // One of the site's logins: the way back to all of them above its detail.
+            // One of the site's logins: link back to all of them above the detail.
             let detail = self.render_item_detail(window, cx);
             return div()
                 .flex_1()
@@ -2035,14 +1968,13 @@ impl VaultView {
         self.render_item_detail(window, cx)
     }
 
-    /// The logins of the site in the list, as the list has them (its category, its search).
+    /// The site's logins as the list has them (category and search).
     fn site_members(&self, site: &str, cx: &Context<Self>) -> Vec<ItemId> {
         self.visible(cx).into_iter().filter(|id| self.site_of(*id).as_deref() == Some(site)).collect()
     }
 
-    /// The site's logins in the order the person put them in (kept in the vault, so every device
-    /// and the browser extension show the same); logins never put in order keep the list's order
-    /// after the others.
+    /// The site's logins in the user's order (stored in the vault, shared with all devices and the
+    /// extension); unordered logins follow in list order.
     fn site_sorted(&self, site: &str, cx: &Context<Self>) -> Vec<ItemId> {
         let mut members = self.site_members(site, cx);
         let vault = self.vault();
@@ -2050,7 +1982,7 @@ impl VaultView {
         members
     }
 
-    /// Writes `order` as the site's ranks. Quietly: putting logins in order is not changing them.
+    /// Saves ranks quietly: ordering logins is not changing them.
     fn save_site_order(&mut self, order: &[ItemId], cx: &mut Context<Self>) {
         if let Some(vault) = self.vault.as_mut() {
             for (rank, id) in order.iter().enumerate() {
@@ -2063,8 +1995,7 @@ impl VaultView {
         cx.notify();
     }
 
-    /// Puts the site's logins in order once, by `by` (`keycove_core::organize::sort_site`);
-    /// dragging fine-tunes it from there.
+    /// One-time sort by `by` (`organize::sort_site`); dragging fine-tunes from there.
     fn sort_site(&mut self, site: &str, by: SiteSort, cx: &mut Context<Self>) {
         self.site_sort_open = false;
         let order = self.site_sorted(site, cx);
@@ -2075,7 +2006,6 @@ impl VaultView {
         self.save_site_order(&order, cx);
     }
 
-    /// "Sort ▾", and its menu of orders to put the site's logins in.
     fn site_sort_menu(&self, site: &str, cx: &mut Context<Self>) -> AnyElement {
         let open = self.site_sort_open;
         let button = theme::tabbable(div().id("site-sort"))
@@ -2114,7 +2044,7 @@ impl VaultView {
                     .child(label)
                     .on_click(cx.listener(move |this, _, _, cx| this.sort_site(&site, by, cx)))
             };
-            // Right under the button and flush with its right edge, a pane of frosted glass.
+            // Frosted pane right under the button, flush with its right edge.
             gpui::deferred(
                 div().absolute().top(px(32.)).right_0().child(
                     theme::float_pane()
@@ -2149,7 +2079,7 @@ impl VaultView {
         div().relative().child(button).children(menu).into_any_element()
     }
 
-    /// A card dropped on another: it takes that card's place, and the site keeps this order.
+    /// The dropped card takes the target's place.
     fn move_card(&mut self, site: &str, moved: ItemId, onto: ItemId, cx: &mut Context<Self>) {
         if moved == onto {
             return;
@@ -2189,8 +2119,7 @@ impl VaultView {
             .into_any_element()
     }
 
-    /// All of a site's logins as cards: who each is for, and copying its username, password and
-    /// code without opening it. A card opens its login.
+    /// Site logins as cards with copy buttons for username, password and code. A card opens its login.
     fn render_site(&self, site: &str, cx: &mut Context<Self>) -> AnyElement {
         let members = self.site_sorted(site, cx);
         let vault = self.vault();
@@ -2207,7 +2136,7 @@ impl VaultView {
             let host = overview.urls.first().map(|url| keycove_core::model::host_of(url).trim_start_matches("www.").to_lowercase()).unwrap_or_default();
             let has_username = !overview.subtitle.is_empty();
             let username = if has_username { overview.subtitle.clone() } else { t("No username").to_owned() };
-            // A login with 2FA shows its current code, live, with the seconds it has left.
+            // Live 2FA code with seconds left.
             let code = overview.has_totp.then(|| vault.details(id).ok()?.totp).flatten().map(|totp| {
                 let code = totp.code_at(now).map(|code| group_code(&code)).unwrap_or_else(|_| "--- ---".into());
                 (code, totp.remaining_at(now))
@@ -2261,7 +2190,7 @@ impl VaultView {
                                     .child(copy("password", "Key", CardCopy::Password)),
                             ),
                     )
-                    // The username in full, wrapped rather than cut: it is what tells the cards apart.
+                    // Full username, wrapped not cut: it is what tells the cards apart.
                     .child(
                         div()
                             .text_size(px(12.5))
@@ -2291,7 +2220,6 @@ impl VaultView {
                             }))
                     }))
                     .on_click(cx.listener(move |this, _, _, cx| this.select(Some(id), cx)))
-                    // Dragged onto another card, it takes that card's place.
                     .on_drag(CardDrag { id, title: overview.title.clone() }, |drag, _, _, cx| cx.new(|_| drag.clone()))
                     .drag_over::<CardDrag>(|style, _, _, _| style.border_1().border_color(rgb(accent_text())))
                     .on_drop(cx.listener({
@@ -2300,11 +2228,9 @@ impl VaultView {
                     })),
             )
         });
-        // Empty cards of no height after the last: the last row keeps the others' widths instead of
-        // stretching its cards across.
+        // Zero-height filler cards keep the last row from stretching.
         let key = site.to_owned();
-        // Adding another account now sits in the header, beside "open site", not at the grid's tail.
-        // A ghost button: no border, clear until hovered, so it sits quietly next to the icon buttons.
+        // Ghost button: no border, clear until hovered.
         let add_account = theme::tabbable(div().id("site-add-account"))
             .flex_shrink_0()
             .h(px(28.))
@@ -2335,7 +2261,7 @@ impl VaultView {
             .flex()
             .flex_col()
             .gap(px(14.))
-            // Neither shrinks when the cards run past the bottom: squeezed, the heading slid under them.
+            // No shrinking when cards overflow, or the heading slides under them.
             .child(
                 div()
                     .flex()
@@ -2398,9 +2324,8 @@ impl VaultView {
         let overview = &entry.overview;
         let kind_label = crate::item_kinds::name(overview.kind);
 
-        // The rows every app shows (`keycove_core::detail`), drawn the desktop's way: the item's
-        // own values, then the one-time code and backup codes, then the person's own fields in the
-        // upper card; the addresses, apps, renewal, tags and notes in the lower.
+        // Shared rows (`keycove_core::detail`): values, code, backup codes and custom fields in the
+        // upper card; URLs, apps, renewal, tags and notes in the lower.
         let rows = detail::rows(overview, details);
         let mut groups: Vec<AnyElement> = Vec::new();
         let mut first: Vec<AnyElement> = Vec::new();
@@ -2465,7 +2390,6 @@ impl VaultView {
             groups.push(group(second));
         }
         let files = self.files_group(id, overview.kind, &details.files, overview.trashed, cx);
-        // A file item leads with its file.
         if let Some(files) = files {
             let at = if overview.kind == ItemKind::Document { 0 } else { groups.len() };
             groups.insert(at, files);
@@ -2591,7 +2515,7 @@ impl VaultView {
             .into_any_element()
     }
 
-    /// Both sides of the card, next to each other. The back's secrets stay hidden until shown.
+    /// Both card sides side by side. Back secrets stay hidden until shown.
     fn render_card(
         &self,
         card: &keycove_core::model::Card,
@@ -2608,7 +2532,7 @@ impl VaultView {
         let number = text(&card.number);
         let front = {
             let (holder, expiry) = (text(&card.holder), text(&card.expiry));
-            // Each printed value copies itself; the number goes out as bare digits, as forms want it.
+            // Each value copies itself; the number as bare digits, as forms want.
             let copy = |key: &'static str, what: &'static str, value: &Option<SecretString>| -> Option<Click> {
                 value.as_ref()?;
                 Some(Box::new(cx.listener(move |this, _, _, cx| {
@@ -2714,13 +2638,12 @@ impl VaultView {
             .into_any_element()
     }
 
-    /// A detail row as a line: its value (behind dots while hidden), a button that opens an
-    /// e-mail or web address, and one that copies it.
+    /// Value (dotted while hidden), an open button for e-mail or web addresses, and copy.
     fn field_row(&self, item: &detail::Row, cx: &mut Context<Self>) -> AnyElement {
         self.field_row_with(item, None, cx)
     }
 
-    /// A field with `beside` next to its label, like the password's strength.
+    /// `beside` sits next to the label, like the password strength.
     fn field_row_with(&self, item: &detail::Row, beside: Option<AnyElement>, cx: &mut Context<Self>) -> AnyElement {
         let key = SharedString::from(item.key.clone());
         let hidden = item.hidden;
@@ -2750,7 +2673,7 @@ impl VaultView {
                     .into_any_element(),
             );
         }
-        // A phone number is only copied: the desktop has nothing to dial it with.
+        // Phone numbers are copy-only: nothing to dial with.
         if item.action_uri.is_some() && matches!(item.style, "url" | "email") {
             let glyph = if item.style == "email" { "Mail" } else { "ExternalLink" };
             actions.push(
@@ -2773,21 +2696,20 @@ impl VaultView {
         row_with(&item.label, beside, shown, actions)
     }
 
-    /// The selected item's detail row `key` (`keycove_core::detail::rows`), made again.
+    /// Rebuilds the selected item's row `key` (`detail::rows`).
     fn detail_row(&self, key: &str) -> Option<detail::Row> {
         let (id, details) = self.details.as_ref()?;
         let overview = &self.vault().entry(*id)?.overview;
         detail::rows(overview, details).into_iter().find(|row| row.key == key)
     }
 
-    /// Looks a value up again at click time, so no plaintext is captured by the closure: a detail
-    /// row by its key (`username`, `card.number`, `value.seed`, `field.0`, `notes`…), one line of
-    /// a row (`value.addresses#2`), the backup codes, or a certificate with its chain.
+    /// Re-reads a value at click time so closures capture no plaintext: a row key (`username`,
+    /// `card.number`, `field.0`…), a row line (`value.addresses#2`), backup codes or a cert chain.
     fn secret_text(&self, key: &str) -> Option<SecretString> {
         self.copy_text(key).map(|(text, _)| text)
     }
 
-    /// [`Self::secret_text`], and whether it is a secret to clear from the clipboard.
+    /// Also whether it is a secret to wipe from the clipboard.
     fn copy_text(&self, key: &str) -> Option<(SecretString, bool)> {
         let (_, details) = self.details.as_ref()?;
         let codes = &details.backup_codes;
@@ -2809,8 +2731,7 @@ impl VaultView {
         Some((SecretString::new(&row.value), row.secret))
     }
 
-    /// 2FA backup codes: hidden like a password. Revealed, each code has its own copy button
-    /// and a box to tick once it has been used; a used code stays listed, struck through.
+    /// Hidden like a password. Revealed, each code has copy and used buttons; used ones are struck.
     fn backup_codes_row(&self, codes: &[BackupCode], cx: &mut Context<Self>) -> AnyElement {
         let revealed = self.revealed.as_ref().is_some_and(|(key, _)| key.as_ref() == "backup_codes");
         let used = codes.iter().filter(|code| code.used_at.is_some()).count();
@@ -2839,8 +2760,7 @@ impl VaultView {
                 .child(div().text_size(px(11.5)).text_color(rgb(MUTE)).child(summary));
             return row(t("Backup codes"), shown, vec![reveal, copy_all]);
         }
-        // Open, the buttons for all the codes head the list and each code has its own copy
-        // button under the one that copies them all.
+        // Open: copy-all heads the list, each code has its own copy button.
         div()
             .flex()
             .flex_col()
@@ -2905,7 +2825,7 @@ impl VaultView {
             .into_any_element()
     }
 
-    /// Marks a backup code used, or not used after all. The list stays open as it is.
+    /// The list stays open.
     fn toggle_backup_code(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(id) = self.selected else {
             return;
@@ -2955,7 +2875,7 @@ impl VaultView {
         }
     }
 
-    /// The live code of an item, kept between frames.
+    /// Live code entity, kept between frames.
     fn live_code(&self, id: ItemId, totp: &Totp, style: live_code::LiveStyle, cx: &mut Context<Self>) -> Entity<live_code::LiveCode> {
         let key = (id, style == live_code::LiveStyle::Card);
         let existing = self.live_codes.borrow().get(&key).cloned();
@@ -2989,7 +2909,7 @@ impl VaultView {
         )
     }
 
-    /// The icon of a login on the same site as `overview` (an authenticator with an address).
+    /// Icon of a login on the same site (for an authenticator with an address).
     fn site_icon_for(&self, overview: &keycove_core::model::Overview) -> Option<String> {
         let sites: Vec<String> = overview
             .urls
@@ -3010,7 +2930,7 @@ impl VaultView {
         })
     }
 
-    /// Goes from a code to its item: a login's code to the login, an authenticator to itself.
+    /// A login's code opens the login; an authenticator opens itself.
     fn open_from_codes(&mut self, id: ItemId, cx: &mut Context<Self>) {
         self.set_category(Category::All, cx);
         self.select(Some(id), cx);
@@ -3022,7 +2942,7 @@ impl VaultView {
             let id = *id;
             let entry = self.vault().entry(id);
             let in_login = entry.is_some_and(|entry| entry.overview.kind == ItemKind::Login);
-            // The site's icon when the item (or the login it is in) has one, the letter otherwise.
+            // Site icon when available, else the letter.
             let badge = match entry {
                 Some(entry) if entry.overview.icon().is_none() && !in_login => self
                     .site_icon_for(&entry.overview)
@@ -3037,7 +2957,7 @@ impl VaultView {
             theme::tabbable(
                 panel()
                     .id(SharedString::from(format!("tile-{index}")))
-                    // As many columns as fit, every card the same width (see the fillers below).
+                    // As many columns as fit, equal widths (see the fillers below).
                     .flex_grow()
                     .flex_basis(px(CODE_CARD_MIN))
                     .min_w(px(CODE_CARD_MIN))
@@ -3131,8 +3051,7 @@ impl VaultView {
             .into_any_element()
         });
         let mut tiles: Vec<AnyElement> = tiles.collect();
-        // Empty cards with no height after the last ones: the last row's cards keep the width of
-        // the full rows above them instead of stretching.
+        // Zero-height fillers keep the last row from stretching.
         if !tiles.is_empty() {
             tiles.extend((0..8).map(|_| div().flex_grow().flex_basis(px(CODE_CARD_MIN)).min_w(px(CODE_CARD_MIN)).h(px(0.)).into_any_element()));
         }
@@ -3180,10 +3099,9 @@ impl VaultView {
     }
 }
 
-/// The narrowest an authenticator card gets: its code and seconds always fit on one line.
+/// Narrowest code card where code and seconds still fit on one line.
 const CODE_CARD_MIN: f32 = 230.;
 
-/// What a code card's right-click menu does.
 #[derive(Clone, Copy)]
 enum CodeMenu {
     Copy,
@@ -3192,19 +3110,16 @@ enum CodeMenu {
     Link,
 }
 
-/// One row of the item list once a site's logins are put together.
 enum ListLine {
     Item(ItemId),
-    /// A site's logins under one row; `open` when they show under it.
+    /// `open` when its logins show under it.
     Site { site: String, ids: Vec<ItemId>, open: bool },
-    /// One of an open site group's logins.
     Member(ItemId),
 }
 
-/// How far an open site group's logins are set in under its row.
 const SITE_INDENT: f32 = 22.;
 
-/// One of a site's logins, put in order by `keycove_core::organize::sort_site`.
+/// Ordered by `organize::sort_site`.
 struct SiteLogin<'a> {
     id: ItemId,
     overview: &'a keycove_core::Overview,
@@ -3228,7 +3143,7 @@ impl keycove_core::organize::SiteMember for SiteLogin<'_> {
     }
 }
 
-/// A site's card being dragged to a new place; drawn under the pointer as its title.
+/// Drawn under the pointer as its title.
 #[derive(Clone)]
 struct CardDrag {
     id: ItemId,
@@ -3250,7 +3165,6 @@ impl gpui::Render for CardDrag {
     }
 }
 
-/// What a login's card in a site's view copies.
 #[derive(Clone, Copy)]
 enum CardCopy {
     Username,
@@ -3258,7 +3172,6 @@ enum CardCopy {
     Code,
 }
 
-/// A group's name in the item list, with how many items it holds.
 fn list_heading(name: &str, count: usize) -> AnyElement {
     div()
         .flex()
@@ -3275,8 +3188,7 @@ fn list_heading(name: &str, count: usize) -> AnyElement {
         .into_any_element()
 }
 
-/// The little picture before an item's title: a square card tile for cards, the site's icon for logins
-/// that have one, a letter for the rest.
+/// Card tile for cards, site icon for logins that have one, a letter otherwise.
 pub(crate) fn item_badge(overview: &keycove_core::model::Overview, size: f32) -> AnyElement {
     if (overview.kind.has_values() || overview.kind == ItemKind::Document) && overview.icon().is_none() {
         return theme::glyph_tile(crate::item_kinds::glyph(overview.kind), size);
@@ -3292,9 +3204,8 @@ pub(crate) fn item_badge(overview: &keycove_core::model::Overview, size: f32) ->
     crate::card_art::square_thumbnail(text(crate::cards::ISSUER_KEY), network, &overview.title, size)
 }
 
-/// The size of the tiles in the item list.
 const LIST_BADGE: f32 = 36.;
-/// A card's narrowest in a site's view; the cards share out the rest of the width.
+/// Narrowest site card; cards share the rest of the width.
 const CARD_MIN: f32 = 220.;
 
 fn group(rows: Vec<AnyElement>) -> AnyElement {
@@ -3304,8 +3215,7 @@ fn group(rows: Vec<AnyElement>) -> AnyElement {
         .flex_col()
         .overflow_hidden()
         .children(rows.into_iter().enumerate().map(move |(index, row)| {
-            // GPUI clips to the group's box, not its rounded corners: the first and last rows round
-            // their own (the group's radius less its border), or the hover fill pokes out.
+            // GPUI clips to the box, not its corners: end rows round their own or the hover fill pokes out.
             let inner = px(9.);
             div()
                 .when(index + 1 < count, |row| row.border_b_1().border_color(rgb(theme::LINE)))
@@ -3321,7 +3231,7 @@ fn row(label: &str, value: impl IntoElement, actions: Vec<AnyElement>) -> AnyEle
     row_with(label, None, value, actions)
 }
 
-/// A labelled value with its buttons; `beside` sits on the label's line.
+/// `beside` sits on the label's line.
 fn row_with(label: &str, beside: Option<AnyElement>, value: impl IntoElement, actions: Vec<AnyElement>) -> AnyElement {
     div()
         .flex()
@@ -3348,7 +3258,6 @@ fn row_with(label: &str, beside: Option<AnyElement>, value: impl IntoElement, ac
         .into_any_element()
 }
 
-/// Five short bars lit by how strong the password is, and the word for it.
 fn strength_meter(password: &str) -> AnyElement {
     let (lit, color, label) = password_strength(password);
     div()
@@ -3362,7 +3271,7 @@ fn strength_meter(password: &str) -> AnyElement {
         .into_any_element()
 }
 
-/// A ring that empties clockwise as the code's time runs out, with the seconds left inside.
+/// Empties clockwise as time runs out, seconds left inside.
 fn countdown_ring(fraction: f32, left: u32, low: bool, size: f32) -> impl IntoElement {
     use std::f32::consts::{FRAC_PI_2, TAU};
     let color = if low { WARN } else { accent() };
@@ -3382,7 +3291,7 @@ fn countdown_ring(fraction: f32, left: u32, low: bool, size: f32) -> impl IntoEl
                         let angle = turn * TAU - FRAC_PI_2;
                         gpui::point(center.x + px(radius * angle.cos()), center.y + px(radius * angle.sin()))
                     };
-                    // Quarter turns at most, so every arc has one clear way round.
+                    // Quarter turns at most, so every arc has one clear direction.
                     let mut arc = |from: f32, to: f32, color: u32| {
                         let mut path = gpui::PathBuilder::stroke(px(stroke));
                         path.move_to(at(from));
@@ -3420,7 +3329,7 @@ fn countdown_ring(fraction: f32, left: u32, low: bool, size: f32) -> impl IntoEl
         )
 }
 
-/// A tag in a warning colour, for expired or expiring cards.
+/// For expired or expiring cards.
 fn alert_tag(text: &'static str, color: u32) -> AnyElement {
     div()
         .px(px(5.))
@@ -3437,12 +3346,12 @@ fn alert_tag(text: &'static str, color: u32) -> AnyElement {
         .into_any_element()
 }
 
-/// A small mark at the end of a list row: what the item has (a code, a passkey).
+/// Trailing list row mark (code, passkey).
 fn glyph_tag(glyph: &'static str, color: u32) -> gpui::Div {
     div().size(px(22.)).flex_shrink_0().flex().items_center().justify_center().child(icon(glyph, color, 15.))
 }
 
-/// A backup code, one element a character like [`spelled`] so the code stays out of the text cache.
+/// One element per character, like [`spelled`], to keep the code out of the text cache.
 fn code_chars(text: &str) -> gpui::Div {
     div()
         .flex()
@@ -3458,8 +3367,7 @@ fn dots(count: usize) -> impl IntoElement {
         .child("•".repeat(count.clamp(8, 16)))
 }
 
-/// Shows a revealed secret one character per element, coloured by kind. GPUI caches shaped text
-/// by content; single characters keep the whole secret out of that cache.
+/// One element per character: GPUI caches shaped text by content, so this keeps secrets out.
 fn spelled(text: &str) -> impl IntoElement {
     div()
         .flex()
@@ -3480,7 +3388,7 @@ fn spelled(text: &str) -> impl IntoElement {
         }))
 }
 
-/// A note at the bottom that rises in and fades away; `key` is new for each toast.
+/// `key` is new for each toast so it animates.
 fn toast(text: SharedString, key: SharedString) -> impl IntoElement {
     div()
         .absolute()
@@ -3490,8 +3398,6 @@ fn toast(text: SharedString, key: SharedString) -> impl IntoElement {
         .flex()
         .justify_center()
         .child(crate::motion::toast(
-            // A pill of frosted glass with a thin neutral edge; the mark sits in a small disc of
-            // the accent colour.
             theme::float_pane()
                 .border_color(theme::ink(0.16))
                 .h(px(38.))
@@ -3519,11 +3425,11 @@ fn toast(text: SharedString, key: SharedString) -> impl IntoElement {
         ))
 }
 
-/// Pattern-aware strength: (level 1–5, colour, label).
+/// Pattern-aware strength: (level 1-5, colour, label).
 fn password_strength(password: &str) -> (usize, u32, &'static str) {
     use keycove_core::strength::{Strength, estimate};
     let estimate = estimate(password);
-    // The words every app shows ("Very common" for a well-known password).
+    // Shared labels ("Very common" for well-known passwords).
     let (level, color) = match estimate.strength {
         Strength::VeryStrong => (5, theme::SUCCESS),
         Strength::Strong => (4, theme::SUCCESS),

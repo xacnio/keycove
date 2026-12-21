@@ -1,6 +1,5 @@
-//! Settings › Profiles: the separate vaults on this device (each with its own master password,
-//! items, sync and look), and the switcher at the top of the sidebar once there is more than one.
-//! Switching and adding go to the root view, which locks this vault first.
+//! Settings > Profiles and the sidebar switcher. Switching and adding go through the root
+//! view, which locks this vault first.
 
 use super::settings_page::section;
 use super::{VaultEvent, VaultView};
@@ -15,21 +14,18 @@ use keycove_i18n::{t, tr};
 
 #[derive(Default)]
 pub(super) struct State {
-    /// The sidebar's list of profiles.
     switcher: Switcher,
-    /// The profile being edited or asked about.
     ask: Option<Ask>,
     error: Option<SharedString>,
 }
 
 enum Ask {
-    /// Its name and colour.
     Edit {
         id: String,
         name: Entity<InputState>,
         _subscription: Subscription,
     },
-    /// Asked once more before it goes with its vault.
+    /// Confirmation: the profile's vault goes with it.
     Remove { id: String },
 }
 
@@ -46,8 +42,7 @@ impl VaultView {
         &mut self.profiles_page.switcher
     }
 
-    /// At the top of the sidebar while there is more than one profile: the one in use, and a
-    /// click away, the others.
+    /// Shown while there is more than one profile.
     pub(super) fn render_sidebar_profile(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let profiles = store::profiles();
         if !profiles.several() {
@@ -114,7 +109,7 @@ impl VaultView {
 
     fn ask_remove_profile(&mut self, id: String, cx: &mut Context<Self>) {
         self.profiles_page.error = None;
-        // The one in use, and the first (its files are the data folder's own), stay.
+        // The active profile and the first (its files are the data folder's own) can't be removed.
         if id == store::active_profile() || id == profiles::FIRST {
             self.profiles_page.ask = None;
             self.profiles_page.error = Some(t("Switch to another profile first. The first profile can’t be removed, but it can be reset from its settings.").into());
@@ -142,9 +137,8 @@ impl VaultView {
         cx.notify();
     }
 
-    /// Demo screens: Settings › Profiles (`profiles`), editing the second profile
-    /// (`profiles-edit`), asking before removing it (`profiles-remove`), the first one's refusal
-    /// (`profiles-blocked`) and the sidebar's list (`profiles-menu`).
+    /// Demo: `profiles`, `profiles-edit`, `profiles-remove`, `profiles-blocked` (first one's
+    /// refusal) and `profiles-menu`.
     #[cfg(debug_assertions)]
     pub(super) fn demo_profiles(&mut self, page: &str, window: &mut Window, cx: &mut Context<Self>) {
         if page == "profiles-menu" {

@@ -3,20 +3,14 @@ import UIKit
 import UserNotifications
 import KeycoveCore
 
-/// Ways into the app other than its icon: the icon's long-press menu, `keycove://` links from the widgets and the Control
-/// Center buttons, the Shortcuts actions and the renewal notifications. Each names a place: `new` (a new login),
-/// `generator`, `search`, `lock` or `renewals` (the security check's renewal list). The icon's menu also lists the
-/// profiles, with more than one (`openProfile`); no link or intent can switch profiles.
-/// Lock locks at once; the others wait in `pending` until the vault is open, then the app goes there. (Android's
-/// `Shortcuts`.)
+/// Lock runs at once; other places wait in `pending` until the vault is open.
 @MainActor
 final class QuickActions: ObservableObject {
     static let shared = QuickActions()
 
-    /// A place to open once the vault is unlocked.
     @Published var pending: String?
 
-    /// Where a widget or Control Center button running outside the app leaves its place for the app (App Group).
+    /// App Group key where out-of-process widgets and controls leave their place.
     nonisolated static let handoffKey = "quick_action_pending"
 
     static let places: Set<String> = ["new", "generator", "search", "lock", RenewalNotifications.place]
@@ -30,25 +24,21 @@ final class QuickActions: ObservableObject {
         pending = place
     }
 
-    /// An item chosen in Spotlight.
     func open(item id: String) {
         pending = "item:" + id
     }
 
-    /// `keycove://generator` and the like.
     func handle(url: URL) {
         guard url.scheme == "keycove" else { return }
         handle(url.host ?? url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")))
     }
 
-    /// A place left by a widget's intent that ran outside the app.
     func takeHandoff() {
         guard let place = Shared.defaults.string(forKey: Self.handoffKey) else { return }
         Shared.defaults.removeObject(forKey: Self.handoffKey)
         handle(place)
     }
 
-    /// Goes to the waiting place, now that the vault is open.
     func perform(with router: Router) {
         guard let place = pending else { return }
         pending = nil
@@ -64,15 +54,12 @@ final class QuickActions: ObservableObject {
 
     // MARK: Profiles
 
-    /// The type of a profile's item in the icon's menu; its `userInfo` names the profile (`profileIdKey`).
     nonisolated static let profileType = "profile"
     nonisolated static let profileIdKey = "id"
 
-    /// A profile chosen in the icon's menu. The one in use just opens (its lock screen, or the vault while it is open);
-    /// another is switched to as the profile menu does: the open vault locks and the next one's lock screen shows. One
-    /// removed since the menu was made, or a first-run setup underway (which offers no profile menu either), just opens.
+    /// The active profile just opens; another is switched to as in the profile menu.
     func openProfile(_ id: String) {
-        // A fresh way in: a place asked before (and never reached) is not gone to in the next profile.
+        // Drop a place asked for in the previous profile.
         pending = nil
         let profiles = ProfileList.shared
         guard id != Shared.profileId, profiles.all.contains(where: { $0.id == id }) else { return }
@@ -80,7 +67,6 @@ final class QuickActions: ObservableObject {
         Task { @MainActor in await profiles.switchTo(id) }
     }
 
-    /// An item of the icon's menu, from the app delegate (at launch) or the scene delegate (later).
     nonisolated static func take(_ item: UIApplicationShortcutItem) {
         let type = item.type
         let profile = item.userInfo?[profileIdKey] as? String
@@ -97,13 +83,10 @@ final class QuickActions: ObservableObject {
 
     /// iOS shows four items at most.
     private static let maxItems = 4
-    /// Room kept for at least one of the places.
+    /// Leaves room for at least one place.
     private static let maxProfileItems = 3
 
-    /// The icon's long-press menu, in the phone's language. With more than one profile, the profiles come first (by name,
-    /// in the list's order; the one in use marked, and always among them), up to three; the places fill what is left, in
-    /// the order they matter: a new login, the generator, search, lock. `profiles` is the list as it is about to be
-    /// (`ProfileList.$all` tells before it changes); nil reads the list now.
+    /// `profiles`: the list about to be set (`ProfileList.$all` fires before it changes); nil reads it now.
     static func publishShortcutItems(profiles: [ProfileInfo]? = nil) {
         let profiles = profiles ?? ProfileList.shared.all
         var people: [ProfileInfo] = []
@@ -114,7 +97,7 @@ final class QuickActions: ObservableObject {
         }
         let profileItems = people.map { profile -> UIApplicationShortcutItem in
             let info: [String: NSSecureCoding] = [profileIdKey: profile.id as NSString]
-            // The icon can't take the profile's colour: a person, ticked for the one in use as in the profile menu.
+            // Shortcut icons can't take the profile colour.
             return UIApplicationShortcutItem(
                 type: profileType,
                 localizedTitle: profile.name,
@@ -147,14 +130,12 @@ final class QuickActions: ObservableObject {
     }
 }
 
-/// Receives the icon's long-press menu: at launch through the scene's options, later through the scene delegate. And the
-/// renewal notifications' taps (`RenewalNotifications.swift`), from launch on.
 final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
-        // Before launch ends, so the tap that started the app is delivered here too. Asks nothing of the person.
+        // Set before launch finishes so the launching tap is delivered here too.
         UNUserNotificationCenter.current().delegate = self
         return true
     }
@@ -165,7 +146,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         options: UIScene.ConnectionOptions
     ) -> UISceneConfiguration {
         if let item = options.shortcutItem { QuickActions.take(item) }
-        // A Credential Exchange that started the app (SwiftUI's `onContinueUserActivity` may also see it; taken once).
+        // SwiftUI's onContinueUserActivity may also see it; `take` dedupes.
         for activity in options.userActivities { CredentialExchange.take(activity) }
         let configuration = UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
         configuration.delegateClass = SceneDelegate.self
@@ -184,18 +165,13 @@ final class SceneDelegate: NSObject, UIWindowSceneDelegate {
     }
 }
 
-/// Whether the screen is being recorded, mirrored or shared: the vault is covered meanwhile, unless the person turned
-/// screen recording protection off (`allowance`). (iOS can't keep the vault out of a screenshot, but it can keep it out
-/// of a recording.) The app switcher's cover is not this: it always stays.
-///
-/// Turning it off is an allowance the core seals for this vault on this iPhone (`sealCaptureAllowance`), kept in the
-/// shared settings for the profile; it opens only while the vault is unlocked, and anything missing, changed or run out
-/// opens nothing: protection on. "Until the vault locks" is never stored, only kept here until the lock.
+/// Covers the vault while the screen is recorded, mirrored or shared, unless capture is allowed.
+/// The allowance is sealed by the core per vault and device and only opens while unlocked;
+/// anything missing, changed or expired means protection on. "Until lock" is never stored.
 @MainActor
 final class ScreenCapture: ObservableObject {
     static let shared = ScreenCapture()
 
-    /// How the protection stands now.
     enum Allowance: Equatable {
         case on
         case timed(until: Date)
@@ -203,7 +179,6 @@ final class ScreenCapture: ObservableObject {
         case permanent
     }
 
-    /// The setting's choices, in the order offered.
     enum Choice: String, CaseIterable, Identifiable {
         case on, off15m, off1h, offUntilLock, offAlways
 
@@ -224,15 +199,12 @@ final class ScreenCapture: ObservableObject {
     /// Always `on` while the vault is locked.
     @Published private(set) var allowance: Allowance = .on
 
-    /// Whether the recording cover shows now.
     var covers: Bool { captured && allowance == .on }
 
-    /// "Off until the vault locks", for this unlock only.
+    /// "Off until lock": in memory only, for this unlock.
     private var untilLock = false
-    /// Reads the allowance again when a timed one runs out.
     private var expiry: Task<Void, Never>?
 
-    /// Where this profile's sealed allowance is kept.
     private var storeKey: String { Shared.scoped("capture_allowance") }
 
     private init() {
@@ -243,9 +215,7 @@ final class ScreenCapture: ObservableObject {
         }
     }
 
-    /// Reads the stored allowance again: on every unlock, lock and return to the app (`Session.refresh`), and when a
-    /// timed one runs out. Locked, missing, forged, voided or run out: protection on (and a record that doesn't open is
-    /// deleted).
+    /// Locked, missing, forged, voided or expired means protection on; unreadable records are deleted.
     func reapply() {
         expiry?.cancel()
         expiry = nil
@@ -274,13 +244,13 @@ final class ScreenCapture: ObservableObject {
         set(untilLock ? .untilLock : .on)
     }
 
-    /// Applies a choice. The Off ones must come after the person confirmed it is them (Face ID or the master password):
+    /// Off choices need the user verified first (Face ID or master password):
     /// the core only checks that the vault is open.
     func choose(_ choice: Choice) async throws {
         let key = storeKey
         switch choice {
         case .on:
-            // The stored record goes first: protection is back on even if voiding the old ones fails.
+            // Stored record first: protection is back on even if voiding the old ones fails.
             untilLock = false
             Shared.defaults.removeObject(forKey: key)
             try? await Session.shared.work { try KeycoveCore.revokeCaptureAllowances() }
@@ -315,7 +285,6 @@ final class ScreenCapture: ObservableObject {
     }
 }
 
-/// The setting's state in a few words: "On", "Off · 12 min left", "Off until lock", "Off".
 func captureStatus(_ allowance: ScreenCapture.Allowance, now: Date = Date()) -> String {
     switch allowance {
     case .on: return L("capture_on")

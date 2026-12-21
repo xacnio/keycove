@@ -1,12 +1,5 @@
-//! Memory for secrets.
-//!
-//! Every [`SecretBytes`] owns whole pages of its own, so locking and unlocking one secret never
-//! touches another's pages. The pages are locked into RAM (never written to the page file or
-//! swap) when the OS allows it, and wiped before they are freed. Contents never appear in
-//! `Debug` output, and copying requires an explicit [`SecretBytes::try_clone`].
-//!
-//! This narrows the window in which secrets exist; it cannot stop malware that already runs
-//! with the user's rights and reads the process memory directly.
+//! Secret memory: each [`SecretBytes`] owns whole pages, locked into RAM when allowed and wiped
+//! before free. Hidden from `Debug`; copied only via `try_clone`. Not a defense against malware.
 
 use crate::{Error, Result};
 use std::alloc::{Layout, alloc_zeroed, dealloc, handle_alloc_error};
@@ -28,7 +21,6 @@ unsafe impl Send for SecretBytes {}
 unsafe impl Sync for SecretBytes {}
 
 impl SecretBytes {
-    /// A zero-filled secret of `len` bytes.
     pub fn zeroed(len: usize) -> Self {
         let page = region::page::size();
         let capacity = len.max(1).div_ceil(page) * page;
@@ -36,7 +28,7 @@ impl SecretBytes {
         // SAFETY: the layout has a non-zero size.
         let raw = unsafe { alloc_zeroed(layout) };
         let ptr = NonNull::new(raw).unwrap_or_else(|| handle_alloc_error(layout));
-        // Best effort: the working-set quota can refuse. The secret is still wiped on drop.
+        // Best effort: the working-set quota can refuse. Still wiped on drop.
         let locked = region::lock(ptr.as_ptr(), capacity)
             .map(std::mem::forget)
             .is_ok();
@@ -48,14 +40,14 @@ impl SecretBytes {
         }
     }
 
-    /// Copies `bytes` in. The caller is responsible for wiping its own copy.
+    /// The caller must wipe its own copy.
     pub fn from_slice(bytes: &[u8]) -> Self {
         let mut secret = Self::zeroed(bytes.len());
         secret.expose_mut().copy_from_slice(bytes);
         secret
     }
 
-    /// Moves `bytes` in and wipes the source.
+    /// Wipes the source.
     pub fn from_vec(mut bytes: Vec<u8>) -> Self {
         let secret = Self::from_slice(&bytes);
         bytes.zeroize();
@@ -91,17 +83,16 @@ impl SecretBytes {
         unsafe { std::slice::from_raw_parts_mut(self.ptr.as_ptr(), self.len) }
     }
 
-    /// The contents as UTF-8 text, if they are.
     pub fn expose_str(&self) -> Result<&str> {
         std::str::from_utf8(self.expose()).map_err(|_| Error::Malformed)
     }
 
-    /// An independent copy in its own protected pages.
+    /// Copy in its own protected pages.
     pub fn try_clone(&self) -> Self {
         Self::from_slice(self.expose())
     }
 
-    /// Shortens the secret, wiping the bytes that are cut off.
+    /// Wipes the cut-off bytes.
     pub fn truncate(&mut self, len: usize) {
         if len < self.len {
             self.expose_mut()[len..].zeroize();
@@ -131,7 +122,7 @@ impl fmt::Debug for SecretBytes {
 }
 
 impl PartialEq for SecretBytes {
-    /// Constant time in the contents (the length is not secret).
+    /// Constant time in the contents; the length is not secret.
     fn eq(&self, other: &Self) -> bool {
         self.expose().ct_eq(other.expose()).into()
     }
@@ -139,15 +130,11 @@ impl PartialEq for SecretBytes {
 
 impl Eq for SecretBytes {}
 
-/// A 256-bit symmetric key in protected memory.
-///
-/// On Windows the key also stays encrypted in place (`CryptProtectMemory`, same process) and is
-/// decrypted into a short-lived copy only while it is used: a dump or a read of this process's
-/// memory from outside finds noise, since the key for that lives in the kernel and works only
-/// inside this process.
+/// 256-bit key in protected memory. On Windows it also stays encrypted in place
+/// (`CryptProtectMemory`, same process) and is decrypted only into short-lived copies.
 pub struct Key {
     stored: SecretBytes,
-    /// Whether `stored` is encrypted; false where the system cannot do it.
+    /// False where the system cannot encrypt.
     sealed: bool,
 }
 
@@ -158,7 +145,7 @@ impl Key {
         SecretBytes::random(Self::LEN).map(Self::store)
     }
 
-    /// Takes the bytes and wipes `bytes`.
+    /// Wipes `bytes`.
     pub fn from_array(bytes: &mut [u8; Self::LEN]) -> Self {
         let key = Self::store(SecretBytes::from_slice(bytes));
         bytes.zeroize();
@@ -178,7 +165,7 @@ impl Key {
         Self { stored, sealed }
     }
 
-    /// The key, in a copy wiped when it is dropped. Keep it only as long as it is needed.
+    /// Copy wiped on drop; keep it only as long as needed.
     pub fn as_bytes(&self) -> KeyBytes {
         let mut copy = self.stored.try_clone();
         if self.sealed {
@@ -192,7 +179,7 @@ impl Key {
     }
 }
 
-/// A key's bytes, decrypted for a moment; wiped on drop.
+/// Decrypted key bytes, wiped on drop.
 #[derive(Debug, PartialEq, Eq)]
 pub struct KeyBytes(SecretBytes);
 
@@ -210,7 +197,7 @@ mod in_process {
         CRYPTPROTECTMEMORY_BLOCK_SIZE, CRYPTPROTECTMEMORY_SAME_PROCESS, CryptProtectMemory, CryptUnprotectMemory,
     };
 
-    /// Encrypts `data` in place for this process only. False if it stayed as it was.
+    /// Encrypts `data` in place for this process only. False if left unchanged.
     pub fn protect(data: &mut [u8]) -> bool {
         if data.is_empty() || !data.len().is_multiple_of(CRYPTPROTECTMEMORY_BLOCK_SIZE as usize) {
             return false;
@@ -224,7 +211,7 @@ mod in_process {
         let decrypted = unsafe {
             CryptUnprotectMemory(data.as_mut_ptr().cast(), data.len() as u32, CRYPTPROTECTMEMORY_SAME_PROCESS)
         };
-        // Cannot fail for a buffer `protect` accepted; a wrong key would only fail to open blobs.
+        // Cannot fail for a buffer `protect` accepted.
         debug_assert!(decrypted.is_ok());
     }
 }

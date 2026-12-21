@@ -6,7 +6,6 @@ import UIKit
 import KeycoveCore
 
 enum GoogleAuthError: LocalizedError {
-    /// The build has no Google client id (`GOOGLE_IOS_CLIENT_ID_PREFIX` in project.yml).
     case notConfigured
     case failed(String)
 
@@ -18,11 +17,8 @@ enum GoogleAuthError: LocalizedError {
     }
 }
 
-/// Access to the hidden Drive app folder: OAuth 2.0 for iOS apps (authorization code with PKCE, no client secret)
-/// through the system's web sign-in sheet. The person picks an account and allows it once; the refresh token
-/// (Keychain, this device only) then hands out access tokens without asking, until Google withdraws it.
-///
-/// Cancelling the sheet throws `CancellationError`, with no message to show.
+/// Drive app folder access via OAuth 2.0 for iOS (auth code + PKCE, no client secret) in the system sheet.
+/// The refresh token (Keychain, this device only) mints access tokens until Google revokes it.
 @MainActor
 final class GoogleAuth: NSObject {
     static let shared = GoogleAuth()
@@ -39,7 +35,7 @@ final class GoogleAuth: NSObject {
 
     // MARK: Configuration
 
-    /// The client id's own part, `123456-abc` of `123456-abc.apps.googleusercontent.com` (Info.plist `GoogleClientIDPrefix`).
+    /// `123456-abc` of `123456-abc.apps.googleusercontent.com` (Info.plist `GoogleClientIDPrefix`).
     private var prefix: String {
         let value = (Bundle.main.object(forInfoDictionaryKey: "GoogleClientIDPrefix") as? String ?? "")
             .trimmingCharacters(in: .whitespaces)
@@ -54,7 +50,6 @@ final class GoogleAuth: NSObject {
 
     // MARK: Signing in
 
-    /// Shows Google's sign-in sheet and returns an access token.
     func signIn() async throws -> String {
         guard configured else { throw GoogleAuthError.notConfigured }
         let verifier = Self.randomURLSafe(32)
@@ -69,7 +64,7 @@ final class GoogleAuth: NSObject {
             URLQueryItem(name: "code_challenge", value: challenge),
             URLQueryItem(name: "code_challenge_method", value: "S256"),
             URLQueryItem(name: "state", value: state),
-            // Asked by hand: let the person pick the account, and have Google hand out a refresh token again.
+            // Interactive: let the user pick the account and force a new refresh token.
             URLQueryItem(name: "prompt", value: "select_account consent"),
         ]
         let callback = try await present(components.url!)
@@ -124,7 +119,7 @@ final class GoogleAuth: NSObject {
 
     // MARK: Tokens
 
-    /// A fresh access token without asking the person, or nil when they have to allow access again.
+    /// nil when the user must allow access again.
     func accessToken() async throws -> String? {
         if let access, access.expires > Date().addingTimeInterval(60) { return access.token }
         guard configured, let refresh = SyncKeys.refreshToken() else { return nil }
@@ -138,26 +133,23 @@ final class GoogleAuth: NSObject {
             access = (tokens.access, Date().addingTimeInterval(tokens.expiresIn))
             return tokens.access
         } catch let refused as TokenRefused where refused.code == "invalid_grant" {
-            // Access withdrawn at Google (or the grant expired): ask again.
+            // Revoked at Google or grant expired: ask again.
             SyncKeys.clearRefreshToken()
             access = nil
             return nil
         }
     }
 
-    /// A new access token in place of one Google refused (401).
     func renewed(refused: String) async throws -> String? {
         if access?.token == refused { access = nil }
         return try await accessToken()
     }
 
-    /// Another profile is in use, maybe with another Google account: the access token held for the last one is dropped (its
-    /// refresh token stays with that profile).
+    /// Drops the access token on profile switch; the refresh token stays with its profile.
     func forgetAccess() {
         access = nil
     }
 
-    /// Withdraws Keycove's access at Google and forgets the tokens. Best effort.
     func revokeAndForget() async {
         let token = SyncKeys.refreshToken() ?? access?.token
         SyncKeys.clearRefreshToken()
@@ -231,9 +223,8 @@ extension GoogleAuth: ASWebAuthenticationPresentationContextProviding {
     }
 }
 
-/// Google's access tokens for the shared sync engine's Drive store (`googleDriveStore`), from the sign-in above. The engine
-/// calls it on the sync thread and waits; `GoogleAuth` itself works on the main thread, which never waits for the sync
-/// thread, so this can't deadlock.
+/// Access tokens for the engine's Drive store. Called on the sync thread; `GoogleAuth` runs on main,
+/// which never waits for the sync thread, so this can't deadlock.
 final class GoogleTokenSource: GoogleTokens, @unchecked Sendable {
     func accessToken(refused: String?) throws -> String {
         let token: String?
@@ -247,7 +238,6 @@ final class GoogleTokenSource: GoogleTokens, @unchecked Sendable {
         } catch {
             throw StoreError.Api(status: 0, detail: describe(error))
         }
-        // No refresh token, or Google withdrew it: the person has to allow access again.
         guard let token else { throw StoreError.SignedOut }
         return token
     }

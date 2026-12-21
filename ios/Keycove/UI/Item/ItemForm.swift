@@ -1,11 +1,9 @@
 import Foundation
 import KeycoveCore
 
-// The editor's form is an `ItemInput`; an `EditorField.key` names the place a value goes in it
-// (Android's `Form.kt`).
+// The form is an `ItemInput`; `EditorField.key` names where a value goes.
 
 extension ItemInput {
-    /// The value an `EditorField.key` names in the form.
     func read(_ key: String) -> String {
         switch key {
         case "title": return title
@@ -49,7 +47,6 @@ extension ItemInput {
         return ""
     }
 
-    /// The form with `value` in the place `key` names.
     func write(_ key: String, _ value: String) -> ItemInput {
         var next = self
         switch key {

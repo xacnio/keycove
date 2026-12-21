@@ -1,15 +1,6 @@
-//! The channel between the native host and the app.
-//!
-//! On Windows a named pipe:
-//! * Its name carries the user's SID and its DACL lets only that user (and SYSTEM) in.
-//! * Remote clients are refused; the first instance is created exclusively, so another
-//!   process cannot squat on the name.
-//!
-//! On macOS and Linux a Unix socket in a folder only the user can enter (0700), the socket
-//! itself 0600; a client of another user is refused.
-//!
-//! Everywhere the app checks that the client is `keycove-host` next to `keycove`, and the host
-//! checks that the server is that `keycove`.
+//! Host <-> app channel. Windows: named pipe carrying the user's SID, DACL for user and SYSTEM,
+//! no remote clients, first instance exclusive against squatting. Unix: 0600 socket in a 0700
+//! folder. Each end checks the other is the Keycove executable from the same folder.
 
 use std::path::{Path, PathBuf};
 
@@ -22,13 +13,11 @@ pub const APP_EXE: &str = "keycove";
 #[cfg(not(windows))]
 pub const HOST_EXE: &str = "keycove-host";
 
-/// One connection between the host and the app.
 #[cfg(windows)]
 pub type Stream = std::fs::File;
 #[cfg(unix)]
 pub type Stream = std::os::unix::net::UnixStream;
 
-/// The sibling executable `name` in the folder of the running one.
 pub fn sibling(name: &str) -> Option<PathBuf> {
     std::env::current_exe().ok()?.parent().map(|dir| dir.join(name))
 }
@@ -38,7 +27,6 @@ fn same_path(a: &Path, b: &Path) -> bool {
     let normalize = |path: &Path| {
         let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         let text = canonical.to_string_lossy().into_owned();
-        // Windows and macOS compare paths without case; Linux does not.
         if cfg!(any(windows, target_os = "macos")) { text.to_lowercase() } else { text }
     };
     normalize(a) == normalize(b)
@@ -73,7 +61,7 @@ mod imp {
         std::io::Error::other(message.into())
     }
 
-    /// The current user's SID in string form (`S-1-5-21-…`).
+    /// `S-1-5-21-…`.
     pub fn user_sid() -> std::io::Result<String> {
         // SAFETY: the token handle is closed; buffers are sized from the first call.
         unsafe {
@@ -140,7 +128,7 @@ mod imp {
             Self::named(pipe_name()?)
         }
 
-        /// A pipe of another name with the same rules, such as the SSH agent's.
+        /// Another pipe name with the same rules, e.g. the SSH agent's.
         pub fn named(name: String) -> std::io::Result<Self> {
             let sid = user_sid()?;
             let sddl = HSTRING::from(format!("D:P(A;;GA;;;{sid})(A;;GA;;;SY)"));
@@ -157,12 +145,11 @@ mod imp {
             })
         }
 
-        /// Whether this server has created the pipe (and so owns its name).
+        /// True if this server created the pipe and so owns the name.
         pub fn owns_name(&self) -> bool {
             !self.first
         }
 
-        /// Waits for the next client and checks it is the Keycove host.
         pub fn accept(&mut self) -> std::io::Result<File> {
             let (file, client) = self.accept_any()?;
             let expected = sibling(HOST_EXE).ok_or_else(|| error(t("Couldn’t find the executable path")))?;
@@ -172,7 +159,7 @@ mod imp {
             Ok(file)
         }
 
-        /// Waits for the next client of this user, whatever program it is, and says which one.
+        /// Any program of this user; returns its executable.
         pub fn accept_any(&mut self) -> std::io::Result<(File, PathBuf)> {
             let attributes = SECURITY_ATTRIBUTES {
                 nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
@@ -216,10 +203,9 @@ mod imp {
         }
     }
 
-    /// Connects to the app and checks it is `keycove.exe` from this folder.
     pub fn connect() -> std::io::Result<File> {
         use std::os::windows::fs::OpenOptionsExt;
-        // SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION: the server may identify, not impersonate, us.
+        // SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION: server may identify, not impersonate.
         const SECURITY_IDENTIFICATION: u32 = 0x0001_0000 | 0x0010_0000;
         const ERROR_FILE_NOT_FOUND: i32 = 2;
         const ERROR_PIPE_BUSY: i32 = 231;
@@ -231,8 +217,7 @@ mod imp {
                 .security_qos_flags(SECURITY_IDENTIFICATION)
                 .open(&name)
         };
-        // Between two clients the app is briefly without a free instance: the name is busy, or
-        // for a moment not there at all. Wait that out instead of reporting Keycove as closed.
+        // Between clients the app briefly has no free instance (busy or missing name); retry.
         let mut attempt = 0;
         let file = loop {
             match open() {
@@ -286,8 +271,7 @@ mod unix {
         std::env::var_os("HOME").map(PathBuf::from).ok_or_else(|| error(t("Couldn’t find the home folder")))
     }
 
-    /// Where the app listens: in Keycove's own folder of the user's (macOS), or the user's
-    /// runtime folder (Linux).
+    /// macOS: Keycove's folder of the user. Linux: the user's runtime folder.
     pub fn socket_path() -> std::io::Result<PathBuf> {
         #[cfg(target_os = "macos")]
         let dir = home()?.join("Library/Application Support/Keycove");
@@ -299,7 +283,6 @@ mod unix {
         Ok(dir.join("bridge.sock"))
     }
 
-    /// The user and process at the other end of a connection.
     #[cfg(target_os = "macos")]
     fn peer(stream: &UnixStream) -> std::io::Result<(u32, i32)> {
         let fd = stream.as_raw_fd();
@@ -318,7 +301,6 @@ mod unix {
         Ok((uid, pid))
     }
 
-    /// The user and process at the other end of a connection.
     #[cfg(not(target_os = "macos"))]
     fn peer(stream: &UnixStream) -> std::io::Result<(u32, i32)> {
         let mut credentials = libc::ucred { pid: 0, uid: 0, gid: 0 };
@@ -333,7 +315,6 @@ mod unix {
         Ok((credentials.uid, credentials.pid))
     }
 
-    /// The executable of a process.
     #[cfg(target_os = "macos")]
     fn process_path(pid: i32) -> std::io::Result<PathBuf> {
         use std::os::unix::ffi::OsStrExt;
@@ -351,7 +332,7 @@ mod unix {
         std::fs::read_link(format!("/proc/{pid}/exe"))
     }
 
-    /// Checks that the other end is this user's and says which program it is.
+    /// Rejects other users' peers; returns the peer's executable.
     fn identify(stream: &UnixStream) -> std::io::Result<PathBuf> {
         let (uid, pid) = peer(stream)?;
         // SAFETY: geteuid has no preconditions.
@@ -379,8 +360,7 @@ mod unix {
             Self::at(socket_path()?)
         }
 
-        /// A socket at another path with the same rules. Names that are not a full path (the
-        /// Windows pipe names) are not supported here.
+        /// Full paths only; Windows pipe names are not supported.
         pub fn named(name: String) -> std::io::Result<Self> {
             let path = PathBuf::from(name);
             if !path.is_absolute() {
@@ -394,7 +374,7 @@ mod unix {
             std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
             std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
             if path.exists() {
-                // A Keycove that still answers owns the name; a leftover socket is removed.
+                // A live Keycove owns the name; a stale socket is removed.
                 if UnixStream::connect(&path).is_ok() {
                     return Ok(Self { path, listener: None });
                 }
@@ -405,12 +385,11 @@ mod unix {
             Ok(Self { path, listener: Some(listener) })
         }
 
-        /// Whether this server has created the socket (and so owns its name).
+        /// True if this server created the socket and so owns the name.
         pub fn owns_name(&self) -> bool {
             self.listener.is_some()
         }
 
-        /// Waits for the next client and checks it is the Keycove host.
         pub fn accept(&mut self) -> std::io::Result<UnixStream> {
             let (stream, client) = self.accept_any()?;
             let expected = sibling(HOST_EXE).ok_or_else(|| error(t("Couldn’t find the executable path")))?;
@@ -420,7 +399,7 @@ mod unix {
             Ok(stream)
         }
 
-        /// Waits for the next client of this user, whatever program it is, and says which one.
+        /// Any program of this user; returns its executable.
         pub fn accept_any(&mut self) -> std::io::Result<(UnixStream, PathBuf)> {
             let listener = self.listener.as_ref().ok_or_else(|| error(t("Keycove is already running")))?;
             let (stream, _) = listener.accept()?;
@@ -429,7 +408,6 @@ mod unix {
         }
     }
 
-    /// Connects to the app and checks it is `keycove` from this folder.
     pub fn connect() -> std::io::Result<UnixStream> {
         connect_to(&socket_path()?)
     }
@@ -458,7 +436,6 @@ mod unix {
             let client = std::thread::spawn({
                 let path = path.clone();
                 move || {
-                    // Stays connected until answered, as the host does.
                     let mut stream = UnixStream::connect(&path).unwrap();
                     stream.write_all(b"ping").unwrap();
                     let mut answer = [0u8; 4];
@@ -467,7 +444,6 @@ mod unix {
                 }
             });
             let (mut stream, program) = server.accept_any().unwrap();
-            // Both ends are this test program.
             assert!(same_path(&program, &std::env::current_exe().unwrap()));
             let mut text = [0u8; 4];
             stream.read_exact(&mut text).unwrap();
@@ -475,8 +451,7 @@ mod unix {
             stream.write_all(b"pong").unwrap();
             assert_eq!(&client.join().unwrap(), b"pong");
             assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
-            // A second server finds the name taken; its probe is not the host (this test program
-            // is not keycove-host), so the app's own check refuses it.
+            // Name is taken; the probe is not keycove-host, so the app's check refuses it.
             assert!(!Server::at(path.clone()).unwrap().owns_name());
             assert!(server.accept().is_err());
             drop(server);

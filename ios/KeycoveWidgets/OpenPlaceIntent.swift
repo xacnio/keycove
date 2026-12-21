@@ -1,9 +1,8 @@
 import AppIntents
 import Foundation
 
-/// Opens Keycove at one of its places (`generator`, `new`, `search`), for the Control Center buttons (iOS 18+). Part of
-/// both the app and the widget extension, so the system can open the app for it. Wherever it runs, it leaves the place in
-/// the App Group for the app to take when it comes up (`QuickActions.takeHandoff`); nothing of the vault is read here.
+/// Control Center buttons (iOS 18+). In both app and widget targets so the system can open the app.
+/// Leaves the place in the App Group for QuickActions.takeHandoff; reads nothing from the vault.
 @available(iOS 18.0, *)
 struct OpenPlaceIntent: AppIntent {
     static var title: LocalizedStringResource = "widget_name"

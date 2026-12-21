@@ -18,18 +18,12 @@ import uniffi.keycove_mobile.sealCaptureAllowance
 import java.lang.ref.WeakReference
 
 /**
- * Screenshot protection (FLAG_SECURE) and the person's choice to turn it off for a while, until
- * the vault locks, or for good (`keycove_core::vault::screen_capture`).
- *
- * The allowance is sealed by the unlocked vault and kept, as bytes, in the profile's own prefs:
- * rewriting the prefs can't turn the protection off, and anything missing, changed, voided or run
- * out leaves it on. "Until the vault locks" lives only here, in memory. Before unlocking the
- * protection is always on. Turning it off keeps the recent-apps preview hidden
- * (`setRecentsScreenshotEnabled(false)`), which needs Android 13: below that the choice isn't
- * offered, as FLAG_SECURE is the only reliable way to keep the preview blank there.
+ * FLAG_SECURE and the user's temporary or permanent opt-out (`keycove_core::vault::screen_capture`).
+ * The allowance is sealed by the unlocked vault, so editing prefs can't disable protection; anything
+ * missing, changed or expired leaves it on. Opt-out needs Android 13 for
+ * `setRecentsScreenshotEnabled(false)`: below that FLAG_SECURE is the only way to blank recents.
  */
 object ScreenCapture {
-    /** Where the protection stands. */
     sealed interface Status {
         data object On : Status
         data class Timed(val untilMs: Long) : Status
@@ -37,12 +31,10 @@ object ScreenCapture {
         data object Permanent : Status
     }
 
-    /** The choices of the settings row. */
     enum class Choice { On, Minutes15, Hour, UntilLock, Permanent }
 
     private const val PREF = "capture_allowance"
 
-    /** Whether the phone can let screenshots through while still keeping the recents preview blank. */
     val supported: Boolean get() = Build.VERSION.SDK_INT >= 33
 
     private val handler = Handler(Looper.getMainLooper())
@@ -51,16 +43,13 @@ object ScreenCapture {
     private val _status = MutableStateFlow<Status>(Status.On)
     val status: StateFlow<Status> = _status
 
-    /** "Off until the vault locks", chosen since the last unlock. */
     private var untilLock = false
 
-    /** Every Keycove screen that called [dev.xacnio.keycove.keycoveWindow]. */
     private val windows = mutableListOf<WeakReference<Activity>>()
 
-    /** Whether captures are allowed now. */
     val allowed: Boolean get() = _status.value != Status.On
 
-    /** Protects [activity]'s window as the choice stands (checked again now) and follows changes. */
+    /** Applies the current choice and follows changes. */
     fun attach(activity: FragmentActivity) {
         synchronized(windows) {
             windows.removeAll { it.get().let { shown -> shown == null || shown === activity } }
@@ -71,12 +60,11 @@ object ScreenCapture {
                 if (event == Lifecycle.Event.ON_DESTROY) synchronized(windows) { windows.removeAll { it.get().let { shown -> shown == null || shown === activity } } }
             },
         )
-        // Opens the record again: an allowance that ran out while away is gone before the screen shows.
+        // An allowance that expired while away is gone before the screen shows.
         refresh()
         apply(activity)
     }
 
-    /** Reads the stored allowance again (on unlock, on return, when one runs out) and applies it everywhere. */
     fun refresh() {
         handler.removeCallbacks(expiry)
         val next = read()
@@ -90,7 +78,6 @@ object ScreenCapture {
 
     private fun read(): Status {
         if (!isUnlocked()) {
-            // Locked, whichever way: "until the vault locks" is over.
             untilLock = false
             return Status.On
         }
@@ -101,7 +88,7 @@ object ScreenCapture {
         val bytes = runCatching { Base64.decode(stored, Base64.NO_WRAP) }.getOrNull()
         val allowance = bytes?.let { runCatching { openCaptureAllowance(it) }.getOrNull() }
         if (allowance == null) {
-            // Run out, voided, changed or not one at all: the protection is back on for good.
+            // Expired, voided, changed or invalid: protection back on.
             prefs.edit().remove(PREF).apply()
             return Status.On
         }
@@ -111,10 +98,7 @@ object ScreenCapture {
         }
     }
 
-    /**
-     * Sets the choice (the vault must be open; ask the person to confirm an Off one first).
-     * Throws [uniffi.keycove_mobile.KeycoveException] when the library refuses.
-     */
+    /** Confirm Off choices first. Throws [uniffi.keycove_mobile.KeycoveException] if refused. */
     fun choose(choice: Choice) {
         val prefs = Profiles.vaultPrefs()
         when (choice) {
@@ -137,7 +121,6 @@ object ScreenCapture {
         refresh()
     }
 
-    /** The vault locked (or another profile opens): protected until the next unlock. */
     fun locked() {
         untilLock = false
         handler.removeCallbacks(expiry)
@@ -154,7 +137,7 @@ object ScreenCapture {
         shown.forEach { activity -> activity.runOnUiThread { apply(activity) } }
     }
 
-    /** FLAG_SECURE on, or off with the recents preview still hidden (Android 13+). Debug builds stay capturable, for testing. */
+    /** Debug builds stay capturable. */
     private fun apply(activity: Activity) {
         if (BuildConfig.DEBUG || activity.isDestroyed) return
         val window = activity.window ?: return

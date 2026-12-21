@@ -58,16 +58,11 @@ import uniffi.keycove_mobile.KeycoveException
 import uniffi.keycove_mobile.ListFilter
 import uniffi.keycove_mobile.bulkApply
 
-/** Whether [item] is in [tag]'s list already: it has the tag, or one under it. */
+/** Whether [item] has [tag] or a subtag of it. */
 private fun hasTag(item: Item, tag: String): Boolean =
     item.tags.any { it.equals(tag, ignoreCase = true) || it.startsWith("$tag/", ignoreCase = true) }
 
-/**
- * "Choose existing" in a tag's list: the vault's items (not the trash, the archive or a locked
- * section) to put [tag] on, searched, a site's accounts under one row as in the lists (its mark
- * chooses all of them), many at once. The ones already tagged show checked and can't be chosen.
- * "Add to tag (N)" tags them as the bar does for many, then says how many and closes.
- */
+/** "Choose existing" in a tag's list: tags many vault items at once; tagged ones show checked. */
 @Composable
 fun TagItemsPicker(tag: String, onClosed: () -> Unit) {
     val context = LocalContext.current
@@ -172,7 +167,6 @@ private fun checkColors() = CheckboxDefaults.colors(
     disabledIndeterminateColor = Palette.Mute.copy(alpha = 0.6f),
 )
 
-/** One item to choose: its badge, its title and second line ("Already tagged" when it is), and a checkbox. */
 @Composable
 private fun PickRow(item: Item, tagged: Boolean, chosen: Boolean, nested: Boolean, modifier: Modifier, onToggle: () -> Unit) {
     val shape = RoundedCornerShape(14.dp)
@@ -205,7 +199,6 @@ private fun PickRow(item: Item, tagged: Boolean, chosen: Boolean, nested: Boolea
     }
 }
 
-/** A site's accounts in the picker: a tap opens or closes it, its checkbox chooses all of them (three-way). */
 @Composable
 private fun PickGroupRow(
     entry: SiteEntry.Site,

@@ -1,9 +1,5 @@
-//! The email addresses page, as on the desktop: every address the vault holds with the items
-//! that use it, and the breaches XposedOrNot knows each one from.
-//!
-//! [`email_check_run`] asks XposedOrNot about the addresses, with the run every app shares
-//! (`keycove_drive::xposed::{check_all, Run}`): one at a time, paced to the free tier (2 a
-//! second, 25 an hour, 100 a day), stopping at the first limit.
+//! Email addresses in the vault and their XposedOrNot breaches. Requests are paced to the free
+//! tier (2/s, 25/h, 100/day) and stop at the first limit.
 
 use crate::{Item, Result, item_of, with_vault};
 use keycove_core::emails;
@@ -26,18 +22,17 @@ pub struct EmailEntry {
 pub struct BreachInfo {
     pub name: String,
     pub domain: String,
-    /// The year it happened ("2015"), empty when unknown.
+    /// "2015", empty when unknown.
     pub year: String,
-    /// What leaked: "Email addresses", "Passwords", …
+    /// "Email addresses", "Passwords", …
     pub data: Vec<String>,
-    /// Accounts in the breach, 0 when unknown.
+    /// 0 when unknown.
     pub records: u64,
     /// Passwords leaked in plain text or easy to crack.
     pub passwords_readable: bool,
 }
 
-/// Every email address in the vault, the most used first. Trashed items are left out. Opens
-/// every item's details: run it off the main thread.
+/// Every address in the vault, most used first, trash excluded. Blocking.
 #[uniffi::export]
 pub fn email_addresses() -> Result<Vec<EmailEntry>> {
     with_vault(|vault| {
@@ -70,44 +65,37 @@ fn breach_info(breach: emails::Breach) -> BreachInfo {
     }
 }
 
-/// Told as an [`email_check_run`] goes, from its thread (hop to the main thread to show it).
+/// Check progress, called from the run's thread.
 #[uniffi::export(with_foreign)]
 pub trait EmailProgress: Send + Sync {
-    /// `address` was asked about; `done` of `total` are. Return false to stop the run.
+    /// Return false to stop the run.
     fn checked(&self, address: String, done: u32, total: u32) -> bool;
 }
 
-/// How an [`email_check_run`] ended.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct EmailRun {
-    /// `done` (every address asked about), `limited` (XposedOrNot's limit: the rest wait; try
-    /// again after `retry_minutes` when it said) or `cancelled`.
+    /// `done`, `limited` (retry after `retry_minutes` when given) or `cancelled`.
     pub stopped: String,
-    /// Minutes to wait after a limit (rounded up once, at most a day); `None` when it didn't say.
+    /// Rounded up once, at most a day; `None` when the service didn't say.
     pub retry_minutes: Option<u64>,
-    /// What to show, always (in the person's language, plurals done): the limit with its wait,
-    /// "Couldn’t check: …", "None of your addresses appeared in known breaches", or how many
-    /// were checked and found (`keycove_drive::xposed::Run::ending`). Show it as is.
+    /// Localized summary (`keycove_drive::xposed::Run::ending`). Show as is.
     pub message: Option<String>,
-    /// How many addresses were asked about in this run.
     pub checked: u32,
-    /// Several addresses were checked, none failed and none is in a breach: say so (a toast).
+    /// Several checked, none failed, none breached: show a toast.
     pub none_found: bool,
-    /// `message` is a problem (a limit, an address that couldn't be checked): show it where
-    /// errors go; otherwise it is news (a toast, or nothing when it says what the list shows).
+    /// `message` is an error (a limit, a failed check), else news.
     #[uniffi(default = false)]
     pub problem: bool,
 }
 
-/// One address's last answer in this run of the app: `breaches` `None` when it couldn't be checked.
+/// Last answer per address this run; `breaches` is `None` when the check failed.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct EmailResult {
     pub address: String,
     pub breaches: Option<Vec<BreachInfo>>,
 }
 
-/// The answers so far, for the vault they belong to: kept while the app runs, so a run stopped by
-/// the hourly limit goes on later from where it stopped. Another vault starts empty.
+/// Results per vault id, kept for the app's lifetime so a rate-limited run resumes later.
 static RUN: std::sync::Mutex<Option<(String, keycove_drive::xposed::Run)>> = std::sync::Mutex::new(None);
 
 fn with_run<T>(work: impl FnOnce(&mut keycove_drive::xposed::Run) -> T) -> T {
@@ -119,7 +107,7 @@ fn with_run<T>(work: impl FnOnce(&mut keycove_drive::xposed::Run) -> T) -> T {
     work(&mut guard.as_mut().expect("just set").1)
 }
 
-/// The open vault's answers so far (see [`email_check_run`]), in the order they came.
+/// The open vault's results so far, in arrival order.
 #[uniffi::export]
 pub fn email_results() -> Vec<EmailResult> {
     with_run(|run| {
@@ -133,18 +121,14 @@ pub fn email_results() -> Vec<EmailResult> {
     })
 }
 
-/// The addresses among `addresses` still to check: never asked about in this run of the app, or
-/// that couldn't be checked. For "Check the rest"; empty means "Check again" (all of them).
+/// Addresses not checked yet this run, or that failed. Empty means "Check again" (all).
 #[uniffi::export]
 pub fn email_remaining(addresses: Vec<String>) -> Vec<String> {
     with_run(|run| run.remaining(&addresses))
 }
 
-/// Asks XposedOrNot about `addresses`, one at a time and paced to its free tier
-/// (`keycove_drive::xposed::check_all`), keeping each answer ([`email_results`]) and telling
-/// `progress` after each. Stops at the first limit. Sends each address itself (there is no
-/// hashed lookup for emails). Blocks: run it off the main thread. The desktop runs the same
-/// (`keycove_drive::xposed::Run`).
+/// Checks `addresses` one at a time, paced to the free tier; stops at the first limit. Sends each
+/// address in clear (no hashed lookup exists for emails). Blocking.
 #[uniffi::export]
 pub fn email_check_run(addresses: Vec<String>, progress: Option<std::sync::Arc<dyn EmailProgress>>) -> EmailRun {
     use keycove_drive::xposed::{self, Stopped};

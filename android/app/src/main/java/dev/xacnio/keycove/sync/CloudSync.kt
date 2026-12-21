@@ -55,61 +55,50 @@ import uniffi.keycove_mobile.findVaults as findVaultsIn
 import uniffi.keycove_mobile.syncTiming
 
 /**
- * Sync through one provider (Google Drive or iCloud, docs/sync.md) with the shared Rust engine
- * (`SyncEngine` in keycove-mobile): it lists, merges, uploads, shares the look and spots another
- * vault in the account; this object schedules rounds, keeps the engine's state and the store's
- * session, and tells the screens how it went.
- *
- * Rounds run only while the vault is open (a snapshot needs the vault key): when it opens, a
- * few seconds after a change, every few minutes while open, and right before it locks.
- *
- * Every engine and store call blocks (the store calls back into [PlayTokens] and [LookBridge]):
- * they all run on [worker], one background thread, never the main one.
+ * Schedules rounds of the shared Rust `SyncEngine` (docs/sync.md) and keeps its state and session.
+ * Rounds need the vault key, so they run only while unlocked. Every engine and store call blocks
+ * (the store calls back into [PlayTokens] and [LookBridge]) and runs on [worker].
  */
 object CloudSync {
     data class Status(
-        /** Where the vault syncs; null when it does not. */
         val provider: Provider? = null,
-        /** The account, when the provider tells it (the Google address). */
+        /** Known for Google only. */
         val account: String = "",
         val busy: Boolean = false,
         val lastSync: Long = 0,
         val error: String? = null,
-        /** The provider wants the person to sign in again (from the settings). */
         val needsSignIn: Boolean = false,
-        /** Other vaults in the account: rounds stop until the person picks which one stays. */
+        /** Rounds stop until the user picks which vault stays. */
         val conflict: List<OtherVault> = emptyList(),
     ) {
         val connected: Boolean get() = provider != null
     }
 
-    /** A different vault synced into the same account; the newest comes first in a list. */
+    /** Newest first in a list. */
     data class OtherVault(
         val id: String,
         val devices: Int,
         val modified: String,
-        /** Bytes of its newest encrypted snapshot (the database, not the item count). */
+        /** Newest encrypted snapshot size in bytes. */
         val size: Long = 0,
-        /** Whether it needs a Secret Key (false for a password-only vault). */
+        /** False for a password-only vault. */
         val needsSecretKey: Boolean = true,
     )
 
-    /** When rounds happen, the library's (the same on every device). */
     private val timing by lazy { syncTiming() }
 
-    /** A round this long after a change, so a burst of edits goes up together. */
+    /** Debounce so a burst of edits goes up together. */
     private val SOON_MS: Long get() = timing.settleSeconds.toLong() * 1000
-    /** How long the lock waits for this phone's last snapshot to be ready (not sent). */
+    /** How long the lock waits for the snapshot to be prepared (not sent). */
     private const val FLUSH_WAIT_MS = 1_500L
-    /** How often a running round's attachment transfer is read for the screens. */
     private const val PROGRESS_EVERY_MS = 250L
 
-    // Prefs. The engine's state is no secret (file ids and times); the session is sealed by Keys.
+    // Prefs. Engine state is not secret (file ids, times); the session is sealed by Keys.
     private const val PROVIDER = "cloud_provider"
     private const val ACCOUNT = "cloud_account"
     private const val STATE = "cloud_state"
 
-    /** What the phones kept before the engine (migrated once, then removed). */
+    /** Pre-engine keys, migrated once then removed. */
     private val LEGACY = listOf(
         "drive_connected", "sync_provider", "drive_email", "drive_seen", "drive_uploaded", "drive_last_sync",
         "look_seen", "look_remote", "look_remote_changed_at", "look_remote_sha",
@@ -118,11 +107,10 @@ object CloudSync {
     private lateinit var app: Context
     private val handler = Handler(Looper.getMainLooper())
 
-    /** The one thread every engine and store call runs on. */
     private val worker = Executors.newSingleThreadExecutor { work -> Thread(work, "keycove-sync").apply { isDaemon = true } }
     private val dispatcher = worker.asCoroutineDispatcher()
 
-    /** Apple's browser sign-in waits here (up to five minutes), not in the way of rounds. */
+    /** Apple's browser sign-in waits up to five minutes here, off the round thread. */
     private val signer = Executors.newSingleThreadExecutor { work -> Thread(work, "keycove-icloud-sign-in").apply { isDaemon = true } }
 
     private val roundLater = Runnable { start() }
@@ -134,20 +122,17 @@ object CloudSync {
     private val _status = MutableStateFlow(Status())
     val status: StateFlow<Status> = _status
 
-    /**
-     * The attachments a round (or the upload before the lock) is moving, in the library's words;
-     * null when none is moving. Read about four times a second, only while one runs.
-     */
+    /** Null when nothing is moving. Polled about four times a second while a round runs. */
     private val _progress = MutableStateFlow<SyncProgressView?>(null)
     val progress: StateFlow<SyncProgressView?> = _progress
 
-    /** Where [watching] reads the progress: off [worker], which the round keeps busy. */
+    /** Off [worker], which the round keeps busy. */
     private val poller = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    /** Whether this build can sync with iCloud (it carries the CloudKit API token). */
+    /** Only when the build carries the CloudKit API token. */
     val icloudAvailable: Boolean by lazy { runCatching { icloudConfigured() }.getOrDefault(false) }
 
-    /** The active profile's: each vault syncs on its own, with its own provider and account. */
+    /** Per profile: each vault has its own provider and account. */
     private fun prefs() = Profiles.vaultPrefs()
 
     fun init(context: Context) {
@@ -156,7 +141,6 @@ object CloudSync {
         load()
     }
 
-    /** The active profile's connection, as kept. */
     private fun load() {
         val provider = Provider.of(prefs().getString(PROVIDER, null))
         _status.value = Status(provider = provider, account = prefs().getString(ACCOUNT, null).orEmpty())
@@ -172,15 +156,11 @@ object CloudSync {
 
     val connected: Boolean get() = _status.value.connected
 
-    /**
-     * Runs [action] on the main thread once the sync thread is done with what it was given so
-     * far (the last upload of a vault just locked), so a profile switch never mixes two vaults.
-     */
+    /** Waits for queued sync work (the last upload) so a profile switch never mixes two vaults. */
     fun afterPending(action: () -> Unit) {
         worker.execute { handler.post(action) }
     }
 
-    /** After a profile switch: the old engine goes, and the new profile's connection is read. */
     fun profileChanged() {
         handler.removeCallbacks(roundLater)
         worker.execute {
@@ -192,14 +172,13 @@ object CloudSync {
         load()
     }
 
-    /** A round in a few seconds, merged with any other asked for meanwhile. */
+    /** Coalesced with other requests. */
     fun soon() {
         if (!connected) return
         handler.removeCallbacks(roundLater)
         handler.postDelayed(roundLater, SOON_MS)
     }
 
-    /** A round now, from the settings. */
     fun now() {
         handler.removeCallbacks(roundLater)
         start()
@@ -210,9 +189,7 @@ object CloudSync {
         if (!isUnlocked() || _status.value.busy || _status.value.conflict.isNotEmpty()) return
         _status.value = _status.value.copy(busy = true)
         worker.execute {
-            // What to do after the round, decided by the library the same way on every platform
-            // (`keycove_sync::RoundReport`): the other profiles' vaults in a shared account are
-            // no conflict, a reload only follows a round that went through, the words are shared.
+            // Post-round decisions come from `keycove_sync::RoundReport`, the same on every platform.
             var failure: String? = null
             val report: SyncRoundReport? = try {
                 val engine = engine()
@@ -224,8 +201,7 @@ object CloudSync {
                 null
             }
             var last: Long? = null
-            // When the next round comes: the report's (none while the person must act first);
-            // without one, the retry wait.
+            // The report's delay (none while the user must act), else the retry wait.
             var nextIn: Long? = timing.retrySeconds.toLong()
             engine?.let {
                 persist(it)
@@ -233,24 +209,20 @@ object CloudSync {
             }
             if (report != null) {
                 nextIn = if (report.runAgainNow) 0L else report.nextIn?.toLong()
-                // The Google token Play services handed out no longer works. (iCloud: the engine
-                // keeps its store, so signing in again in the settings carries on.)
+                // Play services keeps handing out a dead token; iCloud's store survives, so re-sign-in resumes.
                 if (report.forgetSession && provider == Provider.Google) tokens?.forgetLast()
             }
-            // The library's words, also for a session that could not be resumed (sign in again).
             val error = if (report == null) failure else report.error
             handler.post {
                 if (_status.value.provider != provider) return@post
                 if (report != null && report.reload) Session.reload(quiet = true)
-                // Another device's generator history, templates or never-save list came in: the
-                // open screens list them again (a reload above already read the never-save list).
+                // Another device's generator history, templates or never-save list came in.
                 if (report != null && report.prefsChanged) {
                     GeneratorChoices.changed()
-                    // Favorites' and tags' own orders are settings too: the open lists read again
-                    // (reload also refreshes the never-save list and the excluded apps).
+                    // Favorites and tag orders are settings too.
                     if (!report.reload) Session.reload(quiet = true)
                 }
-                // "Your master password changed on another device…": once, not as a problem.
+                // e.g. "Your master password changed on another device…": once, not as an error.
                 report?.notice?.let { Toast.makeText(app, it, Toast.LENGTH_LONG).show() }
                 _status.value = _status.value.copy(
                     busy = false,
@@ -267,11 +239,7 @@ object CloudSync {
         }
     }
 
-    /**
-     * Uploads this phone's snapshot before the vault locks, if it changed since the last one and
-     * a round checked the account in this run. The snapshot is made (on the sync thread) while
-     * the vault is still open, briefly waited for, and sent after the lock.
-     */
+    /** Prepares the snapshot while the vault is still open; sends it after the lock. */
     fun beforeLock() {
         handler.removeCallbacks(roundLater)
         if (!connected || !isUnlocked() || _status.value.busy || _status.value.conflict.isNotEmpty()) return
@@ -279,7 +247,7 @@ object CloudSync {
         val pending: PendingUpload? = try {
             prepared.get(FLUSH_WAIT_MS, TimeUnit.MILLISECONDS)
         } catch (_: Exception) {
-            // Busy, or it failed: the next round uploads it.
+            // Busy or failed: the next round uploads it.
             prepared.cancel(false)
             return
         }
@@ -297,10 +265,7 @@ object CloudSync {
         }
     }
 
-    /**
-     * Runs [work] (on [worker]) while [progress] follows the engine's transfer. The engine's
-     * progress never waits on the round, so it is read from another thread; it is cleared after.
-     */
+    /** The engine's progress never waits on the round, so it is polled from another thread. */
     private fun <T> watching(engine: SyncEngine, work: () -> T): T {
         val reading = poller.launch {
             while (isActive) {
@@ -315,13 +280,11 @@ object CloudSync {
         try {
             return work()
         } finally {
-            // Waits for a read under way, so none lands after the clear.
+            // Wait for an in-flight read so none lands after the clear.
             runBlocking { reading.cancelAndJoin() }
             _progress.value = null
         }
     }
-
-    // ---- The engine (on [worker] only) ----
 
     private object LookBridge : LookHost {
         override fun current(): SyncLook? {
@@ -340,7 +303,7 @@ object CloudSync {
 
         override fun adopt(look: SyncLook, pictureReady: Boolean) {
             val seen = Look.choice.changedAt
-            // Not over a change made here meanwhile: the next round decides again.
+            // Skip if changed locally meanwhile: the next round decides again.
             handler.post { if (Look.choice.changedAt == seen) Look.adopt(look, pictureReady) }
         }
 
@@ -349,10 +312,7 @@ object CloudSync {
         }
     }
 
-    /**
-     * The active profile's name and colour, for the vault's label in the account (shown masked
-     * when another device joins and has to pick a vault). Before every round.
-     */
+    /** Profile name and colour, shown masked when another device joins and picks a vault. */
     private fun label(engine: SyncEngine) {
         val profile = Profiles.active.value
         engine.setProfileLabel(profile?.name, profile?.color)
@@ -363,7 +323,7 @@ object CloudSync {
     private fun keptState(): ByteArray? =
         prefs().getString(STATE, null)?.let { runCatching { Base64.decode(it, Base64.NO_WRAP) }.getOrNull() }
 
-    /** After a start: the store again, from what was kept. Leaves the engine unconnected when it can't. */
+    /** Leaves the engine unconnected when it can't. */
     private fun resume(engine: SyncEngine, provider: Provider) {
         if (engine.isConnected()) return
         val store: RemoteStore? = try {
@@ -382,12 +342,12 @@ object CloudSync {
             engine.resume(store)
             engine.keepAlongside(Profiles.siblings())
         } else {
-            // No session to carry on with: the round's report says to sign in again, in the provider's words.
+            // No session: the round report asks to sign in again.
             engine.signedOutOf(provider.sync)
         }
     }
 
-    /** Keeps the engine's state and a session the store renewed, unless sync was turned off meanwhile. */
+    /** Unless sync was turned off meanwhile. */
     private fun persist(engine: SyncEngine) {
         val provider = _status.value.provider ?: return
         try {
@@ -397,21 +357,16 @@ object CloudSync {
         }
     }
 
-    // ---- Connecting ----
-
-    /**
-     * Blocking: Google Drive with the access token the sign-in just gave; asks Google for the
-     * account's address. Call it off the main thread ([findVaults] and [connectGoogle] do).
-     */
+    /** Blocking. Also fetches the account's address. */
     private fun googleAccount(token: String): Account {
         val source = PlayTokens(app, token)
         return Account(googleDriveStore(source, null), Provider.Google, source)
     }
 
-    /** Google Drive, for setting up this phone from it ([findVaults], then [joined]). */
+    /** For setting up this phone from Drive ([findVaults], then [joined]). */
     suspend fun google(token: String): Account = withContext(dispatcher) { googleAccount(token) }
 
-    /** After the person allowed Drive access: connects it, [onDone] gets an error or null. */
+    /** [onDone] gets an error or null. */
     fun connectGoogle(token: String, onDone: (String?) -> Unit) {
         worker.execute {
             val account = try {
@@ -426,9 +381,8 @@ object CloudSync {
     }
 
     /**
-     * Signs in to iCloud in a browser tab (Apple's page; the session comes back to a one-shot
-     * server on this phone). [onSignedIn] gets the account, [onError] a message; both on the
-     * main thread, and neither after the returned function cancelled the sign-in.
+     * Apple's page in a browser tab; the session returns to a one-shot local server.
+     * Callbacks run on main, never after cancel.
      */
     fun signInApple(context: Context, onSignedIn: (Account) -> Unit, onError: (String) -> Unit): () -> Unit {
         val cancelled = AtomicBoolean(false)
@@ -476,21 +430,17 @@ object CloudSync {
         intent.launchUrl(context, Uri.parse(url))
     }
 
-    /**
-     * After the person signed in to [account]'s provider: remembers it (and its session) and
-     * syncs at once. Another provider this phone synced with is disconnected first: one at a time.
-     */
+    /** One provider at a time: any other is disconnected first. Syncs at once. */
     fun connect(account: Account, onDone: (String?) -> Unit) {
         worker.execute { connectNow(account, onDone) }
     }
 
-    /** On [worker]. */
     private fun connectNow(account: Account, onDone: (String?) -> Unit) {
         val result = try {
             val engine = engine()
             val previous = _status.value.provider
             if (previous != null && previous != account.provider) {
-                // Withdraws the other provider's access where it can.
+                // Revokes the other provider's access where possible.
                 engine.disconnect()
                 tokens?.forgetLast()
             }
@@ -498,7 +448,7 @@ object CloudSync {
             Keys.clearSyncSession()
             account.store.session()?.let { Keys.saveSyncSession(account.provider.id, it) }
             engine.connect(account.store)
-            // A new connection starts its state afresh: the other profiles' vaults again.
+            // Fresh state: re-add the other profiles' vaults.
             engine.keepAlongside(Profiles.siblings())
             tokens = account.tokens
             prefs().edit()
@@ -506,7 +456,7 @@ object CloudSync {
                 .putString(ACCOUNT, email)
                 .putString(STATE, Base64.encodeToString(engine.state(), Base64.NO_WRAP))
                 .apply()
-            // At once, so a round already queued behind this one uses the new provider.
+            // At once, so a round already queued uses the new provider.
             _status.value = Status(provider = account.provider, account = email)
             handler.post { now() }
             null
@@ -527,61 +477,49 @@ object CloudSync {
             }
             tokens?.forgetLast()
             tokens = null
-            // A round that ended meanwhile may have kept its state again.
+            // A round that ended meanwhile may have saved its state again.
             forget()
         }
     }
 
-    /** Drops the connection: the provider, the account, the session and how far the rounds got. */
     private fun forget() {
         prefs().edit().remove(PROVIDER).remove(ACCOUNT).remove(STATE).apply()
         Keys.clearSyncSession()
     }
 
-    /** A vault found in the account, for setting up this phone from it: its newest snapshot. */
+    /** Its newest snapshot. */
     class Found(
         val snapshot: ByteArray,
         val devices: Int,
         val modified: String,
         val vaultId: String = "",
-        /** Its profile's name, already masked ("K•••••l"); null when no device wrote a label. */
+        /** Already masked ("K•••••l"); null when no device wrote a label. */
         val label: String? = null,
-        /** Its profile's colour (0xRRGGBB), when known. */
+        /** 0xRRGGBB. */
         val color: UInt? = null,
-        /** Whether it needs a Secret Key (false for a password-only vault). */
+        /** False for a password-only vault. */
         val needsSecretKey: Boolean = true,
     )
 
-    /**
-     * Every vault in the account, the most recently synced first. An account can hold more than
-     * one (a vault made again after a reset): setting up tries each with the credentials given,
-     * so the one they open is taken.
-     */
+    /** Newest first. An account may hold several (recreated after a reset); setup tries each. */
     suspend fun findVaults(account: Account): List<Found> = withContext(dispatcher) {
-        // A vault another profile here already keeps is not offered again.
+        // Vaults another profile here already keeps are not offered.
         val taken = Profiles.siblings().map { it.lowercase() }.toSet()
         findVaultsIn(account.store).filter { it.vaultId.lowercase() !in taken }.map {
             Found(it.snapshot, it.devices.toInt(), it.modified, it.vaultId, it.label, it.color, it.needsSecretKey)
         }
     }
 
-    /** After joining a vault found in [account]: keep syncing with it. */
     fun joined(account: Account) {
         connect(account) { }
     }
 
-    // ---- Another vault in the account ----
-
-    /** Debug builds: a made-up other vault, to see the choice without a provider. */
     fun demoConflict() {
         val modified = java.time.Instant.now().minusSeconds(3 * 3600).toString()
         _status.value = _status.value.copy(conflict = listOf(OtherVault("0123456789abcdef0123456789abcdef", 2, modified, 48_128, true)))
     }
 
-    /**
-     * Deletes this vault's copies from the account (every device's, the look and the picture),
-     * then stops syncing here, as the next round would put this phone's copy back.
-     */
+    /** Deletes every device's copies, look and picture, then stops syncing so nothing re-uploads. */
     fun removeCloudCopy(onDone: (String?) -> Unit) {
         val provider = _status.value.provider ?: return
         handler.removeCallbacks(roundLater)
@@ -601,7 +539,7 @@ object CloudSync {
         }
     }
 
-    /** Keeps this vault: the other vaults' files leave the account, then sync goes on. */
+    /** Deletes the other vaults' files, then sync continues. */
     fun keepThisVault(onDone: (String?) -> Unit) {
         val others = _status.value.conflict.map { it.id }
         val provider = _status.value.provider ?: return
@@ -626,10 +564,7 @@ object CloudSync {
         }
     }
 
-    /**
-     * Keeps both: the other vaults stay in the account next to this one (another profile's, on
-     * this phone or another), and sync goes on.
-     */
+    /** The other vaults (other profiles, here or elsewhere) stay alongside. */
     fun keepBoth(onDone: (String?) -> Unit) {
         val others = _status.value.conflict.map { it.id }
         val provider = _status.value.provider ?: return
@@ -654,11 +589,7 @@ object CloudSync {
         }
     }
 
-    /**
-     * Takes the newest other vault in this one's place: opens it with its master password and
-     * Secret Key first, then removes this vault's files from the account and swaps the vaults.
-     * [onDone] gets an error, or null once the other vault is open here.
-     */
+    /** Opens the other vault first, then deletes this one's files and swaps. */
     fun useOtherVault(password: ByteArray, secretKey: String?, onDone: (String?) -> Unit) {
         val other = _status.value.conflict.firstOrNull()?.id ?: return
         val provider = _status.value.provider ?: return
@@ -666,7 +597,7 @@ object CloudSync {
             val engine = engine()
             val error = try {
                 resume(engine, provider)
-                // A two-secret vault needs its key; a password-only one opens with the password alone.
+                // Password-only vaults open without a Secret Key.
                 if (secretKey != null) engine.useOtherVault(other, password, secretKey)
                 else engine.useOtherVaultPasswordOnly(other, password)
                 null
@@ -687,7 +618,7 @@ object CloudSync {
                     onDone(errorText(failed))
                     return@post
                 }
-                // The other vault opens from now on; the fingerprint was for this one.
+                // The fingerprint seal was for the old vault.
                 if (secretKey != null) Keys.saveSecretKey(secretKey) else Keys.clearSecretKey()
                 Keys.clearBiometric()
                 _status.value = _status.value.copy(conflict = emptyList())
@@ -697,20 +628,13 @@ object CloudSync {
         }
     }
 
-    // ---- Words ----
-
-    /** What went wrong, for the person: the library's words for a sync error (empty when cancelled). */
+    /** Empty when cancelled. */
     fun errorText(error: Throwable): String = when (error) {
         is SyncException -> syncErrorText(error)
         else -> error.message ?: error.javaClass.simpleName
     }
 
-    // ---- From before the engine ----
-
-    /**
-     * Once: the prefs the phone kept before the engine become its state, and a kept iCloud
-     * token becomes a session; then the old keys go. A phone that synced goes on as it did.
-     */
+    /** One-time migration of pre-engine prefs and the iCloud token into engine state. */
     private fun migrate() {
         val prefs = prefs()
         val hadSession = Keys.legacySyncSession()

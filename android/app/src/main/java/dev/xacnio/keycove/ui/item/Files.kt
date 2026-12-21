@@ -68,10 +68,7 @@ import uniffi.keycove_mobile.maxFileSize
 import uniffi.keycove_mobile.readFile
 import uniffi.keycove_mobile.removeFile
 
-/**
- * "New file": the system's picker opens at once; each picked file becomes a file item (carrying
- * [tag] when started from a tag's list, a favorite when started from Favorites). [onDone] gets the last one made, or null when nothing was picked.
- */
+/** Opens the picker at once; each file becomes an item. [onDone] gets the last one, or null. */
 @Composable
 fun NewFilesScreen(tag: String? = null, favorite: Boolean = false, onDone: (String?) -> Unit) {
     val context = LocalContext.current
@@ -123,7 +120,7 @@ fun NewFilesScreen(tag: String? = null, favorite: Boolean = false, onDone: (Stri
     Backdrop { Box(Modifier.fillMaxSize()) }
 }
 
-/** A picked file's bytes, refused before reading when it is too large. */
+/** Refuses oversize files before reading. */
 private fun readPicked(context: Context, uri: Uri): ByteArray {
     val size = fileSize(context, uri)
     if (size != null && size > maxFileSize().toLong()) {
@@ -133,7 +130,6 @@ private fun readPicked(context: Context, uri: Uri): ByteArray {
         ?: throw IllegalStateException(context.getString(R.string.itm_file_unreadable))
 }
 
-/** Adding, saving and removing an item's files, through the system's document pickers. */
 internal class FileActions(val add: () -> Unit, val save: (FileInfo) -> Unit, val remove: (FileInfo) -> Unit)
 
 @Composable
@@ -216,11 +212,10 @@ internal fun rememberFileActions(id: String, onChanged: () -> Unit): FileActions
     }
 }
 
-/** The item's files, each to save or remove, and a row that adds more. */
 @Composable
 internal fun FilesPanel(files: List<FileInfo>, trashed: Boolean, actions: FileActions, itemId: String? = null, previewOf: String? = null) {
     var removing by remember { mutableStateOf<FileInfo?>(null) }
-    // A file item shows its file at once; a file on another item when its eye is tapped.
+    // A file item previews at once; other items when the eye is tapped.
     var showing by remember(previewOf, files.firstOrNull()?.id) { mutableStateOf(files.firstOrNull()?.id.takeIf { previewOf != null }) }
     Panel {
         val shownFile = files.firstOrNull { it.id == showing }
@@ -316,7 +311,7 @@ private fun FileRow(file: FileInfo, trashed: Boolean, shown: Boolean, onView: ((
     }
 }
 
-/** 512 B, 12,3 KB, 4,1 MB: the library's, as the synced subtitles have it. */
+/** "512 B", "12,3 KB": the library's format, matching synced subtitles. */
 internal fun sizeText(bytes: Long): String = uniffi.keycove_mobile.sizeText(bytes.coerceAtLeast(0).toULong())
 
 private fun displayName(context: Context, uri: Uri): String {

@@ -1,8 +1,5 @@
-//! The SSH agent protocol (draft-miller-ssh-agent), the part a client needs to sign in with a
-//! key: listing the keys and signing with one. Adding, removing and locking keys from the
-//! outside is refused; the vault decides which keys there are.
-//!
-//! Every message is a 32-bit big-endian length, then a type byte and its contents.
+//! SSH agent protocol (draft-miller-ssh-agent): list and sign only; add/remove/lock are refused.
+//! Framing: u32 big-endian length, type byte, contents.
 
 use crate::{KeyError, Unlocked, unlock};
 use ssh_encoding::Encode;
@@ -14,22 +11,22 @@ const IDENTITIES_ANSWER: u8 = 12;
 const SIGN_REQUEST: u8 = 13;
 const SIGN_RESPONSE: u8 = 14;
 
-/// Asks for an RSA signature with SHA-256 or SHA-512 instead of SHA-1.
+/// Requests RSA SHA-256 or SHA-512 instead of SHA-1.
 const RSA_SHA2_256: u32 = 2;
 const RSA_SHA2_512: u32 = 4;
 
-/// The longest message accepted; real ones are a few kilobytes.
+/// Real messages are a few KB.
 pub const MAX_MESSAGE: usize = 256 * 1024;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Request {
     List,
     Sign { key: Vec<u8>, data: Vec<u8>, flags: u32 },
-    /// Anything else, answered with a failure.
+    /// Answered with a failure.
     Other(u8),
 }
 
-/// Reads one message, without its length prefix.
+/// Without the length prefix.
 pub fn parse(message: &[u8]) -> Request {
     let Some((&kind, mut rest)) = message.split_first() else {
         return Request::Other(0);
@@ -49,12 +46,11 @@ pub fn parse(message: &[u8]) -> Request {
     }
 }
 
-/// What a client wants signed, as far as the data tells, to show in the approval.
+/// Shown in the approval prompt.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Purpose {
-    /// Signing in to a server as `user`.
     Login { user: String },
-    /// A signature on a file or a commit (`ssh-keygen -Y sign`), in `namespace` ("git", "file").
+    /// `ssh-keygen -Y sign` in `namespace` ("git", "file").
     Signature { namespace: String },
     Unknown,
 }
@@ -63,7 +59,7 @@ const USERAUTH_REQUEST: u8 = 50;
 
 pub fn purpose(data: &[u8]) -> Purpose {
     let text = |bytes: Vec<u8>| String::from_utf8(bytes).ok().filter(|text| text.len() <= 256);
-    // An SSHSIG blob is signed as the magic preamble, then the namespace.
+    // SSHSIG blobs: magic preamble, then the namespace.
     if let Some(mut rest) = data.strip_prefix(b"SSHSIG") {
         return take_string(&mut rest).and_then(text).map_or(Purpose::Unknown, |namespace| Purpose::Signature { namespace });
     }
@@ -100,7 +96,6 @@ fn put_string(out: &mut Vec<u8>, bytes: &[u8]) {
     out.extend_from_slice(bytes);
 }
 
-/// A message with its length prefix, ready to write.
 fn framed(body: Vec<u8>) -> Vec<u8> {
     let mut out = Vec::with_capacity(body.len() + 4);
     put_string(&mut out, &body);
@@ -111,7 +106,7 @@ pub fn failure() -> Vec<u8> {
     framed(vec![FAILURE])
 }
 
-/// The keys on offer: each public key's wire form and the name shown beside it.
+/// Each public key's wire form and display name.
 pub fn identities(keys: &[(Vec<u8>, String)]) -> Vec<u8> {
     let mut body = vec![IDENTITIES_ANSWER];
     body.extend_from_slice(&(keys.len() as u32).to_be_bytes());
@@ -122,11 +117,11 @@ pub fn identities(keys: &[(Vec<u8>, String)]) -> Vec<u8> {
     framed(body)
 }
 
-/// Signs `data` with the key, the way the client asked, and returns the framed answer.
+/// Returns the framed answer.
 pub fn sign(private_key: &str, passphrase: Option<&str>, data: &[u8], flags: u32) -> Result<Vec<u8>, KeyError> {
     let key = match unlock(private_key, passphrase)? {
         Unlocked::Classic(key) => key,
-        // The hybrid signature comes back already in its wire form.
+        // Hybrid signatures are already in wire form.
         Unlocked::Hybrid(key) => return Ok(response(&key.sign(data))),
     };
     let signature = match key.key_data() {
@@ -160,8 +155,7 @@ fn response(signature: &[u8]) -> Vec<u8> {
     framed(body)
 }
 
-/// The RSA key for signing. Built here because ssh-key 0.6's own conversion passes the first
-/// prime twice and so refuses every real key.
+/// Built by hand: ssh-key 0.6's conversion passes the first prime twice and rejects real keys.
 fn rsa_private(key: &ssh_key::private::RsaKeypair) -> Option<rsa::RsaPrivateKey> {
     let number = |mpint: &ssh_key::Mpint| mpint.as_positive_bytes().map(rsa::BigUint::from_bytes_be);
     let mut private = rsa::RsaPrivateKey::from_components(
@@ -175,7 +169,7 @@ fn rsa_private(key: &ssh_key::private::RsaKeypair) -> Option<rsa::RsaPrivateKey>
     Some(private)
 }
 
-/// Reads one framed message from a stream: `None` at the end or on a malformed length.
+/// `None` at EOF or on a malformed length.
 pub fn read_message(reader: &mut impl std::io::Read) -> Option<Vec<u8>> {
     let mut length = [0u8; 4];
     reader.read_exact(&mut length).ok()?;

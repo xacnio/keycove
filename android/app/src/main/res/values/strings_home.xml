@@ -55,7 +55,7 @@
     <string name="home_new_item">New item</string>
     <string name="home_new_item_hint">What are you saving?</string>
     <string name="home_everyday">Everyday</string>
-    <!-- What each kind is for, under its name on the new item cards (the desktop's blurbs). -->
+    <!-- Kind blurbs on the new item cards -->
     <string name="kind_blurb_login">A website or app account</string>
     <string name="kind_blurb_authenticator">2FA codes for an account</string>
     <string name="kind_blurb_card">Credit or debit card</string>
@@ -114,7 +114,7 @@
         <item quantity="other">%1$d accounts</item>
     </plurals>
     <string name="home_site_expand">Show accounts</string>
-    <!-- A site's own screen: its logins as cards. -->
+    <!-- Site screen -->
     <string name="site_sort">Sort</string>
     <string name="site_sort_name">By name</string>
     <string name="site_sort_username">By username</string>
@@ -128,7 +128,7 @@
     <string name="codes_view_list">Show as list</string>
     <string name="codes_open_details">Details</string>
     <string name="codes_tap_to_copy">Tap to copy</string>
-    <!-- The floating bar at the bottom of home and the lists. -->
+    <!-- Bottom navigation bar -->
     <string name="nav_home">Vault</string>
     <string name="nav_search">Search</string>
     <string name="nav_generator">Generator</string>

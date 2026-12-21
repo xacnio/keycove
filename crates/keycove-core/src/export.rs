@@ -1,7 +1,5 @@
-//! Leaving with your data: a plain CSV that Keycove, Bitwarden, 1Password and browsers can read.
-//!
-//! The text is built in a wiping buffer. Writing it to disk is the caller's choice, after the
-//! user confirmed the master password and was told the file is unprotected.
+//! Plain CSV export readable by Keycove, Bitwarden, 1Password and browsers.
+//! Built in a wiping buffer. Callers confirm the master password and warn before writing it.
 
 use keycove_i18n::{t, tr};
 use crate::model::{Card, Details, Identity, ItemKind};
@@ -12,7 +10,6 @@ use zeroize::Zeroizing;
 /// `; ` (a tag may be a path, `Work/Servers`); `archived` is `1` for archived items.
 const HEADER: &str = "type,name,url,username,password,totp,notes,favorite,folder,tags,archived\r\n";
 
-/// Every item not in the trash, one row each.
 pub fn to_csv(vault: &UnlockedVault) -> Result<(Zeroizing<String>, usize)> {
     let mut out = Zeroizing::new(String::from(HEADER));
     let mut count = 0;
@@ -178,8 +175,7 @@ fn push_cell(out: &mut String, cell: &str) {
     out.push('"');
 }
 
-/// `2026-12-19`: the calendar day of `ms` (Unix ms) at `offset_minutes` from UTC (the device's
-/// time zone; 0 for UTC).
+/// `2026-12-19` for `ms` (Unix ms) at `offset_minutes` from UTC.
 pub fn date_text(ms: i64, offset_minutes: i32) -> String {
     // Howard Hinnant's civil-from-days.
     let z = (ms + i64::from(offset_minutes) * 60_000).div_euclid(86_400_000) + 719_468;
@@ -194,13 +190,12 @@ pub fn date_text(ms: i64, offset_minutes: i32) -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
-/// The name a backup file is offered under, in the language in use: `Keycove-backup-2026-12-19.kcbackup`
-/// (`Keycove-yedek-…` in Turkish). Every app names it so; the phones used to keep it English.
+/// Localized: `Keycove-backup-2026-12-19.kcbackup`, `Keycove-yedek-…` in Turkish.
 pub fn backup_file_name(now_ms: i64, offset_minutes: i32) -> String {
     tr!("Keycove-backup-{date}.kcbackup", date = date_text(now_ms, offset_minutes))
 }
 
-/// The name an exported CSV is offered under: `Keycove-export-2026-12-19.csv`.
+/// `Keycove-export-2026-12-19.csv`.
 pub fn csv_file_name(now_ms: i64, offset_minutes: i32) -> String {
     tr!("Keycove-export-{date}.csv", date = date_text(now_ms, offset_minutes))
 }

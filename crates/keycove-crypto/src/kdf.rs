@@ -1,13 +1,5 @@
-//! Turning the master password and Secret Key into the Account Unlock Key (AUK).
-//!
-//! ```text
-//! password  --NFKD--> Argon2id(salt, params) --------------------\
-//!                                                                 HKDF-SHA-512 --> AUK
-//! Secret Key --HKDF-SHA-512(salt, "keycove/v1/secret-key")------/
-//! ```
-//!
-//! The AUK only wraps the vault's random keys; it never encrypts items directly, so changing
-//! the password re-wraps one key instead of re-encrypting the vault.
+//! AUK = HKDF-SHA-512(salt, Argon2id(NFKD(password)) || HKDF-SHA-512(salt, secret_key,
+//! "keycove/v1/secret-key")). The AUK only wraps vault keys; a password change re-wraps one key.
 
 use crate::{AccountSecretKey, Error, Key, Result, SecretBytes};
 use argon2::{Algorithm, Argon2, Params, Version};
@@ -29,39 +21,35 @@ pub struct KdfParams {
 }
 
 impl KdfParams {
-    /// 128 MiB, 3 passes, 4 lanes. The memory is the real cost to an attacker; the time is tens of
-    /// milliseconds on a fast desktop and up to a second on a phone that must derive the same key.
+    /// 128 MiB, 3 passes, 4 lanes. Memory is the attacker's cost; phones must derive it too.
     pub const RECOMMENDED: Self = Self {
         memory_kib: 128 * 1024,
         iterations: 3,
         parallelism: 4,
     };
 
-    /// 256 MiB for a vault that is worth more to attack. Every device that unlocks the vault derives
-    /// the same key, so a phone must have the memory for it.
+    /// 256 MiB. Every unlocking device, phones included, needs the memory.
     pub const STRONG: Self = Self {
         memory_kib: 256 * 1024,
         iterations: 4,
         parallelism: 4,
     };
 
-    /// 512 MiB of memory on every device that unlocks the vault: for a vault worth a sustained,
-    /// well-funded attack. Many phones cannot spare this much.
+    /// 512 MiB. Many phones cannot spare this.
     pub const MAX_COST: Self = Self {
         memory_kib: 512 * 1024,
         iterations: 6,
         parallelism: 4,
     };
 
-    /// Stored parameters below this are refused, so a tampered vault header cannot quietly
-    /// weaken the next password change.
+    /// Floor for stored params, so a tampered header cannot weaken the next password change.
     pub const MINIMUM: Self = Self {
         memory_kib: 64 * 1024,
         iterations: 2,
         parallelism: 1,
     };
 
-    /// Upper bounds keep a hostile header from exhausting memory or time.
+    /// Caps keep a hostile header from exhausting memory or time.
     pub const MAXIMUM: Self = Self {
         memory_kib: 4 * 1024 * 1024,
         iterations: 64,
@@ -77,9 +65,7 @@ impl KdfParams {
     }
 }
 
-/// Derives the Account Unlock Key from the password and the Secret Key. With
-/// [`KdfParams::RECOMMENDED`] this is tens of milliseconds on a fast desktop and up to about a
-/// second on a phone; call it off the UI thread.
+/// Slow (up to ~1 s on a phone with RECOMMENDED); call off the UI thread.
 pub fn derive_unlock_key(
     password: &SecretBytes,
     secret_key: &AccountSecretKey,
@@ -89,10 +75,7 @@ pub fn derive_unlock_key(
     derive_unlock_key_opt(password, Some(secret_key), salt, params)
 }
 
-/// Derives the Account Unlock Key. With a Secret Key the file cannot be attacked by guessing the
-/// password alone (its 128 bits join the key). A password-only vault (`secret_key` is `None`) drops
-/// that second secret: the master password is then the only thing between an attacker who holds the
-/// file and its contents, so its strength is all that protects it.
+/// `secret_key: None` is a password-only vault: the password alone then protects the file.
 pub fn derive_unlock_key_opt(
     password: &SecretBytes,
     secret_key: Option<&AccountSecretKey>,
@@ -113,9 +96,8 @@ pub fn derive_unlock_key_opt(
         )
         .map_err(|_| Error::KdfParams)?,
     );
-    // With a Secret Key the input keying material is the stretched password followed by a key
-    // derived from the Secret Key; without one it is the stretched password alone. The two can
-    // never collide: a vault is one kind or the other, and the lengths differ.
+    // IKM = stretched password, plus the Secret Key derivative if present. Lengths differ, so the
+    // two vault kinds never collide.
     let mut ikm = SecretBytes::zeroed(if secret_key.is_some() { Key::LEN * 2 } else { Key::LEN });
     argon
         .hash_password_into(normalized.expose(), salt, &mut ikm.expose_mut()[..Key::LEN])
@@ -133,8 +115,8 @@ pub fn derive_unlock_key_opt(
     Key::from_secret(unlock)
 }
 
-/// NFKD, so the same password typed on a phone and on Windows gives the same key. Written
-/// straight into protected memory, sized up front so no reallocation leaves a copy behind.
+/// NFKD so the same password gives the same key on every platform. Sized up front so no
+/// reallocation leaves a copy behind.
 fn normalize(password: &SecretBytes) -> Result<SecretBytes> {
     let text = password.expose_str()?;
     let len: usize = text.nfkd().map(char::len_utf8).sum();
@@ -153,7 +135,6 @@ fn normalize(password: &SecretBytes) -> Result<SecretBytes> {
 mod tests {
     use super::*;
 
-    /// Minimum-cost parameters keep the tests fast; production never accepts less.
     const FAST: KdfParams = KdfParams::MINIMUM;
 
     fn secret_key(byte: u8) -> AccountSecretKey {
@@ -189,17 +170,16 @@ mod tests {
         let a = derive_unlock_key_opt(&password, None, &salt, FAST).unwrap();
         let b = derive_unlock_key_opt(&password, None, &salt, FAST).unwrap();
         assert_eq!(a, b, "password-only derivation must be stable");
-        // Same password, now with a Secret Key, yields a different key: the two kinds never collide.
+        // Adding a Secret Key changes the key.
         let with_key = derive_unlock_key_opt(&password, Some(&secret_key(1)), &salt, FAST).unwrap();
         assert_ne!(a, with_key);
-        // A different password still matters without a Secret Key.
         let other = derive_unlock_key_opt(&SecretBytes::from_slice(b"different"), None, &salt, FAST).unwrap();
         assert_ne!(a, other);
     }
 
     #[test]
     fn unicode_forms_agree() {
-        // "ş" precomposed (U+015F) and decomposed (s + U+0327).
+        // U+015F precomposed vs s + U+0327 decomposed.
         let composed = SecretBytes::from_slice("parola\u{015F}".as_bytes());
         let decomposed = SecretBytes::from_slice("parolas\u{0327}".as_bytes());
         let salt = [1u8; SALT_LEN];
@@ -248,8 +228,7 @@ mod tests {
     }
 }
 
-/// Derives a key from high-entropy input that is not a password (a device secret, a signature
-/// from a hardware-held key). `purpose` keeps keys for different uses apart.
+/// HKDF for high-entropy non-password input. Info `keycove/v1/{purpose}` separates uses.
 pub fn derive_key(input: &[u8], salt: &[u8], purpose: &str) -> Result<Key> {
     let mut out = SecretBytes::zeroed(Key::LEN);
     Hkdf::<Sha512>::new(Some(salt), input)

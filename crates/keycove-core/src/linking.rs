@@ -1,11 +1,10 @@
-//! Linking a standalone authenticator to the login it belongs to: the code moves into the login,
-//! so the login shows its 2FA code next to the password and the browser extension can fill it.
+//! Links a standalone authenticator to its login: the code moves into the login.
 
 use crate::model::{ItemKind, Overview};
 use crate::{ItemId, UnlockedVault};
 use keycove_i18n::t;
 
-/// A candidate scoring this much or more is offered as a match.
+/// Minimum score to offer a candidate.
 pub const SUGGESTED: u32 = 2;
 
 /// Words too common in titles and addresses to say two items belong together.
@@ -19,8 +18,7 @@ fn words(text: &str) -> impl Iterator<Item = String> + '_ {
         .filter(|word| word.chars().count() >= 3 && !NOISE.contains(&word.as_str()))
 }
 
-/// How sure we are that `authenticator` is the second factor of `login`: 2 or more when the
-/// service names match (a suggestion), 1 for the same account name alone (people reuse those).
+/// 2+ when service names match (a suggestion), 1 for the same account name alone.
 pub fn affinity(authenticator: &Overview, login: &Overview) -> u32 {
     let mut score = 0;
     let account = authenticator.subtitle.trim();
@@ -36,8 +34,7 @@ pub fn affinity(authenticator: &Overview, login: &Overview) -> u32 {
     score
 }
 
-/// What `id` can be linked with, best matches first: logins without a code for a standalone
-/// authenticator, standalone authenticators for a login without one. With the match score.
+/// Best first: code-less logins for an authenticator, or standalone authenticators for a login.
 pub fn candidates(vault: &UnlockedVault, id: ItemId) -> Vec<(ItemId, u32)> {
     let Some(this) = vault.entry(id).map(|entry| &entry.overview) else {
         return Vec::new();
@@ -64,8 +61,8 @@ pub fn candidates(vault: &UnlockedVault, id: ItemId) -> Vec<(ItemId, u32)> {
     candidates.into_iter().map(|(id, score, _)| (id, score)).collect()
 }
 
-/// Moves `authenticator`'s code into `login` and puts the authenticator in the trash. Gives the
-/// login's title, or the reason it couldn't, in words for the person.
+/// Moves the code into `login` and trashes the authenticator. Returns the login's title, or a
+/// user-facing error.
 pub fn link(vault: &mut UnlockedVault, login: ItemId, authenticator: ItemId) -> Result<String, String> {
     let totp = vault
         .details(authenticator)

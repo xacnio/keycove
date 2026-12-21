@@ -71,17 +71,13 @@ import uniffi.keycove_mobile.emailRemaining
 import uniffi.keycove_mobile.emailResults
 import java.text.NumberFormat
 
-/** What the breach check found for one address. `null` breaches: it couldn't be checked. */
+/** Null breaches: couldn't be checked. */
 private class Outcome(val breaches: List<BreachInfo>?)
 
-/**
- * The library's answers so far for the open vault (it keeps them while the app runs, so a check
- * stopped by the hourly limit goes on later from where it stopped).
- */
+/** Results the library keeps for the session, so a rate-limited check resumes later. */
 private fun keptResults(): Map<String, Outcome> =
     runCatching { emailResults() }.getOrDefault(emptyList()).associate { it.address to Outcome(it.breaches) }
 
-/** Every email address in the vault, the items using each, and (when asked) their breaches. */
 @Composable
 fun EmailsScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
     val context = LocalContext.current
@@ -119,8 +115,7 @@ fun EmailsScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
         progress = 0 to addresses.size
         scope.launch {
             try {
-                // The library asks XposedOrNot one address at a time, paced to its free tier, and
-                // stops at its limit; each answer is kept there. Leaving the screen stops it.
+                // The library paces XposedOrNot to its free tier; leaving the screen stops it.
                 val job = coroutineContext[kotlinx.coroutines.Job]
                 val run = withContext(Dispatchers.IO) {
                     emailCheckRun(
@@ -137,7 +132,7 @@ fun EmailsScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
                     )
                 }
                 results = keptResults()
-                // The library's whole text, translated (the limit with its minutes, a failure, none found).
+                // The library's full message, translated.
                 error = run.message.takeIf { run.problem }
                 if (!run.problem && run.noneFound) run.message?.let(toast)
             } finally {
@@ -169,7 +164,7 @@ fun EmailsScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
 
     FormScreen(stringResource(R.string.tools_emails_title), onBack) {
         val shown = list.orEmpty()
-        // "Check the rest" (never asked, or couldn't be checked), else "Check again" with all.
+        // "Check the rest" when some are unchecked, else "Check again" for all.
         val unchecked = remember(shown, results) { runCatching { emailRemaining(shown.map { it.address }) }.getOrDefault(emptyList()) }
         val checked = shown.size - unchecked.size
         val breached = shown.count { results[it.address]?.breaches?.isNotEmpty() == true }

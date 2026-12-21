@@ -1,9 +1,5 @@
-//! The vault for the Keycove phone apps.
-//!
-//! One vault per app, held here for the whole process: the app's screens, its autofill service
-//! and its accessibility service all ask the same unlocked vault, so unlocking once serves all
-//! of them until the app locks it. Secrets cross to Kotlin only when one is shown, copied or
-//! filled.
+//! Vault API for the Keycove phone apps. One process-wide vault shared by the app, autofill and
+//! accessibility services. Secrets cross to Kotlin/Swift only when shown, copied or filled.
 
 use keycove_core::apps::{AppLink, Platform};
 use keycove_core::generator::{self, PasswordRules};
@@ -67,8 +63,7 @@ const VAULT_FILE: &str = "vault.keycove";
 struct State {
     dir: PathBuf,
     vault: Option<UnlockedVault>,
-    /// The key of a vault from Google Drive built next to this one, waiting to take its place
-    /// (see [`stage_vault_replacement`]).
+    /// Key of a vault staged to replace this one ([`stage_vault_replacement`]).
     staged: Option<Key>,
 }
 
@@ -77,11 +72,10 @@ static STATE: Mutex<Option<State>> = Mutex::new(None);
 #[derive(Debug, uniffi::Error)]
 #[uniffi(flat_error)]
 pub enum KeycoveError {
-    /// The master password or Secret Key is wrong.
     WrongCredentials,
-    /// The vault is locked (or there is none yet).
+    /// Locked, or no vault yet.
     Locked,
-    /// Anything else, already in words for the person.
+    /// Already localized.
     Failed(String),
 }
 
@@ -128,7 +122,7 @@ fn vault_path(state: &State) -> PathBuf {
     state.dir.join(VAULT_FILE)
 }
 
-/// Takes the bytes and wipes the caller's copy as it goes out of scope.
+/// Copies into `SecretBytes` and zeroizes the input.
 fn secret(mut bytes: Vec<u8>) -> SecretBytes {
     let secret = SecretBytes::from_slice(&bytes);
     bytes.zeroize();
@@ -145,10 +139,7 @@ fn parse_id(id: &str) -> Result<ItemId> {
         .ok_or_else(not_found)
 }
 
-// ---- Starting, creating, unlocking ----
-
-/// Called once when the process starts: where the vault lives, and the language of the texts
-/// that come from here (`en`, `tr`).
+/// Call once at startup: vault location and message language (`en`, `tr`).
 #[uniffi::export]
 pub fn start(data_dir: String, language: String) {
     keycove_i18n::set(Lang::from_code(&language).unwrap_or(Lang::En));
@@ -175,7 +166,7 @@ pub fn is_unlocked() -> bool {
     with_state(|state| Ok(state.vault.is_some())).unwrap_or(false)
 }
 
-/// The vault's id, to tell whether stored unlock material belongs to this vault.
+/// Tells whether stored unlock material belongs to this vault.
 #[uniffi::export]
 pub fn vault_id() -> Option<String> {
     with_state(|state| {
@@ -192,9 +183,8 @@ pub fn vault_id() -> Option<String> {
     .flatten()
 }
 
-/// Makes a new vault and leaves it unlocked. Returns the Secret Key, to show once and keep.
-/// Refuses a master password under [`NewPasswordRules::master_min_chars`] characters (the
-/// message says so; [`check_new_master_password`] tells the screen before it gets here).
+/// Creates a vault and leaves it unlocked. Returns the Secret Key, to show once. Refuses master
+/// passwords under [`NewPasswordRules::master_min_chars`].
 #[uniffi::export]
 pub fn create_vault(password: Vec<u8>) -> Result<String> {
     let password = secret(password);
@@ -207,9 +197,8 @@ pub fn create_vault(password: Vec<u8>) -> Result<String> {
     })
 }
 
-/// Makes a vault protected by the master password alone — no Secret Key to show or keep. The
-/// master password is then the only thing protecting it, so it must also be at least fair
-/// ([`NewPasswordRules::password_only_min_score`]); a weaker one is refused.
+/// Creates a vault protected by the master password alone, which must then be at least fair
+/// ([`NewPasswordRules::password_only_min_score`]).
 #[uniffi::export]
 pub fn create_vault_password_only(password: Vec<u8>) -> Result<()> {
     let password = secret(password);
@@ -222,8 +211,7 @@ pub fn create_vault_password_only(password: Vec<u8>) -> Result<()> {
     })
 }
 
-/// Whether the vault on this phone is protected by a Secret Key, so the UI knows whether to ask
-/// for one at unlock. False for a password-only vault.
+/// False for a password-only vault.
 #[uniffi::export]
 pub fn vault_needs_secret_key() -> bool {
     with_state(|state| {
@@ -235,21 +223,19 @@ pub fn vault_needs_secret_key() -> bool {
     .unwrap_or(true)
 }
 
-/// Whether the vault in a backup (or sync snapshot) is protected by a Secret Key, so the restore
-/// screen knows whether to ask for one. Readable before the password.
+/// Whether a backup or snapshot needs a Secret Key. Readable before the password.
 #[uniffi::export]
 pub fn backup_needs_secret_key(backup: Vec<u8>) -> bool {
     sync::snapshot_needs_secret_key(&backup).unwrap_or(true)
 }
 
-/// Whether the text is a Secret Key (any case, with or without dashes), normalised.
+/// Normalizes a Secret Key (any case, dashes optional), if it is one.
 #[uniffi::export]
 pub fn normalize_secret_key(text: String) -> Option<String> {
     AccountSecretKey::parse(&text).ok().map(|key| key.to_display().to_string())
 }
 
-/// Sets up this phone from a backup file (or a sync snapshot) of a vault made on another
-/// device, with that vault's master password and Secret Key. Leaves it unlocked.
+/// Sets up this phone from another device's backup or snapshot. Leaves it unlocked.
 #[uniffi::export]
 pub fn join_from_backup(backup: Vec<u8>, password: Vec<u8>, secret_key: String) -> Result<()> {
     let password = secret(password);
@@ -263,8 +249,7 @@ pub fn join_from_backup(backup: Vec<u8>, password: Vec<u8>, secret_key: String) 
     })
 }
 
-/// Sets up this phone from a password-only vault's backup or snapshot, with its master password
-/// and no Secret Key.
+/// [`join_from_backup`] for a password-only vault.
 #[uniffi::export]
 pub fn join_from_backup_password_only(backup: Vec<u8>, password: Vec<u8>) -> Result<()> {
     let password = secret(password);
@@ -277,7 +262,6 @@ pub fn join_from_backup_password_only(backup: Vec<u8>, password: Vec<u8>) -> Res
     })
 }
 
-/// Whether the bytes look like a Keycove backup, before asking for the password.
 #[uniffi::export]
 pub fn is_backup(backup: Vec<u8>) -> bool {
     sync::peek(&backup).is_ok()
@@ -299,7 +283,6 @@ pub fn unlock(password: Vec<u8>, secret_key: String) -> Result<()> {
     })
 }
 
-/// Unlocks a password-only vault, with the master password and no Secret Key.
 #[uniffi::export]
 pub fn unlock_password_only(password: Vec<u8>) -> Result<()> {
     let password = secret(password);
@@ -315,7 +298,7 @@ pub fn unlock_password_only(password: Vec<u8>) -> Result<()> {
     })
 }
 
-/// Unlocks with the vault key kept behind the fingerprint.
+/// Unlocks with the vault key kept behind biometrics.
 #[uniffi::export]
 pub fn unlock_with_key(mut key: Vec<u8>) -> Result<()> {
     let mut bytes: [u8; Key::LEN] = key.as_slice().try_into().map_err(|_| KeycoveError::WrongCredentials)?;
@@ -333,7 +316,7 @@ pub fn unlock_with_key(mut key: Vec<u8>) -> Result<()> {
     })
 }
 
-/// The vault key, to keep behind the fingerprint. Never stored as is.
+/// The vault key, to keep behind biometrics. Never stored as is.
 #[uniffi::export]
 pub fn vault_key() -> Result<Vec<u8>> {
     with_vault(|vault| Ok(vault.export_vault_key().as_bytes().to_vec()))
@@ -349,7 +332,7 @@ pub fn lock() {
     });
 }
 
-/// Removes the vault from this phone (the person confirmed it). Locks first.
+/// Removes the vault from this phone. Locks first.
 #[uniffi::export]
 pub fn delete_vault() -> Result<()> {
     with_state(|state| {
@@ -362,8 +345,7 @@ pub fn delete_vault() -> Result<()> {
     })
 }
 
-/// Whether `password` is the master password, with this phone's Secret Key (ignored by a
-/// password-only vault). Costs one key derivation; changes nothing.
+/// Checks the master password (with this phone's Secret Key, if any). One key derivation.
 #[uniffi::export]
 pub fn check_master_password(password: Vec<u8>, secret_key: String) -> Result<bool> {
     let password = secret(password);
@@ -377,12 +359,9 @@ pub fn check_master_password(password: Vec<u8>, secret_key: String) -> Result<bo
     })
 }
 
-/// Changes the vault's master password after checking the current one. The vault stays open with
-/// the same key; the new header reaches the other devices on the next sync. A two-secret vault
-/// still needs its Secret Key; a password-only vault ignores any key passed. Returns
-/// `WrongCredentials` when the current password (or Secret Key) is wrong, and `Failed` with the
-/// reason when the new one breaks the rules of [`check_new_master_password`]. A vault whose
-/// current password is shorter still unlocks: only new passwords are checked.
+/// Re-wraps the vault key under a new master password; other devices get the header on the next
+/// sync. `WrongCredentials` for a wrong current password or key, `Failed` when the new one breaks
+/// [`check_new_master_password`]. Only new passwords are length-checked.
 #[uniffi::export]
 pub fn change_master_password(current: Vec<u8>, new_password: Vec<u8>, secret_key: String) -> Result<()> {
     let current = secret(current);
@@ -401,14 +380,14 @@ pub fn change_master_password(current: Vec<u8>, new_password: Vec<u8>, secret_ke
     })
 }
 
-/// What a new master or section password must meet, for the screens to show before they ask.
+/// Password rules for the screens to show up front.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct NewPasswordRules {
-    /// Characters (Unicode scalars, not bytes) a new master password needs: 10.
+    /// Unicode scalars, not bytes: 10.
     pub master_min_chars: u32,
-    /// Characters a new section password needs: 8.
+    /// 8.
     pub section_min_chars: u32,
-    /// The lowest [`password_strength`] a password-only vault's master password may have: 2 (fair).
+    /// Minimum [`password_strength`] for a password-only vault: 2 (fair).
     pub password_only_min_score: u8,
 }
 
@@ -421,8 +400,7 @@ pub fn new_password_rules() -> NewPasswordRules {
     }
 }
 
-/// Why a new password is refused: `key` is `too_short`, `too_weak`, `mismatch` or
-/// `same_as_master`; `message` is the sentence to show, in the app's language.
+/// `key` is `too_short`, `too_weak`, `mismatch` or `same_as_master`; `message` is localized.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct PasswordProblemInfo {
     pub key: String,
@@ -435,9 +413,8 @@ impl From<strength::PasswordProblem> for PasswordProblemInfo {
     }
 }
 
-/// The first problem with a new master password and its confirmation, or `None` when it may be
-/// used. `password_only` for a vault without a Secret Key, which also needs a fair one. The
-/// same check [`create_vault`], [`create_vault_password_only`] and [`change_master_password`] make.
+/// First problem with a new master password and its confirmation; `None` when OK. The same check
+/// vault creation and [`change_master_password`] make.
 #[uniffi::export]
 pub fn check_new_master_password(password: Vec<u8>, confirm: Vec<u8>, password_only: bool) -> Option<PasswordProblemInfo> {
     let password = secret(password);
@@ -445,8 +422,7 @@ pub fn check_new_master_password(password: Vec<u8>, confirm: Vec<u8>, password_o
     strength::check_new_master(password.expose(), confirm.expose(), password_only).err().map(Into::into)
 }
 
-/// The first problem with a new section password and its confirmation (the length and the
-/// match; that it differs from the master password is checked when the section is made).
+/// Length and match only; differing from the master password is checked on section creation.
 #[uniffi::export]
 pub fn check_new_section_password(password: Vec<u8>, confirm: Vec<u8>) -> Option<PasswordProblemInfo> {
     let password = secret(password);
@@ -454,14 +430,13 @@ pub fn check_new_section_password(password: Vec<u8>, confirm: Vec<u8>) -> Option
     strength::check_new_section(password.expose(), confirm.expose()).err().map(Into::into)
 }
 
-/// First half of taking over another vault from Google Drive: opens its snapshot with that
-/// vault's master password and Secret Key and builds it next to this one, which stays open and
-/// untouched. Wrong credentials leave nothing behind.
+/// Step 1 of a vault takeover: opens another vault's snapshot with its credentials and stages it.
+/// This vault stays open; wrong credentials leave nothing behind.
 #[uniffi::export]
 pub fn stage_vault_replacement(snapshot: Vec<u8>, password: Vec<u8>, secret_key: String) -> Result<()> {
     let password = secret(password);
     let secret_key = AccountSecretKey::parse(&secret_key).map_err(|_| KeycoveError::WrongCredentials)?;
-    // The key derivation takes a while; the rest of the app keeps the vault meanwhile.
+    // Don't hold the vault during the slow key derivation.
     let path = with_state(|state| Ok(vault_path(state)))?;
     let key = Vault::stage_replacement(&path, &snapshot, &password, &secret_key)?;
     with_state(|state| {
@@ -470,7 +445,7 @@ pub fn stage_vault_replacement(snapshot: Vec<u8>, password: Vec<u8>, secret_key:
     })
 }
 
-/// Second half: closes this vault and opens the staged one in its place, unlocked.
+/// Step 2: closes this vault and opens the staged one, unlocked.
 #[uniffi::export]
 pub fn finish_vault_replacement() -> Result<()> {
     with_state(|state| {
@@ -482,7 +457,6 @@ pub fn finish_vault_replacement() -> Result<()> {
     })
 }
 
-/// Drops a staged vault that will not be used.
 #[uniffi::export]
 pub fn cancel_vault_replacement() {
     let _ = with_state(|state| {
@@ -492,13 +466,11 @@ pub fn cancel_vault_replacement() {
     });
 }
 
-// ---- Items ----
-
-/// One item as lists show it. Holds no secret.
+/// Holds no secret.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct Item {
     pub id: String,
-    /// `login`, `card`, `identity`, `note`, `authenticator`, `wifi`, … (see `kinds()`).
+    /// See `kinds()`.
     pub kind: String,
     pub title: String,
     pub subtitle: String,
@@ -512,32 +484,30 @@ pub struct Item {
     pub created_at: i64,
     pub tags: Vec<String>,
     pub trashed: bool,
-    /// The site's icon: a small PNG, base64, when the item has one.
+    /// Small PNG, base64.
     pub icon: Option<String>,
-    /// The title's hue (0.0 – 1.0) for its letter tile, as on desktop.
+    /// Title hue (0.0–1.0) for its letter tile.
     pub hue: f32,
-    /// A login the browser fills by itself (off only when the person turned it off).
+    /// The browser fills it automatically.
     pub autofill: bool,
-    /// What the list shows of a card: bank, network, kind, colours.
+    /// Bank, network, kind, colours.
     pub card: Option<CardSummary>,
-    /// When a certificate runs out, Unix seconds.
+    /// Unix seconds.
     pub cert_expires: Option<i64>,
-    /// A card's or certificate's expiry: `valid`, `soon`, `expired`.
+    /// `valid`, `soon`, `expired`.
     pub expiry: Option<String>,
-    /// The site a login belongs to (`kick.com` for `id.kick.com`): the lists show a site's logins together.
+    /// Registrable site (`kick.com` for `id.kick.com`), for grouping.
     pub site: Option<String>,
-    /// The login's place among its site's logins, as put in order on the desktop; none comes last.
+    /// User-set order among the site's logins; `None` sorts last.
     pub site_rank: Option<u32>,
-    /// In the archive: kept, but out of the lists, search, autofill and the audit.
+    /// Kept but hidden from lists, search, autofill and the audit.
     pub archived: bool,
-    /// Every how many days it asks to be renewed; `None`: no reminder.
+    /// Renewal reminder interval; `None`: no reminder.
     pub renew_every_days: Option<u32>,
-    /// The colour of its letter tile, `0xRRGGBB` (`keycove_core::tint::tile_color`): the one
-    /// scheme every app draws, the letter in white on it.
+    /// Tile colour `0xRRGGBB` (`keycove_core::tint::tile_color`), letter drawn in white.
     #[uniffi(default = 0)]
     pub tile_color: u32,
-    /// The letter on its tile (`keycove_core::listing::initial`): the title's first letter or
-    /// digit, upper case. `None` when it has none: each place shows its own fallback.
+    /// Tile letter (`keycove_core::listing::initial`); `None` when the title has none.
     #[uniffi(default = None)]
     pub initial: Option<String>,
 }
@@ -545,15 +515,14 @@ pub struct Item {
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct CardSummary {
     pub issuer: Option<String>,
-    /// The network's name as stored: `Visa`, `American Express`, `Mir`.
+    /// As stored: `Visa`, `American Express`, `Mir`.
     pub network: Option<String>,
-    /// The same network as a key that never changes, for drawing its mark: `visa`,
-    /// `mastercard`, `amex`, `troy`, `discover`, `diners`, `jcb`, `unionpay`, `maestro`, `mir`,
-    /// `rupay`, `elo`. `None` when there is no network or Keycove doesn't know it.
+    /// Stable key for the network mark: `visa`, `mastercard`, `amex`, `troy`, `discover`, `diners`,
+    /// `jcb`, `unionpay`, `maestro`, `mir`, `rupay`, `elo`. `None` when absent or unknown.
     pub network_key: Option<String>,
-    /// `credit`, `debit`, `prepaid`, `charge` (the person's correction included).
+    /// `credit`, `debit`, `prepaid`, `charge` (user override included).
     pub kind: Option<String>,
-    /// `None` for cards saved before Keycove kept it.
+    /// `None` for cards saved before this was stored.
     pub virtual_card: Option<bool>,
     pub colors: tools::CardColors,
 }
@@ -645,21 +614,19 @@ fn listed(trashed: bool) -> Result<Vec<Item>> {
     })
 }
 
-/// Every item that is not in the trash and not in a locked protected section, by title. Archived
-/// ones are among them ([`Item::archived`]): the lists leave them out, the archive shows them.
+/// Items outside the trash and locked sections, by title. Includes archived ones ([`Item::archived`]).
 #[uniffi::export]
 pub fn items() -> Result<Vec<Item>> {
     listed(false)
 }
 
-/// The items in the trash (not in a locked protected section), by title.
+/// Trashed items (outside locked sections), by title.
 #[uniffi::export]
 pub fn trashed_items() -> Result<Vec<Item>> {
     listed(true)
 }
 
-/// Every tag the items outside the trash and the archive use, and every tag made on its own
-/// (`organize::create_tag`), each once, by name.
+/// Tags used outside trash and archive plus standalone tags, unique, by name.
 #[uniffi::export]
 pub fn tags() -> Result<Vec<String>> {
     with_vault(|vault| Ok(keycove_core::organize::vault_tags(vault)))
@@ -667,37 +634,29 @@ pub fn tags() -> Result<Vec<String>> {
 
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct Field {
-    /// Stable within an item: `username`, `password`, `notes`, `card.number`, `value.host`,
-    /// `field.0`, `url.0`, `connection`, `cert.names`, …
+    /// Stable within an item: `username`, `card.number`, `value.host`, `field.0`, `url.0`, …
     pub key: String,
     pub label: String,
-    /// What a copy button copies.
     pub value: String,
-    /// What to show when revealed, when it differs from the value: a choice's label, a PEM's
-    /// summary, a long key's two ends. Otherwise the value.
+    /// Shown when revealed, if different: a choice's label, a PEM summary, a long key's two ends.
     pub display: String,
-    /// Hidden until revealed.
     pub hidden: bool,
     /// `text`, `password`, `url`, `multiline`, `email`, `phone`, `mono`, `secret_block`,
-    /// `lines` (one copyable entry a line), `choice`, `pem`, `qr` (show as a QR code).
+    /// `lines` (one copyable entry per line), `choice`, `pem`, `qr`.
     pub style: String,
-    /// In the fixed-width font.
     pub mono: bool,
-    /// Has a copy button.
     pub copyable: bool,
-    /// 1: the item's own values; 2: addresses and notes, in a group below.
+    /// 1: the item's own values; 2: addresses and notes.
     pub group: u8,
-    /// The part of the view it goes in, in this order: `values` (then the one-time code, backup
-    /// codes and password history), `fields` (the person's own), `addresses` (then the app
-    /// links), `notes`. The first two make group 1, the last two group 2.
+    /// In order: `values` (then TOTP, backup codes, history), `fields`, `addresses` (then app
+    /// links), `notes`. The first two are group 1.
     pub panel: String,
-    /// Masked until revealed, and cleared from the clipboard after a copy (only these are).
+    /// Masked until revealed and cleared from the clipboard after a copy.
     pub secret: bool,
-    /// What tapping it opens: `https://…` (an address), `mailto:…`, `tel:…` (only `+0-9*#,;`),
-    /// `ssh://user@host:port` / `sftp://…` / `telnet://…` (a server's connection).
+    /// `https://…`, `mailto:…`, `tel:…` (only `+0-9*#,;`), `ssh://user@host:port`, `sftp://…`,
+    /// `telnet://…`.
     pub action_uri: Option<String>,
-    /// The file name to save it under: `privkey.pem`, `fullchain.pem` (save
-    /// [`ItemFull::fullchain`] under it), a JSON key's own name.
+    /// Save-as name: `privkey.pem`, `fullchain.pem` (save [`ItemFull::fullchain`]), a JSON key's name.
     pub save_as: Option<String>,
 }
 
@@ -707,7 +666,7 @@ pub struct ItemDetail {
     pub username: String,
     pub password: String,
     pub notes: String,
-    /// Everything to show, in order, without the empty ones.
+    /// Non-empty fields in display order.
     pub fields: Vec<Field>,
 }
 
@@ -732,12 +691,10 @@ pub fn item_detail(id: String) -> Result<ItemDetail> {
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct TotpCode {
     pub code: String,
-    /// Seconds until it changes.
     pub remaining: u32,
     pub period: u32,
 }
 
-/// The item's current one-time code, if it has one.
 #[uniffi::export]
 pub fn totp_code(id: String) -> Result<Option<TotpCode>> {
     let id = parse_id(&id)?;
@@ -753,20 +710,19 @@ pub fn totp_code(id: String) -> Result<Option<TotpCode>> {
     })
 }
 
-/// One authenticator for a watch: what it shows, and the `otpauth://` URI the watch makes its
-/// codes from by itself (the secret leaves the phone only to the paired watch).
+/// An authenticator for a watch. The watch computes codes from `uri`; the secret goes only to the
+/// paired watch.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct WatchCode {
     pub id: String,
     pub title: String,
-    /// The account (username) under the title; may be empty.
+    /// May be empty.
     pub account: String,
     pub uri: String,
-    /// The site's icon, as on [`Item::icon`]: a small image, base64, when the item has one.
+    /// Small image, base64.
     pub icon: Option<String>,
-    /// The code's settings, read from `uri` once here so the watches need not parse it: the
-    /// secret as clean base32 (upper case, no spaces or padding), `SHA1`/`SHA256`/`SHA512`, 6–10
-    /// digits, a period of 1–3600 s.
+    /// Parsed from `uri` so watches needn't: base32 secret (upper case, no padding),
+    /// `SHA1`/`SHA256`/`SHA512`, 6–10 digits, period 1–3600 s.
     #[uniffi(default = "")]
     pub secret: String,
     #[uniffi(default = "SHA1")]
@@ -775,23 +731,20 @@ pub struct WatchCode {
     pub digits: u8,
     #[uniffi(default = 30)]
     pub period: u32,
-    /// The letter on its tile when it has no icon (`keycove_core::listing::initial`); empty when
-    /// the title has none (show "?").
+    /// Tile letter (`keycove_core::listing::initial`); empty when none (show "?").
     #[uniffi(default = "")]
     pub initial: String,
-    /// Its tile colour, `0xRRGGBB` (`keycove_core::tint::tile_color`), as on the phone.
+    /// Tile colour `0xRRGGBB` (`keycove_core::tint::tile_color`).
     #[uniffi(default = 0)]
     pub color: u32,
-    /// How its icon sits in its circle (`inset`, `light`, `full`: `site_icon_look`); empty
-    /// without an icon.
+    /// `inset`, `light` or `full` (`site_icon_look`); empty without an icon.
     #[uniffi(default = "")]
     pub look: String,
 }
 
-/// Every item with a one-time code, not trashed and not in a locked section, by title. Only codes
-/// the core can work out go: the link is checked as the watches will read it (6–10 digits, a
-/// period of 1–3600 s, SHA-1/256/512, a valid secret), so a watch never shows a wrong code for
-/// a link it would read differently.
+/// Items with a TOTP, outside trash and locked sections, by title. Only links the watches parse
+/// the same way are included (6–10 digits, period 1–3600 s, SHA-1/256/512, valid secret), so a
+/// watch never shows a wrong code.
 #[uniffi::export]
 pub fn watch_codes() -> Result<Vec<WatchCode>> {
     with_vault(|vault| watch_codes_in(vault))
@@ -811,7 +764,7 @@ fn watch_codes_in(vault: &UnlockedVault) -> Result<Vec<WatchCode>> {
     for (id, kind, title, account, icon) in ids {
         if let Some(totp) = vault.details(id)?.totp {
             let uri = totp.to_uri();
-            // As the watches will read it: only a link that reads back and makes a code goes.
+            // Skip links that don't round-trip to a code.
             let Ok(read) = Totp::from_uri(&uri) else { continue };
             if read.code_at(0).is_ok() {
                 codes.push(WatchCode {
@@ -846,7 +799,7 @@ fn watch_code_json(code: &WatchCode) -> serde_json::Value {
         "algorithm": code.algorithm,
         "digits": code.digits,
         "period": code.period,
-        // What the watch draws, the same as the phone: older builds ignore them.
+        // Older builds ignore these.
         "initial": code.initial,
         "color": code.color,
         "look": code.look,
@@ -865,51 +818,43 @@ fn payload_json(codes: &[WatchCode], accent: Option<u32>) -> String {
     payload.to_string()
 }
 
-/// The codes as Android's Wear app reads them: a JSON array of `{id, title, account, uri, secret,
-/// algorithm, digits, period, initial, color, look}` (the icons go apart). Older Wear builds read
-/// `uri` and ignore the rest. Prefer [`watch_bundle`].
+/// Wear OS payload: JSON array of `{id, title, account, uri, secret, algorithm, digits, period,
+/// initial, color, look}`, icons separate. Prefer [`watch_bundle`].
 #[uniffi::export]
 pub fn watch_codes_json() -> Result<String> {
     Ok(codes_json(&watch_codes()?))
 }
 
-/// What the iPhone puts in the watch's application context under `payload`: `{"codes": [...],
-/// "accent": 0xRRGGBB}` (the accent left out when `None`), the codes as in [`watch_codes_json`].
-/// Prefer [`watch_bundle`].
+/// Apple Watch application context `payload`: `{"codes": [...], "accent": 0xRRGGBB}` (accent
+/// omitted when `None`). Prefer [`watch_bundle`].
 #[uniffi::export]
 pub fn watch_payload(accent: Option<u32>) -> Result<String> {
     Ok(payload_json(&watch_codes()?, accent))
 }
 
-/// Everything a watch gets, from one read of the vault: the same for the Apple Watch and Wear OS.
+/// Everything both watches get, from one vault read.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct WatchBundle {
-    /// The codes, for anything else the app does with them.
     pub codes: Vec<WatchCode>,
-    /// The codes as Wear reads them ([`watch_codes_json`]'s array).
+    /// [`watch_codes_json`]'s array.
     pub codes_json: String,
-    /// The Apple Watch's `payload` ([`watch_payload`]'s object, with the accent).
+    /// [`watch_payload`]'s object, with the accent.
     pub payload: String,
-    /// Item id → its icon as a PNG of at most `icon_side` px, base64; within `icon_budget` bytes in
-    /// all (the codes past it show their letter).
+    /// Item id → base64 PNG of at most `icon_side` px; `icon_budget` bytes in total, the rest show
+    /// their letter.
     pub icons: std::collections::HashMap<String, String>,
-    /// Item id → how that icon sits in its circle (`inset`, `light`, `full`).
+    /// Item id → `inset`, `light` or `full`.
     pub looks: std::collections::HashMap<String, String>,
-    /// The icons as Wear's messages, each under `part_bytes`: JSON `{"set", "part", "parts",
-    /// "icons": {id: base64}, "looks": {id: look}, "accent": 0xRRGGBB}` (older Wear builds read
-    /// the first four). Always at least one part, so the accent goes even without icons.
+    /// Wear messages under `part_bytes` each: JSON `{"set", "part", "parts", "icons", "looks",
+    /// "accent"}`. Always at least one part so the accent is sent without icons.
     pub parts: Vec<Vec<u8>>,
-    /// A hash of the icons, their looks and the accent (16 hex digits): send the parts again only
-    /// when it changed.
+    /// Hash of icons, looks and accent (16 hex digits): resend parts only when it changes.
     pub set: String,
 }
 
-/// What both watches get, in one vault read ([`WatchBundle`]). `accent`: the app's accent
-/// `0xRRGGBB` (both watches draw it now). `icon_side`: the icons' size in px (48).
-/// `icon_budget`: the most base64 bytes the icons may take in all, 0 for no limit (iOS: 48 KiB,
-/// the application context stays small). `part_bytes`: the most bytes of one Wear message, 0 for
-/// one message (Android: 80 000, under the Data Layer's 100 KB). Fails `Locked` while locked:
-/// the watch keeps what it has.
+/// `icon_side`: px (48). `icon_budget`: total base64 bytes, 0 = no limit (iOS: 48 KiB to keep the
+/// application context small). `part_bytes`: max bytes per Wear message, 0 = one message
+/// (Android: 80 000, under the Data Layer's 100 KB). Fails `Locked`: the watch keeps what it has.
 #[uniffi::export]
 pub fn watch_bundle(accent: Option<u32>, icon_side: u32, icon_budget: u32, part_bytes: u32) -> Result<WatchBundle> {
     use base64::Engine;
@@ -917,7 +862,7 @@ pub fn watch_bundle(accent: Option<u32>, icon_side: u32, icon_budget: u32, part_
     let codes = with_vault(|vault| watch_codes_in(vault))?;
     let mut icons = std::collections::HashMap::new();
     let mut looks = std::collections::HashMap::new();
-    // In the codes' order, so the budget keeps the first ones.
+    // Codes' order, so the budget keeps the first ones.
     let mut kept: Vec<(String, String, String)> = Vec::new();
     let mut total = 0usize;
     for code in &codes {
@@ -939,7 +884,7 @@ pub fn watch_bundle(accent: Option<u32>, icon_side: u32, icon_budget: u32, part_
     hash.update(format!("accent={accent:?}").as_bytes());
     let set: String = hash.finalize().iter().take(8).map(|byte| format!("{byte:02x}")).collect();
 
-    // The icons split into messages under `part_bytes` (room kept for the wrapping).
+    // Leave room for the message wrapper.
     let limit = if part_bytes == 0 { usize::MAX } else { (part_bytes as usize).saturating_sub(300).max(1) };
     let mut groups: Vec<Vec<&(String, String, String)>> = vec![Vec::new()];
     let mut size = 0usize;
@@ -973,11 +918,11 @@ pub fn watch_bundle(accent: Option<u32>, icon_side: u32, icon_budget: u32, part_
 pub struct Credentials {
     pub username: String,
     pub password: String,
-    /// The current one-time code, to copy after filling.
+    /// Current TOTP, to copy after filling.
     pub totp: Option<String>,
 }
 
-/// What to fill for a login. `mark_used` records the use, so it comes first next time.
+/// Credentials to fill. `mark_used` ranks the login first next time.
 #[uniffi::export]
 pub fn credentials(id: String, mark_used: bool) -> Result<Credentials> {
     let id = parse_id(&id)?;
@@ -995,12 +940,9 @@ pub fn credentials(id: String, mark_used: bool) -> Result<Credentials> {
     })
 }
 
-/// The logins for a web page or an app, best first: the core's ranking, the same the desktop's
-/// browser extension uses (the login linked to the app; then the logins saved for the page, the
-/// narrowest address first; then the order the person put the site's logins in, the one used
-/// last, favourites). `web_domain` may be a bare host (`m.example.com`, taken as https) or the
-/// page's whole address: pass the address when the scheme is known, so a login saved for https
-/// is never offered on an http page. A login the browser may not fill by itself is still listed.
+/// Logins for a page or app, best first (the core ranking shared with the extension).
+/// `web_domain` may be a bare host (taken as https) or a full URL: pass the URL when the scheme is
+/// known so https-only logins are never offered on http.
 #[uniffi::export]
 pub fn find_logins(web_domain: Option<String>, package_name: Option<String>) -> Result<Vec<Item>> {
     matching::ranked(keycove_core::matching::Want::Logins, web_domain.as_deref(), package_name.as_deref())
@@ -1013,13 +955,13 @@ pub struct LoginInput {
     pub title: String,
     pub username: String,
     pub password: String,
-    /// Web address; a bare domain is made `https://`.
+    /// A bare domain gets `https://`.
     pub url: Option<String>,
-    /// The Android app it is used in, and that app's name.
+    /// Android package the login is used in.
     pub package_name: Option<String>,
     pub app_name: Option<String>,
     pub notes: Option<String>,
-    /// A base32 secret or an `otpauth://` link; empty removes it, `None` keeps it.
+    /// Base32 or `otpauth://`; empty removes it, `None` keeps it.
     pub totp: Option<String>,
 }
 
@@ -1032,8 +974,7 @@ fn web_address(url: &str) -> String {
     }
 }
 
-/// Adds or changes a login. Returns its id. Kept for the apps' older save screens; a sign-in
-/// the autofill saw goes through [`save_offer`] and [`save_captured`] instead.
+/// Adds or updates a login; returns its id. For older save screens; captures use [`save_offer`].
 #[uniffi::export]
 pub fn save_login(input: LoginInput) -> Result<String> {
     let totp = match input.totp.as_deref().map(str::trim) {
@@ -1083,7 +1024,7 @@ pub fn save_login(input: LoginInput) -> Result<String> {
         }
         let old_password = details.password.as_ref().map(|password| password.expose().to_owned()).unwrap_or_default();
         if !old_password.is_empty() && old_password != input.password {
-            // Oldest first, newest last, as the editor and "save this login?" keep it.
+            // Oldest first, as the editor keeps it.
             details.password_history.push(keycove_core::model::PastPassword {
                 password: SecretString::new(&old_password),
                 replaced_at: keycove_core::now_ms(),
@@ -1110,15 +1051,14 @@ pub fn save_login(input: LoginInput) -> Result<String> {
     })
 }
 
-/// Moves an item to the trash (other devices can still restore it).
+/// Restorable on other devices.
 #[uniffi::export]
 pub fn trash_item(id: String) -> Result<()> {
     let id = parse_id(&id)?;
     with_vault(|vault| Ok(vault.edit_overview(id, |overview| overview.trashed = true)?))
 }
 
-/// Moves these items to the trash at once (a whole category). Items already there are left
-/// alone. [`organize::bulk_apply`] with `trash` also says how many moved.
+/// Trashes several items; already trashed ones are skipped. See [`organize::bulk_apply`] for a count.
 #[uniffi::export]
 pub fn trash_items(ids: Vec<String>) -> Result<()> {
     organize::bulk_apply(ids, "trash".into(), None).map(|_| ())
@@ -1130,8 +1070,8 @@ pub fn set_favorite(id: String, favorite: bool) -> Result<()> {
     with_vault(|vault| Ok(vault.edit_overview(id, |overview| overview.favorite = favorite)?))
 }
 
-/// Puts a site's logins in this order (a sort or a drag): the first is shown first, here, in the
-/// AutoFill list, the desktop app and the browser extension. Synced; the items' edit time stays.
+/// Orders a site's logins (sort or drag); used by autofill, desktop and the extension. Synced
+/// without bumping edit times.
 #[uniffi::export]
 pub fn set_site_order(ids: Vec<String>) -> Result<()> {
     let ids = ids.iter().map(|id| parse_id(id)).collect::<Result<Vec<_>>>()?;
@@ -1146,48 +1086,42 @@ pub fn set_site_order(ids: Vec<String>) -> Result<()> {
     })
 }
 
-/// Takes an item out of the trash.
 #[uniffi::export]
 pub fn restore_item(id: String) -> Result<()> {
     let id = parse_id(&id)?;
     with_vault(|vault| Ok(vault.edit_overview(id, |overview| overview.trashed = false)?))
 }
 
-/// Removes an item for good, on every device that syncs (ask first).
+/// Deletes for good on every synced device.
 #[uniffi::export]
 pub fn delete_item(id: String) -> Result<()> {
     let id = parse_id(&id)?;
     with_vault(|vault| Ok(vault.delete(id)?))
 }
 
-/// Removes every item in the trash for good (not those of a locked protected section). Returns
-/// how many went.
+/// Empties the trash (not locked sections). Returns how many were removed.
 #[uniffi::export]
 pub fn empty_trash() -> Result<u32> {
     with_vault(|vault| Ok(vault.empty_trash()? as u32))
 }
 
-/// Records that the item was just used (a value copied, a login filled), so it comes first in
-/// "recent". Call it on every copy. Quiet: the item's "last changed" time stays; it syncs as any
-/// change does.
+/// Records a use (copy or fill) for "recent". Call on every copy. Doesn't bump "last changed",
+/// but syncs.
 #[uniffi::export]
 pub fn record_use(id: String) -> Result<()> {
     let id = parse_id(&id)?;
     with_vault(|vault| Ok(vault.record_use(id)?))
 }
 
-/// The same as [`record_use`] (its older name).
+/// Older name of [`record_use`].
 #[uniffi::export]
 pub fn mark_used(id: String) -> Result<()> {
     record_use(id)
 }
 
-/// Remembers that login `id` is used in app `app_id` on `platform` (`android` or `ios`), named
-/// `name` (the app's label): the person just filled that app with it, so next time it fits by the
-/// link instead of a guess from the package's words. Quiet like [`record_use`]: a new revision
-/// that syncs; the item's "last changed" stays. Returns `false` (nothing changed) for a blank
-/// `app_id`, an item that is not a login, or one already linked to the app (any case, trimmed).
-/// No sync is scheduled (the app does when it returns `true`).
+/// Links login `id` to app `app_id` on `platform` (`android`/`ios`) after a fill, so it matches by
+/// link next time. Quiet like [`record_use`]. Returns false for a blank id, a non-login, or an
+/// existing link (any case). The caller schedules sync on `true`.
 #[uniffi::export]
 pub fn link_app(id: String, platform: String, app_id: String, name: String) -> Result<bool> {
     let platform = catalog::platform_of(&platform.trim().to_ascii_lowercase())
@@ -1198,7 +1132,7 @@ pub fn link_app(id: String, platform: String, app_id: String, name: String) -> R
     })
 }
 
-/// Marks a two-factor backup code used (or not used again). Returns when it was marked, ms.
+/// Marks a backup code used or unused. Returns the mark time, ms.
 #[uniffi::export]
 pub fn set_backup_code_used(id: String, index: u32, used: bool) -> Result<Option<i64>> {
     let id = parse_id(&id)?;
@@ -1217,9 +1151,7 @@ pub fn set_backup_code_used(id: String, index: u32, used: bool) -> Result<Option
     })
 }
 
-// ---- Backups and sync ----
-
-/// The whole vault sealed, for a backup file or another device.
+/// The whole vault sealed, for a backup or another device.
 #[uniffi::export]
 pub fn export_backup() -> Result<Vec<u8>> {
     with_vault(|vault| Ok(vault.export_snapshot()?))
@@ -1233,7 +1165,7 @@ pub struct MergeSummary {
     pub password_changed: bool,
 }
 
-/// Brings in what another device changed, from its backup or sync file.
+/// Merges another device's backup or sync file.
 #[uniffi::export]
 pub fn merge_backup(backup: Vec<u8>) -> Result<MergeSummary> {
     with_vault(|vault| {
@@ -1247,39 +1179,35 @@ pub fn merge_backup(backup: Vec<u8>) -> Result<MergeSummary> {
     })
 }
 
-/// This phone's id in sync, as hex: its snapshot on Drive is `kc-<vault id>-<device id>.kcsnap`.
+/// Hex device id; its snapshot is `kc-<vault id>-<device id>.kcsnap`.
 #[uniffi::export]
 pub fn device_id() -> Result<String> {
     with_vault(|vault| Ok(vault.device_id()?.to_hex()))
 }
 
-/// Changes whenever something a snapshot carries changes, to skip uploads with nothing new.
+/// Changes whenever snapshot content changes, to skip empty uploads.
 #[uniffi::export]
 pub fn sync_fingerprint() -> Result<Vec<u8>> {
     with_vault(|vault| Ok(vault.sync_fingerprint().to_vec()))
 }
 
-/// The vault a snapshot belongs to, before asking for its password.
+/// Vault id of a snapshot, readable before the password.
 #[uniffi::export]
 pub fn snapshot_vault_id(snapshot: Vec<u8>) -> Option<String> {
     sync::peek(&snapshot).ok().map(|info| info.vault_id.to_string())
 }
 
-/// Seals what the vault's devices share besides the items (the look, its picture) under a label.
+/// Seals non-item shared data (look, picture) under a label for the vault's devices.
 #[uniffi::export]
 pub fn seal_shared(label: String, plain: Vec<u8>) -> Result<Vec<u8>> {
     with_vault(|vault| Ok(vault.seal_shared(&label, &plain)?))
 }
 
-/// Opens what [`seal_shared`] sealed under the same label, on any device of the vault.
 #[uniffi::export]
 pub fn open_shared(label: String, sealed: Vec<u8>) -> Result<Vec<u8>> {
     with_vault(|vault| Ok(vault.open_shared(&label, &sealed)?.expose().to_vec()))
 }
 
-// ---- Tools ----
-
-/// A new random password.
 #[uniffi::export]
 pub fn generate_password(length: u32, digits: bool, symbols: bool) -> Result<String> {
     let rules = PasswordRules {
@@ -1297,20 +1225,19 @@ pub fn password_strength(password: String) -> u8 {
     strength::estimate(&password).strength as u8
 }
 
-/// A display name for a site: `accounts.google.com` → `Google`.
+/// Display name for a site: `accounts.google.com` → `Google`.
 #[uniffi::export]
 pub fn site_name(url: String) -> String {
     core_site_name(&url)
 }
 
-/// The host of an address as every screen shows it: lowercased, without `www.`, port or
-/// credentials (`https://WWW.Example.com:8443/x` → `example.com`); empty when there is none.
+/// Host as screens show it: lowercase, no `www.`, port or credentials; empty when none.
 #[uniffi::export]
 pub fn host_of(url: String) -> String {
     keycove_core::model::host_of(&url)
 }
 
-/// The part of a host that one owner controls: `accounts.google.com` → `google.com`.
+/// Registrable domain: `accounts.google.com` → `google.com`.
 #[uniffi::export]
 pub fn site_domain(url: String) -> String {
     registrable_domain(&url)

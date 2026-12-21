@@ -1,4 +1,4 @@
-//! The SSH agent's settings: on or off, whether it got the pipe, and how to point git at it.
+//! SSH agent settings page.
 
 use keycove_i18n::{t, tr};
 use super::VaultView;
@@ -11,19 +11,17 @@ use crate::theme::rgb;
 use crate::theme::px;
 use std::time::Duration;
 
-/// What to run or write once so ssh and Git use the agent.
 fn setup_text() -> String {
     if cfg!(windows) {
         "git config --global core.sshCommand C:/Windows/System32/OpenSSH/ssh.exe".into()
     } else {
-        // ~/.ssh/config: the first value found wins, so these lines go at the top.
+        // ~/.ssh/config: first value wins, so these lines go at the top.
         format!("Host *\n  IdentityAgent \"{}\"", ssh_agent::address().unwrap_or_default())
     }
 }
 
 impl VaultView {
     pub(super) fn render_ssh_agent(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        // Hidden with the SSH keys themselves.
         if keycove_core::look::kind_hidden(Some(&self.settings.hidden_nav), keycove_core::model::ItemKind::SshKey) {
             return None;
         }
@@ -72,7 +70,6 @@ impl VaultView {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.set_setting(cx, |settings| settings.ssh_agent = !on);
                         ssh_agent::set_running(!on);
-                        // The pipe is taken or not within a second or so.
                         cx.spawn(async move |this, cx| {
                             for _ in 0..3 {
                                 cx.background_executor().timer(Duration::from_millis(700)).await;

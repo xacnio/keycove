@@ -1,12 +1,10 @@
 import SwiftUI
 import UIKit
 
-// A thumb on the right edge of a long list, to grab and drag straight to any part of it (the system's scroll bar can be
-// dragged only after holding it, which nobody knows). It shows while the list scrolls and fades once it rests.
+// Draggable list thumb: the system scroll indicator only drags after a long press.
 
 extension View {
-    /// A draggable thumb over the right edge of the list or scroll view this is put on; only for a list a few screens long.
-    /// `token` changes when the list is replaced by another (a search), so the thumb finds the new one.
+    /// Adds the thumb to long lists. Change `token` when the list is replaced (e.g. by a search).
     func scrollThumb<Token: Hashable>(_ token: Token) -> some View {
         overlay(alignment: .trailing) {
             ScrollThumb(token: AnyHashable(token)).frame(width: 30)
@@ -35,8 +33,8 @@ private struct ScrollThumb: UIViewRepresentable {
     }
 }
 
-/// The thumb, all in UIKit: it follows the scroll view's offset by key-value observing, so scrolling asks nothing of
-/// SwiftUI. Touches pass through everywhere but on the thumb while it shows.
+/// Pure UIKit: follows contentOffset via KVO so scrolling never touches SwiftUI.
+/// Touches pass through except on the visible thumb.
 final class ScrollThumbView: UIView {
     var token: AnyHashable?
     var accent: UIColor = .white {
@@ -51,14 +49,13 @@ final class ScrollThumbView: UIView {
     private var grab: CGFloat = 0
     private var hideTimer: Timer?
     private var attempts = 0
-    /// Whether the list shown now had its thumb flashed when it opened.
     private var flashed = false
     private let feedback = UIImpactFeedbackGenerator(style: .light)
 
     private static let knobHeight: CGFloat = 52
     private static let restWidth: CGFloat = 6
     private static let dragWidth: CGFloat = 10
-    /// A list this many screens long gets the thumb.
+    /// Minimum list length, in screens.
     private static let longScreens: CGFloat = 3
     private static let restColor = UIColor(white: 1, alpha: 0.55)
 
@@ -105,7 +102,7 @@ final class ScrollThumbView: UIView {
     private func find() {
         guard window != nil else { return }
         guard let found = Self.scrollView(near: self) else {
-            // The list's own view may come a moment later.
+            // The list view may appear a moment later.
             attempts += 1
             if attempts < 5 {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.find() }
@@ -137,7 +134,7 @@ final class ScrollThumbView: UIView {
         shown = false
     }
 
-    /// The largest vertical scroll view near this one: under the nearest view above it that has one, up to its screen.
+    /// Largest vertical scroll view under the nearest ancestor that has one, up to the screen.
     private static func scrollView(near view: UIView) -> UIScrollView? {
         var skip: UIView = view
         var level = view.superview
@@ -155,14 +152,14 @@ final class ScrollThumbView: UIView {
                             bestArea = area
                         }
                     }
-                    // A scroll view inside a list's row is never the list.
+                    // A scroll view inside a row is never the list.
                     return
                 }
                 for sub in candidate.subviews { visit(sub, depth: depth + 1) }
             }
             visit(current, depth: 0)
             if let best { return best }
-            // Not past the screen: another column's list is not this one's.
+            // Stop at the screen so another column's list isn't picked.
             if current.next is UIViewController { return nil }
             skip = current
             level = current.superview
@@ -177,7 +174,6 @@ final class ScrollThumbView: UIView {
         return scroll.contentSize.height > scroll.bounds.height * Self.longScreens
     }
 
-    /// The offsets the list can rest at.
     private var range: (low: CGFloat, high: CGFloat) {
         guard let scroll else { return (0, 0) }
         let insets = scroll.adjustedContentInset
@@ -185,7 +181,7 @@ final class ScrollThumbView: UIView {
         return (low, max(low, scroll.contentSize.height + insets.bottom - scroll.bounds.height))
     }
 
-    /// Where the thumb runs, in this view: the part of the list that isn't under a bar.
+    /// Excludes the areas under bars.
     private var track: CGRect? {
         guard let scroll else { return nil }
         let insets = scroll.adjustedContentInset
@@ -203,12 +199,12 @@ final class ScrollThumbView: UIView {
     private func sized() {
         guard let scroll else { return }
         let long = isLong
-        // The system's bar would be a second one.
+        // Hide the system indicator so there aren't two.
         if scroll.showsVerticalScrollIndicator == long { scroll.showsVerticalScrollIndicator = !long }
         if !long {
             hide(animated: false)
         } else if !flashed && !shown && !dragging {
-            // A long list shows its thumb for a moment when it opens, so it is found.
+            // Flash once on open so the thumb is discoverable.
             flashed = true
             show()
             scheduleHide(after: 1.6)
@@ -296,17 +292,14 @@ final class ScrollThumbView: UIView {
         }
     }
 
-    // The thumb follows the finger on every touch, but the list moves at most once a frame (a display link applies the
-    // newest position), and less often while the jump is long: each jump of a screen or more makes the list build a
-    // screenful of new rows, which an older iPhone can't do many times a second. On release it lands exactly.
+    // The list moves at most once a frame, less often for long jumps: each screen-sized jump
+    // lays out a screenful of rows, too slow on older iPhones. Release lands exactly.
 
-    /// While a thumb is dragged (the live codes hold their per-second redraw meanwhile).
+    /// Live codes pause their per-second redraw while true.
     private(set) static var anyDragging = false
     private var link: CADisplayLink?
-    /// The share of the list the finger asks for, not applied yet.
     private var pending: CGFloat?
     private var lastJump: CFTimeInterval = 0
-    /// Long jumps at most this often.
     private static let jumpInterval: CFTimeInterval = 1.0 / 16
 
     func beginDrag(at y: CGFloat) {
@@ -314,7 +307,7 @@ final class ScrollThumbView: UIView {
         dragging = true
         Self.anyDragging = true
         hideTimer?.invalidate()
-        // Stops a fling where it is.
+        // Stops a fling.
         scroll.setContentOffset(scroll.contentOffset, animated: false)
         grab = min(max(y - knob.frame.minY, 0), Self.knobHeight)
         feedback.impactOccurred()
@@ -345,7 +338,7 @@ final class ScrollThumbView: UIView {
             var (low, high) = range
             scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: low + fraction * (high - low)), animated: false)
             if fraction >= 0.999 {
-                // A long list measures its rows as they come: once there, its true end.
+                // Rows are measured lazily; lay out to get the true end.
                 scroll.layoutIfNeeded()
                 (low, high) = range
                 scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: high), animated: false)
@@ -372,7 +365,7 @@ final class ScrollThumbView: UIView {
     }
 }
 
-/// Holds the thumb weakly, so its display link doesn't keep it alive.
+/// Weak holder so the display link doesn't retain the thumb.
 private final class DisplayLinkProxy: NSObject {
     weak var thumb: ScrollThumbView?
 

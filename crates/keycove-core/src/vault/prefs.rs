@@ -1,43 +1,8 @@
-//! Settings the vault keeps for all its devices besides the items, synced with them: the sites
-//! never to offer saving a login for (see [`crate::capture`]), and the password generator's
-//! history with how long it keeps a password ([`UnlockedVault::generator_history`]), and the
-//! generator's templates ([`UnlockedVault::generator_templates`]), and the icons the person chose
-//! for tags ([`UnlockedVault::tag_icons`]) and the colours of those icons
-//! ([`UnlockedVault::tag_colors`]), and the tags made without items
-//! ([`UnlockedVault::create_tag`]), and the Android apps Keycove stays out of
-//! ([`UnlockedVault::excluded_apps`]), and the order the person put each tag's items in
-//! ([`UnlockedVault::tag_order`]) and the Favorites list in ([`UnlockedVault::favorites_order`]).
+//! Synced vault-wide settings (never-save sites, generator history and templates, tag icons,
+//! colours, orders and made tags, excluded apps), sealed in `meta.prefs` and merged per entry.
 //!
-//! Stored sealed by the vault key in the vault file (`meta`, key `prefs`, JSON). Each entry
-//! carries whether it is on and when that was set, so merging two devices' copies goes entry by
-//! entry ([`VaultPrefs::merge`]): sites added on two devices both stay, and a removal stays
-//! removed (its entry is kept, off) unless the site was added again later. The history goes the
-//! same way, password by password: a removal beats the password, and both drop once older than
-//! the history keeps them ([`VaultPrefs::prune_generated`]). Templates too, each as a whole: the
-//! later change wins, a deletion at the same time; they never expire. Tag icons go tag by tag: the
-//! later change wins, and a removal stays (an empty icon) for [`TAG_ICON_REMOVALS_KEPT_MS`]. Tag
-//! colours go the same way, tag by tag, apart from the icons (a removal kept for
-//! [`TAG_COLOR_REMOVALS_KEPT_MS`]). Tags
-//! made without items ([`UnlockedVault::create_tag`]) go the same way, tag by tag, a deletion
-//! kept for [`MADE_TAG_REMOVALS_KEPT_MS`]. Excluded apps go app by app, the three switches of an
-//! app together: the later change wins, at the same time the removal, then the app excluding
-//! less; a removal is kept for [`EXCLUDED_APP_REMOVALS_KEPT_MS`]. Tag orders go tag by tag, each
-//! order as a whole: the later change wins, and a removal stays (an empty order) for
-//! [`TAG_ORDER_REMOVALS_KEPT_MS`]. The Favorites list's order goes the same way, as one more
-//! order (its removal, a single entry, is kept for good).
-//!
-//! A field added later (`tag_orders`, `tag_colors`…) is a map of its own at the top level, never a
-//! new member inside an older field's entries: a build that doesn't know it keeps it in
-//! [`VaultPrefs::other`], which it writes back unchanged and only takes in from another copy when
-//! it has none yet ([`VaultPrefs::merge`]). So it never loses or garbles it; its copy may only lag
-//! (a later change made elsewhere isn't taken in there, nor does a rename there carry it), and a
-//! newer build merging that copy keeps its own later entries, entry by entry. A new member inside
-//! [`TagIcon`] would be dropped instead: older builds read those entries into a struct of their own.
-//!
-//! In a snapshot it rides as one more entry of the file list, under an item id no item has
-//! ([`SNAPSHOT_ITEM`]): builds from before skip files of an item the snapshot doesn't hold, so
-//! they keep syncing with this one (they just don't carry the settings), and the snapshot format
-//! stays version 4.
+//! New fields must be new top-level maps: older builds keep unknown ones in [`VaultPrefs::other`]
+//! and write them back, but drop new members inside entries they know.
 
 use super::{UnlockedVault, context};
 use crate::settings::{GENERATOR_HISTORY_CHOICES, GENERATOR_HISTORY_HOURS, GENERATOR_HISTORY_MAX, choose};
@@ -51,11 +16,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use zeroize::Zeroize;
 
-/// The `meta` key the sealed settings are kept under.
 const META_KEY: &str = "prefs";
-/// The item id a snapshot carries them under: none is ever made (ids are random).
+/// Snapshot item id no item has (ids are random); older builds skip its files.
 pub(super) const SNAPSHOT_ITEM: ItemId = ItemId::from_bytes([0; 16]);
-/// Their file id in a snapshot.
 pub(super) const SNAPSHOT_FILE: [u8; 16] = *b"keycove-prefs-01";
 
 /// Whether an entry is on, and when that was set (Unix ms).
@@ -66,13 +29,13 @@ pub struct Mark {
 }
 
 impl Mark {
-    /// The later one wins; at the same time, off wins (so every device ends up alike).
+    /// Later wins; on a tie, off wins, so every device converges.
     fn beats(&self, other: &Mark) -> bool {
         (self.at, !self.on) > (other.at, !other.on)
     }
 }
 
-/// A setting any device may change, and when it was set (Unix ms): the later one wins.
+/// A synced value and when it was set (Unix ms); the later wins.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Setting<T> {
     pub value: T,
@@ -80,20 +43,19 @@ pub struct Setting<T> {
 }
 
 impl<T: Ord + Copy> Setting<T> {
-    /// The later one wins; at the same time, the smaller value (so every device ends up alike).
+    /// Later wins; on a tie, the smaller value.
     fn beats(&self, other: &Setting<T>) -> bool {
         (self.at, std::cmp::Reverse(self.value)) > (other.at, std::cmp::Reverse(other.value))
     }
 }
 
-/// A password the generator made that was copied or used, kept in the history. Without its
-/// password it is a removal, kept for the merge until it expires.
+/// A copied or used generated password. Without the password it is a removal kept for the merge.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Generated {
-    /// `None`: removed (by hand, by clearing, by turning the history off, or past the cap).
+    /// `None`: removed (by hand, cleared, history off, or past the cap).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub password: Option<String>,
-    /// When it was made or last copied (Unix ms). A removal keeps the password's.
+    /// Made or last copied (Unix ms); a removal keeps the password's.
     pub at: i64,
     /// When it was removed (Unix ms).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -101,8 +63,7 @@ pub struct Generated {
 }
 
 impl Generated {
-    /// A removal beats a password; then the later one wins, then the later removal (and the
-    /// password itself, so two copies always settle the same way on every device).
+    /// A removal beats a password; then later wins, then later removal, then the password itself.
     fn beats(&self, other: &Generated) -> bool {
         let order = |entry: &Generated| (entry.password.is_none(), entry.at, entry.removed_at, entry.password.as_deref().map(str::to_owned));
         order(self) > order(other)
@@ -112,7 +73,6 @@ impl Generated {
         self.password.is_some()
     }
 
-    /// Turns it into a removal, made at `now`.
     fn remove(&mut self, now: i64) {
         if let Some(mut password) = self.password.take() {
             password.zeroize();
@@ -120,7 +80,7 @@ impl Generated {
         self.removed_at = Some(now);
     }
 
-    /// The last thing that happened to it: what its expiry counts from.
+    /// What expiry counts from.
     fn last_at(&self) -> i64 {
         self.removed_at.map_or(self.at, |removed_at| removed_at.max(self.at))
     }
@@ -144,23 +104,20 @@ impl std::fmt::Debug for Generated {
     }
 }
 
-/// One password of the generator's history, as [`UnlockedVault::generator_history`] lists it.
 #[derive(Debug, PartialEq, Eq)]
 pub struct GeneratedEntry {
-    /// Its id in the history (32 hex digits), for [`UnlockedVault::forget_generated`].
+    /// 32 hex digits.
     pub id: String,
     pub password: SecretString,
-    /// When it was made or last copied (Unix ms).
+    /// Made or last copied (Unix ms).
     pub at: i64,
 }
 
 const HOUR_MS: i64 = 3_600_000;
 
-/// The most templates the vault keeps.
 pub const GENERATOR_TEMPLATES_MAX: usize = 50;
 
-/// A template's generator settings as the vault keeps them: the symbols as characters (not a
-/// mask), so they survive a change to the symbol set. Missing fields take the defaults.
+/// Symbols stored as characters, not a mask, to survive symbol-set changes. Missing fields default.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TemplateRules {
@@ -195,7 +152,7 @@ impl From<PasswordRules> for TemplateRules {
 }
 
 impl TemplateRules {
-    /// The generator's rules, [`PasswordRules::normalized`].
+    /// Normalized.
     pub fn rules(&self) -> PasswordRules {
         PasswordRules {
             length: self.length,
@@ -210,8 +167,7 @@ impl TemplateRules {
     }
 }
 
-/// Whether two sets of rules make the same passwords: alike once normalized, the symbols
-/// compared as a set (in any order), and ignored when symbols are off.
+/// Same passwords: equal once normalized, symbols compared as a set and ignored when off.
 pub fn same_rules(a: &PasswordRules, b: &PasswordRules) -> bool {
     let (mut a, mut b) = (a.normalized(), b.normalized());
     if !a.symbols && !b.symbols {
@@ -220,37 +176,33 @@ pub fn same_rules(a: &PasswordRules, b: &PasswordRules) -> bool {
     a == b
 }
 
-/// A named set of generator settings the person saved, synced with the vault. A deleted one
-/// stays, `removed`, so the deletion wins the merge.
+/// A saved, synced generator preset. Deleted ones stay `removed` so the deletion wins the merge.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Template {
     pub name: String,
     pub rules: TemplateRules,
-    /// When it was saved, renamed or deleted (Unix ms).
+    /// Saved, renamed or deleted (Unix ms).
     pub at: i64,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub removed: bool,
 }
 
 impl Template {
-    /// The later one wins; at the same time a deletion, then the rest decides (so two copies
-    /// always settle the same way on every device).
+    /// Later wins; on a tie, the deletion, then the rest decides.
     fn beats(&self, other: &Template) -> bool {
         (self.at, self.removed, &self.name, &self.rules) > (other.at, other.removed, &other.name, &other.rules)
     }
 }
 
-/// One of the generator's templates, as [`UnlockedVault::generator_templates`] lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GeneratorTemplate {
-    /// Its id (32 hex digits).
+    /// 32 hex digits.
     pub id: String,
     pub name: String,
     /// Normalized.
     pub rules: PasswordRules,
 }
 
-/// A template's name as kept: trimmed.
 fn template_name(name: &str) -> Result<&str> {
     let name = name.trim();
     if name.is_empty() {
@@ -259,14 +211,12 @@ fn template_name(name: &str) -> Result<&str> {
     Ok(name)
 }
 
-/// The most tags with an icon the vault keeps.
 pub const TAG_ICONS_MAX: usize = 500;
 
-/// How long a removed tag icon is kept for the merge (90 days): an edit drops older removals.
+/// 90 days; an edit drops older removals.
 pub const TAG_ICON_REMOVALS_KEPT_MS: i64 = 90 * 24 * HOUR_MS;
 
-/// The icon the person chose for a tag (an id of [`organize::TAG_ICONS`], or one a newer build
-/// knows), and when it was set (Unix ms). An empty icon is a removal kept for the merge.
+/// An empty icon is a removal kept for the merge. Unknown ids from newer builds are kept.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TagIcon {
     pub icon: String,
@@ -274,8 +224,7 @@ pub struct TagIcon {
 }
 
 impl TagIcon {
-    /// The later one wins; at the same time the larger icon (a removal, empty, loses), so two
-    /// copies always settle the same way on every device.
+    /// Later wins; on a tie, the larger icon (an empty removal loses).
     fn beats(&self, other: &TagIcon) -> bool {
         (self.at, &self.icon) > (other.at, &other.icon)
     }
@@ -285,21 +234,17 @@ impl TagIcon {
     }
 }
 
-/// Whether `icon` can be an icon id: 1 to 32 of `a-z`, `0-9`, `_`, `-`. Ids the apps don't know
-/// (from a newer build) are kept; they show the default tag glyph.
+/// 1 to 32 of `a-z`, `0-9`, `_`, `-`. Unknown ids are kept and show the default glyph.
 fn is_icon_id(icon: &str) -> bool {
     (1..=32).contains(&icon.len()) && icon.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_' || byte == b'-')
 }
 
-/// The most tags with a colour the vault keeps.
 pub const TAG_COLORS_MAX: usize = 500;
 
-/// How long a removed tag colour is kept for the merge (90 days): an edit drops older removals.
+/// 90 days; an edit drops older removals.
 pub const TAG_COLOR_REMOVALS_KEPT_MS: i64 = 90 * 24 * HOUR_MS;
 
-/// The colour the person chose for a tag's icon (an id of [`organize::TAG_COLORS`], or one a newer
-/// build knows), and when it was set (Unix ms). An empty colour is a removal kept for the merge.
-/// Kept apart from [`TagIcon`] (see the module's notes), so the two change and merge on their own.
+/// An empty colour is a removal kept for the merge. Apart from [`TagIcon`] so each merges alone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TagColorChoice {
     pub color: String,
@@ -307,8 +252,7 @@ pub struct TagColorChoice {
 }
 
 impl TagColorChoice {
-    /// The later one wins; at the same time the larger id (a removal, empty, loses), so two
-    /// copies always settle the same way on every device.
+    /// Later wins; on a tie, the larger id (an empty removal loses).
     fn beats(&self, other: &TagColorChoice) -> bool {
         (self.at, &self.color) > (other.at, &other.color)
     }
@@ -318,28 +262,24 @@ impl TagColorChoice {
     }
 }
 
-/// The most tags made without items ([`UnlockedVault::create_tag`]) the vault keeps.
 pub const MADE_TAGS_MAX: usize = 500;
 
-/// How long a deleted made tag is kept for the merge (90 days): an edit drops older deletions.
+/// 90 days; an edit drops older deletions.
 pub const MADE_TAG_REMOVALS_KEPT_MS: i64 = 90 * 24 * HOUR_MS;
 
-/// A tag the person made on its own ([`UnlockedVault::create_tag`]): it shows in the tag tree
-/// whether or not items carry it, until it is deleted. A deleted one stays, `removed` (its path
-/// emptied), so the deletion wins the merge.
+/// A tag made without items; shows in the tree until deleted. A deletion empties `path` and stays.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MadeTag {
-    /// The path as spelled ([`organize::clean_tag`]): `Work/Servers`.
+    /// As spelled: `Work/Servers`.
     pub path: String,
-    /// When it was made, renamed or deleted (Unix ms).
+    /// Made, renamed or deleted (Unix ms).
     pub at: i64,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub removed: bool,
 }
 
 impl MadeTag {
-    /// The later one wins; at the same time the tag beats a deletion (as with tag icons), then
-    /// the larger spelling, so two copies always settle the same way on every device.
+    /// Later wins; on a tie, the tag beats a deletion, then the larger spelling.
     fn beats(&self, other: &MadeTag) -> bool {
         (self.at, !self.removed, &self.path) > (other.at, !other.removed, &other.path)
     }
@@ -349,18 +289,15 @@ impl MadeTag {
     }
 }
 
-/// The most tags with a custom order the vault keeps.
 pub const TAG_ORDERS_MAX: usize = 500;
 
-/// The most items one tag's custom order keeps (the rest of the tag's items list after them).
+/// The tag's other items list after these.
 pub const TAG_ORDER_IDS_MAX: usize = 5000;
 
-/// How long a removed tag order is kept for the merge (90 days): an edit drops older removals.
+/// 90 days; an edit drops older removals.
 pub const TAG_ORDER_REMOVALS_KEPT_MS: i64 = 90 * 24 * HOUR_MS;
 
-/// The order the person put a tag's items in ([`UnlockedVault::set_tag_order`]): item ids (32
-/// lowercase hex digits each), first shown first, and when it was set (Unix ms). An empty order
-/// is a removal kept for the merge.
+/// Item ids (32 hex each), first shown first. An empty order is a removal kept for the merge.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TagOrder {
     #[serde(default)]
@@ -369,8 +306,7 @@ pub struct TagOrder {
 }
 
 impl TagOrder {
-    /// The later one wins; at the same time the larger order (a removal, empty, loses), so two
-    /// copies always settle the same way on every device.
+    /// Later wins; on a tie, the larger order (an empty removal loses).
     fn beats(&self, other: &TagOrder) -> bool {
         (self.at, &self.ids) > (other.at, &other.ids)
     }
@@ -379,13 +315,13 @@ impl TagOrder {
         !self.ids.is_empty()
     }
 
-    /// `ids` as an order keeps them: each once, the first [`TAG_ORDER_IDS_MAX`].
+    /// Each once, the first [`TAG_ORDER_IDS_MAX`].
     fn kept_ids(ids: &[ItemId]) -> Vec<String> {
         let mut seen = std::collections::HashSet::new();
         ids.iter().filter(|id| seen.insert(**id)).take(TAG_ORDER_IDS_MAX).map(ItemId::to_string).collect()
     }
 
-    /// Its ids that can be item ids, each once, in order.
+    /// Valid item ids, each once, in order.
     fn item_ids(&self) -> Vec<ItemId> {
         let mut seen = std::collections::HashSet::new();
         self.ids
@@ -396,17 +332,13 @@ impl TagOrder {
     }
 }
 
-/// The most apps the vault keeps excluded.
 pub const EXCLUDED_APPS_MAX: usize = 300;
 
-/// How long a removed excluded app is kept for the merge (90 days): an edit drops older removals.
+/// 90 days; an edit drops older removals.
 pub const EXCLUDED_APP_REMOVALS_KEPT_MS: i64 = 90 * 24 * HOUR_MS;
 
-/// An Android app Keycove stays out of ([`UnlockedVault::set_excluded_app`]), each part on its
-/// own: `save` (no offer to save a new login there; a changed password of a saved one is still
-/// offered, as on a never-save site), `bubble` (no floating button), `fill` (no autofill
-/// suggestions). One with all three off counts as removed. A removed one stays, `removed`, so the
-/// removal wins the merge.
+/// An Android app Keycove stays out of: `save` (no new-login offers; password updates still
+/// offered), `bubble` (no floating button), `fill` (no suggestions). All off counts as removed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExcludedApp {
     #[serde(default)]
@@ -415,15 +347,14 @@ pub struct ExcludedApp {
     pub bubble: bool,
     #[serde(default)]
     pub fill: bool,
-    /// When it was added, changed or removed (Unix ms).
+    /// Added, changed or removed (Unix ms).
     pub at: i64,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub removed: bool,
 }
 
 impl ExcludedApp {
-    /// The later one wins; at the same time the removal, then the one that excludes less (each
-    /// part off beats it on), so two copies always settle the same way on every device.
+    /// Later wins; on a tie, the removal, then the one excluding less.
     fn beats(&self, other: &ExcludedApp) -> bool {
         let order = |app: &ExcludedApp| (app.at, app.removed, !app.save, !app.bubble, !app.fill);
         order(self) > order(other)
@@ -435,70 +366,53 @@ impl ExcludedApp {
     }
 }
 
-/// An app's package as the excluded apps are keyed: trimmed, lowercase; empty when it can't be
-/// one (1 to 255 of `a-z`, `0-9`, `.`, `_`).
+/// Trimmed, lowercase; empty unless 1 to 255 of `a-z`, `0-9`, `.`, `_`.
 pub fn app_key(package: &str) -> String {
     let key = package.trim().to_lowercase();
     let fits = (1..=255).contains(&key.len()) && key.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'.' || byte == b'_');
     if fits { key } else { String::new() }
 }
 
-/// What the vault keeps for its devices.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct VaultPrefs {
-    /// Never-save sites (registrable domains, lowercase) and their marks; off ones are removals
-    /// kept for the merge.
+    /// Registrable domains, lowercase; off entries are removals kept for the merge.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub never_save: BTreeMap<String, Mark>,
-    /// The password generator's history, by random id (32 hex digits); entries without a
-    /// password are removals kept for the merge.
+    /// By random id (32 hex); entries without a password are removals.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub generated: BTreeMap<String, Generated>,
     /// Hours the history keeps a password; 0 = off. Unset: [`GENERATOR_HISTORY_HOURS`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub history_hours: Option<Setting<u32>>,
-    /// The generator's templates, by random id (32 hex digits); removed ones are deletions kept
-    /// for the merge.
+    /// By random id (32 hex); removed ones are deletions kept for the merge.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub templates: BTreeMap<String, Template>,
-    /// Icons of tags, by the tag's path as compared ([`organize::tag_key`]: cleaned, lowercase);
-    /// a path's icon is its own (the tags under it don't take it). Empty icons are removals kept
-    /// for the merge.
+    /// By [`organize::tag_key`]; each path's own, not inherited. Empty icons are removals.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub tag_icons: BTreeMap<String, TagIcon>,
-    /// Colours of the tags' icons, by the tag's path as compared ([`organize::tag_key`]); a path's
-    /// colour is its own (the tags under it don't take it). Empty colours are removals kept for
-    /// the merge.
+    /// By [`organize::tag_key`]; each path's own, not inherited. Empty colours are removals.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub tag_colors: BTreeMap<String, TagColorChoice>,
-    /// Tags made on their own, without items, by path as compared ([`organize::tag_key`]); removed
-    /// ones are deletions kept for the merge.
+    /// By [`organize::tag_key`]; removed ones are deletions kept for the merge.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub made_tags: BTreeMap<String, MadeTag>,
-    /// Android apps Keycove stays out of, by package ([`app_key`]: lowercase); removed ones (and
-    /// ones with nothing excluded) are removals kept for the merge.
+    /// By [`app_key`]; removed or empty entries are removals kept for the merge.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub excluded_apps: BTreeMap<String, ExcludedApp>,
-    /// The custom order of tags' items, by the tag's path as compared ([`organize::tag_key`]); a
-    /// path's order is its own (the tags under it don't take it). Empty orders are removals kept
-    /// for the merge.
+    /// By [`organize::tag_key`]; each path's own, not inherited. Empty orders are removals.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub tag_orders: BTreeMap<String, TagOrder>,
-    /// The custom order of the Favorites list, kept and merged as one tag's order is (the later
-    /// one wins as a whole). Its own field rather than a key of `tag_orders`, so no tag path can
-    /// ever be taken for it and renaming or counting tags never touches it. An empty order is a
-    /// removal, kept for the merge.
+    /// Merged like a tag order. Its own field so no tag path can collide with it. Empty = removal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub favorites_order: Option<TagOrder>,
-    /// What a newer build keeps here, written back as it was.
+    /// Unknown fields from newer builds, written back unchanged.
     #[serde(flatten)]
     pub other: serde_json::Map<String, serde_json::Value>,
 }
 
 impl VaultPrefs {
-    /// Takes in another device's copy, entry by entry. Returns whether anything changed here.
-    /// The history is not pruned here: callers prune afterwards ([`VaultPrefs::prune_generated`]),
-    /// so the merge itself stays the same whichever way round and however often it runs.
+    /// Merges another device's copy entry by entry; returns whether anything changed. No pruning
+    /// here (callers prune after), so the merge is order-independent and idempotent.
     pub fn merge(&mut self, other: &VaultPrefs) -> bool {
         let mut changed = false;
         for (site, mark) in &other.never_save {
@@ -600,8 +514,7 @@ impl VaultPrefs {
         changed
     }
 
-    /// Sets a site on or off, now (later than what it had, should the clock lag). Returns
-    /// whether it changed.
+    /// Timestamped later than the old entry even if the clock lags. Returns whether it changed.
     pub fn set_never_save(&mut self, site: &str, on: bool) -> bool {
         if site.is_empty() {
             return false;
@@ -615,20 +528,18 @@ impl VaultPrefs {
         true
     }
 
-    /// The sites that are on, sorted.
+    /// On sites, sorted.
     pub fn never_save_sites(&self) -> Vec<String> {
         self.never_save.iter().filter(|(_, mark)| mark.on).map(|(site, _)| site.clone()).collect()
     }
 
-    /// Hours the generator's history keeps a password, one of
-    /// [`GENERATOR_HISTORY_CHOICES`]; 0 = off.
+    /// One of [`GENERATOR_HISTORY_CHOICES`]; 0 = off.
     pub fn history_hours(&self) -> u32 {
         let hours = self.history_hours.map_or(GENERATOR_HISTORY_HOURS, |setting| setting.value);
         choose(hours, &GENERATOR_HISTORY_CHOICES, GENERATOR_HISTORY_HOURS)
     }
 
-    /// Sets how long the history keeps a password (snapped to a choice), now; 0 turns it off and
-    /// removes every password in it. Returns whether anything changed.
+    /// Snapped to a choice; 0 turns it off and removes every password. Returns whether it changed.
     pub fn set_history_hours(&mut self, hours: u32, now: i64) -> bool {
         let hours = choose(hours, &GENERATOR_HISTORY_CHOICES, GENERATOR_HISTORY_HOURS);
         let mut changed = false;
@@ -641,7 +552,7 @@ impl VaultPrefs {
         changed || pruned
     }
 
-    /// The history's passwords that are still kept at `now`, newest first: `(id, password, at)`.
+    /// Still kept at `now`, newest first: `(id, password, at)`.
     pub fn generated_history(&self, now: i64) -> Vec<(&str, &str, i64)> {
         let hours = self.history_hours();
         if hours == 0 {
@@ -659,9 +570,7 @@ impl VaultPrefs {
         live
     }
 
-    /// Puts a password the generator made into the history under the new id `id`, at `now`. The
-    /// same password as the newest one only moves that one to now. Nothing when the history is off
-    /// or the password empty. Returns whether anything changed.
+    /// Repeating the newest only bumps its time; nothing when off or empty. Returns whether it changed.
     pub fn remember_generated(&mut self, id: String, password: &str, now: i64) -> bool {
         if password.is_empty() || self.history_hours() == 0 {
             return false;
@@ -704,12 +613,8 @@ impl VaultPrefs {
         changed
     }
 
-    /// Drops what the history no longer keeps at `now`: passwords older than its hours, and
-    /// removals whose last change is (a password they could still beat has expired too). Off:
-    /// every password is removed, and the removals stay as long as the longest choice would keep
-    /// a password, so a device that hasn't heard yet can't bring one back. Past
-    /// [`GENERATOR_HISTORY_MAX`] the oldest passwords are removed. Returns whether anything
-    /// changed.
+    /// Drops expired passwords and removals. When off, removals live as long as the longest
+    /// choice, so a stale device can't bring one back. Past [`GENERATOR_HISTORY_MAX`] the oldest go.
     pub fn prune_generated(&mut self, now: i64) -> bool {
         let hours = self.history_hours();
         let mut changed = false;
@@ -739,7 +644,7 @@ impl VaultPrefs {
 }
 
 impl VaultPrefs {
-    /// The templates not deleted, sorted by name (any case), then id.
+    /// Not deleted, by name (any case), then id.
     pub fn generator_templates(&self) -> Vec<GeneratorTemplate> {
         let mut out: Vec<GeneratorTemplate> = self
             .templates
@@ -751,7 +656,7 @@ impl VaultPrefs {
         out
     }
 
-    /// The live template named `name` (trimmed, any case), but `except`.
+    /// Live template named `name` (trimmed, any case), other than `except`.
     fn template_named(&self, name: &str, except: Option<&str>) -> Option<String> {
         let name = name.to_lowercase();
         self.templates
@@ -761,10 +666,8 @@ impl VaultPrefs {
             .map(|(id, _)| id.clone())
     }
 
-    /// Saves `rules` as a template called `name` (trimmed; not empty), at `now`: over the
-    /// template of that name (any case) when there is one, else as a new one with id `id`. Fails
-    /// for an empty name, or a new template past [`GENERATOR_TEMPLATES_MAX`]. Returns the
-    /// template's id and whether anything changed.
+    /// Overwrites a same-named template (any case), else adds one with `id`. Fails for an empty
+    /// name or past [`GENERATOR_TEMPLATES_MAX`]. Returns the id and whether anything changed.
     pub fn save_template(&mut self, id: String, name: &str, rules: &PasswordRules, now: i64) -> Result<(String, bool)> {
         let name = template_name(name)?;
         let rules = TemplateRules::from(*rules);
@@ -785,8 +688,7 @@ impl VaultPrefs {
         Ok((id, true))
     }
 
-    /// Renames template `id` (trimmed; not empty), at `now`. Fails for an empty name or one
-    /// another template has (any case). Returns whether it changed (false for an unknown id).
+    /// Fails for an empty or taken name (any case). Returns whether it changed.
     pub fn rename_template(&mut self, id: &str, name: &str, now: i64) -> Result<bool> {
         let name = template_name(name)?;
         if !self.templates.get(id).is_some_and(|template| !template.removed) {
@@ -804,8 +706,7 @@ impl VaultPrefs {
         Ok(true)
     }
 
-    /// Deletes template `id`, at `now` (a deletion kept for the merge). Returns whether it was
-    /// there.
+    /// Kept as a deletion for the merge. Returns whether it was there.
     pub fn delete_template(&mut self, id: &str, now: i64) -> bool {
         match self.templates.get_mut(id) {
             Some(template) if !template.removed => {
@@ -816,28 +717,25 @@ impl VaultPrefs {
         }
     }
 
-    /// The first template (by name) that makes the same passwords as `rules` ([`same_rules`]):
-    /// the one the generator shows as chosen.
+    /// First template by name matching `rules` ([`same_rules`]): shown as chosen.
     pub fn template_matching(&self, rules: &PasswordRules) -> Option<String> {
         self.generator_templates().into_iter().find(|template| same_rules(&template.rules, rules)).map(|template| template.id)
     }
 }
 
 impl VaultPrefs {
-    /// The icon of the tag `path` (any case, any spacing); `None` when it has none.
+    /// Any case, any spacing.
     pub fn tag_icon(&self, path: &str) -> Option<&str> {
         self.tag_icons.get(&organize::tag_key(path)).filter(|icon| icon.is_live()).map(|icon| icon.icon.as_str())
     }
 
-    /// Every tag icon: tag path as compared ([`organize::tag_key`]) → icon id.
+    /// [`organize::tag_key`] → icon id.
     pub fn tag_icon_map(&self) -> BTreeMap<String, String> {
         self.tag_icons.iter().filter(|(_, icon)| icon.is_live()).map(|(path, icon)| (path.clone(), icon.icon.clone())).collect()
     }
 
-    /// Sets the tag `path`'s icon (`None` or empty: back to the default), at `now`. Nothing for an
-    /// empty path, an id that can't be one (see [`organize::TAG_ICONS`]) or a new tag past
-    /// [`TAG_ICONS_MAX`]. Drops removals older than [`TAG_ICON_REMOVALS_KEPT_MS`]. Returns
-    /// whether anything changed.
+    /// `None` or empty resets to default. Ignores empty paths, invalid ids and new tags past
+    /// [`TAG_ICONS_MAX`]. Drops expired removals. Returns whether anything changed.
     pub fn set_tag_icon(&mut self, path: &str, icon: Option<&str>, now: i64) -> bool {
         let pruned = self.prune_tag_icons(now);
         let key = organize::tag_key(path);
@@ -858,10 +756,7 @@ impl VaultPrefs {
         true
     }
 
-    /// Moves the icons along when the tag `from` is renamed to `to` ([`organize::rename_tag`]):
-    /// `from`'s and those of the tags under it go to their new paths ([`organize::moved_path`]);
-    /// renamed to nothing ([`organize::delete_tag`]) they are removed. A new path that has an
-    /// icon already keeps its own. At `now`; returns whether anything changed.
+    /// Follows a tag rename (to nothing: removed). A target path with its own icon keeps it.
     pub fn move_tag_icons(&mut self, from: &str, to: &str, now: i64) -> bool {
         let pruned = self.prune_tag_icons(now);
         let from = organize::clean_tag(from);
@@ -895,8 +790,6 @@ impl VaultPrefs {
         true
     }
 
-    /// Drops tag icon removals older than [`TAG_ICON_REMOVALS_KEPT_MS`] at `now`. Returns whether
-    /// any went.
     fn prune_tag_icons(&mut self, now: i64) -> bool {
         let horizon = now.saturating_sub(TAG_ICON_REMOVALS_KEPT_MS);
         let before = self.tag_icons.len();
@@ -906,9 +799,7 @@ impl VaultPrefs {
 }
 
 impl VaultPrefs {
-    /// The colour of the tag `path`'s icon (any case, any spacing): an id of
-    /// [`organize::TAG_COLORS`]. `None` when it has none, or only one this build doesn't know
-    /// (from a newer build: kept and synced, but drawn as no colour here).
+    /// Any case. `None` also for ids only a newer build knows (kept and synced, drawn as none).
     pub fn tag_color(&self, path: &str) -> Option<&str> {
         self.tag_colors
             .get(&organize::tag_key(path))
@@ -916,7 +807,7 @@ impl VaultPrefs {
             .map(|color| color.color.as_str())
     }
 
-    /// Every tag colour this build knows: tag path as compared ([`organize::tag_key`]) → colour id.
+    /// Known colours only: [`organize::tag_key`] → colour id.
     pub fn tag_color_map(&self) -> BTreeMap<String, String> {
         self.tag_colors
             .iter()
@@ -925,10 +816,8 @@ impl VaultPrefs {
             .collect()
     }
 
-    /// Sets the colour of the tag `path`'s icon (`None` or empty: back to its usual colour), at
-    /// `now`. Nothing for an empty path, an id not in [`organize::TAG_COLORS`] (exact, lowercase)
-    /// or a new tag past [`TAG_COLORS_MAX`]. Drops removals older than
-    /// [`TAG_COLOR_REMOVALS_KEPT_MS`]. Returns whether anything changed.
+    /// `None` or empty resets. Ignores empty paths, ids not in [`organize::TAG_COLORS`] and new
+    /// tags past [`TAG_COLORS_MAX`]. Drops expired removals. Returns whether anything changed.
     pub fn set_tag_color(&mut self, path: &str, color: Option<&str>, now: i64) -> bool {
         let pruned = self.prune_tag_colors(now);
         let key = organize::tag_key(path);
@@ -949,10 +838,7 @@ impl VaultPrefs {
         true
     }
 
-    /// Moves the colours along when the tag `from` is renamed to `to` ([`organize::rename_tag`]),
-    /// as [`VaultPrefs::move_tag_icons`] does the icons: `from`'s and those of the tags under it go
-    /// to their new paths; renamed to nothing ([`organize::delete_tag`]) they are removed. A new
-    /// path that has a colour already keeps its own. At `now`; returns whether anything changed.
+    /// Follows a tag rename like [`VaultPrefs::move_tag_icons`].
     pub fn move_tag_colors(&mut self, from: &str, to: &str, now: i64) -> bool {
         let pruned = self.prune_tag_colors(now);
         let from = organize::clean_tag(from);
@@ -986,8 +872,6 @@ impl VaultPrefs {
         true
     }
 
-    /// Drops tag colour removals older than [`TAG_COLOR_REMOVALS_KEPT_MS`] at `now`. Returns
-    /// whether any went.
     fn prune_tag_colors(&mut self, now: i64) -> bool {
         let horizon = now.saturating_sub(TAG_COLOR_REMOVALS_KEPT_MS);
         let before = self.tag_colors.len();
@@ -997,20 +881,18 @@ impl VaultPrefs {
 }
 
 impl VaultPrefs {
-    /// The tags made without items that are not deleted, as spelled, in key order.
+    /// Live made tags as spelled, in key order.
     pub fn made_tag_paths(&self) -> Vec<String> {
         self.made_tags.values().filter(|tag| tag.is_live()).map(|tag| tag.path.clone()).collect()
     }
 
-    /// Whether a made tag is `path` or lies under it (any case): the tree shows `path` then.
+    /// A made tag is `path` or under it (any case), so the tree shows `path`.
     pub fn made_tag_shows(&self, path: &str) -> bool {
         self.made_tags.iter().any(|(made, tag)| tag.is_live() && organize::tag_within(made, path))
     }
 
-    /// Makes the tag `path` ([`organize::clean_tag`]), at `now`. Nothing (false) for an empty
-    /// path, a path a made tag already shows ([`VaultPrefs::made_tag_shows`]) or a new tag past
-    /// [`MADE_TAGS_MAX`]; a deleted one comes back. Drops deletions older than
-    /// [`MADE_TAG_REMOVALS_KEPT_MS`] (that alone doesn't count). Returns whether it was made.
+    /// Ignores empty paths, ones a made tag already shows and new tags past [`MADE_TAGS_MAX`].
+    /// A deleted one comes back. Returns whether it was made (pruning alone doesn't count).
     pub fn create_tag(&mut self, path: &str, now: i64) -> bool {
         self.prune_made_tags(now);
         let path = organize::clean_tag(path);
@@ -1026,10 +908,7 @@ impl VaultPrefs {
         true
     }
 
-    /// Moves the made tags along when the tag `from` is renamed to `to` ([`organize::rename_tag`]):
-    /// `from` and the made tags under it go to their new paths ([`organize::moved_path`]; a change
-    /// of case only respells them); renamed to nothing ([`organize::delete_tag`]) they are
-    /// deleted. A new path made already keeps its own. At `now`; returns whether anything changed.
+    /// Follows a tag rename (case-only respells; to nothing deletes). A made target keeps its own.
     pub fn move_made_tags(&mut self, from: &str, to: &str, now: i64) -> bool {
         let pruned = self.prune_made_tags(now);
         let from = organize::clean_tag(from);
@@ -1053,8 +932,7 @@ impl VaultPrefs {
             let removed = path.is_none();
             tags.insert(key.to_owned(), MadeTag { path: path.unwrap_or_default(), at, removed });
         };
-        // Every old path that goes first, so one moving onto another's old path (`A` → `A/B`)
-        // still lands.
+        // Every old path first, so one moving onto another's old path (`A` → `A/B`) still lands.
         for (key, moved) in &moves {
             if moved.as_ref().map(|moved| organize::tag_key(moved)).as_ref() != Some(key) {
                 set(&mut self.made_tags, key, None);
@@ -1071,8 +949,6 @@ impl VaultPrefs {
         true
     }
 
-    /// Drops made-tag deletions older than [`MADE_TAG_REMOVALS_KEPT_MS`] at `now`. Returns whether
-    /// any went.
     fn prune_made_tags(&mut self, now: i64) -> bool {
         let horizon = now.saturating_sub(MADE_TAG_REMOVALS_KEPT_MS);
         let before = self.made_tags.len();
@@ -1082,17 +958,13 @@ impl VaultPrefs {
 }
 
 impl VaultPrefs {
-    /// The custom order of the tag `path` (any case, any spacing): item ids, first shown first,
-    /// each once. `None` when it has none. Ids of items no longer in the tag may be among them
-    /// ([`UnlockedVault::tag_order`] leaves those out).
+    /// Any case and spacing; may include ids no longer in the tag.
     pub fn tag_order(&self, path: &str) -> Option<Vec<ItemId>> {
         self.tag_orders.get(&organize::tag_key(path)).filter(|order| order.is_live()).map(TagOrder::item_ids)
     }
 
-    /// Sets the custom order of the tag `path` to `ids` (each kept once, the first
-    /// [`TAG_ORDER_IDS_MAX`]), at `now`; no ids takes the order away. Nothing for an empty path or
-    /// a new tag past [`TAG_ORDERS_MAX`]. Drops removals older than [`TAG_ORDER_REMOVALS_KEPT_MS`].
-    /// Returns whether anything changed.
+    /// Empty `ids` removes the order. Ignores empty paths and new tags past [`TAG_ORDERS_MAX`].
+    /// Drops expired removals. Returns whether anything changed.
     pub fn set_tag_order(&mut self, path: &str, ids: &[ItemId], now: i64) -> bool {
         let pruned = self.prune_tag_orders(now);
         let key = organize::tag_key(path);
@@ -1113,11 +985,7 @@ impl VaultPrefs {
         true
     }
 
-    /// Moves the custom orders along when the tag `from` is renamed to `to`
-    /// ([`organize::rename_tag`]): `from`'s and those of the tags under it go to their new paths
-    /// ([`organize::moved_path`]); renamed to nothing ([`organize::delete_tag`]) they are
-    /// removed. A new path that has an order already keeps its own (the items that came with the
-    /// rename list after its ordered ones). At `now`; returns whether anything changed.
+    /// Follows a tag rename. A target with its own order keeps it; moved items list after it.
     pub fn move_tag_orders(&mut self, from: &str, to: &str, now: i64) -> bool {
         let pruned = self.prune_tag_orders(now);
         let from = organize::clean_tag(from);
@@ -1151,8 +1019,6 @@ impl VaultPrefs {
         true
     }
 
-    /// Drops tag order removals older than [`TAG_ORDER_REMOVALS_KEPT_MS`] at `now`. Returns
-    /// whether any went.
     fn prune_tag_orders(&mut self, now: i64) -> bool {
         let horizon = now.saturating_sub(TAG_ORDER_REMOVALS_KEPT_MS);
         let before = self.tag_orders.len();
@@ -1160,16 +1026,12 @@ impl VaultPrefs {
         self.tag_orders.len() != before
     }
 
-    /// The custom order of the Favorites list: item ids, first shown first, each once. `None`
-    /// when it has none. Ids of items no longer favorite may be among them
-    /// ([`UnlockedVault::favorites_order`] leaves those out).
+    /// May include ids no longer favourite.
     pub fn favorites_order(&self) -> Option<Vec<ItemId>> {
         self.favorites_order.as_ref().filter(|order| order.is_live()).map(TagOrder::item_ids)
     }
 
-    /// Sets the custom order of the Favorites list to `ids` (each kept once, the first
-    /// [`TAG_ORDER_IDS_MAX`]), at `now`; no ids takes the order away (kept as a removal for the
-    /// merge). Returns whether anything changed.
+    /// Empty `ids` removes the order (kept as a removal). Returns whether anything changed.
     pub fn set_favorites_order(&mut self, ids: &[ItemId], now: i64) -> bool {
         let ids = TagOrder::kept_ids(ids);
         let had = self.favorites_order.as_ref();
@@ -1183,20 +1045,18 @@ impl VaultPrefs {
 }
 
 impl VaultPrefs {
-    /// The excluded apps that exclude something, by package, sorted.
+    /// Live entries by package, sorted.
     pub fn excluded_app_list(&self) -> Vec<(String, ExcludedApp)> {
         self.excluded_apps.iter().filter(|(_, app)| app.is_live()).map(|(package, app)| (package.clone(), *app)).collect()
     }
 
-    /// The app `package` (any case) when it excludes something.
+    /// Any case; `None` unless it excludes something.
     pub fn excluded_app(&self, package: &str) -> Option<ExcludedApp> {
         self.excluded_apps.get(&app_key(package)).copied().filter(ExcludedApp::is_live)
     }
 
-    /// Sets what Keycove stays out of in the app `package` (any case), at `now` (later than what
-    /// it had, should the clock lag); all three off removes it. Nothing for a package that can't
-    /// be one ([`app_key`]) or a new app past [`EXCLUDED_APPS_MAX`]. Drops removals older than
-    /// [`EXCLUDED_APP_REMOVALS_KEPT_MS`]. Returns whether anything changed.
+    /// All three off removes it. Ignores invalid packages and new apps past [`EXCLUDED_APPS_MAX`].
+    /// Safe against clock lag; drops expired removals. Returns whether anything changed.
     pub fn set_excluded_app(&mut self, package: &str, save: bool, bubble: bool, fill: bool, now: i64) -> bool {
         let pruned = self.prune_excluded_apps(now);
         let key = app_key(package);
@@ -1221,8 +1081,6 @@ impl VaultPrefs {
         true
     }
 
-    /// Drops excluded-app removals older than [`EXCLUDED_APP_REMOVALS_KEPT_MS`] at `now`. Returns
-    /// whether any went.
     fn prune_excluded_apps(&mut self, now: i64) -> bool {
         let horizon = now.saturating_sub(EXCLUDED_APP_REMOVALS_KEPT_MS);
         let before = self.excluded_apps.len();
@@ -1231,7 +1089,7 @@ impl VaultPrefs {
     }
 }
 
-/// A new id for the generator's history: 16 random bytes, as hex.
+/// 16 random bytes as hex.
 fn history_id() -> Result<String> {
     let bytes: [u8; 16] = keycove_crypto::random_array()?;
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
@@ -1251,7 +1109,7 @@ pub(super) fn store_sealed(conn: &Connection, sealed: &[u8]) -> Result<()> {
 }
 
 impl UnlockedVault {
-    /// Opens sealed settings (this vault's, or another device's from a snapshot).
+    /// This vault's, or another device's from a snapshot.
     pub(super) fn open_prefs(&self, sealed: &[u8]) -> Option<VaultPrefs> {
         let plain = open(&self.vault_key, sealed, &prefs_context(self)).ok()?;
         serde_json::from_slice(plain.expose()).ok()
@@ -1262,13 +1120,12 @@ impl UnlockedVault {
         Ok(seal(&self.vault_key, &json, &prefs_context(self))?)
     }
 
-    /// The vault's settings; empty when there are none yet (or they don't open).
+    /// Empty when none yet or they don't open.
     pub fn prefs(&self) -> VaultPrefs {
         load_sealed(&self.conn).ok().flatten().and_then(|sealed| self.open_prefs(&sealed)).unwrap_or_default()
     }
 
-    /// Changes the settings with `edit`, which returns whether it changed them; they are written
-    /// (and go to the other devices with the next snapshot) only then. Returns that.
+    /// `edit` returns whether it changed anything; only then are they written (and synced).
     pub fn edit_prefs(&mut self, edit: impl FnOnce(&mut VaultPrefs) -> bool) -> Result<bool> {
         let mut prefs = self.prefs();
         if !edit(&mut prefs) {
@@ -1279,8 +1136,7 @@ impl UnlockedVault {
         Ok(true)
     }
 
-    /// The password generator's history: the passwords copied or used from a generator that are
-    /// still kept, newest first. Empty when the history is off.
+    /// Kept passwords, newest first. Empty when the history is off.
     pub fn generator_history(&self) -> Vec<GeneratedEntry> {
         self.prefs()
             .generated_history(crate::now_ms())
@@ -1289,9 +1145,7 @@ impl UnlockedVault {
             .collect()
     }
 
-    /// Puts a password copied or used from a generator into the history (synced with the
-    /// vault). The same password as the newest one only moves that one to now. Nothing when the
-    /// history is off or the password empty. Returns whether the history changed.
+    /// Repeating the newest only bumps its time; nothing when off or empty. Returns whether it changed.
     pub fn remember_generated(&mut self, password: &str) -> Result<bool> {
         if password.is_empty() {
             return Ok(false);
@@ -1318,8 +1172,7 @@ impl UnlockedVault {
         self.prefs().history_hours()
     }
 
-    /// Sets how long the history keeps a password (synced; snapped to a choice). 0 turns it off
-    /// and removes every password in it. Returns whether anything changed.
+    /// Synced, snapped to a choice. 0 turns it off and removes every password.
     pub fn set_generator_history_hours(&mut self, hours: u32) -> Result<bool> {
         let now = crate::now_ms();
         self.edit_prefs(|prefs| prefs.set_history_hours(hours, now))
@@ -1330,8 +1183,7 @@ impl UnlockedVault {
         self.prefs().generator_templates()
     }
 
-    /// Saves `rules` as a template called `name` (synced): over the template of that name (any
-    /// case) when there is one. Fails for an empty name, or a new template past
+    /// Overwrites a same-named template (any case). Fails for an empty name or past
     /// [`GENERATOR_TEMPLATES_MAX`]. Returns the template's id.
     pub fn save_generator_template(&mut self, name: &str, rules: &PasswordRules) -> Result<String> {
         let id = history_id()?;
@@ -1344,8 +1196,7 @@ impl UnlockedVault {
         saved.map(|(id, _)| id)
     }
 
-    /// Renames a template. Fails for an empty name or one another template has. Returns whether
-    /// it changed.
+    /// Fails for an empty or taken name. Returns whether it changed.
     pub fn rename_generator_template(&mut self, id: &str, name: &str) -> Result<bool> {
         let now = crate::now_ms();
         let mut renamed = Ok(false);
@@ -1362,59 +1213,45 @@ impl UnlockedVault {
         self.edit_prefs(|prefs| prefs.delete_template(id, now))
     }
 
-    /// The template the generator's `rules` are (see [`same_rules`]), to show it chosen; `None`:
-    /// custom settings.
+    /// The template matching `rules` ([`same_rules`]); `None` for custom settings.
     pub fn generator_template_matching(&self, rules: &PasswordRules) -> Option<String> {
         self.prefs().template_matching(rules)
     }
 
-    /// The icon of the tag `path` (any case), an id of [`organize::TAG_ICONS`] or one a newer
-    /// build knows; `None`: the default tag glyph.
+    /// Any case; `None` for the default glyph. May be an id only a newer build knows.
     pub fn tag_icon(&self, path: &str) -> Option<String> {
         self.prefs().tag_icon(path).map(str::to_owned)
     }
 
-    /// Every tag icon: tag path as compared ([`organize::tag_key`]: cleaned, lowercase) → icon id.
-    /// [`organize::fill_tag_icons`] puts them on a tag tree.
+    /// [`organize::tag_key`] → icon id, for [`organize::fill_tag_icons`].
     pub fn tag_icons(&self) -> BTreeMap<String, String> {
         self.prefs().tag_icon_map()
     }
 
-    /// Sets the icon of the tag `path` (synced); `None` (or empty) takes it back to the default.
-    /// The icon is that path's own: the tags under it keep theirs. Nothing for an empty path, an
-    /// id that can't be one, or a new tag past [`TAG_ICONS_MAX`]. Returns whether it changed.
+    /// Synced; `None` or empty resets. The path's own, not inherited. Returns whether it changed.
     pub fn set_tag_icon(&mut self, path: &str, icon: Option<&str>) -> Result<bool> {
         let now = crate::now_ms();
         self.edit_prefs(|prefs| prefs.set_tag_icon(path, icon, now))
     }
 
-    /// The colour of the tag `path`'s icon (any case): an id of [`organize::TAG_COLORS`]
-    /// ([`organize::tag_color`] gives its shade for each theme). `None`: the icon's usual colour
-    /// (also for an id only a newer build knows).
+    /// Any case. `None` for the usual colour, also for ids only a newer build knows.
     pub fn tag_color(&self, path: &str) -> Option<String> {
         self.prefs().tag_color(path).map(str::to_owned)
     }
 
-    /// Every tag colour: tag path as compared ([`organize::tag_key`]: cleaned, lowercase) → colour
-    /// id. [`organize::fill_tag_colors`] puts them on a tag tree ([`organize::vault_tag_tree`]
-    /// does).
+    /// [`organize::tag_key`] → colour id, for [`organize::fill_tag_colors`].
     pub fn tag_colors(&self) -> BTreeMap<String, String> {
         self.prefs().tag_color_map()
     }
 
-    /// Sets the colour of the tag `path`'s icon (synced); `None` (or empty) takes it back to the
-    /// icon's usual colour. The colour is that path's own: the tags under it keep theirs; renaming
-    /// the tag carries it, deleting it drops it. Ids not in [`organize::TAG_COLORS`] are ignored
-    /// (`Ok(false)`, nothing changes), as are an empty path and a new tag past [`TAG_COLORS_MAX`].
-    /// Returns whether it changed.
+    /// Synced; `None` or empty resets. The path's own, not inherited; follows renames. Unknown
+    /// ids, empty paths and new tags past [`TAG_COLORS_MAX`] are ignored (`Ok(false)`).
     pub fn set_tag_color(&mut self, path: &str, color: Option<&str>) -> Result<bool> {
         let now = crate::now_ms();
         self.edit_prefs(|prefs| prefs.set_tag_color(path, color, now))
     }
 
-    /// Moves the tag icons, their colours, the made tags and the tag orders along a rename (see
-    /// [`VaultPrefs::move_tag_icons`], [`VaultPrefs::move_tag_colors`],
-    /// [`VaultPrefs::move_made_tags`], [`VaultPrefs::move_tag_orders`]), in one write.
+    /// Moves tag icons, colours, made tags and orders along a rename in one write.
     pub(crate) fn move_tag_prefs(&mut self, from: &str, to: &str) -> Result<bool> {
         let now = crate::now_ms();
         self.edit_prefs(|prefs| {
@@ -1422,65 +1259,45 @@ impl UnlockedVault {
         })
     }
 
-    /// Whether the item `id` is (still) in the tag `tag`'s list as far as a tag order cares: it
-    /// carries the tag or one under it, whatever its state (trashed or archived items keep their
-    /// place for when they come back), or it is in a locked section (its tags can't be seen).
+    /// Counts for the order: carries the tag or one under it in any state (trashed and archived
+    /// keep their place), or is in a locked section (tags unseen).
     fn in_tag_order(&self, id: ItemId, tag: &str) -> bool {
         self.entry(id).is_some_and(|entry| entry.locked || organize::has_tag(&entry.overview.tags, tag))
     }
 
-    /// The custom order the person put the tag `tag`'s items in (synced; any case): item ids,
-    /// first shown first, only those still in the tag. `None` when the tag has none (or none of
-    /// its items are still in the tag): the lists then open the tag in another sort.
-    /// [`crate::listing::custom_order`] puts a list in it; [`crate::listing::list_vault`] does
-    /// that for [`crate::listing::Sort::Custom`].
+    /// Ids still in the tag, any case. `None` when none are left: lists use another sort.
     pub fn tag_order(&self, tag: &str) -> Option<Vec<ItemId>> {
         let order: Vec<ItemId> = self.prefs().tag_order(tag)?.into_iter().filter(|id| self.in_tag_order(*id, tag)).collect();
         (!order.is_empty()).then_some(order)
     }
 
-    /// Keeps `ids` as the custom order of the tag `tag` (synced; any case): what a drag in the
-    /// tag's list saves ([`crate::listing::move_in_order`]). Ids not in the tag are left out,
-    /// repeats kept once; none left takes the order away (the tag opens in another sort again).
-    /// The order is that path's own: the tags under it keep theirs. Renaming the tag carries it
-    /// along, deleting it drops it. Nothing for an empty tag or a new one past [`TAG_ORDERS_MAX`].
-    /// Returns whether it changed.
+    /// Saves a drag ([`crate::listing::move_in_order`]). Drops ids not in the tag and repeats;
+    /// none left removes the order. The path's own; follows renames. Returns whether it changed.
     pub fn set_tag_order(&mut self, tag: &str, ids: &[ItemId]) -> Result<bool> {
         let ids: Vec<ItemId> = ids.iter().copied().filter(|id| self.in_tag_order(*id, tag)).collect();
         let now = crate::now_ms();
         self.edit_prefs(|prefs| prefs.set_tag_order(tag, &ids, now))
     }
 
-    /// Whether the item `id` is (still) in the Favorites list as far as its order cares: it is
-    /// favorite, whatever its state (trashed or archived favorites keep their place for when they
-    /// come back), or it is in a locked section (whether it is favorite can't be seen).
+    /// Counts for the order: favourite in any state, or in a locked section (favourite unseen).
     fn in_favorites_order(&self, id: ItemId) -> bool {
         self.entry(id).is_some_and(|entry| entry.locked || entry.overview.favorite)
     }
 
-    /// The custom order the person put the Favorites list in (synced): item ids, first shown
-    /// first, only those still favorite. `None` when it has none (or none of its items are still
-    /// favorite): the lists then open Favorites in another sort. [`crate::listing::list_vault`]
-    /// applies it for [`crate::listing::Sort::Custom`].
+    /// Ids still favourite. `None` when none are left: lists use another sort.
     pub fn favorites_order(&self) -> Option<Vec<ItemId>> {
         let order: Vec<ItemId> = self.prefs().favorites_order()?.into_iter().filter(|id| self.in_favorites_order(*id)).collect();
         (!order.is_empty()).then_some(order)
     }
 
-    /// Keeps `ids` as the custom order of the Favorites list (synced): what a drag in it saves
-    /// ([`crate::listing::move_in_order`]). Ids not favorite are left out, repeats kept once; none
-    /// left takes the order away (Favorites opens in another sort again). Returns whether it
-    /// changed.
+    /// Saves a drag. Drops non-favourites and repeats; none left removes the order.
     pub fn set_favorites_order(&mut self, ids: &[ItemId]) -> Result<bool> {
         let ids: Vec<ItemId> = ids.iter().copied().filter(|id| self.in_favorites_order(*id)).collect();
         let now = crate::now_ms();
         self.edit_prefs(|prefs| prefs.set_favorites_order(&ids, now))
     }
 
-    /// The custom order of the list `category` when it can have one
-    /// ([`crate::listing::Category::orderable`]): [`UnlockedVault::favorites_order`] for
-    /// Favorites, [`UnlockedVault::tag_order`] for a tag. `None` for every other list, or when it
-    /// has none. What the apps ask to open a list in "Custom order".
+    /// Favourites or tag order for an orderable `category`; `None` for other lists.
     pub fn list_order(&self, category: &crate::listing::Category) -> Option<Vec<ItemId>> {
         match category {
             crate::listing::Category::Favorites => self.favorites_order(),
@@ -1489,9 +1306,7 @@ impl UnlockedVault {
         }
     }
 
-    /// Keeps `ids` as the custom order of the list `category` ([`UnlockedVault::set_favorites_order`],
-    /// [`UnlockedVault::set_tag_order`]): what a drag in the list saves. Nothing (`false`) for a
-    /// list that can't have one. Returns whether it changed.
+    /// Saves a drag in an orderable list; `false` for other lists.
     pub fn set_list_order(&mut self, category: &crate::listing::Category, ids: &[ItemId]) -> Result<bool> {
         match category {
             crate::listing::Category::Favorites => self.set_favorites_order(ids),
@@ -1500,19 +1315,13 @@ impl UnlockedVault {
         }
     }
 
-    /// The tags made without items ([`UnlockedVault::create_tag`]) not deleted, as spelled.
-    /// [`organize::vault_tag_tree`] shows them (with the levels above them) beside the items' tags.
+    /// Live made tags as spelled; [`organize::vault_tag_tree`] shows them beside item tags.
     pub fn made_tags(&self) -> Vec<String> {
         self.prefs().made_tag_paths()
     }
 
-    /// Makes the tag `path` ([`organize::clean_tag`]; `Parent/Name` for one under another) on its
-    /// own, with no items (synced): it shows in the tag tree, counting 0 until items carry it, and
-    /// stays until it is deleted ([`organize::delete_tag`]), even when the last item carrying it
-    /// lets go. The levels above it show by themselves (only `path` is kept). Nothing (false) for
-    /// an empty path, a tag the tree already shows (items outside the trash, the archive and a
-    /// locked section carry it or one under it, or a made tag is it or lies under it; any case),
-    /// or a new tag past [`MADE_TAGS_MAX`]. Returns whether it was made.
+    /// Makes an item-less tag (synced) that stays until deleted, even after its last item lets go.
+    /// Ignores empty paths, tags the tree already shows and new tags past [`MADE_TAGS_MAX`].
     pub fn create_tag(&mut self, path: &str) -> Result<bool> {
         let path = organize::clean_tag(path);
         if path.is_empty() {
@@ -1529,21 +1338,18 @@ impl UnlockedVault {
         self.edit_prefs(|prefs| prefs.create_tag(&path, now))
     }
 
-    /// The Android apps Keycove stays out of (synced), by package (lowercase), sorted: what each
-    /// excludes ([`ExcludedApp`]). Only ones that exclude something.
+    /// Synced, by lowercase package, sorted; only ones that exclude something.
     pub fn excluded_apps(&self) -> Vec<(String, ExcludedApp)> {
         self.prefs().excluded_app_list()
     }
 
-    /// The app `package` (any case) when Keycove stays out of something there.
+    /// Any case.
     pub fn excluded_app(&self, package: &str) -> Option<ExcludedApp> {
         self.prefs().excluded_app(package)
     }
 
-    /// Sets what Keycove stays out of in the app `package` (synced): no offer to save new logins
-    /// (`save`), no floating button (`bubble`), no autofill suggestions (`fill`). All three off
-    /// removes it. Nothing for a package that can't be one or a new app past
-    /// [`EXCLUDED_APPS_MAX`]. Returns whether anything changed.
+    /// Synced. `save`: no new-login offers, `bubble`: no floating button, `fill`: no suggestions.
+    /// All three off removes it. Returns whether anything changed.
     pub fn set_excluded_app(&mut self, package: &str, save: bool, bubble: bool, fill: bool) -> Result<bool> {
         let now = crate::now_ms();
         self.edit_prefs(|prefs| prefs.set_excluded_app(package, save, bubble, fill, now))
@@ -1554,9 +1360,8 @@ impl UnlockedVault {
         self.set_excluded_app(package, false, false, false)
     }
 
-    /// Writes the history without what has expired (see [`VaultPrefs::prune_generated`]), so
-    /// expired passwords don't stay in the file. Done on unlock and after a merge; listing
-    /// leaves expired ones out by itself. Returns whether anything was dropped.
+    /// Writes the history without expired entries (on unlock and after a merge).
+    /// Returns whether anything was dropped.
     pub fn prune_generated(&mut self) -> Result<bool> {
         let now = crate::now_ms();
         self.edit_prefs(|prefs| prefs.prune_generated(now))
@@ -2060,9 +1865,7 @@ mod tests {
         assert!(!prefs.move_tag_colors("nothing", "x", 24));
     }
 
-    /// What a build from before tag colours does with them: its settings had no such field, so
-    /// `tag_colors` lands in [`VaultPrefs::other`] (flattened), merged by taking it in only when
-    /// missing, and written back as it was. Its own fields round-trip as before.
+    /// A pre-tag-colour build: `tag_colors` lands in `other`, taken only when missing, written back.
     #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
     struct OlderPrefs {
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -2107,8 +1910,7 @@ mod tests {
         assert!(json.contains(r#""tag_colors":{"home":{"color":"","at":11},"work":{"color":"blue","at":10}}"#), "{json}");
         assert_eq!(serde_json::from_str::<VaultPrefs>(&json).unwrap(), newer);
 
-        // An older device takes the settings in, changes an icon and sends them back: the colours
-        // come back whole, and the icon change lands.
+        // An older device edits an icon and sends back: colours return whole, the icon change lands.
         let mut older = OlderPrefs::default();
         older.merge(&through(&newer));
         older.tag_icons.insert("work".into(), icon("star", 12));
@@ -2118,8 +1920,7 @@ mod tests {
         assert!(here.merge(&back));
         assert_eq!((here.tag_color("work"), here.tag_icon("work")), (Some("blue"), Some("star")));
 
-        // A later change here doesn't reach the older device's copy (it keeps the one it has), so
-        // what it sends back is behind: merging that keeps the later colour, entry by entry.
+        // A later change here doesn't reach the older copy; merging it back keeps the later colour.
         assert!(here.set_tag_color("work", Some("red"), 20));
         assert!(here.set_tag_color("new", Some("pink"), 20));
         older.merge(&through(&here));
@@ -2129,8 +1930,7 @@ mod tests {
         here.merge(&behind);
         assert_eq!(here, before, "nothing older wins");
         assert_eq!((here.tag_color("work"), here.tag_color("new")), (Some("red"), Some("pink")));
-        // Nor does a third, newer device that only hears from the older one go wrong: it gets the
-        // older copy, then the later one when it next meets this one.
+        // A third, newer device hearing only from the older one catches up later.
         let mut third: VaultPrefs = behind.clone();
         assert!(third.merge(&here));
         assert_eq!(third.tag_colors, here.tag_colors);

@@ -1,8 +1,5 @@
-//! Card networks and issuers, offline.
-//!
-//! The network comes from the number's leading digits (public IIN ranges). The issuer comes from
-//! `data/cards.bin`, built by `scripts/build_card_data.py` from open BIN lists (see
-//! THIRD_PARTY_NOTICES.md). Nothing about a card ever leaves the machine.
+//! Card networks (IIN ranges) and issuers (`data/cards.bin`, from `scripts/build_card_data.py`).
+//! Offline: nothing about a card leaves the device.
 
 use keycove_i18n::{t, tr};
 use std::io::Read;
@@ -58,15 +55,12 @@ impl Network {
         Self::Elo,
     ];
 
-    /// The network a stored text names. Overviews keep [`Network::name`]; the phone apps and older
-    /// builds also wrote keys (`amex`) or other spellings (`MIR`, `Master Card`), so any of them,
-    /// in any case, is read.
+    /// Reads the stored name, a key (`amex`) or another spelling (`MIR`, `Master Card`), any case.
     pub fn from_name(name: &str) -> Option<Self> {
         Self::parse(name)
     }
 
-    /// Reads a network from its name, its key or a common other spelling, ignoring case, spaces
-    /// and dashes: `American Express`, `amex`, `AMEX`, `MIR`, `Master-Card`, `Diners`.
+    /// Ignores case, spaces and dashes: `American Express`, `amex`, `MIR`, `Master-Card`, `Diners`.
     pub fn parse(text: &str) -> Option<Self> {
         let squashed: String = text
             .chars()
@@ -90,9 +84,7 @@ impl Network {
             .or_else(|| aliases.iter().find(|(alias, _)| squashed == *alias).map(|(_, network)| *network))
     }
 
-    /// A short key that stays the same in every language and build, for code that draws the
-    /// network's mark: `visa`, `mastercard`, `amex`, `troy`, `discover`, `diners`, `jcb`,
-    /// `unionpay`, `maestro`, `mir`, `rupay`, `elo`.
+    /// Stable key for drawing the network's mark, the same in every language.
     pub fn key(self) -> &'static str {
         match self {
             Self::Visa => "visa",
@@ -110,9 +102,7 @@ impl Network {
         }
     }
 
-    /// The brand as the network spells it, which is also what overviews store: "American
-    /// Express" (its mark may say AMEX; the name is the full one), "Mir" (not "MIR"), "RuPay",
-    /// "JCB", "UnionPay", "Diners Club".
+    /// Brand spelling, also stored in overviews: "American Express", "Mir", "RuPay", "Diners Club".
     pub fn name(self) -> &'static str {
         match self {
             Self::Visa => "Visa",
@@ -130,7 +120,6 @@ impl Network {
         }
     }
 
-    /// The digit groups the number is printed in.
     pub fn groups(self, length: usize) -> &'static [usize] {
         match (self, length) {
             (Self::Amex, _) => &[4, 6, 5],
@@ -141,7 +130,7 @@ impl Network {
     }
 }
 
-/// The network from the leading digits alone. Needs at least one digit; more digits, better answer.
+/// Needs at least one digit; more digits give a better answer.
 pub fn network_of(digits: &str) -> Option<Network> {
     let prefix = |count: usize| digits.get(..count).and_then(|head| head.parse::<u32>().ok());
     let within = |count: usize, low: u32, high: u32| prefix(count).is_some_and(|value| (low..=high).contains(&value));
@@ -187,7 +176,6 @@ pub enum Kind {
 }
 
 impl Kind {
-    /// The kinds a person picks between in the form.
     pub const CHOICES: [Kind; 3] = [Kind::Credit, Kind::Debit, Kind::Prepaid];
 
     pub fn key(self) -> &'static str {
@@ -207,7 +195,7 @@ impl Kind {
         t(self.label_key())
     }
 
-    // Also used in element IDs, which stay the same in every language.
+    // Also used in element ids: must not depend on the language.
     pub fn label_key(self) -> &'static str {
         match self {
             Self::Credit => "Credit card",
@@ -218,13 +206,12 @@ impl Kind {
     }
 }
 
-/// What the number tells about a card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Info {
     pub network: Option<Network>,
-    /// The issuing bank, shortened for display: "Garanti BBVA", "Chase Bank".
+    /// Shortened for display: "Garanti BBVA", "Chase Bank".
     pub issuer: Option<&'static str>,
-    /// The card programme or tier: "Bonus", "Maximum", "Platinum".
+    /// Programme or tier: "Bonus", "Platinum".
     pub product: Option<&'static str>,
     pub kind: Option<Kind>,
     pub business: bool,
@@ -232,8 +219,7 @@ pub struct Info {
 }
 
 impl Info {
-    /// What the card is, in one line: "Maximum · Credit card · Business · Virtual" (the parts
-    /// known, in that order; empty when none is).
+    /// "Maximum · Credit card · Business · Virtual", known parts only. Empty if none.
     pub fn product_line(&self) -> String {
         let mut parts: Vec<&str> = Vec::new();
         if let Some(product) = self.product {
@@ -252,7 +238,7 @@ impl Info {
     }
 }
 
-/// How many digits a complete number of its network has: 15 for Amex, 14 for Diners, else 16.
+/// 15 for Amex, 14 for Diners, else 16.
 pub fn full_length(digits: &str) -> usize {
     match network_of(digits) {
         Some(Network::Amex) => 15,
@@ -261,24 +247,21 @@ pub fn full_length(digits: &str) -> usize {
     }
 }
 
-/// Whether the number has all its digits ([`full_length`]): only then is a failed Luhn check
-/// worth a word, not while it is being typed.
+/// Only a complete number's failed Luhn check is worth a warning.
 pub fn number_complete(number: &str) -> bool {
     digits(number).len() >= full_length(&digits(number))
 }
 
-/// The warning under a card number that is complete but fails the Luhn check; `None` while it
-/// is being typed or when it is fine.
+/// Luhn warning for a complete number; `None` while typing or when valid.
 pub fn number_warning(number: &str) -> Option<&'static str> {
     (number_complete(number) && !luhn_valid(number)).then(|| t("This card number looks invalid. A digit may be missing or incorrect."))
 }
 
-/// The digits of a card number, without spaces or dashes.
 pub fn digits(number: &str) -> String {
     number.chars().filter(char::is_ascii_digit).collect()
 }
 
-/// Everything known about a number; the issuer needs its first six digits.
+/// The issuer needs the first six digits.
 pub fn lookup(number: &str) -> Info {
     let digits = digits(number);
     let mut info = Info { network: network_of(&digits), ..Info::default() };
@@ -310,7 +293,7 @@ pub fn lookup(number: &str) -> Info {
     info
 }
 
-/// A name for a new card from its number: "Garanti BBVA Bonus", "Akbank Visa", "Mastercard card".
+/// "Garanti BBVA Bonus", "Akbank Visa", "Mastercard card".
 pub fn suggested_title(number: &str) -> Option<String> {
     let info = lookup(number);
     let network = info.network.map(Network::name);
@@ -323,22 +306,22 @@ pub fn suggested_title(number: &str) -> Option<String> {
     }
 }
 
-/// What may be typed into the number field: digits, with spaces or dashes between groups.
+/// Digits, with spaces or dashes between groups.
 pub fn number_input_ok(text: &str) -> bool {
     text.chars().all(|c| c.is_ascii_digit() || c == ' ' || c == '-') && digits(text).len() <= 19
 }
 
-/// What may be typed into a code field (security code, PIN): up to `max` digits.
+/// Up to `max` digits.
 pub fn code_input_ok(text: &str, max: usize) -> bool {
     text.len() <= max && text.chars().all(|c| c.is_ascii_digit())
 }
 
-/// What may be typed into the holder field: a name, without digits or symbols.
+/// A name, without digits or symbols.
 pub fn holder_input_ok(text: &str) -> bool {
     text.chars().count() <= 40 && text.chars().all(|c| c.is_alphabetic() || matches!(c, ' ' | '.' | '\'' | '-'))
 }
 
-/// What may be typed into the expiry field on the way to `MM/YY`: no month above 12.
+/// Partial `MM/YY` input; no month above 12.
 pub fn expiry_input_ok(text: &str) -> bool {
     let (month, year) = match text.split_once('/') {
         Some((month, year)) => (month, Some(year)),
@@ -359,8 +342,8 @@ pub fn expiry_input_ok(text: &str) -> bool {
     month.len() < 2 || matches!(month.parse::<u32>(), Ok(1..=12))
 }
 
-/// The expiry field tidied while typing: "8" → "08/", "08" → "08/", "0829" → "08/29".
-/// `growing` is whether the text just got longer, so deleting the slash is left alone.
+/// "8" → "08/", "08" → "08/", "0829" → "08/29".
+/// `growing`: the text just got longer. Deleting the slash is left alone.
 pub fn tidy_expiry(text: &str, growing: bool) -> Option<String> {
     let digits = digits(text);
     let tidy = match digits.len() {
@@ -372,9 +355,7 @@ pub fn tidy_expiry(text: &str, growing: bool) -> Option<String> {
     (tidy != text).then_some(tidy)
 }
 
-/// `(year, month)` of a card's expiry, with the full year. The month and year may be split by
-/// `/`, `-`, `.` or spaces (`08/29`, `08-29`, `08.29`, `08 29`, `8 / 2029`), and the year may
-/// have two digits or four: cards print it either way and people type what they see.
+/// `(year, month)` with a full year. Accepts `/`, `-`, `.` or spaces and 2- or 4-digit years.
 pub fn parse_expiry(text: &str) -> Option<(i32, u32)> {
     let mut parts = text.split(['/', '-', '.', ' ', '\t']).map(str::trim).filter(|part| !part.is_empty());
     let (month, year) = (parts.next()?, parts.next()?);
@@ -394,18 +375,16 @@ pub fn parse_expiry(text: &str) -> Option<(i32, u32)> {
     Some((year, month))
 }
 
-/// Where a card stands against its expiry. One state for every app: the list's badge, the card
-/// picture's "expired" mark and the filters all read it.
+/// Shared by the list badge, the card's "expired" mark and the filters on every app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Expiry {
     Valid,
-    /// Its last month is this month or next.
+    /// Expires this month or next.
     Soon,
     Expired,
 }
 
 impl Expiry {
-    /// `valid`, `soon` or `expired`, as the phone apps receive it.
     pub fn key(self) -> &'static str {
         match self {
             Self::Valid => "valid",
@@ -415,9 +394,7 @@ impl Expiry {
     }
 }
 
-/// Where a card with this typed expiry stands this month; `None` when the text isn't an expiry.
-/// The month is the UTC one ([`this_month`]): a few hours either side of midnight on the last
-/// day of a month make no difference to a card, and every device then agrees.
+/// `None` if the text isn't an expiry. Uses the UTC month so every device agrees.
 pub fn expiry_of(text: &str) -> Option<Expiry> {
     parse_expiry(text).map(|expiry| expiry_state(expiry, this_month()))
 }
@@ -432,7 +409,7 @@ pub fn expiry_state(expiry: (i32, u32), today: (i32, u32)) -> Expiry {
     }
 }
 
-/// The current `(year, month)`, in UTC.
+/// Current `(year, month)` in UTC.
 pub fn this_month() -> (i32, u32) {
     // Howard Hinnant's days-to-civil.
     let days = crate::now_ms().div_euclid(86_400_000) + 719_468;
@@ -470,11 +447,8 @@ pub fn format(number: &str) -> String {
     out
 }
 
-/// The number as the card picture prints it: `•••• •••• •••• 4242`, or all of it when
-/// `reveal`. `formatted` is the number in its printed groups ([`format`]), made from `digits`
-/// when empty; only its digits are hidden, so the groups stay where they are. Four digits or
-/// fewer are never hidden (they are what a list shows anyway), and no number at all prints as
-/// four groups of dots.
+/// Masked as `•••• •••• •••• 4242` unless `reveal`. `formatted` (else built from `digits`) keeps
+/// the groups in place. Four digits or fewer are never masked; no number prints as dot groups.
 pub fn printed_number(digits: &str, formatted: &str, reveal: bool) -> String {
     let digits = self::digits(digits);
     if digits.is_empty() {
@@ -499,7 +473,6 @@ pub fn printed_number(digits: &str, formatted: &str, reveal: bool) -> String {
         .collect()
 }
 
-/// Whether the number passes the Luhn check every card number carries.
 pub fn luhn_valid(number: &str) -> bool {
     let digits = digits(number);
     if digits.len() < 12 {
@@ -522,14 +495,13 @@ pub fn luhn_valid(number: &str) -> bool {
     sum.is_multiple_of(10)
 }
 
-/// Overview keys for what the list shows of a card. The number itself stays in the details.
+/// Overview keys for the list. The number itself stays in the details.
 pub const ISSUER_KEY: &str = "card_issuer";
 pub const NETWORK_KEY: &str = "card_network";
 const KIND_KEY: &str = "card_kind";
 const VIRTUAL_KEY: &str = "card_virtual";
 
-/// Records a card's bank, network, kind and whether it is virtual in its overview, for the list
-/// picture and its filters. `info` is the lookup with any corrections the person made.
+/// Stamps bank, network, kind and virtual flag into the overview for the list and filters.
 pub fn stamp(extra: &mut crate::model::Extra, info: &Info) {
     let mut set = |key: &str, value: Option<&str>| match value {
         Some(value) => {
@@ -547,7 +519,7 @@ pub fn stamp(extra: &mut crate::model::Extra, info: &Info) {
 
 const EXPIRY_KEY: &str = "card_expiry";
 
-/// Records the expiry month in the overview, so the list can flag expired cards.
+/// Stores the expiry month in the overview so the list can flag expired cards.
 pub fn stamp_expiry(extra: &mut crate::model::Extra, expiry: &str) {
     match parse_expiry(expiry) {
         Some((year, month)) => {
@@ -559,23 +531,20 @@ pub fn stamp_expiry(extra: &mut crate::model::Extra, expiry: &str) {
     }
 }
 
-/// Where the card recorded in `extra` stands against its expiry, if it has one.
 pub fn stamped_expiry(extra: &crate::model::Extra) -> Option<Expiry> {
     let (year, month) = extra.get(EXPIRY_KEY)?.as_str()?.split_once('-')?;
     Some(expiry_state((year.parse().ok()?, month.parse().ok()?), this_month()))
 }
 
-/// The kind recorded by `stamp`.
 pub fn stamped_kind(extra: &crate::model::Extra) -> Option<Kind> {
     Kind::from_key(extra.get(KIND_KEY)?.as_str()?)
 }
 
-/// Whether `stamp` recorded the card as virtual; `None` for cards stamped before this was kept.
+/// `None` for cards stamped without the flag.
 pub fn stamped_virtual(extra: &crate::model::Extra) -> Option<bool> {
     extra.get(VIRTUAL_KEY)?.as_bool()
 }
 
-/// The colour a bank's cards are known by, for the card picture.
 pub fn bank_color(issuer: &str) -> Option<u32> {
     Some(match issuer {
         "Garanti BBVA" => 0x00845a,
@@ -814,7 +783,6 @@ mod tests {
         assert_eq!(number_warning("4111 1111 1111 1112"), Some("This card number looks invalid. A digit may be missing or incorrect."));
         assert_eq!(number_warning("4111 1111 1111 111"), None, "still being typed");
         assert_eq!(number_warning("4111 1111 1111 1111"), None);
-        // Amex is complete at 15.
         assert!(number_complete("3782 822463 10005") && number_warning("3782 822463 10005").is_none());
     }
 }

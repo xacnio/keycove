@@ -79,7 +79,6 @@ import uniffi.keycove_mobile.Rating
 val CardShape = RoundedCornerShape(16.dp)
 val FieldShape = RoundedCornerShape(12.dp)
 
-/** The gradient button for the one main action of a screen. */
 @Composable
 fun PrimaryButton(
     text: String,
@@ -92,7 +91,6 @@ fun PrimaryButton(
     Box(
         modifier
             .height(52.dp)
-            // Not ready yet: a pane of glass like the fields around it.
             .then(if (active) Modifier.clip(FieldShape).background(AccentBrush) else Modifier.glass(FieldShape))
             .clickable(enabled = active, onClick = onClick)
             .padding(horizontal = 20.dp),
@@ -124,7 +122,7 @@ fun fieldColors() = OutlinedTextFieldDefaults.colors(
     cursorColor = Palette.Accent,
 )
 
-/** A [KcField]'s colours: see-through, over the glass pane drawn behind it, with its edge. */
+/** Transparent: the glass pane is drawn behind it. */
 @Composable
 private fun glassFieldColors() = OutlinedTextFieldDefaults.colors(
     focusedContainerColor = Color.Transparent,
@@ -152,12 +150,11 @@ fun KcField(
     onDone: (() -> Unit)? = null,
     trailing: @Composable (() -> Unit)? = null,
     error: String? = null,
-    /** A secret field's own buttons, after its eye (a generator's, say). */
+    /** Extra trailing buttons after the eye (e.g. a generator). */
     actions: @Composable (() -> Unit)? = null,
 ) {
     var shown by rememberSaveable { mutableStateOf(false) }
-    // A pane of glass like the cards behind the outline, which sits below the floating label's
-    // room; the error goes under the field, outside the pane.
+    // Glass pane behind the outline, below the floating label's room; the error sits outside the pane.
     Column(modifier.fillMaxWidth()) {
     Box(Modifier.fillMaxWidth()) {
     Box(Modifier.matchParentSize().padding(top = 8.dp).glass(FieldShape))
@@ -205,7 +202,6 @@ fun KcField(
     }
 }
 
-/** A rounded panel holding related rows. */
 @Composable
 fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Column(
@@ -227,10 +223,7 @@ fun SectionLabel(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-/**
- * The item's tile: a coloured square with its initial or an icon. The colour and the letter are
- * the library's ([Item.tileColor], [Item.initial]), the same on every device and both watches.
- */
+/** Colour and letter from the library ([Item.tileColor], [Item.initial]), same on every device. */
 @Composable
 fun ItemTile(item: uniffi.keycove_mobile.Item, size: Dp = 42.dp, icon: ImageVector? = null) {
     val hue = tileColor(item.tileColor)
@@ -254,14 +247,10 @@ fun ItemTile(item: uniffi.keycove_mobile.Item, size: Dp = 42.dp, icon: ImageVect
     }
 }
 
-/** A tile colour the library gives as 0xRRGGBB ([Item.tileColor]), opaque. */
+/** 0xRRGGBB, made opaque. */
 fun tileColor(rgb: UInt): Color = Color(0xFF000000.toInt() or rgb.toInt())
 
-/**
- * The countdown around a one-time code. It drains smoothly with the clock: the share of the
- * [period] (seconds) left is worked out from the wall-clock time on every frame, and only the
- * drawing reads it, so the ring redraws without recomposing what is around it.
- */
+/** Reads the wall clock in the draw phase, so the ring redraws without recomposing. */
 @Composable
 fun CountdownRing(period: Int, low: Boolean, size: Dp = 22.dp) {
     val color = if (low) Palette.Danger else Palette.Accent
@@ -283,14 +272,13 @@ fun CountdownRing(period: Int, low: Boolean, size: Dp = 22.dp) {
     }
 }
 
-/** The share of a code's period of [length] milliseconds still left now, 1 → 0. */
+/** 1 → 0. */
 private fun countdownFraction(length: Long): Float =
     (length - System.currentTimeMillis() % length).toFloat() / length
 
-/** 0 – 4, as the vault rates passwords. */
+/** Score 0–4. */
 @Composable
 fun StrengthBar(rating: Rating, modifier: Modifier = Modifier) {
-    // The library's label ("Very common" too), in the app's language.
     val level = rating.score.toInt()
     val label = rating.label
     val color = when (level) {
@@ -330,18 +318,10 @@ fun rememberToast(context: Context): (String) -> Unit = remember(context) {
 }
 
 /**
- * Every copy in the app goes through here. A secret is marked sensitive and taken off the
- * clipboard again after [dev.xacnio.keycove.Session.clipboardSeconds] if it is still ours.
- *
- * "Still ours" is read from the clip's description only, never the clip itself: on Android 12+
- * reading another app's clip makes the system say "Keycove pasted from your clipboard", while a
- * description read is only checked, not noted (ClipboardService.getPrimaryClipDescription). Our
- * copy carries a random token in its description's extras (with the system's timestamp and the
- * label as a fallback should a device drop the extras).
- *
- * The wipe runs twice over: a main-thread timer while the process lives, and an alarm a little
- * later that survives the process being killed ([ClipboardClearReceiver]). Whichever comes first
- * cancels the other. "Clipboard cleared" is said only when it really cleared.
+ * All copies go through here. Secrets are marked sensitive and cleared after
+ * [dev.xacnio.keycove.Session.clipboardSeconds] if still ours. "Ours" is read from the description
+ * only: on Android 12+ reading the clip itself triggers the "pasted from your clipboard" notice.
+ * A timer and a process-surviving alarm ([ClipboardClearReceiver]) both wipe; first one wins.
  */
 object Clipboard {
     private val handler = Handler(Looper.getMainLooper())
@@ -353,14 +333,10 @@ object Clipboard {
     private const val EXTRA_LABEL = "label"
     private const val ALARM_REQUEST = 0x434C
 
-    /** The alarm's lead over the timer, which normally fires first and cancels it. */
+    /** The timer normally fires first and cancels the alarm. */
     private const val ALARM_SLACK_MS = 3_000L
 
-    /**
-     * Copies; a secret is marked sensitive (kept out of the clipboard preview on Android 13+ and
-     * out of Gboard's clipboard history, which reads the same key on older versions too) and
-     * cleared later.
-     */
+    /** Sensitive flag hides it from the preview (Android 13+) and Gboard's history (all versions). */
     fun copy(context: Context, label: String, text: String, secret: Boolean) {
         val app = context.applicationContext
         val manager = app.getSystemService(ClipboardManager::class.java) ?: return
@@ -372,12 +348,11 @@ object Clipboard {
                 putString(TOKEN, token)
             }
         }
-        // Whatever was waiting to be cleared is replaced by this copy.
         cancel(app)
         manager.setPrimaryClip(clip)
         val seconds = dev.xacnio.keycove.Session.clipboardSeconds
         if (token != null) {
-            // The time the system stamped on it (0 when it can't be read from here).
+            // 0 when it can't be read from here.
             val stamp = description(manager)?.timestamp ?: 0L
             val task = Runnable {
                 clear = null
@@ -388,7 +363,7 @@ object Clipboard {
             handler.postDelayed(task, seconds * 1000L)
             scheduleAlarm(app, token, stamp, label, seconds * 1000L + ALARM_SLACK_MS)
         }
-        // Android 13+ confirms a copy itself; the app adds when a secret goes, inside the app only.
+        // Android 13+ shows its own copy confirmation; the app only adds one for secrets in-app.
         when {
             secret && Build.VERSION.SDK_INT >= 33 -> if (inApp()) Toaster.show(app.getString(R.string.copied_clears_in, seconds), top = true)
             secret -> say(app, app.getString(R.string.copied_clears_in, seconds))
@@ -396,7 +371,7 @@ object Clipboard {
         }
     }
 
-    /** The alarm went off ([ClipboardClearReceiver]): perhaps in a new process. [done] once it is over. */
+    /** May run in a new process. */
     internal fun alarm(context: Context, intent: Intent, done: () -> Unit = {}) {
         val token = intent.getStringExtra(EXTRA_TOKEN) ?: return done()
         clear?.let(handler::removeCallbacks)
@@ -407,22 +382,20 @@ object Clipboard {
     private const val FLUSH_GAP_MS = 150L
     private const val FLUSH_MARK = "dev.xacnio.keycove.clip_flush"
 
-    /** The flush going on, so a new copy stops it, and what to call when it is over. */
     private var flushing: Runnable? = null
     private var flushDone: (() -> Unit)? = null
 
     /**
-     * Pushes what keyboards' clipboard histories keep (Samsung Keyboard keeps even copies marked
-     * sensitive, and no app can delete them) out with [entries] blank entries, each a little
-     * different so none is merged with the one before; then clears the clipboard. Stops when
-     * something else is copied meanwhile. The entries are not marked sensitive: they must be kept.
+     * Evicts the secret from keyboard histories (Samsung keeps even sensitive copies, and apps can't
+     * delete them) with [entries] slightly different blanks, then clears. The blanks are not marked
+     * sensitive, so they are kept. Stops if something else is copied meanwhile.
      */
     private fun flush(app: Context, manager: ClipboardManager, entries: Int, done: () -> Unit) {
         var step = 0
         val task = object : Runnable {
             override fun run() {
                 val current = description(manager)
-                // Copied over by someone else (only readable while in the foreground): leave it.
+                // Copied over by someone else (readable only in the foreground): leave it.
                 if (step > 0 && current != null && current.extras?.getBoolean(FLUSH_MARK) != true) return finish(false)
                 if (step == entries) return finish(true)
                 val clip = ClipData.newPlainText("", "​".repeat(step + 1))
@@ -456,12 +429,10 @@ object Clipboard {
         handler.post(task)
     }
 
-    /** Clears the clipboard if it still holds the copy [token], and says so. */
     private fun wipe(app: Context, token: String, stamp: Long, label: String, done: () -> Unit = {}) {
         val manager = app.getSystemService(ClipboardManager::class.java) ?: return
         val current = description(manager)
-        // In the background (or with the device locked) Android hides the clipboard: null. It may
-        // still be ours, so it is cleared then too.
+        // In the background or while locked Android returns null; it may still be ours, so clear it.
         val ours = when {
             current == null -> true
             current.extras?.getString(TOKEN) != null -> current.extras?.getString(TOKEN) == token
@@ -502,7 +473,7 @@ object Clipboard {
         return PendingIntent.getBroadcast(app, ALARM_REQUEST, intent, flags)
     }
 
-    /** Inexact, so no exact-alarm permission; allowed while idle so Doze doesn't hold it for long. */
+    /** Inexact (no exact-alarm permission), allowed while idle so Doze doesn't hold it. */
     private fun scheduleAlarm(app: Context, token: String, stamp: Long, label: String, delay: Long) {
         val pending = alarmIntent(app, token, stamp, label, create = true) ?: return
         val alarms = app.getSystemService(AlarmManager::class.java) ?: return
@@ -515,20 +486,20 @@ object Clipboard {
         pending.cancel()
     }
 
-    /** A Keycove screen is showing and draws [Toaster]'s messages. */
+    /** A Keycove screen is showing and draws [Toaster]. */
     private fun inApp(): Boolean =
         Toaster.hosted && ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
 
-    /** In the app's own toast when a screen of it shows, else the system's (text toasts may come from the background). */
+    /** System toast otherwise; text toasts may be shown from the background. */
     private fun say(app: Context, text: String) {
         if (inApp()) Toaster.show(text, top = true) else Toast.makeText(app, text, Toast.LENGTH_SHORT).show()
     }
 }
 
-/** [Clipboard]'s wipe when the app's process is gone by then (registered in the manifest, not exported). */
+/** Wipes when the process is gone by then. Manifest-registered, not exported. */
 class ClipboardClearReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        // The history flush takes a few seconds: the process is kept for it.
+        // The history flush takes a few seconds.
         val pending = goAsync()
         Clipboard.alarm(context, intent) { pending.finish() }
     }

@@ -85,12 +85,7 @@ import uniffi.keycove_mobile.setSiteOrder
 import uniffi.keycove_mobile.sortSiteItems
 
 
-/**
- * One site's logins as a grid of cards, as the desktop shows a site: each card copies its username
- * and password in a tap, shows its live one-time code, and stars on its own. The order (sorted from
- * the menu, or a card held and dragged onto another) is the site's everywhere: here, the autofill
- * bubble, the desktop and the browser extension. (iOS's `SiteScreen`.)
- */
+/** A site's logins as cards. The order is shared with autofill, desktop and the extension. */
 @Composable
 fun SiteScreen(site: String, onOpen: (Item) -> Unit, onAdd: () -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
@@ -98,9 +93,9 @@ fun SiteScreen(site: String, onOpen: (Item) -> Unit, onAdd: () -> Unit, onBack: 
     val all by Session.itemList.collectAsState()
     val group = remember(all, site) { siteGroup(site, all.filter { !it.trashed }) }
     val saved = group.logins
-    // The drag handler lives across recompositions: it reads the order through this.
+    // The drag handler outlives recompositions, so it reads the order through this.
     val latest by rememberUpdatedState(saved)
-    // The order while a card is dragged; null: the saved one.
+    // Order while dragging; null means the saved order.
     var dragOrder by remember { mutableStateOf<List<Item>?>(null) }
     var dragging by remember { mutableStateOf<String?>(null) }
     var sorting by remember { mutableStateOf(false) }
@@ -108,7 +103,7 @@ fun SiteScreen(site: String, onOpen: (Item) -> Unit, onAdd: () -> Unit, onBack: 
     val name = group.name
     val grid = rememberLazyGridState()
 
-    // The last login moved to the trash: nothing left to show.
+    // Last login trashed: nothing left to show.
     LaunchedEffect(saved.isEmpty()) { if (saved.isEmpty() && all.isNotEmpty()) onBack() }
 
     fun save(order: List<Item>) {
@@ -120,7 +115,7 @@ fun SiteScreen(site: String, onOpen: (Item) -> Unit, onAdd: () -> Unit, onBack: 
         }
     }
 
-    /** Sorts once by the library's rule (`name`, `username`, `recent`, `favorites`), then keeps that order. */
+    /** One-time sort by the library's rule, then kept as the custom order. */
     fun sort(by: String) {
         sorting = false
         save(sortSiteItems(saved, by))
@@ -141,22 +136,17 @@ fun SiteScreen(site: String, onOpen: (Item) -> Unit, onAdd: () -> Unit, onBack: 
             position.y >= info.offset.y && position.y <= info.offset.y + info.size.height
     }
 
-    // While a card is dragged near the top or bottom edge, the list scrolls that way on its own, so a
-    // card can be carried to the very top of a long list without a second finger. Pixels per frame.
+    // Auto-scroll speed near the edges while dragging, px per frame.
     var autoScroll by remember { mutableStateOf(0f) }
-    // The finger, and where in the card it was grabbed, in the grid's own coordinates. The dragged card
-    // is drawn in a layer over the grid at the finger (its slot keeps an empty gap), so a scroll under
-    // it never clips it or leaves it behind.
+    // Finger and grab point in grid coordinates. The card draws in an overlay so scrolling
+    // never clips it.
     var finger by remember { mutableStateOf(Offset.Zero) }
     var grab by remember { mutableStateOf(Offset.Zero) }
     var floatSize by remember { mutableStateOf(IntSize.Zero) }
 
-    // The dragged card's centre, as the finger carries it (independent of where its slot scrolled to).
     fun anchor(): Offset = finger - grab
 
-    // Put the dragged card into the slot the finger is over. Works by the item's place in the list, not
-    // its slot on screen: after an auto-scroll its own (invisible) gap may be off-screen, and it must
-    // still be re-placeable onto whatever row the finger is now over.
+    // By list index, not screen slot: after auto-scroll the card's own gap may be off-screen.
     fun reorder() {
         val id = dragging ?: return
         val target = itemAt(anchor()) ?: return
@@ -173,13 +163,11 @@ fun SiteScreen(site: String, onOpen: (Item) -> Unit, onAdd: () -> Unit, onBack: 
 
     LaunchedEffect(dragging) {
         if (dragging == null) return@LaunchedEffect
-        // One scroll session for the whole drag, so the list glides instead of starting a fresh scroll
-        // every frame. It only scrolls — the card drops into a slot when the finger moves onto one in
-        // the middle (onDrag), never while scrolling, so its gap doesn't keep jumping around.
+        // One scroll session for the whole drag so it glides; cards never reorder while scrolling.
         grid.scroll {
             while (dragging != null) {
                 if (autoScroll != 0f) {
-                    // Hit the end and nothing moved: stop, so reordering turns back on for the next move.
+                    // Hit the end: stop, so reordering resumes.
                     if (scrollBy(autoScroll) == 0f) autoScroll = 0f
                 }
                 withFrameNanos { }
@@ -213,7 +201,7 @@ fun SiteScreen(site: String, onOpen: (Item) -> Unit, onAdd: () -> Unit, onBack: 
                         SortRow(Icons.Outlined.Star, stringResource(R.string.site_sort_favorites)) { sort("favorites") }
                     }
                 }
-                // At the top, within reach: a long list of accounts would bury it at the bottom.
+                // At the top: a long list would bury it.
                 Box(
                     Modifier
                         .padding(start = 2.dp, end = 6.dp)
@@ -227,15 +215,13 @@ fun SiteScreen(site: String, onOpen: (Item) -> Unit, onAdd: () -> Unit, onBack: 
                 }
             }
             Box(Modifier.weight(1f)) {
-            // One card per row on a phone: side by side the username and buttons are too cramped to
-            // read. A tablet, with room to spare, keeps two or more.
+            // One card per row on phones; side by side is too cramped.
             val wide = LocalConfiguration.current.screenWidthDp >= 600
             LazyVerticalGrid(
                 columns = if (wide) GridCells.Adaptive(220.dp) else GridCells.Fixed(1),
                 state = grid,
                 modifier = Modifier
                     .fillMaxSize()
-                    // Hold a card, then drag it over another to take that one's place.
                     .pointerInput(Unit) {
                         detectDragGesturesAfterLongPress(
                             onDragStart = { at ->
@@ -243,7 +229,6 @@ fun SiteScreen(site: String, onOpen: (Item) -> Unit, onAdd: () -> Unit, onBack: 
                                     dragging = (info.key as String).removePrefix("login:")
                                     dragOrder = latest
                                     finger = at
-                                    // Where in the card it was grabbed, so the floating copy sits where the card was.
                                     grab = Offset(at.x - (info.offset.x + info.size.width / 2f), at.y - (info.offset.y + info.size.height / 2f))
                                 }
                             },
@@ -251,9 +236,7 @@ fun SiteScreen(site: String, onOpen: (Item) -> Unit, onAdd: () -> Unit, onBack: 
                                 if (dragging == null) return@detectDragGesturesAfterLongPress
                                 change.consume()
                                 finger = change.position
-                                // Near an edge, let the loop scroll — but only while the list can still
-                                // move that way. At the very top (or bottom) there's nothing to scroll,
-                                // so reordering stays on there and you can drop onto the first rows.
+                                // Auto-scroll only while the list can still move, so the first rows stay droppable.
                                 val edge = 110.dp.toPx()
                                 val viewport = grid.layoutInfo.viewportSize.height.toFloat()
                                 val y = anchor().y
@@ -262,8 +245,7 @@ fun SiteScreen(site: String, onOpen: (Item) -> Unit, onAdd: () -> Unit, onBack: 
                                     viewport > 0f && y > viewport - edge && grid.canScrollForward -> ((y - (viewport - edge)) / edge) * 18f
                                     else -> 0f
                                 }
-                                // Only reorder when not scrolling: reshuffling mid-scroll is what made the
-                                // gap jump and the scroll feel wrong.
+                                // No reordering mid-scroll: it made the gap jump.
                                 if (autoScroll == 0f) reorder()
                             },
                             onDragEnd = {
@@ -292,7 +274,7 @@ fun SiteScreen(site: String, onOpen: (Item) -> Unit, onAdd: () -> Unit, onBack: 
                         onOpen = { onOpen(item) },
                         onFavorite = { favorite(item) },
                         toast = toast,
-                        // The held card leaves an empty gap where it will drop; the moving copy is the overlay below.
+                        // The held card leaves a gap; the overlay below draws the moving copy.
                         modifier = if (held) Modifier.graphicsLayer { alpha = 0f } else Modifier.animateItem(),
                     )
                 }
@@ -301,8 +283,6 @@ fun SiteScreen(site: String, onOpen: (Item) -> Unit, onAdd: () -> Unit, onBack: 
                 }
             }
             FastScroller(grid, bottomPadding = navigationBarRoom())
-            // The dragged card, drawn over the grid at the finger: never clipped by the list, never lost
-            // when the list scrolls under it.
             val dragItem = dragging?.let { id -> logins.firstOrNull { it.id == id } }
             if (dragItem != null) {
                 SiteCard(
@@ -351,7 +331,6 @@ private fun SiteHeader(site: String, name: String, logins: List<Item>) {
     }
 }
 
-/** One login of a site: who it is, a star, the username and password a tap away, and the live code when it has one. */
 @Composable
 private fun SiteCard(
     item: Item,
@@ -367,8 +346,6 @@ private fun SiteCard(
     val nothing = stringResource(R.string.home_nothing_to_copy)
     val usernameLabel = stringResource(R.string.site_copy_username)
     val passwordLabel = stringResource(R.string.site_copy_password)
-    // Full width: the title, the username and the sub-host each get their own line so none is clipped,
-    // and the copy buttons sit under them. No reserved rows or a fixed height — as tall as its content.
     Column(
         modifier
             .fillMaxWidth()
@@ -407,7 +384,7 @@ private fun SiteCard(
     }
 }
 
-/** A copy button with only its glyph, big enough to hit without looking; [label] is what TalkBack and the clipboard say. */
+/** Icon-only copy button; [label] is for TalkBack and the clipboard. */
 @Composable
 private fun CopyPill(icon: ImageVector, label: String, modifier: Modifier, onClick: () -> Unit) {
     Box(

@@ -3,9 +3,8 @@ import Foundation
 import KeycoveCore
 import UniformTypeIdentifiers
 
-/// The items' names in the iPhone's Spotlight search, when the person turns it on (Settings → Security; off by default).
-/// Only what a list row shows by name: the title and the site, never a username, note or password, and nothing from the
-/// protected section, the trash or the archive. Choosing a result opens Keycove on that item (after unlocking).
+/// Item names in Spotlight, opt-in. Only title and site; never usernames, notes or passwords,
+/// and nothing from the protected section, trash or archive.
 enum SpotlightIndex {
     private static let domain = "dev.xacnio.keycove.items"
     private static let key = "spotlight_enabled"
@@ -18,7 +17,6 @@ enum SpotlightIndex {
         }
     }
 
-    /// Writes the index again from the vault's list (called whenever the list is read).
     static func refresh(items: [Item]) {
         guard enabled, CSSearchableIndex.isIndexingAvailable() else { return }
         let entries = items.filter { !$0.trashed && !$0.archived && $0.kind != "authenticator" }.map { item -> CSSearchableItem in
@@ -35,12 +33,10 @@ enum SpotlightIndex {
         }
     }
 
-    /// Takes every name out of Spotlight (turned off, or the vault removed from this iPhone).
     static func clear() {
         CSSearchableIndex.default().deleteSearchableItems(withDomainIdentifiers: [domain], completionHandler: nil)
     }
 
-    /// The item a Spotlight result stands for.
     static func itemID(of activity: NSUserActivity) -> String? {
         activity.userInfo?[CSSearchableItemActivityIdentifier] as? String
     }

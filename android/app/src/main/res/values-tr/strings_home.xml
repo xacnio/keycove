@@ -108,7 +108,7 @@
         <item quantity="other">%1$d hesap</item>
     </plurals>
     <string name="home_site_expand">Hesapları göster</string>
-    <!-- A site's own screen: its logins as cards. -->
+    <!-- Site screen -->
     <string name="site_sort">Sırala</string>
     <string name="site_sort_name">Ada göre</string>
     <string name="site_sort_username">Kullanıcı adına göre</string>
@@ -122,7 +122,7 @@
     <string name="codes_view_list">Liste olarak göster</string>
     <string name="codes_open_details">Ayrıntılar</string>
     <string name="codes_tap_to_copy">Kopyalamak için dokun</string>
-    <!-- The floating bar at the bottom of home and the lists. -->
+    <!-- Bottom navigation bar -->
     <string name="nav_home">Kasa</string>
     <string name="nav_search">Ara</string>
     <string name="nav_generator">Üretici</string>

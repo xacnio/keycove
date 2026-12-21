@@ -32,14 +32,7 @@ import uniffi.keycove_mobile.findPasskeys
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicInteger
 
-/**
- * Keycove as a provider in Android's Credential Manager (Android 14+: Settings › Passwords,
- * passkeys & accounts). Offers the vault's passkeys when a site or app asks to sign in, and
- * "Save in Keycove" when one makes a new passkey; likewise its logins as passwords
- * ([Passwords]) for apps that sign in or save a password through the system's sheet. Locked, it
- * offers "Unlock Keycove", after which the entries are listed. The signing, filling and saving
- * happen in [PasskeyActivity].
- */
+/** Credential Manager provider (Android 14+); the work happens in [PasskeyActivity]. */
 @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
 class KeycoveCredentialService : CredentialProviderService() {
     override fun onBeginGetCredentialRequest(
@@ -55,8 +48,7 @@ class KeycoveCredentialService : CredentialProviderService() {
                 return
             }
             if (!isUnlocked()) {
-                // Passkeys always offer to unlock (their site is in the request); passwords only
-                // where unlocking may find one, as autofill does.
+                // Passkeys always offer to unlock; passwords only where the hints say unlocking may help.
                 val caller = Passwords.caller(this, request.callingAppInfo)
                 if (passkeys.isEmpty() && !Passwords.worthUnlocking(caller, passwords)) {
                     callback.onResult(BeginGetCredentialResponse.Builder().build())
@@ -81,8 +73,6 @@ class KeycoveCredentialService : CredentialProviderService() {
     ) {
         try {
             if (request is BeginCreatePasswordCredentialRequest) {
-                // A password an app saves through the system's sheet: a login for its site or
-                // app, saved (or a saved one updated) once "Keycove" is picked.
                 val caller = Passwords.caller(this, request.callingAppInfo)
                 if (caller == null) {
                     callback.onResult(BeginCreateCredentialResponse.Builder().build())
@@ -115,20 +105,15 @@ class KeycoveCredentialService : CredentialProviderService() {
         cancellationSignal: CancellationSignal,
         callback: OutcomeReceiver<Void?, ClearCredentialException>,
     ) {
-        // Keycove keeps no sign-in state for apps.
         callback.onResult(null)
     }
 }
 
-/** The entries Keycove offers, each opening [PasskeyActivity] with what it is for. */
 @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
 object Passkeys {
     private val requestCodes = AtomicInteger(1)
 
-    /**
-     * The system adds the request to these intents, so they must stay mutable. Every entry opens
-     * [PasskeyActivity] (passwords' too, [Passwords]), so each takes its own request code.
-     */
+    /** Mutable: the system adds the request. Each entry needs its own request code. */
     fun pending(context: Context, intent: android.content.Intent): PendingIntent =
         PendingIntent.getActivity(
             context, requestCodes.getAndIncrement(), intent,
@@ -139,10 +124,7 @@ object Passkeys {
 
     fun createIntent(context: Context, site: String): PendingIntent = pending(context, PasskeyActivity.create(context, site))
 
-    /**
-     * Everything Keycove offers for a sign-in request (the vault is open): the passkeys for its
-     * passkey options, then the logins for its password options.
-     */
+    /** Vault open: passkeys first, then passwords. */
     fun entries(context: Context, request: BeginGetCredentialRequest): BeginGetCredentialResponse {
         val response = BeginGetCredentialResponse.Builder()
         addEntries(context, request.beginGetCredentialOptions.filterIsInstance<BeginGetPublicKeyCredentialOption>(), response)
@@ -153,11 +135,10 @@ object Passkeys {
         return response.build()
     }
 
-    /** The vault's passkeys for every sign-in request among [options]. */
     private fun addEntries(context: Context, options: List<BeginGetPublicKeyCredentialOption>, response: BeginGetCredentialResponse.Builder) {
         for (option in options) {
             val wanted = WebAuthn.getOptions(option.requestJson) ?: continue
-            // The core keeps only the site's `allowCredentials` (any when empty) and sorts them.
+            // The core filters by `allowCredentials` (any when empty) and sorts.
             for (passkey in findPasskeys(wanted.rpId, wanted.allowed)) {
                 val intent = PasskeyActivity.get(context, passkey.id, wanted.rpId)
                 val name = passkey.userName.ifBlank { passkey.displayName }.ifBlank { passkey.title }

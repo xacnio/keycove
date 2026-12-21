@@ -1,21 +1,5 @@
-//! What an item's detail view shows, row by row, the same on every app: the kind's own values
-//! (or the username and password), a card's and an identity's, the person's own fields, then
-//! the addresses and the notes.
-//!
-//! Each row also says what the apps used to work out each for themselves:
-//!
-//! * [`Row::action_uri`]: what tapping it opens. `https://` for an address without a scheme,
-//!   `mailto:` for an e-mail, `tel:` with only `+0-9*#,;` for a phone (the dialers' characters),
-//!   `ssh://user@host:port` (`sftp://`, `telnet://`) for a server's connection, the user
-//!   percent-encoded but for the RFC 3986 unreserved characters and an IPv6 host in brackets.
-//! * [`Row::save_as`]: the file name to save it under (`privkey.pem`, a JSON key's own name).
-//! * [`Row::panel`]: which part of the view it goes in.
-//! * [`Row::secret`]: masked until revealed, and cleared from the clipboard after a copy. Only
-//!   secret copies are cleared, on every app (the desktop used to clear every copy, the phones
-//!   decided by the row's style).
-//!
-//! The one-time code, backup codes, password history, files and renewal are not rows: each app
-//! draws them in its own way, after [`Panel::Values`].
+//! An item's detail view, row by row, the same on every app.
+//! Secret rows are masked and cleared from the clipboard after a copy.
 
 use crate::model::{Details, FieldKind, ItemKind, Overview};
 use crate::kinds::{self, Spec, Style};
@@ -23,15 +7,13 @@ use crate::SecretString;
 use keycove_i18n::{t, tr};
 use zeroize::Zeroize;
 
-/// The part of the detail view a row belongs in, in the order the view shows them. The first
-/// two share the upper card, the last two the lower.
+/// In display order. The first two share the upper card, the last two the lower.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Panel {
-    /// The item's own values: username, password, a kind's values, a card's, an identity's.
+    /// Username, password and the kind's own values.
     Values,
-    /// The person's own fields.
     Fields,
-    /// The web addresses (the apps put a login's app links after them).
+    /// Web addresses; apps put a login's app links after them.
     Addresses,
     Notes,
 }
@@ -46,7 +28,7 @@ impl Panel {
         }
     }
 
-    /// 1: the upper card; 2: the lower.
+    /// 1: upper card, 2: lower.
     pub fn group(self) -> u8 {
         match self {
             Panel::Values | Panel::Fields => 1,
@@ -55,33 +37,26 @@ impl Panel {
     }
 }
 
-/// One row of the detail view. Wiped when dropped.
+/// Wiped on drop.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
-    /// Stable within an item: `username`, `password`, `notes`, `card.number`, `value.host`,
-    /// `identity.birth_date`, `field.0`, `url.0`, `connection`, `cert.names`, …
+    /// Stable within an item: `username`, `card.number`, `value.host`, `field.0`, `url.0`, …
     pub key: String,
     pub label: String,
-    /// What a copy button copies.
     pub value: String,
-    /// What to show when revealed, when it differs from the value: a choice's label, a PEM's
-    /// summary, a long key's two ends. Otherwise the value.
+    /// Shown when revealed, if not the value: a choice's label, a PEM summary, a long key's ends.
     pub display: String,
-    /// Hidden until revealed.
     pub hidden: bool,
-    /// `text`, `password`, `url`, `multiline`, `email`, `phone`, `mono`, `secret_block`,
-    /// `lines` (one copyable entry a line), `choice`, `pem`, `qr` (show as a QR code).
+    /// `text`, `password`, `url`, `multiline`, `email`, `phone`, `mono`, `secret_block`, `choice`,
+    /// `pem`, `lines` (one copyable entry per line), `qr` (shown as a QR code).
     pub style: &'static str,
-    /// In the fixed-width font.
     pub mono: bool,
-    /// Has a copy button.
     pub copyable: bool,
     pub panel: Panel,
-    /// Masked, and cleared from the clipboard a while after it is copied.
+    /// Masked, and cleared from the clipboard a while after a copy.
     pub secret: bool,
-    /// What tapping it opens (see the module's notes).
+    /// Link opened on tap: `https://`, `mailto:`, `tel:`, `ssh://`…
     pub action_uri: Option<String>,
-    /// The file name to save the value under.
     pub save_as: Option<String>,
 }
 
@@ -92,7 +67,6 @@ impl Drop for Row {
     }
 }
 
-/// The rows being made.
 struct Rows(Vec<Row>);
 
 impl Rows {
@@ -123,7 +97,7 @@ impl Rows {
         }
     }
 
-    /// Sets something on the row just pushed (if it was: empty values are not).
+    /// Edits the row just pushed. Empty values are never pushed.
     fn last(&mut self, key: &str, change: impl FnOnce(&mut Row)) {
         if let Some(row) = self.0.last_mut().filter(|row| row.key == key) {
             change(row);
@@ -131,7 +105,6 @@ impl Rows {
     }
 }
 
-/// What tapping a row of this style opens.
 fn action_uri(style: &str, value: &str) -> Option<String> {
     let value = value.trim();
     match style {
@@ -145,14 +118,14 @@ fn action_uri(style: &str, value: &str) -> Option<String> {
     }
 }
 
-/// An address as a browser opens it: `https://` put before one without a scheme.
+/// Prefixes `https://` when there is no scheme.
 pub fn with_scheme(url: &str) -> String {
     let url = url.trim();
     if url.contains("://") { url.to_owned() } else { format!("https://{url}") }
 }
 
-/// A long one-line value (a post-quantum public key is 1.8 KB) shown by its two ends:
-/// `first 96 … last 48  (1,8 KB)`. Several lines, or up to 400 characters, stay whole.
+/// Long one-line values (a PQ public key is 1.8 KB) as `first 96 … last 48  (1,8 KB)`.
+/// Multi-line text or up to 400 characters stays whole.
 pub fn shortened(text: &str) -> String {
     const LONG: usize = 400;
     const END: usize = 48;
@@ -166,7 +139,7 @@ pub fn shortened(text: &str) -> String {
     format!("{start} … {end}  ({size} KB)")
 }
 
-/// A date of Unix seconds in the language's own order (UTC): `2026-12-19`, `19.12.2026`.
+/// Unix seconds in the language's date order (UTC): `2026-12-19`, `19.12.2026`.
 pub fn date(seconds: i64) -> String {
     let [year, month, day] = {
         let text = crate::export::date_text(seconds * 1000, 0);
@@ -176,7 +149,6 @@ pub fn date(seconds: i64) -> String {
     tr!("{year}-{month}-{day}", day, month, year)
 }
 
-/// What is needed to reach a server item.
 pub fn connection(details: &Details) -> kinds::Connection<'_> {
     kinds::Connection {
         protocol: details.value("protocol"),
@@ -187,7 +159,7 @@ pub fn connection(details: &Details) -> kinds::Connection<'_> {
     }
 }
 
-/// The text a phone camera reads to join a Wi-Fi item's network; `None` without a name.
+/// Wi-Fi join string for a QR code; `None` without a name.
 pub fn wifi_qr(details: &Details) -> Option<String> {
     let ssid = details.value("ssid");
     if ssid.is_empty() {
@@ -197,8 +169,7 @@ pub fn wifi_qr(details: &Details) -> Option<String> {
     Some(kinds::wifi_qr_text(ssid, password, details.value("security"), details.value("hidden") == "yes"))
 }
 
-/// What a tool would call a JSON key file: `project-0123abcd0123.json` (the key id's first
-/// 12 characters), `project.json`, or "key.json" (translated) without a project.
+/// `project-0123abcd0123.json` (first 12 chars of the key id), `project.json` or "key.json".
 pub fn json_key_file_name(key: &kinds::JsonKey) -> String {
     if key.project.is_empty() {
         return t("key.json").to_owned();
@@ -207,7 +178,7 @@ pub fn json_key_file_name(key: &kinds::JsonKey) -> String {
     if id.is_empty() { format!("{}.json", key.project) } else { format!("{}-{id}.json", key.project) }
 }
 
-/// The rows of an item's detail view, in order, without the empty ones.
+/// In order, empty rows left out.
 pub fn rows(overview: &Overview, details: &Details) -> Vec<Row> {
     let kind = overview.kind;
     let mut rows = Rows(Vec::new());

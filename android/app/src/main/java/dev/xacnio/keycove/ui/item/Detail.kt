@@ -127,7 +127,6 @@ import uniffi.keycove_mobile.trashItem
 import uniffi.keycove_mobile.groupCode
 import uniffi.keycove_mobile.passwordRating
 
-/** What the rows share: what is shown, copying, saving to a file. */
 private class RowActions(
     val revealed: (String) -> Boolean,
     val toggle: (String) -> Unit,
@@ -148,7 +147,7 @@ internal fun ItemDetail(id: String, onBack: () -> Unit, onEdit: () -> Unit, onTa
     var confirmTrash by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     val revealed = remember(id) { mutableStateListOf<String>() }
-    // A revealed value hides itself again after the set time, counted from the last reveal.
+    // Revealed values hide again after the set time, counted from the last reveal.
     LaunchedEffect(revealed.size, revealed.lastOrNull()) {
         if (revealed.isNotEmpty()) {
             kotlinx.coroutines.delay(Session.revealSeconds * 1000L)
@@ -163,7 +162,7 @@ internal fun ItemDetail(id: String, onBack: () -> Unit, onEdit: () -> Unit, onTa
             failure = error.message ?: context.getString(R.string.itm_cant_open)
         }
     }
-    // Save-to-file: the text waits here while the person picks where.
+    // Text waiting for the save-file picker.
     var pendingFile by remember { mutableStateOf<String?>(null) }
     val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         val text = pendingFile
@@ -181,7 +180,7 @@ internal fun ItemDetail(id: String, onBack: () -> Unit, onEdit: () -> Unit, onTa
     val actions = RowActions(
         revealed = { it in revealed },
         toggle = { key -> if (key in revealed) revealed.remove(key) else revealed.add(key) },
-        // Every copy of a value counts as use; only secrets leave the clipboard again by themselves.
+        // Every copy counts as use; only secrets clear from the clipboard.
         copy = { label, value, secret ->
             Clipboard.copy(context, label, value, secret)
             Session.recordUse(id)
@@ -196,7 +195,6 @@ internal fun ItemDetail(id: String, onBack: () -> Unit, onEdit: () -> Unit, onTa
     val current = full
     val archivedText = stringResource(R.string.archived_toast)
     val unarchivedText = stringResource(R.string.unarchived_toast)
-    // In or out of the archive, staying on the item (an archived one shows its banner).
     fun archive(on: Boolean) {
         try {
             setItemsArchived(listOf(id), on)
@@ -237,7 +235,7 @@ internal fun ItemDetail(id: String, onBack: () -> Unit, onEdit: () -> Unit, onTa
                     IconButton(onClick = { confirmTrash = true }) {
                         Icon(Icons.Outlined.Delete, stringResource(R.string.move_to_trash), tint = Palette.Dim)
                     }
-                    // Passkeys and documents can be looked at but not changed here (the library's `editable`).
+                    // Passkeys and documents are view-only (the library's `editable`).
                     if (kindInfo(current.item.kind)?.editable != false) {
                         IconButton(onClick = onEdit) { Icon(Icons.Outlined.Edit, stringResource(R.string.edit), tint = Palette.AccentText) }
                     }
@@ -336,8 +334,7 @@ private fun DetailBody(
     val kind = remember(item.kind) { kindInfo(item.kind) }
     val showsCard = item.kind == "card"
     val rows = full.rows.filterNot { showsCard && it.key.startsWith("card.") }
-    // The library's panels, in view order: values (then the code, backup codes, history) and own
-    // fields share the first, addresses (then app links) and notes the second.
+    // Library panels: values and own fields first, then addresses, app links and notes.
     val values = rows.filter { it.panel == "values" }
     val custom = rows.filter { it.panel == "fields" }
     val urls = rows.filter { it.panel == "addresses" }
@@ -351,7 +348,6 @@ private fun DetailBody(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            // The site's icon when it has one, as the list shows it.
             dev.xacnio.keycove.ui.home.ItemBadge(item, 52.dp)
             Column(Modifier.weight(1f)) {
                 Text(item.title.ifBlank { stringResource(R.string.untitled) }, style = MaterialTheme.typography.headlineSmall)
@@ -361,7 +357,6 @@ private fun DetailBody(
         }
         if (item.archived && !item.trashed) ArchivedBanner(onUnarchive)
         if (item.tags.isNotEmpty()) {
-            // A tap on a tag opens its list (the tags under it included); the lists leave archived items out.
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 item.tags.forEach { tag ->
                     Box(Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = !item.trashed && !item.archived) { onTag(tag) }) {
@@ -409,7 +404,6 @@ private fun DetailBody(
     }
 }
 
-/** Over an archived item: why it is out of sight, and the way back. */
 @Composable
 private fun ArchivedBanner(onUnarchive: () -> Unit) {
     val shape = RoundedCornerShape(12.dp)
@@ -429,10 +423,7 @@ private fun ArchivedBanner(onUnarchive: () -> Unit) {
     }
 }
 
-/**
- * The renewal reminder: when it is due (in the warn colour within a week, the danger colour once
- * due), how often it asks, and Mark renewed, which starts the count again from today.
- */
+/** Renewal reminder: warn colour within a week, danger once due. */
 @Composable
 private fun RenewalPanel(id: String, renewal: RenewalInfo, onChanged: () -> Unit) {
     val context = LocalContext.current
@@ -475,7 +466,6 @@ private fun RenewalPanel(id: String, renewal: RenewalInfo, onChanged: () -> Unit
     }
 }
 
-/** Rows in a panel, a line between each. */
 @Composable
 private fun RowsPanel(parts: List<@Composable () -> Unit>) {
     Panel {
@@ -486,7 +476,6 @@ private fun RowsPanel(parts: List<@Composable () -> Unit>) {
     }
 }
 
-/** A row: its label over its value, buttons at the end; tapping it copies when [onClick] is set. */
 @Composable
 private fun RowShell(
     label: String,
@@ -532,7 +521,6 @@ private fun Dots(count: Int = 10) {
     Text("•".repeat(count.coerceIn(6, 14)), fontFamily = GeistMono, color = Palette.Dim, style = MaterialTheme.typography.bodyLarge)
 }
 
-/** One of `ItemFull.rows`, drawn by its style. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DetailRow(field: Field, full: ItemFull, actions: RowActions) {
@@ -575,7 +563,7 @@ private fun DetailRow(field: Field, full: ItemFull, actions: RowActions) {
             }
         }
         field.style == "pem" -> RowShell(field.label, copyClick, buttons = {
-            // The certificate saves with its chain (`fullchain.pem`), as the library names the file.
+            // Certificates save with their chain (`fullchain.pem`).
             val fileText = if (key == "value.certificate") full.fullchain else field.value
             val saveAs = field.saveAs
             if (saveAs != null && fileText != null) {
@@ -605,7 +593,6 @@ private fun DetailRow(field: Field, full: ItemFull, actions: RowActions) {
         }
         field.style == "email" || field.style == "phone" -> RowShell(field.label, copyClick, buttons = {
             val email = field.style == "email"
-            // `mailto:` / `tel:` as the library writes them.
             field.actionUri?.let { uri ->
                 IconButton(onClick = { actions.open(Intent(if (email) Intent.ACTION_SENDTO else Intent.ACTION_DIAL, Uri.parse(uri))) }) {
                     Icon(
@@ -620,7 +607,7 @@ private fun DetailRow(field: Field, full: ItemFull, actions: RowActions) {
             Text(field.display, style = MaterialTheme.typography.bodyLarge)
         }
         key == "connection" -> RowShell(field.label, copyClick, buttons = {
-            // `ssh://user@host:port` for an SSH app (Termius, JuiceSSH and the like), when the protocol has one.
+            // `ssh://user@host:port` for SSH apps like Termius or JuiceSSH.
             field.actionUri?.let { uri ->
                 IconButton(onClick = { actions.open(Intent(Intent.ACTION_VIEW, Uri.parse(uri))) }) {
                     Icon(Icons.AutoMirrored.Outlined.OpenInNew, stringResource(R.string.itm_connect), tint = Palette.Dim)
@@ -656,14 +643,12 @@ private fun DetailRow(field: Field, full: ItemFull, actions: RowActions) {
     }
 }
 
-/** A private key, licence key, recovery phrase or JSON key: hidden, then whole when asked for. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SecretBlockRow(field: Field, full: ItemFull, actions: RowActions) {
     val shown = actions.revealed(field.key)
     val seed = field.key == "value.seed"
     val copy = { actions.copy(field.label, field.value, field.secret) }
-    // What a tool reads from a file can be saved as one, under the name the library gives it.
     val fileName = field.saveAs
     Column(Modifier.fillMaxWidth().animateContentSize().clickable(onClick = copy).padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -758,7 +743,6 @@ private fun WifiQrRow(field: Field, actions: RowActions) {
     }
 }
 
-/** The certificate's state in chips: validity, whether its key fits, key type, self-signed. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CertificateStatus(info: CertificateInfo) {
@@ -786,7 +770,6 @@ private fun CertificateStatus(info: CertificateInfo) {
     }
 }
 
-/** The one-time code, refreshed every second, with its countdown. */
 @Composable
 private fun TotpRow(id: String, actions: RowActions) {
     var code by remember { mutableStateOf<TotpCode?>(null) }
@@ -797,7 +780,7 @@ private fun TotpRow(id: String, actions: RowActions) {
             } catch (_: KeycoveException) {
                 null
             }
-            // On the second's edge, so the number and the smooth ring turn over together.
+            // Align to the second so the digits and the ring turn over together.
             delay(1000 - System.currentTimeMillis() % 1000)
         }
     }
@@ -822,7 +805,6 @@ private fun TotpRow(id: String, actions: RowActions) {
     }
 }
 
-/** 2FA backup codes: hidden; open, each can be copied and ticked off once used. */
 @Composable
 private fun BackupCodesRow(id: String, codes: List<BackupCodeInfo>, actions: RowActions, onChanged: () -> Unit) {
     val context = LocalContext.current
@@ -897,7 +879,6 @@ private fun BackupCodesRow(id: String, codes: List<BackupCodeInfo>, actions: Row
     }
 }
 
-/** Earlier passwords, newest first, each hidden until shown. */
 @Composable
 private fun PasswordHistoryRow(full: ItemFull, actions: RowActions) {
     var open by remember { mutableStateOf(false) }
@@ -933,7 +914,6 @@ private fun PasswordHistoryRow(full: ItemFull, actions: RowActions) {
     }
 }
 
-/** A login's app links, as the desktop lists them. */
 @Composable
 private fun AppsRow(full: ItemFull) {
     val labels = remember { platforms().associate { it.key to it.label } }
@@ -951,14 +931,13 @@ private fun AppsRow(full: ItemFull) {
     }
 }
 
-/** Both sides of the card: tap it or drag it sideways to turn it over; its printed values copy themselves. */
 @Composable
 private fun CardSection(full: ItemFull, actions: RowActions) {
     val info = full.card ?: return
     val card = full.input.card
     val digits = card.number.filter { it.isDigit() }
     val look = CardLook(info.colors, info.issuer, info.productLine, info.network, info.networkKey)
-    // The card's turn in degrees: a multiple of 180 at rest, anything between while dragged.
+    // Rotation in degrees: a multiple of 180 at rest.
     val spin = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val turn = spin.value
@@ -987,7 +966,7 @@ private fun CardSection(full: ItemFull, actions: RowActions) {
                     cameraDistance = 14f * density
                 }
                 .pointerInput(Unit) {
-                    // Dragging across the whole card turns it half way round; a quarter of that is enough.
+                    // A full-width drag turns it 180 degrees; a quarter of that flips it.
                     var start = 0f
                     var moved = 0f
                     detectHorizontalDragGestures(

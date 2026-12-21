@@ -1,17 +1,15 @@
 import SwiftUI
 
-/// What the rows of an item's page share: which secrets are shown, copying, saving to a file.
 @MainActor
 final class DetailContext: ObservableObject {
     @Published var revealed: Set<String> = []
-    /// Text or bytes waiting for the person to pick where they go.
     @Published var export: ItemExportRequest?
 
     func isRevealed(_ key: String) -> Bool { revealed.contains(key) }
 
     private var hideTask: Task<Void, Never>?
 
-    /// A shown secret hides itself again after the set time (Settings → Security), counted from the last reveal.
+    /// Revealed secrets re-hide after the Settings → Security delay, counted from the last reveal.
     func toggle(_ key: String) {
         if revealed.contains(key) { revealed.remove(key) } else { revealed.insert(key) }
         hideTask?.cancel()
@@ -24,10 +22,10 @@ final class DetailContext: ObservableObject {
         }
     }
 
-    /// The item the page shows: copying one of its values counts as using it.
+    /// Copying a value counts as using this item.
     var itemId: String?
 
-    /// Copies; only a `secret` value leaves the clipboard after a while (a row's `Field.secret`, a code, a password).
+    /// Only `secret` values expire from the clipboard.
     func copy(_ value: String, secret: Bool) {
         Clipboard.copy(value, secret: secret)
         if let itemId { Session.shared.recordUse(itemId) }

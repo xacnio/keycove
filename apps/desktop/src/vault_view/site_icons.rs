@@ -1,6 +1,5 @@
-//! Site icons for logins that have none: shared from another login on the same host, or, when
-//! the person allows it, asked of the site itself (see `keycove_drive::favicon`). Which logins
-//! take an icon is `keycove_core::site_icons`, shared with the phones.
+//! Fills in missing login icons: from another login on the same host or, if allowed, fetched
+//! from the site (`keycove_drive::favicon`). Selection rules: `keycove_core::site_icons`.
 
 use keycove_i18n::tr;
 use super::VaultView;
@@ -12,26 +11,22 @@ use std::collections::HashSet;
 #[derive(Default)]
 pub(super) struct State {
     running: bool,
-    /// Asked once more when the current round ends: logins arrived meanwhile.
+    /// Run again when the round ends: logins arrived meanwhile.
     again: bool,
-    /// Hosts that gave no usable icon; not asked again until Keycove restarts.
+    /// Hosts with no usable icon; not retried until restart.
     failed: HashSet<String>,
-    /// Sites still to ask in the current round.
     left: usize,
 }
 
 impl VaultView {
-    /// Gives a login an icon that is already checked (from [`crate::site_icon`]), and with it
-    /// every other login on the same host that has none. `replace` swaps the login's own icon
-    /// too: the site may have a new one.
+    /// Applies a checked icon to the login and every icon-less login on the same host. `replace`
+    /// also swaps the login's own icon (the site may have a new one).
     pub(super) fn give_icon(&mut self, id: ItemId, icon: &str, replace: bool, cx: &mut Context<Self>) {
         let Some(vault) = self.vault.as_mut() else { return };
         site_icons::give(vault, id, icon, replace);
         cx.notify();
     }
 
-    /// With the setting on, asks each site whose logins have no icon for one, one site at a
-    /// time in the background.
     pub(super) fn fetch_missing_icons(&mut self, cx: &mut Context<Self>) {
         if !self.settings.fetch_icons {
             return;
@@ -82,7 +77,6 @@ impl VaultView {
         .detach();
     }
 
-    /// What the icon download is doing, for the settings page.
     pub(super) fn icon_status(&self) -> Option<String> {
         let state = &self.site_icons;
         if state.running {

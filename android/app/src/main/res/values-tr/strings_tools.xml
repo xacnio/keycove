@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Güvenlik denetimi -->
+    <!-- Security audit -->
     <string name="tools_audit_title">Güvenlik denetimi</string>
     <string name="tools_audit_local">Tarama bu telefonda yapılır. Düzeltmek için bir öğeye dokun.</string>
     <string name="tools_audit_scan_failed">Tarama başarısız: %1$s</string>
@@ -56,7 +56,7 @@
     <string name="tools_audit_nothing_title">Henüz denetlenecek bir şey yok</string>
     <string name="tools_audit_nothing_text">Parolalı girişler ekledikçe burada görünür.</string>
 
-    <!-- Korumalı bölüm -->
+    <!-- Protected section -->
     <string name="tools_section_title">Korumalı bölüm</string>
     <string name="tools_section_off_title">Teknik öğeleri ayrıca kilitle</string>
     <string name="tools_section_off_text">Sunucular, SSH anahtarları, SSL sertifikaları, cüzdanlar, API anahtarları, lisanslar ve Wi-Fi ayrı bir parolayla ikinci kez şifrelenir. Kasa açılınca bu bölüm kapalı kalır.</string>
@@ -121,7 +121,7 @@
         <item quantity="other">Korumalı bölüm kaldırıldı; %1$d öğe artık ana parolayla açılıyor.</item>
     </plurals>
 
-    <!-- Parola üretici -->
+    <!-- Password generator -->
     <string name="tools_gen_title">Parola üretici</string>
     <string name="tools_gen_regenerate">Yenile</string>
     <string name="tools_gen_copy">Kopyala</string>

@@ -4,25 +4,24 @@ import SwiftUI
 import UIKit
 import WatchConnectivity
 
-/// One authenticator as the iPhone sent it.
 struct WatchCode: Codable, Identifiable, Equatable {
     let id: String
     let title: String
     let account: String
     let uri: String
-    /// The code's parts as the iPhone's core read them from `uri` (clean base32, `SHA1`/`SHA256`/`SHA512`, digits,
-    /// period); an older iPhone build sends the link only.
+    /// Parts parsed by the iPhone's core from `uri` (base32, SHA1/SHA256/SHA512, digits, period).
+    /// Older iPhone builds send the link only.
     var secret: String? = nil
     var algorithm: String? = nil
     var digits: Int? = nil
     var period: Int? = nil
-    /// What the iPhone draws for it, sent so the watch draws the same (an older iPhone build sends none): the letter on its
-    /// tile (empty: the title has none), the tile's colour `0xRRGGBB`, and how its icon sits in its circle.
+    /// Tile letter (empty: none), colour 0xRRGGBB and icon look, as the iPhone draws them.
+    /// Older iPhone builds send none.
     var initial: String? = nil
     var color: UInt32? = nil
     var look: String? = nil
 
-    /// What makes the codes: the parts the iPhone read, else the link, read here.
+    /// The iPhone's parts, else parsed from the link here.
     var totp: Totp? {
         if let secret, !secret.isEmpty, let algorithm, let digits, let period,
            let parsed = Totp(secret: secret, algorithm: algorithm, digits: digits, period: period) {
@@ -32,20 +31,19 @@ struct WatchCode: Codable, Identifiable, Equatable {
     }
 }
 
-/// What the iPhone sends in its application context (`WatchSync` in the app): the codes and the accent.
+/// The iPhone's application context (WatchSync in the app).
 private struct Payload: Codable {
     var codes: [WatchCode]
     var accent: UInt32?
 }
 
-/// The codes from the iPhone, kept in this watch's Keychain so they survive a restart.
+/// Kept in the watch's Keychain so the codes survive a restart.
 @MainActor
 final class CodeStore: NSObject, ObservableObject {
     static let shared = CodeStore()
 
     @Published private(set) var codes: [WatchCode] = []
     @Published private(set) var accent = Color(rgb: 0x7262ff)
-    /// Site icons by item id, decoded once.
     @Published private(set) var icons: [String: SiteImage] = [:]
 
     private override init() {
@@ -58,12 +56,12 @@ final class CodeStore: NSObject, ObservableObject {
         }
     }
 
-    /// The icons and looks last decoded, so an unchanged set isn't decoded again.
+    /// Last decoded data, so an unchanged set isn't decoded again.
     private var iconData: Data?
     private var lookData: Data?
 
-    /// A context from the iPhone: `["payload": Data, "icons": Data, "looks": Data]` (JSON; the icons are id → PNG in
-    /// base64, the looks id → `inset`, `light` or `full`; an older iPhone build sends no looks).
+    /// ["payload": Data, "icons": Data, "looks": Data], JSON. Icons: id → base64 PNG;
+    /// looks: id → inset, light or full (absent from older iPhone builds).
     fileprivate func receive(_ context: [String: Any]) {
         guard let data = context["payload"] as? Data else { return }
         apply(data, save: true)
@@ -76,7 +74,7 @@ final class CodeStore: NSObject, ObservableObject {
         lookData = looks
         guard let map = try? JSONDecoder().decode([String: String].self, from: data) else { return }
         let lookOf = looks.flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
-        // Each code carries its icon's look too: the one to go by when the looks don't name it.
+        // Each code also carries its icon's look, used when `looks` doesn't name it.
         var codeLook: [String: String] = [:]
         for code in codes { if let look = code.look, !look.isEmpty { codeLook[code.id] = look } }
         var decoded: [String: SiteImage] = [:]
@@ -102,7 +100,7 @@ final class CodeStore: NSObject, ObservableObject {
         if let rgb = payload.accent { accent = Color(rgb: rgb) }
         guard save else { return }
         if payload.codes.isEmpty {
-            // Turned off on the iPhone, or the vault was removed: nothing of it stays here.
+            // Off on the iPhone, or the vault was removed: keep nothing here.
             Vault.delete()
             Vault.delete(Vault.iconsAccount)
             Vault.delete(Vault.looksAccount)
@@ -127,7 +125,7 @@ extension CodeStore: WCSessionDelegate {
     }
 }
 
-/// The Keychain items that hold the list and its icons (readable after the first unlock, never leave this watch).
+/// Readable after first unlock; this device only.
 private enum Vault {
     static let codesAccount = "codes"
     static let iconsAccount = "icons"
@@ -166,22 +164,21 @@ private enum Vault {
     }
 }
 
-/// A site icon, decoded once, with how it sits in its circle: as the iPhone's core says (`siteIconLook`, the rule every
-/// app uses), else (an older iPhone build) measured here as the phones used to.
+/// Look from the iPhone's core (siteIconLook), else measured here for older iPhone builds.
 struct SiteImage {
     enum Look {
-        /// An opaque square: fills the circle.
+        /// Opaque square: fills the circle.
         case full
-        /// A dark see-through logo: on a light grey circle, smaller.
+        /// Dark transparent logo: smaller, on a light grey circle.
         case light
-        /// Anything else: on a dark circle, smaller.
+        /// Anything else: smaller, on a dark circle.
         case inset
     }
 
     let image: UIImage
     let look: Look
 
-    /// `look`: the iPhone's word for it (`inset`, `light` or `full`), if it sent one.
+    /// `look`: the iPhone's inset, light or full, if sent.
     init?(data: Data, look key: String?) {
         guard let image = UIImage(data: data), let cg = image.cgImage else { return nil }
         self.image = image

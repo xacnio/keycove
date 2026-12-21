@@ -1,10 +1,4 @@
-//! Programs a login is used in besides its sites, and finding the logins that belong to the
-//! window the person is working in.
-//!
-//! A login may name its apps: a desktop program by its executable (`discord.exe`), bundle id
-//! (`com.hnc.Discord`) or app id (`discord`), optionally narrowed by its window title, and a
-//! phone app by its package or bundle id. Without any, the window title still tells a lot: a
-//! browser shows the page's title (`Instagram`), many programs their own name.
+//! A login's apps, and finding the logins that fit the focused window.
 
 use keycove_i18n::t;
 use crate::model::{ItemKind, Overview, registrable_domain};
@@ -24,7 +18,6 @@ pub enum Platform {
 impl Platform {
     pub const ALL: [Platform; 5] = [Platform::Windows, Platform::Macos, Platform::Linux, Platform::Android, Platform::Ios];
 
-    /// The platform this build runs on.
     pub fn current() -> Platform {
         if cfg!(target_os = "macos") {
             Platform::Macos
@@ -49,7 +42,6 @@ impl Platform {
         }
     }
 
-    /// What identifies an app there, and an example.
     pub fn id_label(self) -> (&'static str, &'static str) {
         match self {
             Platform::Windows => (t("Executable file"), "discord.exe"),
@@ -60,30 +52,25 @@ impl Platform {
         }
     }
 
-    /// Desktop platforms have windows with titles.
     pub fn has_windows(self) -> bool {
         matches!(self, Platform::Windows | Platform::Macos | Platform::Linux)
     }
 }
 
-/// One app a login is used in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppLink {
     pub platform: Platform,
-    /// Executable file name, bundle id, app id or package name. Empty: any program whose window
-    /// title matches.
+    /// Executable, bundle id, app id or package name. Empty: any program whose title matches.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub id: String,
-    /// The window title contains this (desktop only). Empty: any window of the program.
+    /// Substring of the window title (desktop only). Empty: any window.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub title: String,
-    /// The app's own name, to show: "Discord".
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
 }
 
 impl AppLink {
-    /// What to show for it: its name, else its id, else the title it looks for.
     pub fn display(&self) -> &str {
         [&self.name, &self.id, &self.title].into_iter().find(|text| !text.is_empty()).map_or("", |text| text.as_str())
     }
@@ -102,13 +89,8 @@ impl AppLink {
     }
 }
 
-/// Remembers that login `id` is used in app `link.id` on `link.platform`: the person just filled
-/// that app with it ("link on pick"), so next time it fits by the link ([`Reason::App`],
-/// `matching::Reason::App`) instead of a guess from the package's words. The link keeps only the
-/// platform, the id and the name (no window title). Quiet, like recording a use: a new revision
-/// that syncs, but the item keeps its "last changed" time. Returns `false` and changes nothing
-/// for a blank id, an item that is not a login (or is locked away in a closed section), or one
-/// already linked to the app (ids compare trimmed, ignoring case, as matching does).
+/// Links login `id` to an app after a fill. Quiet: keeps the item's "last changed" time.
+/// `false` for a blank id, a non-login, a locked section or an existing link.
 pub fn link_app(vault: &mut UnlockedVault, id: ItemId, link: AppLink) -> Result<bool> {
     let app_id = link.id.trim().to_owned();
     if app_id.is_empty() {
@@ -132,14 +114,13 @@ pub fn link_app(vault: &mut UnlockedVault, id: ItemId, link: AppLink) -> Result<
     Ok(true)
 }
 
-/// The window the person was in when they asked for Keycove.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Focus {
     pub platform: Platform,
-    /// Executable file name (`chrome.exe`), bundle id or app id.
+    /// Executable, bundle id or app id.
     pub app: String,
     pub title: String,
-    /// The window class (Windows) or WM_CLASS (Linux), when known.
+    /// Window class (Windows) or WM_CLASS (Linux), if known.
     pub class: String,
 }
 
@@ -155,8 +136,7 @@ impl Focus {
         BROWSERS.iter().any(|browser| app == *browser || app.trim_end_matches(".exe") == *browser)
     }
 
-    /// The window title without the browser's own name and profile: "Instagram" from
-    /// "Instagram - Profil 1 - Google Chrome".
+    /// "Instagram - Profile 1 - Google Chrome" -> "Instagram".
     pub fn page_title(&self) -> String {
         if !self.is_browser() {
             return self.title.trim().to_owned();
@@ -177,7 +157,7 @@ impl Focus {
         parts.join(" - ").trim().to_owned()
     }
 
-    /// A short label for the window: "Instagram · Chrome", "Discord".
+    /// "Instagram · Chrome", "Discord".
     pub fn label(&self) -> String {
         let title = self.page_title();
         let app = app_stem(&self.app);
@@ -190,7 +170,6 @@ impl Focus {
     }
 }
 
-/// Executables and app ids of the common browsers, on every platform.
 const BROWSERS: &[&str] = &[
     "chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc", "chromium", "librewolf", "waterfox", "yandex",
     "com.google.chrome", "com.microsoft.edgemac", "org.mozilla.firefox", "com.brave.browser", "com.apple.safari",
@@ -198,20 +177,17 @@ const BROWSERS: &[&str] = &[
     "brave-browser", "microsoft-edge", "opera", "zen", "zen-browser",
 ];
 
-/// How browsers name themselves at the end of a window title.
 const BROWSER_NAMES: &[&str] = &[
     "google chrome", "chrome", "microsoft edge", "edge", "mozilla firefox", "firefox", "brave", "opera", "vivaldi",
     "chromium", "safari", "librewolf", "waterfox", "yandex", "zen browser",
 ];
 
-/// Why a login was put forward, strongest first.
+/// Strongest first: the derived order ranks matches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Reason {
-    /// The login names this app.
     App,
-    /// The window shows the login's site (its address, or its name in a browser).
+    /// The window shows the login's address, or its name in a browser.
     Site,
-    /// The window title names the login.
     Title,
 }
 
@@ -225,7 +201,7 @@ impl Reason {
     }
 }
 
-/// How well a login fits the focused window, if at all. Higher is better.
+/// Higher is better; `None` if the login does not fit.
 pub fn score(overview: &Overview, focus: &Focus) -> Option<(u32, Reason)> {
     if overview.apps.iter().any(|link| link.matches(focus)) {
         return Some((Reason::App.score(), Reason::App));
@@ -250,7 +226,7 @@ pub fn score(overview: &Overview, focus: &Focus) -> Option<(u32, Reason)> {
             consider(Reason::Site.score() + 20, Reason::Site);
             continue;
         }
-        // "instagram" from instagram.com, as a whole word: "Instagram", "Instagram'da ara".
+        // "instagram" from instagram.com, matched as a whole word.
         let label = domain.split('.').next().unwrap_or_default();
         if label.chars().count() >= 3 && (contains_word(&title, label) || (!focus.is_browser() && stem == label)) {
             consider(Reason::Site.score(), Reason::Site);
@@ -263,7 +239,6 @@ pub fn score(overview: &Overview, focus: &Focus) -> Option<(u32, Reason)> {
     best
 }
 
-/// The program's name without its folder and extension: "Discord" from "Discord.exe".
 pub fn app_stem(app: &str) -> String {
     let file = app.rsplit(['\\', '/']).next().unwrap_or(app);
     let stem = file.strip_suffix(".exe").or_else(|| file.strip_suffix(".EXE")).unwrap_or(file);
@@ -280,7 +255,7 @@ fn same_app(saved: &str, running: &str) -> bool {
     !saved.is_empty() && (saved == running || saved.trim_end_matches(".exe") == running.trim_end_matches(".exe"))
 }
 
-/// `needle` in `haystack` with no letter or digit right before or after it.
+/// No letter or digit right before or after the match.
 fn contains_word(haystack: &str, needle: &str) -> bool {
     if needle.is_empty() {
         return false;
@@ -322,7 +297,6 @@ mod tests {
         assert_eq!(window("chrome.exe", "Instagram - Profil 1 - Google Chrome").page_title(), "Instagram");
         assert_eq!(window("msedge.exe", "GitHub ve 2 sayfa daha - Kişisel - Microsoft\u{200b} Edge").page_title(), "GitHub ve 2 sayfa daha");
         assert_eq!(window("firefox.exe", "Gelen Kutusu - Gmail — Mozilla Firefox").page_title(), "Gelen Kutusu - Gmail");
-        // Other programs keep their title as it is.
         assert_eq!(window("code.exe", "main.rs - keycove - Visual Studio Code").page_title(), "main.rs - keycove - Visual Studio Code");
         assert_eq!(window("chrome.exe", "Instagram - Google Chrome").label(), "Instagram · chrome");
     }
@@ -338,7 +312,7 @@ mod tests {
         // The address in the title counts more than the name.
         let address = window("firefox.exe", "instagram.com - Mozilla Firefox");
         assert!(score(&instagram, &address).unwrap().0 > score(&instagram, &focus).unwrap().0);
-        // Only as a whole word.
+        // Whole words only.
         assert_eq!(score(&login("Ram", "https://ram.com"), &window("chrome.exe", "Program - Google Chrome")), None);
     }
 
@@ -405,7 +379,7 @@ mod tests {
         assert_eq!(entry.overview.updated_at, before, "quiet: last changed stays");
         assert_eq!(fit(&entry.overview, &target).map(|fit| fit.reason), Some(Fits::App));
 
-        // Once: any case, any spacing; nothing changes the second time.
+        // Idempotent, ignoring case and spacing.
         assert!(!link_app(&mut vault, id, link("COM.Instagram.Android", "")).unwrap());
         assert_eq!(vault.entry(id).unwrap().revision, revision + 1);
         // The same id on another platform is another app.

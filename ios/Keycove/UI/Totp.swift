@@ -2,10 +2,9 @@ import SwiftUI
 import UIKit
 import KeycoveCore
 
-// The live one-time codes of the lists: one clock for all of them, each code asked of the vault once a period, and the
-// countdown ring turned by Core Animation rather than redrawn on every frame.
+// Live OTP codes: one shared clock, one fetch per period, ring driven by Core Animation.
 
-/// The second, ticking once a second on the second's edge, for every live code on screen.
+/// Ticks on each second's edge for every live code on screen.
 @MainActor
 final class TotpClock: ObservableObject {
     static let shared = TotpClock()
@@ -27,21 +26,19 @@ final class TotpClock: ObservableObject {
     }
 
     private func tick() {
-        // Not while a list is dragged by its thumb: the rows coming in have enough to do. It catches up after.
+        // Paused during thumb drags: incoming rows are busy enough. Catches up after.
         if ScrollThumbView.anyDragging { return }
         let now = Self.wallSecond()
         if now != second { second = now }
     }
 }
 
-/// Each item's current code, kept until its period turns over: the countdown is worked out from the clock, so the vault is
-/// asked (and the item decrypted) once a period, not once a second.
+/// The countdown comes from the clock, so the item is decrypted once a period, not per second.
 @MainActor
 enum TotpCache {
     private struct Entry {
         let code: String
         let period: UInt32
-        /// The second the code changes.
         let until: Int
     }
 
@@ -59,19 +56,17 @@ enum TotpCache {
         return fresh
     }
 
-    /// Now, for a copy.
     static func code(_ id: String) -> TotpCode? {
         code(id, at: Int(Date().timeIntervalSince1970))
     }
 
-    /// After the items changed (an edited secret) or the vault locked.
+    /// After items change (edited secret) or the vault locks.
     static func clear() {
         entries.removeAll()
     }
 }
 
-/// Shows an item's live code: `content` gets it again once a second, from the shared clock. Keep `content` small: it is
-/// what redraws.
+/// Redraws once a second; keep `content` small.
 struct TotpTicker<Content: View>: View {
     let id: String
     @ViewBuilder let content: (TotpCode?) -> Content
@@ -82,8 +77,7 @@ struct TotpTicker<Content: View>: View {
     }
 }
 
-/// The countdown around a one-time code. It drains smoothly with the clock: Core Animation runs it, from the wall-clock
-/// share of the period left, so it costs nothing from frame to frame.
+/// Core Animation drains it from the wall-clock position, so frames cost nothing.
 struct CountdownRing: View {
     let period: UInt32
     var low = false
@@ -181,7 +175,7 @@ private struct CountdownRingLayer: UIViewRepresentable {
             if window != nil { restart() }
         }
 
-        /// Drains from full to empty once a period, forever, started where the wall clock is in the period.
+        /// One drain per period, forever, starting at the wall clock's position.
         private func restart() {
             arc.removeAnimation(forKey: "drain")
             guard period > 0, window != nil else { return }

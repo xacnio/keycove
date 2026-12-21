@@ -1,35 +1,29 @@
-//! The kinds kept as a set of named values (servers, SSH keys, wallets, API keys, licences,
-//! Wi-Fi networks): which values each has, how they are shown, and what Keycove makes of them.
-//!
-//! The username and the password stay in [`Details::username`](crate::model::Details) and
-//! [`Details::password`](crate::model::Details) like a login's, and the address in the overview's
-//! URLs; everything else lives in [`Details::values`](crate::model::Details) under the keys below.
+//! Kinds kept as named values (servers, SSH keys, wallets, API keys, licences, Wi-Fi). Username,
+//! password and address stay in their usual fields; the rest live in `Details::values`.
 
 use keycove_i18n::t;
 use crate::model::ItemKind;
 
-/// Stand-in keys for the values a kind keeps in the common fields.
+/// Stand-in keys for values kept in the common fields.
 pub const USERNAME: &str = "username";
 pub const PASSWORD: &str = "password";
 pub const URL: &str = "url";
 
-/// Values Keycove works out from the others on saving (an SSH key's type and fingerprint), not
-/// typed by anyone.
+/// Derived on save (an SSH key's type and fingerprint), never typed.
 pub const DERIVED: &[&str] = &["key_type", "fingerprint"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Style {
-    /// Plain text, shown.
     Text,
-    /// Shown, in a fixed-width font: addresses, hosts, ports.
+    /// Fixed-width: addresses, hosts, ports.
     Mono,
     /// Hidden until revealed: passwords, tokens, licence keys.
     Secret,
-    /// Several lines, shown: public keys, wallet addresses.
+    /// Multi-line: public keys, wallet addresses.
     Block,
-    /// Several lines, hidden until revealed: private keys, recovery phrases.
+    /// Multi-line, hidden: private keys, recovery phrases.
     SecretBlock,
-    /// One of a few options, picked with buttons; the value is the option's key.
+    /// Picked with buttons; the value is the option's key.
     Choice(&'static [(&'static str, &'static str)]),
 }
 
@@ -52,7 +46,7 @@ pub struct Spec {
     pub key: &'static str,
     pub label: &'static str,
     pub style: Style,
-    /// Shown in the empty field.
+    /// Placeholder.
     pub hint: &'static str,
 }
 
@@ -60,7 +54,6 @@ const fn spec(key: &'static str, label: &'static str, style: Style, hint: &'stat
     Spec { key, label, style, hint }
 }
 
-/// Connection protocols, the ones people use most.
 pub const PROTOCOLS: &[(&str, &str)] = &[
     ("ssh", "SSH"),
     ("sftp", "SFTP"),
@@ -139,8 +132,7 @@ const CERTIFICATE: &[Spec] = &[
     spec("chain", "Intermediate certificates (chain)", Style::Block, "Intermediate certificates from your provider"),
 ];
 
-/// A passkey Keycove made or keeps (see [`crate::passkey`]): what the site and the account are,
-/// and the key it signs in with.
+/// A passkey's site, account and signing key (see [`crate::passkey`]).
 const PASSKEY: &[Spec] = &[
     spec(crate::passkey::RP_ID, "Relying party", Style::Mono, "example.com"),
     spec(USERNAME, "Username", Style::Text, ""),
@@ -150,7 +142,7 @@ const PASSKEY: &[Spec] = &[
     spec(crate::passkey::PRIVATE_KEY, "Private key", Style::SecretBlock, ""),
 ];
 
-/// Every kind a person can add, in the order the "new item" picker shows them.
+/// In "new item" picker order.
 pub const ADDABLE: [ItemKind; 13] = [
     ItemKind::Login,
     ItemKind::Authenticator,
@@ -167,7 +159,7 @@ pub const ADDABLE: [ItemKind; 13] = [
     ItemKind::Certificate,
 ];
 
-/// The technical kinds, as the sidebar lists them. Kept in the protected section once there is one.
+/// In sidebar order. Kept in the protected section once there is one.
 pub const TECHNICAL: [ItemKind; 7] = [
     ItemKind::Server,
     ItemKind::SshKey,
@@ -178,7 +170,6 @@ pub const TECHNICAL: [ItemKind; 7] = [
     ItemKind::Wifi,
 ];
 
-/// One item of the kind: "Server".
 pub fn name(kind: ItemKind) -> &'static str {
     match kind {
         ItemKind::Login => t("Login"),
@@ -199,7 +190,6 @@ pub fn name(kind: ItemKind) -> &'static str {
     }
 }
 
-/// The kind's list: "Servers".
 pub fn plural(kind: ItemKind) -> &'static str {
     match kind {
         ItemKind::Login => t("Logins"),
@@ -220,7 +210,7 @@ pub fn plural(kind: ItemKind) -> &'static str {
     }
 }
 
-/// The word the "new item" picker uses, short enough for a button.
+/// Short enough for a button.
 pub fn short(kind: ItemKind) -> &'static str {
     match kind {
         ItemKind::Note => t("Note"),
@@ -231,7 +221,7 @@ pub fn short(kind: ItemKind) -> &'static str {
     }
 }
 
-/// The icon a kind is drawn with, by name: "Server" (the apps' icon sets use these names).
+/// Icon name shared by the apps' icon sets: "Server".
 pub fn glyph(kind: ItemKind) -> &'static str {
     match kind {
         ItemKind::Login => "User",
@@ -252,7 +242,7 @@ pub fn glyph(kind: ItemKind) -> &'static str {
     }
 }
 
-/// The tile's tint (a hue, 0.0 – 1.0), so the kinds tell apart at a glance in a mixed list.
+/// Tile hue, 0.0–1.0.
 pub fn hue(kind: ItemKind) -> f32 {
     match kind {
         ItemKind::Server => 0.58,
@@ -266,7 +256,7 @@ pub fn hue(kind: ItemKind) -> f32 {
     }
 }
 
-/// Where a certificate's end date (Unix seconds) is kept in its overview, for the list to flag it.
+/// Overview key for a certificate's end date (Unix seconds), for the list to flag it.
 const CERT_EXPIRES_KEY: &str = "cert_expires";
 
 pub fn stamp_cert_expiry(extra: &mut crate::model::Extra, not_after: Option<i64>) {
@@ -280,13 +270,11 @@ pub fn stamp_cert_expiry(extra: &mut crate::model::Extra, not_after: Option<i64>
     }
 }
 
-/// The end date `stamp_cert_expiry` recorded, Unix seconds.
 pub fn stamped_cert_expiry(extra: &crate::model::Extra) -> Option<i64> {
     extra.get(CERT_EXPIRES_KEY)?.as_i64()
 }
 
-/// The values a kind keeps, in the order they are asked for. Empty for the kinds with forms of
-/// their own (logins, cards, identities…).
+/// In the order asked. Empty for kinds with their own forms (logins, cards, identities…).
 pub fn specs(kind: ItemKind) -> &'static [Spec] {
     match kind {
         ItemKind::Server => SERVER,
@@ -301,7 +289,7 @@ pub fn specs(kind: ItemKind) -> &'static [Spec] {
     }
 }
 
-/// The first option of a choice, taken when nothing was picked.
+/// Taken when nothing was picked.
 pub fn default_choice(spec: &Spec) -> &'static str {
     match spec.style {
         Style::Choice(options) => options.first().map_or("", |(key, _)| key),
@@ -309,7 +297,7 @@ pub fn default_choice(spec: &Spec) -> &'static str {
     }
 }
 
-/// The label of a choice's option, or the key itself when it is not one of them.
+/// Falls back to the key itself.
 pub fn choice_label<'a>(spec: &Spec, key: &'a str) -> &'a str {
     match spec.style {
         Style::Choice(options) => options.iter().find(|(option, _)| *option == key).map_or(key, |(_, label)| t(label)),
@@ -321,7 +309,7 @@ pub fn protocol_label(key: &str) -> &str {
     PROTOCOLS.iter().find(|(option, _)| *option == key).map_or(key, |(_, label)| t(label))
 }
 
-/// Whether a value belongs to the protocol: a database name only to databases.
+/// E.g. a database name only applies to databases.
 pub fn applies(key: &str, protocol: &str) -> bool {
     match key {
         "database" => is_database(protocol),
@@ -333,7 +321,6 @@ pub fn is_database(protocol: &str) -> bool {
     matches!(protocol, "mysql" | "postgresql" | "mongodb" | "redis" | "mssql")
 }
 
-/// The port a protocol listens on unless told otherwise.
 pub fn default_port(protocol: &str) -> Option<u16> {
     Some(match protocol {
         "ssh" | "sftp" => 22,
@@ -351,7 +338,7 @@ pub fn default_port(protocol: &str) -> Option<u16> {
     })
 }
 
-/// What is needed to reach a server; the password is never part of it.
+/// What is needed to reach a server. Never includes the password.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Connection<'a> {
     pub protocol: &'a str,
@@ -362,7 +349,7 @@ pub struct Connection<'a> {
 }
 
 impl Connection<'_> {
-    /// The port, when it is not the protocol's own.
+    /// Only when it is not the protocol's default.
     fn custom_port(&self) -> Option<u16> {
         self.port.filter(|port| Some(*port) != default_port(self.protocol))
     }
@@ -375,7 +362,7 @@ impl Connection<'_> {
         }
     }
 
-    /// `host:port`, with the port only when it is not the usual one.
+    /// Port only when not the default.
     fn host_port(&self) -> String {
         match self.custom_port() {
             Some(port) => format!("{}:{port}", bracketed(self.host)),
@@ -390,9 +377,8 @@ impl Connection<'_> {
         format!("{scheme}://{user}{}{port}{path}", bracketed(self.host))
     }
 
-    /// The link a phone opens the connection with, for the protocols terminal apps take links
-    /// for: `ssh://user@host:port`, `sftp://…`, `telnet://…` (the port as typed, the user
-    /// percent-encoded, an IPv6 host in brackets). `None` for the others or without a host.
+    /// `ssh://user@host:port`, `sftp://…`, `telnet://…` for terminal apps; user percent-encoded,
+    /// IPv6 host in brackets. `None` for other protocols or without a host.
     pub fn open_link(&self) -> Option<String> {
         if self.host.is_empty() || !matches!(self.protocol, "ssh" | "sftp" | "telnet") {
             return None;
@@ -400,7 +386,6 @@ impl Connection<'_> {
         Some(Connection { database: "", ..self.clone() }.url(self.protocol))
     }
 
-    /// The command (or address) that opens the connection, for the person to paste.
     pub fn command(&self) -> Option<String> {
         if self.host.is_empty() {
             return None;
@@ -454,7 +439,7 @@ impl Connection<'_> {
         })
     }
 
-    /// What the list shows under the title: `root@203.0.113.7`.
+    /// List subtitle: `root@203.0.113.7`.
     pub fn summary(&self) -> String {
         match (self.username.is_empty(), self.custom_port()) {
             (_, Some(port)) if !self.host.is_empty() => format!("{}:{port}", self.user_at()),
@@ -484,23 +469,19 @@ fn url_encode(text: &str) -> String {
     out
 }
 
-/// What Keycove recognises in a JSON key file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JsonKey {
     /// "Google service account".
     pub kind: &'static str,
-    /// The account the key signs in as.
     pub account: String,
     pub project: String,
     pub key_id: String,
 }
 
-/// The text of a JSON key field is not JSON.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NotJson;
 
-/// Reads a JSON key file. `Err` when the text is not JSON at all, `Ok(None)` for JSON Keycove
-/// does not know the shape of.
+/// `Err` when not JSON, `Ok(None)` for an unknown JSON shape.
 pub fn read_json_key(text: &str) -> Result<Option<JsonKey>, NotJson> {
     let value: serde_json::Value = serde_json::from_str(text.trim()).map_err(|_| NotJson)?;
     let field = |name: &str| value.get(name).and_then(serde_json::Value::as_str).unwrap_or_default().to_owned();
@@ -515,21 +496,20 @@ pub fn read_json_key(text: &str) -> Result<Option<JsonKey>, NotJson> {
     Ok(None)
 }
 
-/// What a wallet's recovery phrase looks like against the BIP39 English word list.
+/// Recovery phrase check against the BIP39 English word list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SeedCheck {
     Valid,
     /// None of the words is English: a phrase in another language, not checked.
     NotEnglish,
     WordCount(usize),
-    /// The first word not on the list, counted from 0.
+    /// Index of the first unknown word.
     UnknownWord(usize),
-    /// Every word is on the list but the last bits don't add up: a word or the order is wrong.
+    /// All words known but the checksum fails: a wrong word or order.
     Checksum,
 }
 
 impl SeedCheck {
-    /// `valid`, `not_english`, `word_count`, `unknown_word` or `checksum`.
     pub fn key(self) -> &'static str {
         match self {
             SeedCheck::Valid => "valid",
@@ -540,7 +520,7 @@ impl SeedCheck {
         }
     }
 
-    /// What every app says under the words; `None` for a phrase in another language (not checked).
+    /// Shared message text; `None` for a non-English phrase.
     pub fn message(self) -> Option<String> {
         Some(match self {
             SeedCheck::Valid => t("Valid BIP39 recovery phrase").to_owned(),
@@ -579,9 +559,8 @@ pub fn check_seed(words: &[&str]) -> SeedCheck {
     }
 }
 
-/// The text a phone camera reads to join a Wi-Fi network. A network without a password is
-/// written as open (`T:nopass`) whatever its security says: a phone told WPA with an empty `P:`
-/// fails to join.
+/// Wi-Fi QR text. Passwordless networks are written as `T:nopass` whatever the security:
+/// phones told WPA with an empty `P:` fail to join.
 pub fn wifi_qr_text(ssid: &str, password: &str, security: &str, hidden: bool) -> String {
     let escape = |text: &str| {
         let mut out = String::new();

@@ -1,11 +1,5 @@
-//! Keeping the open vault in step with the user's other devices through the sync provider the
-//! person connected (Google Drive or iCloud).
-//!
-//! The rounds are `keycove_sync::engine`'s, the same as on the phones: download the snapshots
-//! other devices uploaded since the last round, merge them, upload this device's snapshot if
-//! anything changed, and share the look. A round runs a few seconds after a local change, every
-//! few minutes, and once right after unlocking. It runs in the background and reaches the vault
-//! and the settings through a [`ViewLink`], so they stay with the view on the main thread.
+//! Background sync rounds for the open vault (`keycove_sync::engine`).
+//! A round reaches the vault and settings through a `ViewLink` on the main thread.
 
 use keycove_i18n::{t, tr};
 use super::VaultView;
@@ -29,30 +23,26 @@ use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
 pub(super) struct State {
-    /// Held here between round trips; moved into the background during one.
+    /// Moved into the background task during a round.
     pub(super) store: Option<Box<dyn Store>>,
-    /// The provider and the account as shown, while connected (also while `store` is away).
+    /// Provider and account label; stays set while `store` is away.
     pub(super) account: Option<(Provider, SharedString)>,
     busy: bool,
-    /// The provider being signed in to, and the flag that cancels it.
     signing_in: Option<(Provider, Arc<AtomicBool>)>,
-    /// How far the rounds got, kept between runs; a round works on a copy.
+    /// Persisted between runs; a round works on a copy.
     sync: SyncState,
     changed_since: Option<Instant>,
-    /// When the next round starts by itself (`keycove_sync::timing`); `None` after a round that
-    /// needs the person first (the build can't reach the provider), until they start one.
+    /// `None` after a round that needs the user (provider unreachable), until they start one.
     next_pull: Option<Instant>,
     devices: usize,
     error: Option<SharedString>,
-    /// Another vault in the account: rounds stop until the person chooses.
+    /// Another vault in the account; rounds pause until the user chooses.
     pub(super) conflict: Option<super::vault_conflict::Conflict>,
-    /// The folder of the profile whose vault this is, where its sign-in and state are kept.
     dir: std::path::PathBuf,
-    /// The attachments a round in the background moves; poll `view()` while `busy`.
+    /// Attachment transfer progress; poll while `busy`.
     pub(super) progress: Arc<SyncProgress>,
-    /// A last upload on the way to locking runs (`flush_cloud`): `progress` may move meanwhile.
+    /// Final upload before lock is running; `progress` may still move.
     flushing: bool,
-    /// Whether `watch_progress` is looking at `progress`.
     watching: bool,
 }
 
@@ -79,16 +69,14 @@ impl State {
     }
 }
 
-/// Work for the view, sent from a round in the background.
 type Job = Box<dyn FnOnce(&mut VaultView, &mut Context<VaultView>) + Send>;
 
-/// The view as a round in the background reaches it: each call runs on the main thread between
-/// frames, and the round waits for its answer.
+/// Each call runs on the main thread between frames; the round blocks on the answer.
 #[derive(Clone)]
 pub(super) struct ViewLink(futures::channel::mpsc::UnboundedSender<Job>);
 
 impl ViewLink {
-    /// A link to the view, served while any copy of it is held.
+    /// Served while any clone is held.
     fn serve(cx: &mut Context<VaultView>) -> ViewLink {
         let (sender, mut jobs) = futures::channel::mpsc::unbounded::<Job>();
         cx.spawn(async move |this, cx| {
@@ -102,7 +90,6 @@ impl ViewLink {
         ViewLink(sender)
     }
 
-    /// Runs `work` on the view; `None` once the view is gone.
     pub(super) fn call<T: Send + 'static>(
         &self,
         work: impl FnOnce(&mut VaultView, &mut Context<VaultView>) -> T + Send + 'static,
@@ -116,7 +103,6 @@ impl ViewLink {
     }
 }
 
-/// The view's vault, for a round.
 struct ViewVault(ViewLink);
 
 impl ViewVault {
@@ -124,7 +110,7 @@ impl ViewVault {
         &self,
         work: impl FnOnce(&mut UnlockedVault) -> keycove_sync::Result<T> + Send + 'static,
     ) -> keycove_sync::Result<T> {
-        // Locked meanwhile, or the view went away.
+        // Locked or view dropped meanwhile.
         self.0.call(move |view, _| view.vault.as_mut().map(work)).flatten().unwrap_or(Err(Error::Locked))
     }
 }
@@ -185,9 +171,8 @@ impl LocalVault for ViewVault {
     }
 }
 
-/// The vaults of this device's other profiles share the account with this one: rounds pass them
-/// by. Kept in the state, which starts over with a new connection, so it is said again before
-/// each round. Whether anything was added.
+/// Marks this device's other profiles' vaults so rounds skip them. Re-sent each round since
+/// the state resets on a new connection. Returns whether anything was added.
 fn keep_profiles_alongside(sync: &mut SyncState) -> bool {
     let mut added = false;
     for vault in crate::store::sibling_vaults() {
@@ -199,17 +184,14 @@ fn keep_profiles_alongside(sync: &mut SyncState) -> bool {
     added
 }
 
-/// How often the view looks at the attachments a round moves, while one runs.
 const PROGRESS_POLL: Duration = Duration::from_millis(250);
 
-/// What a round in the background gives back.
 struct Finished {
     store: Box<dyn Store>,
     sync: SyncState,
     result: keycove_sync::Result<Round>,
 }
 
-/// The attachments a round moves: a thin bar in the accent, and which one of how many beneath.
 fn progress_bar(progress: &ProgressView) -> AnyElement {
     div()
         .pt(px(6.))
@@ -230,7 +212,6 @@ fn progress_bar(progress: &ProgressView) -> AnyElement {
 }
 
 impl VaultView {
-    /// Called every second: starts a round trip when one is due.
     pub(super) fn cloud_tick(&mut self, cx: &mut Context<Self>) {
         let (Some(vault), Some(_)) = (self.vault.as_ref(), self.cloud.store.as_ref()) else {
             return;
@@ -251,7 +232,7 @@ impl VaultView {
             }
             (true, None) => {
                 self.cloud.changed_since = Some(Instant::now());
-                // Nothing uploaded yet this session: no reason to wait.
+                // First sync this session: no reason to wait.
                 self.cloud.sync.last_sync().is_none()
             }
             (true, Some(since)) => since.elapsed() >= timing::SETTLE,
@@ -274,7 +255,7 @@ impl VaultView {
         let mut sync = self.cloud.sync.clone();
         let link = ViewLink::serve(cx);
         let dir = self.cloud.dir.clone();
-        // Read here, so a profile switched meanwhile can't name this vault.
+        // Read now so a profile switched meanwhile can't relabel this vault.
         let label = super::look_sync::profile_label();
         let progress = self.cloud.progress.clone();
         self.cloud.busy = true;
@@ -303,9 +284,7 @@ impl VaultView {
         if store.take_session_changed() {
             let _ = cloud::save(&self.cloud.dir, store.as_ref());
         }
-        // What the round means, the same on every platform (`keycove_sync::RoundReport`).
         let report = RoundReport::of(result, &crate::store::sibling_vaults());
-        // This device's other profiles' vaults share the account: they stay where they are.
         let mut kept = false;
         for vault in &report.keep_alongside {
             if !self.cloud.sync.is_alongside(*vault) {
@@ -329,7 +308,7 @@ impl VaultView {
         if report.conflict.is_empty() {
             self.cloud.next_pull = report.next_in.map(|wait| Instant::now() + wait);
         } else if self.cloud.conflict.is_none() {
-            // Another vault in the account: nothing merges or goes up until the person chooses.
+            // Another vault in the account: nothing merges or uploads until the user chooses.
             self.cloud.conflict = super::vault_conflict::Conflict::new(report.conflict);
         }
         if report.password_changed {
@@ -338,14 +317,12 @@ impl VaultView {
         if report.reload {
             self.after_remote_change(cx);
         }
-        // The generator's history or templates came from another device.
         if report.prefs_changed {
             self.refresh_generator(cx);
         }
         cx.notify();
     }
 
-    /// Items changed underneath the view: reload what it shows.
     fn after_remote_change(&mut self, cx: &mut Context<Self>) {
         if self.vault.is_none() {
             return;
@@ -364,7 +341,7 @@ impl VaultView {
         cx.notify();
     }
 
-    /// Uploads a last change on the way to locking, without holding the lock up.
+    /// Uploads pending changes on lock without blocking it.
     pub(super) fn flush_cloud(&mut self, cx: &mut Context<Self>) {
         if self.cloud.busy || self.cloud.conflict.is_some() || self.cloud.store.is_none() {
             return;
@@ -400,8 +377,7 @@ impl VaultView {
         .detach();
     }
 
-    /// While a round or a last upload runs, looks at how far its attachments got about four times
-    /// a second and redraws when that changed. Nothing is polled between rounds.
+    /// Polls attachment progress 4 times a second while a round runs; idle between rounds.
     fn watch_progress(&mut self, cx: &mut Context<Self>) {
         if self.cloud.watching {
             return;
@@ -430,7 +406,6 @@ impl VaultView {
         .detach();
     }
 
-    /// One line for the sidebar, and whether sync is on.
     pub(super) fn sync_status(&self) -> (String, bool) {
         let state = &self.cloud;
         let Some((provider, _)) = state.account else {
@@ -504,8 +479,7 @@ impl VaultView {
         cx.notify();
     }
 
-    /// Keeps `vaults` next to this one in the account (another profile's, here or on another
-    /// device): rounds no longer stop for them.
+    /// Keeps `vaults` alongside this one in the account so rounds don't stop for them.
     pub(super) fn keep_alongside(&mut self, vaults: &[keycove_core::VaultId], cx: &mut Context<Self>) {
         for vault in vaults {
             self.cloud.sync.keep_alongside(*vault);
@@ -514,7 +488,6 @@ impl VaultView {
         self.sync_now(cx);
     }
 
-    /// Signs out of the provider. Connecting to another one starts from here.
     pub(super) fn disconnect(&mut self, cx: &mut Context<Self>) {
         if self.cloud.busy {
             return;
@@ -532,7 +505,6 @@ impl VaultView {
         }
     }
 
-    /// The provider sync runs through, while connected.
     pub fn sync_provider(&self) -> Option<Provider> {
         self.cloud.account.as_ref().map(|(provider, _)| *provider)
     }

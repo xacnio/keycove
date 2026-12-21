@@ -1,9 +1,5 @@
-//! The look's maths for the phones (`keycove_core::look`): the accent's colours, the colour
-//! clouds, the pictures that come with Keycove, the veil over a picture, what kind of picture a
-//! file is, which item kinds are hidden, and taking another device's look.
-//!
-//! Colours come as `0xRRGGBB` (rounded as Android and the desktop showed them) and as unrounded
-//! channels from 0 to 1 (as the iPhone drew them), so each phone keeps the exact colours it had.
+//! Theme colours, backdrops, bundled pictures and hidden kinds for the phones (`keycove_core::look`).
+//! Colours come as rounded `0xRRGGBB` (Android, desktop) and unrounded 0–1 channels (iOS).
 
 use crate::cloud_sync::SyncLook;
 use keycove_core::look::{self, Rgb, Wallpaper};
@@ -13,7 +9,7 @@ use keycove_core::ItemKind;
 pub struct LookColor {
     /// `0xRRGGBB`.
     pub rgb: u32,
-    /// The same, unrounded, 0 – 1.
+    /// Unrounded, 0–1.
     pub red: f64,
     pub green: f64,
     pub blue: f64,
@@ -25,23 +21,21 @@ impl From<Rgb> for LookColor {
     }
 }
 
-/// The accent and the colours made from it (see `keycove_core::look::Palette`).
+/// Accent palette (`keycove_core::look::Palette`).
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct LookPalette {
     pub accent: LookColor,
-    /// Where the accent's gradient ends.
     pub accent_end: LookColor,
-    /// Text and small icons in the accent.
     pub accent_text: LookColor,
     pub accent_hover: LookColor,
     pub accent_pressed: LookColor,
-    /// The base of the clouds, from the top left.
+    /// Base of the clouds, from the top left.
     pub glow: LookColor,
     /// Filled areas (containers).
     pub container: LookColor,
 }
 
-/// The colours of an accent (an unknown id: the first accent's) on the dark or the light theme.
+/// Accent palette for the dark or light theme; unknown ids use the first accent.
 #[uniffi::export]
 pub fn look_palette(accent_id: String, light: bool) -> LookPalette {
     let palette = look::palette(&accent_id, light);
@@ -58,18 +52,17 @@ pub fn look_palette(accent_id: String, light: bool) -> LookPalette {
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct LookCloud {
-    /// Centre as a fraction of the screen's width and height.
+    /// Fraction of screen width and height.
     pub x: f64,
     pub y: f64,
-    /// Radius as a fraction of the screen's longer side.
+    /// Fraction of the screen's longer side.
     pub radius: f64,
     pub color: LookColor,
     /// Opacity at the centre.
     pub strength: f64,
 }
 
-/// The clouds of a backdrop ("violet", "aurora", …; an unknown one: the default's) for an accent;
-/// none for "plain".
+/// Clouds of a backdrop for an accent (unknown ids: the default); none for "plain".
 #[uniffi::export]
 pub fn look_clouds(backdrop: String, accent_id: String) -> Vec<LookCloud> {
     look::clouds(&backdrop, &accent_id)
@@ -90,21 +83,20 @@ pub struct AccentChoice {
     pub color: LookColor,
 }
 
-/// The look's choices and defaults, as the settings show them.
+/// Look options and defaults for the settings.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct LookChoices {
     pub accents: Vec<AccentChoice>,
-    /// The colour clouds' ids.
     pub backdrops: Vec<String>,
-    /// The pictures that come with Keycove, by id (`backgrounds/<id>.jpg`, see [`look_photo_file`]).
+    /// Bundled picture ids (`backgrounds/<id>.jpg`, see [`look_photo_file`]).
     pub photos: Vec<String>,
     pub default_accent: String,
     pub default_backdrop: String,
-    /// The picture veil a fresh install starts with, in percent.
+    /// Percent.
     pub default_dim: u8,
-    /// The largest picture of one's own, in bytes.
+    /// Max custom picture size in bytes.
     pub max_picture: u64,
-    /// The prefix of one's own pictures' file names: `background-<ms>.<extension>`.
+    /// Custom picture file name prefix: `background-<ms>.<extension>`.
     pub custom_prefix: String,
 }
 
@@ -125,25 +117,25 @@ pub fn look_choices() -> LookChoices {
     }
 }
 
-/// The file of a picture that comes with Keycove for the theme: `nebula.jpg`, `nebula-light.jpg`.
+/// Bundled picture file for the theme: `nebula.jpg`, `nebula-light.jpg`.
 #[uniffi::export]
 pub fn look_photo_file(id: String, light: bool) -> String {
     format!("{}.jpg", look::photo_file(&id, light))
 }
 
-/// A wallpaper setting, read as every app reads it.
+/// A parsed wallpaper setting.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct LookWallpaper {
     /// `clouds`, `photo` or `custom`.
     pub kind: String,
-    /// The backdrop's id, the photo's id, or the custom picture's file name.
+    /// Backdrop id, photo id, or custom file name.
     pub name: String,
-    /// The setting as it should be kept (unknown ids already replaced).
+    /// Normalized setting to store (unknown ids replaced).
     pub id: String,
 }
 
-/// Reads a wallpaper setting ("violet", "photo:nebula", "custom:background-…jpg"): an unknown
-/// photo or backdrop, or a custom name with a path in it, is the default clouds.
+/// Parses "violet", "photo:nebula", "custom:background-…jpg". Unknown ids and custom names with a
+/// path fall back to the default clouds.
 #[uniffi::export]
 pub fn look_wallpaper(id: String) -> LookWallpaper {
     let wallpaper = look::parse_wallpaper(&id);
@@ -155,7 +147,7 @@ pub fn look_wallpaper(id: String) -> LookWallpaper {
     LookWallpaper { kind: kind.to_owned(), name, id: wallpaper.id() }
 }
 
-/// Whether `name` is a file name with no folder in it (a picture's name from a setting).
+/// Whether `name` is a bare file name (no path).
 #[uniffi::export]
 pub fn is_plain_file_name(name: String) -> bool {
     look::is_plain_file_name(&name)
@@ -165,57 +157,52 @@ pub fn is_plain_file_name(name: String) -> bool {
 pub struct LookVeil {
     /// 0 black, 1 white.
     pub shade: f64,
-    /// Opacity at the top and the bottom of a vertical gradient.
+    /// Opacity at the top and bottom of a vertical gradient.
     pub top: f64,
     pub bottom: f64,
 }
 
-/// The veil over a background picture dimmed by `dim` percent; `None` at 0 (draw none). `own`:
-/// the person's own picture (thicker on the light theme).
+/// Veil over a picture dimmed by `dim` percent; `None` at 0. `own`: a custom picture (thicker on
+/// the light theme).
 #[uniffi::export]
 pub fn look_veil(dim: u8, light: bool, own: bool) -> Option<LookVeil> {
     look::veil(dim, light, own).map(|veil| LookVeil { shade: veil.shade, top: veil.top, bottom: veil.bottom })
 }
 
-/// The extension to keep a picture under ("png", "jpg", "webp", "bmp", "gif", "heic") by its first
-/// bytes (64 are plenty), or `None` when it is no picture Keycove takes.
+/// Extension for a picture ("png", "jpg", "webp", "bmp", "gif", "heic") from its first bytes (64
+/// suffice); `None` if unsupported.
 #[uniffi::export]
 pub fn picture_extension(head: Vec<u8>) -> Option<String> {
     look::picture_kind(&head).map(|kind| kind.extension().to_owned())
 }
 
-/// The look to keep when taking over another device's (`LookHost::adopt`): unknown ids fall back
-/// like the settings read them, a custom background stays without its picture, missing fields
-/// keep this device's (`current`).
+/// Look to keep when adopting another device's: unknown ids fall back, a custom background stays
+/// without its picture, missing fields keep `current`.
 #[uniffi::export]
 pub fn accept_remote_look(remote: SyncLook, current: SyncLook, picture_ready: bool) -> SyncLook {
     keycove_sync::look::accept_remote(&remote.into(), &current.into(), picture_ready).into()
 }
 
-// ---- Hidden kinds ----
-
-/// The kinds hidden when the list was never set (`hidden` is `None`): the technical ones.
+/// Default hidden kinds when never set: the technical ones.
 #[uniffi::export]
 pub fn default_hidden_kinds() -> Vec<String> {
     look::default_hidden()
 }
 
-/// The settings switch: whether the technical kinds are hidden (every one of them is). `hidden`:
-/// the synced list, `None` when never set.
+/// Settings switch: all technical kinds hidden. `hidden` is `None` when never set.
 #[uniffi::export]
 pub fn technical_hidden(hidden: Option<Vec<String>>) -> bool {
     look::technical_hidden(hidden.as_deref())
 }
 
-/// Whether the kind `kind` (`server`, `ssh_key`, …) is left out of the category list and the add
-/// menu. Filter per kind with this: a list may hide only some.
+/// Whether `kind` is hidden from the category list and add menu. Check per kind: a list may hide
+/// only some.
 #[uniffi::export]
 pub fn kind_hidden(hidden: Option<Vec<String>>, kind: String) -> bool {
     ItemKind::from_key(&kind).is_some_and(|kind| look::kind_hidden(hidden.as_deref(), kind))
 }
 
-/// The list to keep after the switch: the technical kinds all hidden or all shown, every other
-/// entry kept as it was.
+/// The list after the switch: all technical kinds hidden or shown, other entries kept.
 #[uniffi::export]
 pub fn set_technical_hidden(hidden: Option<Vec<String>>, hide: bool) -> Vec<String> {
     look::set_technical_hidden(hidden.as_deref(), hide)

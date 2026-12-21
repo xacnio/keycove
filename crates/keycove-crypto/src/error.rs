@@ -1,7 +1,6 @@
 use keycove_i18n::{t, tr};
 
-/// Errors carry no secret material and deliberately say little: a failed open never
-/// reveals whether the key, the data or the context was wrong.
+/// No secret material; a failed open never says whether key, data or context was wrong.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     Decrypt,

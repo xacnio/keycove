@@ -39,12 +39,7 @@ import uniffi.keycove_mobile.shouldLock
 
 enum class VaultState { None, Locked, Unlocked }
 
-/**
- * The vault as the whole app sees it: the screens, the autofill service and the accessibility
- * service share one unlocked vault (it lives in the Rust library for the process). Locks after
- * a while without use, a while after leaving the app, and when the screen turns off: when is the
- * library's lock policy (`shouldLock`), the same on every device.
- */
+/** Process-wide vault shared by screens and services. Lock rules: the library's `shouldLock`. */
 object Session {
     private lateinit var prefs: SharedPreferences
     private lateinit var app: Context
@@ -52,40 +47,30 @@ object Session {
     private val idleCheck = Runnable { checkIdle() }
     private val leaveCheck = Runnable { checkLeft() }
 
-    /** When the vault was last used, and when the app was left ([SystemClock.elapsedRealtime], deep sleep included). */
+    /** [SystemClock.elapsedRealtime], so deep sleep counts. */
     private var lastUse = SystemClock.elapsedRealtime()
     private var leftAt: Long? = null
 
-    /**
-     * Set while a screen Keycove opened for a result (a file picker, a sign-in) is up: going there
-     * is not leaving the app. Cleared when the app shows again.
-     */
+    /** Set while a screen opened for a result (picker, sign-in) is up: that is not leaving the app. */
     @Volatile
     var awaitingResult = false
 
     private val _state = MutableStateFlow(VaultState.None)
     val state: StateFlow<VaultState> = _state
 
-    /**
-     * The everyday items: not trashed and not archived, for the screens that look items up (a
-     * site's logins, the pickers, the tools). The lists and their counts ask the library itself
-     * (`listItems`, `homeCounts`), which leaves the same items out.
-     */
+    /** Not trashed or archived. Lists and counts query the library (`listItems`, `homeCounts`). */
     private val _items = MutableStateFlow<List<Item>>(emptyList())
     val itemList: StateFlow<List<Item>> = _items
 
-    /** Goes up whenever the vault's items were read again: the lists ask the library again then. */
+    /** Bumped on every reload so the lists query again. */
     private val _revision = MutableStateFlow(0)
     val revision: StateFlow<Int> = _revision
 
-    /**
-     * Where each item's renewal reminder stands, by id (`due`, `soon`, `later`), for the badge on
-     * list rows. Read on a background thread after each reload: working it out opens secrets.
-     */
+    /** By id (`due`, `soon`, `later`). Computed off the main thread: it opens secrets. */
     private val _renewals = MutableStateFlow<Map<String, String>>(emptyMap())
     val renewalStates: StateFlow<Map<String, String>> = _renewals
 
-    /** The vault just unlocked is an older copy than this phone last saw (shown once, then cleared). */
+    /** The unlocked vault is older than this phone last saw. Shown once. */
     private val _olderVault = MutableStateFlow<RollbackNotice?>(null)
     val olderVault: StateFlow<RollbackNotice?> = _olderVault
 
@@ -93,10 +78,9 @@ object Session {
         _olderVault.value = null
     }
 
-    /** The settings' defaults and choices, the library's (the same on every device). */
     val defaults: SettingsDefaults by lazy { settingsDefaults() }
 
-    /** Minutes without use before locking; 0 locks only with the screen or by hand. */
+    /** 0 locks only with the screen or by hand. */
     var lockMinutes: Int
         get() = prefs.getInt("lock_minutes", defaults.autoLockMinutes.toInt())
         set(value) {
@@ -104,15 +88,11 @@ object Session {
             touch()
         }
 
-    /** Locks as soon as the screen turns off (on its own here: it never meant "on leaving"). */
     var lockWithScreen: Boolean
         get() = prefs.getBoolean("lock_with_screen", true)
         set(value) = prefs.edit().putBoolean("lock_with_screen", value).apply()
 
-    /**
-     * Seconds after leaving the app before the vault locks: 0 at once, [NEVER_ON_LEAVE] only by the
-     * other rules. The iPhone's setting and key; unset, the library's default (a minute).
-     */
+    /** 0 locks at once, [NEVER_ON_LEAVE] defers to the other rules. Same key as on iOS. */
     var lockOnLeaveSeconds: Int
         get() = lockOnLeaveSecondsOf(if (prefs.contains(LEAVE_KEY)) prefs.getInt(LEAVE_KEY, 0) else null, null)
         set(value) = prefs.edit().putInt(LEAVE_KEY, value).apply()
@@ -122,15 +102,12 @@ object Session {
 
     private fun policy() = LockPolicy(lockMinutes.coerceAtLeast(0).toUInt(), lockOnLeaveSeconds, lockWithScreen)
 
-    /** Seconds before a copied secret is cleared from the clipboard (as on the desktop: 10–90). */
+    /** 10–90. */
     var clipboardSeconds: Int
         get() = prefs.getInt("clipboard_seconds", defaults.clipboardSeconds.toInt())
         set(value) = prefs.edit().putInt("clipboard_seconds", value).apply()
 
-    /**
-     * After clearing a secret, how many blank entries push it out of keyboards' clipboard histories
-     * (Samsung Keyboard keeps sensitive copies too, up to 38). 0: off. One of [CLIPBOARD_HISTORY_CHOICES].
-     */
+    /** Blanks pushed after clearing to evict the secret from keyboard histories (Samsung keeps 38). */
     var clipboardHistoryEntries: Int
         get() = prefs.getInt("clipboard_history_entries", CLIPBOARD_HISTORY_DEFAULT)
         set(value) = prefs.edit().putInt("clipboard_history_entries", value).apply()
@@ -138,15 +115,12 @@ object Session {
     const val CLIPBOARD_HISTORY_DEFAULT = 25
     val CLIPBOARD_HISTORY_CHOICES = listOf(0, 25, 40, 60)
 
-    /** Seconds before a revealed password is hidden again (10–60). */
+    /** 10–60. */
     var revealSeconds: Int
         get() = prefs.getInt("reveal_seconds", defaults.revealSeconds.toInt())
         set(value) = prefs.edit().putInt("reveal_seconds", value).apply()
 
-    /**
-     * "Download missing icons from sites", as on the desktop (off until turned on): logins without
-     * an icon get one from their own site, never from an icon service.
-     */
+    /** Fetches only from the login's own site, never an icon service. */
     var fetchSiteIcons: Boolean
         get() = prefs.getBoolean("fetch_site_icons", false)
         set(value) {
@@ -166,7 +140,7 @@ object Session {
         CloudSync.init(context)
         WatchSync.init(context)
         ContextCompat.registerReceiver(context, screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED)
-        // Every Keycove screen gone (the system waits a moment, so rotating isn't leaving), and back.
+        // Process lifecycle debounces, so rotating isn't leaving.
         ProcessLifecycleOwner.get().lifecycle.addObserver(
             LifecycleEventObserver { _, event ->
                 when (event) {
@@ -181,7 +155,6 @@ object Session {
 
     fun prefs(): SharedPreferences = prefs
 
-    /** Reads the state from the library again (after creating, joining or unlocking). */
     fun refresh() {
         _state.value = when {
             isUnlocked() -> VaultState.Unlocked
@@ -191,20 +164,18 @@ object Session {
         LockTileService.refresh(app)
         if (_state.value == VaultState.Unlocked) {
             takeRollbackNotice()?.let { _olderVault.value = it }
-            // Its id in the profile list, so the other profiles' sync keeps it alongside.
+            // Lets the other profiles' sync keep this vault alongside.
             runCatching { Profiles.noteVault() }
             reload()
             touch()
             Biometric.enroll(app)
             CloudSync.soon()
-            // Screenshots let through again if the person turned the protection off (checked anew each time).
             ScreenCapture.refresh()
         } else {
             ScreenCapture.locked()
             _items.value = emptyList()
             _revision.value++
             _renewals.value = emptyMap()
-            // The vault removed from this phone: off the watch too.
             if (_state.value == VaultState.None) {
                 WatchSync.clear()
                 LoginHints.clear()
@@ -213,10 +184,6 @@ object Session {
         }
     }
 
-    /**
-     * After a profile switch (the vault locked, the library pointed at the new profile's folder):
-     * that profile's look and sync, and its unlock screen or setup.
-     */
     fun profileChanged() {
         Look.load()
         CloudSync.profileChanged()
@@ -224,7 +191,7 @@ object Session {
         refresh()
     }
 
-    /** The list again, after an item changed (here: sync it soon; [quiet] after a sync merged). */
+    /** [quiet] after a sync merged, so no new sync is scheduled. */
     fun reload(quiet: Boolean = false) {
         if (!quiet) CloudSync.soon()
         val every = try {
@@ -234,24 +201,19 @@ object Session {
         }
         _items.value = every.filterNot { it.archived }
         _revision.value++
-        // The never-save list (a sync may have merged another device's), and its hints for while locked.
+        // A sync may have merged another device's list; also refreshes the locked-state hints.
         NeverSave.refresh()
-        // The apps Keycove stays out of, and their hints for while locked.
         ExcludedApps.refresh()
-        // Where the vault has logins, for autofill's "Unlock Keycove" while locked.
+        // For autofill's "Unlock Keycove" while locked.
         LoginHints.refresh()
         renewalsSoon(every)
         Renewals.soon()
         WatchSync.changed()
         siteIconsSoon()
-        // Logins of installed apps take the app's icon (local, no setting needed).
         LoginAppIcons.soon(app)
     }
 
-    /**
-     * With [fetchSiteIcons] on, asks the sites of logins without an icon for one, on a background
-     * thread (the library runs one round at a time); the list is read again when icons arrived.
-     */
+    /** The library runs one round at a time; the list reloads when icons arrive. */
     fun siteIconsSoon() {
         if (!fetchSiteIcons || !isUnlocked()) return
         thread(name = "keycove-site-icons", isDaemon = true) {
@@ -264,7 +226,7 @@ object Session {
         }
     }
 
-    /** Reads where the reminders stand, off the main thread; skipped while no item has one. */
+    /** Skipped while no item has a reminder. */
     private fun renewalsSoon(every: List<Item>) {
         if (every.none { it.renewEveryDays != null && !it.archived }) {
             _renewals.value = emptyMap()
@@ -280,10 +242,7 @@ object Session {
         }
     }
 
-    /**
-     * An item's value was copied: it counts as used ("Recently used") without changing when it was
-     * last changed. Synced with the next sync, as autofill's use is.
-     */
+    /** Marks as used without touching the modified time. Synced like autofill use. */
     fun recordUse(id: String) {
         try {
             uniffi.keycove_mobile.recordUse(id)
@@ -292,7 +251,6 @@ object Session {
         }
     }
 
-    /** Counts as use: the idle lock starts again. */
     fun touch() {
         lastUse = SystemClock.elapsedRealtime()
         handler.removeCallbacks(idleCheck)
@@ -300,7 +258,7 @@ object Session {
         if (minutes > 0 && isUnlocked()) handler.postDelayed(idleCheck, minutes * 60_000L)
     }
 
-    /** Locks when unused for long enough; otherwise looks again when it would be (a timer can run late after deep sleep, never early). */
+    /** Timers can run late after deep sleep but never early, so re-check and re-arm. */
     private fun checkIdle() {
         handler.removeCallbacks(idleCheck)
         if (!isUnlocked()) return
@@ -312,7 +270,6 @@ object Session {
         }
     }
 
-    /** The app went to the background: locks now, or once away for the chosen time. */
     private fun left() {
         handler.removeCallbacks(leaveCheck)
         if (!isUnlocked() || awaitingResult) return
@@ -334,7 +291,6 @@ object Session {
         }
     }
 
-    /** A Keycove screen shows again: locks if it was away (or unused) too long, else carries on. */
     private fun returned() {
         awaitingResult = false
         handler.removeCallbacks(leaveCheck)
@@ -356,12 +312,10 @@ object Session {
         leftAt = null
         CloudSync.beforeLock()
         uniffi.keycove_mobile.lock()
-        // The lists' open site groups last as long as the vault is open.
         dev.xacnio.keycove.ui.home.SiteExpansion.clear()
         dev.xacnio.keycove.ui.home.Category.listSorts.clear()
         refresh()
     }
 
-    /** Runs slow vault work (key derivation, files) off the main thread. */
     suspend fun <T> work(block: () -> T): T = withContext(Dispatchers.Default) { block() }
 }

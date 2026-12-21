@@ -1,9 +1,7 @@
 import SwiftUI
 import KeycoveCore
 
-/// The sync provider holds a different vault than this phone's: sync stops until the person picks one. Keeping this vault
-/// deletes the other one from the provider; using the other vault opens it with its master password and Secret Key and puts
-/// it in this one's place. (Android's `VaultConflictDialog`.)
+/// The provider holds a different vault; sync stops until the user picks one.
 struct VaultConflictSheet: View {
     @ObservedObject private var sync = CloudSync.shared
     @Environment(\.look) private var look
@@ -67,7 +65,7 @@ struct VaultConflictSheet: View {
                 step = .takeOver
                 error = nil
             }
-            // Another profile's vault (here or on another device) shares the account: both stay and sync on.
+            // Another profile's vault shares the account: both stay and sync.
             ChoiceRow(symbol: "square.on.square", tint: look.accentText, title: L("sync_keep_both"), text: L("sync_keep_both_text"), enabled: !busy) {
                 sync.keepBoth()
             }
@@ -123,7 +121,6 @@ struct VaultConflictSheet: View {
     }
 
     private func takeOver() {
-        // A two-secret vault needs its key; a password-only one opens with the password alone.
         let needsKey = sync.status.conflict.first?.needsSecretKey ?? true
         let key: String?
         if needsKey {
@@ -189,7 +186,6 @@ private struct VaultConflictModifier: ViewModifier {
 }
 
 extension View {
-    /// Shows the "another vault is in this account" choice over the open vault while there is one.
     func vaultConflictSheet() -> some View {
         modifier(VaultConflictModifier())
     }

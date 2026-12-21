@@ -116,10 +116,10 @@ import uniffi.keycove_mobile.tags
 import uniffi.keycove_mobile.tidyCardExpiry
 import uniffi.keycove_mobile.hostOf
 
-/** Key files bigger than this are refused, as in the library. */
+/** Key file size limit, matching the library. */
 private const val MAX_FILE = 1024 * 1024
 
-/** Groups a card number's digits as its network prints them, keeping the stored digits bare. */
+/** Groups card digits as the network prints them; stored digits stay bare. */
 private object CardNumberGrouping : VisualTransformation {
     override fun filter(text: AnnotatedString): TransformedText {
         val digits = text.text
@@ -153,7 +153,7 @@ private fun capitalizationFor(key: String): KeyboardCapitalization = when (key) 
     else -> KeyboardCapitalization.None
 }
 
-/** A picked file's name and bytes; null bytes when it is too large. */
+/** Null bytes when the file is too large. */
 private fun readPicked(context: Context, uri: Uri): Pair<String, ByteArray?> {
     val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
         if (cursor.moveToFirst()) cursor.getString(0) else null
@@ -172,18 +172,12 @@ private fun readPicked(context: Context, uri: Uri): Pair<String, ByteArray?> {
     return name to bytes
 }
 
-/** What [saveForm] did: saved (the item's id), or refused for a field the library names. */
 internal sealed interface SaveOutcome {
     data class Saved(val id: String) : SaveOutcome
     data class Refused(val problem: FormProblem) : SaveOutcome
 }
 
-/**
- * Saves an item form as the editor does: the library checks it first (`itemProblem`, so the
- * failing field can be marked), then saves it (linking a site icon another login has, no
- * network) and the list is read again. Throws [KeycoveException] when saving fails. The
- * floating tab's quick "Add login" sheet saves through this too.
- */
+/** Validates (`itemProblem`), saves and reloads. Also used by the floating tab's "Add login". */
 internal suspend fun saveForm(form: ItemInput): SaveOutcome {
     val refused = Session.work { itemProblem(form) }
     if (refused != null) return SaveOutcome.Refused(refused)
@@ -192,10 +186,7 @@ internal suspend fun saveForm(form: ItemInput): SaveOutcome {
     return SaveOutcome.Saved(saved)
 }
 
-/**
- * The editor for every kind, driven by the kind's `EditorField`s as the desktop's form is:
- * a new item of [kind] when [id] is null, otherwise the saved item.
- */
+/** Editor for every kind, driven by its `EditorField`s; a new [kind] item when [id] is null. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ItemEditor(
@@ -214,7 +205,6 @@ internal fun ItemEditor(
     var original by remember { mutableStateOf<ItemInput?>(null) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    // The field the library refused the form for (`FormProblem.key`), marked under it.
     var problem by remember { mutableStateOf<FormProblem?>(null) }
     var busy by remember { mutableStateOf(false) }
     var generator by remember { mutableStateOf(false) }
@@ -224,15 +214,13 @@ internal fun ItemEditor(
     var working by remember { mutableStateOf(false) }
     LaunchedEffect(id, kind) {
         try {
-            // Another account for a site: the library names it as the site's logins and gives it their address.
+            // Another account for a site: the library names it and copies the site's address.
             val start = Session.work {
                 tidyItem(
                     when {
                         id != null -> itemFull(id).input
                         site != null -> newItemForSite(site)
-                        // A new item filled in by whoever opened the editor (the floating tab's "Add login").
                         preset != null -> preset
-                        // From a tag's list: the new item carries that tag; from Favorites it starts as one.
                         else -> newItem(kind ?: "login").let { item -> if (tag == null) item else item.copy(tags = item.tags + tag) }
                             .let { item -> if (favorite) item.copy(favorite = true) else item }
                     },
@@ -246,12 +234,12 @@ internal fun ItemEditor(
     }
     val fieldKinds = remember { fieldKinds() }
     val platforms = remember { platforms() }
-    // Every tag path in use, the levels above them too (`Work` for `Work/Servers`), to suggest while typing.
+    // Every tag path in use, parents included (`Work` for `Work/Servers`).
     val knownTags = remember {
         val paths = runCatching { tagTree().map { it.path } }.getOrDefault(emptyList()) + runCatching { tags() }.getOrDefault(emptyList())
         paths.distinctBy { it.lowercase() }
     }
-    // Compared as saving would keep them (the library's tidying), so stray spaces aren't "changes".
+    // Compared tidied, so stray spaces don't count as changes.
     val tidyForm = remember(form) { form?.let { runCatching { tidyItem(it) }.getOrDefault(it) } }
     val tidyOriginal = remember(original) { original?.let { runCatching { tidyItem(it) }.getOrDefault(it) } }
     val dirty = form != null && tidyForm != tidyOriginal
@@ -288,7 +276,7 @@ internal fun ItemEditor(
         val current = form ?: return
         if (current.kind == next) return
         val clean = tidyForm == tidyOriginal
-        // The library keeps what the new kind has a place for (title, notes, own fields, tags…).
+        // The library keeps the fields the new kind has a place for.
         val moved = runCatching { switchItemKind(current, next) }.getOrNull() ?: return
         form = moved
         if (clean) original = moved
@@ -297,7 +285,6 @@ internal fun ItemEditor(
         problem = null
     }
 
-    // The library checks the form (own fields included) and says what is wrong, in its own words.
     fun save() {
         val current = form ?: return
         busy = true
@@ -430,7 +417,6 @@ internal fun ItemEditor(
     }
 }
 
-/** What a new item is: its kind's glyph and name; a tap brings up every kind in a sheet. */
 @Composable
 private fun KindButton(info: KindInfo, onClick: () -> Unit) {
     val shape = RoundedCornerShape(16.dp)
@@ -502,7 +488,6 @@ private fun FormRow(
     found: CardInfo?,
     kindOptions: List<uniffi.keycove_mobile.CardKindOption>,
     protocol: String,
-    /** What the library refused this field for, shown under it. */
     marked: String?,
 ) {
     when {
@@ -513,7 +498,7 @@ private fun FormRow(
             TagsEditor(form.tags, knownTags) { onForm(form.copy(tags = it)) }
             RenewalChoice(form.renewEveryDays) { onForm(form.copy(renewEveryDays = it)) }
         }
-        // A long list (a server's protocol) is a menu, grouped, rather than a wall of chips.
+        // Long option lists become a grouped menu.
         field.style == "choice" && field.options.size > 4 -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SectionLabel(field.label, Modifier.padding(top = 4.dp))
             ChoiceMenu(field, form.read(field.key)) { onForm(form.write(field.key, it)) }
@@ -542,7 +527,7 @@ private fun FormRow(
         field.key == "card.number" && found != null -> {
             CardPreview(form, found, kindOptions)
             ValueField(field, form, { next ->
-                // A title the number filled in follows the number until it is typed over.
+                // A title the number suggested follows the number until typed over.
                 val suggested = runCatching { cardInfo(next.card.number, "").suggestedTitle }.getOrNull()
                 val title = next.title
                 if (title.isEmpty() || title == autoTitle) {
@@ -567,7 +552,6 @@ private fun FormRow(
     }
 }
 
-/** One text field of the form, with its filter, keyboard and buttons. */
 @Composable
 private fun ValueField(
     field: EditorField,
@@ -616,7 +600,6 @@ private fun ValueField(
     }
 }
 
-/** What Keycove reads from a value while it is typed: key type, phrase check, certificate. */
 @Composable
 private fun FieldExtras(field: EditorField, form: ItemInput, working: Boolean, onSshKey: (String) -> Unit) {
     val value = form.read(field.key)
@@ -704,7 +687,6 @@ private fun FlowRowActions(content: @Composable () -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) { content() }
 }
 
-/** The command that opens the server, as it will be saved. */
 @Composable
 private fun ConnectionPreview(form: ItemInput) {
     val command = remember(form) {
@@ -723,7 +705,6 @@ private fun ConnectionPreview(form: ItemInput) {
     }
 }
 
-/** A login's addresses, one field each. */
 @Composable
 private fun UrlsEditor(field: EditorField, form: ItemInput, onForm: (ItemInput) -> Unit) {
     val urls = form.urls.ifEmpty { listOf("") }
@@ -750,7 +731,6 @@ private fun UrlsEditor(field: EditorField, form: ItemInput, onForm: (ItemInput) 
     }
 }
 
-/** Browser matching for a login: whole domain, this host, or pages under the exact address. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun UrlMatchChoice(form: ItemInput, onForm: (ItemInput) -> Unit) {
@@ -774,7 +754,6 @@ private fun UrlMatchChoice(form: ItemInput, onForm: (ItemInput) -> Unit) {
     }
 }
 
-/** The card's picture, drawn live from what is typed. */
 @Composable
 private fun CardPreview(form: ItemInput, found: CardInfo, kindOptions: List<uniffi.keycove_mobile.CardKindOption>) {
     val kind = form.card.kind ?: found.kind
@@ -789,7 +768,6 @@ private fun CardPreview(form: ItemInput, found: CardInfo, kindOptions: List<unif
     CardFront(look, form.card.number, found.formatted, form.card.holder, form.card.expiry, reveal = true, modifier = Modifier.padding(bottom = 4.dp))
 }
 
-/** The card's kind and the virtual switch: read from the number, open to correction. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CardTypeChoice(form: ItemInput, found: CardInfo, kindOptions: List<uniffi.keycove_mobile.CardKindOption>, onForm: (ItemInput) -> Unit) {
@@ -800,7 +778,7 @@ private fun CardTypeChoice(form: ItemInput, found: CardInfo, kindOptions: List<u
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             kindOptions.forEach { option ->
                 ChoiceChip(option.label, kind == option.key, {
-                    // Kept only where it differs from what the number says.
+                    // Kept only when it differs from the detected kind.
                     onForm(form.copy(card = form.card.copy(kind = option.key.takeIf { it != found.kind })))
                 })
             }

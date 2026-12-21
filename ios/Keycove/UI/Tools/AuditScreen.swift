@@ -1,21 +1,19 @@
 import SwiftUI
 import KeycoveCore
 
-/// The core's filters (`auditFilters()`), by their keys.
 private enum AuditFilter: String {
     case all, breached, weak, reused, old
     case missing2fa = "missing_2fa"
-    /// Only the renewal reminders due (or due soon), none of the issues.
+    /// Renewal reminders only, no issues.
     case renewal
 
-    /// Whether the filter lists this issue: the core's rule, the same on every app.
     func keeps(_ issue: AuditIssue) -> Bool {
         KeycoveCore.auditIssueMatches(filter: rawValue, issue: issue)
     }
 }
 
-/// Passes the breach check's progress to the screen. The core tells it from its own worker threads, so each count hops
-/// to the main thread; they may land out of order, so the screen keeps the highest.
+/// The core reports from worker threads; counts hop to main and may arrive out of order,
+/// so the screen keeps the highest.
 private final class BreachCounter: BreachProgress {
     private let onProgress: @MainActor @Sendable (Int, Int) -> Void
 
@@ -37,7 +35,6 @@ private func levelColor(_ level: String) -> Color {
     }
 }
 
-/// The security check: weak, reused, old, breached passwords; logins without 2FA.
 @MainActor
 struct AuditScreen: View {
     @EnvironmentObject private var session: Session
@@ -45,7 +42,6 @@ struct AuditScreen: View {
     @Environment(\.look) private var look
 
     @State private var report: AuditReport?
-    /// The renewal reminders due or due within a week, soonest first.
     @State private var renewals: [RenewalItem] = []
     @State private var error: String?
     @State private var scanning = false
@@ -56,7 +52,7 @@ struct AuditScreen: View {
     @State private var filter: AuditFilter
     @State private var breachTask: Task<Void, Never>?
 
-    /// `showingRenewals` opens it on the renewal reminders (a renewal notification's tap).
+    /// `showingRenewals`: opened from a renewal notification.
     init(showingRenewals: Bool = false) {
         _filter = State(initialValue: showingRenewals ? .renewal : .all)
     }
@@ -64,8 +60,8 @@ struct AuditScreen: View {
     private func scan() async {
         scanning = true
         defer { scanning = false }
-        // The last breach check's answers, which the library keeps for this vault while the app runs, so a rescan (after
-        // fixing an item) does not lose them. They are the public range lists, not passwords.
+        // The library keeps the last breach answers per vault while running, so a rescan keeps them.
+        // They're public range lists, not passwords.
         let ranges = KeycoveCore.auditBreaches()
         do {
             report = try await session.work { try KeycoveCore.securityAudit(breaches: ranges) }
@@ -73,7 +69,7 @@ struct AuditScreen: View {
         } catch {
             self.error = L("tools_audit_scan_failed", describe(error))
         }
-        // Read apart from the audit: it opens the items' secrets (when each password last changed).
+        // Separate from the audit: it opens item secrets.
         let found = (try? await session.work { try KeycoveCore.renewals() }) ?? []
         renewals = found.filter { $0.renewal.state != "later" }
     }
@@ -83,7 +79,6 @@ struct AuditScreen: View {
         renewals.removeAll { $0.item.id == id }
     }
 
-    /// Sets a login aside from the audit (its warnings go to the Ignored list), or brings its warnings back.
     private func setIgnored(_ id: String, _ ignored: Bool) {
         do {
             try KeycoveCore.setAuditIgnored(id: id, ignored: ignored)
@@ -92,7 +87,6 @@ struct AuditScreen: View {
             return
         }
         Toaster.shared.show(L(ignored ? "tools_audit_ignored_toast" : "tools_audit_unignored_toast"))
-        // The login changed: the lists follow, and the audit again.
         session.reload()
         Task { await scan() }
     }
@@ -110,9 +104,8 @@ struct AuditScreen: View {
                     progress = max(progress, finished)
                     total = all
                 }
-                // The shared check (six ranges at a time, only each hash's first five characters sent) blocks while it
-                // waits on the network: off the main thread. Leaving the screen can't stop it; the library keeps its
-                // answer for the next audit (`auditBreaches`).
+                // k-anonymity check (first 5 hash chars, six ranges at a time) blocks on the network.
+                // Leaving can't stop it; the library keeps the answer for the next audit.
                 _ = try await session.work { try KeycoveCore.checkBreaches(progress: counter) }
                 try Task.checkCancellation()
                 await scan()
@@ -124,7 +117,6 @@ struct AuditScreen: View {
             } catch is CancellationError {
                 return
             } catch let failed as KeycoveError {
-                // No network, a refused request, or no permission to go online.
                 error = L("tools_audit_breach_failed", failed.text)
             } catch {
                 self.error = L("tools_audit_breach_failed", error.localizedDescription)
@@ -162,7 +154,7 @@ struct AuditScreen: View {
             }
         }
         .scrollThumb()
-        // Again whenever the list changes: an item fixed from here comes back corrected.
+        // Rescan on every list change so fixed items update.
         .task(id: session.all) { await scan() }
         .onDisappear { breachTask?.cancel() }
         .alert(L("tools_audit_breach_title"), isPresented: $asking) {
@@ -181,7 +173,6 @@ private struct AuditResults: View {
     let onPick: (AuditFilter) -> Void
     let onOpen: (String) -> Void
     let onRenewed: (String) -> Void
-    /// A login set aside from the audit (true), or brought back (false).
     let onIgnore: (String, Bool) -> Void
 
     var body: some View {
@@ -189,7 +180,7 @@ private struct AuditResults: View {
             AuditTiles(report: report, renewals: renewals.count, selected: filter, onPick: onPick)
             let rows = report.items.filter(filter.keeps)
             if filter == .renewal {
-                // Its tile's hint says what it is; "No reminders due" when there are none.
+                // The tile's hint explains it.
                 RenewalSection(renewals: renewals, explain: false, onOpen: onOpen, onRenewed: onRenewed)
             } else if rows.isEmpty {
                 Panel {
@@ -203,19 +194,17 @@ private struct AuditResults: View {
                     .padding(.vertical, 32).padding(.horizontal, 16)
                 }
             } else {
-                // Each issue on its own card, drawn as it scrolls in: a vault with many issues opens at once.
+                // Lazy so vaults with many issues open fast.
                 LazyVStack(spacing: homeRowGap) {
                     ForEach(rows, id: \.item.id) { issue in
                         IssueRow(issue: issue, onIgnore: { onIgnore(issue.item.id, true) }) { onOpen(issue.item.id) }
                     }
                 }
             }
-            // Under the issues while nothing is picked, when any reminder is near.
             if filter == .all && !renewals.isEmpty {
                 RenewalSection(renewals: renewals, explain: true, onOpen: onOpen, onRenewed: onRenewed)
                     .padding(.top, 6)
             }
-            // The logins set aside, last, while nothing is picked.
             if filter == .all && !report.ignored.isEmpty {
                 IgnoredSection(items: report.ignored, onOpen: onOpen, onUnignore: { onIgnore($0, false) })
                     .padding(.top, 6)
@@ -224,7 +213,6 @@ private struct AuditResults: View {
     }
 }
 
-/// "Ignored": the logins the audit leaves alone, each opening the item, with Check again.
 private struct IgnoredSection: View {
     let items: [Item]
     let onOpen: (String) -> Void
@@ -305,10 +293,8 @@ private struct TileSpec: Identifiable {
     var id: String { filter.rawValue }
 }
 
-/// The issue kinds as tiles, two to a row; a tap filters the list to one kind.
 private struct AuditTiles: View {
     let report: AuditReport
-    /// Reminders due or due soon.
     let renewals: Int
     let selected: AuditFilter
     let onPick: (AuditFilter) -> Void
@@ -341,7 +327,7 @@ private struct AuditTiles: View {
                     AuditTile(tile: tile, on: selected == tile.filter) { onPick(tile.filter) }
                 }
             }
-            // What the chosen kind means, under the tiles rather than in each.
+            // Explanation under the tiles rather than in each.
             if let picked = tiles.first(where: { $0.filter == selected }) {
                 Text(picked.hint)
                     .font(.kcCaption)
@@ -353,7 +339,6 @@ private struct AuditTiles: View {
     }
 }
 
-/// A kind of issue as a low tile: a plain icon, its name, how many. The chosen one takes the accent.
 private struct AuditTile: View {
     let tile: TileSpec
     let on: Bool
@@ -397,7 +382,7 @@ private struct IssueRow: View {
     let action: () -> Void
     @Environment(\.look) private var look
 
-    /// When the oldest of its problems was first found (the audit stamps each), as a date.
+    /// When the oldest problem was first found (the audit stamps each).
     private var since: String? {
         let found = [issue.breachedSince, issue.weakSince, issue.reusedSince].compactMap { $0 }
         guard let first = found.min() else { return nil }
@@ -450,17 +435,15 @@ private struct IssueRow: View {
         }
         .buttonStyle(HomeRowButtonStyle())
         .homeRowCard()
-        // Held: set the login aside (its warnings move to the Ignored list at the end).
         .contextMenu {
             Button(action: onIgnore) { Label(L("tools_audit_ignore"), systemImage: "eye.slash") }
         }
     }
 }
 
-/// "Due for renewal": the items whose reminder is due or due within a week, each opening the item, with Mark renewed.
 private struct RenewalSection: View {
     let renewals: [RenewalItem]
-    /// With the line that says what the section is (not when its tile, which says it, is picked).
+    /// False when its tile, which explains it, is picked.
     let explain: Bool
     let onOpen: (String) -> Void
     let onRenewed: (String) -> Void
@@ -491,7 +474,6 @@ private struct RenewalSection: View {
     }
 }
 
-/// One item due for renewal, drawn as the issues are: its picture, its name, when it is due; Mark renewed at the end.
 private struct RenewalIssueRow: View {
     let found: RenewalItem
     let onOpen: () -> Void

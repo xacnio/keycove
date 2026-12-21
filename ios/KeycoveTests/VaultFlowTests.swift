@@ -1,8 +1,8 @@
 import XCTest
 import KeycoveCore
 
-/// The real Rust vault, end to end, in a temporary folder. The vault is one per process, so every test starts by
-/// pointing it at a fresh folder and ends by deleting what it made.
+/// End to end against the real Rust vault. One vault per process, so each test uses a fresh
+/// folder and deletes it after.
 @MainActor
 final class VaultFlowTests: XCTestCase {
     private static let password = Data("correct horse battery".utf8)
@@ -55,7 +55,7 @@ final class VaultFlowTests: XCTestCase {
         XCTAssertTrue(KeycoveCore.hasVault())
         XCTAssertTrue(KeycoveCore.isUnlocked())
         XCTAssertNotNil(KeycoveCore.vaultId())
-        // The Secret Key is shown once and read back in any case.
+        // The Secret Key normalizes from any case.
         XCTAssertEqual(KeycoveCore.normalizeSecretKey(text: secretKey.lowercased()), secretKey)
         XCTAssertNil(KeycoveCore.normalizeSecretKey(text: "not a secret key"))
 

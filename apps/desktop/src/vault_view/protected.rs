@@ -1,6 +1,5 @@
-//! The protected section: the technical items behind a password of their own. The unlock panel
-//! that stands in for their list while it is locked, locking it again when it is left alone, and
-//! its card in the security settings.
+//! Protected section: technical items behind their own password. Unlock panel, auto-lock and
+//! the security settings card.
 
 use keycove_i18n::{t, tr};
 use super::{Category, VaultView, settings_page::section};
@@ -17,20 +16,17 @@ use keycove_core::{Error, ItemKind};
 use std::time::Instant;
 
 pub(super) struct State {
-    /// The unlock panel's password.
     password: Entity<SecureInput>,
-    /// A new section password and its confirmation, for making the section or changing it.
     new: Entity<SecureInput>,
     confirm: Entity<SecureInput>,
     busy: bool,
     unlock_message: Option<SharedString>,
     settings_message: Option<(SharedString, bool)>,
     hello_enabled: bool,
-    /// Hello can open the section now: see [`crate::hello::is_ready`].
+    /// Hello can open the section now (`crate::hello::is_ready`).
     hello_ready: bool,
-    /// Last time the user was in the section, for locking it again.
+    /// Last time the user was in the section, for auto-lock.
     used_at: Instant,
-    /// "Remove the section" was clicked once and waits for the second click.
     confirm_remove: bool,
 }
 
@@ -87,19 +83,17 @@ impl VaultView {
         self.vault.as_ref().map_or(SectionState::Off, |vault| vault.section_state())
     }
 
-    /// Whether this page is a technical kind's list hidden behind the lock.
     pub(super) fn section_locked_here(&self) -> bool {
         matches!(self.category, Category::Kind(kind) if kind.has_values()) && self.section_state() == SectionState::Locked
     }
 
-    /// How many items the locked section holds (not counting the trash).
+    /// Items in the locked section, excluding the trash.
     pub(super) fn locked_count(&self) -> usize {
         self.vault.as_ref().map_or(0, |vault| {
             vault.entries().iter().filter(|entry| entry.locked && !entry.overview.trashed).count()
         })
     }
 
-    /// Whether the user is looking at something of the section right now.
     fn in_section(&self) -> bool {
         let technical = |kind: ItemKind| kind.has_values();
         matches!(self.category, Category::Kind(kind) if technical(kind))
@@ -110,7 +104,7 @@ impl VaultView {
                 .is_some_and(|entry| technical(entry.overview.kind))
     }
 
-    /// Once a second: locks the section after it was left alone for the set time.
+    /// Once a second: locks the section after the set idle time.
     pub(super) fn section_tick(&mut self, cx: &mut Context<Self>) {
         if self.section_state() != SectionState::Open {
             return;
@@ -132,7 +126,7 @@ impl VaultView {
             self.notify_toast(tr!("Couldn’t lock: {error}", error), cx);
             return;
         }
-        // The open item may have been one of the section's: drop it and its secrets.
+        // The open item may be from the section: drop it and its secrets.
         let gone = self.selected.is_some_and(|id| self.vault().entry(id).is_none_or(|entry| entry.locked));
         if gone {
             self.editor = None;
@@ -180,7 +174,7 @@ impl VaultView {
         self.protected.busy = true;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            // With the old reading of the keys too (see `Typed`): one more derivation, only then.
+            // Also the legacy key reading (see `Typed`): one more derivation, only then.
             let derived = cx
                 .background_executor()
                 .spawn(async move {
@@ -189,7 +183,7 @@ impl VaultView {
                         Some(legacy) => Some(SectionPassword::derive(params, legacy, &secret_key)?),
                         None => None,
                     };
-                    // Ready for moving it over to the typed password if the old reading opens it.
+                    // Ready to migrate to the typed password if the legacy reading opens it.
                     let renewed = match old {
                         Some(_) => Some(SectionPassword::new(&typed.text, &secret_key)?),
                         None => None,
@@ -243,7 +237,7 @@ impl VaultView {
                 };
                 match key.map(|key| vault.unlock_section_with_key(key)) {
                     Ok(Ok(())) => this.section_opened(cx),
-                    // The section was made again elsewhere: this copy of its key is stale.
+                    // The section was recreated elsewhere: this copy of its key is stale.
                     Ok(Err(Error::WrongCredentials)) => {
                         this.protected.unlock_message =
                             Some(crate::hello::say(t("The section was recreated on another device. Unlock it with your password and set up Windows Hello again.")).into())
@@ -257,14 +251,12 @@ impl VaultView {
         .detach();
     }
 
-    /// Makes the section, or gives it a new password, from the two fields in its settings card.
     fn save_section_password(&mut self, cx: &mut Context<Self>) {
         let state = self.section_state();
         if self.protected.busy || state == SectionState::Locked {
             return;
         }
         let (new, confirm) = (self.protected.new.read(cx), self.protected.confirm.read(cx));
-        // The rule every app asks (`keycove_core::strength::check_new_section`).
         if let Err(problem) = keycove_core::strength::check_new_section(new.secret().expose(), confirm.secret().expose()) {
             self.protected.settings_message = Some((problem.message().into(), false));
             cx.notify();
@@ -275,9 +267,8 @@ impl VaultView {
             cx.notify();
             return;
         };
-        // The same password as the vault's would make the second lock open with the first.
-        // (`UnlockedVault::new_section_password` would check the same, but derives the key on this
-        // thread; it is derived in the background below.)
+        // Must differ from the vault password, or the second lock opens with the first. Checked
+        // here because `new_section_password` would derive the key on this thread.
         if self.vault().verify_password(self.protected.new.read(cx).secret(), &secret_key).unwrap_or(false) {
             self.protected.settings_message = Some((keycove_core::strength::PasswordProblem::SameAsMaster.message().into(), false));
             cx.notify();
@@ -379,7 +370,7 @@ impl VaultView {
         cx.notify();
     }
 
-    /// The first kind the locked section has items of, to take the user to its unlock panel.
+    /// First kind with locked items, to lead the user to the unlock panel.
     fn locked_kind(&self) -> ItemKind {
         self.vault
             .as_ref()
@@ -387,7 +378,6 @@ impl VaultView {
             .map_or(ItemKind::Server, |entry| entry.overview.kind)
     }
 
-    /// The sidebar's "Technical" heading, with the section's lock on its right.
     pub(super) fn section_group(&self, heading: gpui::Div, cx: &mut Context<Self>) -> AnyElement {
         let state = self.section_state();
         if state == SectionState::Off {
@@ -424,7 +414,6 @@ impl VaultView {
             .into_any_element()
     }
 
-    /// A line under the full list saying the section's items are hidden, leading to its lock.
     pub(super) fn locked_note(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let count = self.locked_count();
         (count > 0 && self.category == Category::All).then(|| {
@@ -454,7 +443,6 @@ impl VaultView {
         })
     }
 
-    /// Stands in for a technical kind's list while the section is locked.
     pub(super) fn render_section_lock(&self, cx: &mut Context<Self>) -> AnyElement {
         let page = &self.protected;
         let count = self.locked_count();
@@ -514,7 +502,6 @@ impl VaultView {
             .into_any_element()
     }
 
-    /// The protected section's card in the security settings.
     pub(super) fn render_section_settings(&self, cx: &mut Context<Self>) -> AnyElement {
         let page = &self.protected;
         let state = self.section_state();

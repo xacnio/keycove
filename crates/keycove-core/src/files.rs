@@ -1,11 +1,6 @@
-//! What an item's file is, for its icon and its preview, decided once for every app.
-//!
-//! [`kind_of`] goes by the name's extension first, then by the first bytes (a PDF, a picture's
-//! signature, text). Which pictures a platform can draw is its own business: every app takes
-//! PNG, JPEG, GIF, WebP and BMP; HEIC and TIFF need the system's decoder (the phones have one,
-//! the desktop doesn't and shows those as other files: see [`picture_format`]).
+//! File kinds for icons and previews, by extension, then by first bytes.
+//! HEIC and TIFF need a system decoder; the desktop shows them as plain files.
 
-/// What a file is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FileKind {
     Image,
@@ -17,7 +12,6 @@ pub enum FileKind {
 }
 
 impl FileKind {
-    /// `image`, `pdf`, `text`, `media`, `other`.
     pub fn key(self) -> &'static str {
         match self {
             FileKind::Image => "image",
@@ -28,16 +22,15 @@ impl FileKind {
         }
     }
 
-    /// Whether a preview is tried at all (media never is).
     pub fn previewable(self) -> bool {
         !matches!(self, FileKind::Media | FileKind::Other)
     }
 }
 
-/// How much of a file the text sniff reads.
+/// Bytes the text sniff reads.
 pub const TEXT_SAMPLE: usize = 64 * 1024;
 
-/// How much text a preview shows; the rest is "longer".
+/// Text a preview shows; the rest is cut.
 pub const MAX_PREVIEW_TEXT: usize = 256 * 1024;
 
 const IMAGES: [&str; 10] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "heic", "heif", "tif", "tiff"];
@@ -47,7 +40,7 @@ const TEXTS: [&str; 20] = [
     "sh", "html",
 ];
 
-/// The extension of a file name, lowercased: `scan.PDF` → `pdf`; none → empty.
+/// `scan.PDF` → `pdf`; none → empty.
 pub fn extension(name: &str) -> String {
     match name.rsplit_once('.') {
         Some((stem, extension)) if !stem.is_empty() => extension.to_lowercase(),
@@ -55,8 +48,7 @@ pub fn extension(name: &str) -> String {
     }
 }
 
-/// What a file is from its name and its first bytes (`head`: up to the whole file; empty to go by
-/// the name alone, as a list does).
+/// `head`: the first bytes, up to the whole file; empty to go by the name alone.
 pub fn kind_of(name: &str, head: &[u8]) -> FileKind {
     let extension = extension(name);
     let extension = extension.as_str();
@@ -78,9 +70,8 @@ pub fn kind_of(name: &str, head: &[u8]) -> FileKind {
     if is_text(head) { FileKind::Text } else { FileKind::Other }
 }
 
-/// A picture's format, from its signature or else its name: `png`, `jpg`, `gif`, `webp`,
-/// `bmp`, `heic`, `tiff`; `None` when it is no picture. The desktop draws all but `heic` and
-/// `tiff`.
+/// `png`, `jpg`, `gif`, `webp`, `bmp`, `heic` or `tiff`, from the signature, else the name.
+/// The desktop can't draw `heic` and `tiff`.
 pub fn picture_format(name: &str, head: &[u8]) -> Option<&'static str> {
     if let Some(kind) = crate::look::picture_kind(head) {
         return Some(kind.extension());
@@ -100,10 +91,8 @@ pub fn picture_format(name: &str, head: &[u8]) -> Option<&'static str> {
     })
 }
 
-/// Whether bytes read as text: UTF-8 in the first [`TEXT_SAMPLE`] bytes, with no control
-/// characters but tab, line feed, form feed and carriage return. A character cut by the end of
-/// what was read counts as text (the rest of it is past the sample); the phones used to drop
-/// three bytes and try again, which could cut an earlier character.
+/// UTF-8 in the first [`TEXT_SAMPLE`] bytes, no control characters but tab, LF, FF and CR.
+/// A character cut by the sample's end counts as text.
 pub fn is_text(bytes: &[u8]) -> bool {
     let sample = &bytes[..bytes.len().min(TEXT_SAMPLE)];
     if sample.is_empty() || sample.iter().any(|&byte| byte < 0x20 && !matches!(byte, b'\t' | b'\n' | 0x0c | b'\r')) {
@@ -116,8 +105,7 @@ pub fn is_text(bytes: &[u8]) -> bool {
     }
 }
 
-/// The text a preview shows: at most [`MAX_PREVIEW_TEXT`] bytes, cut before a character the
-/// limit would split (never a stray U+FFFD at the end), and whether it was cut.
+/// At most [`MAX_PREVIEW_TEXT`] bytes, never splitting a character, and whether it was cut.
 pub fn preview_text(bytes: &[u8]) -> (String, bool) {
     let cut = bytes.len() > MAX_PREVIEW_TEXT;
     let mut shown = &bytes[..bytes.len().min(MAX_PREVIEW_TEXT)];
@@ -129,10 +117,8 @@ pub fn preview_text(bytes: &[u8]) -> (String, bool) {
     (String::from_utf8_lossy(shown).into_owned(), cut)
 }
 
-/// Overwrites a plaintext file (an export, an import's copy) with zeros, 64 KiB at a time, then
-/// deletes it. The overwrite is best effort (on SSDs and copy-on-write file systems old blocks
-/// may survive; this still keeps it out of casual recovery): the file is deleted even when it
-/// fails. A file already gone is no error; one that can't be deleted is.
+/// Zero-fills a plaintext file in 64 KiB chunks, then deletes it. Best effort: SSDs and CoW
+/// file systems may keep old blocks. Deleted even if the overwrite fails; a missing file is OK.
 pub fn shred(path: &std::path::Path) -> std::io::Result<()> {
     use std::io::Write;
     let overwrite = || -> std::io::Result<()> {
@@ -154,8 +140,8 @@ pub fn shred(path: &std::path::Path) -> std::io::Result<()> {
     }
 }
 
-/// Writes `bytes` to `path` through a file beside it that then takes its place, so a crash or a
-/// full disk leaves the old file whole. Makes the folder when it is missing.
+/// Atomic replace via a sibling temp file, so a crash or full disk leaves the old file whole.
+/// Creates the folder if missing.
 pub fn write_replacing(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)?;

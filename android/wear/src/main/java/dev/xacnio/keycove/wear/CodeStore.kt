@@ -19,12 +19,8 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * An item with a one-time code, as the phone sends it: the `otpauth://` link, and from newer
- * phones the code already parsed by its library ([secret] in base32, [algorithm] `SHA1`,
- * `SHA256` or `SHA512`, [digits], [period]; empty or 0 when an older phone sent only the link).
- * Newer phones also send how to draw it, as the phone does: [initial] (the letter on its tile;
- * empty means "?"), [color] (the tile's 0xRRGGBB; 0 from an older phone) and [look] (how its
- * icon sits in its circle: `inset`, `light`, `full`; empty without an icon or from an older phone).
+ * An item from the phone. Older phones send only the `otpauth://` link: parsed fields are then
+ * empty or 0, [initial] empty (means "?"), [color] 0, [look] empty (else `inset`, `light`, `full`).
  */
 data class WatchCode(
     val id: String,
@@ -40,11 +36,7 @@ data class WatchCode(
     val look: String = "",
 )
 
-/**
- * The codes the phone sent last, kept across restarts encrypted with an AES key in the Android
- * Keystore (it never leaves the watch's secure hardware). The site icons, not secret, sit beside
- * them in a plain file, decoded once into [icons]; their looks and the phone's accent in another.
- */
+/** Codes encrypted with an Android Keystore AES key; icons and looks (not secret) in plain files. */
 object CodeStore {
     private const val PREFS = "codes"
     private const val KEY = "keycove_codes"
@@ -54,17 +46,16 @@ object CodeStore {
     @Volatile private var loaded = false
 
     private val _icons = MutableStateFlow<Map<String, ImageBitmap>>(emptyMap())
-    /** Each item's icon, by id; decoded once, as they arrive or load. */
     val icons: StateFlow<Map<String, ImageBitmap>> = _icons
     private val _looks = MutableStateFlow<Map<String, String>>(emptyMap())
-    /** How each icon sits in its circle (`inset`, `light`, `full`), by id, as the phone worked it out. */
+    /** Icon placement by id: `inset`, `light`, `full`. */
     val looks: StateFlow<Map<String, String>> = _looks
 
     private val _accent = MutableStateFlow<Int?>(null)
-    /** The phone's accent, 0xRRGGBB; null from an older phone (the indigo then). */
+    /** 0xRRGGBB; null from an older phone (indigo then). */
     val accent: StateFlow<Int?> = _accent
 
-    /** The parts of an icon set still coming: the set's hash and the parts so far. */
+    /** Icon set arriving in parts: its hash and the parts so far. */
     private var incoming: Pair<String, MutableMap<Int, JSONObject>>? = null
 
     private fun iconsFile(context: Context) = File(context.filesDir, "icons.json")
@@ -81,7 +72,7 @@ object CodeStore {
         _codes.value = runCatching { parse(decrypt(stored)) }.getOrDefault(emptyList())
     }
 
-    /** What came from the phone: the JSON list, or null when it took them away. */
+    /** The JSON list, or null when the phone cleared it. */
     @Synchronized
     fun save(context: Context, json: String?) {
         loaded = true
@@ -103,7 +94,7 @@ object CodeStore {
         prefs.apply()
     }
 
-    /** One part of an icon set from the phone; once all parts are in, the set replaces the icons. */
+    /** Once all parts arrive, the set replaces the icons. */
     @Synchronized
     fun saveIcons(context: Context, message: String) {
         val part = runCatching { JSONObject(message) }.getOrNull() ?: return
@@ -121,7 +112,7 @@ object CodeStore {
         }
         _icons.value = decodeIcons(all)
         runCatching { iconsFile(context).writeText(all.toString()) }
-        // From a newer phone: the icons' looks and its accent (an older one sends neither).
+        // Older phones send neither looks nor accent.
         val look = JSONObject().put("looks", looks)
         if (part.has("accent")) look.put("accent", part.optLong("accent"))
         readLook(look)

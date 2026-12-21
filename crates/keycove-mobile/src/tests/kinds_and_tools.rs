@@ -1,5 +1,3 @@
-//! The catalog and the tools that need no vault.
-
 use crate::*;
 
 const EC_CERT: &str = include_str!("../../../keycove-cert/testdata/ec.crt");

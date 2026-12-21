@@ -1,11 +1,5 @@
-//! Letting screenshots and screen recording see Keycove for a while, or for good, on this device
-//! only: an *allowance* that only the unlocked vault can make or read, so a program that rewrites
-//! the app's settings files can't switch the protection off by itself.
-//!
-//! Each app keeps the sealed allowance in its own local storage (a file in the profile's folder,
-//! the phone's private preferences). Missing, damaged, forged, made by another vault or device, or
-//! run out: [`UnlockedVault::open_capture_allowance`] says `None` and the protection stays on.
-//! "Until the vault locks" is never sealed: the app keeps it in memory.
+//! Sealed screen-capture allowances: only the unlocked vault can make or read one, so rewriting
+//! the app's settings files can't switch the protection off. Anything invalid means protection on.
 //!
 //! ```text
 //! "KCCAPT01" | mode u8 (1 timed, 2 permanent) | until ms i64 LE (0 when permanent)
@@ -13,13 +7,8 @@
 //! tag = HMAC(key, context("capture-allowance", vault id, device id, epoch, the 25 bytes before it))
 //! key = HKDF-SHA-512(vault key, salt: vault id, info: "keycove/v1/capture-allowance")
 //! ```
-//!
-//! The *epoch* is 16 random bytes kept in this vault file's `meta` table (`capture_epoch`), which
-//! no snapshot carries, so it never leaves the device. Every seal and every
-//! [`revoke`](UnlockedVault::revoke_capture_allowances) replaces it, so only the allowance sealed
-//! last can open, and turning the protection back on voids every allowance made before: a copy
-//! of an older "permanent" one put back in place doesn't open. A vault file built anew (joined,
-//! replaced from another device) has no epoch and a new device id, so nothing opens there.
+//! The epoch (16 random bytes in `meta.capture_epoch`, never synced) is replaced on every seal and
+//! revoke, so only the last allowance opens and a restored old copy doesn't.
 
 use super::{UnlockedVault, context};
 use crate::{Error, Result};
@@ -31,32 +20,29 @@ const MAGIC: &[u8; 8] = b"KCCAPT01";
 /// The bytes the tag covers: magic, mode, until, made at.
 const BODY_LEN: usize = 8 + 1 + 8 + 8;
 const TAG_LEN: usize = 32;
-/// The length of a sealed allowance.
 pub const SEALED_LEN: usize = BODY_LEN + TAG_LEN;
 
 const MODE_TIMED: u8 = 1;
 const MODE_PERMANENT: u8 = 2;
 
-/// The longest a timed allowance may run, from when it was made.
+/// Longest a timed allowance may run.
 pub const MAX_TIMED_MS: i64 = 24 * 60 * 60 * 1000;
-/// How far the clock may have gone back since a timed allowance was made before it stops
-/// opening (small corrections of the clock are fine; winding it back to stretch one is not).
+/// How far the clock may go back since sealing before a timed allowance stops opening.
 pub const CLOCK_SLACK_MS: i64 = 5 * 60 * 1000;
 
 const EPOCH_KEY: &str = "capture_epoch";
 const EPOCH_LEN: usize = 16;
 
-/// Screen capture allowed on this device. "Until the vault locks" is not one: it is never stored.
+/// "Until the vault locks" is never stored, so it isn't one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CaptureAllowance {
-    /// Until this time (ms since the Unix epoch), then the protection is back on.
+    /// ms since the Unix epoch.
     Timed { until_ms: i64 },
-    /// Until the person turns the protection back on.
     Permanent,
 }
 
 impl CaptureAllowance {
-    /// When a timed allowance runs out; `None` when permanent.
+    /// `None` when permanent.
     pub fn until_ms(&self) -> Option<i64> {
         match self {
             Self::Timed { until_ms } => Some(*until_ms),
@@ -66,10 +52,8 @@ impl CaptureAllowance {
 }
 
 impl UnlockedVault {
-    /// Seals `allowance` for this vault on this device, made at `now_ms`. Voids every allowance
-    /// sealed before (see the module). A timed one must end after `now_ms` and within
-    /// [`MAX_TIMED_MS`] of it ([`Error::InvalidAllowance`] otherwise). The app asks the person to
-    /// confirm (master password, biometrics) before calling this.
+    /// Voids all earlier allowances. Timed ones must end within [`MAX_TIMED_MS`] after `now_ms`.
+    /// The app confirms with the user (master password, biometrics) first.
     pub fn seal_capture_allowance(&self, allowance: CaptureAllowance, now_ms: i64) -> Result<Vec<u8>> {
         let (mode, until_ms) = match allowance {
             CaptureAllowance::Timed { until_ms } => {
@@ -91,10 +75,8 @@ impl UnlockedVault {
         Ok(sealed)
     }
 
-    /// The allowance `sealed` holds, if it is the one sealed last for this vault on this device
-    /// and still runs at `now_ms`. `None` for anything else: forged or changed, another vault's
-    /// or device's, voided by a later seal or [`revoke`](Self::revoke_capture_allowances), run
-    /// out, or not an allowance at all. `None` means the protection is on.
+    /// `Some` only for the last allowance sealed for this vault and device, still running at
+    /// `now_ms`. `None` means the protection is on.
     pub fn open_capture_allowance(&self, sealed: &[u8], now_ms: i64) -> Option<CaptureAllowance> {
         if sealed.len() != SEALED_LEN || !sealed.starts_with(MAGIC) {
             return None;
@@ -119,8 +101,7 @@ impl UnlockedVault {
         }
     }
 
-    /// Voids every allowance sealed so far, so none opens again: for turning the protection back
-    /// on, and for "until the vault locks" (which keeps nothing).
+    /// Voids every allowance: for turning protection back on, and for "until the vault locks".
     pub fn revoke_capture_allowances(&self) -> Result<()> {
         self.renew_capture_epoch().map(drop)
     }

@@ -1,10 +1,7 @@
 import SwiftUI
 
-// What the settings pages are built from: a scrolling page, groups of rows in a glass panel, rows with a plain symbol, a
-// switch row, footnotes under panels. (Android's `settings/SettingsKit.kt`.) Like the iPhone's own Settings: one line per
-// row, a short value at its end; one tone for every symbol, so the titles lead; only what can't be undone is red.
+// Settings page building blocks (Android: settings/SettingsKit.kt).
 
-/// The few type sizes of the settings, a step under the rest of the app: lists of options read best small and even.
 enum PrefFont {
     static let title = Font.geist(16, .regular, relativeTo: .body)
     static let subtitle = Font.geist(13, .regular, relativeTo: .caption)
@@ -12,7 +9,6 @@ enum PrefFont {
     static let intro = Font.geist(13, .regular, relativeTo: .footnote)
 }
 
-/// The symbol at the start of a row: plain and large, no box behind it, in the dim tone; red only for danger.
 struct PrefSymbol: View {
     let name: String
     let tint: Color
@@ -27,14 +23,13 @@ struct PrefSymbol: View {
     }
 }
 
-/// Between rows of a panel, starting where the titles start so the symbols stand in a column.
+/// Inset to the titles so the symbols stay in a column.
 struct PrefDivider: View {
     var body: some View {
         Rectangle().fill(Palette.line).frame(height: 1).padding(.leading, 14 + PrefSymbol.width + 12)
     }
 }
 
-/// What explains a panel, under it, right on the backdrop: small, in the brighter tone with a soft shadow.
 struct PrefFootnote: View {
     let text: String
     var color: Color = Palette.onBackdropText
@@ -54,7 +49,6 @@ struct PrefFootnote: View {
     }
 }
 
-/// A settings page: its title in the bar, its content in a scrolling column.
 struct PrefPage<Content: View>: View {
     let title: String
     private let content: Content
@@ -78,7 +72,6 @@ struct PrefPage<Content: View>: View {
     }
 }
 
-/// The line under a page's title that says what the page is for.
 struct PrefIntro: View {
     let text: String
 
@@ -89,7 +82,6 @@ struct PrefIntro: View {
     }
 }
 
-/// A labelled panel of rows with an optional note under it.
 struct PrefGroup<Content: View>: View {
     var label: String?
     var note: String?
@@ -110,7 +102,6 @@ struct PrefGroup<Content: View>: View {
     }
 }
 
-/// Like `PrefGroup`, red: for what can't be undone.
 struct PrefDangerGroup<Content: View>: View {
     let label: String
     var note: String?
@@ -137,14 +128,12 @@ struct PrefChevron: View {
     }
 }
 
-/// A row of a panel: a tinted symbol, a title with a line or two under it, and whatever sits at the end.
 /// With an `action` the whole row is a button.
 struct PrefRow<Trailing: View>: View {
     let title: String
     var subtitle: String?
     var detail: String?
     var detailColor: Color = Palette.mute
-    /// A short value at the row's end, before what trails it, on one line ("On", "Version 0.1.0").
     var value: String?
     var valueColor: Color = Palette.dim
     let symbol: String
@@ -222,7 +211,6 @@ extension PrefRow where Trailing == EmptyView {
     }
 }
 
-/// A row with a switch at its end.
 struct PrefSwitchRow: View {
     let title: String
     var subtitle: String?
@@ -249,7 +237,6 @@ struct PrefSwitchRow: View {
     }
 }
 
-/// The colours the settings groups wear, as Android's `Hue`.
 enum PrefHue {
     static let autofill = Color(rgb: 0x5ED8F0)
     static let security = Color(rgb: 0x3DD68C)

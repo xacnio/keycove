@@ -59,15 +59,7 @@ import uniffi.keycove_mobile.KeycoveException
 import uniffi.keycove_mobile.credentials
 import uniffi.keycove_mobile.findLogins
 
-/**
- * Share › Keycove: a page (a browser's "Share"), an app's Play Store link, or any text with an
- * address in it. A bottom sheet over the sharing app lists the logins saved for that site or app
- * (the same matching as autofill): a tap opens one in Keycove, the copy button copies its
- * password. With none saved it offers "Add login for <site>", the login editor with the site or
- * app already filled in. A locked vault is unlocked first. The iPhone's Share sheet saves a
- * login from the shared page; here the sheet finds the saved ones first, and adding goes
- * through the quick "Add login" sheet ([AddLoginActivity]).
- */
+/** Share target: lists saved logins for the shared page or app, or offers to add one. */
 class ShareActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         keycoveWindow()
@@ -103,7 +95,7 @@ class ShareActivity : FragmentActivity() {
         }
     }
 
-    /** Opens the login in Keycove (after unlocking there, if the vault locked meanwhile), as a shortcut does. */
+    /** Unlocks there first if the vault locked meanwhile. */
     private fun open(item: Item) {
         startActivity(
             Intent(this, MainActivity::class.java)
@@ -129,7 +121,6 @@ class ShareActivity : FragmentActivity() {
         finish()
     }
 
-    /** The quick "Add login" sheet for a new login on the shared page, or for the shared app. */
     private fun add(shared: SharedTarget) {
         startActivity(AddLoginActivity.forShare(this, shared.packageName, shared.page))
         finish()
@@ -190,7 +181,6 @@ class ShareActivity : FragmentActivity() {
         }
     }
 
-    /** Nothing to look up (no address in what was shared): says so, with a way out. */
     @Composable
     private fun Message(text: String, onClose: () -> Unit) {
         Column(Modifier.fillMaxSize().navigationBarsPadding()) {
@@ -203,11 +193,7 @@ class ShareActivity : FragmentActivity() {
     }
 }
 
-/**
- * What a share names, as the library matches logins: a Play Store link's app (`id=<package>`),
- * else the page of the first web address in the text (`scheme://host`, a bare `example.com`
- * taken as https, as the iPhone's Share sheet does). Null when the text names neither.
- */
+/** A Play Store link's package, else the first web address (bare hosts as https). */
 internal class SharedTarget private constructor(val page: String?, val packageName: String?) {
     companion object {
         private val PLAY_HOSTS = setOf("play.google.com", "market.android.com")
@@ -215,18 +201,18 @@ internal class SharedTarget private constructor(val page: String?, val packageNa
         fun of(text: String): SharedTarget? {
             if (text.isBlank()) return null
             val addresses = addresses(text)
-            // An app's store link names the app, not the store's site.
+            // A store link names the app, not the store's site.
             addresses.firstNotNullOfOrNull(::playPackage)?.let { return SharedTarget(null, it) }
-            // An address written with its scheme first (the link itself, not a word that looks like one).
+            // Prefer an address written with a scheme over a word that looks like a domain.
             val written = addresses.firstOrNull { it.contains("://") } ?: addresses.firstOrNull() ?: return null
             val page = pageOf(if (written.contains("://")) written else "https://$written") ?: return null
             return SharedTarget(page, null)
         }
 
-        /** Web addresses in [text], in order; only http and https ones keep their scheme. */
+        /** Only http and https keep their scheme. */
         private fun addresses(text: String): List<String> {
             val found = mutableListOf<String>()
-            // `market://details?id=…` is no web address, but names an app all the same.
+            // `market://` isn't a web address but still names an app.
             Regex("""market://details\?\S+""").findAll(text).forEach { found += it.value }
             val matcher = Patterns.WEB_URL.matcher(text)
             while (matcher.find()) {
@@ -237,7 +223,7 @@ internal class SharedTarget private constructor(val page: String?, val packageNa
             return found
         }
 
-        /** The package a Play Store link is for (`play.google.com/store/apps/details?id=…`, `market://details?id=…`). */
+        /** `play.google.com/store/apps/details?id=…` or `market://details?id=…`. */
         private fun playPackage(address: String): String? {
             val uri = runCatching { Uri.parse(if (address.contains("://")) address else "https://$address") }.getOrNull() ?: return null
             val store = when (uri.scheme?.lowercase()) {

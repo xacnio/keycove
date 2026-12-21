@@ -1,11 +1,7 @@
-//! Authenticated encryption with XChaCha20-Poly1305 and 256-bit keys.
-//!
-//! Sealed layout: `version (1) | suite (1) | nonce (24) | ciphertext | tag (16)`.
-//!
-//! The 192-bit nonce is random, so there is no counter to keep in sync between devices and no
-//! practical chance of reuse. The version and suite bytes are authenticated together with the
-//! caller's context, so a sealed blob cannot be replayed under another id, revision or format.
-//! With 256-bit keys the cipher keeps 128-bit security even against Grover's algorithm.
+//! XChaCha20-Poly1305, 256-bit keys.
+//! Layout: `version (1) | suite (1) | nonce (24) | ciphertext | tag (16)`.
+//! Random 192-bit nonces: no cross-device counter, negligible reuse risk. Version and suite are
+//! authenticated with the caller's context: no replay under another id or format.
 
 use crate::{Error, Key, Result, SecretBytes};
 use chacha20poly1305::aead::{AeadInOut, KeyInit};
@@ -17,10 +13,9 @@ const HEADER_LEN: usize = 2;
 const NONCE_LEN: usize = 24;
 const TAG_LEN: usize = 16;
 
-/// Bytes a sealed message adds to its plaintext.
 pub const OVERHEAD: usize = HEADER_LEN + NONCE_LEN + TAG_LEN;
 
-/// Encrypts `plaintext`, binding it to `context` (ids, revision, purpose).
+/// `context` (ids, revision, purpose) is authenticated as associated data.
 pub fn seal(key: &Key, plaintext: &[u8], context: &[u8]) -> Result<Vec<u8>> {
     let header = [VERSION, SUITE_XCHACHA20_POLY1305];
     let nonce: [u8; NONCE_LEN] = crate::random_array()?;
@@ -40,8 +35,7 @@ pub fn seal(key: &Key, plaintext: &[u8], context: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// Decrypts straight into protected memory. Fails the same way for a wrong key, wrong context
-/// or tampered data.
+/// Into protected memory. Wrong key, wrong context and tampering fail identically.
 pub fn open(key: &Key, sealed: &[u8], context: &[u8]) -> Result<SecretBytes> {
     if sealed.len() < OVERHEAD {
         return Err(Error::Malformed);
@@ -68,7 +62,6 @@ pub fn open(key: &Key, sealed: &[u8], context: &[u8]) -> Result<SecretBytes> {
     Ok(plaintext)
 }
 
-/// Wraps one key under another (vault key under the unlock key, item key under the vault key).
 pub fn seal_key(wrapping: &Key, key: &Key, context: &[u8]) -> Result<Vec<u8>> {
     seal(wrapping, &key.as_bytes(), context)
 }

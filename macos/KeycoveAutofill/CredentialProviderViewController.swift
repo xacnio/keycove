@@ -2,8 +2,6 @@ import AppKit
 import AuthenticationServices
 import SwiftUI
 
-/// The system's entry into the extension. It asks for a list (the person picked Keycove for a field), for one
-/// credential it suggested, for a new passkey a site wants to register, or for a one-time code.
 final class CredentialProviderViewController: ASCredentialProviderViewController {
     override func loadView() {
         view = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 440))
@@ -20,15 +18,14 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         show(url: Self.page(of: [credentialIdentity.serviceIdentifier]), request: .password(record: credentialIdentity.recordIdentifier))
     }
 
-    /// Filling without a sheet would need the vault open in this process; Keycove's is in the app, so the sheet
-    /// always shows (it fills at once when Keycove is unlocked).
+    /// The vault is open only in the app process, so the sheet always shows (it fills at once if unlocked).
     override func provideCredentialWithoutUserInteraction(for credentialIdentity: ASPasswordCredentialIdentity) {
         needsInteraction()
     }
 
     // MARK: Passkeys and one-time codes (macOS 14 and 15)
 
-    /// A page asks to sign in with a passkey (and perhaps a password): the site's passkeys, then its logins.
+    /// Passkey sign-in (maybe with a password): the site's passkeys, then its logins.
     @available(macOS 14.0, *)
     override func prepareCredentialList(
         for serviceIdentifiers: [ASCredentialServiceIdentifier],
@@ -74,7 +71,6 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         needsInteraction()
     }
 
-    /// A site wants a new passkey: Keycove makes it and keeps it in the vault.
     @available(macOS 14.0, *)
     override func prepareInterface(forPasskeyRegistration registrationRequest: ASCredentialRequest) {
         guard let request = registrationRequest as? ASPasskeyCredentialRequest,
@@ -82,8 +78,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
             failed()
             return
         }
-        // Keycove decides (the shared `passkey::register`): it makes ES256 keys only and refuses an account it
-        // already has a passkey for, with a message in the sheet.
+        // The shared `passkey::register` decides: ES256 only, and it refuses an account that has a passkey.
         var excluded: [Data] = []
         if #available(macOS 15.0, *) {
             excluded = (request.excludedCredentials ?? []).map(\.credentialID)
@@ -100,7 +95,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         ))
     }
 
-    /// A field wants a one-time code: the site's logins that have an authenticator.
+    /// The site's logins that have an authenticator.
     @available(macOS 15.0, *)
     override func prepareOneTimeCodeCredentialList(for serviceIdentifiers: [ASCredentialServiceIdentifier]) {
         show(url: Self.page(of: serviceIdentifiers), request: .oneTimeCode(record: nil))
@@ -169,7 +164,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         extensionContext.cancelRequest(withError: NSError(domain: ASExtensionErrorDomain, code: ASExtensionError.failed.rawValue))
     }
 
-    /// The page as an address: a URL identifier as it is, a domain as `https://domain`.
+    /// A URL identifier as is; a domain as `https://domain`.
     private static func page(of identifiers: [ASCredentialServiceIdentifier]) -> String {
         guard let first = identifiers.first else { return "" }
         switch first.type {

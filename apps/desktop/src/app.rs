@@ -1,4 +1,4 @@
-//! The root view: first-run setup, unlock, the Emergency Kit, and the open vault.
+//! Root view: setup, unlock, Emergency Kit and the open vault.
 
 use keycove_i18n::{t, tr};
 use crate::secure_input::{SecureInput, SecureInputEvent};
@@ -35,25 +35,22 @@ enum Phase {
     Unlock {
         vault: Option<Vault>,
         password: Entity<SecureInput>,
-        /// Asked for only when this device has no stored Secret Key yet.
+        /// Only when this device has no stored Secret Key yet.
         secret_key: Option<Entity<InputState>>,
     },
     Kit {
         secret_key: AccountSecretKey,
         vault: Option<UnlockedVault>,
-        /// The three things the person confirms before leaving this screen (copied it, stored it
-        /// safely, understands it can't be recovered). "Go to vault" waits for all three.
+        /// Copied, stored safely, understands it can't be recovered. "Go to vault" needs all three.
         confirmed: [bool; 3],
     },
-    /// Setting this device up from a vault synced through Google Drive or iCloud.
     Join(join::Stage),
-    /// Asking before Keycove is reset on this computer; the locked vault waits for a way back.
+    /// The locked vault waits behind it for a way back.
     Reset {
         vault: Option<Vault>,
         word: Entity<InputState>,
     },
     Open(Entity<VaultView>),
-    /// The vault file could not be read.
     Broken(SharedString),
 }
 
@@ -65,38 +62,31 @@ pub struct Keycove {
     last_input: Instant,
     pending_pair: Option<browser::PendingPair>,
     pair_serial: u64,
-    /// Wrong master passwords typed in the browser in a row, which slow the next tries down.
+    /// Consecutive wrong passwords from the browser; they slow the next tries.
     browser_unlock: browser::Attempts,
-    /// Quick search's window while it is open, and its way to ask for an unlock.
     quick_window: Option<gpui::AnyWindowHandle>,
-    /// Whether Hello can open the vault on the lock screen: on, and the password opened the
-    /// vault since Windows started. Read when the lock screen shows.
+    /// Hello is on and the password opened the vault since boot. Read when the lock screen shows.
     hello_ready: bool,
-    /// On the setup screen: the new vault will be protected by the master password alone, with no
-    /// Secret Key. Off by default (the stronger two-secret vault).
+    /// New vault without a Secret Key. Off by default.
     setup_password_only: bool,
     quick_asks: Option<futures::channel::mpsc::UnboundedSender<crate::quick::QuickAsk>>,
     ssh: ssh::State,
-    /// The notification-area icon; without one, closing the window quits.
+    /// Without a tray, closing the window quits.
     tray: Option<crate::shell::Tray>,
-    /// A renewal notification was clicked while the vault was locked: its reminders show once it
-    /// opens.
+    /// A renewal notification was clicked while locked: show its reminders after unlock.
     renewals_asked: bool,
-    /// The lock screen's list of profiles.
     profile_switcher: crate::profile_switcher::Switcher,
-    /// Asking for a new profile's name.
     new_profile: Option<profiles::NewProfile>,
     _subscriptions: Vec<Subscription>,
     _keys: Subscription,
-    /// Follows the system between light and dark, for the "System default" theme.
+    /// Follows the system theme for "System default".
     _appearance: Subscription,
 }
 
 impl Keycove {
     pub fn new(launch: crate::shell::Launch, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let hidden = launch.hidden;
-        // Tab is bound to focus_next, and a bound key never reaches key-down listeners:
-        // watch it here, before it moves the focus, so the new control draws its ring.
+        // Bound keys skip key-down listeners: catch Tab here so the new control draws its ring.
         let this = cx.entity().downgrade();
         let keys = cx.intercept_keystrokes(move |event, window, cx| {
             this.update(cx, |this, _| this.touch()).ok();
@@ -106,8 +96,7 @@ impl Keycove {
             if theme::set_keyboard_focus(true) {
                 window.refresh();
             }
-            // The Tab binding lives in the root's key context, which is only on the
-            // dispatch path once something has focus: start the cycle here.
+            // The Tab binding is only on the dispatch path once something has focus.
             if window.focused(cx).is_none() {
                 if event.keystroke.modifiers.shift {
                     window.focus_prev();
@@ -150,7 +139,6 @@ impl Keycove {
         if crate::demo::enabled() {
             let screen = crate::demo::screen();
             if screen == "setup" || screen == "profile-setup" {
-                // A profile just added from the first one: its setup has the way back.
                 if screen == "profile-setup" {
                     let root = store::app_dir();
                     let _ = store::change_profiles(|profiles| {
@@ -186,7 +174,6 @@ impl Keycove {
                     if screen == "profile-add" {
                         app.ask_new_profile(window, cx);
                     }
-                    // Wrong passwords, then the right one; or wrong ones until the waits start.
                     let wrong = || "yanlis-parola-1".to_owned();
                     let attempts = match screen.as_str() {
                         "browser-unlock" => Some(vec![wrong(), crate::demo::PASSWORD.to_owned()]),
@@ -213,7 +200,6 @@ impl Keycove {
                     if screen.starts_with("quick") {
                         app.demo_quick(&screen, cx);
                     }
-                    // Switching from the open vault to the next profile (its lock screen or setup).
                     if screen == "switch-profile"
                         && let Some(next) = store::profiles().list.iter().find(|profile| profile.id != store::active_profile())
                     {
@@ -227,8 +213,7 @@ impl Keycove {
             match Vault::open(&store::vault_path()) {
                 Ok(vault) => {
                     app.show_unlock(Some(vault), window, cx);
-                    // At launch, offer Hello right away (not after an idle lock, nor when starting
-                    // hidden with Windows: it comes when the window is opened from the tray).
+                    // Offer Hello at launch, but not after an idle lock or a hidden start.
                     if !hidden {
                         app.unlock_with_hello(window, cx);
                     }
@@ -274,8 +259,7 @@ impl Keycove {
     fn show_unlock(&mut self, vault: Option<Vault>, window: &mut Window, cx: &mut Context<Self>) {
         self._subscriptions.clear();
         let password = self.password_field(t("Master password"), window, cx, Self::unlock);
-        // A password-only vault never needs a Secret Key; a two-secret one asks for it only on a
-        // device that has not stored it yet.
+        // A two-secret vault asks for the key only on a device that hasn't stored it.
         let needs_key = vault.as_ref().map(|vault| vault.needs_secret_key()).unwrap_or(true);
         let secret_key = (needs_key && store::load_secret_key().is_none()).then(|| {
             cx.new(|cx| {
@@ -300,8 +284,7 @@ impl Keycove {
         }
         let password_only = self.setup_password_only;
         let (first, second) = (password.read(cx), confirm.read(cx));
-        // The rule every app asks (`keycove_core::strength`): long enough, and with no Secret Key
-        // (the password the only protection) not weak; typed the same twice.
+        // Shared rule (`keycove_core::strength`); without a Secret Key a weak password is refused.
         let checked = strength::check_new_master(first.secret().expose(), second.secret().expose(), password_only);
         if let Err(problem) = checked {
             self.error = Some(problem.message().into());
@@ -329,7 +312,6 @@ impl Keycove {
             let _ = this.update_in(cx, |this, window, cx| {
                 this.busy = false;
                 match created {
-                    // Password-only: nothing to save or show, straight into the vault.
                     Ok((vault, None)) => this.open(vault, window, cx),
                     Ok((vault, Some(secret_key))) => {
                         if let Err(error) = store::save_secret_key(&secret_key) {
@@ -364,7 +346,6 @@ impl Keycove {
         if password.read(cx).is_empty() {
             return;
         }
-        // A password-only vault opens with the password alone.
         let password_only = vault.as_ref().map(|vault| !vault.needs_secret_key()).unwrap_or(false);
         let typed_key = secret_key.as_ref().map(|field| field.read(cx).value());
         let key = if password_only {
@@ -432,7 +413,7 @@ impl Keycove {
         self.hello_unlock(None, window, cx);
     }
 
-    /// Unlocks with Windows Hello; `reply`, when the browser asked, hears how it went.
+    /// `reply` is set when the browser asked.
     fn hello_unlock(&mut self, reply: Option<oneshot::Sender<Response>>, window: &mut Window, cx: &mut Context<Self>) {
         let refuse = |reply: Option<oneshot::Sender<Response>>, code, message: &str| {
             if let Some(reply) = reply {
@@ -497,14 +478,12 @@ impl Keycove {
 
     fn open(&mut self, vault: UnlockedVault, window: &mut Window, cx: &mut Context<Self>) {
         self._subscriptions.clear();
-        // The profile has its vault now: no way back from its setup (noting the vault ends it),
-        // and sync knows its id.
         self.profile_switcher.close();
         store::note_vault(vault.header().vault_id);
-        // Opened with the password: Hello works again until Windows restarts.
+        // Opened with the password: Hello works again until reboot.
         crate::hello::arm(crate::hello::Slot::Vault, &vault.export_vault_key(), vault.header().vault_id);
         let settings = self.settings.clone();
-        // A file with fewer changes than this device last saw is an older copy put back.
+        // Fewer writes than this device last saw means an older copy was restored.
         let older = match vault.writes().map(|writes| crate::rollback::check(vault.header().vault_id, writes)) {
             Ok(crate::rollback::Verdict::Older { was, now }) => Some((was, now)),
             _ => None,
@@ -517,8 +496,6 @@ impl Keycove {
         if std::mem::take(&mut self.renewals_asked) {
             view.update(cx, |view, cx| view.show_renewals(cx));
         }
-        // The title bar shows the vault's sync state: it draws again when the vault does.
-        // The system's AutoFill suggestions follow the vault too (macOS).
         view.update(cx, |view, _| view.sync_identities());
         self._subscriptions.push(cx.observe(&view, |_, view, cx| {
             view.update(cx, |view, _| view.sync_identities());
@@ -531,7 +508,7 @@ impl Keycove {
     }
 
     pub fn lock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // A secret copied from the vault does not outlive it on the clipboard (quitting locks too).
+        // Copied secrets don't outlive the vault on the clipboard.
         crate::platform::clear_pending_clipboard();
         self.cancel_pairing();
         self.cancel_ssh();
@@ -547,8 +524,7 @@ impl Keycove {
                 return;
             }
         };
-        // Locked: screen capture is kept out again ("until lock" ends here; a kept allowance is
-        // read again at the next unlock).
+        // Block screen capture again; "until lock" allowances end here.
         crate::capture::lock();
         crate::platform::apply_capture_protection(window);
         crate::capture::reapply(cx);
@@ -562,7 +538,7 @@ impl Keycove {
         cx.notify();
     }
 
-    /// One tick a second: TOTP codes, reveal timeouts and the idle lock.
+    /// TOTP codes, reveal timeouts and the idle lock.
     fn start_ticker(&self, window: &Window, cx: &mut Context<Self>) {
         cx.spawn_in(window, async move |this, cx| {
             let mut last_tick = std::time::SystemTime::now();
@@ -576,8 +552,7 @@ impl Keycove {
                     this.sync_tray();
                     this.ssh_tick(cx);
                     if let Phase::Open(view) = &this.phase {
-                        // The rules every app follows (`keycove_core::lock`); a desktop window
-                        // is not "left" like a phone app, so only idle time and the system lock count.
+                        // `keycove_core::lock` rules; on desktop only idle and system lock count.
                         let policy = view.update(cx, |view, cx| {
                             view.tick(cx);
                             let settings = view.settings();
@@ -612,7 +587,6 @@ fn typed_key_is_new(asked: bool) -> bool {
 
 impl Render for Keycove {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // The app icon may have just changed in the settings.
         if let Some(tray) = self.tray.as_mut() {
             tray.follow_app_icon();
         }
@@ -635,9 +609,7 @@ impl Render for Keycove {
         };
         let open = matches!(self.phase, Phase::Open(_));
         let locked = matches!(self.phase, Phase::Unlock { .. });
-        // The vault's state and sync, in the title bar while it is open.
-        // The item form frosts the whole window, title bar included: the bar turns clear, keeps
-        // only the window buttons, and is drawn over the frost.
+        // The item form frosts the whole window: the bar turns clear and is drawn over the frost.
         let editing = match &self.phase {
             Phase::Open(view) => view.read(cx).editing(),
             _ => false,
@@ -646,7 +618,6 @@ impl Render for Keycove {
             Phase::Open(view) if !editing => Some(view.update(cx, |view, cx| view.status_pill(cx))),
             _ => None,
         };
-        // Each screen (setup, unlock, the open vault…) fades in when it takes over.
         let screen = match &self.phase {
             Phase::Setup { .. } => "screen-setup",
             Phase::Unlock { .. } => "screen-unlock",
@@ -664,9 +635,8 @@ impl Render for Keycove {
             window,
         )
         .when(locked || editing, |bar| bar.bg(gpui::transparent_black()).border_color(gpui::transparent_black()))
-        // Clear over the lock screen and the item form, which frost the window themselves.
+        // Lock screen and item form frost the window themselves.
         .when(!locked && !editing, |bar| bar.backdrop_blur(px(theme::GLASS_BLUR)));
-        // Under the item form the bar is drawn last, over its frost; a spacer keeps its place.
         let (bar, floating_bar) = if editing {
             (div().h(px(40.)).flex_shrink_0(), Some(bar.absolute().top_0().left_0().right_0()))
         } else {
@@ -696,15 +666,12 @@ impl Render for Keycove {
             }))
             .capture_any_mouse_down(cx.listener(|this, _, window, _| {
                 this.touch();
-                // A mouse press hides the keyboard focus ring again.
                 if theme::set_keyboard_focus(false) {
                     window.refresh();
                 }
             }))
             .on_mouse_move(cx.listener(|this, _, _, _| this.touch()))
-            // Behind everything, for the glass surfaces to show.
             .child(theme::wallpaper_layer(cx))
-            // Locked, the out-of-focus app sits behind the title bar too, which turns clear.
             .when(locked, |root| root.child(lock_screen::backdrop()))
             .child(bar)
             .child(div().relative().flex_1().min_h_0().child(body))
@@ -726,7 +693,7 @@ impl Keycove {
         let chars = password.read(cx).chars();
         let strength = (chars as f32 / 20.).min(1.);
         let password_only = self.setup_password_only;
-        // Another profile's setup can switch away; a profile just added has its way back instead.
+        // A newly added profile has its way back instead of the pill.
         let pill = if Self::setup_return().is_none() { self.render_profile_pill(cx) } else { None };
         let way_back = self.render_setup_return(cx);
         let choice = |label: &'static str, hint: &'static str, on: bool, pw_only: bool| {
@@ -843,7 +810,6 @@ impl Keycove {
                             .text_size(px(12.))
                             .text_color(rgb(DIM))
                             .child(icon(crate::hello::GLYPH, DIM, 14.))
-                            // min_w_0: the line wraps inside the column instead of running past it.
                             .child(div().flex_1().min_w_0().whitespace_normal().child(crate::hello::say(t("Your computer restarted. Unlock once with your master password to use Windows Hello again.")))),
                     )
                 })
@@ -866,7 +832,7 @@ impl Keycove {
         let text = secret_key.to_display();
         let shown: SharedString = text.as_str().to_owned().into();
         let all_confirmed = confirmed.iter().all(|&c| c);
-        // The three things the person must each confirm, because a lost Secret Key is unrecoverable.
+        // A lost Secret Key is unrecoverable, so each point is confirmed.
         let checks = [
             t("I copied or wrote down my Secret Key"),
             t("I’m keeping it somewhere safe, not only on this computer"),
@@ -922,7 +888,6 @@ impl Keycove {
                         .on_click(cx.listener(|this, _, _, cx| {
                             if let Phase::Kit { secret_key, .. } = &this.phase {
                                 let text = secret_key.to_display();
-                                // Wiped after the set time like every other secret.
                                 let token = crate::platform::copy_secret(&text, cx);
                                 let seconds = this.settings.clipboard_seconds;
                                 cx.spawn(async move |_, cx| {
@@ -981,12 +946,10 @@ fn centered(content: impl IntoElement) -> AnyElement {
         .into_any_element()
 }
 
-/// The centred column used by setup, unlock and the Emergency Kit.
 fn card(title: &str, subtitle: &str, body: impl IntoElement) -> AnyElement {
     centered(card_column(title, subtitle, body))
 }
 
-/// The column of [`card`] without the centring, for a screen that places it itself.
 fn card_column(title: &str, subtitle: &str, body: impl IntoElement) -> gpui::Div {
     div()
         .w(px(360.))

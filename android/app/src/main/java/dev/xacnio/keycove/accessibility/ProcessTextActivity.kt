@@ -16,17 +16,12 @@ import dev.xacnio.keycove.ui.UnlockedOr
 import uniffi.keycove_mobile.KeycoveException
 import uniffi.keycove_mobile.credentials
 
-/**
- * The "Keycove" entry in the text-selection context menu (`ACTION_PROCESS_TEXT`): from any app,
- * select some text and tap Keycove to open the password list (the selection seeds the search).
- * Picking a login copies its password to the clipboard (cleared after a short while), so it can
- * be pasted where autofill and the floating button don't reach.
- */
+/** `ACTION_PROCESS_TEXT` entry: the selection seeds the search, the pick copies the password. */
 class ProcessTextActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         keycoveWindow()
         super.onCreate(savedInstanceState)
-        // A short selection (a word like "github") helps find the login; a long passage does not.
+        // Only short selections help the search.
         val selection = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString().orEmpty().trim()
         val query = selection.takeIf { it.isNotEmpty() && it.length <= 40 && '\n' !in it }.orEmpty()
         val copied = getString(R.string.password_copied)

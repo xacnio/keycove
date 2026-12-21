@@ -2,13 +2,12 @@ import SwiftUI
 import UIKit
 import KeycoveCore
 
-/// Draws the Secret Key onto a plain dark card and returns it as an image, to save to Photos or Files.
 func secretKeyImage(_ secretKey: String) -> UIImage {
     let width: CGFloat = 1080
     let margin: CGFloat = 72
     let monoFont = UIFont.monospacedSystemFont(ofSize: 58, weight: .bold)
     let labelFont = UIFont.systemFont(ofSize: 40, weight: .regular)
-    // Wrap the key onto as many lines as it needs at this width, breaking on its dashes.
+    // Wrap at dashes to fit the width.
     let maxLineWidth = width - margin * 2
     let monoAttrs: [NSAttributedString.Key: Any] = [.font: monoFont]
     var lines: [String] = []
@@ -41,7 +40,6 @@ func secretKeyImage(_ secretKey: String) -> UIImage {
     }
 }
 
-/// A share sheet over an image, so the person can "Save Image" to Photos or "Save to Files".
 struct ImageShareSheet: UIViewControllerRepresentable {
     let image: UIImage
     let done: () -> Void
@@ -55,7 +53,6 @@ struct ImageShareSheet: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
 
-/// The app icon chosen in the settings, as the home screen shows it.
 struct AppLogo: View {
     var size: CGFloat = 64
 
@@ -68,7 +65,6 @@ struct AppLogo: View {
     }
 }
 
-/// A screen with a title and scrolling content, kept above the keyboard (Android's `FormScreen`).
 struct SetupForm<Content: View>: View {
     let title: String
     private let content: Content
@@ -94,7 +90,6 @@ struct SetupForm<Content: View>: View {
     }
 }
 
-/// The Secret Key in a panel with a copy button; used after creating the vault and in the settings.
 struct SecretKeyCard: View {
     let secretKey: String
     var showShare = true
@@ -149,8 +144,6 @@ private enum SetupStep: Hashable {
     case restore
 }
 
-/// First start: welcome, create a vault (and show its Secret Key once), or bring a vault from the
-/// computer or Google Drive.
 struct SetupFlow: View {
     @State private var path: [SetupStep] = []
     /// Set after creating: the Secret Key screen replaces the flow until it is confirmed.
@@ -162,7 +155,7 @@ struct SetupFlow: View {
                 SecretKeyScreen(secretKey: key) {
                     newSecretKey = nil
                     Session.shared.holdRefresh = false
-                    // The first vault on this iPhone: the "get ready" screen comes over it once it is open.
+                    // First vault on this device: show the "get ready" screen once open.
                     Onboarding.shared.vaultSetUp()
                     Session.shared.refresh()
                 }
@@ -177,7 +170,7 @@ struct SetupFlow: View {
                 switch step {
                 case .create:
                     CreateScreen { key in
-                        // A password-only vault has no Secret Key to show: it is open already, go straight in.
+                        // Password-only vaults have no key to show and are already open.
                         if let key {
                             newSecretKey = key
                         } else {
@@ -199,7 +192,6 @@ private struct WelcomeScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // With more than one profile: which one is being set up.
             if profiles.several {
                 ProfileBadge(profile: profiles.active, opens: false)
             }
@@ -220,7 +212,7 @@ private struct WelcomeScreen: View {
             PrimaryButton(title: L("create_vault"), action: onCreate)
             QuietButton(L("have_keycove"), action: onRestore)
                 .padding(.top, 6)
-            // A profile just added (or one whose vault was removed) can be left for the one before.
+            // A new profile (or one whose vault was removed) can go back to the previous one.
             if let back = profiles.setupBack {
                 QuietButton(L("profile_cancel_setup", back.name), color: Palette.dim) {
                     Task { await profiles.cancelSetup() }
@@ -235,7 +227,6 @@ private struct WelcomeScreen: View {
     }
 }
 
-/// Where a setup form is: thin bars, the accent up to the current step, and "Step 2 of 3" under them.
 struct SetupSteps: View {
     let current: Int
     let total: Int
@@ -262,7 +253,7 @@ struct SetupSteps: View {
 }
 
 extension View {
-    /// The bar's back button goes a step back while there is one; on the first step it leaves the screen.
+    /// Steps back; on the first step leaves the screen.
     func setupBack(step: Binding<Int>) -> some View {
         navigationBarBackButtonHidden(step.wrappedValue > 1)
             .toolbar {
@@ -280,10 +271,8 @@ extension View {
     }
 }
 
-/// A new vault, a step at a time: the master password with its strength, the same password again, then the Secret Key
-/// (`SecretKeyScreen`, step 3).
 private struct CreateScreen: View {
-    /// The new vault's Secret Key, or nil for a password-only vault (nothing to show, already open).
+    /// Secret Key, or nil for a password-only vault (already open).
     let onCreated: (String?) -> Void
     @EnvironmentObject private var session: Session
     @Environment(\.look) private var look
@@ -292,17 +281,17 @@ private struct CreateScreen: View {
     @State private var again = ""
     @State private var busy = false
     @State private var error: String?
-    /// Default to the strongest: a Secret Key plus the password. "Password only" is the opt-in.
+    /// Secret Key plus password by default; "Password only" is opt-in.
     @State private var passwordOnly = false
 
-    /// What the core's rules say of the password alone (at least 10 characters; with no Secret Key, the password is the
-    /// whole defence, so at least a fair one too). Asked with itself as the confirmation: "don't match" waits for step 2.
+    /// Core rules for the password alone (10+ chars, fair without a Secret Key). Checked against
+    /// itself so "don't match" waits for step 2.
     private var problem: PasswordProblemInfo? {
         let secret = Data(password.utf8)
         return KeycoveCore.checkNewMasterPassword(password: secret, confirm: secret, passwordOnly: passwordOnly)
     }
     private var blocked: Bool { problem != nil }
-    /// The same rules with the password typed again: nil until something is typed, then the core's words if any.
+    /// Nil until something is typed.
     private var againProblem: String? {
         guard !again.isEmpty else { return nil }
         return KeycoveCore.checkNewMasterPassword(
@@ -389,7 +378,7 @@ private struct CreateScreen: View {
                 } else {
                     let key = try await session.work { try KeycoveCore.createVault(password: secret) }
                     Keys.saveSecretKey(key)
-                    // The vault is open now; keep the Secret Key screen up until it is confirmed.
+                    // Vault is open; hold the Secret Key screen until confirmed.
                     Session.shared.holdRefresh = true
                     onCreated(key)
                 }
@@ -405,7 +394,7 @@ private struct SecretKeyScreen: View {
     let secretKey: String
     let onDone: () -> Void
     @Environment(\.look) private var look
-    // Three confirmations: this key is critical, so a deliberate acknowledgement before the vault.
+    // Three deliberate confirmations: the key is critical.
     @State private var confirmed = [false, false, false]
 
     private let checks = ["confirm_wrote_down", "confirm_no_recovery", "confirm_needed_elsewhere"]

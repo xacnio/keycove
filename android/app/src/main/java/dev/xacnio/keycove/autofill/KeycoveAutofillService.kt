@@ -16,15 +16,10 @@ import uniffi.keycove_mobile.findLoginsOn
 import uniffi.keycove_mobile.findOneTimeCodesOn
 import uniffi.keycove_mobile.isUnlocked
 
-/**
- * Keycove in the autofill framework: suggestions under sign-in fields and in the keyboard, in
- * apps and in browsers that support autofill services. Locked, it offers "Unlock Keycove",
- * which unlocks and fills in one go.
- */
+/** Autofill service. While locked it offers "Unlock Keycove", which unlocks and fills in one go. */
 class KeycoveAutofillService : AutofillService() {
     override fun onFillRequest(request: FillRequest, cancellationSignal: CancellationSignal, callback: FillCallback) {
-        // A login picked from the last response for an app is linked to it (before this request
-        // replaces that response's history).
+        // Before this request replaces the last response's fill history.
         linkPicked()
         try {
             val form = Form.parse(request.fillContexts.map { it.structure })
@@ -32,8 +27,7 @@ class KeycoveAutofillService : AutofillService() {
                 callback.onSuccess(null)
                 return
             }
-            // An app the person excluded (Settings › Autofill › Excluded apps), by the hints kept
-            // for while locked: no suggestions there, no offer to save, or neither.
+            // Excluded app, checked by hints so it works while locked.
             val noFill = ExcludedApps.isExcluded(form.packageName, ExcludedApps.Part.Fill)
             if (noFill && ExcludedApps.isExcluded(form.packageName, ExcludedApps.Part.Save)) {
                 callback.onSuccess(null)
@@ -41,9 +35,7 @@ class KeycoveAutofillService : AutofillService() {
             }
             val inlineRequest = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) request.inlineSuggestionsRequest else null
             if (!isUnlocked()) {
-                // Nothing saved here (by the hints kept while locked): no "Unlock Keycove" on every
-                // form of the web, only the offer to save, as unlocked. No hints yet: as before.
-                // Suggestions off for the app: only the offer to save too.
+                // Nothing hinted here: save offer only, no "Unlock Keycove" on every web form.
                 if (noFill || LoginHints.hinted(form.pages, form.packageName) == false) {
                     callback.onSuccess(saveOnly(form, Datasets.neverAsk(form)))
                     return
@@ -62,8 +54,7 @@ class KeycoveAutofillService : AutofillService() {
             }
             Session.touch()
             if (noFill) {
-                // Suggestions off for the app: only the offer to save, which a saved login's
-                // update still gets where new logins aren't offered.
+                // An update of a saved login is still offered where new logins aren't.
                 val neverAsk = Datasets.neverAsk(form) && (form.isCodeOnly || findLoginsOn(form.pages, form.packageName).isEmpty())
                 callback.onSuccess(saveOnly(form, neverAsk))
                 return
@@ -88,8 +79,7 @@ class KeycoveAutofillService : AutofillService() {
             return
         }
         if (isUnlocked()) {
-            // The library decides; nothing to ask (same password, a new login on a never-save
-            // site) skips the screen. The top page and the frame, as filling ranks them.
+            // The library decides; nothing to ask (same password, never-save site) skips the screen.
             val offer = runCatching {
                 Capture(form.pages, form.packageName, appLabel(form.packageName)).offer(form.username.orEmpty(), form.password.orEmpty())
             }.getOrNull()
@@ -97,14 +87,13 @@ class KeycoveAutofillService : AutofillService() {
                 callback.onSuccess()
                 return
             }
-            // A new login in a browser excluded from saving (an app's own is the library's call).
+            // New login in an app excluded from saving.
             if (offer?.action == "add" && ExcludedApps.isExcluded(form.packageName, ExcludedApps.Part.Save)) {
                 callback.onSuccess()
                 return
             }
         } else if (Datasets.neverAsk(form)) {
-            // Locked, an update can't be told from a new login; a never-save site (or an app
-            // excluded from saving) doesn't ask to unlock for it.
+            // Locked, an update can't be told from a new login, so never-save pages don't ask to unlock.
             callback.onSuccess()
             return
         }
@@ -117,16 +106,12 @@ class KeycoveAutofillService : AutofillService() {
         }
     }
 
-    /**
-     * The system lets go of the service a little after a form is done: a dataset picked there
-     * (filled without Keycove running) is linked now rather than at the next form.
-     */
+    /** Links datasets picked from the last form now rather than at the next request. */
     override fun onDisconnected() {
         linkPicked()
         super.onDisconnected()
     }
 
-    /** Links the logins picked from the last response to their apps ([AppLinking.fromHistory]). */
     private fun linkPicked() {
         try {
             AppLinking.fromHistory(this, fillEventHistory)
@@ -135,7 +120,7 @@ class KeycoveAutofillService : AutofillService() {
         }
     }
 
-    /** Only the offer to save what gets typed (none with [neverAsk], or nothing to save): no suggestions. */
+    /** No suggestions; save offer only (none with [neverAsk]). */
     private fun saveOnly(form: Form, neverAsk: Boolean): FillResponse? {
         if (Datasets.saveInfo(form, neverAsk) == null) return null
         val response = FillResponse.Builder()
@@ -143,11 +128,7 @@ class KeycoveAutofillService : AutofillService() {
         return response.build()
     }
 
-    /**
-     * What was sent: the screen now (else every context as one, as before contexts were told
-     * apart). With no username typed there, the one typed on an earlier screen of the same site
-     * or app: a two-step sign-in whose username screen was held ([Datasets.HELD_USERNAME]).
-     */
+    /** Without a username, takes one from a held username screen ([Datasets.HELD_USERNAME]). */
     private fun savedForm(structures: List<android.app.assist.AssistStructure>): Form {
         val current = Form.parse(structures).takeUnless { it.password.isNullOrEmpty() } ?: Form.merged(structures)
         if (!current.username.isNullOrBlank()) return current
@@ -156,7 +137,7 @@ class KeycoveAutofillService : AutofillService() {
 
     private fun appLabel(packageName: String): String = appLabel(this, packageName)
 
-    /** Keycove itself, and the phone's own screens: a screen lock PIN is not a login. */
+    /** A screen lock PIN is not a login. */
     private fun skipped(app: String) = app == packageName || app in SYSTEM_APPS
 
     private companion object {

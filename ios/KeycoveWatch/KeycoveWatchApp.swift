@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// Keycove on the Apple Watch: the one-time codes the iPhone sent, nothing else. The codes are made here
-/// from their `otpauth://` links; the vault stays on the iPhone.
+/// Shows the codes the iPhone sent, computed locally. The vault stays on the iPhone.
 @main
 struct KeycoveWatchApp: App {
     @StateObject private var store = CodeStore.shared
@@ -20,10 +19,9 @@ struct KeycoveWatchApp: App {
 
 struct CodeList: View {
     @EnvironmentObject private var store: CodeStore
-    /// The code open in the big view.
     @State private var opened: String? = CodeList.openAtLaunch
 
-    /// Simulator testing: `-KeycoveOpen <id>` opens that code's big view at launch (debug builds only).
+    /// Debug only: `-KeycoveOpen <id>` opens that code at launch (simulator testing).
     private static var openAtLaunch: String? {
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
@@ -37,10 +35,10 @@ struct CodeList: View {
             if store.codes.isEmpty {
                 EmptyCodes()
             } else {
-                // One clock for every row, each second.
+                // One clock for every row.
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     List {
-                        // A small heading, so the first code isn't under the clock.
+                        // The heading keeps the first code clear of the clock.
                         Section(header: Text("Keycove").font(.footnote).foregroundColor(store.accent)) {
                             ForEach(store.codes) { code in
                                 NavigationLink(destination: CodeDetail(code: code), tag: code.id, selection: $opened) {
@@ -55,7 +53,7 @@ struct CodeList: View {
     }
 }
 
-/// The code's colour: the accent, red in the last five seconds.
+/// Red in the last five seconds.
 private func codeColor(_ remaining: Double, _ accent: Color) -> Color {
     remaining <= 5 ? .red : accent
 }
@@ -103,7 +101,6 @@ struct CodeRow: View {
     }
 }
 
-/// One code on the whole screen: the seconds run down along the screen's edge.
 struct CodeDetail: View {
     @EnvironmentObject private var store: CodeStore
     let code: WatchCode
@@ -150,7 +147,7 @@ struct CodeDetail: View {
     }
 }
 
-/// The screen's outline, a rounded rectangle, drawn from the top middle clockwise as far as `fraction` goes.
+/// Rounded-rect outline from the top middle, clockwise, up to `fraction`.
 struct EdgeRing: Shape {
     var fraction: Double
 
@@ -176,8 +173,7 @@ struct EdgeRing: Shape {
     }
 }
 
-/// The site's icon from the iPhone, or the letter on the colour the iPhone draws (an older iPhone build sends neither: the
-/// title's first letter on a colour of its own).
+/// The iPhone's icon or tile; older iPhone builds send neither, so the colour comes from the title.
 struct SiteIcon: View {
     @EnvironmentObject private var store: CodeStore
     let code: WatchCode
@@ -209,26 +205,24 @@ struct SiteIcon: View {
         .accessibilityHidden(true)
     }
 
-    /// The iPhone's letter (empty when the title has none), else the title's first character.
+    /// The iPhone's letter (empty: none), else the title's first character.
     private var letter: String {
         if let initial = code.initial { return initial.isEmpty ? "?" : initial }
         return code.title.first.map { String($0).uppercased() } ?? "•"
     }
 
-    /// The iPhone's tile colour, else one from the title.
     private var tile: Color {
         if let color = code.color, color != 0 { return Color(rgb: color) }
         return Color(hue: hue, saturation: 0.55, brightness: 0.75)
     }
 
-    /// A steady hue from the title (the same on every launch, unlike `hashValue`), for an older iPhone build's codes.
+    /// Stable across launches, unlike hashValue. For older iPhone builds.
     private var hue: Double {
         let sum = code.title.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xffff }
         return Double(sum % 360) / 360
     }
 }
 
-/// The seconds left, as a ring that empties.
 struct Countdown: View {
     let fraction: Double
     let seconds: Int

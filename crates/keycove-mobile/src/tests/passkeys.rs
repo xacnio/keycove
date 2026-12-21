@@ -1,5 +1,3 @@
-//! Passkeys made, listed and signed with through the FFI, and the one-time codes AutoFill offers.
-
 use super::serial;
 use crate::*;
 use p256::ecdsa::signature::Verifier;
@@ -59,7 +57,7 @@ fn creates_lists_and_signs_in_with_a_passkey() {
     assert!(!passkey_exists("github.com".into(), vec![b"other".to_vec()]).unwrap());
     assert!(!passkey_exists("gitlab.com".into(), vec![made.credential_id.clone()]).unwrap());
 
-    // Signing in, by item id and by credential id: the signature checks with the registered key.
+    // Sign in by item id and by credential id; the signature verifies with the registered key.
     let key = VerifyingKey::from_public_key_der(&made.public_key_der).unwrap();
     let client_hash = Sha256::digest(b"{\"type\":\"webauthn.get\"}").to_vec();
     for (id, credential) in [(Some(made.id.clone()), None), (None, Some(made.credential_id.clone()))] {

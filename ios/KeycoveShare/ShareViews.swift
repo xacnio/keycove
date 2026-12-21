@@ -2,7 +2,6 @@ import SwiftUI
 import UIKit
 import KeycoveCore
 
-/// The few colours of the Share sheet (a plain dark look, in step with the app's and the AutoFill sheet's).
 private enum Style {
     static let background = Color(red: 0.051, green: 0.051, blue: 0.078)
     static let surface = Color(red: 0.086, green: 0.086, blue: 0.129)
@@ -148,7 +147,7 @@ private struct ShareForm: View {
         ScrollView {
             VStack(spacing: 14) {
                 if model.unchanged {
-                    // The login already has this password: nothing to save (but a note, if one is written).
+                    // The login already has this password: nothing to save but a note.
                     Text(L("ios_save_unchanged"))
                         .font(.footnote)
                         .foregroundStyle(Style.dim)
@@ -157,7 +156,7 @@ private struct ShareForm: View {
                         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Style.surface))
                         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Style.line, lineWidth: 1))
                 } else if model.isUpdating, let found = model.existingTitle {
-                    // Saving gives this login the password (and the notes); nothing else of it changes.
+                    // Saving sets this login's password (and notes) only.
                     Text(L("ios_share_exists", found))
                         .font(.footnote)
                         .foregroundStyle(Style.dim)
@@ -220,7 +219,6 @@ private struct ShareForm: View {
                 .disabled(!enabled)
 
                 if model.canNeverAsk {
-                    // Leaves this site out of save offers from now on (the vault's list, on every device); nothing is saved.
                     Button {
                         model.neverAsk()
                     } label: {
@@ -238,14 +236,13 @@ private struct ShareForm: View {
         }
         .dismissesKeyboardOnScroll()
         .task {
-            // No username yet: the cursor waits in its field (a moment after the sheet appears, or focus is lost).
+            // No username yet: focus its field shortly after the sheet appears.
             guard model.noUsername else { return }
             try? await Task.sleep(nanoseconds: 400_000_000)
             if model.noUsername { usernameFocused = true }
         }
     }
 
-    /// Close when there is nothing to save; else Update for a saved login, Save for a new one.
     private var buttonTitle: String {
         if model.closes { return L("close") }
         return model.isUpdating ? L("ios_share_update_button") : L("save")
@@ -255,7 +252,6 @@ private struct ShareForm: View {
 }
 
 private extension View {
-    /// `focused(_:)` when there is a binding to follow.
     @ViewBuilder func focusedIf(_ binding: FocusState<Bool>.Binding?) -> some View {
         if let binding = binding {
             self.focused(binding)
@@ -265,7 +261,6 @@ private extension View {
     }
 }
 
-/// The password, masked until the eye is tapped, with a button that fills a generated one.
 private struct SharePasswordField: View {
     @ObservedObject var model: ShareModel
     @State private var shown = false
@@ -274,8 +269,7 @@ private struct SharePasswordField: View {
         VStack(alignment: .leading, spacing: 3) {
             Text(L("password")).font(.caption).foregroundStyle(Style.mute)
             HStack(spacing: 10) {
-                // One field whose dots come and go: swapping a secure field for a plain one lost the password on the
-                // next key.
+                // One field toggling dots: swapping secure/plain fields lost the password on the next key.
                 SecretTextField(
                     text: $model.password,
                     secure: !shown,
@@ -304,7 +298,6 @@ private struct SharePasswordField: View {
     }
 }
 
-/// A labelled text field in the sheet's look.
 private struct ShareField: View {
     let label: String
     @Binding var text: String
@@ -315,7 +308,6 @@ private struct ShareField: View {
     var contentType: UITextContentType?
     var capitalization: TextInputAutocapitalization = .never
     var submitLabel: SubmitLabel = .next
-    /// Follows this focus, when given.
     var focus: FocusState<Bool>.Binding?
     var onSubmit: (() -> Void)?
 

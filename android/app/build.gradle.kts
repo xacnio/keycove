@@ -7,10 +7,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-/**
- * A build setting kept out of git: the environment, then `local.properties`, then the workspace's
- * `.env` (`KEY=value` lines); empty when none has it.
- */
+/** Env var, then local.properties, then the workspace .env; empty if unset. */
 fun buildSetting(name: String): String {
     System.getenv(name)?.takeIf { it.isNotBlank() }?.let { return it.trim() }
     for (file in listOf(rootDir.resolve("local.properties"), rootDir.parentFile.resolve(".env"))) {
@@ -29,7 +26,7 @@ android {
 
     defaultConfig {
         applicationId = "dev.xacnio.keycove"
-        // The autofill framework arrived in Android 8.
+        // Autofill framework needs API 26.
         minSdk = 26
         targetSdk = 35
         versionCode = 1
@@ -41,8 +38,7 @@ android {
 
     buildTypes {
         release {
-            // Signed with the debug key unless a release key is set up: a release build to try on
-            // a phone (debug builds of Compose are much slower) installs over the debug one.
+            // Debug-signed unless a release key is set, so a release build installs over the debug one.
             signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = true
             isShrinkResources = true
@@ -83,20 +79,18 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-process:2.8.7")
     implementation("androidx.biometric:biometric:1.1.0")
     implementation("androidx.autofill:autofill:1.1.0")
-    // Keycove as a passkey provider (Credential Manager, Android 14+).
+    // Passkey provider (Android 14+).
     implementation("androidx.credentials:credentials:1.5.0")
     implementation("com.google.android.gms:play-services-auth:21.3.0")
-    // The one-time codes on a paired Wear OS watch (WatchSync, the wear module).
+    // Wear OS one-time codes.
     implementation("com.google.android.gms:play-services-wearable:18.2.0")
-    // The Apple sign-in page for iCloud sync, in a Custom Tab.
+    // Apple sign-in for iCloud sync.
     implementation("androidx.browser:browser:1.8.0")
-    // Blurs what scrolls under the floating bar (Android 12+); 1.5.x still builds on Compose 1.7.
+    // Floating bar blur (Android 12+). 1.5.x still builds on Compose 1.7.
     implementation("dev.chrisbanes.haze:haze:1.5.4")
     implementation("net.java.dev.jna:jna:5.15.0@aar")
     implementation("com.google.zxing:core:3.5.3")
 }
-
-// ---- The Rust vault (crates/keycove-mobile) ----
 
 val repoRoot: File = rootDir.parentFile
 val cargo = if (OperatingSystem.current().isWindows) "cargo.exe" else "cargo"
@@ -111,15 +105,14 @@ val cargoAndroid by tasks.registering(Exec::class) {
     description = "Builds libkeycove_mobile.so for the phone ABIs"
     workingDir = repoRoot
     inputs.files(rustSources)
-    // keycove-drive's build.rs embeds the CloudKit API token (iCloud sync, docs/sync.md) from the
-    // workspace `.env` or the environment; without one iCloud is not offered.
+    // build.rs embeds the CloudKit token from .env or the environment; without it iCloud is hidden.
     inputs.files(listOf(repoRoot.resolve(".env")).filter { it.isFile })
     inputs.property("cloudKit", listOf("KEYCOVE_CLOUDKIT_API_TOKEN", "KEYCOVE_CLOUDKIT_ENV").joinToString("\n") { buildSetting(it) })
     outputs.dir("src/main/jniLibs")
     doFirst {
         environment("ANDROID_HOME", android.sdkDirectory.path)
         environment("ANDROID_NDK_HOME", android.ndkDirectory.path)
-        // Also from local.properties, which build.rs doesn't read.
+        // build.rs doesn't read local.properties.
         for (name in listOf("KEYCOVE_CLOUDKIT_API_TOKEN", "KEYCOVE_CLOUDKIT_ENV")) {
             buildSetting(name).takeIf { it.isNotEmpty() }?.let { environment(name, it) }
         }

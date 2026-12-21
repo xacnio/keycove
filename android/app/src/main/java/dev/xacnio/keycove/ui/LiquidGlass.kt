@@ -85,14 +85,6 @@ import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.delay
 
-/*
- * Liquid glass for what floats over the screens: dialogs, menus and toasts. All of them are drawn
- * in the app's own window by [OverlayHost], over the screen blurred with Haze, so it works on every
- * phone from Android 12 on (the system's blur behind windows is off on many, Samsung's among them).
- * The screen is only recorded for the blur while something floats, so it costs nothing otherwise.
- */
-
-/** The edge of a pane of glass: light on the dark theme, a faint dark line on the light one. */
 private val glassEdge: Brush
     get() = if (Palette.light) {
         Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.08f), Color.Black.copy(alpha = 0.12f)))
@@ -101,31 +93,29 @@ private val glassEdge: Brush
     }
 
 /**
- * What floats over the screens of the main window ([OverlayHost]): dialogs and menus are drawn in
- * the window itself, over a blur of the screen made by Haze, so the glass works on every phone
- * (Samsung's, for one, doesn't let apps blur behind their own dialog windows). The blur is only
- * made while something is up. Screens without a host (autofill, passkeys) get Material's own.
+ * Dialogs and menus are drawn in the main window over a Haze blur: many phones (Samsung) don't
+ * blur behind dialog windows. The screen is recorded only while something is up. Screens without
+ * a host (autofill, passkeys) get Material's own.
  */
 object Overlays {
     internal val dialogs = mutableStateListOf<DialogEntry>()
     internal val menus = mutableStateListOf<MenuEntry>()
 }
 
-/** The view of the window an [OverlayHost] draws in; null outside one. */
+/** Null outside an [OverlayHost]. */
 private val LocalOverlayView = staticCompositionLocalOf<View?> { null }
 
-/** Whether this is drawn in the window of an [OverlayHost] (not in a bottom sheet's or a dialog's own window). */
+/** False in a bottom sheet's or dialog's own window. */
 @Composable
 private fun overlayHosted(): Boolean = LocalOverlayView.current.let { it != null && it === LocalView.current }
 
-/** A dialog as its caller last drew it; the host shows [content]. */
 internal class DialogEntry {
     var onDismiss by mutableStateOf({})
     var properties by mutableStateOf(DialogProperties())
     var content by mutableStateOf<@Composable () -> Unit>({})
 }
 
-/** A menu as its caller last drew it, under (or over) [anchor], its parent's place in the window. */
+/** [anchor] is the parent's place in the window. */
 internal class MenuEntry {
     var onDismiss by mutableStateOf({})
     var anchor by mutableStateOf(Rect.Zero)
@@ -134,11 +124,7 @@ internal class MenuEntry {
     var content by mutableStateOf<@Composable ColumnScope.() -> Unit>({})
 }
 
-/**
- * Material's AlertDialog, as a pane of liquid glass over the blurred screen. The same parameters
- * as the ones Keycove uses, so a file takes it with
- * `import dev.xacnio.keycove.ui.GlassAlertDialog as AlertDialog`.
- */
+/** Drop-in: `import dev.xacnio.keycove.ui.GlassAlertDialog as AlertDialog`. */
 @Composable
 fun GlassAlertDialog(
     onDismissRequest: () -> Unit,
@@ -177,7 +163,6 @@ fun GlassAlertDialog(
     }
 }
 
-/** A dialog's insides, laid out as Material's AlertDialog lays them. */
 @Composable
 private fun DialogBody(
     icon: (@Composable () -> Unit)?,
@@ -221,10 +206,7 @@ private fun DialogBody(
     }
 }
 
-/**
- * Material's DropdownMenu as a pane of liquid glass: the screen under it blurred. Taken with
- * `import dev.xacnio.keycove.ui.GlassDropdownMenu as DropdownMenu`.
- */
+/** Drop-in: `import dev.xacnio.keycove.ui.GlassDropdownMenu as DropdownMenu`. */
 @Composable
 fun GlassDropdownMenu(
     expanded: Boolean,
@@ -248,7 +230,7 @@ fun GlassDropdownMenu(
         return
     }
     val entry = remember { MenuEntry() }
-    // Where the parent (what was tapped) is: an empty layout of no size, as Material's popup places one.
+    // Zero-size anchor layout, as Material's popup uses.
     Layout(
         content = {},
         modifier = Modifier.onGloballyPositioned { coordinates ->
@@ -269,7 +251,6 @@ fun GlassDropdownMenu(
     }
 }
 
-/** The veil over the screen under a dialog: the screen blurred, a little darkened (lightened on the light theme). */
 private val veilGlass: HazeStyle
     @Composable get() = HazeStyle(
         backgroundColor = Palette.Background,
@@ -278,7 +259,6 @@ private val veilGlass: HazeStyle
         noiseFactor = 0f,
     )
 
-/** A dialog's or a menu's pane: the screen under it blurred more, under a veil of the surface. */
 private val paneGlass: HazeStyle
     @Composable get() = HazeStyle(
         backgroundColor = Palette.Background,
@@ -287,7 +267,6 @@ private val paneGlass: HazeStyle
         noiseFactor = 0.03f,
     )
 
-/** One dialog over a veil; a tap on the veil or Back closes it, as its properties allow. */
 @Composable
 private fun DialogLayer(entry: DialogEntry, haze: HazeState?) {
     val properties = entry.properties
@@ -329,7 +308,6 @@ private fun DialogLayer(entry: DialogEntry, haze: HazeState?) {
                         },
                     )
                     .border(1.dp, glassEdge, shape)
-                    // Taps on the pane stay on it.
                     .clickable(nothing, indication = null) {},
             ) {
                 CompositionLocalProvider(LocalContentColor provides Palette.Text) { entry.content() }
@@ -338,7 +316,7 @@ private fun DialogLayer(entry: DialogEntry, haze: HazeState?) {
     }
 }
 
-/** One menu under (or, with no room, over) what opened it; a tap anywhere else or Back closes it. */
+/** Opens over the anchor when there's no room below. */
 @Composable
 private fun MenuLayer(entry: MenuEntry, haze: HazeState?) {
     BackHandler { entry.onDismiss() }
@@ -380,7 +358,7 @@ private fun MenuLayer(entry: MenuEntry, haze: HazeState?) {
                 }
             }
         },
-        // The host fills the window, so this layout's place is the window's: the anchor's coordinates hold here.
+        // The host fills the window, so anchor coordinates hold here.
         modifier = Modifier.fillMaxSize(),
     ) { measurables, constraints ->
         val placeable = measurables.firstOrNull()?.measure(
@@ -403,12 +381,7 @@ private fun MenuLayer(entry: MenuEntry, haze: HazeState?) {
 }
 
 
-// ---- Toasts ----
-
-/**
- * Short messages at the bottom of the main screens, in glass. Screens call [rememberToast]; where
- * no [OverlayHost] is showing (the autofill and passkey screens) the system's toast is used.
- */
+/** Falls back to the system toast where no [OverlayHost] is showing (autofill, passkeys). */
 object Toaster {
     internal var hosts = 0
     internal var shown by mutableStateOf<Shown?>(null)
@@ -417,14 +390,13 @@ object Toaster {
 
     val hosted: Boolean get() = hosts > 0
 
-    /** [top]: under the status bar, clear of the system's own toasts and copy confirmation at the bottom. */
+    /** [top] keeps clear of the system's own toasts and copy confirmation. */
     fun show(text: String, top: Boolean = false) {
         if (text.isBlank()) return
         shown = Shown(text, System.nanoTime(), top)
     }
 }
 
-/** The glass style of floating things in the app's own window (the bar, toasts): the page blurred under a thin veil. */
 val floatingGlass: HazeStyle
     @Composable get() = HazeStyle(
         backgroundColor = Palette.Background,
@@ -433,10 +405,7 @@ val floatingGlass: HazeStyle
         noiseFactor = 0.04f,
     )
 
-/**
- * Holds [content] and draws what floats over it: [Toaster]'s messages, dialogs and menus. The
- * screen is only recorded for their blur while one is up (or going).
- */
+/** Draws toasts, dialogs and menus over [content]; records for blur only while one is up. */
 @Composable
 fun OverlayHost(content: @Composable () -> Unit) {
     DisposableEffect(Unit) {
@@ -485,14 +454,14 @@ fun OverlayHost(content: @Composable () -> Unit) {
             ) {
                 GlassPill(text, blur)
             }
-            // Only the topmost dialog is shown; what it opened over waits under it.
+            // Only the topmost dialog is shown.
             Overlays.dialogs.lastOrNull()?.let { entry -> key(entry) { DialogLayer(entry, blur) } }
             Overlays.menus.lastOrNull()?.let { entry -> key(entry) { MenuLayer(entry, blur) } }
         }
     }
 }
 
-/** A toast's pill: a check in the accent and the words, on glass ([haze]'s blur, or solid before Android 12). */
+/** Solid before Android 12. */
 @Composable
 internal fun GlassPill(text: String, haze: HazeState?, trailing: (@Composable () -> Unit)? = null) {
     val shape = CircleShape

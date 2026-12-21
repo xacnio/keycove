@@ -1,20 +1,16 @@
-//! A site's icon, asked of the site itself: its home page names the icon, or it sits at
-//! `/favicon.ico`. No icon service sits in between, so nobody else learns which sites are in the
-//! vault. Only for `https` addresses with a domain name; never for IP addresses or local names.
-//!
-//! Every call blocks. Run it off the UI thread.
+//! Site icons fetched from the site itself (no icon service learns the vault's sites). https with
+//! a domain name only, never IPs or local names. Blocking; call off the UI thread.
 
 use base64::Engine;
 use std::time::Duration;
 
-/// The home page is read only this far: icons are named in the head.
+/// Icons are named in the head.
 const MAX_PAGE: u64 = 512 * 1024;
 const MAX_ICON: u64 = 256 * 1024;
-/// Icons named by the page that are tried before `/favicon.ico`.
+/// Page-named icons tried before `/favicon.ico`.
 const MAX_TRIES: usize = 3;
 
-/// Fetches the icon of the site `url` is on. `accept` gets each image found and decides whether
-/// it is usable (decodes and shrinks it); the first one it takes is returned.
+/// `accept` decodes and shrinks each image found; the first it takes is returned.
 pub fn fetch<T>(url: &str, mut accept: impl FnMut(&[u8]) -> Option<T>) -> Option<T> {
     let authority = https_authority(url)?;
     let agent = agent();
@@ -45,14 +41,11 @@ pub fn fetch<T>(url: &str, mut accept: impl FnMut(&[u8]) -> Option<T>) -> Option
         .find_map(|url| get(&agent, &url, MAX_ICON, false).and_then(|(_, bytes)| accept(&bytes)))
 }
 
-/// The App Store's lookup service; only the bundle id is sent.
+/// Only the bundle id is sent.
 const APP_STORE_LOOKUP: &str = "https://itunes.apple.com/lookup?bundleId=";
-/// A lookup answer is a few kilobytes.
 const MAX_LOOKUP: u64 = 128 * 1024;
 
-/// Fetches the App Store icon of the iOS app `bundle_id`: the lookup service names its artwork,
-/// which `accept` decodes and shrinks. Nothing but the bundle id leaves the device. None on any
-/// failure (no such app, no network, an unusable image).
+/// iOS app icon via the App Store lookup. Only the bundle id is sent. None on any failure.
 pub fn app_store<T>(bundle_id: &str, accept: impl FnOnce(&[u8]) -> Option<T>) -> Option<T> {
     let bundle_id = bundle_id.trim();
     let valid = !bundle_id.is_empty()
@@ -68,8 +61,7 @@ pub fn app_store<T>(bundle_id: &str, accept: impl FnOnce(&[u8]) -> Option<T>) ->
     accept(&bytes)
 }
 
-/// The artwork address in a lookup answer: the first result's `artworkUrl100`, else
-/// `artworkUrl60`, else `artworkUrl512`; https only.
+/// First result's `artworkUrl100`, else `artworkUrl60`, else `artworkUrl512`; https only.
 pub fn app_store_artwork(answer: &[u8]) -> Option<String> {
     let answer: serde_json::Value = serde_json::from_slice(answer).ok()?;
     let first = answer.get("results")?.as_array()?.first()?;
@@ -95,13 +87,13 @@ fn agent() -> ureq::Agent {
         .http_status_as_error(false)
         .timeout_connect(Some(Duration::from_secs(6)))
         .timeout_global(Some(Duration::from_secs(12)))
-        // Some sites refuse requests without a browser-like agent; this one says what it is.
+        // Some sites refuse requests without a browser-like agent.
         .user_agent("Mozilla/5.0 (compatible; Keycove site icon)")
         .build()
         .into()
 }
 
-/// A successful answer's final address and body (at most `limit` bytes; HTML only when `page`).
+/// Final address and body, at most `limit` bytes; HTML only when `page`.
 fn get(agent: &ureq::Agent, url: &str, limit: u64, page: bool) -> Option<(String, Vec<u8>)> {
     use ureq::ResponseExt;
     let mut response = agent.get(url).call().ok()?;
@@ -122,7 +114,6 @@ fn get(agent: &ureq::Agent, url: &str, limit: u64, page: bool) -> Option<(String
     }
     let final_url = response.get_uri().to_string();
     let body = if page {
-        // Long pages: the head is enough, the rest is not needed.
         let mut reader = response.body_mut().with_config().limit(u64::MAX).reader();
         let mut out = Vec::new();
         std::io::Read::read_to_end(&mut std::io::Read::take(&mut reader, limit), &mut out).ok()?;
@@ -133,7 +124,6 @@ fn get(agent: &ureq::Agent, url: &str, limit: u64, page: bool) -> Option<(String
     Some((final_url, body))
 }
 
-/// `host[:port]` of an `https` address with a domain name.
 fn https_authority(url: &str) -> Option<String> {
     let rest = url.trim().strip_prefix("https://")?;
     let authority = rest.split(['/', '?', '#']).next()?;
@@ -147,7 +137,7 @@ fn https_authority(url: &str) -> Option<String> {
     named.then_some(authority)
 }
 
-/// The icons a page names, best first: sizes near 64 px, then the rest; SVG is skipped.
+/// Best first: sizes near 64 px; SVG is skipped.
 fn icon_links(html: &str, base: &str) -> Vec<String> {
     let lower = html.to_ascii_lowercase();
     let head_end = lower.find("</head").unwrap_or(lower.len());
@@ -178,7 +168,7 @@ fn icon_links(html: &str, base: &str) -> Vec<String> {
             .and_then(|sizes| sizes.split(['x', 'X']).next())
             .and_then(|width| width.trim().parse::<u32>().ok())
             .unwrap_or(if touch { 180 } else { 24 });
-        // Nearest to 64 px wins; smaller than 32 only when nothing else is offered.
+        // Nearest to 64 px wins; below 32 only when nothing else is offered.
         let score = if size < 32 { 1000 + (32 - size) } else { size.abs_diff(64) };
         if let Some(url) = resolve(base, href) {
             found.push((score, url));
@@ -190,7 +180,6 @@ fn icon_links(html: &str, base: &str) -> Vec<String> {
     urls
 }
 
-/// `name="value"` pairs of a tag.
 fn attributes(tag: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
     let mut rest = tag;
@@ -225,7 +214,7 @@ fn attributes(tag: &str) -> Vec<(String, String)> {
     }
 }
 
-/// An absolute `https` (or `data:`) address for `href` on the page at `base`.
+/// Absolute `https` or `data:` address for `href` on the page at `base`.
 fn resolve(base: &str, href: &str) -> Option<String> {
     let href = href.trim();
     let lower = href.to_ascii_lowercase();
@@ -236,7 +225,6 @@ fn resolve(base: &str, href: &str) -> Option<String> {
         !scheme.is_empty() && scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
     });
     if other_scheme {
-        // http:, javascript: and the like.
         return None;
     }
     let rest = base.strip_prefix("https://")?;
@@ -252,7 +240,6 @@ fn resolve(base: &str, href: &str) -> Option<String> {
     Some(format!("https://{authority}{folder}{href}"))
 }
 
-/// The bytes of a base64 `data:` address (after `data:`).
 fn decode_data(data: &str) -> Option<Vec<u8>> {
     let (meta, payload) = data.split_once(',')?;
     if !meta.to_ascii_lowercase().ends_with(";base64") || payload.len() > (MAX_ICON as usize) * 4 / 3 {
@@ -317,7 +304,7 @@ mod tests {
         assert!(app_store_artwork(br#"{"resultCount":0,"results":[]}"#).is_none());
         assert!(app_store_artwork(br#"{"results":[{"artworkUrl100":42}]}"#).is_none());
         assert!(app_store_artwork(b"<html>not json</html>").is_none());
-        // Bundle ids that could change the request are never sent.
+        // Bundle ids that could alter the query are never sent.
         assert!(app_store("com.example&country=tr", |_| Some(())).is_none());
         assert!(app_store("", |_| Some(())).is_none());
     }

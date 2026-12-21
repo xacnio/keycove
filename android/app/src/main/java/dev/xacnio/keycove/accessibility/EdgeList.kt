@@ -19,10 +19,7 @@ import dev.xacnio.keycove.ui.tileColor
 import uniffi.keycove_mobile.Item
 import java.util.Locale
 
-/**
- * The small list by the floating button: a few logins for the form in front, one tap to type
- * the field's part of it. Plain views, as it lives in a window of the accessibility service.
- */
+/** Login list by the floating button. Plain views: it lives in an accessibility service window. */
 class EdgeList(private val context: Context) {
     class Row(val item: Item, val detail: String, val badge: String?)
 
@@ -33,16 +30,12 @@ class EdgeList(private val context: Context) {
 
     val width: Int get() = dp(288)
 
-    /** The tab's size and corner radius, and the panel's: the panel morphs between the two. */
+    /** The panel morphs between the tab's size and its own. */
     val tabWidth: Int get() = dp(46)
     val tabRadius: Float get() = dp(32).toFloat()
     val panelRadius: Float get() = dp(24).toFloat()
 
-    /**
-     * The panel the tab opens into: flat against the right edge of the screen, its header in the
-     * tab's colours at the tab's height, with the logo where the tab's logo was. [tabHeight] is
-     * the tab's height in pixels; a tap on the header closes the panel.
-     */
+    /** [tabHeight] in px. The header matches the tab so the panel appears to grow out of it. */
     fun build(
         heading: String,
         place: String?,
@@ -61,10 +54,8 @@ class EdgeList(private val context: Context) {
             layoutParams = ViewGroup.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT)
             background = GradientDrawable().apply {
                 setColor(0xFF161621.toInt())
-                // Rounded only on the left: the right side lies on the screen edge, like the tab.
                 cornerRadii = floatArrayOf(corner, corner, 0f, 0f, 0f, 0f, corner, corner)
-                // An outline, not a shadow: the panel grows out of the tab with a circular reveal,
-                // which a shadow would not follow.
+                // Stroke, not shadow: a shadow wouldn't follow the circular reveal.
                 setStroke(dp(1), 0x2EFFFFFF)
             }
             clipToOutline = true
@@ -83,7 +74,7 @@ class EdgeList(private val context: Context) {
                     addView(text(place, 13f, 0xCCFFFFFF.toInt(), regular).apply { setPadding(0, dp(4), 0, 0) })
                 }
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            // Where the tab's logo is: 11dp into a 46dp tab, 28dp wide .
+            // Aligned with the tab's logo.
             addView(android.widget.ImageView(context).apply {
                 setImageResource(R.drawable.ic_logo)
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -106,8 +97,6 @@ class EdgeList(private val context: Context) {
         } else {
             val listContent = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
             rows.forEach { row -> listContent.addView(rowView(row) { onPick(row.item) }) }
-            // Cap the height so a long list scrolls instead of growing down the whole screen;
-            // a short list still wraps to its own size.
             val maxHeight = dp(296)
             val scroll = object : android.widget.ScrollView(context) {
                 override fun onMeasure(widthSpec: Int, heightSpec: Int) {
@@ -127,7 +116,6 @@ class EdgeList(private val context: Context) {
             marginStart = dp(8)
             marginEnd = dp(8)
         })
-        // A new login for the site or app in front, with or without logins already there.
         if (addLabel != null && onAdd != null) {
             body.addView(LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -182,10 +170,7 @@ class EdgeList(private val context: Context) {
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(12) })
     }
 
-    /**
-     * The picture before a row's title: the site's own icon when it has one (as the rest of the app
-     * draws it), otherwise a letter on the title's hue. Keeps every row from looking like a plain "A".
-     */
+    /** Site icon, else the library's letter tile. */
     private fun avatar(item: Item): View {
         val radius = dp(9).toFloat()
         val bitmap = item.icon?.let(::decode)
@@ -201,10 +186,8 @@ class EdgeList(private val context: Context) {
                     }
                 }
                 if (look == Look.Full) {
-                    // An opaque square logo fills the tile, like a favicon.
                     scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
                 } else {
-                    // A see-through logo sits inset on a backing — light for dark marks so they show.
                     scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
                     setBackgroundColor(if (look == Look.Light) 0xFFE4E4E7.toInt() else 0xFF24243A.toInt())
                     val pad = dp(5)
@@ -212,7 +195,6 @@ class EdgeList(private val context: Context) {
                 }
             }
         }
-        // The library's tile colour and letter, the same as in the app's lists.
         val hue = tileColor(item.tileColor).toArgb()
         return text(item.initial ?: "?", 14f, 0xFFFFFFFF.toInt(), semibold).apply {
             gravity = Gravity.CENTER
@@ -242,7 +224,7 @@ class EdgeList(private val context: Context) {
 
     private enum class Look { Full, Light, Inset }
 
-    /** As the desktop decides: opaque squares fill the tile, dark see-through logos get a light one. */
+    /** As on desktop: opaque squares fill the tile, dark transparent logos get a light backing. */
     private fun lookOf(bitmap: android.graphics.Bitmap): Look {
         val width = bitmap.width
         val height = bitmap.height
@@ -298,10 +280,9 @@ class EdgeList(private val context: Context) {
     fun dp(value: Int) = (value * density).toInt()
 
     companion object {
-        /** Tag of the panel's list part, faded in once the panel has grown. */
+        /** Faded in once the panel has grown. */
         const val BODY = "body"
 
-        /** Decoded site icons, shared across the panel's short life. */
         private val icons = android.util.LruCache<String, android.graphics.Bitmap>(64)
         private val brokenIcons = java.util.Collections.synchronizedSet(HashSet<String>())
     }

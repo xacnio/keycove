@@ -1,5 +1,4 @@
-//! The Turkish catalog, split by area so several people can add to it at once. Keys are the
-//! English text exactly as written in the code.
+//! Turkish catalog, split by area. Keys are the English text exactly as written in code.
 
 mod analysis;
 mod app;

@@ -1,9 +1,4 @@
-//! Starting over on this computer, and putting another vault from the synced account in place
-//! of the open one.
-//!
-//! Resetting deletes the vault, its Secret Key, Windows Hello and the sync sign-in from this
-//! computer only; copies in the cloud, other devices and backup files stay. It is offered on the lock
-//! screen, for when the master password or Secret Key is gone, and needs a typed word.
+//! Resets this computer's vault data, or swaps in another vault from the synced account.
 
 use keycove_i18n::t;
 use super::{Keycove, Phase, card};
@@ -58,7 +53,7 @@ impl Keycove {
             cx.notify();
             return;
         }
-        // The file must be closed before it can go.
+        // The file must be closed before it can be deleted.
         drop(vault.take());
         let path = store::vault_path();
         Vault::cancel_replacement(&path);
@@ -112,11 +107,10 @@ impl Keycove {
         )
     }
 
-    /// Listens to the open vault: its ask to be replaced, or to switch profiles.
     pub(super) fn watch_vault(&mut self, view: &Entity<VaultView>, window: &mut Window, cx: &mut Context<Self>) {
         self._subscriptions.push(cx.subscribe_in(view, window, |this, _, event: &VaultEvent, window, cx| match event {
             VaultEvent::Replace { vault_key, secret_key } => {
-                // Clone the key through its bytes (it isn't `Clone`); a password-only vault has none.
+                // `SecretKey` isn't `Clone`; a password-only vault has none.
                 let secret_key = secret_key.as_ref().and_then(|key| {
                     <&[u8; 16]>::try_from(key.as_bytes()).ok().map(keycove_crypto::AccountSecretKey::from_bytes)
                 });
@@ -127,7 +121,6 @@ impl Keycove {
         }));
     }
 
-    /// Closes the open vault and opens the one staged next to it in its place.
     fn replace_vault(
         &mut self,
         vault_key: keycove_crypto::Key,
@@ -146,18 +139,16 @@ impl Keycove {
         match Vault::finish_replacement(&path, vault_key) {
             Ok(vault) => {
                 match &secret_key {
-                    // The new vault uses a Secret Key: keep it on this computer.
                     Some(secret_key) => {
                         if let Err(error) = store::save_secret_key(secret_key) {
                             self.error = Some(keycove_i18n::tr!("Couldn’t save your Secret Key: {error}", error).into());
                         }
                     }
-                    // A password-only vault: drop any Secret Key the old vault left behind.
+                    // Password-only vault: drop any Secret Key the old one left.
                     None => store::forget_secret_key(),
                 }
-                // The replacement is a different file, with its own count of changes.
+                // Different file, its own change counter.
                 crate::rollback::forget();
-                // Hello held the old vault's key.
                 crate::hello::disable(crate::hello::Slot::Vault);
                 crate::hello::disable(crate::hello::Slot::Section);
                 self.open(vault, window, cx);
@@ -169,7 +160,6 @@ impl Keycove {
                 }
             }
             Err(error) => match Vault::open(&path) {
-                // The old vault is still there: back to its lock screen.
                 Ok(old) => {
                     Vault::cancel_replacement(&path);
                     self.show_unlock(Some(old), window, cx);
@@ -182,13 +172,12 @@ impl Keycove {
     }
 }
 
-/// Everything on this computer that belongs to the vault that was here, but the vault itself.
+/// Everything device-side for the old vault except the vault file.
 fn forget_device_material() {
     store::forget_secret_key();
     crate::hello::disable(crate::hello::Slot::Vault);
     crate::hello::disable(crate::hello::Slot::Section);
     cloud::forget(&store::profile_dir());
     crate::rollback::forget();
-    // The reminders still to come were the vault's.
     crate::notify::replace(Vec::new());
 }

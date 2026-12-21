@@ -61,18 +61,13 @@ private val ImportHue = Color(0xFF14B8A6)
 private val ExportHue = Color(0xFFF59E0B)
 private val BackupHue = Color(0xFF22C55E)
 
-/** Where an import stands: reading, asking the file's password, or showing what it holds. */
 private sealed interface ImportUi {
     data object Reading : ImportUi
     data class Password(val prompt: String, val label: String, val wrong: Boolean, val busy: Boolean = false) : ImportUi
     data class Preview(val preview: ImportPreview, val busy: Boolean = false) : ImportUi
 }
 
-/**
- * Import: another manager's export file into the vault, or a Keycove backup merged in. The picked
- * export is copied into the app's own cache for the library to read, and that copy is deleted as
- * soon as it has been read.
- */
+/** The picked export is copied into the cache for the library, then shredded once read. */
 @Composable
 internal fun ImportPage(toast: (String) -> Unit) {
     val context = LocalContext.current
@@ -108,7 +103,7 @@ internal fun ImportPage(toast: (String) -> Unit) {
             when (step) {
                 is ImportStep.NeedsPassword -> ui = ImportUi.Password(step.prompt, step.label, step.wrong)
                 is ImportStep.Ready -> {
-                    // Read into memory: the plaintext copy is no longer needed.
+                    // Read into memory: the plaintext copy can go.
                     cleanUp()
                     ui = ImportUi.Preview(step.preview)
                 }
@@ -131,7 +126,6 @@ internal fun ImportPage(toast: (String) -> Unit) {
         }
     }
 
-    // A Keycove backup file merged into the vault: what it adds, updates and removes.
     val merged = stringResource(R.string.merge_done)
     val merge = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -224,14 +218,12 @@ internal fun ImportPage(toast: (String) -> Unit) {
     }
 }
 
-/** Export: the vault out as an encrypted backup or a plaintext CSV. */
 @Composable
 internal fun ExportPage(toast: (String) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    // The CSV is made once the password checks, then waits here while the person picks where to
-    // save it. It is wiped either way.
+    // The CSV waits here while the user picks a location; wiped either way.
     var exporting by remember { mutableStateOf(false) }
     var csv by remember { mutableStateOf<ByteArray?>(null) }
     var csvCount by remember { mutableStateOf(0) }
@@ -255,7 +247,7 @@ internal fun ExportPage(toast: (String) -> Unit) {
         }
     }
 
-    // The encrypted backup: asks the master password, then made once the place is picked.
+    // Encrypted backup: asks the master password, made once the location is picked.
     var backingUp by remember { mutableStateOf(false) }
     val saveBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -318,7 +310,6 @@ internal fun ExportPage(toast: (String) -> Unit) {
     }
 }
 
-/** Asks the password of an encrypted export (KeePass, Bitwarden, Kaspersky). */
 @Composable
 private fun FilePasswordDialog(prompt: String, label: String, wrong: Boolean, busy: Boolean, onOpen: (ByteArray) -> Unit, onDismiss: () -> Unit) {
     var password by remember { mutableStateOf("") }
@@ -390,7 +381,7 @@ private fun PreviewDialog(preview: ImportPreview, busy: Boolean, onImport: (Bool
     )
 }
 
-/** One line of the preview; left out when there are none (the total always shows). */
+/** Hidden when zero; the total always shows. */
 @Composable
 private fun CountRow(label: String, count: UInt, strong: Boolean = false, warn: Boolean = false) {
     if (count == 0u && !strong) return
@@ -409,10 +400,7 @@ private fun CountRow(label: String, count: UInt, strong: Boolean = false, warn: 
     }
 }
 
-/**
- * Asks the master password and runs [check] with it off the main thread; [check] throws a
- * [KeycoveException] (shown under the field) when the password is wrong.
- */
+/** Runs [check] off the main thread; it throws [KeycoveException] on a wrong password. */
 @Composable
 internal fun MasterPasswordDialog(
     title: String,
@@ -464,7 +452,6 @@ internal fun MasterPasswordDialog(
     )
 }
 
-/** Asks the master password before an encrypted backup is saved. */
 @Composable
 internal fun BackupPasswordDialog(onDismiss: () -> Unit, onDone: () -> Unit) {
     MasterPasswordDialog(
@@ -479,16 +466,16 @@ internal fun BackupPasswordDialog(onDismiss: () -> Unit, onDone: () -> Unit) {
     )
 }
 
-/** The name a backup file is offered under, in the app's language, with today's (local) date. */
+/** Localized backup file name with today's local date. */
 internal fun backupFileName(): String {
     val now = System.currentTimeMillis()
     return uniffi.keycove_mobile.backupFileName(now, offsetMinutes(now))
 }
 
-/** The device's time zone at [now], in minutes east of UTC. */
+/** Minutes east of UTC. */
 private fun offsetMinutes(now: Long): Int = java.util.TimeZone.getDefault().getOffset(now) / 60_000
 
-/** Copies a picked file into the app's private cache, keeping its extension (a Kaspersky `.edb` is told by it). */
+/** Keeps the extension: a Kaspersky `.edb` is detected by it. */
 private fun copyToCache(context: Context, uri: Uri): File {
     val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
         if (cursor.moveToFirst()) cursor.getString(0) else null
@@ -502,9 +489,9 @@ private fun copyToCache(context: Context, uri: Uri): File {
     return file
 }
 
-/** Overwrites the plaintext copy before deleting it (the library's, in chunks; always removed). */
+/** Overwrites the plaintext copy, then deletes it. */
 private fun shred(file: File) {
     runCatching { shredFile(file.path) }
-    // Removed even if the library could not (it says so only when the file stays).
+    // Delete even if the library couldn't.
     if (file.exists()) file.delete()
 }

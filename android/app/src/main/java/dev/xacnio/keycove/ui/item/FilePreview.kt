@@ -66,7 +66,6 @@ import uniffi.keycove_mobile.filePreviewText
 import uniffi.keycove_mobile.pictureFormat
 import android.os.Build
 
-/** What a file shows as, once read. */
 private sealed interface Shown {
     data object Loading : Shown
     class Picture(val bitmap: ImageBitmap) : Shown
@@ -75,10 +74,7 @@ private sealed interface Shown {
     class Unsupported(val reason: Int) : Shown
 }
 
-/**
- * A file's contents inside the item: a picture, text that can be selected and copied, or a PDF's
- * pages with selectable text. Read from the vault into memory only; nothing is written out.
- */
+/** Read into memory only; nothing is written out. */
 @Composable
 internal fun FilePreview(itemId: String, file: FileInfo) {
     var shown by remember(file.id) { mutableStateOf<Shown>(Shown.Loading) }
@@ -135,11 +131,7 @@ private fun Note(text: String) {
     Text(text, color = Palette.Dim, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(16.dp))
 }
 
-/**
- * Reads a file into what it shows as; runs off the main thread. What kind of file it is, and the
- * text it shows, are the library's (`fileKind`, `filePreviewText`, the same on every device);
- * drawing it is the phone's: HEIC needs Android 9, TIFF it can't draw.
- */
+/** Off the main thread. HEIC needs Android 9; TIFF can't be drawn. */
 private fun open(name: String, bytes: ByteArray): Shown {
     val head = bytes.copyOf(minOf(bytes.size, TEXT_SAMPLE))
     return when (fileKind(name, head)) {
@@ -155,10 +147,10 @@ private fun open(name: String, bytes: ByteArray): Shown {
     }
 }
 
-/** How much of a file the library looks at to tell its kind. */
+/** Bytes the library samples to detect a file's kind. */
 private val TEXT_SAMPLE: Int by lazy { fileLimits().textSample.toInt() }
 
-/** A picture scaled down to about 1600 px on its long side, so a large photo stays light. */
+/** Downscaled to about 1600 px on the long side. */
 internal fun decodePicture(bytes: ByteArray): ImageBitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
@@ -168,16 +160,14 @@ internal fun decodePicture(bytes: ByteArray): ImageBitmap? {
     return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
 }
 
-/** A drawn page and its characters. */
 private class DrawnPage(val bitmap: ImageBitmap, val ratio: Float, val chars: List<PdfChar>)
 
-/** A selection on one page: from the anchor to the focus, as caret positions. */
+/** Anchor and focus are caret positions. */
 private data class Selection(val page: Int, val anchor: Int, val focus: Int) {
     val start get() = minOf(anchor, focus)
     val end get() = maxOf(anchor, focus)
 }
 
-/** The dark look matches the app; kept while the app runs. */
 private var darkPages by mutableStateOf(true)
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -191,7 +181,7 @@ private fun PdfPages(document: PdfDocument) {
     val dark = darkPages
     BoxWithConstraints(Modifier.fillMaxWidth().padding(12.dp)) {
         val width = with(LocalDensity.current) { maxWidth.roundToPx() }.coerceIn(320, 1400)
-        // Pages are drawn one after another, so the first shows quickly.
+        // Pages render one by one so the first shows quickly.
         LaunchedEffect(document, dark, width) {
             for (index in 0 until shown) {
                 val page = withContext(Dispatchers.Default) { document.page(index.toUInt(), width.toUInt(), dark) } ?: break
@@ -214,14 +204,12 @@ private fun PdfPages(document: PdfDocument) {
                 if (current != null && current.start < current.end) {
                     QuietButton(stringResource(R.string.copy), {
                         val text = textBetween(pages[current.page].chars, current.start, current.end)
-                        // Clipboard says it was copied and when it clears.
                         Clipboard.copy(context, "Text", text, secret = true)
                     }, color = Palette.AccentText)
                 }
                 if (hasText) {
                     QuietButton(stringResource(R.string.itm_copy_all_text), {
                         val text = pages.joinToString("\n\n") { textBetween(it.chars, 0, it.chars.size) }
-                        // Clipboard says it was copied and when it clears.
                         Clipboard.copy(context, "Text", text, secret = true)
                     }, color = Palette.AccentText)
                 }
@@ -274,8 +262,7 @@ private fun PdfPageView(page: DrawnPage, dark: Boolean, selection: Selection?, o
                     anchor = word.first
                     onSelect(word.first, word.last + 1)
                 }
-                // A long press is handled here too, so lifting the finger isn't taken as a tap that
-                // clears what it just selected.
+                // Long press handled here too, so the lift isn't a tap that clears the selection.
                 detectTapGestures(onDoubleTap = ::selectWord, onLongPress = ::selectWord, onTap = { onClear() })
             },
     ) {
@@ -295,7 +282,7 @@ private fun PdfPageView(page: DrawnPage, dark: Boolean, selection: Selection?, o
     }
 }
 
-/** The text of characters [from, to), with the separators the PDF implies. */
+/** Text of chars [from, to), with the separators the PDF implies. */
 private fun textBetween(chars: List<PdfChar>, from: Int, to: Int): String = buildString {
     for (at in from until minOf(to, chars.size)) {
         if (at > from) append(chars[at].before)
@@ -303,10 +290,7 @@ private fun textBetween(chars: List<PdfChar>, from: Int, to: Int): String = buil
     }
 }
 
-/**
- * The caret position nearest a point (fractions of the page): before the character under it, or
- * after it on its right half. Lines count more than columns. Same as keycove-pdf's `spot_at`.
- */
+/** Nearest caret to a point in page fractions. Mirrors keycove-pdf's `spot_at`. */
 private fun spotAt(chars: List<PdfChar>, ratio: Float, x: Float, y: Float): Int {
     var best = -1
     var bestScore = Float.MAX_VALUE
@@ -324,7 +308,6 @@ private fun spotAt(chars: List<PdfChar>, ratio: Float, x: Float, y: Float): Int 
     return if (x > (char.left + char.right) / 2f) best + 1 else best
 }
 
-/** The word around a caret position, as a range of characters. */
 private fun wordAt(chars: List<PdfChar>, at: Int): IntRange {
     fun isWord(index: Int) = index in chars.indices && chars[index].text.any { it.isLetterOrDigit() }
     val start0 = when {
@@ -339,7 +322,7 @@ private fun wordAt(chars: List<PdfChar>, at: Int): IntRange {
     return start until end
 }
 
-/** One box a line for the characters [from, to). */
+/** One box per line for chars [from, to). */
 private fun highlightBoxes(chars: List<PdfChar>, from: Int, to: Int): List<FloatArray> {
     val boxes = mutableListOf<FloatArray>()
     for (at in from until minOf(to, chars.size)) {

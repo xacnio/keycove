@@ -1,4 +1,4 @@
-//! Turkish for the editor texts. Keys are the English source text exactly as written in the code.
+//! Turkish for editor texts.
 
 pub(crate) const ENTRIES: &[(&str, &str)] = &[
     ("Business", "Ticari"),
@@ -132,7 +132,7 @@ pub(crate) const ENTRIES: &[(&str, &str)] = &[
     ("Numbers (0–9)", "Rakam (0–9)"),
     ("Symbols (!@#…)", "Sembol (!@#…)"),
     ("Exclude similar characters (0 O 1 l I)", "Karışan karakterleri çıkar (0 O 1 l I)"),
-    // The generator's history (synced with the vault).
+    // Generator history.
     ("History", "Geçmiş"),
     ("Passwords you copy or use from the generator appear here.", "Üreticiden kopyaladığın ya da kullandığın parolalar burada görünür."),
     ("Keep for", "Saklama süresi"),
@@ -146,7 +146,7 @@ pub(crate) const ENTRIES: &[(&str, &str)] = &[
     ("History is off", "Geçmiş kapalı"),
     ("Remove from history", "Geçmişten kaldır"),
     ("Show", "Göster"),
-    // The generator's templates (synced with the vault).
+    // Generator templates.
     ("Templates", "Şablonlar"),
     ("Custom", "Özel"),
     ("Save as template", "Şablon olarak kaydet"),
@@ -154,7 +154,7 @@ pub(crate) const ENTRIES: &[(&str, &str)] = &[
     ("Delete template", "Şablonu sil"),
     ("Save the settings a site needs as a template, then bring them back in one tap.", "Bir sitenin istediği ayarları şablon olarak kaydet, sonra tek dokunuşla geri getir."),
     ("Template saved", "Şablon kaydedildi"),
-    // The generator page's tiles and sheets (the phones' words where they have them).
+    // Generator tiles and sheets (phone wording where available).
     ("Characters", "Karakterler"),
     ("{count} {count|template|templates}", "{count} şablon"),
     ("Strength, crack time and breaches", "Güç, kırılma süresi ve sızıntılar"),
@@ -181,7 +181,7 @@ pub(crate) const ENTRIES: &[(&str, &str)] = &[
     ("Special characters", "Özel karakterler"),
     ("{count} {count|character|characters}", "{count} karakter"),
     ("Click characters the site doesn’t allow to exclude them. Dimmed characters won’t be used.", "Sitenin kabul etmediği karakterlere tıklayıp çıkar; soluk olanlar kullanılmaz."),
-    // Tags and renewal reminders (the same words as the phones').
+    // Tags and renewal reminders (phone wording).
     ("Tags", "Etiketler"),
     ("Use / to nest: Work/Servers", "İç içe için / kullan: İş/Sunucular"),
     ("Renewal reminder", "Yenileme hatırlatıcısı"),

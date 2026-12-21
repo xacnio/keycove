@@ -1,6 +1,4 @@
-//! The app's icon, which the person can switch in the settings. It shows on the window (and so the
-//! taskbar while Keycove runs), in the tray and in the app; keycove.exe's own icon, which Explorer
-//! and pinned shortcuts show, stays the default.
+//! Switchable app icon for the window, tray and app. The exe's own icon stays the default.
 
 use gpui::{Image, ImageFormat};
 use keycove_i18n::t;
@@ -8,21 +6,18 @@ use std::collections::HashMap;
 use std::sync::{Arc, OnceLock, RwLock};
 
 pub struct AppIcon {
-    /// The id kept in the settings, and the drawing's name in `design/app-icons`.
+    /// Settings id; also the drawing's name in `design/app-icons`.
     pub id: &'static str,
-    /// The .ico resource embedded by build.rs.
     #[cfg_attr(not(windows), allow(dead_code))]
     pub resource: u16,
-    /// A 128 px picture for the app itself.
     pub picture: &'static [u8],
 }
 
 static ALL: &[AppIcon] = include!(concat!(env!("OUT_DIR"), "/app_icons.rs"));
 
-/// The one a fresh install has.
 pub const DEFAULT: &str = "violet";
 
-/// How they are offered: the default, the same drawing in the other accents, then the other designs.
+/// Default first, then the same drawing in other accents, then other designs.
 const ORDER: [&str; 15] = [
     "violet", "blue", "cyan", "green", "amber", "orange", "pink", "red", "aurora", "night", "fold", "channel", "cove",
     "harbour", "mono",
@@ -36,7 +31,7 @@ fn find(id: &str) -> Option<&'static AppIcon> {
     ALL.iter().find(|icon| icon.id == id)
 }
 
-/// The icon with this id; an unknown one is the default.
+/// Unknown ids fall back to the default.
 pub fn by_id(id: &str) -> &'static AppIcon {
     find(id).or_else(|| find(DEFAULT)).unwrap_or(&ALL[0])
 }
@@ -51,7 +46,6 @@ pub fn current() -> &'static AppIcon {
     by_id(&CURRENT.read().unwrap_or_else(|poisoned| poisoned.into_inner()))
 }
 
-/// The picture of an icon, decoded once.
 pub fn picture(icon: &AppIcon) -> Arc<Image> {
     static PICTURES: OnceLock<HashMap<&'static str, Arc<Image>>> = OnceLock::new();
     PICTURES

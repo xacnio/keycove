@@ -101,10 +101,9 @@ import uniffi.keycove_mobile.siteIconStatus
 import uniffi.keycove_mobile.unlockCost
 import uniffi.keycove_mobile.trashedItems
 
-/** The protected section (`off`, `locked`, `open`, with how many items it holds) and the trash. */
 internal data class ToolsState(val section: String, val locked: Int, val trash: Int)
 
-/** The last one read, shown at once the next time while it is read again (off the main thread). */
+/** Shown at once next time while it is read again. */
 private var lastTools = ToolsState("off", 0, 0)
 
 @Composable
@@ -196,7 +195,6 @@ internal fun AutofillPage(autofill: Boolean, accessibility: Boolean, onExcluded:
     SiteIconsGroup()
 }
 
-/** The way to Excluded apps: the apps Keycove stays out of, with how many there are. */
 @Composable
 private fun ExcludedAppsGroup(onOpen: () -> Unit) {
     androidx.compose.runtime.LaunchedEffect(Unit) { dev.xacnio.keycove.autofill.ExcludedApps.refresh() }
@@ -223,11 +221,10 @@ private fun ExcludedAppsGroup(onOpen: () -> Unit) {
     }
 }
 
-/** Whether site icons are fetched, with the download's progress under it. */
 @Composable
 private fun SiteIconsGroup() {
     var siteIcons by remember { mutableStateOf(Session.fetchSiteIcons) }
-    // The download's progress, read again every second while the page is open.
+    // Re-read every second while open.
     val iconStatus by produceState<String?>(null, siteIcons) {
         while (true) {
             value = if (siteIcons) siteIconStatus() else null
@@ -248,7 +245,7 @@ private fun SiteIconsGroup() {
     }
 }
 
-/** The sites where autofill never offers to save a new login: the vault's list, synced with the items. */
+/** Never-save sites: the vault's list, synced. */
 @Composable
 private fun NeverSaveGroup() {
     androidx.compose.runtime.LaunchedEffect(Unit) { NeverSave.refresh() }
@@ -276,7 +273,7 @@ private fun NeverSaveGroup() {
 internal fun autofillSummary(autofill: Boolean, accessibility: Boolean): String {
     val on = stringResource(R.string.settings_state_on)
     val off = stringResource(R.string.settings_state_off)
-    // The row's title already says "Autofill": the line starts with its state, capitalised.
+    // The title already says "Autofill", so the line starts with the state.
     val state = stringResource(R.string.settings_sum_autofill, if (autofill) on else off).replaceFirstChar { it.titlecase() }
     return state + " · " + stringResource(R.string.settings_sum_floating, if (accessibility) on else off)
 }
@@ -355,7 +352,7 @@ internal fun SecurityPage() {
     }
     SettingsGroup(stringResource(R.string.settings_unlocking), note = stringResource(R.string.settings_master_note)) {
         if (biometric) {
-            // Off deletes the sealed key (Biometric.setEnabled); on seals it again while the vault is open.
+            // Off deletes the sealed key; on seals it again while the vault is open.
             SwitchSettingRow(
                 stringResource(R.string.settings_fingerprint),
                 biometricOn,
@@ -367,7 +364,7 @@ internal fun SecurityPage() {
                 Biometric.setEnabled(context, it)
             }
         } else {
-            // Greyed out: the phone has none yet. A tap still leads to Android's settings to add one.
+            // Greyed out when none is enrolled; a tap still opens Android's settings.
             SettingRow(
                 stringResource(R.string.settings_fingerprint),
                 stringResource(R.string.settings_fingerprint_off_text),
@@ -476,10 +473,8 @@ internal fun SecurityPage() {
 
 /* ---------- Screenshot protection ---------- */
 
-/** The screenshot protection's state for its row: "On", "Off · 12 min left", "Off until lock", "Off". */
 @Composable
 internal fun captureLabel(status: ScreenCapture.Status): String {
-    // Counts down while shown.
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(status) {
         while (status is ScreenCapture.Status.Timed) {
@@ -507,17 +502,13 @@ private fun Context.fragmentActivity(): FragmentActivity? {
     return null
 }
 
-/**
- * Screenshot protection: on (the default), or off for 15 minutes, an hour, until the vault locks
- * or for good. Turning it off asks for the fingerprint or the master password first; on is one tap.
- * Below Android 13 it stays on (greyed out, with why).
- */
+/** Turning off needs biometrics or the master password. Always on below Android 13. */
 @Composable
 private fun CaptureGroup() {
     val context = LocalContext.current
     val status by ScreenCapture.status.collectAsState()
     var choosing by remember { mutableStateOf(false) }
-    // The Off choice waiting for the master password, and why the fingerprint couldn't do (if it tried).
+    // The Off choice awaiting the master password, and why biometrics failed.
     var askingPassword by remember { mutableStateOf<ScreenCapture.Choice?>(null) }
     var passwordNote by remember { mutableStateOf<String?>(null) }
     val toast = rememberToast(context)
@@ -562,7 +553,7 @@ private fun CaptureGroup() {
             ScreenCapture.Choice.UntilLock to R.string.capture_off_lock,
             ScreenCapture.Choice.Permanent to R.string.capture_off_always,
         )
-        // A timed allowance doesn't say which of the two it was: neither is marked then (the row says how long is left).
+        // A timed allowance doesn't record which option it was, so neither is marked.
         val current = when (status) {
             ScreenCapture.Status.On -> ScreenCapture.Choice.On
             ScreenCapture.Status.UntilLock -> ScreenCapture.Choice.UntilLock
@@ -612,7 +603,6 @@ private fun CaptureGroup() {
     }
 }
 
-/** A thin warning on the settings home while screenshot protection is off; a tap opens Security. */
 @Composable
 internal fun CaptureWarning(onClick: () -> Unit) {
     val status by ScreenCapture.status.collectAsState()
@@ -635,7 +625,6 @@ internal fun CaptureWarning(onClick: () -> Unit) {
 
 /* ---------- Master password ---------- */
 
-/** Changing the master password, how costly guessing it is, and the Secret Key. */
 @Composable
 internal fun MasterPasswordPage() {
     var choosingCost by remember { mutableStateOf(false) }
@@ -674,7 +663,6 @@ internal fun MasterPasswordPage() {
 
 /* ---------- Protected and technical ---------- */
 
-/** The protected section, and whether the technical kinds show in the lists. */
 @Composable
 internal fun ProtectedPage(tools: ToolsState, onOpen: (String) -> Unit) {
     SettingsGroup(stringResource(R.string.home_protected_section)) {
@@ -708,7 +696,6 @@ internal fun protectedSummary(tools: ToolsState): String? = when (tools.section)
     else -> null
 }
 
-/** "Immediately", "After 30 seconds", "After 1 minute", "After 5 minutes", "Never". */
 @Composable
 private fun leaveLabel(seconds: Int): String = when {
     seconds == 0 -> stringResource(R.string.lock_leave_now)
@@ -718,7 +705,6 @@ private fun leaveLabel(seconds: Int): String = when {
     else -> stringResource(R.string.lock_leave_minutes, seconds / 60)
 }
 
-/** How many blank entries clear the clipboard history, or Off. */
 @Composable
 private fun historyLabel(entries: Int): String =
     if (entries <= 0) stringResource(R.string.off) else stringResource(R.string.settings_clipboard_history_n, entries)
@@ -727,7 +713,6 @@ private fun historyLabel(entries: Int): String =
 private fun secondsLabel(seconds: Int): String =
     if (seconds == 60) stringResource(R.string.one_minute) else stringResource(R.string.seconds_n, seconds)
 
-/** Picks one of a few times, as the auto-lock choice does. */
 @Composable
 private fun SecondsDialog(
     title: String,
@@ -767,7 +752,6 @@ private fun SecondsDialog(
     )
 }
 
-/** The vault's cost of guessing, read again whenever [refresh] changes. */
 @Composable
 private fun rememberUnlockCost(refresh: Boolean): UnlockCost? {
     val cost by produceState<UnlockCost?>(null, refresh) {
@@ -780,7 +764,6 @@ private fun rememberUnlockCost(refresh: Boolean): UnlockCost? {
     return cost
 }
 
-/** Chooses how costly guessing the master password is; applying it asks for the password. */
 @Composable
 private fun UnlockCostDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
@@ -908,15 +891,11 @@ internal fun AppearancePage(toast: (String) -> Unit) {
 
 private val TrashHue = Color(0xFFF97316)
 
-/**
- * The language, renewal notifications, the vault-wide tools (the security check, emails, the
- * trash) and Manage data ([onManage]), which opens under this page.
- */
 @Composable
 internal fun GeneralPage(tools: ToolsState, onOpen: (String) -> Unit, onManage: () -> Unit) {
     val context = LocalContext.current
     SettingsGroup(null) {
-        // Android 13+ keeps a language per app in its own settings (res/xml/locales_config.xml).
+        // Android 13+ keeps a per-app language in its own settings (res/xml/locales_config.xml).
         val perApp = Build.VERSION.SDK_INT >= 33
         val language = languageName()
         SettingRow(
@@ -934,7 +913,6 @@ internal fun GeneralPage(tools: ToolsState, onOpen: (String) -> Unit, onManage: 
             },
         ) { Chevron() }
         RowDivider()
-        // The first-run screen again: autofill, the floating button, notifications, passkeys.
         SettingRow(
             stringResource(R.string.onboard_reopen),
             icon = Icons.Outlined.Checklist,
@@ -943,7 +921,7 @@ internal fun GeneralPage(tools: ToolsState, onOpen: (String) -> Unit, onManage: 
         ) { Chevron() }
     }
     RenewalNotificationsGroup()
-    // The generator is on the floating bar.
+    // The generator lives on the floating bar.
     SettingsGroup(stringResource(R.string.home_tools), note = stringResource(R.string.settings_tools_intro)) {
         SettingRow(
             stringResource(R.string.home_audit),
@@ -979,7 +957,6 @@ internal fun GeneralPage(tools: ToolsState, onOpen: (String) -> Unit, onManage: 
     }
 }
 
-/** The language the app shows, for the General row on the home. */
 @Composable
 internal fun languageName(): String {
     val locale = LocalConfiguration.current.locales[0]

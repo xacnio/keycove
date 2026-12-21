@@ -1,4 +1,4 @@
-//! The certificates and keys in `testdata/` were made with openssl for these tests only.
+//! `testdata/` certificates and keys were made with openssl for these tests only.
 
 use super::*;
 
@@ -58,7 +58,7 @@ fn checks_the_key_against_the_certificate() {
     assert_eq!(check_key(ec, EC_KEY_ENCRYPTED, "yanlış"), KeyCheck::WrongPassword);
     assert_eq!(check_key(ec, EC_KEY_ENCRYPTED, "test-parola"), KeyCheck::Matches);
     assert_eq!(check_key(ec, EC_CERT, ""), KeyCheck::Unreadable);
-    // Windows line endings, as pasted from a file saved on Windows.
+    // CRLF, as pasted from a Windows file.
     assert_eq!(check_key(ec, &EC_KEY.replace('\n', "\r\n"), ""), KeyCheck::Matches);
 }
 
@@ -79,7 +79,6 @@ fn a_pasted_fullchain_is_split_and_the_key_checked() {
     assert_eq!(super::read(&read.chain).unwrap()[0].subject, "rsa.keycove.test");
     assert_eq!(read.title, "keycove.test");
     assert_eq!(read.subtitle, "keycove.test, www.keycove.test +1");
-    // Pasting the same chain again into its own field does not double it.
     let again = prepare(&fullchain, &read.chain, EC_KEY, "").unwrap();
     assert_eq!(blocks(&again.chain).len(), 1);
 

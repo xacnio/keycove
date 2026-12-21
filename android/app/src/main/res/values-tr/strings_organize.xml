@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Tags as a tree, the archive, renewal reminders, choosing many items (all platforms share these). -->
+<!-- Tag tree, archive, renewal reminders, multi-select (shared by all platforms). -->
 <resources>
     <string name="tags_section">Etiketler</string>
     <string name="tag_rename">Etiketi yeniden adlandır</string>
@@ -58,7 +58,7 @@
     <string name="bulk_trash">Çöp kutusuna taşı</string>
     <string name="bulk_done">%1$d kayıt güncellendi</string>
     <string name="bulk_trash_confirm">%1$d kayıt çöpe taşınsın mı?</string>
-    <!-- A tag's "Add item": a new item carrying it, or items already in the vault. -->
+    <!-- A tag's "Add item" menu -->
     <string name="tag_add_new_item">Yeni öğe</string>
     <string name="tag_add_choose_existing">Mevcut öğelerden seç</string>
     <string name="tag_pick_add">Etikete ekle (%1$d)</string>
@@ -67,9 +67,9 @@
         <item quantity="one">%1$d öğeye eklendi</item>
         <item quantity="other">%1$d öğeye eklendi</item>
     </plurals>
-    <!-- An item's own menu. -->
+    <!-- Item menu -->
     <string name="item_add_tag">Etiket ekle…</string>
-    <!-- A site's accounts under one row in the lists. -->
+    <!-- Accounts grouped under one site row -->
     <plurals name="site_group_accounts">
         <item quantity="one">%1$d hesap</item>
         <item quantity="other">%1$d hesap</item>

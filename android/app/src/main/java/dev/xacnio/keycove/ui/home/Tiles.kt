@@ -62,7 +62,6 @@ import uniffi.keycove_mobile.KindInfo
 import uniffi.keycove_mobile.kinds
 import uniffi.keycove_mobile.siteIconLook
 
-/** The kinds, as the library names and draws them; read once. */
 object Kinds {
     val all: List<KindInfo> by lazy { kinds() }
     private val byKey by lazy { all.associateBy { it.kind } }
@@ -70,7 +69,7 @@ object Kinds {
     val technical: Set<String> by lazy { all.filter { it.technical }.map { it.kind }.toSet() }
 }
 
-/** The desktop's icon names, drawn with the closest Material icon. */
+/** Desktop icon names to the closest Material icon. */
 fun glyphIcon(glyph: String): ImageVector = when (glyph) {
     "User" -> Icons.Outlined.Person
     "Card" -> Icons.Outlined.CreditCard
@@ -97,10 +96,8 @@ fun glyphIcon(glyph: String): ImageVector = when (glyph) {
 
 fun kindIcon(kind: String): ImageVector = glyphIcon(Kinds.of(kind)?.glyph ?: "Tag")
 
-/** A technical kind's sidebar colour on desktop: `hsl(hue, .75, .68)`. */
 fun hueColor(hue: Float): Color = Color.hsl(hue * 360f, 0.75f, 0.68f)
 
-/** Each category's icon colour, as in the desktop's sidebar. */
 fun kindColor(kind: String): Color = when (kind) {
     "login" -> Color(0xFF6AA8FF)
     "authenticator" -> Color(0xFFA98BFF)
@@ -115,13 +112,11 @@ fun kindColor(kind: String): Color = when (kind) {
 val FavoriteColor = Color(0xFFF5C04A)
 val GeneratorColor = Color(0xFF5ED8F0)
 
-/** One quiet square for every item without a picture, as on the desktop: no colour per kind. */
 private fun Modifier.plainTile(size: Dp): Modifier {
     val shape = RoundedCornerShape(size * 0.25f)
     return size(size).clip(shape).background(Palette.ink(0.05f)).border(1.dp, Palette.Line, shape)
 }
 
-/** The letter tile: the library's initial ([Item.initial]: the first letter or digit, uppercase), on the quiet tile. */
 @Composable
 fun Monogram(initial: String?, size: Dp) {
     val letter = initial ?: "?"
@@ -133,7 +128,6 @@ fun Monogram(initial: String?, size: Dp) {
     }
 }
 
-/** A kind's tile: its glyph on its hue. */
 @Composable
 fun GlyphTile(icon: ImageVector, size: Dp) {
     Box(
@@ -156,7 +150,7 @@ private object SiteIcons {
 
     fun broken(base64: String): Boolean = base64 in failed
 
-    /** Decodes off the main thread (and once): a list's first screen would wait for every icon. */
+    /** Decodes off the main thread, once: the first screen would wait for every icon. */
     suspend fun loadAsync(base64: String): SiteIcon? =
         cached(base64) ?: kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { load(base64) }
 
@@ -178,10 +172,7 @@ private object SiteIcons {
         return icon
     }
 
-    /**
-     * The library's rule, the same on every device: opaque squares fill the tile, dark
-     * see-through logos get a light one, the rest sit inset.
-     */
+    /** Library rule: opaque squares fill, dark transparent logos get a light tile, others inset. */
     private fun lookOf(base64: String): Look = when (runCatching { siteIconLook(base64) }.getOrNull()) {
         "full" -> Look.Full
         "light" -> Look.Light
@@ -189,7 +180,7 @@ private object SiteIcons {
     }
 }
 
-/** The site's icon in a tile, or false when it can't be read. */
+/** False when the icon can't be decoded. */
 @Composable
 private fun SiteTile(base64: String, size: Dp): Boolean {
     if (SiteIcons.broken(base64)) return false
@@ -198,7 +189,7 @@ private fun SiteTile(base64: String, size: Dp): Boolean {
     }
     val icon = loaded
     if (icon == null) {
-        // Still decoding: an empty tile in its place, so the row doesn't change once it comes.
+        // Still decoding: an empty tile keeps the row from shifting.
         if (SiteIcons.broken(base64)) return false
         Box(Modifier.plainTile(size))
         return true
@@ -217,11 +208,7 @@ private fun SiteTile(base64: String, size: Dp): Boolean {
     return true
 }
 
-/**
- * The picture before an item's title, as the desktop draws it, always a square of [size]: the
- * bank's tile for cards, the site's icon when there is one, the kind's glyph for technical
- * kinds, a letter for the rest.
- */
+/** Always square: bank tile, site icon, kind glyph or letter. */
 @Composable
 fun ItemBadge(item: Item, size: Dp = 40.dp) {
     val card = item.card
@@ -241,7 +228,6 @@ fun ItemBadge(item: Item, size: Dp = 40.dp) {
 
 private fun rgb(value: UInt) = Color(0xFF000000.toInt() or value.toInt())
 
-/** EXPIRED / EXPIRING for cards and certificates; nothing while valid. */
 @Composable
 fun ExpiryTag(expiry: String?) {
     val (text, color) = when (expiry) {
@@ -256,10 +242,8 @@ fun ExpiryTag(expiry: String?) {
     }
 }
 
-/** A card's bank and network as a small coloured chip under its title. */
 @Composable
 fun CardChip(card: CardSummary) {
-    // The network as the library names it ("American Express", "Mastercard").
     val words = listOfNotNull(card.issuer, card.network).joinToString(" · ")
     if (words.isEmpty()) return
     Row(

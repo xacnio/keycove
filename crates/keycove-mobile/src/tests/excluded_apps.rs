@@ -1,5 +1,3 @@
-//! The apps Keycove stays out of, through the exports.
-
 use super::serial;
 use crate::*;
 

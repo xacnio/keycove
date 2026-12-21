@@ -2,13 +2,8 @@ import Foundation
 import CloudKit
 import KeycoveCore
 
-/// iCloud as a sync provider: Keycove's container in the person's private database (docs/sync.md, "iCloud"), through the
-/// device's iCloud account, so there is no sign-in screen and no session to keep. One `KCFile` record per file: its record
-/// name and its `name` field are the file name, its `data` asset the bytes. The desktop and Android reach the same records
-/// over CloudKit Web Services.
-///
-/// The shared sync engine calls it and waits: every method blocks on CloudKit's async calls, so it runs only on the sync
-/// thread (`CloudSync`), never on the main thread.
+/// iCloud store: one KCFile record per file in the user's private database (record name = file name).
+/// Desktop and Android use the same records via CloudKit Web Services. Methods block: sync thread only.
 final class CloudKitStore: RemoteStore, @unchecked Sendable {
     private static let containerId = "iCloud.dev.xacnio.keycove"
     private static let recordType = "KCFile"
@@ -16,7 +11,7 @@ final class CloudKitStore: RemoteStore, @unchecked Sendable {
     private static var container: CKContainer { CKContainer(identifier: containerId) }
     private var database: CKDatabase { Self.container.privateCloudDatabase }
 
-    /// Throws `SyncError.SignedOut` unless the device is signed in to iCloud (with iCloud Drive on for apps).
+    /// Throws `SyncError.SignedOut` unless signed in to iCloud with iCloud Drive on for apps.
     static func checkAccount() async throws {
         let status: CKAccountStatus
         do {
@@ -34,9 +29,8 @@ final class CloudKitStore: RemoteStore, @unchecked Sendable {
 
     func list(prefix: String) throws -> [RemoteFile] {
         try mapped { [database] in
-            // CloudKit caps a BEGINS_WITH filter value at 30 characters, but our prefix is
-            // `kc-<32 hex vault id>-` (36). Query with the first 30 (still unique to this vault)
-            // and keep only the records whose name matches the full prefix.
+            // CloudKit caps BEGINS_WITH values at 30 chars; our prefix `kc-<32 hex vault id>-` is 36.
+            // Query the first 30 (still unique to the vault) and filter on the full prefix.
             let queryPrefix = String(prefix.prefix(30))
             let query = CKQuery(recordType: Self.recordType, predicate: NSPredicate(format: "name BEGINSWITH %@", queryPrefix))
             var files: [RemoteFile] = []
@@ -70,9 +64,9 @@ final class CloudKitStore: RemoteStore, @unchecked Sendable {
         }
     }
 
-    /// Writes the record whole, whatever the server has (the name is the record, so `existing` is not needed).
+    /// Overwrites the record; the name is the record, so `existing` is unused.
     func upload(name: String, existing: String?, bytes: Data) throws -> RemoteFile {
-        // An asset is uploaded from a file: a temporary one, gone once the record is saved.
+        // Assets upload from a file: a temp one, removed after save.
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         do {
             try bytes.write(to: file, options: .completeFileProtectionUntilFirstUserAuthentication)
@@ -97,19 +91,16 @@ final class CloudKitStore: RemoteStore, @unchecked Sendable {
         do {
             _ = try mapped { [database] in try await database.deleteRecord(withID: CKRecord.ID(recordName: id)) }
         } catch StoreError.Api(let status, _) where status == UInt16(CKError.Code.unknownItem.rawValue) {
-            // Already gone is what was asked.
         }
     }
 
-    /// The device keeps the iCloud sign-in.
     func session() -> Data? { nil }
 
     func takeSessionChanged() -> Bool { false }
 
-    /// Nothing to withdraw: the app's access is the device's iCloud account.
     func disconnect() {}
 
-    /// A record's modification time the way every provider writes it: `2026-12-18T03:21:56.599Z`.
+    /// Same format as every provider: `2026-12-18T03:21:56.599Z`.
     private static func stamp(_ date: Date?) -> String {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -117,7 +108,6 @@ final class CloudKitStore: RemoteStore, @unchecked Sendable {
         return formatter.string(from: date ?? Date())
     }
 
-    /// Runs CloudKit's async `work` and waits for it, with its errors as the engine's.
     private func mapped<T>(_ work: @escaping () async throws -> T) throws -> T {
         do {
             return try blocking(work)
@@ -146,7 +136,6 @@ final class CloudKitStore: RemoteStore, @unchecked Sendable {
 }
 
 private extension SyncError {
-    /// A store's error before connecting, as iCloud's.
     init(_ error: StoreError) {
         switch error {
         case .SignedOut: self = .SignedOut(provider: .iCloud)

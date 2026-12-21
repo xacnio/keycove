@@ -1,5 +1,4 @@
-//! The colours Keycove derives from an item rather than from the theme: a title's hue for its
-//! tile, and a card picture's background from its bank. Shared so every app tints an item alike.
+//! Item-derived colours (title hue, card background), shared so every app tints alike.
 
 /// The hues a title can get, spread around the wheel (0.0 – 1.0).
 const HUES: [f32; 12] = [0.62, 0.07, 0.36, 0.95, 0.13, 0.53, 0.78, 0.0, 0.45, 0.70, 0.27, 0.87];
@@ -15,16 +14,12 @@ pub fn hue_of(title: &str) -> f32 {
     HUES[(hash % HUES.len() as u64) as usize]
 }
 
-/// Saturation and lightness of a title's tile colour ([`tile_color`]): bright enough for white
-/// letters, the middle of the colours the phones used to pick from.
+/// Tile saturation and lightness: bright enough for white letters.
 const TILE_SATURATION: f32 = 0.70;
 const TILE_LIGHTNESS: f32 = 0.52;
 
-/// The colour of an item's letter tile (`0xRRGGBB`), the one scheme every app draws: a fixed
-/// colour for the kinds that have one (cards blue, identities teal, notes amber, authenticators
-/// green, Wi-Fi cyan, as the phones had them), else one from [`hue_of`] the title, so a login is
-/// the same colour on the desktop, the phones, their autofill, the watches and the browser
-/// extension. Draw the letter ([`crate::listing::initial`]) in white on it.
+/// Letter tile colour (`0xRRGGBB`): fixed per kind where one exists, else hashed from the title.
+/// The letter is drawn in white on it.
 pub fn tile_color(kind: crate::ItemKind, title: &str) -> u32 {
     use crate::ItemKind;
     match kind {
@@ -72,8 +67,7 @@ pub fn rgb_to_hsl(rgb: u32) -> (f32, f32, f32) {
     (h / 6., s, l)
 }
 
-/// The colours of a card picture: its base, and the two ends of the diagonal gradient it is
-/// painted with (top left to bottom right), all `0xRRGGBB`.
+/// Card picture colours (`0xRRGGBB`): base, then the top-left and bottom-right gradient ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CardColors {
     pub base: u32,
@@ -81,7 +75,7 @@ pub struct CardColors {
     pub bottom: u32,
 }
 
-/// The bank's colour when Keycove knows it, otherwise one picked from the card's title.
+/// The bank's colour when known, else one picked from the title.
 pub fn card_colors(issuer: Option<&str>, title: &str) -> CardColors {
     let (h, s, l) = match issuer.and_then(crate::cards::bank_color) {
         Some(color) => rgb_to_hsl(color),
@@ -113,7 +107,7 @@ mod tests {
     #[test]
     fn tile_colours_are_one_scheme() {
         use crate::ItemKind;
-        // The same title gives the same colour in any case, on every call.
+        // Case-insensitive and stable.
         assert_eq!(tile_color(ItemKind::Login, "GitHub"), tile_color(ItemKind::Login, "github"));
         assert_eq!(tile_color(ItemKind::Login, "Kick"), hsl_to_rgb(hue_of("Kick"), TILE_SATURATION, TILE_LIGHTNESS));
         // Pinned values, so a change to the scheme is a decision, not an accident.

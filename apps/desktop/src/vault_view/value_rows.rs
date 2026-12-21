@@ -1,6 +1,4 @@
-//! The rows of an item's own values (`keycove_core::detail::rows`) as the desktop draws them:
-//! the command that opens a server, a wallet's words in a grid, a Wi-Fi network's QR code, a
-//! certificate's state. What a row holds and how it is copied, opened or saved comes from the core.
+//! Desktop rendering of an item's value rows (`keycove_core::detail::rows`).
 
 use keycove_i18n::{t, tr};
 use super::{VaultView, code_chars, dots, row};
@@ -14,8 +12,7 @@ use keycove_core::model::{Details, ItemKind};
 use std::time::Instant;
 
 impl VaultView {
-    /// One row of the item's own values (`keycove_core::detail::rows`, panel `values`) as the
-    /// desktop draws it. A card's values are on the card's picture instead.
+    /// A card's values are drawn on the card picture instead.
     pub(super) fn value_row(&self, kind: ItemKind, item: &Row, details: &Details, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let key = item.key.as_str();
         let label = item.label.as_str();
@@ -35,7 +32,6 @@ impl VaultView {
                 one(row(label, shown, vec![self.copy_button(item, t("Fingerprint"), cx)]))
             }
             "key_type" | "cert.status" => one(row(label, div().text_size(px(12.5)).text_color(rgb(theme::WARN)).child(item.value.clone()), Vec::new())),
-            // The certificate's state heads its names.
             "cert.names" => self.cert_status_row(details).into_iter().chain([self.lines_row(item, t("Domain"), cx)]).collect(),
             "json_key" => {
                 let mut parts = item.value.split(" · ");
@@ -66,8 +62,8 @@ impl VaultView {
         }
     }
 
-    /// Saves a value as a file, for the tools that want one (`gcloud`, a web server), under the
-    /// name `keycove_core::detail` gives it. `key` is what [`VaultView::secret_text`] reads.
+    /// Saves a value as a file for tools that want one (`gcloud`, web servers). `key` is read by
+    /// `VaultView::secret_text`.
     pub(super) fn save_button(&self, key: &str, name: String, cx: &mut Context<Self>) -> AnyElement {
         let key = key.to_owned();
         icon_button(SharedString::from(format!("save-{key}")), "Download", DIM)
@@ -94,7 +90,6 @@ impl VaultView {
         .detach();
     }
 
-    /// Copies the row's value, read again at click time.
     pub(super) fn copy_button(&self, item: &Row, what: &str, cx: &mut Context<Self>) -> AnyElement {
         let key = item.key.clone();
         let what = what.to_owned();
@@ -103,7 +98,6 @@ impl VaultView {
             .into_any_element()
     }
 
-    /// Wallet addresses, a certificate's names: one a line, each copied by itself (as `what`).
     fn lines_row(&self, item: &Row, what: &'static str, cx: &mut Context<Self>) -> AnyElement {
         let key = item.key.clone();
         let lines = div().flex().flex_col().mt(px(2.)).children(item.value.lines().filter(|line| !line.trim().is_empty()).enumerate().map(
@@ -129,14 +123,12 @@ impl VaultView {
             .into_any_element()
     }
 
-    /// A private key, licence key or recovery phrase: hidden, then shown in full when asked for.
-    /// What a tool reads from a file has a button that saves it as one (`Row::save_as`).
+    /// Hidden until asked. Values tools read from a file get a save button (`Row::save_as`).
     fn secret_block_row(&self, item: &Row, cx: &mut Context<Self>) -> AnyElement {
         let key = SharedString::from(item.key.clone());
         let revealed = self.revealed.as_ref().is_some_and(|(shown, _)| *shown == key);
         let words: Vec<&str> = item.value.split_whitespace().collect();
         let seed = item.key == "value.seed";
-        // How many words or lines, from the row.
         let summary = item.display.clone();
         let save = item.save_as.clone().map(|name| self.save_button(&item.key, name, cx));
         let shown = if !revealed {
@@ -171,7 +163,7 @@ impl VaultView {
         if !revealed {
             return row(label, shown, [Some(reveal), save, Some(copy)].into_iter().flatten().collect());
         }
-        // Open, the buttons head the block instead of sitting beside its middle.
+        // When open, the buttons sit above the block instead of beside its middle.
         div()
             .px(px(14.))
             .py(px(8.))
@@ -190,7 +182,7 @@ impl VaultView {
             .into_any_element()
     }
 
-    /// The command that opens the server, to copy, and a button that runs it where Windows can.
+    /// Connection command to copy, and a button that runs it where Windows can.
     fn connection_row(&self, details: &Details, item: &Row, cx: &mut Context<Self>) -> AnyElement {
         let mut actions = Vec::new();
         if can_open(details.value("protocol")) {
@@ -207,8 +199,8 @@ impl VaultView {
         row(&item.label, div().font_family(MONO).text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child(item.value.clone()), actions)
     }
 
-    /// Opens the selected server in a console (SSH, SFTP, Telnet) or Remote Desktop. The password
-    /// is not passed on: the program asks for it, and it can be copied from here.
+    /// Opens the server in a console (SSH, SFTP, Telnet) or Remote Desktop. The password isn't
+    /// passed on: the program asks for it.
     fn open_connection(&mut self, cx: &mut Context<Self>) {
         let Some((_, details)) = self.details.as_ref() else {
             return;
@@ -232,7 +224,7 @@ fn can_open(protocol: &str) -> bool {
     cfg!(windows) && matches!(protocol, "ssh" | "sftp" | "telnet" | "rdp")
 }
 
-/// Only what a host name, address or user name can hold reaches the command line.
+/// Only characters valid in a host, address or user name reach the command line.
 fn plain(text: &str) -> bool {
     !text.is_empty()
         && !text.starts_with('-')
@@ -280,7 +272,6 @@ fn spawn_console(_: &str, _: &[String]) -> std::io::Result<()> {
     Err(std::io::Error::other("unsupported"))
 }
 
-/// A recovery phrase as the wallet showed it: numbered, in columns.
 fn seed_grid(words: &[&str]) -> impl IntoElement {
     div().flex().flex_wrap().gap(px(6.)).mt(px(6.)).children(words.iter().enumerate().map(|(index, word)| {
         div()
@@ -299,9 +290,7 @@ fn seed_grid(words: &[&str]) -> impl IntoElement {
     }))
 }
 
-/// Under the grid: whether the words make a valid BIP39 phrase.
 fn seed_check(words: &[&str]) -> Option<AnyElement> {
-    // The words every app shows (`SeedCheck::message`).
     let check = keycove_core::kinds::check_seed(words);
     let text = check.message()?;
     let color = if check == kinds::SeedCheck::Valid { theme::SUCCESS } else { theme::WARN };

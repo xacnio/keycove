@@ -5,12 +5,10 @@ use gpui::{App, ClickEvent, Div, FontWeight, MouseButton, Window, WindowControlA
 use crate::theme::rgb;
 use crate::theme::px;
 
-/// Room the traffic lights take at the bar's left on macOS (three buttons from 14 px in, and a gap).
+/// macOS traffic lights width: three buttons from 14 px in, plus a gap.
 const TRAFFIC_LIGHTS: f32 = 84.;
 
-/// Brand, drag area, lock button (when open) and window controls. On macOS the system draws
-/// the window buttons (the traffic lights) at the left: the brand starts after them and the
-/// bar has no buttons of its own.
+/// On macOS the system draws the window buttons at the left, so the bar has none of its own.
 pub fn titlebar(
     open: bool,
     on_lock: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -42,7 +40,6 @@ pub fn titlebar(
         .border_b_1()
         .border_color(rgb(theme::LINE))
         .child(
-            // The brand moves the window too.
             div()
                 .flex_1()
                 .h_full()

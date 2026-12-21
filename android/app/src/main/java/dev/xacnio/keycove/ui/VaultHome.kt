@@ -116,7 +116,7 @@ import uniffi.keycove_mobile.trashItem
 import uniffi.keycove_mobile.trashedItems
 import uniffi.keycove_mobile.hostOf
 
-/** Which cards the card list shows, by the library's keys (it decides which cards each takes). */
+/** By the library's keys; it decides which cards each takes. */
 internal enum class CardFilter(val key: String, val label: Int) {
     All("all", R.string.home_card_all),
     Credit("credit", R.string.home_card_credit),
@@ -124,8 +124,7 @@ internal enum class CardFilter(val key: String, val label: Int) {
     Virtual("virtual", R.string.home_card_virtual),
 }
 
-/** The protected section and the trash as home shows them; read again on resume and whenever items change. */
-/** What [rememberPlaces] read last, shown at once on the next screen. */
+/** Last values of [rememberPlaces], shown at once on the next screen. */
 private var lastPlaces = SectionInfo("off", 0) to 0
 
 @Composable
@@ -135,7 +134,7 @@ internal fun rememberPlaces(all: List<Item>): Pair<SectionInfo, Int> {
         resumed++
         onPauseOrDispose { }
     }
-    // Read off the main thread (they ask the vault); the last values show meanwhile.
+    // Read off the main thread (they query the vault); last values meanwhile.
     val section by produceState(lastPlaces.first, all, resumed) {
         value = Session.work {
             try {
@@ -159,10 +158,7 @@ internal fun rememberPlaces(all: List<Item>): Pair<SectionInfo, Int> {
     return section to trashCount
 }
 
-/**
- * What a list's rows do: open, star, archive, and move to the trash with Undo in [snackbar];
- * with a [selection], the rows can be chosen for the actions on many.
- */
+/** Open, star, archive, trash with Undo in [snackbar]; [selection] enables multi-select. */
 @Composable
 internal fun rememberRowActions(onOpen: (Item) -> Unit, snackbar: SnackbarHostState, selection: Selection? = null): RowActions {
     val context = LocalContext.current
@@ -216,10 +212,7 @@ internal fun rememberRowActions(onOpen: (Item) -> Unit, snackbar: SnackbarHostSt
     )
 }
 
-/**
- * Keeps [state] where it was when coming back to the screen, and goes to the top only when
- * [key] (what the list shows) changes.
- */
+/** Keeps the scroll position on return; scrolls to top only when [key] changes. */
 @Composable
 internal fun ScrollToTopOn(key: String, state: LazyListState) {
     var shownKey by rememberSaveable { mutableStateOf(key) }
@@ -229,12 +222,7 @@ internal fun ScrollToTopOn(key: String, state: LazyListState) {
     }
 }
 
-/**
- * The open vault's home: search across everything on top, then the places in the vault as a
- * grid of boxes (each opens its list), and the few items used last, one tap away.
- * [onNavigate] opens another screen by its route: `list:<category>`, `trash`, `settings`,
- * `audit`, `section`, `generator`.
- */
+/** [onNavigate] routes: `list:<category>`, `trash`, `settings`, `audit`, `section`, `generator`. */
 @Composable
 fun VaultHome(
     autofillOn: Boolean,
@@ -255,23 +243,19 @@ fun VaultHome(
     val selection = rememberSelection()
     val actions = rememberRowActions(onOpen, snackbar, selection)
     val searching = query.isNotBlank()
-    // Everything the search finds, and the few used last: both from the library, off the main thread.
     val results = rememberListed(if (searching) ListFilter(Category.ALL, query, sort, CardFilter.All.key, null) else null)
     val recent = rememberListed(ListFilter(Category.ALL, "", Category.SORT_USED, CardFilter.All.key, 5u))
-    // The search's site groups: open while it searches, as the lists' own searches.
     val siteGroups = rememberSiteGroups("search", query)
     val listState = rememberLazyListState()
     val haze = remember { HazeState() }
     ScrollToTopOn("$searching|$sort", listState)
     val scope = rememberCoroutineScope()
-    // The floating bar's Search puts the cursor in the search field.
     val searchFocus = remember { FocusRequester() }
     var searchFocused by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
-    // Back leaves the search first.
     BackHandler(enabled = searching) { query = "" }
-    // The floating bar's Search from another screen: once back here, the cursor goes in the search field.
+    // Search from the floating bar on another screen: focus the field once back.
     LaunchedEffect(searchPending) {
         if (!searchPending) return@LaunchedEffect
         delay(350)
@@ -288,7 +272,6 @@ fun VaultHome(
             ) {
                 Logo(30)
                 Spacer(Modifier.size(10.dp))
-                // With more than one profile, the open one (and the way to another) in the name's place.
                 val profiles by dev.xacnio.keycove.Profiles.list.collectAsState()
                 Box(Modifier.weight(1f)) {
                     if (profiles.size > 1) {
@@ -355,7 +338,6 @@ fun VaultHome(
                     }
                 }
                 FastScroller(listState, bottomPadding = listBottomRoom(), label = if (searching && sort == Category.SORT_NAME) letterOf(results) else null)
-                // While choosing many, the floating bar slides away (the actions are in the top bar).
                 ListOverlay(
                     snackbar,
                     haze,
@@ -388,7 +370,7 @@ fun VaultHome(
     }
 }
 
-/** What the list shows and how many, and how it is sorted; Favorites and a tag's list also offer their own order ([custom]). */
+/** Favorites and tag lists also offer [custom] order. */
 @Composable
 internal fun ListHeader(label: String, count: Int, sort: String, custom: Boolean = false, onSort: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
@@ -436,7 +418,6 @@ private fun sortLabel(sort: String): String = stringResource(
     },
 )
 
-/** The tools behind ⋮: the generator, the security check, the protected section, the archive, the trash. */
 @Composable
 internal fun OverflowMenu(expanded: Boolean, onDismiss: () -> Unit, section: SectionInfo, trashCount: Int, onNavigate: (String) -> Unit) {
     val context = LocalContext.current
@@ -511,7 +492,6 @@ internal fun SearchBar(query: String, onChange: (String) -> Unit, modifier: Modi
     TextField(
         value = query,
         onValueChange = onChange,
-        // The same glass as the cards around it.
         modifier = modifier.fillMaxWidth().glass(FieldShape),
         placeholder = { Text(hint ?: stringResource(R.string.search_hint), color = Palette.Dim, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         leadingIcon = { Icon(Icons.Outlined.Search, null, tint = Palette.Dim) },
@@ -532,10 +512,7 @@ internal fun SearchBar(query: String, onChange: (String) -> Unit, modifier: Modi
     )
 }
 
-/**
- * One item in a list: its picture, title and subtitle, and what it has (a star, a one-time
- * code, a card's bank, an expiry). Also used by the autofill picker.
- */
+/** Also used by the autofill picker. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ItemRow(
@@ -545,7 +522,7 @@ fun ItemRow(
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
-    // A reminder due (or due within a week) shows as a small clock in the danger (or warn) colour.
+    // Due (or within a week): a clock in the danger (or warn) colour.
     val renewal = Session.renewalStates.collectAsState().value[item.id]
     Row(
         Modifier
@@ -556,7 +533,7 @@ fun ItemRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        // Every badge, cards included, is the same square, so titles line up.
+        // Same badge width so titles line up.
         Box(Modifier.width(40.dp), contentAlignment = Alignment.Center) {
             ItemBadge(item, 40.dp)
         }

@@ -1,11 +1,10 @@
-//! What each kind of item is called and drawn with, in one place for the sidebar, the list,
-//! the detail view and the editor.
+//! Names and icons for each item kind.
 
 use keycove_core::model::ItemKind;
 
 pub use keycove_core::kinds::{ADDABLE, TECHNICAL, glyph, name, plural};
 
-/// A name for the kind that stays the same, for settings: "ssh_key".
+/// Stable id for settings, e.g. "ssh_key".
 pub fn id(kind: ItemKind) -> &'static str {
     match kind {
         ItemKind::Login => "login",
@@ -26,7 +25,6 @@ pub fn id(kind: ItemKind) -> &'static str {
     }
 }
 
-/// What the kind is for, in a few words, under its name in the new item grid.
 pub fn blurb(kind: ItemKind) -> &'static str {
     use keycove_i18n::t;
     match kind {
@@ -49,7 +47,6 @@ pub fn blurb(kind: ItemKind) -> &'static str {
 
 pub use keycove_core::kinds::stamp_cert_expiry;
 
-/// How a certificate stamped by `stamp_cert_expiry` stands today.
 pub fn cert_expiry(extra: &keycove_core::model::Extra) -> Option<crate::cards::Expiry> {
     let not_after = keycove_core::kinds::stamped_cert_expiry(extra)?;
     let now = keycove_core::now_ms() / 1000;

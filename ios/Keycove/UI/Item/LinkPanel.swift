@@ -1,9 +1,8 @@
 import SwiftUI
 import KeycoveCore
 
-/// Linking a standalone authenticator to its login, as on desktop: the code moves into the login and the
-/// authenticator goes to the trash. A login offers itself only when a matching authenticator exists, or when asked.
-/// `onLinked` gets whether this item went to the trash.
+/// Links a standalone authenticator to its login, as on desktop: the code moves in and the authenticator
+/// is trashed. Offered when a match exists. `onLinked` gets whether this item was trashed.
 struct LinkPanel: View {
     let item: Item
     let onLinked: (Bool) -> Void

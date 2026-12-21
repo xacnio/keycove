@@ -66,13 +66,9 @@ import uniffi.keycove_mobile.renameTag
 import uniffi.keycove_mobile.toggleFoldedTag
 import uniffi.keycove_mobile.shownTags
 
-/**
- * The tags folded shut in the tree: kept on this phone only, per profile, sealed by the vault (the
- * library's local prefs: `foldedTags`), so the tag names aren't in plain storage. Renaming or
- * deleting a tag moves or drops its entries in the library.
- */
+/** Folded tags per profile, sealed in the library's local prefs: names stay out of plain storage. */
 private object TagFolds {
-    /** Where the folded tags were kept in plain prefs before (moved into the library once). */
+    /** Legacy plain-prefs key, migrated into the library once. */
     private const val OLD_KEY = "tags_folded"
 
     fun read(): List<String> {
@@ -90,15 +86,9 @@ private object TagFolds {
     fun toggle(path: String): List<String>? = runCatching { toggleFoldedTag(path) }.getOrNull()
 }
 
-/**
- * The tags as a tree: each a row a step in under its parent, with how many items it takes in
- * (the ones under it too). A tap opens its list ([onPick] gets the category), the arrow folds
- * the tags under it away, and a long press offers Rename, Icon, New tag inside and Delete.
- */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TagTree(nodes: List<TagNode>, selected: String?, onPick: (String) -> Unit, onOpenMoved: (String) -> Unit = onPick) {
-    // The active profile's folds: read again after switching profiles.
     val profile by Profiles.active.collectAsState()
     var folded by remember(profile?.id) { mutableStateOf(TagFolds.read()) }
     val foldedKeys = remember(folded) { folded.map { it.lowercase() }.toSet() }
@@ -107,16 +97,15 @@ fun TagTree(nodes: List<TagNode>, selected: String?, onPick: (String) -> Unit, o
     var deleting by remember { mutableStateOf<String?>(null) }
     var iconFor by remember { mutableStateOf<TagNode?>(null) }
     var makingIn by remember { mutableStateOf<String?>(null) }
-    // A tag shows while none of the tags above it is folded (the library's rule, in any case).
     val shown = remember(nodes, folded) { runCatching { shownTags(nodes, folded) }.getOrDefault(nodes) }
-    /** After a rename ([to] the new path) or a delete ([to] empty): the folds again, and the open tag moved along. */
+    /** After a rename (or a delete: [to] empty), moves the folds and the open tag along. */
     fun moved(from: String, to: String) {
         folded = TagFolds.read()
         val open = selected?.let(Category::tagOf) ?: return
         val next = runCatching { movedTagPath(open, from, to) }.getOrDefault(open)
         if (next == null) onOpenMoved(Category.ALL) else if (next != open) onOpenMoved(Category.tag(next))
     }
-    // With any fold in the tree, the rows without one keep its room at the end, so the counts line up.
+    // Rows without a chevron reserve its space so counts line up.
     val endPad = if (shown.any { it.hasChildren }) 42.dp else 14.dp
     Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(16.dp)).padding(vertical = 4.dp)) {
         shown.forEach { node ->
@@ -130,11 +119,9 @@ fun TagTree(nodes: List<TagNode>, selected: String?, onPick: (String) -> Unit, o
                         .heightIn(min = 44.dp)
                         .background(if (on) Palette.Accent.copy(alpha = 0.16f) else Color.Transparent)
                         .combinedClickable(onClick = { onPick(category) }, onLongClick = { menuFor = node.path })
-                        // Each level a step in; the fold's chevron sits at the end, so the icons line up.
                         .padding(start = 14.dp + 20.dp * node.depth.toInt().coerceAtMost(6), end = if (node.hasChildren) 4.dp else endPad),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    // A tag's own colour stays on its icon when its row is the open one too.
                     Icon(tagGlyph(node.icon), null, tint = tagTint(node.color) ?: if (on) Palette.AccentText else Palette.Dim, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(12.dp))
                     Text(
@@ -213,11 +200,10 @@ fun TagTree(nodes: List<TagNode>, selected: String?, onPick: (String) -> Unit, o
     renaming?.let { path -> TagRenameDialog(path, { renaming = null }) { to -> moved(path, to) } }
     deleting?.let { path -> TagDeleteDialog(path, { deleting = null }) { moved(path, "") } }
     iconFor?.let { node -> TagIconSheet(node.path, node.icon, node.color) { iconFor = null } }
-    // A tag inside this one: its name starts with the path, the new tag's list opens once made.
     makingIn?.let { parent -> NewTagSheet("$parent/", { makingIn = null }) { path -> onPick(Category.tag(path)) } }
 }
 
-/** Renames a tag by its whole path; the tags under it move along. */
+/** Renames a tag by its full path; subtags move along. */
 @Composable
 private fun TagRenameDialog(path: String, onClose: () -> Unit, onRenamed: (String) -> Unit) {
     val context = LocalContext.current
@@ -253,7 +239,7 @@ private fun TagRenameDialog(path: String, onClose: () -> Unit, onRenamed: (Strin
     )
 }
 
-/** Takes a tag (and the tags under it) off every item, asked first; the items stay. */
+/** Removes a tag and its subtags from every item; the items stay. */
 @Composable
 private fun TagDeleteDialog(path: String, onClose: () -> Unit, onDeleted: () -> Unit) {
     val context = LocalContext.current

@@ -14,7 +14,7 @@ pub const ALL_SYMBOLS: &[u8; 32] = b"!@#$%^&*()-_=+[]{};:,.?/~'\"`\\|<>";
 /// Characters that are easy to misread when typed from a screen.
 const AMBIGUOUS: &[u8] = b"0O1lI|`'\"";
 
-/// Ready-made symbol sets, for sites that refuse some characters.
+/// Symbol sets for sites that refuse some characters.
 pub const SYMBOL_PRESETS: [(&str, &str); 3] = [
     ("Default", "!@#$%^&*()-_=+[]{};:,.?/~"),
     // Characters that survive URLs, form encoding, SQL quoting and shells without escaping.
@@ -29,7 +29,7 @@ pub struct PasswordRules {
     pub uppercase: bool,
     pub digits: bool,
     pub symbols: bool,
-    /// Which of [`ALL_SYMBOLS`] the symbols may use.
+    /// Bit `i` allows `ALL_SYMBOLS[i]`.
     pub symbol_mask: u32,
     pub avoid_ambiguous: bool,
 }
@@ -51,7 +51,7 @@ impl Default for PasswordRules {
 /// The first 25 of [`ALL_SYMBOLS`].
 pub const DEFAULT_SYMBOLS: u32 = (1 << 25) - 1;
 
-/// The mask allowing exactly the punctuation in `chars` (anything else is ignored).
+/// Characters outside [`ALL_SYMBOLS`] are ignored.
 pub fn symbol_mask(chars: &str) -> u32 {
     chars
         .bytes()
@@ -59,7 +59,7 @@ pub fn symbol_mask(chars: &str) -> u32 {
         .fold(0, |mask, index| mask | (1 << index))
 }
 
-/// The punctuation a mask allows, in [`ALL_SYMBOLS`] order.
+/// In [`ALL_SYMBOLS`] order.
 pub fn symbol_chars(mask: u32) -> String {
     ALL_SYMBOLS
         .iter()
@@ -70,21 +70,17 @@ pub fn symbol_chars(mask: u32) -> String {
 }
 
 impl PasswordRules {
-    /// The lengths every generator offers (the desktop's; the phones' sliders and the browser
-    /// extension used to stop at 8–64). Four is for PIN-like codes a site insists on.
+    /// Four allows PIN-like codes some sites insist on.
     pub const MIN_LENGTH: usize = 4;
     pub const MAX_LENGTH: usize = 128;
-    /// The length a fresh generator starts with.
     pub const DEFAULT_LENGTH: usize = 20;
 
-    /// `length` brought within [`Self::MIN_LENGTH`]–[`Self::MAX_LENGTH`].
     pub fn clamp_length(length: usize) -> usize {
         length.clamp(Self::MIN_LENGTH, Self::MAX_LENGTH)
     }
 
-    /// The rules as kept options are read back (from an older app, or edited by hand): the length
-    /// within range; no kind of character on turns them all back on; symbols on with none allowed
-    /// get the default ones.
+    /// Repairs stored options: length in range, all classes on if none is, default symbols if
+    /// symbols are on with none allowed.
     pub fn normalized(mut self) -> Self {
         self.length = Self::clamp_length(self.length);
         if !(self.lowercase || self.uppercase || self.digits || self.symbols) {
@@ -127,12 +123,10 @@ impl PasswordRules {
     }
 }
 
-/// The file a profile keeps its generator options in, in its folder: plain JSON (the options are
-/// no secret), the same on every platform, so every generator of the profile (the tools page,
-/// the editor's, the share sheet's, the desktop's) starts where the last one left off.
+/// Per-profile options file. Plain JSON (not secret), shared by every generator of the profile.
 pub const OPTIONS_FILE: &str = "generator.json";
 
-/// The options as [`OPTIONS_FILE`] keeps them. Missing fields take the defaults.
+/// Missing fields take the defaults.
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 struct StoredOptions {
@@ -141,7 +135,7 @@ struct StoredOptions {
     uppercase: bool,
     digits: bool,
     symbols: bool,
-    /// The punctuation allowed, as characters (readable, unlike the mask).
+    /// Allowed punctuation as characters, readable unlike the mask.
     symbol_chars: String,
     avoid_ambiguous: bool,
 }
@@ -166,8 +160,7 @@ impl From<PasswordRules> for StoredOptions {
     }
 }
 
-/// The options kept in `path` ([`OPTIONS_FILE`]), read back as [`PasswordRules::normalized`];
-/// the defaults when there are none or they don't read.
+/// Normalized; defaults when missing or unreadable.
 pub fn read_options(path: &std::path::Path) -> PasswordRules {
     let stored: StoredOptions = std::fs::read(path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
     PasswordRules {
@@ -182,7 +175,7 @@ pub fn read_options(path: &std::path::Path) -> PasswordRules {
     .normalized()
 }
 
-/// Keeps `rules` (normalized first) in `path` ([`OPTIONS_FILE`]). Returns them as kept.
+/// Normalizes `rules` first and returns them as written.
 pub fn write_options(path: &std::path::Path, rules: PasswordRules) -> std::io::Result<PasswordRules> {
     let rules = rules.normalized();
     let json = serde_json::to_vec_pretty(&StoredOptions::from(rules)).map_err(std::io::Error::other)?;
@@ -244,7 +237,7 @@ mod tests {
         assert_eq!(kept.length, PasswordRules::MAX_LENGTH);
         assert_eq!(read_options(&path), kept);
         assert_eq!(symbol_chars(read_options(&path).symbol_mask), "!-");
-        // Hand-edited or older files: missing fields default, nothing on turns everything on.
+        // Hand-edited files: missing fields default, nothing on turns everything on.
         std::fs::write(&path, br#"{"length": 8, "lowercase": false, "uppercase": false, "digits": false, "symbols": false}"#).unwrap();
         let read = read_options(&path);
         assert_eq!((read.length, read.lowercase, read.symbols, read.symbol_mask), (8, true, true, DEFAULT_SYMBOLS));

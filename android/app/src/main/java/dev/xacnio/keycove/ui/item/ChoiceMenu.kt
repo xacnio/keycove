@@ -62,11 +62,7 @@ private fun groupOf(key: String, option: String): ChoiceGroup =
         }
     }
 
-/**
- * A choice with many options as one field that opens a menu, its options in groups with an icon
- * each (a server's protocol: command line, file transfer, remote desktop, databases), as the
- * desktop's editor shows it. (iOS's `ChoiceMenu`.)
- */
+/** Many-option choice as a grouped menu field, e.g. a server's protocol. iOS: `ChoiceMenu`. */
 @Composable
 internal fun ChoiceMenu(field: EditorField, selected: String, onPick: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }

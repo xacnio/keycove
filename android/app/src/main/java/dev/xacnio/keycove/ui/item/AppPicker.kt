@@ -54,33 +54,23 @@ import uniffi.keycove_mobile.AppLinkInput
 import uniffi.keycove_mobile.ItemInput
 import uniffi.keycove_mobile.PlatformInfo
 
-/**
- * The "add app" sheet: the phone's apps to pick from (those the manifest's launcher query shows,
- * no QUERY_ALL_PACKAGES), and the manual form ([AddAppForm]) for an app that isn't installed or
- * another platform. The apps already in [linked] are marked and can't be picked again.
- */
+/** Installed apps (launcher query, no QUERY_ALL_PACKAGES) plus manual entry. */
 @Composable
 internal fun AddAppSheet(linked: List<AppLinkInput>, platforms: List<PlatformInfo>, onAdd: (AppLinkInput) -> Unit) {
     var manual by rememberSaveable { mutableStateOf(false) }
     if (manual) {
         AddAppForm(platforms, onAdd)
     } else {
-        // As a captured login keeps its app (the library's `capture`): platform, package, its name.
         InstalledAppPicker(linked, onPick = { app -> onAdd(AppLinkInput("android", app.packageName, "", app.label)) }, onManual = { manual = true })
     }
 }
 
-/**
- * The form with app link [link] added; a login without a title yet takes the app's name, as one
- * saved in that app does. The app's icon follows once saved (`LoginAppIcons`, after the list is
- * read again), for a login without an icon or a site.
- */
+/** Adds [link]; an untitled login takes the app's name. */
 internal fun ItemInput.withApp(link: AppLinkInput): ItemInput =
     copy(apps = apps + link, title = if (title.isBlank() && link.name.isNotBlank()) link.name else title)
 
 private val PickRowShape = RoundedCornerShape(14.dp)
 
-/** The launcher's apps by name, searchable by name or package; manual entry at the bottom. */
 @Composable
 private fun InstalledAppPicker(linked: List<AppLinkInput>, onPick: (ListedApp) -> Unit, onManual: () -> Unit) {
     val context = LocalContext.current
@@ -137,7 +127,6 @@ private fun InstalledAppPicker(linked: List<AppLinkInput>, onPick: (ListedApp) -
     }
 }
 
-/** One installed app: icon, name, package under it; one already linked is dimmed and checked. */
 @Composable
 private fun InstalledAppRow(app: ListedApp, linked: Boolean, onPick: () -> Unit) {
     Row(

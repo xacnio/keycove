@@ -33,7 +33,7 @@ fn a_login_picked_for_an_app_is_linked_to_it_once() {
     let link = with_vault(|vault| Ok(vault.entry(parse_id(&id)?).unwrap().overview.apps.clone())).unwrap();
     assert_eq!(link[0].name, "Instagram");
     assert!(link[0].title.is_empty());
-    // Now it fits by the link.
+    // Now it matches by the link.
     let found = find_logins(None, Some("com.instagram.android".into())).unwrap();
     assert_eq!(found.first().map(|item| item.id.as_str()), Some(id.as_str()));
 

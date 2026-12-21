@@ -1,8 +1,7 @@
 import SwiftUI
 import KeycoveCore
 
-// Renewal reminders: an item may ask to have its password (or key) changed every so many days. The editor sets it, the
-// item's page says where it stands, the security check lists those due. (Android's `item/Renewal.kt`.)
+// Password renewal reminders (Android: item/Renewal.kt).
 
 /// "Renew in 12 days", "Renewal due", "Renewal 3 days overdue".
 func renewalText(_ renewal: RenewalInfo) -> String {
@@ -20,7 +19,7 @@ func renewalColor(_ state: String) -> Color {
     }
 }
 
-/// Marks the item renewed now: its reminder starts over. True when it was.
+/// Restarts the item's reminder. True on success.
 @MainActor
 func markItemRenewed(id: String) -> Bool {
     do {
@@ -34,7 +33,6 @@ func markItemRenewed(id: String) -> Bool {
     }
 }
 
-/// The editor's reminder: off, or every so many days (the library's choices), as one field that opens a menu.
 struct RenewalChoice: View {
     let days: UInt32?
     let onPick: (UInt32?) -> Void
@@ -86,7 +84,6 @@ struct RenewalChoice: View {
     }
 }
 
-/// The item page's reminder: when it is due, coloured as it nears, and Mark renewed.
 struct RenewalRow: View {
     let id: String
     let renewal: RenewalInfo

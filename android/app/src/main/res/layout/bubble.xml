@@ -1,6 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The floating tab: the logo (a plus where the vault has no login for the form), and at the
-     logo's top-right corner how many logins it has there. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="46dp"
     android:layout_height="64dp"

@@ -1,11 +1,5 @@
-//! The security audit the desktop's audit page shows: weak, reused and old passwords, sites that
-//! offer 2FA not set up, and (when the person asks) passwords seen in breaches.
-//!
-//! The breach check asks Have I Been Pwned's range API from here ([`check_breaches`], or
-//! [`breach_ranges`] for prefixes [`breach_prefixes`] gave), with the policy every app shares
-//! (`keycove_drive::pwned`: six ranges at a time, the same timeouts, a generic User-Agent); the
-//! app keeps the answers and hands them to [`security_audit`]. Only the first five hex digits of
-//! each password's SHA-1 leave the phone; the rest is compared here.
+//! Security audit: weak, reused, old, missing-2FA and breached passwords.
+//! The breach check sends only the first five hex digits of each SHA-1 to HIBP's range API.
 
 use crate::{Item, KeycoveError, Result, item_of, with_vault};
 use keycove_core::audit;
@@ -13,27 +7,26 @@ use std::sync::Arc;
 
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct BreachRange {
-    /// Five hex digits, as [`breach_prefixes`] gave them.
+    /// Five hex digits of a SHA-1.
     pub prefix: String,
-    /// The API's answer as it came: lines of `SUFFIX:COUNT`.
+    /// Raw API response: `SUFFIX:COUNT` lines.
     pub body: String,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct AuditIssue {
     pub item: Item,
-    /// 0 (very weak) or 1 (weak) when the password is weak.
+    /// 0 = very weak, 1 = weak.
     pub weak: Option<u8>,
-    /// How many other logins share this password.
+    /// Other logins sharing this password.
     pub reused_with: u32,
-    /// Days since the password last changed, when over a year.
+    /// Days since the last change, only when over a year.
     pub old_days: Option<i64>,
-    /// The site offers authenticator 2FA and the login has none.
+    /// The site supports TOTP and the login has none.
     pub missing_2fa: bool,
-    /// How often the password appears in known breaches (after a breach check).
+    /// Breach count, after a breach check.
     pub breached: Option<u64>,
-    /// When each problem was first found (ms since the epoch), the same on every device: the
-    /// lists show the newest first and the date beside it.
+    /// First-seen time per problem (ms since epoch), the same on every device.
     #[uniffi(default = None)]
     pub breached_since: Option<i64>,
     #[uniffi(default = None)]
@@ -44,7 +37,6 @@ pub struct AuditIssue {
 
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct AuditReport {
-    /// Logins with a password that were checked.
     pub checked: u32,
     /// 0 – 100.
     pub score: u8,
@@ -57,32 +49,27 @@ pub struct AuditReport {
     pub old: u32,
     pub missing_2fa: u32,
     pub breached: u32,
-    /// Whether breach answers were folded in.
     pub breach_checked: bool,
-    /// The logins with at least one issue, in the vault's order.
+    /// Logins with at least one issue, in vault order.
     pub items: Vec<AuditIssue>,
-    /// The logins the person asked the audit to leave alone ([`set_audit_ignored`]), not counted
-    /// above.
+    /// Logins excluded via [`set_audit_ignored`]; not counted above.
     pub ignored: Vec<Item>,
 }
 
-/// The first five hex digits of each login password's SHA-1, each once: what to ask the range
-/// API about for the breach check.
+/// Unique SHA-1 prefixes (5 hex digits) of login passwords, for the range API.
 #[uniffi::export]
 pub fn breach_prefixes() -> Result<Vec<String>> {
     with_vault(|vault| Ok(audit::breach_query(vault)?.prefixes()))
 }
 
-/// Told as a breach check goes, from the check's own threads (hop to the main thread to show it).
+/// Breach check progress, called from worker threads.
 #[uniffi::export(with_foreign)]
 pub trait BreachProgress: Send + Sync {
-    /// `finished` of `total` ranges are in.
     fn progress(&self, finished: u32, total: u32);
 }
 
-/// Asks the range API for each prefix (as [`breach_prefixes`] gave them), six at a time, and
-/// returns the answers in their order. Fails at the first one that can't be had, so a partial
-/// answer never passes for "none found". Blocks: run it off the main thread.
+/// Fetches each prefix's range, six at a time. Fails on the first error so a partial answer
+/// never reads as "none found". Blocking.
 #[uniffi::export]
 pub fn breach_ranges(prefixes: Vec<String>, progress: Option<Arc<dyn BreachProgress>>) -> Result<Vec<BreachRange>> {
     let done = |finished: usize, total: usize| {
@@ -98,9 +85,7 @@ pub fn breach_ranges(prefixes: Vec<String>, progress: Option<Arc<dyn BreachProgr
         .collect())
 }
 
-/// The whole network part of the breach check: the vault's prefixes, then their ranges
-/// ([`breach_ranges`]). Keep what it returns and pass it to [`security_audit`]. The vault is
-/// only held while the prefixes are worked out, not during the network wait.
+/// Prefixes plus ranges in one call. The vault is not held during the network wait.
 #[uniffi::export]
 pub fn check_breaches(progress: Option<Arc<dyn BreachProgress>>) -> Result<Vec<BreachRange>> {
     let prefixes = breach_prefixes()?;
@@ -109,8 +94,7 @@ pub fn check_breaches(progress: Option<Arc<dyn BreachProgress>>) -> Result<Vec<B
     Ok(ranges)
 }
 
-/// The last breach check's answers, for the vault they belong to: kept while the app runs, so the
-/// audit can show breaches again without asking the network. Another vault starts without.
+/// Last breach check results and their vault id, kept for the app's lifetime.
 static RANGES: std::sync::Mutex<Option<(String, Vec<BreachRange>)>> = std::sync::Mutex::new(None);
 
 fn keep_ranges(ranges: &[BreachRange]) {
@@ -118,9 +102,7 @@ fn keep_ranges(ranges: &[BreachRange]) {
     *RANGES.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((vault, ranges.to_vec()));
 }
 
-/// The open vault's last breach check answers (from [`check_breaches`] or given to
-/// [`security_audit`]), `None` when there was none in this run of the app. Pass them to
-/// [`security_audit`] to show the breaches again.
+/// Cached breach results for the open vault, if any this run.
 #[uniffi::export]
 pub fn audit_breaches() -> Option<Vec<BreachRange>> {
     let vault = crate::vault_id().unwrap_or_default();
@@ -128,8 +110,7 @@ pub fn audit_breaches() -> Option<Vec<BreachRange>> {
     kept.as_ref().filter(|(kept, _)| *kept == vault).map(|(_, ranges)| ranges.clone())
 }
 
-/// Tells the audit to leave a login alone (`ignored`), or to look at it again. Its "last
-/// changed" time moves, as on the desktop: the person changed it.
+/// Excludes a login from the audit or includes it again. Bumps its modified time, as on desktop.
 #[uniffi::export]
 pub fn set_audit_ignored(id: String, ignored: bool) -> Result<()> {
     let id = crate::parse_id(&id)?;
@@ -142,12 +123,11 @@ pub fn set_audit_ignored(id: String, ignored: bool) -> Result<()> {
     })
 }
 
-/// Runs the audit, offline. With `breaches` (the range API's answers), also marks the passwords
-/// found in breaches. Opens every login's secrets one at a time: run it off the main thread.
+/// Runs the audit offline; `breaches` also marks breached passwords. Blocking.
 #[uniffi::export]
 pub fn security_audit(breaches: Option<Vec<BreachRange>>) -> Result<AuditReport> {
     let report = audit_with(breaches.as_deref())?;
-    // Kept after the vault is let go: `keep_ranges` asks for the vault's id itself.
+    // After audit_with released the vault: keep_ranges locks it itself.
     if let Some(ranges) = &breaches {
         keep_ranges(ranges);
     }
@@ -168,8 +148,7 @@ fn audit_with(breaches: Option<&[BreachRange]>) -> Result<AuditReport> {
             });
             report.apply_breaches(found);
         }
-        // When each problem was first found, kept with the item as the desktop keeps it. A date
-        // that can't be written now is written by the next audit.
+        // Best effort; the next audit stamps what fails here.
         let _ = audit::stamp_findings(vault, &report, breach_checked, keycove_core::now_ms());
         let level = report.level();
         let since = |overview: &keycove_core::Overview, finding| audit::found_at(overview, finding);
@@ -209,17 +188,13 @@ fn audit_with(breaches: Option<&[BreachRange]>) -> Result<AuditReport> {
     })
 }
 
-// ---- The list's filters ----
-
-/// The filters of the audit list, in the order shown: `all`, `breached`, `weak`, `reused`,
-/// `missing_2fa`, `old`, `renewal` (the last lists `renewals()`, not these issues).
+/// Audit list filters in display order. `renewal` lists `renewals()`, not issues.
 #[uniffi::export]
 pub fn audit_filters() -> Vec<String> {
     audit::Filter::ALL.iter().map(|filter| filter.key().to_owned()).collect()
 }
 
-/// Whether the issue is listed under the filter (one of [`audit_filters`]); an unknown filter
-/// keeps nothing.
+/// Whether the issue matches the filter; unknown filters match nothing.
 #[uniffi::export]
 pub fn audit_issue_matches(filter: String, issue: AuditIssue) -> bool {
     use keycove_core::strength::Strength;

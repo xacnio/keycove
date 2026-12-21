@@ -62,14 +62,7 @@ import uniffi.keycove_mobile.ExcludedAppInfo
 import java.text.Collator
 import java.util.Locale
 
-/**
- * Settings › Autofill › Excluded apps: every app on the launcher Keycove can see (the manifest's
- * launcher query), and any the vault lists that isn't there, each with what Keycove stays out of
- * in it (synced with the vault). A tap opens a row to its three switches (saving, the floating
- * button, suggestions), all off at first; all three off again takes the app off the vault's list,
- * its row stays. Apps with something off come first, the rest by name; the order is set when the
- * page opens and when the search changes, never under a switch.
- */
+/** Per-app autofill exclusions (synced). Sorted on open and on search, never under a switch. */
 @Composable
 internal fun ColumnScope.ExcludedAppsPage() {
     val context = LocalContext.current
@@ -89,7 +82,7 @@ internal fun ColumnScope.ExcludedAppsPage() {
         Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { Spinner() }
         return
     }
-    // The vault's list as it is now, read without keying on it: a switch doesn't move its row.
+    // Not keyed on the vault's list, so toggling doesn't move the row.
     val rows = remember(apps, query) { arrange(apps, ExcludedApps.apps, query) }
     if (rows.isEmpty()) {
         Note(stringResource(R.string.no_results))
@@ -112,7 +105,6 @@ internal fun ColumnScope.ExcludedAppsPage() {
 
 private val RowShape = RoundedCornerShape(14.dp)
 
-/** One app: closed, its icon, name and what is off; open, the three switches. */
 @Composable
 private fun AppRow(app: ListedApp, info: ExcludedAppInfo?, expanded: Boolean, onToggle: () -> Unit) {
     val save = info?.save == true
@@ -169,15 +161,12 @@ private fun AppRow(app: ListedApp, info: ExcludedAppInfo?, expanded: Boolean, on
     }
 }
 
-/**
- * An app on the page: its package as installed (or as the vault keeps it, lowercase, when it isn't
- * [installed] or visible), its name (the package then), and [key], the vault's spelling.
- */
+/** [key] is the vault's spelling; uninstalled apps use the stored lowercase package. */
 internal class ListedApp(val packageName: String, val label: String, val installed: Boolean) {
     val key: String = packageName.lowercase(Locale.ROOT)
 }
 
-/** The launcher’s apps Keycove may see, once each, without Keycove (also the editor’s app picker). */
+/** Launcher apps Keycove can see, deduplicated, excluding Keycove. */
 internal fun launcherApps(context: Context): List<ListedApp> {
     val manager = context.packageManager
     val found = runCatching {
@@ -192,10 +181,7 @@ internal fun launcherApps(context: Context): List<ListedApp> {
         }
 }
 
-/**
- * The rows for [query] (by name or package): the launcher's apps and those [listed] but not on
- * it, the ones with something off first, each part by name.
- */
+/** Apps with something excluded first, each part by name. */
 private fun arrange(launcher: List<ListedApp>, listed: List<ExcludedAppInfo>, query: String): List<ListedApp> {
     val seen = launcher.mapTo(HashSet()) { it.key }
     val all = launcher + listed.filter { it.`package` !in seen }.map { ListedApp(it.`package`, it.`package`, installed = false) }
@@ -207,7 +193,7 @@ private fun arrange(launcher: List<ListedApp>, listed: List<ExcludedAppInfo>, qu
         .sortedWith(compareBy<ListedApp> { it.key !in off }.thenComparator { a, b -> collator.compare(a.label, b.label) })
 }
 
-/** App icons drawn once, by package and size, up to a few MB; null: none to show (the generic one then). */
+/** Icons by package and size, capped at a few MB; null means the generic icon. */
 private object AppIconCache {
     private class Drawn(val image: ImageBitmap?)
 
@@ -232,7 +218,6 @@ private object AppIconCache {
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 private val iconLoading = Dispatchers.IO.limitedParallelism(3)
 
-/** The app's icon at [size]; the generic Android one while it loads, or for no [packageName] or icon. */
 @Composable
 internal fun AppIcon(packageName: String?, size: Dp) {
     val context = LocalContext.current

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- iPhone'a özel metinler: aynı adlı Android metinlerinin yerine geçer (scripts/ios_strings.py). -->
+<!-- iOS overrides of the Android strings with the same name (scripts/ios_strings.py). -->
 <resources>
     <string name="biometric_changed">Face ID veya Touch ID değişti. Bir kez ana parolanla aç; kendiliğinden geri gelir.</string>
     <string name="settings_fingerprint">Face ID ve Touch ID</string>

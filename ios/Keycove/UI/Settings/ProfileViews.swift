@@ -1,10 +1,8 @@
 import SwiftUI
 import KeycoveCore
 
-// Profiles on screen: the badge that says which vault is open, the menu that switches, the name sheet, and Settings ›
-// Profiles. (Android's `profiles/`, the desktop's sidebar header.)
+// Profile UI (Android: profiles/).
 
-/// A profile's colour as a small dot.
 struct ProfileDot: View {
     let color: UInt32
     var size: CGFloat = 10
@@ -17,12 +15,11 @@ struct ProfileDot: View {
     }
 }
 
-/// The profile in use, as a small capsule: its colour and name, and a hint that it opens the list when it does.
 struct ProfileBadge: View {
     let profile: ProfileInfo
     var opens = true
 
-    /// Shortened by hand: in the bar the badge takes its full size (`fixedSize`), so the text would not truncate itself.
+    /// Truncated by hand: fixedSize in the bar stops Text from truncating itself.
     private var name: String {
         profile.name.count > 20 ? String(profile.name.prefix(19)) + "…" : profile.name
     }
@@ -46,7 +43,6 @@ struct ProfileBadge: View {
     }
 }
 
-/// The profiles to switch to, as a menu over `face`: each by name, the one in use ticked, then what `extra` adds.
 struct ProfileMenu<Face: View, Extra: View>: View {
     @ObservedObject private var profiles = ProfileList.shared
     private let extra: Extra
@@ -79,7 +75,6 @@ struct ProfileMenu<Face: View, Extra: View>: View {
     }
 }
 
-/// Asks a profile's name: for a new one, or to rename one.
 struct ProfileNameSheet: View {
     let title: String
     var start = ""
@@ -136,7 +131,6 @@ struct ProfileNameSheet: View {
     }
 }
 
-/// Settings' quick switcher, shown with more than one profile: the profile in use, a tap away from the others.
 struct ProfileSwitchRow: View {
     @ObservedObject private var profiles = ProfileList.shared
     @EnvironmentObject private var router: Router
@@ -155,11 +149,9 @@ struct ProfileSwitchRow: View {
     }
 }
 
-/// Settings › Profiles: every profile (the one in use marked), adding one, and each one's name, colour and removal.
 struct ProfilesSettingsPage: View {
     @ObservedObject private var profiles = ProfileList.shared
     @State private var adding = false
-    /// The profile whose sheet is open.
     @State private var editing: String?
 
     var body: some View {
@@ -211,7 +203,7 @@ struct ProfilesSettingsPage: View {
     }
 }
 
-/// One profile: its name and colour, switching to it, and removing it (not the one in use, nor the first).
+/// The active profile and the first one can't be removed.
 private struct ProfileSheet: View {
     let id: String
     @ObservedObject private var profiles = ProfileList.shared

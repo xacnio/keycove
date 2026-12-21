@@ -1,11 +1,5 @@
-//! Have I Been Pwned's password range API, with k-anonymity: only the first five hex digits of
-//! each password's SHA-1 leave the device, and the service pads its answers so their size does
-//! not tell which range was asked for. The comparison of the remaining 35 digits happens here.
-//!
-//! One policy on every platform: [`PARALLEL`] ranges at a time (the phones' pace; the desktop
-//! asked one at a time, slow for a big vault), the connection of [`crate::check_agent`], and
-//! the whole check fails at the first range that can't be had, so a partial answer never passes
-//! for "none of your passwords was found".
+//! HIBP password range API (k-anonymity): only 5 hex digits of each SHA-1 leave the device;
+//! answers are padded. Fails at the first missing range so a partial run never says "none found".
 
 use crate::check_agent;
 use keycove_i18n::tr;
@@ -15,18 +9,15 @@ use zeroize::Zeroizing;
 
 const RANGE: &str = "https://api.pwnedpasswords.com/range/";
 
-/// How many ranges are asked for at once.
 pub const PARALLEL: usize = 6;
 
-/// The largest range answer read (they are about 30 KB padded).
+/// Padded answers are about 30 KB.
 const MAX_RANGE: u64 = 2 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
-    /// No connection, or no answer in time.
     Offline(String),
-    /// The service answered with something else than a range (its status; 0 for a prefix that
-    /// isn't five hex digits, or a body that isn't text).
+    /// Status code; 0 for a bad prefix or a non-text body.
     Unreadable(u16),
 }
 
@@ -41,12 +32,12 @@ impl std::fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// Whether `prefix` is what the range API takes: five hex digits.
+/// Five hex digits.
 pub fn valid_prefix(prefix: &str) -> bool {
     prefix.len() == 5 && prefix.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-/// One range: lines of `SUFFIX:COUNT`, padded.
+/// Lines of `SUFFIX:COUNT`, padded.
 pub fn range(prefix: &str) -> Result<Zeroizing<String>, Error> {
     fetch(&check_agent(), prefix)
 }
@@ -75,9 +66,8 @@ fn fetch(agent: &ureq::Agent, prefix: &str) -> Result<Zeroizing<String>, Error> 
     std::str::from_utf8(&body).map(|text| Zeroizing::new(text.to_owned())).map_err(|_| Error::Unreadable(0))
 }
 
-/// The ranges of `prefixes`, in their order, [`PARALLEL`] at a time. `done(finished, total)` is
-/// called (from the workers' threads) as each one arrives. Blocks until every range is in, or
-/// fails at the first that can't be had (the others still in flight are dropped).
+/// In input order. `done(finished, total)` runs on worker threads. Fails at the first missing
+/// range, dropping the rest.
 pub fn ranges(prefixes: &[String], done: &(dyn Fn(usize, usize) + Sync)) -> Result<Vec<Zeroizing<String>>, Error> {
     let total = prefixes.len();
     if !prefixes.iter().all(|prefix| valid_prefix(prefix)) {
@@ -122,12 +112,11 @@ pub fn ranges(prefixes: &[String], done: &(dyn Fn(usize, usize) + Sync)) -> Resu
     answers.into_iter().map(|answer| answer.ok_or_else(|| Error::Offline(String::new()))).collect()
 }
 
-/// How often each digest appears in known breaches (0 = not found), in the input's order.
+/// Breach counts per digest (0 = not found), in input order.
 pub fn counts(digests: &[[u8; 20]]) -> Result<Vec<u64>, Error> {
     counts_with(digests, &|_, _| {})
 }
 
-/// [`counts`], telling `done(finished, total)` as each range arrives.
 pub fn counts_with(digests: &[[u8; 20]], done: &(dyn Fn(usize, usize) + Sync)) -> Result<Vec<u64>, Error> {
     let hexes: Vec<Zeroizing<String>> = digests.iter().map(hex).collect();
     let mut prefixes: Vec<String> = hexes.iter().map(|hex| hex[..5].to_owned()).collect();
@@ -144,9 +133,8 @@ pub fn counts_with(digests: &[[u8; 20]], done: &(dyn Fn(usize, usize) + Sync)) -
         .collect())
 }
 
-/// How often one password appears in known breaches (0 = not found): asks for the one range of
-/// its SHA-1 (computed in a wiped buffer), so only five hex digits leave the device. Blocks on
-/// the network: call it off the UI thread, and only when the person asks (never as they type).
+/// One password's breach count. SHA-1 in a wiped buffer; only five hex digits leave the device.
+/// Blocking; call only on user request, never per keystroke.
 pub fn count_of(password: &str) -> Result<u64, Error> {
     let digest = keycove_core::audit::breach_digest(password);
     let hex = hex(&digest);
@@ -194,7 +182,7 @@ mod tests {
         assert_eq!(counts(&[]).unwrap(), Vec::<u64>::new());
     }
 
-    /// Asks the real service about "password" (SHA-1 5BAA6…), sending only `5BAA6`.
+    /// Sends only `5BAA6` (SHA-1 of "password").
     /// Needs the network: `cargo test -p keycove-drive -- --ignored`.
     #[test]
     #[ignore]
@@ -212,13 +200,11 @@ mod tests {
         assert!(counts[0] > 1_000_000, "{counts:?}");
         assert_eq!(counts[1], 0);
         assert_eq!(calls.load(Ordering::Relaxed), 2);
-        // One password on its own, as the "Try a password" check asks.
         assert!(count_of("password").unwrap() > 1_000_000);
     }
 
     #[test]
     fn one_password_asks_for_its_own_range() {
-        // `password` is SHA-1 5BAA61E4…: the range asked for and the suffix looked up in it.
         let hex = hex(&keycove_core::audit::breach_digest("password"));
         assert_eq!(&hex[..5], "5BAA6");
         assert_eq!(&hex[5..], "1E4C9B93F3F0682250B6CF8331B7EE68FD8");

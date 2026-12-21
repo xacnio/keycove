@@ -1,13 +1,5 @@
-//! Quick search: a small window over every other program, opened with a shortcut from anywhere.
-//! Type to find a login, copy its username, password or 2FA code, and the window goes away and
-//! hands the focus back so the copy can be pasted. Esc, or clicking elsewhere, closes it too.
-//!
-//! The window the shortcut was pressed in decides what comes first: a login linked to that
-//! program, or whose site the browser is showing. A login copied from a moment ago stays at the
-//! top with its next field ready: username, then password, then the 2FA code.
-//!
-//! On Windows, Ctrl+Enter (or the keyboard button) types the login into that window instead:
-//! see `autotype`. The 2FA code's copy moves to Alt+Enter there.
+//! Quick search: a global-shortcut window to copy or auto-type a login, then return focus.
+//! Logins matching the pressed-in window's app or page come first.
 
 use keycove_i18n::{t, tr};
 use crate::app::Keycove;
@@ -30,15 +22,14 @@ use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-/// What the window asks of the main one, which owns the vault and its window.
+/// Requests to the main window, which owns the vault.
 pub enum QuickAsk {
-    /// The password, and the old reading of its keys when that differs (see `Typed`).
+    /// Password, plus the old key reading when it differs (see `Typed`).
     Unlock(SecretString, Option<keycove_crypto::SecretBytes>, oneshot::Sender<Response>),
     Hello(oneshot::Sender<Response>),
     ShowMain,
 }
 
-/// The vault as quick search sees it.
 pub enum Vault {
     Open(Entity<VaultView>),
     Locked { password: bool, hello: bool },
@@ -46,7 +37,7 @@ pub enum Vault {
     Elsewhere,
 }
 
-/// The last copy, which keeps its login at the top for a while.
+/// The last copy, which pins its login to the top for a while.
 struct Last {
     id: ItemId,
     field: QuickField,
@@ -56,19 +47,17 @@ struct Last {
 static LAST: Mutex<Option<Last>> = Mutex::new(None);
 const PINNED_FOR: Duration = Duration::from_secs(3 * 60);
 
-/// The glass panel's size; the window is `PAD` larger all round.
+/// Panel width; the window is `PAD` larger all round.
 const WIDTH: f32 = 480.;
 const HEIGHT: f32 = 340.;
-/// How far the panel keeps from the edges of the screen's work area, in logical pixels.
+/// Distance from the work area edges, logical px.
 const MARGIN: f32 = 20.;
-/// See-through room around the panel for its shadow.
+/// Transparent room for the shadow.
 const PAD: f32 = 14.;
-/// The panel's corners: round enough to read as a pill, and what the search field's (half its
-/// height, 10 px in) runs alongside.
+/// Pill-shaped; the search field (half its height, 10 px in) follows it.
 const RADIUS: f32 = 30.;
 
-/// Where on the screen quick search opens, chosen in its settings: a corner, or the middle of the
-/// top or bottom edge. Kept on this device only.
+/// Screen spot of the window. Device-local setting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Position {
@@ -77,14 +66,14 @@ pub enum Position {
     BottomLeft,
     BottomCenter,
     BottomRight,
-    /// Also what a name from a newer Keycove reads as (serde wants that one last).
+    /// Also the fallback for unknown names (serde wants it last).
     #[default]
     #[serde(other)]
     TopCenter,
 }
 
 impl Position {
-    /// As the picker lays them out: the top row, then the bottom one.
+    /// Picker order: top row, then bottom.
     pub const ALL: [Self; 6] = [Self::TopLeft, Self::TopCenter, Self::TopRight, Self::BottomLeft, Self::BottomCenter, Self::BottomRight];
 
     pub fn label(self) -> &'static str {
@@ -98,7 +87,7 @@ impl Position {
         }
     }
 
-    /// How far across and down the room left in the work area the window sits: 0, ½ or 1.
+    /// Fraction across and down the work area: 0, 0.5 or 1.
     pub fn anchor(self) -> (f32, f32) {
         match self {
             Self::TopLeft => (0., 0.),
@@ -111,8 +100,7 @@ impl Position {
     }
 }
 
-/// Opens the window for a press of the shortcut, at `position` on the display the pressed-in
-/// window is on.
+/// Opens on the display of the window the shortcut was pressed in.
 pub fn open(root: WeakEntity<Keycove>, asks: UnboundedSender<QuickAsk>, pressed: Pressed, position: Position, cx: &mut App) -> Option<gpui::AnyWindowHandle> {
     let display = pressed
         .monitor
@@ -128,7 +116,7 @@ pub fn open(root: WeakEntity<Keycove>, asks: UnboundedSender<QuickAsk>, pressed:
         Some(display) => crate::platform::spot_on(display.as_ref(), window_size, position.anchor(), f32::from(px(MARGIN - PAD))),
         None => crate::platform::Spot { bounds: Bounds::centered(None, window_size, cx), physical: None },
     };
-    // Demo runs open off screen and never take the focus.
+    // Demo runs open off screen and never take focus.
     #[cfg(debug_assertions)]
     let quiet = crate::demo::quiet();
     #[cfg(not(debug_assertions))]
@@ -147,10 +135,9 @@ pub fn open(root: WeakEntity<Keycove>, asks: UnboundedSender<QuickAsk>, pressed:
                     traffic_light_position: None,
                 }),
                 kind: WindowKind::PopUp,
-                // Outside the rounded panel the desktop shows.
                 window_background: gpui::WindowBackgroundAppearance::Transparent,
                 focus: !quiet,
-                // It shows once placed: see below.
+                // Shown once placed, below.
                 show: false,
                 is_movable: false,
                 is_resizable: false,
@@ -169,14 +156,13 @@ pub fn open(root: WeakEntity<Keycove>, asks: UnboundedSender<QuickAsk>, pressed:
             },
         )
         .ok()?;
-    // GPUI opens pop-ups at the system's default size, and only hears of a new size while the
-    // app is not being updated: the window is placed and shown from a task.
+    // GPUI opens pop-ups at the default size and sees resizes only outside updates: place from a task.
     let handle: gpui::AnyWindowHandle = handle.into();
     cx.spawn(async move |cx| {
         if let Ok(Some(placement)) = cx.update_window(handle, |_, window, _| crate::platform::placement(window, spot)) {
             crate::platform::place(placement, !quiet);
         }
-        // X11 leaves a window opened hidden unmapped until it is shown (Wayland maps it anyway).
+        // X11 leaves a hidden window unmapped until shown; Wayland maps it anyway.
         #[cfg(target_os = "linux")]
         let _ = cx.update_window(handle, |_, window, _| {
             use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -192,8 +178,7 @@ pub fn open(root: WeakEntity<Keycove>, asks: UnboundedSender<QuickAsk>, pressed:
             if quiet {
                 return;
             }
-            // X11: asked as the shortcut's press, which the window manager lets take the focus
-            // from the program in front. Wayland: with the token the portal handed over.
+            // X11: activated as the shortcut press so the WM allows the focus steal. Wayland: portal token.
             match x11 {
                 Some(x11) => global_key::linux::activate_x11(x11),
                 None => window.activate_window(),
@@ -208,23 +193,20 @@ pub struct QuickView {
     root: WeakEntity<Keycove>,
     asks: UnboundedSender<QuickAsk>,
     focus: Option<Focus>,
-    /// The window to hand the focus back to.
+    /// Window to return focus to.
     target: isize,
     search: Entity<InputState>,
     password: Entity<SecureInput>,
     selected: usize,
-    /// The list's scroll, kept on the selected row.
     scroll: gpui::ScrollHandle,
-    /// The rows as last drawn, for the keyboard: each login, the field Enter copies and whether
-    /// it is a login (auto-type types its username and password, else its code).
+    /// Rows as last drawn: login, field Enter copies, and whether it is a login.
     shown: Vec<(ItemId, QuickField, bool)>,
     error: Option<SharedString>,
     busy: bool,
-    /// Set once the window had the focus; only then does losing it close the window.
+    /// Losing focus closes the window only after it had focus once.
     was_active: bool,
-    /// A login just linked to the window's program, to say so.
     linked: Option<ItemId>,
-    /// The window's own focus, for Esc when no field is shown (Touch ID or Hello only, no vault).
+    /// Own focus for Esc when no field is shown (biometric unlock only, no vault).
     keys: gpui::FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -249,7 +231,6 @@ impl QuickView {
                     cx.notify();
                 }
             }),
-            // Clicking anywhere else closes it, as a menu would.
             cx.observe_window_activation(window, |this: &mut Self, window, _| {
                 #[cfg(debug_assertions)]
                 if crate::demo::quiet() {
@@ -265,7 +246,6 @@ impl QuickView {
         if let Some(root) = root.upgrade() {
             subscriptions.push(cx.observe(&root, |_, _, cx| cx.notify()));
         }
-        // 2FA codes count down.
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
@@ -338,10 +318,8 @@ impl QuickView {
         }
     }
 
-    /// Types the login (`field` none: username, Tab, password) or one field into the window the
-    /// shortcut was pressed in: quick search closes, hands that window the focus back, and a
-    /// thread of its own types once it is in front again. A refusal known beforehand shows here
-    /// and the window stays, so the person can still copy; one found later is a toast.
+    /// Auto-types the login (`field` none: username, Tab, password) into the pressed-in window.
+    /// Known refusals show here and keep the window open; later ones become a toast.
     fn type_in(&mut self, id: ItemId, field: Option<QuickField>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(view) = self.view(cx) else {
             return;
@@ -365,7 +343,6 @@ impl QuickView {
         let (done, typed) = oneshot::channel();
         let started = std::thread::Builder::new().name("keycove-autotype".into()).spawn(move || {
             let result = crate::autotype::run(target, &steps);
-            // The secrets are wiped (`Zeroizing`) as soon as they are typed.
             drop(steps);
             let _ = done.send(result);
         });
@@ -456,7 +433,7 @@ impl QuickView {
         let control = modifiers.control || modifiers.platform;
         let moved = match key {
             "down" | "up" | "pagedown" | "pageup" => Some(step(self.selected, self.shown.len(), key, self.page())),
-            // Plain Home and End stay the search field's.
+            // Plain Home/End stay with the search field.
             "home" if control => Some(0),
             "end" if control => Some(self.shown.len() - 1),
             _ => None,
@@ -486,15 +463,14 @@ impl QuickView {
 }
 
 impl QuickView {
-    /// How many rows the list shows at once, for Page Up and Page Down.
+    /// Visible row count, for Page Up/Down.
     fn page(&self) -> usize {
         let height = f32::from(self.scroll.bounds().size.height);
         ((height / f32::from(px(ROW_HEIGHT + ROW_GAP))) as usize).max(1)
     }
 }
 
-/// The row selected after `key` (Down, Up, Page Down, Page Up) from `selected` among `count`
-/// rows, `page` of them in view. Stays on the first and last rows rather than wrapping.
+/// Next selection for Down/Up/Page Down/Page Up. Clamps instead of wrapping.
 fn step(selected: usize, count: usize, key: &str, page: usize) -> usize {
     let last = count.saturating_sub(1);
     match key {
@@ -506,16 +482,15 @@ fn step(selected: usize, count: usize, key: &str, page: usize) -> usize {
     }
 }
 
-/// What Enter does with the selected row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Enter {
-    /// Copies this field, or (none) the suggested one.
+    /// This field, or the suggested one when none.
     Copy(Option<QuickField>),
     Type,
 }
 
-/// Enter alone copies the suggestion, Shift+Enter the username. Where auto-type is supported
-/// Ctrl+Enter types and Alt+Enter copies the 2FA code; elsewhere Ctrl (Cmd) + Enter copies it.
+/// Enter copies the suggestion, Shift+Enter the username. With auto-type, Ctrl+Enter types and
+/// Alt+Enter copies the 2FA code; elsewhere Ctrl (Cmd) + Enter copies it.
 fn enter_action(shift: bool, control: bool, alt: bool, platform: bool, can_type: bool) -> Enter {
     if shift {
         Enter::Copy(Some(QuickField::Username))
@@ -528,7 +503,7 @@ fn enter_action(shift: bool, control: bool, alt: bool, platform: bool, can_type:
     }
 }
 
-/// What auto-type types for a row: a login's username and password (none), else its code.
+/// Auto-type target: username and password for a login (none), else its code.
 fn typed_field(login: bool) -> Option<QuickField> {
     (!login).then_some(QuickField::Code)
 }
@@ -536,19 +511,16 @@ fn typed_field(login: bool) -> Option<QuickField> {
 const ROW_HEIGHT: f32 = 44.;
 const ROW_GAP: f32 = 2.;
 
-/// Demo: as if a field of `id` had just been copied.
 #[cfg(debug_assertions)]
 pub fn demo_pin(id: ItemId, field: QuickField) {
     *LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Last { id, field, at: Instant::now() });
 }
 
-/// The last copy, while it still pins its login.
 fn last() -> Option<(ItemId, QuickField)> {
     let last = LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     last.as_ref().filter(|last| last.at.elapsed() < PINNED_FOR).map(|last| (last.id, last.field))
 }
 
-/// The fields a row offers.
 fn fields(row: &QuickRow) -> Vec<QuickField> {
     let mut fields = Vec::new();
     if row.overview.kind == ItemKind::Login {
@@ -561,7 +533,7 @@ fn fields(row: &QuickRow) -> Vec<QuickField> {
     fields
 }
 
-/// What Enter copies: the field after the one copied last, else the password (or the code).
+/// The field after the last copied one, else the password (or code).
 fn suggested(row: &QuickRow, copied: Option<QuickField>) -> QuickField {
     let offered = fields(row);
     let next = match copied {
@@ -580,7 +552,7 @@ impl Render for QuickView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let body = match self.vault(cx) {
             Vault::Open(view) => {
-                // Unlocked with Touch ID or Hello: the search field takes the keys now.
+                // Unlocked biometrically: the search field takes the keys now.
                 if self.keys.is_focused(window) {
                     self.search.update(cx, |search, cx| search.focus(window, cx));
                 }
@@ -589,8 +561,7 @@ impl Render for QuickView {
             Vault::Locked { password, hello } => self.render_locked(password, hello, cx),
             Vault::Elsewhere => self.render_elsewhere(cx),
         };
-        // The window is see-through: the panel, a rounded pane of glass, floats in it with room
-        // for its shadow.
+        // Transparent window; the glass panel floats in it with room for its shadow.
         div()
             .id("quick-frame")
             .size_full()
@@ -619,7 +590,7 @@ impl QuickView {
     fn render_list(&mut self, view: Entity<VaultView>, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let query = self.search.read(cx).value().to_string();
         let mut rows = view.read(cx).quick_rows(self.focus.as_ref(), &query);
-        // The login copied a moment ago comes first, whatever the window.
+        // The login copied a moment ago comes first.
         let pinned = last().filter(|(id, _)| rows.iter().any(|row| row.id == *id));
         if let Some((id, _)) = pinned
             && let Some(at) = rows.iter().position(|row| row.id == id)
@@ -709,12 +680,11 @@ impl QuickView {
                         line.child(tr!("· {fitting} {fitting|match|matches}", fitting))
                     })
             }))
-            // The results scroll in an area of their own, clipped between a hairline under the
-            // header and the hints row, so a row scrolled half out never runs into either.
+            // Results scroll between a hairline and the hints row so half-scrolled rows never overlap them.
             .child(div().mx(px(18.)).h(px(1.)).flex_shrink_0().bg(theme::ink(0.08)))
             .child(div().id("quick-results").flex_1().min_h_0().overflow_hidden().child(list))
             .child(
-                // Inset, so its line stays clear of the panel's round bottom corners.
+                // Inset to clear the panel's rounded bottom corners.
                 div()
                     .h(px(32.))
                     .mx(px(18.))
@@ -730,7 +700,7 @@ impl QuickView {
                     .when(self.error.is_none(), |footer| {
                         footer
                             .child(hint("↵", t("Copy")))
-                            // Four hints and the pairing button do not fit side by side.
+                            // Four hints plus the pairing button don't fit.
                             .when(!(crate::autotype::SUPPORTED && crowded), |footer| footer.child(hint("⇧↵", t("Username"))))
                             .when(crate::autotype::SUPPORTED, |footer| footer.child(hint("Ctrl ↵", t("Auto-type"))).child(hint("Alt ↵", "2FA")))
                             .when(!crate::autotype::SUPPORTED, |footer| {
@@ -743,7 +713,7 @@ impl QuickView {
             .into_any_element()
     }
 
-    /// A pill 10 px in from the panel's edge, its ends round with the panel's corners.
+    /// Pill 10 px in from the panel edge, concentric with its corners.
     fn render_search(&self, _: &mut Context<Self>) -> AnyElement {
         div()
             .p(px(10.))
@@ -1014,16 +984,13 @@ mod tests {
 
     #[test]
     fn ctrl_enter_types_where_typing_is_supported() {
-        // Windows: Ctrl+Enter types, Alt+Enter copies the code.
         assert_eq!(enter_action(false, true, false, false, true), Enter::Type);
         assert_eq!(enter_action(false, false, true, false, true), Enter::Copy(Some(QuickField::Code)));
         assert_eq!(enter_action(true, true, false, false, true), Enter::Copy(Some(QuickField::Username)));
         assert_eq!(enter_action(false, false, false, false, true), Enter::Copy(None));
-        // Elsewhere nothing types: Ctrl or Cmd + Enter copies the code as before.
         assert_eq!(enter_action(false, true, false, false, false), Enter::Copy(Some(QuickField::Code)));
         assert_eq!(enter_action(false, false, false, true, false), Enter::Copy(Some(QuickField::Code)));
         assert_eq!(enter_action(false, false, true, false, false), Enter::Copy(None));
-        // A login types its username and password; a 2FA-only item its code.
         assert_eq!(typed_field(true), None);
         assert_eq!(typed_field(false), Some(QuickField::Code));
     }
@@ -1037,7 +1004,7 @@ mod tests {
         assert_eq!(step(28, 30, "pagedown", 4), 29);
         assert_eq!(step(13, 30, "pageup", 4), 9);
         assert_eq!(step(2, 30, "pageup", 4), 0);
-        // A list too short to measure still moves a row at a time.
+        // Too short to measure: still moves one row.
         assert_eq!(step(0, 30, "pagedown", 0), 1);
     }
 

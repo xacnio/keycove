@@ -1,5 +1,4 @@
-//! The generator's history and templates: they live in the vault's prefs (synced with it), and
-//! the generator page, which has no hold of the vault, asks for changes through its events.
+//! Generator history and templates, kept in the vault's synced prefs.
 
 use keycove_i18n::{t, tr};
 use super::VaultView;
@@ -8,7 +7,6 @@ use gpui::{Context, Window};
 use keycove_core::SecretString;
 
 impl VaultView {
-    /// Hands the generator page the vault's history, keeping time and templates as they are now.
     pub(super) fn refresh_generator(&mut self, cx: &mut Context<Self>) {
         let Some(vault) = self.vault.as_ref() else {
             return;
@@ -17,8 +15,7 @@ impl VaultView {
         self.generator.update(cx, |generator, cx| generator.show_prefs(history, hours, templates, cx));
     }
 
-    /// Notes a generated password that was used (copied, or saved in an item): it joins the
-    /// history unless that is off.
+    /// Adds a used generated password (copied or saved) to history unless history is off.
     pub(super) fn remember_generated(&mut self, password: Option<&SecretString>, cx: &mut Context<Self>) {
         let (Some(password), Some(vault)) = (password, self.vault.as_mut()) else {
             return;
@@ -33,7 +30,7 @@ impl VaultView {
             self.remember_generated(Some(password), cx);
             return;
         }
-        // "Try a password" asks how many logins use the tried text; nothing changes.
+        // "Try a password" only counts the logins using it.
         if let GeneratorEvent::CountUses(password, run) = event {
             let count = self.vault.as_ref().and_then(|vault| vault.password_use_count(password.expose()).ok());
             if let Some(count) = count {

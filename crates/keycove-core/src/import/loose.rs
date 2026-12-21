@@ -1,6 +1,4 @@
-//! JSON read into a tree whose text is wiped when dropped, for the JSON exports (Bitwarden,
-//! 1Password). `serde_json::Value` would leave every password and note behind in freed memory.
-//! Values move into [`SecretString`]s only as they are kept.
+//! JSON tree that wipes its text on drop. `serde_json::Value` would leave secrets in freed memory.
 
 use crate::SecretString;
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
@@ -18,7 +16,7 @@ pub(super) enum Loose {
 }
 
 impl Loose {
-    /// The JSON text read, `None` when it isn't JSON.
+    /// `None` when it isn't JSON.
     pub(super) fn parse(bytes: &[u8]) -> Option<Loose> {
         serde_json::from_slice(bytes).ok()
     }
@@ -30,7 +28,7 @@ impl Loose {
         }
     }
 
-    /// The entries of an object (empty for anything else).
+    /// Empty for non-objects.
     pub(super) fn entries(&self) -> &[(String, Loose)] {
         match self {
             Loose::Map(entries) => entries,
@@ -42,7 +40,7 @@ impl Loose {
         matches!(self, Loose::Map(_))
     }
 
-    /// Text, trimmed; `None` when empty or not text.
+    /// Trimmed; `None` when empty or not text.
     pub(super) fn str(&self) -> Option<&str> {
         match self {
             Loose::Text(text) => Some(text.trim()).filter(|text| !text.is_empty()),
@@ -50,17 +48,15 @@ impl Loose {
         }
     }
 
-    /// The text under `key`, trimmed, if there is any.
     pub(super) fn text(&self, key: &str) -> Option<&str> {
         self.get(key)?.str()
     }
 
-    /// The text under `key` as a secret.
     pub(super) fn secret(&self, key: &str) -> Option<SecretString> {
         self.text(key).map(SecretString::new)
     }
 
-    /// A scalar as text: numbers and true/false as written. `None` when empty.
+    /// Numbers and booleans as written. `None` when empty.
     pub(super) fn scalar(&self) -> Option<Zeroizing<String>> {
         let text = match self {
             Loose::Text(text) => return self.str().is_some().then(|| Zeroizing::new(text.trim().to_owned())),
@@ -72,7 +68,7 @@ impl Loose {
         Some(Zeroizing::new(text))
     }
 
-    /// A whole number, also when written as text.
+    /// Also accepts numbers written as text.
     pub(super) fn int(&self) -> Option<i64> {
         match self {
             Loose::Int(value) => Some(*value),
@@ -92,7 +88,7 @@ impl Loose {
         }
     }
 
-    /// The list under `key` (empty when there is none).
+    /// Empty when missing.
     pub(super) fn list(&self, key: &str) -> &[Loose] {
         match self.get(key) {
             Some(Loose::List(items)) => items,

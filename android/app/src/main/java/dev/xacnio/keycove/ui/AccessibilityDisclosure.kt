@@ -20,10 +20,8 @@ import dev.xacnio.keycove.Features
 import dev.xacnio.keycove.R
 
 /**
- * The way to Android's accessibility settings (the floating button), with the prominent disclosure
- * Google Play asks for in front of it: what the service reads and why, and an explicit "Agree and
- * continue". Skipped while the service is on (the tap is then for turning it off) and once agreed to
- * the current text ([Features.A11Y_DISCLOSURE_VERSION]). Every way to those settings goes through this.
+ * Entry to the accessibility settings behind Play's prominent disclosure. Skipped while the service
+ * is on or once agreed to ([Features.A11Y_DISCLOSURE_VERSION]). All such entry points go through it.
  */
 @Composable
 fun rememberAccessibilitySetup(): () -> Unit {
@@ -51,7 +49,7 @@ fun rememberAccessibilitySetup(): () -> Unit {
     }
 }
 
-/** The disclosure itself. "Not now" (and back, or a tap outside) only closes it: nothing is opened or saved. */
+/** "Not now", back or tap outside only closes: nothing is opened or saved. */
 @Composable
 fun AccessibilityDisclosureDialog(onAgree: () -> Unit, onDismiss: () -> Unit) {
     GlassAlertDialog(

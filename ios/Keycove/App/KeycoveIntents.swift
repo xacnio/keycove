@@ -1,8 +1,7 @@
 import AppIntents
 import KeycoveCore
 
-// Siri and the Shortcuts app (iOS 16+): lock the vault, make a password without opening the app, or open the app on
-// the generator, a new login or search. Nothing here reads the vault: a shortcut never hands a saved password out.
+// Siri and Shortcuts intents (iOS 16+). None reads the vault: no shortcut hands out a password.
 
 @available(iOS 16.0, *)
 struct LockVaultIntent: AppIntent {
@@ -21,7 +20,7 @@ struct GeneratePasswordIntent: AppIntent {
     static var title: LocalizedStringResource = "intent_generate_title"
     static var description = IntentDescription("intent_generate_text")
 
-    // Literals, as the attribute needs them: the generator's bounds and default (`generatorLimits`).
+    // Must be literals in the attribute; keep in sync with generatorLimits.
     @Parameter(title: "intent_length", default: 20, inclusiveRange: (4, 128))
     var length: Int
 
@@ -34,7 +33,6 @@ struct GeneratePasswordIntent: AppIntent {
     }
 }
 
-/// Opens the app on the generator.
 @available(iOS 16.0, *)
 struct OpenGeneratorIntent: AppIntent {
     static var title: LocalizedStringResource = "intent_open_generator_title"
@@ -47,7 +45,6 @@ struct OpenGeneratorIntent: AppIntent {
     }
 }
 
-/// Opens the app on a new login (after unlocking, when locked).
 @available(iOS 16.0, *)
 struct NewLoginIntent: AppIntent {
     static var title: LocalizedStringResource = "intent_new_login_title"
@@ -60,7 +57,6 @@ struct NewLoginIntent: AppIntent {
     }
 }
 
-/// Opens the app with its search field up.
 @available(iOS 16.0, *)
 struct SearchVaultIntent: AppIntent {
     static var title: LocalizedStringResource = "intent_search_title"

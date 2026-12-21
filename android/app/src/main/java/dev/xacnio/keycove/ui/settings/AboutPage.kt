@@ -40,7 +40,7 @@ import dev.xacnio.keycove.ui.TextLift
 import dev.xacnio.keycove.ui.CardShape
 import dev.xacnio.keycove.ui.glass
 
-/** Who makes Keycove and where to find it. The same on iOS (`AppInfo` in `AboutSettings.swift`). */
+/** Mirrors iOS `AppInfo` (AboutSettings.swift). */
 object AppInfo {
     const val DEVELOPER = "Alperen Çetin"
     const val HANDLE = "xacnio"
@@ -50,7 +50,6 @@ object AppInfo {
     const val COPYRIGHT = "© 2026 Alperen Çetin"
 }
 
-/** Settings › About Keycove: the app, its developer, links, and the facts a bug report needs. */
 @Composable
 internal fun ColumnScope.AboutPage(onOpenSource: () -> Unit) {
     val context = LocalContext.current
@@ -121,7 +120,7 @@ private fun FactRow(title: String, value: String, icon: androidx.compose.ui.grap
     }
 }
 
-/** One open-source project inside the app, from `assets/open_source.json` (shared with the iPhone app). */
+/** An entry of `assets/open_source.json`, shared with iOS. */
 internal data class OpenSourceProject(val group: String, val name: String, val detail: String, val url: String, val license: String)
 
 private fun loadOpenSource(context: android.content.Context): List<OpenSourceProject> = runCatching {
@@ -132,7 +131,6 @@ private fun loadOpenSource(context: android.content.Context): List<OpenSourcePro
     }
 }.getOrDefault(emptyList())
 
-/** Settings › About › Open-source licenses: every project Keycove is built on, its license, and a link to it. */
 @Composable
 internal fun ColumnScope.OpenSourcePage() {
     val context = LocalContext.current

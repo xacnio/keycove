@@ -6,7 +6,7 @@ fn s(text: &str) -> Option<SecretString> {
     Some(SecretString::new(text))
 }
 
-/// Saves the form of an item unchanged but for `edit`, as an editor would.
+/// Saves the form unchanged but for `edit`.
 fn edit(overview: &Overview, details: &Details, change: impl FnOnce(&mut ItemForm)) -> (Overview, Details) {
     let mut form = form_of(overview, details);
     change(&mut form);
@@ -33,7 +33,7 @@ fn an_imported_identity_keeps_what_the_form_does_not_show() {
     unknown(&mut details.extra);
     details.files.push(Attachment { id: "0".repeat(32), name: "scan.pdf".into(), size: 3, added_at: 1 });
 
-    // A form that never shows the birth date or ID number (the desktop's) changes the e-mail.
+    // A form without birth date or ID number fields changes the e-mail.
     let (after, kept) = edit(&overview, &details, |form| form.identity.email = " ada@lovelace.org ".into());
     let identity = kept.identity.as_ref().unwrap();
     assert_eq!(identity.email.as_ref().unwrap().expose(), "ada@lovelace.org");
@@ -52,7 +52,7 @@ fn a_card_keeps_its_extra_and_unknown_values() {
     let overview = Overview::new(ItemKind::Card, "Bonus");
     let mut card = Card { number: s("4111 1111 1111 1111"), expiry: s("08/29"), cvv: s("123"), ..Card::default() };
     unknown(&mut card.extra);
-    // Values and a username a card's form has no field for (an import put them there).
+    // Values and a username the card form has no field for (from an import).
     let mut details = Details { card: Some(card), username: s("imported"), ..Details::default() };
     details.values.insert("loyalty".into(), SecretString::new("A-17"));
     let (after, kept) = edit(&overview, &details, |form| form.card.holder = "ADA LOVELACE".into());

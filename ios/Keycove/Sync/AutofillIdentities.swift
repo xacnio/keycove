@@ -1,23 +1,15 @@
 import AuthenticationServices
 import KeycoveCore
 
-/// Tells the system which logins, passkeys (iOS 17) and one-time codes (iOS 18) Keycove can fill, so they are suggested above the keyboard
-/// (`ASCredentialIdentityStore`). Only the site, the username and a passkey's public ids go there, never a password, a key
-/// or a code; the extension asks for Face ID before it fills.
-///
-/// Call `refresh()` whenever the session's item list changes (`Session.reload`) and `clear()` when the vault is removed
-/// from the phone.
+/// Registers fillable logins, passkeys (iOS 17) and codes (iOS 18) with ASCredentialIdentityStore.
+/// Only site, username and passkey public ids go there; the extension asks for Face ID before filling.
 @MainActor
 enum AutofillIdentities {
     private static var pending: Task<Void, Never>?
 
-    /// Replaces the identities by what the library lists (`autofillIdentities`: never a trashed or archived item, nor one
-    /// in a locked protected section; web addresses only, one per site and item). Debounced: a burst of changes writes once.
-    ///
-    /// A locked vault lists nothing (the library throws): that must not wipe what is stored, so it is ignored. The
-    /// identities stay until the next unlocked change (or `clear()`).
+    /// Debounced. A locked vault makes the core throw; ignored so stored identities aren't wiped.
     static func refresh() {
-        // Read now, while the vault is open (it may lock before the write below).
+        // Read now: the vault may lock before the write.
         guard let found = try? KeycoveCore.autofillIdentities() else { return }
         pending?.cancel()
         pending = Task {
@@ -74,34 +66,30 @@ enum AutofillIdentities {
         )
     }
 
-    /// Removes every suggestion (the vault was removed from this phone).
     static func clear() {
         pending?.cancel()
         Task { _ = try? await ASCredentialIdentityStore.shared.removeAllCredentialIdentities() }
     }
 }
 
-/// "Set up" for AutoFill, the same from the first-run screen and the AutoFill settings page. iOS 18 asks in a system sheet
-/// right here (the app only, never an extension); when that is declined or fails, iOS 17 opens the Settings app at the
-/// AutoFill providers; before iOS 17 (or when that fails too) it opens Keycove's page there and the caller shows the steps.
+/// AutoFill setup. iOS 18 asks in a system sheet (app only, never an extension); otherwise iOS 17 opens
+/// Settings at the providers; before iOS 17 it opens Keycove's Settings page and the caller shows steps.
 @MainActor
 enum AutofillSetup {
     enum Outcome {
-        /// Keycove is now the (or an) AutoFill provider.
         case on
-        /// The Settings app opened at the AutoFill providers.
         case settingsOpened
-        /// Keycove's page in the Settings app opened: show the steps.
+        /// Keycove's Settings page opened: show the steps.
         case steps
     }
 
     static func turnOn() async -> Outcome {
         if #available(iOS 18.0, *) {
             let accepted = await ASSettingsHelper.requestToTurnOnCredentialProviderExtension()
-            // Read back from the store; a yes counts even if the store has not caught up yet.
+            // A yes counts even if the store hasn't caught up.
             let enabled = await prefAutofillEnabled()
             if accepted || enabled {
-                // The identities were never written while AutoFill was off.
+                // Identities aren't written while AutoFill is off.
                 AutofillIdentities.refresh()
                 return .on
             }
@@ -111,7 +99,6 @@ enum AutofillSetup {
                 try await ASSettingsHelper.openCredentialProviderAppSettings()
                 return .settingsOpened
             } catch {
-                // Falls through to Keycove's page.
             }
         }
         prefOpenAppSettings()

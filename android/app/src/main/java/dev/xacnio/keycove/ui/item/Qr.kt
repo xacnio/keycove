@@ -22,7 +22,7 @@ import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import dev.xacnio.keycove.R
 import dev.xacnio.keycove.ui.Palette
 
-/** [text] as a QR code, dark on white so any camera reads it. */
+/** Dark on white so any camera reads it. */
 @Composable
 internal fun QrCode(text: String, modifier: Modifier = Modifier) {
     val matrix = remember(text) {
@@ -52,7 +52,7 @@ internal fun QrCode(text: String, modifier: Modifier = Modifier) {
         for (y in 0 until matrix.height) {
             for (x in 0 until matrix.width) {
                 if (matrix[x, y]) {
-                    // A hair larger, so no seams show between modules.
+                    // Slightly oversized to hide seams between modules.
                     drawRect(Color.Black, Offset(x * cell, y * cell), Size(cell + 0.6f, cell + 0.6f))
                 }
             }

@@ -3,11 +3,8 @@ import UIKit
 import UniformTypeIdentifiers
 import KeycoveCore
 
-/// "Add to Keycove" in the share sheet: saves the page (or text) being shared as a login. It works on every iOS version the
-/// app supports, next to the system's own save prompt of the AutoFill extension (iOS 26.2 and later).
-///
-/// The vault is in this process's own copy of the Rust library: it starts locked, so saving asks for Face ID / Touch ID (or the
-/// master password) first, and the vault is locked again when the sheet goes away.
+/// "Add to Keycove": saves the shared page or text as a login, on every supported iOS.
+/// Runs its own copy of the Rust vault: starts locked, asks to unlock, locks again on dismiss.
 final class ShareViewController: UIViewController {
     private var model: ShareModel?
 
@@ -42,7 +39,7 @@ final class ShareViewController: UIViewController {
         }
     }
 
-    /// The sheet went away (also when the system dismissed it): lock whatever was open.
+    /// Also on system dismissal: lock whatever was open.
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         KeycoveCore.lock()
@@ -60,8 +57,7 @@ final class ShareViewController: UIViewController {
 
     // MARK: Reading what was shared
 
-    /// The shared items as one `SharedContent`: links (Safari gives the page's address as a URL), text, and the page title
-    /// (in the item's `attributedTitle`, or its `attributedContentText`).
+    /// Safari gives the page address as a URL; the title is in attributedTitle or attributedContentText.
     private static func read(_ inputItems: [Any]) async -> SharedContent {
         var urls: [String] = []
         var texts: [String] = []

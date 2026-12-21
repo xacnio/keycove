@@ -1,6 +1,4 @@
-//! Settings › Security › Screenshot protection: on, or off for a while after the master password
-//! or Windows Hello confirms it (`crate::capture`). Windows only: elsewhere the windows are not
-//! kept out of capture.
+//! Screenshot protection settings (`crate::capture`). Windows only.
 
 use keycove_i18n::{t, tr};
 use super::VaultView;
@@ -16,13 +14,11 @@ use crate::theme::rgb;
 use crate::theme::px;
 
 pub(super) struct State {
-    /// The Off choice waiting for the person to confirm it.
     pending: Option<Choice>,
     password: Entity<SecureInput>,
     message: Option<SharedString>,
-    /// Windows Hello can confirm (read when the choice was made: it reads files).
+    /// Hello availability, read when the choice is made (it touches files).
     hello: bool,
-    /// Waiting for Windows Hello's answer.
     busy: bool,
 }
 
@@ -49,8 +45,7 @@ impl State {
 }
 
 impl VaultView {
-    /// Opens the kept allowance again with the vault (before a window of the vault's opens), and
-    /// puts the windows in line when that changed something.
+    /// Reloads the kept allowance before a vault window opens; reapplies it when it changed.
     pub(super) fn refresh_capture(&mut self, cx: &mut Context<Self>) {
         if let Some(vault) = self.vault.as_ref()
             && capture::load(vault)
@@ -59,7 +54,7 @@ impl VaultView {
         }
     }
 
-    /// Once a second: a timed allowance that ran out puts the protection back on every window.
+    /// Once a second: an expired timed allowance turns protection back on.
     pub(super) fn capture_tick(&mut self, cx: &mut Context<Self>) {
         if capture::expire() {
             capture::reapply(cx);
@@ -70,7 +65,7 @@ impl VaultView {
         let state = &mut self.capture;
         state.message = None;
         state.password.update(cx, |field, _| field.clear());
-        // Back on needs nothing; the same choice again changes nothing.
+        // Turning it on needs no confirmation.
         if choice == Choice::On || choice == Choice::of(capture::state()) {
             state.pending = None;
             if choice == Choice::On {
@@ -120,7 +115,7 @@ impl VaultView {
             return;
         }
         let typed = self.capture.password.update(cx, |field, _| field.take_typed());
-        // The typed text, then the field's old reading of the same keys (see `secure_input::Typed`).
+        // Typed text, then the field's legacy key reading (see `secure_input::Typed`).
         let verified = std::iter::once(&typed.text)
             .chain(typed.legacy.as_ref())
             .try_fold(false, |found, text| Ok::<_, keycove_core::Error>(found || vault.verify_password_opt(text, secret_key.as_ref())?));
@@ -138,7 +133,6 @@ impl VaultView {
         cx.notify();
     }
 
-    /// Windows Hello confirms: it opens this vault's key only for the person at the computer.
     fn confirm_capture_with_hello(&mut self, cx: &mut Context<Self>) {
         let (Some(choice), Some(vault)) = (self.capture.pending, self.vault.as_ref()) else {
             return;
@@ -154,7 +148,7 @@ impl VaultView {
             let result = cx.background_executor().spawn(async move { crate::hello::unlock(crate::hello::Slot::Vault, vault_id) }).await;
             let _ = this.update(cx, |this, cx| {
                 this.capture.busy = false;
-                // Gone back meanwhile, or another choice made.
+                // Cancelled, or another choice made meanwhile.
                 if this.capture.pending != Some(choice) {
                     cx.notify();
                     return;
@@ -171,8 +165,7 @@ impl VaultView {
         .detach();
     }
 
-    /// Development: Settings › Security scrolled to the protection: `capture` on, `capture-off`
-    /// off for 15 minutes (as if confirmed), `capture-confirm` waiting for the password.
+    /// Debug: `capture` on, `capture-off` off for 15 min, `capture-confirm` awaiting the password.
     #[cfg(debug_assertions)]
     pub(super) fn demo_capture(&mut self, page: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.set_category(super::Category::Settings, cx);

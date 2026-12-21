@@ -2,28 +2,21 @@ import AuthenticationServices
 import SwiftUI
 import KeycoveCore
 
-/// What the AutoFill screen is for.
 enum AutofillTarget {
-    /// The person picks a login for these sites (`ASCredentialServiceIdentifier` hosts, or whole addresses when the system
-    /// gives them; empty = any).
+    /// ASCredentialServiceIdentifier hosts, or full URLs when given; empty = any.
     case list(domains: [String])
-    /// The system asks for one login by its record identifier (the item id): unlock, then fill it. Also a passkey sign-in,
-    /// a passkey registration or a one-time code the system asked for by record: unlock, then `pick` does the work.
+    /// By record identifier (item id). Also passkey sign-in/registration and codes requested by record.
     case record(String)
-    /// A passkey sign-in for `rpId` (`allowed`: the credential ids the site accepts; empty = any): the passkeys for it, then the
-    /// logins for the sites, as for `list`.
+    /// `allowed`: credential ids the site accepts; empty = any. Passkeys first, then logins.
     case passkeys(rpId: String, domains: [String], allowed: [Data])
-    /// A one-time code field (iOS 18): the logins and authenticators with a code for these sites.
+    /// iOS 18 one-time code field.
     case codes(domains: [String])
-    /// "AutoFill › Passwords" in any text field's menu (iOS 18): every login; the person picks one, then what of it goes
-    /// into the field (its username, password or current one-time code).
+    /// iOS 18 "AutoFill › Passwords" in any text field: pick a login, then which value to insert.
     case insert
 }
 
-/// What can go into the field from the login picked for "AutoFill › Passwords" (`AutofillTarget.insert`), when it holds
-/// more than one of them.
+/// Values offered from the login picked for `.insert` when it holds more than one.
 struct TextChoice {
-    /// The login's item id.
     let id: String
     let title: String
     let options: [TextOption]
@@ -34,20 +27,17 @@ struct TextOption: Identifiable {
 
     let part: Part
     let label: String
-    /// The username or password; nil for the one-time code, which is read again as it goes in (it changes every 30 seconds
-    /// or so, and the person may take a moment to choose).
+    /// Nil for the one-time code, read again on insert since it changes every ~30 s.
     let text: String?
 
     var id: Part { part }
 }
 
-/// The state behind the AutoFill sheet: unlock (Face ID / Touch ID, else the master password), then the logins for the site.
-/// The extension is light on purpose (about 120 MB of memory): no backdrop, no pictures, nothing of the app's own UI.
+/// Kept light on purpose (about 120 MB of memory): no backdrop, pictures or app UI.
 @MainActor
 final class AutofillModel: ObservableObject {
     enum Phase {
         case starting
-        /// No vault on this iPhone yet.
         case missing
         case locked
         case unlocked
@@ -63,21 +53,15 @@ final class AutofillModel: ObservableObject {
     @Published private(set) var everything: [Item] = []
     @Published private(set) var canUseBiometrics = false
     @Published private(set) var needsSecretKey = false
-    /// The passkeys for the site, for a passkey sign-in.
     @Published private(set) var passkeys: [PasskeyEntry] = []
-    /// The login picked for "AutoFill › Passwords" and what of it can go in, while the person chooses.
     @Published var textChoice: TextChoice?
-    /// The login picked for "AutoFill › Passwords" holds nothing to put in the field.
     @Published var nothingToInsert = false
 
     let target: AutofillTarget
-    /// What the unlock screen says, instead of "Unlock to fill <site>".
+    /// Replaces "Unlock to fill <site>".
     let heading: String?
-    /// The login chosen (its item id).
     private let pick: (String) -> Void
-    /// The passkey chosen, for a passkey sign-in.
     private let pickPasskey: (PasskeyEntry) -> Void
-    /// Puts the text chosen into the field, for "AutoFill › Passwords".
     private let insert: (String) -> Void
     private let cancel: () -> Void
 
@@ -97,7 +81,7 @@ final class AutofillModel: ObservableObject {
         self.cancel = cancel
     }
 
-    /// What the person sees as the place: the first site's host, or a general word.
+    /// The first site's host, or a general word.
     var place: String {
         switch target {
         case .list(let domains), .codes(let domains):
@@ -113,14 +97,12 @@ final class AutofillModel: ObservableObject {
         return L("ios_autofill_any_site")
     }
 
-    /// The sheet's title.
     var title: String {
         if isCodes { return L("otp_fill_title") }
         if isInsert { return L("ios_insert_title") }
         return L("fill_with_keycove")
     }
 
-    /// What the list says when there is nothing in it.
     var emptyText: String {
         if isCodes { return L("otp_none", place) }
         if isInsert { return L("ios_insert_no_logins") }
@@ -154,8 +136,7 @@ final class AutofillModel: ObservableObject {
 
     func choose(_ passkey: PasskeyEntry) { pickPasskey(passkey) }
 
-    /// The logins to show: what matches the site, or what the search finds among all of them. The library searches as every
-    /// list does (each word somewhere, accents and Turkish i's folded), in one call for the whole list.
+    /// Site matches, or search results over all logins (one library call for the whole list).
     var shown: [Item] {
         let text = query.trimmingCharacters(in: .whitespaces)
         if text.isEmpty { return matches.isEmpty ? everything : matches }
@@ -163,13 +144,12 @@ final class AutofillModel: ObservableObject {
         return everything.filter { kept.contains($0.id) }
     }
 
-    /// Matches were found for the site (otherwise the list is every login, under a hint).
+    /// Otherwise the list is every login, under a hint.
     var hasMatches: Bool { !matches.isEmpty }
 
     // MARK: Text for any field
 
-    /// What of the login picked can go into the field: its username, its password, its one-time code when it has one. The
-    /// secrets are read now, for this login only. One goes in at once; more are offered to choose from.
+    /// Secrets are read now, for this login only. A single option goes in at once.
     private func offerText(_ item: Item) {
         guard let found = try? KeycoveCore.credentials(id: item.id, markUsed: true) else {
             nothingToInsert = true
@@ -192,8 +172,7 @@ final class AutofillModel: ObservableObject {
         }
     }
 
-    /// Puts what was chosen into the field: the login's username or password as read when it was picked, or its one-time
-    /// code as it is now.
+    /// The code is read fresh; username and password as read at pick time.
     func put(_ option: TextOption, from id: String) {
         textChoice = nil
         if let text = option.text {
@@ -279,7 +258,7 @@ final class AutofillModel: ObservableObject {
             matches = Self.logins(on: domains)
             phase = .unlocked
         case .passkeys(let rpId, let domains, let allowed):
-            // The library keeps only the passkeys the site accepts (`allowed`; empty = any), newest use first.
+            // The library filters by `allowed` (empty = any), newest use first.
             passkeys = (try? KeycoveCore.findPasskeys(rpId: rpId, allowed: allowed)) ?? []
             everything = Self.logins()
             matches = Self.logins(on: domains)
@@ -290,21 +269,20 @@ final class AutofillModel: ObservableObject {
             matches = pages.isEmpty ? [] : (try? KeycoveCore.findOneTimeCodesOn(pages: pages, packageName: nil)) ?? []
             phase = .unlocked
         case .insert:
-            // Any text field, so no site to match: every login, A–Z, and the search.
+            // Any text field: no site, so every login A–Z.
             everything = Self.logins()
             phase = .unlocked
         }
     }
 
-    /// The logins for any of the sites, ranked together by the library (each fits by its closest site).
+    /// Ranked together; each login fits by its closest site.
     private static func logins(on domains: [String]) -> [Item] {
         let pages = Self.pages(of: domains)
         guard !pages.isEmpty else { return [] }
         return (try? KeycoveCore.findLoginsOn(pages: pages, packageName: nil)) ?? []
     }
 
-    /// The sites as the library reads an address (`scheme://host` or the bare host; nothing for text that is no site),
-    /// each once.
+    /// scheme://host or bare host; non-sites dropped; deduplicated.
     private static func pages(of domains: [String]) -> [String] {
         var pages: [String] = []
         for domain in domains {
@@ -313,7 +291,7 @@ final class AutofillModel: ObservableObject {
         return pages
     }
 
-    /// Every login (never the archived or trashed ones), A–Z.
+    /// Excludes archived and trashed; A–Z.
     private static func logins() -> [Item] {
         let filter = ListFilter(category: "kind:login", query: "", sort: "name", cardFilter: "all", limit: nil)
         return (try? KeycoveCore.listItems(filter: filter)) ?? []

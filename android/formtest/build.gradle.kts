@@ -1,4 +1,4 @@
-// A sign-in form to try the autofill service and the floating button on. Never shipped.
+// Sign-in form for testing autofill. Never shipped.
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")

@@ -16,15 +16,13 @@ struct KeycoveApp: App {
         LegacyAppearance.apply()
         SearchFieldLook.apply()
         Session.shared.start()
-        // The backdrop and its frost for the whole screen, drawn before the first screen asks.
         BackdropArt.shared.prepare(UIScreen.main.bounds.size)
     }
 
     var body: some Scene {
         WindowGroup {
             RootView()
-                // Drawn again from the top when the theme changes: the fixed colours (`Palette`) are read as the views
-                // are drawn. The router keeps where the person is.
+                // Redrawn on theme change: Palette colours are read at draw time. The router keeps its place.
                 .id(look.light)
                 .environmentObject(session)
                 .environmentObject(look)
@@ -35,23 +33,18 @@ struct KeycoveApp: App {
                 .background(SystemSchemeReader())
                 .font(.kcBody)
                 .modifier(ToastHost())
-                // In the app switcher, and while the system's own prompts are up, nothing of the vault shows.
-                // Nor while the screen is recorded or mirrored, unless screen recording protection is off for now
-                // (only ever with the vault open; the app switcher's cover always stays).
+                // App switcher, system prompts and screen capture (unless allowed) hide the vault.
                 .overlay { if phase != .active || capture.covers { PrivacyCover().ignoresSafeArea() } }
                 .onOpenURL { url in quick.handle(url: url) }
                 .onContinueUserActivity(CSSearchableItemActionType) { activity in
                     if let id = SpotlightIndex.itemID(of: activity) { quick.open(item: id) }
                 }
-                // A Control Center button's intent run inside the app leaves its place in the App Group.
+                // Control Center intents run in-process leave their place in the App Group.
                 .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
                     quick.takeHandoff()
                 }
-                // The icon's menu follows the profiles (added, removed, renamed, switched): told as the list changes,
-                // and once as it is first watched.
                 .onReceive(ProfileList.shared.$all) { all in QuickActions.publishShortcutItems(profiles: all) }
-                // A place asked by the icon's menu, a widget or Shortcuts: gone to once the vault is open (after the
-                // stack has reset for the unlock).
+                // Deferred until the vault is open and the stack has reset after unlock.
                 .onReceive(quick.$pending.combineLatest(session.$state)) { place, state in
                     guard place != nil, state == .unlocked else { return }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { quick.perform(with: router) }
@@ -60,7 +53,6 @@ struct KeycoveApp: App {
                     switch new {
                     case .background:
                         session.didLeave()
-                        // Ready for the next long press (and in the phone's language, if it changed).
                         QuickActions.publishShortcutItems()
                     case .active:
                         session.refresh()
@@ -69,10 +61,9 @@ struct KeycoveApp: App {
                         break
                     }
                 }
-                // Any touch counts as use: the idle lock starts again.
                 .background(TouchWatch { session.touch() })
                 .onChangeCompat(of: session.state) { _, _ in router.popToRoot() }
-                // Before the first frame back: a vault left too long locks before it can show.
+                // Before the first frame: an expired vault locks before it can show.
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
                     session.willReturn()
                 }

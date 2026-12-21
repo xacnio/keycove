@@ -1,22 +1,18 @@
-//! Gives keycove.exe its icon on Windows, and embeds the app icons the person can switch to
-//! (`assets/app-icons`, drawn by `scripts/icongen`): their .ico files as resources for the window
-//! and the tray, their pictures for the app itself, listed in `$OUT_DIR/app_icons.rs`. It also notes
-//! which commit and day the build is from, for the About page.
+//! Embeds the exe icon, switchable app icons (`assets/app-icons`) and build info for About.
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
-/// Resource ids of the app icons start here; 1 is the exe's own icon.
+/// 1 is the exe's own icon.
 const FIRST_RESOURCE: u16 = 101;
 
-/// The commit this build is from, or "unknown" outside a git checkout.
 fn git(root: &std::path::Path, args: &[&str]) -> Option<String> {
     let output = std::process::Command::new("git").args(args).current_dir(root).output().ok()?;
     let text = String::from_utf8(output.stdout).ok()?;
     (output.status.success() && !text.trim().is_empty()).then(|| text.trim().to_owned())
 }
 
-/// A day of the Gregorian calendar (UTC) from days since 1970-01-01.
+/// UTC date from days since 1970-01-01.
 fn civil_date(days: i64) -> String {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
@@ -31,7 +27,7 @@ fn civil_date(days: i64) -> String {
 }
 
 fn note_build(root: &std::path::Path) {
-    // A new commit (or a checkout) changes the log of HEAD; that is when this has to run again.
+    // HEAD's reflog changes on commit or checkout; rerun then.
     if let Some(dir) = git(root, &["rev-parse", "--absolute-git-dir"]) {
         let log = PathBuf::from(dir).join("logs/HEAD");
         if log.exists() {

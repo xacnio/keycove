@@ -16,7 +16,6 @@ use keycove_core::settings as core_settings;
 use keycove_core::import::{self, Imported, Locked, OpenError};
 use std::path::PathBuf;
 
-/// The settings page's subcategories, in the order its menu lists them.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Section {
     General,
@@ -103,42 +102,33 @@ impl Section {
 
 pub(super) struct State {
     pub(super) section: Section,
-    /// About › Credits shows every package, not just the credits.
+    /// About > Credits shows every package, not just the credits.
     pub(super) credits_open: bool,
-    /// Where the long list of packages is scrolled, for its bar.
     pub(super) credits_scroll: gpui::UniformListScrollHandle,
     import: Option<Preview>,
     import_error: Option<SharedString>,
-    /// The file that was just imported, how many items it gave, and whether it was plaintext (then
-    /// it is offered for shredding).
+    /// Last import: file, item count, and whether it was plaintext (offered for shredding).
     imported_from: Option<(PathBuf, usize, bool)>,
-    /// An encrypted export (Kaspersky backup, protected Bitwarden export, KeePass database)
-    /// waiting for its password.
+    /// Encrypted export (Kaspersky, protected Bitwarden, KeePass) waiting for its password.
     locked: Option<(PathBuf, Locked)>,
-    /// The file's password. Taken out (and so wiped) as soon as it is used.
+    /// Taken out (and wiped) as soon as it is used.
     locked_password: Entity<SecureInput>,
-    /// The file is being opened on a background thread.
     locked_busy: bool,
-    /// A picked file being read on a background thread (a large export, a KeePass database).
     reading: Option<PathBuf>,
-    /// The select whose list is open (see `select.rs`), and the one a press outside just closed.
+    /// Select with an open list (see `select.rs`), and the one an outside press just closed.
     pub(super) select_open: Option<&'static str>,
     pub(super) select_closed: Option<(&'static str, std::time::Instant)>,
-    /// Where the open select's list is scrolled, and whether it was just opened (it then scrolls
-    /// to the choice in force).
+    /// Open select's scroll, and whether it was just opened (then scrolls to the current choice).
     pub(super) select_scroll: gpui::ScrollHandle,
     pub(super) select_reveal: std::cell::Cell<bool>,
     current: Entity<SecureInput>,
     new: Entity<SecureInput>,
     confirm: Entity<SecureInput>,
     password_message: Option<(SharedString, bool)>,
-    /// The cost of guessing the master password, as chosen (an index into the levels; none until
-    /// one is picked) and the
-    /// password asked before it is applied.
+    /// Chosen KDF cost (index into the levels; `None` until picked), applied after the password.
     pub(super) strength_level: Option<usize>,
     pub(super) strength_password: Entity<SecureInput>,
     pub(super) strength_message: Option<(SharedString, bool)>,
-    /// `None` until the system has answered.
     pub(super) hello_available: Option<bool>,
     hello_enabled: bool,
     pub(super) scroll: gpui::ScrollHandle,
@@ -149,13 +139,9 @@ pub(super) struct State {
     /// Read from the registry once; the registry is the truth.
     autostart: bool,
     autostart_error: Option<SharedString>,
-    /// Takes the key press while a new quick search shortcut is being recorded.
     pub(super) shortcut_focus: gpui::FocusHandle,
     pub(super) recording: bool,
     pub(super) shortcut_error: Option<SharedString>,
-    /// Where the background picture's blur and veil sliders were last drawn, for a click to
-    /// find its level.
-    /// The master password asked before the Secret Key is shown, and what went wrong.
     pub(super) kit_password: Entity<SecureInput>,
     pub(super) kit_message: Option<SharedString>,
     pub(super) blur_track: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
@@ -224,7 +210,7 @@ impl State {
         }));
         VaultView::watch_system_keys(cx);
         let shortcut_focus = cx.focus_handle();
-        // Clicking elsewhere while recording gives the old shortcut back.
+        // Clicking elsewhere while recording restores the old shortcut.
         subscriptions.push(cx.on_blur(&shortcut_focus, window, |this: &mut VaultView, _, cx| this.stop_recording(cx)));
         (
             Self {
@@ -269,7 +255,6 @@ impl State {
         )
     }
 
-    /// Forgets anything read from an export.
     pub(super) fn clear(&mut self, cx: &mut Context<VaultView>) {
         self.import = None;
         self.import_error = None;
@@ -300,8 +285,7 @@ impl VaultView {
         cx.notify();
     }
 
-    /// Adds or removes a site from the ones where the browser never offers to save. The list is
-    /// the vault's (`UnlockedVault::set_never_save`), so it syncs with the items.
+    /// The never-save list is the vault's (`UnlockedVault::set_never_save`), so it syncs.
     pub(super) fn set_never_save(&mut self, domain: &str, on: bool, cx: &mut Context<Self>) {
         let Some(vault) = self.vault.as_mut() else {
             return;
@@ -312,10 +296,8 @@ impl VaultView {
         cx.notify();
     }
 
-    /// The never-save list an older Keycove kept on this device (sealed beside the settings) goes
-    /// into the vault, once: sites the vault already has a say on stay as they are there
-    /// (`UnlockedVault::import_never_save`). Then the device's copy is emptied, which deletes its
-    /// file. On failure it stays for the next unlock.
+    /// One-time move of the legacy device-local never-save list into the vault (vault entries
+    /// win). The device copy is then emptied; on failure it stays for the next unlock.
     pub(super) fn move_never_save_into_vault(&mut self, cx: &mut Context<Self>) {
         if self.settings.never_save.is_empty() {
             return;
@@ -328,7 +310,6 @@ impl VaultView {
         }
     }
 
-    /// Asks the system once whether Hello can be used here.
     pub(super) fn check_hello(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let available = cx.background_executor().spawn(async { crate::hello::available() }).await;
@@ -343,8 +324,8 @@ impl VaultView {
     fn toggle_hello(&mut self, cx: &mut Context<Self>) {
         crate::motion::flipped();
         let page = &mut self.settings_page;
-        // The system's dialog closes on Enter, and that key can land on this toggle, still focused:
-        // a toggle right after the dialog answered is that key, not a choice.
+        // The system dialog closes on Enter, which can land on this still-focused toggle: ignore a
+        // toggle right after the dialog answered.
         if page.hello_busy || page.hello_answered.is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(1200)) {
             return;
         }
@@ -414,14 +395,14 @@ impl VaultView {
         page.locked_password.update(cx, |field, _| field.clear());
         page.reading = Some(path.clone());
         cx.notify();
-        // The format is told by the content; an encrypted file asks for its password before
-        // anything in it is read. Read off the window's thread: an export can be large.
+        // Format is detected from content; encrypted files ask for a password first. Read off the
+        // UI thread: exports can be large.
         cx.spawn(async move |this, cx| {
             let file = path.clone();
             let result = cx.background_executor().spawn(async move { import::read_path(&file, None) }).await;
             let _ = this.update(cx, |this, cx| {
                 let page = &mut this.settings_page;
-                // Another file was picked meanwhile: drop what was read.
+                // Another file picked meanwhile: drop the result.
                 if page.reading.as_ref() != Some(&path) {
                     return;
                 }
@@ -450,8 +431,8 @@ impl VaultView {
         });
     }
 
-    /// Opens the waiting encrypted file with the password typed in. The password leaves the field
-    /// here and is wiped when the background read is done with it; a failure never names a value.
+    /// The password leaves the field here and is wiped after the background read. Errors never
+    /// include a value.
     fn open_locked(&mut self, cx: &mut Context<Self>) {
         let page = &mut self.settings_page;
         if page.locked_busy {
@@ -483,7 +464,7 @@ impl VaultView {
                 let page = &mut this.settings_page;
                 page.locked_busy = false;
                 cx.notify();
-                // Gone back or picked another file meanwhile: drop what was read.
+                // Cancelled or another file picked meanwhile: drop the result.
                 if page.locked.as_ref().map(|(waiting, _)| waiting) != Some(&path) {
                     return;
                 }
@@ -551,7 +532,7 @@ impl VaultView {
         };
         match vault.add_many(items) {
             Ok(ids) => {
-                // The files go into their items once those exist.
+                // Attachments are added once their items exist.
                 let mut failed = 0usize;
                 for file in imported.attachments {
                     let Some(at) = kept.iter().position(|index| *index == file.item) else {
@@ -577,7 +558,7 @@ impl VaultView {
         let Some((path, ..)) = self.settings_page.imported_from.take() else {
             return;
         };
-        // Overwritten with zeros, then removed (`keycove_core::files::shred`, as on the phones).
+        // Zero-filled, then removed (`files::shred`, as on the phones).
         match keycove_core::files::shred(&path) {
             Ok(()) => self.notify_toast(t("Export file deleted"), cx),
             Err(error) => self.notify_toast(tr!("Couldn’t delete: {error}", error), cx),
@@ -587,8 +568,7 @@ impl VaultView {
     pub(super) fn change_password(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         let page = &self.settings_page;
         let (current, new, confirm) = (page.current.read(cx), page.new.read(cx), page.confirm.read(cx));
-        // The rule every app asks (`keycove_core::strength`); a password-only vault's must not
-        // be weak either. Changing checks it again.
+        // Shared rule (`keycove_core::strength`); a password-only vault's must not be weak either.
         let password_only = self.vault.as_ref().is_some_and(|vault| !vault.needs_secret_key());
         let message = if current.is_empty() {
             Some(t("Enter your current password.").to_owned())
@@ -635,7 +615,6 @@ impl VaultView {
         let current = self.settings_page.section;
         let sections: Vec<AnyElement> = match current {
             Section::Security => [
-                // Unlocking: a warning first when it applies, then locking and biometrics.
                 self.render_older_vault(cx),
                 Some(self.render_security(cx)),
                 self.render_hello(cx),
@@ -707,7 +686,7 @@ impl VaultView {
                     .children(Section::ALL.map(entry)),
             )
             .child(
-                // Its own bar over the right edge (the pinned layer: an absolute bar with no edges would land below).
+                // Own scrollbar on the right edge (an absolute bar with no edges would land below).
                 div().relative().flex_1().min_w_0().flex().flex_col().child(
                 div()
                     .id("settings-scroll")
@@ -743,7 +722,6 @@ impl VaultView {
 
     fn render_security(&self, cx: &mut Context<Self>) -> AnyElement {
         let settings = &self.settings;
-        // In a narrow window the choices go under their label instead of running off the panel.
         let row = |label: &'static str, hint: &'static str, options: Vec<AnyElement>| {
             div()
                 .flex()
@@ -761,7 +739,6 @@ impl VaultView {
                 )
                 .child(div().flex().flex_wrap().gap(px(5.)).children(options))
         };
-        // The choices every app offers (`keycove_core::settings`).
         let choices = |list: &[u32], text: fn(u32) -> SharedString| -> Vec<(u32, SharedString)> {
             list.iter().map(|&value| (value, text(value))).collect()
         };
@@ -839,8 +816,8 @@ impl VaultView {
         cx.notify();
     }
 
-    /// Keeping Keycove in the tray (the menu bar on macOS) and starting it at sign-in. On Linux
-    /// only when a panel shows tray icons: otherwise a closed window could not be brought back.
+    /// Tray (menu bar on macOS) and start at sign-in. On Linux only when a panel shows tray
+    /// icons, else a closed window couldn't be brought back.
     fn render_background(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let linux = cfg!(all(unix, not(target_os = "macos")));
         if linux && !crate::shell::tray_shown() {
@@ -915,7 +892,7 @@ impl VaultView {
         ))
     }
 
-    /// The renewal notifications: on or off, and the hour they come at. Not on macOS yet.
+    /// Not on macOS yet.
     fn render_renewal_notifications(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !crate::notify::SUPPORTED {
             return None;
@@ -973,17 +950,15 @@ impl VaultView {
         ))
     }
 
-    /// Hides or shows every technical kind at once; other hidden entries stay as they are.
     fn hide_technical(&mut self, hide: bool, cx: &mut Context<Self>) {
         self.set_setting(cx, |settings| {
             settings.hidden_nav = look::set_technical_hidden(Some(&settings.hidden_nav), hide);
-            // Hidden kinds ride on the look now, so the choice reaches the other devices.
+            // Hidden kinds ride on the look, so the choice syncs.
             settings.look_changed_at = keycove_core::now_ms();
         });
     }
 
-    /// What the sidebar lists: empty categories (on this device only), and the technical kinds,
-    /// hidden until turned on (with the look, so on every device).
+    /// Empty categories (this device only) and technical kinds (synced with the look).
     fn render_menu(&self, cx: &mut Context<Self>) -> AnyElement {
         let technical_shown = !look::technical_hidden(Some(&self.settings.hidden_nav));
         let hide_empty = self.settings.hide_empty_kinds;
@@ -1067,8 +1042,7 @@ impl VaultView {
         )
     }
 
-    /// Windows Hello, Touch ID, or on Linux the system's own authentication (polkit: the
-    /// password, or a fingerprint where sign-in takes one).
+    /// Windows Hello, Touch ID, or polkit on Linux (password, or fingerprint where supported).
     fn render_hello(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let page = &self.settings_page;
         let body = match page.hello_available {
@@ -1375,7 +1349,6 @@ impl VaultView {
         )
     }
 
-    /// The password prompt for an encrypted export.
     fn render_locked(&self, cx: &mut Context<Self>) -> AnyElement {
         let page = &self.settings_page;
         let Some((path, locked)) = page.locked.as_ref() else {
@@ -1432,7 +1405,6 @@ impl VaultView {
         let with_totp = items.iter().filter(|(overview, _)| overview.has_totp).count();
         let duplicates = preview.duplicates.iter().filter(|duplicate| **duplicate).count();
         let format = preview.imported.format.label();
-        // Kinds only some sources have, shown when the file has them.
         let more: Vec<(usize, SharedString)> = [
             (ItemKind::Card, tr!("{count|card|cards}", count = count(ItemKind::Card))),
             (ItemKind::Identity, tr!("{count|identity|identities}", count = count(ItemKind::Identity))),
@@ -1582,7 +1554,7 @@ impl VaultView {
             .into_any_element()
     }
 
-    /// The vault file is an older copy than this device last saw (see `rollback.rs`).
+    /// The vault file is older than this device last saw (see `rollback.rs`).
     fn render_older_vault(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (was, now) = self.older_vault?;
         Some(section(
@@ -1644,13 +1616,11 @@ impl VaultView {
     }
 }
 
-/// One source the import page lists: where the file comes from, its file types, and what
-/// arrives from it.
 struct Source {
     title: &'static str,
     files: &'static [&'static str],
     brings: &'static str,
-    /// A note on the file's own password: whether it always has one, or may.
+    /// Whether the export always has its own password, or may.
     lock: Option<&'static str>,
 }
 
@@ -1732,7 +1702,7 @@ pub(super) fn section(glyph: &str, title: &'static str, subtitle: &'static str, 
     panel()
         .rounded(px(10.))
         .p(px(16.))
-        // Never squeezed by the page around it: its padding would be lost under the content.
+        // Never shrinks, or its padding would be lost under the content.
         .flex_shrink_0()
         .flex()
         .flex_col()
@@ -1761,7 +1731,6 @@ impl VaultView {
         let version = format!("Keycove {}", env!("CARGO_PKG_VERSION"));
         let built = format!("{build} · {} · {}", env!("KEYCOVE_COMMIT"), env!("KEYCOVE_BUILT"));
         let system = crate::platform::system_name();
-        // What a bug report needs, in one paste.
         let details = format!("{version}
 {built}
 {system}");
@@ -1795,7 +1764,6 @@ impl VaultView {
                     })),
             );
 
-        // What protects the vault, said plainly: one card for each thing, the technical name small underneath.
         let mut cards = vec![
             protection(
                 "Key",
@@ -1822,7 +1790,7 @@ impl VaultView {
                 "",
             ),
         ];
-        // The rest depends on the system: only Windows can hide the window from capture.
+        // Only Windows can hide the window from capture.
         if cfg!(windows) {
             cards.push(protection(
                 "EyeOff",
@@ -1836,8 +1804,8 @@ impl VaultView {
                 t("Windows never writes Keycove’s memory into a crash report, and other programs on this PC can’t read it."),
                 "",
             ));
-            // The TPM when this PC has one, else the Windows account (see `tpm.rs`). Only a
-            // two-secret vault stores a Secret Key here.
+            // TPM when available, else the Windows account (see `tpm.rs`). Only two-secret vaults
+            // store a Secret Key here.
             if needs_key { cards.push(if crate::tpm::available() {
                 protection(
                     "Database",
@@ -1868,7 +1836,7 @@ impl VaultView {
                 "Secret Service",
             )); }
         }
-        // A password-only vault has no Secret Key; say what protects it instead.
+        // Password-only vaults have no Secret Key; say what protects them instead.
         if !needs_key {
             cards.push(protection(
                 "Key",
@@ -1877,7 +1845,7 @@ impl VaultView {
                 "Argon2id",
             ));
         }
-        // As many cards to a row as fit; the last row's cards grow to fill it.
+        // As many cards per row as fit; the last row's cards grow to fill it.
         let rows = div().flex().flex_wrap().gap(px(10.)).children(cards);
         let encryption = div()
             .flex()
@@ -1894,7 +1862,7 @@ impl VaultView {
     }
 }
 
-/// An auto-lock choice as the settings show it; 0 is off.
+/// 0 is off.
 fn minutes_text(minutes: u32) -> SharedString {
     match minutes {
         0 => t("Off").into(),
@@ -1906,7 +1874,6 @@ fn minutes_text(minutes: u32) -> SharedString {
     }
 }
 
-/// A timeout of seconds as the settings show it.
 fn seconds_text(seconds: u32) -> SharedString {
     match seconds {
         10 => t("10 sec").into(),
@@ -1918,7 +1885,6 @@ fn seconds_text(seconds: u32) -> SharedString {
     }
 }
 
-/// One thing that protects the vault: what it does in plain words, and its technical name in small print.
 fn protection(glyph: &str, title: &'static str, text: &'static str, technical: &'static str) -> AnyElement {
     well()
         .flex_basis(px(300.))

@@ -1,6 +1,4 @@
-//! Putting items in order beyond their kind (see `keycove_core::organize`): the tags as a tree in
-//! the sidebar, the archive, renewal reminders, and choosing many items at once to act on them
-//! together.
+//! Tag tree, archive, renewal reminders and multi-select (see `keycove_core::organize`).
 
 use super::item_pick::ItemPick;
 use super::{Category, ListLine, VaultView, glyph_tag, item_badge, row};
@@ -21,62 +19,48 @@ use std::rc::Rc;
 
 #[derive(Default)]
 pub(super) struct State {
-    /// The tag whose items the list shows (`Category::Tag`), as its whole path.
+    /// Open tag (`Category::Tag`), full path.
     pub(super) tag: Option<String>,
-    /// The items chosen with Ctrl (Cmd) or Shift clicks, in the order chosen.
+    /// Items picked with Ctrl (Cmd) or Shift clicks, in pick order.
     pub(super) marked: Vec<ItemId>,
-    /// Choosing was started from a row's "Select": the boxes show (even with one or no item
-    /// chosen) and a plain click chooses, until Esc or leaving the list.
+    /// Started from a row's "Select": boxes show and a plain click picks, until Esc or leaving
+    /// the list.
     pub(super) choosing: bool,
-    /// Where a Shift click's range starts: the row clicked last.
     anchor: Option<ItemId>,
-    /// The dialog open over the vault, if any.
     ask: Option<Ask>,
-    /// The reminders of the items that have one, worked out again when the vault changes or an
-    /// hour passes (it opens those items' secrets, for when their password last changed).
+    /// Recomputed when the vault changes or hourly (reads secrets for password age).
     renewals: RefCell<Option<(RenewalKey, Renewals)>>,
-    /// The site groups opened in each list this session (by `VaultView::list_key`), by site.
+    /// Site groups opened this session, per list (`VaultView::list_key`).
     pub(super) open_sites: HashMap<String, HashSet<String>>,
-    /// The site groups closed by hand during the search being typed (a search opens them all).
+    /// Groups closed by hand during the current search (a search opens them all).
     pub(super) search_folded: HashSet<String>,
-    /// The tag list's New menu is showing: a new item, or existing ones.
     pub(super) add_menu: bool,
 }
 
-/// What the vault looked like when the reminders were worked out: items, their revisions, the
-/// locked ones, and the hour.
+/// Cache key: item count, revision, locked count, hour.
 type RenewalKey = (usize, i64, usize, i64);
 
-/// Each item's reminder, shared with the rows that show it.
 type Renewals = Rc<HashMap<ItemId, Renewal>>;
 
 const HOUR_MS: i64 = 60 * 60 * 1000;
 
-/// A question the organizing actions ask first.
 enum Ask {
-    /// Making a tag with no items (`parent`: inside that one, prefilled): its name, the icon
-    /// and colour picked for it (`None`: the tag glyph, the usual colour), and whether the name
-    /// was already a tag.
+    /// Empty tag, inside `parent` if given. `icon`/`color` `None` means tag glyph and default
+    /// colour; `exists`: the name is taken.
     NewTag { input: Entity<InputState>, icon: Option<&'static str>, color: Option<&'static str>, exists: bool, _subscription: Subscription },
     RenameTag { path: String, input: Entity<InputState>, _subscription: Subscription },
     DeleteTag { path: String },
-    /// Choosing the tag's icon and its colour.
     TagIcon { path: String },
-    /// Adding a tag to `ids` (`add`: the chosen items, or the row right-clicked), or taking one
-    /// off them.
+    /// Add a tag to `ids` (`add`) or remove one from them.
     BulkTag { add: bool, ids: Vec<ItemId>, input: Entity<InputState>, _subscription: Subscription },
-    /// Choosing existing items to put in the open tag.
     PickItems(Box<ItemPick>),
     BulkTrash,
-    /// Deleting everything in the trash for good.
     EmptyTrash,
 }
 
-/// What a list row's right-click menu does.
 #[derive(Clone, Copy)]
 enum RowMenu {
     Select,
-    /// Add a tag (`true`) or take one off.
     Tag(bool),
     Favorite,
     Archive(bool),
@@ -86,13 +70,10 @@ enum RowMenu {
 impl VaultView {
     // Tags.
 
-    /// The vault's tags as a tree, depth first, with their icons.
     pub(super) fn tag_nodes(&self) -> Vec<TagNode> {
         self.vault.as_ref().map(organize::vault_tag_tree).unwrap_or_default()
     }
 
-    /// How each tag's icon is drawn (picture and colour), by tag path: for drawing several tags
-    /// at once, and for the editor's chips.
     pub(super) fn tag_looks(&self) -> tag_icons::Looks {
         self.vault
             .as_ref()
@@ -100,25 +81,20 @@ impl VaultView {
             .unwrap_or_default()
     }
 
-    /// Every tag path in use, for the editor's suggestions and the tag picker.
     pub(super) fn tag_paths(&self) -> Vec<String> {
         self.tag_nodes().into_iter().map(|node| node.path).collect()
     }
 
-    /// Shows the items with this tag or one under it.
     pub(super) fn open_tag(&mut self, path: String, cx: &mut Context<Self>) {
         self.organize.tag = Some(path);
         self.set_category(Category::Tag, cx);
     }
 
-    /// The list's title while a tag is open.
     pub(super) fn tag_title(&self) -> SharedString {
         self.organize.tag.clone().unwrap_or_default().into()
     }
 
-    /// The sidebar's tag rows (`nodes`: the vault's tag tree with its icons): each tag under its
-    /// parent, folded ones hiding their children (`keycove_core::organize::shown_tags`). The tree
-    /// starts open; the folded tags are kept in the settings, so they stay folded.
+    /// Sidebar tag rows (`organize::shown_tags`). Folded tags persist in settings.
     pub(super) fn tag_rows(&self, nodes: &[TagNode], cx: &mut Context<Self>) -> Vec<AnyElement> {
         let view = cx.weak_entity();
         let open = (self.category == Category::Tag).then(|| self.organize.tag.as_deref().map(str::to_lowercase)).flatten();
@@ -143,7 +119,6 @@ impl VaultView {
                     .child(icon(if folded { "ChevronRight" } else { "ChevronDown" }, MUTE, 12.))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
-                        // The shared rule: folded when it wasn't, else open (any case).
                         this.set_setting(cx, |settings| settings.folded_tags = organize::toggle_folded(&settings.folded_tags, &path));
                     }))
             });
@@ -188,7 +163,6 @@ impl VaultView {
         rows
     }
 
-    /// The sidebar's Tags heading, with the + that makes a new tag.
     pub(super) fn tags_heading(&self, heading: gpui::Div, cx: &mut Context<Self>) -> AnyElement {
         heading
             .flex()
@@ -209,7 +183,7 @@ impl VaultView {
             .into_any_element()
     }
 
-    /// Asks for a new tag's name and icon; inside `parent` when given ("Parent/" typed already).
+    /// `parent` prefills "Parent/".
     pub(super) fn ask_new_tag(&mut self, parent: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         let input = cx.new(|cx| {
             let mut state = InputState::new(window, cx).placeholder(t("Name, or Parent/Name for a sub-tag"));
@@ -222,7 +196,7 @@ impl VaultView {
         let subscription = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, _, cx| match event {
             InputEvent::PressEnter { .. } => this.answer_ask(cx),
             InputEvent::Change => {
-                // A new name may well be free: the "already exists" line waits for the next try.
+                // A new name may be free: hide "already exists" until the next try.
                 if let Some(Ask::NewTag { exists, .. }) = &mut this.organize.ask
                     && *exists
                 {
@@ -236,8 +210,7 @@ impl VaultView {
         cx.notify();
     }
 
-    /// Makes the tag `path` (cleaned) with `icon` and `color`, for every device, and opens its
-    /// list. `false` when the tree already has that tag.
+    /// Creates tag `path` (cleaned) and opens its list. `false` when it already exists.
     fn create_tag(&mut self, path: &str, icon: Option<&str>, color: Option<&str>, cx: &mut Context<Self>) -> bool {
         let Some(vault) = self.vault.as_mut() else { return true };
         match vault.create_tag(path) {
@@ -252,7 +225,6 @@ impl VaultView {
         if let Some(error) = saved.into_iter().flatten().find_map(Result::err) {
             self.notify_toast(tr!("Couldn’t save: {error}", error), cx);
         }
-        // The levels above it open, so its row shows.
         let key = organize::tag_key(path);
         let folded: Vec<String> = self
             .settings
@@ -269,10 +241,8 @@ impl VaultView {
         true
     }
 
-    /// In place of the list while the open tag has no items: what it means, and the way to fill it.
     pub(super) fn empty_tag_list(&self, cx: &mut Context<Self>) -> AnyElement {
         let look = self.tag_looks().of(self.organize.tag.as_deref().unwrap_or_default());
-        // The tile takes the tag's colour, faint, like the accent's when it has none.
         let tile = look.own().unwrap_or_else(theme::accent);
         div()
             .flex_1()
@@ -306,7 +276,6 @@ impl VaultView {
                             .text_size(px(12.))
                             .child(icon("Plus", theme::ON_ACCENT, 12.))
                             .flex_row_reverse()
-                            // A new item from a tag's list starts with that tag.
                             .on_click(cx.listener(|this, _, window, cx| this.open_editor(None, window, cx))),
                     )
                     .child(
@@ -322,7 +291,6 @@ impl VaultView {
             .into_any_element()
     }
 
-    /// The tag list's New menu, under its button: a new item with the tag, or existing ones.
     pub(super) fn render_add_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.organize.add_menu || self.category != Category::Tag {
             return None;
@@ -387,7 +355,7 @@ impl VaultView {
         cx.notify();
     }
 
-    /// Gives the tag `path` the icon `icon` (`None`: back to the tag glyph), for every device.
+    /// `None` restores the tag glyph.
     fn set_tag_icon(&mut self, path: &str, icon: Option<&str>, cx: &mut Context<Self>) {
         self.organize.ask = None;
         let Some(vault) = self.vault.as_mut() else { return };
@@ -397,8 +365,7 @@ impl VaultView {
         cx.notify();
     }
 
-    /// Draws the tag `path`'s icon in `color` (`None`: the usual colour), for every device. The
-    /// dialog stays open, so an icon can be chosen next.
+    /// `None` restores the default colour. The dialog stays open for picking an icon next.
     fn set_tag_color(&mut self, path: &str, color: Option<&str>, cx: &mut Context<Self>) {
         let Some(vault) = self.vault.as_mut() else { return };
         if let Err(error) = vault.set_tag_color(path, color) {
@@ -407,9 +374,8 @@ impl VaultView {
         cx.notify();
     }
 
-    /// The folded tags, the start screen and last place, and the tag list open now, after `from`
-    /// was renamed to `to` (or deleted, `to` empty): the tag and those under it move along or go
-    /// (`keycove_core::organize::{rename_paths, moved_path}`).
+    /// After renaming `from` to `to` (or deleting, `to` empty), moves folded tags, start screen,
+    /// last place and the open tag along (`organize::{rename_paths, moved_path}`).
     fn follow_tag(&mut self, from: &str, to: &str, cx: &mut Context<Self>) {
         let folded = organize::rename_paths(&self.settings.folded_tags, from, to);
         if folded != self.settings.folded_tags {
@@ -427,7 +393,6 @@ impl VaultView {
 
     // The archive.
 
-    /// Moves an item to the archive or brings it back.
     pub(super) fn set_archived(&mut self, id: ItemId, archived: bool, cx: &mut Context<Self>) {
         if let Some(vault) = self.vault.as_mut()
             && let Err(error) = vault.edit_overview(id, |overview| overview.set_archived(archived))
@@ -440,7 +405,6 @@ impl VaultView {
         self.notify_toast(if archived { t("Moved to the archive") } else { t("Back from the archive") }, cx);
     }
 
-    /// Over an archived item's details: why it is missing from the lists, and the way back.
     pub(super) fn archived_banner(&self, id: ItemId, cx: &mut Context<Self>) -> AnyElement {
         let color = accent_text();
         div()
@@ -467,7 +431,7 @@ impl VaultView {
 
     // Renewal reminders.
 
-    /// Every item's reminder, by item; worked out once per change of the vault (or hour).
+    /// Cached per vault change or hour.
     pub(super) fn renewal_states(&self) -> Renewals {
         let Some(vault) = self.vault.as_ref() else {
             return Rc::default();
@@ -490,7 +454,7 @@ impl VaultView {
         states
     }
 
-    /// The clock at the end of a list row whose reminder is due (red) or soon (amber).
+    /// Clock at the end of a row whose reminder is due (red) or soon (amber).
     pub(super) fn renewal_tag(&self, id: ItemId) -> Option<AnyElement> {
         let renewal = *self.renewal_states().get(&id)?;
         let color = if renewal.due() {
@@ -503,7 +467,6 @@ impl VaultView {
         Some(glyph_tag("Clock", color).into_any_element())
     }
 
-    /// Starts the item's reminder over from now.
     pub(super) fn mark_renewed(&mut self, id: ItemId, cx: &mut Context<Self>) {
         let Some(vault) = self.vault.as_mut() else {
             return;
@@ -517,7 +480,6 @@ impl VaultView {
         }
     }
 
-    /// The detail's reminder row: when it is due, and the button that starts it over.
     pub(super) fn renewal_row(&self, id: ItemId, overview: &Overview, details: &Details, cx: &mut Context<Self>) -> Option<AnyElement> {
         let renewal = organize::renewal(overview, Some(details), keycove_core::now_ms())?;
         let (text, color) = renewal_words(&renewal);
@@ -538,7 +500,6 @@ impl VaultView {
         Some(row(t("Renewal reminder"), value, vec![mark]))
     }
 
-    /// The detail's tags, each a chip that opens its tag's list.
     pub(super) fn tags_row(&self, tags: &[String], cx: &mut Context<Self>) -> Option<AnyElement> {
         let tags = organize::clean_tags(tags);
         if tags.is_empty() {
@@ -571,7 +532,7 @@ impl VaultView {
 
     // Choosing many items.
 
-    /// The list's items in the order shown (a site's logins together, cards under their banks).
+    /// Items in display order (a site's logins together, cards under their banks).
     fn shown_order(&self, cx: &Context<Self>) -> Vec<ItemId> {
         let ids = self.visible(cx);
         if self.category == Category::Kind(ItemKind::Card) {
@@ -581,29 +542,26 @@ impl VaultView {
             .into_iter()
             .flat_map(|line| match line {
                 ListLine::Item(id) | ListLine::Member(id) => vec![id],
-                // An open group's logins follow it on their own lines.
                 ListLine::Site { ids, open, .. } => if open { Vec::new() } else { ids },
             })
             .collect()
     }
 
-    /// The chosen items the list still shows (a search may have hidden some).
+    /// Picked items still shown (a search may hide some).
     pub(super) fn marked_shown(&self, cx: &Context<Self>) -> Vec<ItemId> {
         let shown = self.visible(cx);
         self.organize.marked.iter().copied().filter(|id| shown.contains(id)).collect()
     }
 
-    /// Whether a row is among the chosen items, for its highlight.
     pub(super) fn is_marked(&self, ids: &[ItemId]) -> bool {
         self.marking() && ids.iter().any(|id| self.organize.marked.contains(id))
     }
 
-    /// Whether items are being chosen (two or more, or started with "Select"): the rows show their boxes.
+    /// Picking is on (two or more items, or started with "Select"): rows show boxes.
     pub(super) fn marking(&self) -> bool {
         self.organize.choosing || self.organize.marked.len() > 1
     }
 
-    /// A row's "Select": starts choosing with its items (added, never let go of).
     fn start_choosing(&mut self, ids: &[ItemId], cx: &mut Context<Self>) {
         self.organize.choosing = true;
         for id in ids {
@@ -615,8 +573,7 @@ impl VaultView {
         cx.notify();
     }
 
-    /// A list row's box while items are being chosen: ticked when all of `ids` are, a dash when
-    /// some are (a site's group). A click chooses them all or lets them go.
+    /// Ticked when all of `ids` are picked, a dash when some are. A click toggles them all.
     pub(super) fn mark_box(&self, id: SharedString, ids: Vec<ItemId>, cx: &Context<Self>) -> AnyElement {
         let chosen = ids.iter().filter(|id| self.organize.marked.contains(id)).count();
         let state = if chosen == 0 {
@@ -638,7 +595,7 @@ impl VaultView {
             .into_any_element()
     }
 
-    /// What a row's menu acts on: the chosen items when the row is among them, else its own.
+    /// The picked items when the row is among them, else the row's own.
     fn menu_targets(&self, ids: &[ItemId], cx: &Context<Self>) -> Vec<ItemId> {
         if self.marking() && ids.iter().any(|id| self.organize.marked.contains(id)) {
             self.marked_shown(cx)
@@ -647,7 +604,6 @@ impl VaultView {
         }
     }
 
-    /// Whether any of a row's items (or the chosen ones, when it is among them) has a tag to take off.
     fn menu_has_tags(&self, ids: &[ItemId]) -> bool {
         let Some(vault) = self.vault.as_ref() else { return false };
         let chosen = self.marking() && ids.iter().any(|id| self.organize.marked.contains(id));
@@ -655,8 +611,7 @@ impl VaultView {
         ids.iter().any(|id| vault.entry(*id).is_some_and(|entry| !entry.overview.tags.is_empty()))
     }
 
-    /// A list row clicked with Ctrl (Cmd) or Shift chooses items; `false` for a plain click, which
-    /// opens the row as before (and lets go of the chosen ones).
+    /// Ctrl (Cmd) or Shift click picks items. `false` for a plain click, which opens the row.
     pub(super) fn click_row(&mut self, ids: &[ItemId], modifiers: Modifiers, cx: &mut Context<Self>) -> bool {
         let Some(&first) = ids.first() else {
             return false;
@@ -673,8 +628,7 @@ impl VaultView {
                 self.organize.marked = order[low..=high].to_vec();
             }
         } else if modifiers.secondary() || self.organize.choosing {
-            // The row open now is the first one chosen (not while choosing from "Select": that
-            // chose its own row).
+            // The open row becomes the first pick (unless started from "Select", which picked its row).
             if self.organize.marked.is_empty() && !self.organize.choosing {
                 match (self.selected, self.selected_site.clone()) {
                     (Some(id), _) => self.organize.marked.push(id),
@@ -703,11 +657,10 @@ impl VaultView {
         true
     }
 
-    /// Ctrl (Cmd)+A chooses every item of the list; Esc lets them go. Only while the list has the
-    /// focus: in a text field these keys are the field's.
+    /// Ctrl (Cmd)+A picks all, Esc clears. Only while the list has focus, not in a text field.
     pub(super) fn list_keys(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         let keys = &event.keystroke;
-        // A dialog open over the list has these keys.
+        // An open dialog owns these keys.
         if self.organize.ask.is_some() {
             if keys.key == "escape" {
                 cx.stop_propagation();
@@ -735,13 +688,11 @@ impl VaultView {
         cx.notify();
     }
 
-    /// Does `action` to every chosen item the list shows.
     fn bulk(&mut self, action: Bulk, cx: &mut Context<Self>) {
         let ids = self.marked_shown(cx);
         self.bulk_on(&ids, action, cx);
     }
 
-    /// Does `action` to `ids`.
     fn bulk_on(&mut self, ids: &[ItemId], action: Bulk, cx: &mut Context<Self>) {
         let Some(vault) = self.vault.as_mut() else {
             return;
@@ -750,7 +701,7 @@ impl VaultView {
             Ok(changed) => self.notify_toast(tr!("{count} {count|item|items} updated", count = changed), cx),
             Err(error) => self.notify_toast(tr!("Couldn’t save: {error}", error), cx),
         }
-        // Archived, trashed or restored, they have left this list.
+        // Archived, trashed or restored items leave this list.
         if matches!(action, Bulk::Archive(_) | Bulk::Trash(_)) {
             self.organize.marked.clear();
             self.organize.choosing = false;
@@ -759,8 +710,8 @@ impl VaultView {
         cx.notify();
     }
 
-    /// After items left the list: the open one goes too if it was among them (a site stays open
-    /// while the list still has its logins), and the list's first takes its place.
+    /// The open item goes too if it left the list (a site stays while it still has logins);
+    /// the first row takes its place.
     fn let_go_of_hidden(&mut self, cx: &mut Context<Self>) {
         if let Some(id) = self.selected
             && !self.visible(cx).contains(&id)
@@ -786,7 +737,6 @@ impl VaultView {
         cx.notify();
     }
 
-    /// A tag picked in the tag dialog: added to its items or taken off them.
     fn bulk_tag(&mut self, add: bool, ids: &[ItemId], tag: String, cx: &mut Context<Self>) {
         if organize::clean_tag(&tag).is_empty() {
             return;
@@ -795,7 +745,6 @@ impl VaultView {
         self.bulk_on(ids, if add { Bulk::AddTag(tag) } else { Bulk::RemoveTag(tag) }, cx);
     }
 
-    /// The dialog's main button (or Enter in its field).
     pub(super) fn answer_ask(&mut self, cx: &mut Context<Self>) {
         let Some(ask) = self.organize.ask.take() else {
             return;
@@ -815,7 +764,7 @@ impl VaultView {
             }
             Ask::RenameTag { path, input, _subscription } => {
                 let to = input.read(cx).value().to_string();
-                // Emptied, the field would take the tag off everything: that is Delete's job.
+                // An empty name would remove the tag everywhere: that is Delete's job.
                 if organize::clean_tag(&to).is_empty() {
                     self.organize.ask = Some(Ask::RenameTag { path, input, _subscription });
                     return;
@@ -839,7 +788,6 @@ impl VaultView {
                     Err(error) => self.notify_toast(tr!("Couldn’t save: {error}", error), cx),
                 }
             }
-            // Its cells answer it themselves.
             ask @ Ask::TagIcon { .. } => {
                 self.organize.ask = Some(ask);
                 return;
@@ -862,7 +810,7 @@ impl VaultView {
             Ask::BulkTrash => self.bulk(Bulk::Trash(true), cx),
             Ask::EmptyTrash => {
                 let Some(vault) = self.vault.as_mut() else { return };
-                // Not the items of a locked protected section: they wait until it opens.
+                // Locked protected-section items stay until the section opens.
                 match vault.empty_trash() {
                     Ok(count) => {
                         self.selected = None;
@@ -876,7 +824,6 @@ impl VaultView {
         cx.notify();
     }
 
-    /// Asks before deleting everything in the trash.
     pub(super) fn ask_empty_trash(&mut self, cx: &mut Context<Self>) {
         self.organize.ask = Some(Ask::EmptyTrash);
         cx.notify();
@@ -887,8 +834,7 @@ impl VaultView {
         cx.notify();
     }
 
-    /// In place of the detail while two or more items are chosen: what can be done to them all,
-    /// and which they are.
+    /// Shown instead of the detail while two or more items are picked.
     pub(super) fn render_bulk(&self, cx: &mut Context<Self>) -> AnyElement {
         let ids = self.marked_shown(cx);
         let vault = self.vault();
@@ -1013,16 +959,13 @@ impl VaultView {
             .into_any_element()
     }
 
-    /// Development: tags, an archived item and reminders on the sample vault, and `page` shown
-    /// (`organize`, `organize-detail`, `organize-bulk`, `organize-archive`, `organize-audit`,
-    /// `organize-audit-list`, `organize-edit`, `organize-rename`, `organize-trash`, `organize-icon`,
-    /// `organize-groups`, `organize-groups-mark`, `organize-menu`, `organize-pick`).
+    /// Debug: sample tags, archive and reminders, then shows `page` (`organize-*`).
     #[cfg(debug_assertions)]
     pub(super) fn demo_organize(&mut self, page: &str, window: &mut Window, cx: &mut Context<Self>) {
         const DAY_MS: i64 = 24 * HOUR_MS;
         let find = |this: &Self, title: &str| this.vault().entries().iter().find(|entry| entry.overview.title == title).map(|entry| entry.id);
         let now = keycove_core::now_ms();
-        // Title, tags, reminder (every so many days, made that many days ago), archived.
+        // Title, tags, reminder (interval days, set days ago), archived.
         type Plan<'a> = (&'a str, &'a [&'a str], Option<(u32, i64)>, bool);
         let plan: [Plan; 7] = [
             ("GitHub", &["Work/Dev"], Some((90, 95)), false),
@@ -1055,7 +998,6 @@ impl VaultView {
                 let _ = vault.set_tag_color(tag, Some(color));
             }
         }
-        // A second account on two sites, for the site groups.
         if page.starts_with("organize-groups") || page == "organize-pick" {
             let githubs = self.vault().entries().iter().filter(|entry| entry.overview.title == "GitHub").count();
             if let (1, Some(vault)) = (githubs, self.vault.as_mut()) {
@@ -1071,7 +1013,7 @@ impl VaultView {
                 self.select(github, cx);
             }
             "organize-edit" => {
-                // A short form, so its tags and reminder show without scrolling.
+                // Short note so its tags and reminder show without scrolling.
                 let note = find(self, "Discord yedek kodları");
                 if let (Some(id), Some(vault)) = (note, self.vault.as_mut()) {
                     let _ = vault.edit_overview(id, |overview| {
@@ -1093,7 +1035,6 @@ impl VaultView {
                 }
             }
             "organize-archive" => self.set_category(Category::Archive, cx),
-            // The site with the most logins opened in the list, one of them shown.
             "organize-groups" | "organize-groups-mark" => {
                 self.set_category(Category::All, cx);
                 let mut counts: HashMap<String, Vec<ItemId>> = HashMap::new();
@@ -1116,7 +1057,6 @@ impl VaultView {
                 self.open_tag("Work".into(), cx);
                 self.organize.add_menu = true;
             }
-            // New in a tag's list: the kind grid, then (with `-note`) a note's form with the tag.
             "organize-new" | "organize-new-note" => {
                 self.open_tag("Work/Dev".into(), cx);
                 self.open_editor(None, window, cx);
@@ -1126,12 +1066,11 @@ impl VaultView {
                     editor.update(cx, |editor, cx| editor.demo_pick_kind(keycove_core::model::ItemKind::Note, window, cx));
                 }
             }
-            // The tag's picker, a site group open and some items chosen.
             "organize-pick" => {
                 self.open_tag("Work".into(), cx);
                 self.ask_pick_items(window, cx);
                 let mut counts: HashMap<String, Vec<ItemId>> = HashMap::new();
-                // Untagged ones, so the pick is not one the tag has already.
+                // Untagged ones, so the picks aren't in the tag already.
                 for id in self.vault().entries().iter().filter(|entry| entry.overview.tags.is_empty()).map(|entry| entry.id).collect::<Vec<_>>() {
                     if let Some(site) = self.site_of(id) {
                         counts.entry(site).or_default().push(id);
@@ -1285,7 +1224,6 @@ impl VaultView {
                                     .h(px(36.))
                                     .justify_center()
                                     .child(t("Default"))
-                                    // The tag glyph in the usual colour again.
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.set_tag_color(&reset_path, None, cx);
                                         this.set_tag_icon(&reset_path, None, cx);
@@ -1314,11 +1252,10 @@ impl VaultView {
                 let add = *add;
                 let targets = Rc::new(ids.clone());
                 let typed = input.read(cx).value().trim().to_lowercase();
-                // Adding offers every tag in use; taking off, those the chosen items have.
+                // Adding offers every tag in use; removing, those the picked items have.
                 let tags: Vec<String> = if add {
                     self.tag_paths()
                 } else {
-                    // The shared rule: whatever state the chosen items are in.
                     let vault = self.vault();
                     organize::tags_of_any(ids.iter().filter_map(|id| vault.entry(*id)).map(|entry| &entry.overview))
                 };
@@ -1412,8 +1349,7 @@ impl VaultView {
         )
     }
 
-    /// A list row's right-click menu: choose it, tag it, favourite it, archive it, trash or
-    /// restore it. The tags go on (or off) all the chosen items when it is one of them.
+    /// Row context menu. Tag changes apply to all picked items when the row is among them.
     pub(super) fn row_menu(&self, id: ItemId, element: gpui::Stateful<gpui::Div>, cx: &Context<Self>) -> AnyElement {
         let Some(overview) = self.vault.as_ref().and_then(|vault| vault.entry(id)).map(|entry| &entry.overview) else {
             return element.into_any_element();
@@ -1457,8 +1393,7 @@ impl VaultView {
             .into_any_element()
     }
 
-    /// A site group's right-click menu: choose its logins, or tag them (or the chosen items, when
-    /// the group is among them).
+    /// Site group context menu; acts on the picked items when the group is among them.
     pub(super) fn rows_menu(&self, ids: Vec<ItemId>, element: gpui::Stateful<gpui::Div>, cx: &Context<Self>) -> AnyElement {
         let has_tags = self.menu_has_tags(&ids);
         let view = cx.weak_entity();
@@ -1486,7 +1421,6 @@ impl VaultView {
             .into_any_element()
     }
 
-    /// The tag's picker of existing items, while it is showing.
     pub(super) fn item_pick(&self) -> Option<&ItemPick> {
         match &self.organize.ask {
             Some(Ask::PickItems(pick)) => Some(pick),
@@ -1501,7 +1435,6 @@ impl VaultView {
         }
     }
 
-    /// Opens the picker of existing items for the open tag.
     pub(super) fn open_item_pick(&mut self, pick: ItemPick, cx: &mut Context<Self>) {
         self.organize.add_menu = false;
         self.organize.ask = Some(Ask::PickItems(Box::new(pick)));
@@ -1509,7 +1442,6 @@ impl VaultView {
     }
 }
 
-/// A box's state: ticked, a dash (some of a group), or empty.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Check {
     Off,
@@ -1517,7 +1449,7 @@ pub(super) enum Check {
     On,
 }
 
-/// A small check box; `fixed` ones (already so) are drawn faint.
+/// Small check box; `fixed` (already set) ones are drawn faint.
 pub(super) fn check_box(state: Check, fixed: bool) -> gpui::Div {
     let filled = state != Check::Off;
     div()
@@ -1538,7 +1470,7 @@ pub(super) fn check_box(state: Check, fixed: bool) -> gpui::Div {
         })
 }
 
-/// A reminder in words, and its colour: amber when soon, red once due.
+/// Reminder text and colour: amber when soon, red once due.
 pub(super) fn renewal_words(renewal: &Renewal) -> (String, u32) {
     match renewal.days_left {
         0 => (t("Renewal due").to_owned(), DANGER),
@@ -1547,7 +1479,6 @@ pub(super) fn renewal_words(renewal: &Renewal) -> (String, u32) {
     }
 }
 
-/// A tag shown on its own, in a dialog, with its icon.
 fn tag_chip(path: String, look: tag_icons::Look) -> AnyElement {
     div()
         .flex()
@@ -1566,8 +1497,7 @@ fn tag_chip(path: String, look: tag_icons::Look) -> AnyElement {
         .into_any_element()
 }
 
-/// One icon of a tag's icon grid, ringed when it is `current` (no icon: the tag glyph; an id from a
-/// newer build rings none), and then drawn in the tag's colour `tint` if it has one.
+/// Ringed when `current` (an id from a newer build rings none); drawn in `tint` if set.
 fn tag_icon_cell(id: &'static str, glyph: &'static str, current: Option<&str>, tint: Option<u32>) -> gpui::Stateful<gpui::Div> {
     let on = current.map_or(id == "tag", |current| current == id);
     theme::tabbable(div().id(SharedString::from(format!("tag-icon-{id}"))))
@@ -1584,9 +1514,8 @@ fn tag_icon_cell(id: &'static str, glyph: &'static str, current: Option<&str>, t
         .child(icon(glyph, if on { tint.unwrap_or_else(accent_text) } else { DIM }, 18.))
 }
 
-/// A tag dialog's row of colours: Default (the usual colour, a struck-through ring) and the
-/// palette (`organize::TAG_COLORS`), round, `current` ringed, each named in its tooltip. `pick`
-/// runs with the id chosen (`None`: Default).
+/// Default (struck-through ring) plus `organize::TAG_COLORS`, `current` ringed. `pick` gets
+/// `None` for Default.
 fn tag_color_row(
     id: &'static str,
     current: Option<&str>,
@@ -1631,9 +1560,8 @@ fn tag_color_row(
     div().id(id).flex().flex_wrap().items_center().gap(px(6.)).children(swatches).into_any_element()
 }
 
-/// A dialog's button that removes something, red.
 fn danger_button(id: &'static str, label: &'static str) -> gpui::Stateful<gpui::Div> {
-    // Built here rather than from `secondary_button`: its hover can't be set twice.
+    // Not `secondary_button`: its hover can't be overridden.
     theme::tabbable(div().id(id))
         .flex_1()
         .h(px(36.))
@@ -1652,7 +1580,6 @@ fn danger_button(id: &'static str, label: &'static str) -> gpui::Stateful<gpui::
         .child(label)
 }
 
-/// The tag dialog's lone Cancel while taking a tag off (a chip does the work).
 fn cancel_only(cx: &mut Context<VaultView>) -> AnyElement {
     theme::secondary_button("ask-cancel-only")
         .flex_1()

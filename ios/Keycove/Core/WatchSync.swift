@@ -2,24 +2,17 @@ import SwiftUI
 import WatchConnectivity
 import KeycoveCore
 
-/// Sends the one-time codes to the paired Apple Watch (the KeycoveWatch app), which makes the codes itself.
-/// The list goes as the application context, so the watch gets only the latest: after unlocking, when the items change
-/// while unlocked, and an empty list when the setting is turned off or the vault is removed (which clears the watch).
-/// A locked vault sends nothing: the watch keeps what it has. Everything comes from the core in one read of the vault
-/// (`watchBundle`, Wear OS's too): the list (each code's link and parsed parts, the letter, tile colour and icon look the
-/// phone draws, and the accent) and the site icons, made 48 px. The icons go under their own key of the same context
-/// (`transferUserInfo` never arrives in the simulator), so the watch decodes them only when they change, with how each
-/// sits in its circle under a third key.
+/// Sends one-time codes to the paired watch, which generates them itself. Uses the application
+/// context (latest only); a locked vault sends nothing. Icons ride a separate context key because
+/// `transferUserInfo` never arrives in the simulator.
 @MainActor
 final class WatchSync: NSObject, ObservableObject {
     static let shared = WatchSync()
 
-    /// An iPhone (an iPad has no watch).
     nonisolated static var supported: Bool { WCSession.isSupported() }
 
-    /// What was last handed to WatchConnectivity, so an unchanged list isn't sent again.
     private var lastSent: Data?
-    /// The icons together stay under this (base64 bytes), so the context stays small; past it the watch shows letters.
+    /// Keeps the context small; past it the watch shows letters.
     private static let iconBudget: UInt32 = 48 * 1024
 
     private override init() {
@@ -29,7 +22,6 @@ final class WatchSync: NSObject, ObservableObject {
         WCSession.default.activate()
     }
 
-    /// Settings › Apple Watch: on by default.
     var enabled: Bool {
         get { Shared.defaults.object(forKey: "watch_codes") as? Bool ?? true }
         set {
@@ -39,11 +31,10 @@ final class WatchSync: NSObject, ObservableObject {
         }
     }
 
-    /// The vault's codes to the watch (while unlocked), or none when the setting is off or there is no vault.
     func update() {
         guard Self.supported else { return }
         #if DEBUG
-        // Simulator testing without a vault: `-KeycoveWatchSample` sends two made-up codes.
+        // Simulator testing: `-KeycoveWatchSample` sends two made-up codes.
         if ProcessInfo.processInfo.arguments.contains("-KeycoveWatchSample") {
             sendSample()
             return
@@ -59,17 +50,15 @@ final class WatchSync: NSObject, ObservableObject {
         }
     }
 
-    /// Takes the codes off the watch (another profile is in use: its codes go once its vault is open).
+    /// Another profile is active; its codes go once its vault opens.
     func clear() {
         guard Self.supported else { return }
         send(payload: Self.empty, icons: [:], looks: [:])
     }
 
-    /// No codes: the watch keeps nothing.
     private static let empty = Data(#"{"codes":[]}"#.utf8)
 
-    /// `payload`: the list as JSON (`watchBundle`'s `payload`); `icons` and `looks`: item id → its 48 px PNG in base64, and
-    /// how it sits in its circle (`inset`, `light` or `full`).
+    /// `icons`: item id → 48 px PNG (base64); `looks`: inset, light or full.
     private func send(payload data: Data, icons: [String: String], looks: [String: String]) {
         let session = WCSession.default
         guard session.activationState == .activated, session.isPaired, session.isWatchAppInstalled else { return }
@@ -81,12 +70,11 @@ final class WatchSync: NSObject, ObservableObject {
             try session.updateApplicationContext(["payload": data, "icons": iconData, "looks": lookData])
             lastSent = all
         } catch {
-            // Tried again on the next change, activation or watch state change.
+            // Retried on the next change, activation or watch state change.
         }
     }
 
     #if DEBUG
-    /// The made-up codes below as the core would send them: the letter and tile colour by its rules, the icon made small.
     private func sendSample() {
         var icons: [String: String] = [:]
         var looks: [String: String] = [:]
@@ -107,7 +95,7 @@ final class WatchSync: NSObject, ObservableObject {
         }
     }
 
-    /// Two made-up codes (RFC 6238's test key), one with an icon (a white ring, to check the dark circle) and one without.
+    /// RFC 6238 test key; one with an icon (white ring, to check the dark circle), one without.
     private static let sample: [WatchCode] = [
         WatchCode(
             id: "sample-1", title: "Example", account: "someone@example.com",
@@ -128,7 +116,6 @@ extension WatchSync: WCSessionDelegate {
         Task { @MainActor in WatchSync.shared.update() }
     }
 
-    /// The watch app was installed or removed, or another watch was paired.
     nonisolated func sessionWatchStateDidChange(_ session: WCSession) {
         Task { @MainActor in
             WatchSync.shared.lastSent = nil
@@ -138,13 +125,11 @@ extension WatchSync: WCSessionDelegate {
 
     nonisolated func sessionDidBecomeInactive(_ session: WCSession) {}
 
-    /// Switching to another watch: activate again for the new one.
     nonisolated func sessionDidDeactivate(_ session: WCSession) {
         session.activate()
     }
 }
 
-/// Settings › Apple Watch: whether the codes go to the watch. Shown on an iPhone only.
 struct WatchSettingsGroup: View {
     @ObservedObject private var watch = WatchSync.shared
 

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- How the phone app finds the watches with Keycove, to send them the codes. -->
+    <!-- Capability the phone app looks up to find watches running Keycove. -->
     <string-array name="android_wear_capabilities" translatable="false">
         <item>keycove_codes</item>
     </string-array>

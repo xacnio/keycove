@@ -1,60 +1,47 @@
-//! Google Drive's resumable upload, for the files too big to send in one request (attachment
-//! blobs up to ~10 MB): a session is opened, the bytes go in 1 MiB pieces, and a piece cut off
-//! is sent again from where Drive says it stands.
-//!
-//! The protocol is kept apart from the network ([`Transport`]) so it can be driven offline.
+//! Drive resumable upload: 1 MiB pieces, resumed from where Drive says it stands. The protocol is
+//! separate from the network ([`Transport`]) so it can be tested offline.
 
 use keycove_sync::{Error, Provider, Result};
 
-/// Files bigger than this go up in pieces; smaller ones in one request.
 pub(crate) const RESUMABLE_OVER: u64 = 4 * 1024 * 1024;
-/// One piece. Drive wants a multiple of 256 KiB for every piece but the last.
+/// Drive wants a multiple of 256 KiB for every piece but the last.
 pub(crate) const CHUNK: u64 = 1024 * 1024;
-/// Failures in a row (dropped connections, 5xx) before the upload gives up.
+/// Consecutive failures (dropped connections, 5xx) before giving up.
 const TRIES: u32 = 4;
 
-/// Whether `len` bytes go up through a resumable session.
 pub(crate) fn resumable_for(len: u64) -> bool {
     len > RESUMABLE_OVER
 }
 
-/// What Drive answered to one request of the protocol.
 pub(crate) struct Answer {
     pub(crate) status: u16,
-    /// The `Range` header (`bytes=0-1048575`): what Drive holds so far.
+    /// `bytes=0-1048575`: what Drive holds so far.
     pub(crate) range: Option<String>,
-    /// The `Location` header: the session's address, when one opens.
+    /// Session address, when one opens.
     pub(crate) location: Option<String>,
     pub(crate) body: Vec<u8>,
 }
 
-/// The requests the protocol makes. An `Err` is a request that got no answer
-/// ([`Error::Offline`]) or a sign-in that failed.
+/// `Err` means no answer ([`Error::Offline`]) or a failed sign-in.
 pub(crate) trait Transport {
-    /// Opens a session for the file.
     fn open(&mut self) -> Result<Answer>;
     /// `PUT <session>` with `Content-Range: <range>` and `chunk` as the body.
     fn put(&mut self, session: &str, range: &str, chunk: &[u8]) -> Result<Answer>;
-    /// A fresh access token, Drive having refused the one in use.
     fn renew(&mut self) -> Result<()>;
-    /// Waits a little before trying again after the `attempt`th failure in a row.
+    /// Backoff after the `attempt`th consecutive failure.
     fn pause(&mut self, attempt: u32);
-    /// The error for an answer that isn't one the protocol expects.
     fn refused(&self, answer: Answer) -> Error;
 }
 
-/// `Content-Range` for the bytes `start..end` of `total`.
 pub(crate) fn content_range(start: u64, end: u64, total: u64) -> String {
     format!("bytes {start}-{}/{total}", end - 1)
 }
 
-/// `Content-Range` asking where an upload of `total` bytes stands.
 pub(crate) fn status_range(total: u64) -> String {
     format!("bytes */{total}")
 }
 
-/// The next byte to send after a `308 Resume Incomplete`: one past the `Range` Drive holds
-/// (`bytes=0-1048575` → 1048576), 0 when it holds nothing (no `Range`).
+/// After `308 Resume Incomplete`: one past the held `Range` (`bytes=0-1048575` -> 1048576), else 0.
 pub(crate) fn next_offset(range: Option<&str>) -> u64 {
     range
         .and_then(|range| range.trim().strip_prefix("bytes="))
@@ -63,16 +50,14 @@ pub(crate) fn next_offset(range: Option<&str>) -> u64 {
         .map_or(0, |last| last + 1)
 }
 
-/// Why a step of the upload stopped.
 enum Step {
-    /// Done: the file's JSON.
+    /// The file's JSON.
     Done(Vec<u8>),
-    /// The session expired: start the whole upload again.
+    /// Restart the whole upload.
     Expired,
 }
 
-/// Uploads `bytes` through a resumable session, telling `progress` the bytes Drive holds after
-/// each piece. Returns the body of Drive's last answer (the file's JSON).
+/// `progress` gets the bytes Drive holds after each piece. Returns the file's JSON.
 pub(crate) fn upload(transport: &mut dyn Transport, bytes: &[u8], progress: &mut dyn FnMut(u64)) -> Result<Vec<u8>> {
     let mut restarted = false;
     loop {
@@ -87,7 +72,6 @@ pub(crate) fn upload(transport: &mut dyn Transport, bytes: &[u8], progress: &mut
     }
 }
 
-/// One session from its opening.
 fn session(transport: &mut dyn Transport, bytes: &[u8], progress: &mut dyn FnMut(u64)) -> Result<Step> {
     let total = bytes.len() as u64;
     let mut renewed = false;
@@ -107,7 +91,7 @@ fn session(transport: &mut dyn Transport, bytes: &[u8], progress: &mut dyn FnMut
     };
     let mut offset = 0;
     let mut failures = 0;
-    // After a failure, where Drive stands is asked before anything is sent again.
+    // After a failure, ask where Drive stands before resending.
     let mut ask = false;
     loop {
         let answer = if ask {
@@ -124,8 +108,7 @@ fn session(transport: &mut dyn Transport, bytes: &[u8], progress: &mut dyn FnMut
                 }
                 308 => {
                     let next = next_offset(answer.range.as_deref()).min(total);
-                    // Only getting further counts as getting through; a piece Drive didn't
-                    // take counts as a failure.
+                    // Only progress counts as success; a piece Drive didn't take is a failure.
                     let stalled = !ask && next <= offset;
                     if next > offset {
                         failures = 0;
@@ -139,7 +122,6 @@ fn session(transport: &mut dyn Transport, bytes: &[u8], progress: &mut dyn FnMut
                 401 if !renewed => {
                     renewed = true;
                     transport.renew()?;
-                    // The piece wasn't taken: Drive is asked where it stands.
                     ask = true;
                     false
                 }
@@ -179,19 +161,16 @@ mod tests {
         assert!(!resumable_for(64 * 1024));
     }
 
-    /// What the fake answers next, by request.
     enum Reply {
-        /// The piece is taken; Drive holds everything sent so far (308, or 200 at the end).
+        /// Drive holds everything sent so far (308, or 200 at the end).
         Take,
         Status(u16),
-        /// The connection drops.
         Drop,
     }
 
     #[derive(Default)]
     struct Fake {
         replies: VecDeque<Reply>,
-        /// What Drive holds of the current session.
         held: u64,
         sessions: u32,
         puts: Vec<String>,
@@ -237,7 +216,7 @@ mod tests {
                 }
                 Reply::Status(status) => Ok(Answer { status, range: None, location: None, body: Vec::new() }),
                 Reply::Drop => {
-                    // Half of it arrived before the line went down.
+                    // Half arrived before the drop.
                     self.held += chunk.len() as u64 / 2;
                     Err(Error::Offline(Provider::Google, "reset".into()))
                 }
@@ -282,7 +261,7 @@ mod tests {
             fake.puts,
             [
                 "bytes 0-1048575/3145728",
-                // Dropped after half of it arrived; asked, then sent from there.
+                // Dropped halfway; asked, then resent from there.
                 "bytes 1048576-2097151/3145728",
                 "bytes */3145728",
                 "bytes 1572864-2621439/3145728",

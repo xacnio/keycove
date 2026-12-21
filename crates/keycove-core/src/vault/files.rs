@@ -1,21 +1,9 @@
-//! Files kept with items: a scanned passport, a PDF, a key file.
+//! Files attached to items, sealed with the item's key and bound to vault, item and file id.
 //!
 //! ```text
 //! files: id | item | data (sealed by the item's key)
 //! ```
-//!
-//! An item's details list its files ([`Details::files`]: id, name, size); the bytes live in their
-//! own table, so listing the vault, opening an item or editing a password never decrypts them.
-//! Each file is sealed once with its item's key (the same key as the item's details, so files of
-//! the protected section lock with it) and bound to the vault, the item and the file's own id: a
-//! file cannot be moved to another item or vault. A file never changes; replacing one is adding
-//! the new file and removing the old.
-//!
-//! Only [`UnlockedVault::detach`], deleting the item and sync remove a file's bytes. An ordinary
-//! save whose details no longer list a file leaves its bytes in place, so an editor that forgets
-//! the list cannot lose a file.
-//!
-//! [`Details::files`]: crate::model::Details::files
+//! Only `detach`, item deletion and sync remove bytes; a save that drops the list keeps them.
 
 use super::{Header, UnlockedVault, context};
 use crate::model::{Attachment, Details, ItemKind, Overview};
@@ -25,11 +13,10 @@ use keycove_crypto::seal::{open, seal};
 use keycove_i18n::t;
 use rusqlite::{OptionalExtension, params};
 
-/// The largest file kept: 10 MiB. Sync carries each file once, as a blob of its own (an older
-/// device's snapshot still carries every file).
+/// 10 MiB. Sync carries each file once, as its own blob.
 pub const MAX_FILE_SIZE: usize = 10 * 1024 * 1024;
 
-/// 512 B, 12,3 KB, 4,1 MB.
+/// "512 B", "12,3 KB", "4,1 MB" (decimal comma).
 pub fn size_text(bytes: u64) -> String {
     if bytes < 1024 {
         return format!("{bytes} B");
@@ -50,7 +37,7 @@ pub fn file_subtitle(name: &str, size: u64) -> String {
     }
 }
 
-/// "Üyelik sözleşmesi" for `Üyelik sözleşmesi.pdf`: a file item's title from its file's name.
+/// "Contract" for `Contract.pdf`: the name without a short extension.
 pub fn file_title(name: &str) -> String {
     match name.rsplit_once('.') {
         Some((stem, ext)) if !stem.trim().is_empty() && (1..=5).contains(&ext.len()) => stem.trim().to_owned(),
@@ -97,8 +84,7 @@ fn clean_name(name: &str) -> String {
 }
 
 impl UnlockedVault {
-    /// Makes a file item (the Files category) holding one file; nothing stays behind when the
-    /// file can't be added.
+    /// Makes a Files item holding one file; nothing is left behind if the file can't be added.
     pub fn add_file_item(&mut self, title: &str, name: &str, bytes: &[u8], notes: Option<crate::SecretString>) -> Result<ItemId> {
         if bytes.len() > MAX_FILE_SIZE {
             return Err(Error::FileTooLarge);
@@ -113,8 +99,7 @@ impl UnlockedVault {
         Ok(id)
     }
 
-    /// Seals `bytes` as a new file of item `id` and lists it in the item's details (a new
-    /// revision, so other devices hear of it).
+    /// Seals `bytes` as a new file of `id` and lists it in the details (a new revision, so it syncs).
     pub fn attach(&mut self, id: ItemId, name: &str, bytes: &[u8]) -> Result<Attachment> {
         if bytes.len() > MAX_FILE_SIZE {
             return Err(Error::FileTooLarge);
@@ -158,7 +143,7 @@ impl UnlockedVault {
         open(&item_key, &data, &file_context(&self.header, id, &file)).map_err(|_| Error::Corrupt(t("a file does not open")))
     }
 
-    /// Whether this device holds the bytes of the file (it may not yet, while sync is behind).
+    /// Whether the bytes are here yet (sync may be behind).
     pub fn has_file(&self, id: ItemId, file_id: &str) -> bool {
         parse_id(file_id).is_some_and(|file| {
             self.conn
@@ -186,7 +171,7 @@ impl UnlockedVault {
                 "DELETE FROM files WHERE id = ?1 AND item = ?2",
                 params![&file[..], &id.as_bytes()[..]],
             )?;
-            // One still on its way from another device isn't fetched any more.
+            // Stop fetching one still pending from another device.
             self.conn.execute(
                 "DELETE FROM pending_files WHERE id = ?1 AND item = ?2",
                 params![&file[..], &id.as_bytes()[..]],

@@ -1,5 +1,4 @@
-# Builds the iPhone app and runs its tests on a macOS runner, so a Swift compile error shows up on a pull request
-# without anyone opening Xcode. Nothing is signed or uploaded.
+# Builds and tests the iPhone app on a macOS runner. Nothing is signed or uploaded.
 name: ios
 
 on:
@@ -41,12 +40,11 @@ jobs:
         with:
           cache-on-failure: true
 
-      # The runner is Apple silicon: no Intel simulator slice. A debug build keeps the app code unoptimised
-      # (the dependencies, Argon2 among them, stay optimised, as in the workspace's dev profile).
+      # Apple silicon runner: no Intel simulator slice. Debug keeps app code unoptimised, dependencies optimised.
       - name: Build the Rust vault (writes ios/KeycoveCore)
         run: KEYCOVE_IOS_ARM64_SIM_ONLY=1 scripts/ios-rust.sh debug
 
-      # The texts come from the Android resources: the committed tables must be what the script writes.
+      # Committed string tables must match what ios_strings.py generates from the Android strings.
       - name: String tables are up to date
         run: |
           python3 scripts/ios_strings.py
@@ -56,7 +54,7 @@ jobs:
         working-directory: ios
         run: xcodegen generate
 
-      # The first iPhone simulator this Xcode has, by id (names change between Xcode versions).
+      # By id: simulator names change between Xcode versions.
       - name: Pick a simulator
         id: simulator
         run: |
@@ -69,8 +67,7 @@ jobs:
           ')
           echo "id=$id" >> "$GITHUB_OUTPUT"
 
-      # No signing: the simulator runs the app without the App Group and Keychain entitlements, and the code
-      # falls back to the app's own folder and Keychain group.
+      # Unsigned: without App Group and Keychain entitlements the app falls back to its own folder and group.
       - name: Build
         working-directory: ios
         run: |

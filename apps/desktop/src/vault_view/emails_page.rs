@@ -1,5 +1,4 @@
-//! Email addresses page: every address the vault holds, the items that use each one, and (when
-//! asked) the breaches XposedOrNot knows each address from.
+//! Email addresses in the vault, the items using them, and optional XposedOrNot breach checks.
 
 use super::{Category, VaultView};
 use crate::theme::px;
@@ -14,24 +13,19 @@ use keycove_i18n::{t, tr};
 use futures::StreamExt;
 use std::collections::HashSet;
 
-/// What the breach check found for one address (`xposed::Run::result`): `None` not asked yet,
-/// `Some(None)` couldn't be checked, else its breaches.
+/// `None`: not checked yet, `Some(None)`: check failed, else its breaches.
 type Outcome<'a> = Option<Option<&'a [Breach]>>;
 
 #[derive(Default)]
 pub(super) struct State {
     list: Option<Vec<EmailAddress>>,
     error: Option<SharedString>,
-    /// Each address's last answer and how the latest run went (`keycove_drive::xposed::Run`, the
-    /// phones' too). Kept while the vault is open, so a check that hit the hourly limit goes on
-    /// later from where it stopped instead of asking again.
+    /// Kept while unlocked so a run that hit the hourly limit resumes instead of asking again.
     checks: xposed::Run,
     expanded: HashSet<String>,
-    /// Addresses whose list of items is shown; it can be long, so it starts folded.
     uses_open: HashSet<String>,
-    /// The addresses being checked and how many are done.
     checking: Option<(usize, usize)>,
-    /// Bumped when the vault locks: a running check sees it and stops.
+    /// Bumped on lock; a running check sees it and stops.
     run: u64,
 }
 
@@ -50,17 +44,13 @@ impl VaultView {
         cx.notify();
     }
 
-    /// Forgets the list and every result; a running check stops.
     pub(super) fn forget_emails(&mut self) {
         let run = self.emails_page.run + 1;
         self.emails_page = State { run, ..State::default() };
     }
 
-    /// Asks XposedOrNot about `addresses`, one at a time and paced to its limits
-    /// (`keycove_drive::xposed::check_all`, the run every app shares: it stops at the service's
-    /// limit, whose wait is capped at a day). Runs only when the user presses a button; each
-    /// address is sent as it is. The answers and the message at the end come from
-    /// `xposed::Run`, as on the phones.
+    /// Checks `addresses` with XposedOrNot (`xposed::check_all`), paced to its rate limit.
+    /// Only on user request; addresses are sent as-is.
     fn check_emails(&mut self, addresses: Vec<String>, cx: &mut Context<Self>) {
         if self.emails_page.checking.is_some() || addresses.is_empty() {
             return;
@@ -71,8 +61,7 @@ impl VaultView {
         self.emails_page.error = None;
         self.emails_page.checks.start(total);
         cx.notify();
-        // Each answer comes to the page as it arrives. The run stops when the page no longer
-        // listens (the vault locked).
+        // Stops once the receiver is dropped (vault locked).
         let (sender, mut answers) = futures::channel::mpsc::unbounded::<(usize, String, Result<Vec<Breach>, xposed::Error>)>();
         let stopped = cx.background_executor().spawn(async move {
             xposed::check_all(&addresses, |index, address, answer| {
@@ -104,8 +93,7 @@ impl VaultView {
                     return;
                 }
                 this.emails_page.checking = None;
-                // A limit or a failure stays on the page; "none found" is news. The other endings
-                // are what the page's summary line already says.
+                // Limits, failures and "none found" get a toast; the summary line covers the rest.
                 let ending = this.emails_page.checks.ending(stopped);
                 if ending.problem {
                     this.emails_page.error = Some(ending.message.into());
@@ -118,7 +106,7 @@ impl VaultView {
         .detach();
     }
 
-    /// Demo screens only: made-up answers, opened, so the page shows them without the network.
+    /// Demo screenshots: fake results, no network.
     pub(super) fn demo_email_results(&mut self) {
         let Some(list) = &self.emails_page.list else {
             return;
@@ -150,7 +138,6 @@ impl VaultView {
         }
     }
 
-    /// The addresses not checked yet (or that failed), in the list's order.
     fn unchecked_emails(&self) -> Vec<String> {
         let page = &self.emails_page;
         let addresses: Vec<&str> = page.list.iter().flatten().map(|known| known.address.as_str()).collect();
@@ -381,7 +368,6 @@ impl VaultView {
                 .on_click(cx.listener(move |this, _, _, cx| this.open_email_use(id, cx))),
             )
         });
-        // The breaches come first; the items, often many, stay folded until asked for.
         let note = |text: &'static str, color: u32| div().text_size(px(11.5)).text_color(rgb(color)).child(text);
         let breaches = match outcome {
             Some(Some(breaches)) if !breaches.is_empty() => div()
@@ -499,7 +485,7 @@ fn chip(text: impl Into<SharedString>, color: u32) -> AnyElement {
         .into_any_element()
 }
 
-/// An answer as `check_all` lends it, owned, to hand to the page (the error has no `Clone`).
+/// Owned copy of a borrowed answer (`xposed::Error` isn't `Clone`).
 fn copy_answer(answer: &Result<Vec<Breach>, xposed::Error>) -> Result<Vec<Breach>, xposed::Error> {
     match answer {
         Ok(breaches) => Ok(breaches.clone()),
