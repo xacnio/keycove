@@ -11,6 +11,8 @@ for the desktop, an Ed25519 signature made with KEYCOVE_UPDATE_KEY (the base64 o
 key; the app holds the public half). The site's build (scripts/pages-build.mjs) adds the notes and
 serves it as https://keycove.xacnio.dev/updates/<platform>.json once the release is published.
 
+The files are renamed with the version (Keycove-1.2.0-windows-x64-setup.exe) before they are listed.
+
 <notes-out> is the release's body: the notes, between markers the site reads, then the downloads.
 The notes are the platform's feat/fix/perf commits since its previous tag; edit them in the draft.
 """
@@ -76,6 +78,15 @@ REQUIREMENTS = {
 }
 
 
+def versioned(name: str, version: str) -> str:
+    """Keycove-windows-x64-setup.exe → Keycove-1.2.0-windows-x64-setup.exe, as the release names it.
+    The site's build (scripts/pages-build.mjs) maps its unversioned links back the same way."""
+    if version in name:
+        return name
+    product, rest = name.split("-", 1)
+    return f"{product}-{version}-{rest}"
+
+
 def sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as file:
@@ -128,6 +139,7 @@ def main() -> None:
     for path in sorted(folder.iterdir()):
         for pattern, key, label in table:
             if re.fullmatch(pattern, path.name):
+                path = path.rename(path.with_name(versioned(path.name, version)))
                 url = f"https://github.com/{REPO}/releases/download/{tag}/{path.name}"
                 entry = {"name": path.name, "url": url, "size": path.stat().st_size, "sha256": sha256(path)}
                 if sign:

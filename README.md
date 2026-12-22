@@ -26,12 +26,13 @@ Each platform has its own releases (`desktop-v…`, `android-v…`); the apps do
 
 | Platform | Download |
 |---|---|
-| **Windows** 10 and 11 | Installer: [x64](https://github.com/xacnio/keycove/releases/latest/download/Keycove-windows-x64-setup.exe) · [Arm64](https://github.com/xacnio/keycove/releases/latest/download/Keycove-windows-arm64-setup.exe) — portable zip: [x64](https://github.com/xacnio/keycove/releases/latest/download/Keycove-windows-x64.zip) · [Arm64](https://github.com/xacnio/keycove/releases/latest/download/Keycove-windows-arm64.zip) |
-| **macOS** 13 or later | [Apple silicon and Intel](https://github.com/xacnio/keycove/releases/latest/download/Keycove-macos-universal.dmg) (dmg) |
-| **Linux** x86_64 | [.deb](https://github.com/xacnio/keycove/releases/latest/download/keycove-linux-amd64.deb) · [.rpm](https://github.com/xacnio/keycove/releases/latest/download/keycove-linux-x86_64.rpm) · [.tar.gz](https://github.com/xacnio/keycove/releases/latest/download/keycove-linux-x86_64.tar.gz) |
-| **Linux** aarch64 | [.deb](https://github.com/xacnio/keycove/releases/latest/download/keycove-linux-arm64.deb) · [.rpm](https://github.com/xacnio/keycove/releases/latest/download/keycove-linux-aarch64.rpm) · [.tar.gz](https://github.com/xacnio/keycove/releases/latest/download/keycove-linux-aarch64.tar.gz) |
-| **Android** 8 or later | Apks for phones (arm64-v8a), Chromebooks (x86_64) and Wear OS: [keycove.xacnio.dev](https://keycove.xacnio.dev/#download) or the newest [android release](https://github.com/xacnio/keycove/releases?q=android-v&expanded=true) |
+| **Windows** 10 and 11 | Installer or portable zip, x64 and Arm64: the newest [desktop release](https://github.com/xacnio/keycove/releases/latest) |
+| **macOS** 13 or later | One dmg for Apple silicon and Intel: the newest [desktop release](https://github.com/xacnio/keycove/releases/latest) |
+| **Linux** | .deb, .rpm and .tar.gz, x86_64 and aarch64: the newest [desktop release](https://github.com/xacnio/keycove/releases/latest) |
+| **Android** 8 or later | Apks for phones (arm64-v8a), Chromebooks (x86_64) and Wear OS: the newest [android release](https://github.com/xacnio/keycove/releases?q=android-v&expanded=true) |
 | **Chrome, Edge, Brave** | [Chrome Web Store](https://chromewebstore.google.com/detail/gipdfhcecibdpdohkjchbhdhjnpcdppn) (needs the desktop app) |
+
+[keycove.xacnio.dev](https://keycove.xacnio.dev/#download) links the right file for your system directly.
 
 <p>
   <img src="design/badges/microsoft-store.svg" height="40" alt="Get it from Microsoft (coming soon)">
@@ -46,7 +47,7 @@ The Microsoft Store, Google Play and the App Store (iPhone, iPad, Apple Watch) a
 
 * The builds are not code-signed yet. On Windows, SmartScreen may say "Windows protected your PC": choose
   *More info* › *Run anyway*. On macOS, if it says the app is damaged, run `xattr -cr /Applications/Keycove.app`.
-* Linux: `sudo apt install ./keycove-linux-amd64.deb` or `sudo dnf install ./keycove-linux-x86_64.rpm`.
+* Linux: `sudo apt install ./keycove-*-linux-amd64.deb` or `sudo dnf install ./keycove-*-linux-x86_64.rpm`.
   The packages add the launcher and unlocking with your system password (polkit); the tar.gz runs as is.
 
 ### Requirements

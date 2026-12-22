@@ -68,7 +68,10 @@ function links(html, found) {
     .replaceAll(new RegExp(`${base.replaceAll(".", "\\.")}/latest/download/([\\w.-]+)`, "g"), (_, file) => {
       const platform = platformOf(file);
       const release = found[platform]?.release;
-      return release?.assets.some((a) => a.name === file) ? `${base}/download/${release.tag_name}/${file}` : page(platform);
+      // The pages name files without a version; releases name them Keycove-1.2.0-… (release-manifest.py).
+      const version = release?.tag_name.slice(`${platform}-v`.length);
+      const asset = release?.assets.find((a) => a.name === file || a.name.replace(`-${version}-`, "-") === file);
+      return asset ? asset.browser_download_url : page(platform);
     })
     .replaceAll(`${base}/latest"`, `${page("desktop")}"`);
 }
