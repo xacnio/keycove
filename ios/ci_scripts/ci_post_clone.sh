@@ -7,6 +7,15 @@
 set -eu
 cd "$CI_PRIMARY_REPOSITORY_PATH"
 
+# Started by an ios-v<version> tag (the release workflow's iOS release): the app's version must match it.
+if [ -n "${CI_TAG:-}" ]; then
+  version="$(sed -n 's/^ *MARKETING_VERSION: *"\([0-9.]*\)".*/\1/p' ios/project.yml | head -1)"
+  if [ "$CI_TAG" != "ios-v$version" ]; then
+    echo "error: tag $CI_TAG but ios/project.yml's MARKETING_VERSION is $version" >&2
+    exit 1
+  fi
+fi
+
 cat > ios/Local.xcconfig <<CONF
 DEVELOPMENT_TEAM = ${KEYCOVE_TEAM:-C87M82R7J9}
 GOOGLE_IOS_CLIENT_ID_PREFIX = ${GOOGLE_IOS_CLIENT_ID_PREFIX:-}
