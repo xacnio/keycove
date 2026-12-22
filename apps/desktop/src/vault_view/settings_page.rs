@@ -1257,18 +1257,29 @@ impl VaultView {
                         .min_w_0()
                         .text_size(px(11.5))
                         .text_color(rgb(DIM))
-                        .child(t("Add Keycove from the Chrome Web Store; Edge and Brave install it from there too. Then click the Keycove icon in the toolbar, choose Connect, and confirm the code shown here.")),
+                        .child(t("Add Keycove from the Chrome Web Store (Edge and Brave install it from there too) or from Firefox Add-ons. Then click the Keycove icon in the toolbar, choose Connect, and confirm the code shown here.")),
                 )
                 .child(
-                    theme::secondary_button("get-extension")
-                        .child(t("Get the extension"))
-                        .on_click(cx.listener(|_, _, _, cx| cx.open_url(&crate::bridge::store_url()))),
+                    div()
+                        .flex()
+                        .flex_shrink_0()
+                        .gap(px(8.))
+                        .child(
+                            theme::secondary_button("get-extension")
+                                .child("Chrome")
+                                .on_click(cx.listener(|_, _, _, cx| cx.open_url(&crate::bridge::store_url()))),
+                        )
+                        .child(
+                            theme::secondary_button("get-extension-firefox")
+                                .child("Firefox")
+                                .on_click(cx.listener(|_, _, _, cx| cx.open_url(crate::bridge::FIREFOX_STORE_URL))),
+                        ),
                 ),
         );
         section(
             "Globe",
             t("Browser extension"),
-            t("Fill logins and get prompts to save them in Chrome, Edge, and Brave. Only browsers you approve can connect."),
+            t("Fill logins and get prompts to save them in Chrome, Edge, Brave, and Firefox. Only browsers you approve can connect."),
             body.into_any_element(),
         )
     }

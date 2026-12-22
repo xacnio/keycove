@@ -167,6 +167,9 @@ pub fn store_url() -> String {
     format!("https://chromewebstore.google.com/detail/{}", EXTENSION_ID.trim())
 }
 
+/// The listing on addons.mozilla.org, by the slug chosen when it is submitted.
+pub const FIREFOX_STORE_URL: &str = "https://addons.mozilla.org/firefox/addon/keycove/";
+
 pub fn unpair(client: &str) {
     let mut list = paired();
     list.retain(|entry| entry.client != client);
