@@ -471,7 +471,10 @@ Keycove talks only to the sync provider you chose, plus these, each only when yo
   with no identifier. An update downloads from GitHub Releases when you ask, and installs only if the
   release key's signature fits its version, kind, size and SHA-256. Store copies leave updates to the store.
 
-There is no telemetry, crash reporting or analytics.
+There is no telemetry or analytics, and nothing reports a crash by itself. **Report a problem** (Settings ›
+About) writes an email you can read before you send it: the app and system version and the errors of the last
+14 days, from a log that stays on the device. The log ([`keycove-log`](crates/keycove-log/src/lib.rs)) holds
+event names and error codes only, never an error's text, which could name a site, a file or an account.
 
 ### Post-quantum: what is and is not
 
@@ -527,6 +530,7 @@ The vault engine is one Rust code base shared by every app:
 | `crates/keycove-mobile` | The engine's API for the phone apps, through [UniFFI](https://github.com/mozilla/uniffi-rs) |
 | `crates/keycove-bridge` | Browser bridge protocol and the secured named pipe |
 | `crates/keycove-ssh`, `keycove-cert`, `keycove-pdf` | SSH keys and agent, certificates, PDF preview |
+| `crates/keycove-log` | The problem log behind "Report a problem" |
 | `crates/keycove-i18n` | The desktop's texts (English, Turkish) |
 | `apps/desktop` | The desktop app ([GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui)) |
 | `apps/native-host` | `keycove-host`, the native messaging host the extension talks to |
