@@ -21,13 +21,9 @@ enum AutofillIdentities {
         let wanted = Set(found)
         let onlyNew = written?.isSubset(of: wanted) ?? false
         pending?.cancel()
-        var background = UIBackgroundTaskIdentifier.invalid
-        background = UIApplication.shared.beginBackgroundTask(withName: "keycove-autofill") {
-            UIApplication.shared.endBackgroundTask(background)
-        }
-        let running = background
+        let background = BackgroundTime(name: "keycove-autofill")
         pending = Task {
-            defer { UIApplication.shared.endBackgroundTask(running) }
+            defer { background.end() }
             if onlyNew { try? await Task.sleep(nanoseconds: 1_500_000_000) }
             guard !Task.isCancelled else { return }
             let store = ASCredentialIdentityStore.shared
@@ -92,6 +88,22 @@ enum AutofillIdentities {
         pending?.cancel()
         written = nil
         Task { _ = try? await ASCredentialIdentityStore.shared.removeAllCredentialIdentities() }
+    }
+}
+
+/// Time to finish a write after the app left the screen. Ends once: when done, or when iOS runs out.
+@MainActor
+private final class BackgroundTime {
+    private var id = UIBackgroundTaskIdentifier.invalid
+
+    init(name: String) {
+        id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in self?.end() }
+    }
+
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
     }
 }
 
