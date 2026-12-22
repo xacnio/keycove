@@ -280,9 +280,14 @@ jobs:
           KEYCOVE_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEYCOVE_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          ./gradlew :app:assembleGithubRelease :app:bundlePlayRelease :wear:assembleRelease --no-daemon
+          # Two runs: the split apks for GitHub, then Play's bundle and the watch without the split, which
+          # would drop the ABI filter and let the bundle carry libraries for ABIs the app isn't built for.
+          ./gradlew :app:assembleGithubRelease --no-daemon -Pkeycove.abiSplits
+          ./gradlew :app:bundlePlayRelease :wear:assembleRelease --no-daemon
           mkdir -p ../target/dist ../target/play
-          cp app/build/outputs/apk/github/release/app-github-release.apk ../target/dist/Keycove-android.apk
+          for abi in arm64-v8a x86_64; do
+            cp "app/build/outputs/apk/github/release/app-github-$abi-release.apk" "../target/dist/Keycove-android-$abi.apk"
+          done
           cp wear/build/outputs/apk/release/wear-release.apk ../target/dist/Keycove-wear-os.apk
           cp app/build/outputs/bundle/playRelease/app-play-release.aab ../target/play/Keycove-play.aab
 

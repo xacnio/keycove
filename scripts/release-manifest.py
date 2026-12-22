@@ -5,7 +5,8 @@
 
     release-manifest.py <desktop|android|extension> <version> <tag> <files-dir> <notes-out>
 
-<files-dir>/<platform>-update.json lists the files the apps update from, with their size, SHA-256 and,
+<files-dir>/<platform>-update.json (desktop and android; the Chrome Web Store updates the extension)
+lists the files the apps update from, with their size, SHA-256 and,
 for the desktop, an Ed25519 signature made with KEYCOVE_UPDATE_KEY (the base64 of the 32-byte private
 key; the app holds the public half). The site's build (scripts/pages-build.mjs) adds the notes and
 serves it as https://keycove.xacnio.dev/updates/<platform>.json once the release is published.
@@ -48,10 +49,31 @@ DESKTOP_FILES = [
     (r"Keycove-macos-universal\.dmg", "macos-universal-dmg", "macOS"),
 ]
 ANDROID_FILES = [
-    (r"Keycove-android\.apk", "apk", "Android phone"),
+    (r"Keycove-android-arm64-v8a\.apk", "arm64-v8a", "Android (arm64-v8a: almost every phone)"),
+    (r"Keycove-android-x86_64\.apk", "x86_64", "Android (x86_64: Chromebooks and emulators)"),
     (r"Keycove-wear-os\.apk", "wear", "Wear OS watch"),
 ]
 EXTENSION_FILES = [(r"keycove-extension-.*\.zip", "zip", "Chrome, Edge, Brave (unpacked)")]
+
+# The oldest systems each release runs on, under "Requirements" in its body (and in README.md's Download).
+REQUIREMENTS = {
+    "desktop": [
+        "**Windows** 10 or 11, x64 or Arm64",
+        "**macOS** 13 Ventura or later, Apple silicon or Intel",
+        "**Linux** x86_64 or aarch64 with glibc 2.35 or later (Ubuntu 22.04, Debian 12, Fedora 36 and newer)"
+        " and a Vulkan driver",
+    ],
+    "android": [
+        "**Android** 8.0 or later on a 64-bit device; passkeys need Android 14",
+        "**Wear OS** 3 or later",
+    ],
+    "extension": [
+        "Chrome 116 or later, or another Chromium browser (Edge, Brave, Vivaldi, Arc)",
+        "The Keycove desktop app, which the extension fills from",
+        "The zip is for loading unpacked and doesn't update itself;"
+        " the [Chrome Web Store](https://chromewebstore.google.com/detail/gipdfhcecibdpdohkjchbhdhjnpcdppn) does",
+    ],
+}
 
 
 def sha256(path: Path) -> str:
@@ -115,17 +137,19 @@ def main() -> None:
     if not files:
         sys.exit(f"no {platform} files in {folder}")
 
+    # The apps' update manifests; the extension has none, the Chrome Web Store updates it.
     manifest = {"version": version, "tag": tag}
     if platform == "desktop":
         manifest["platforms"] = files
     elif platform == "android":
+        if "arm64-v8a" not in files:
+            sys.exit("no arm64-v8a apk")
         manifest["versionCode"] = version_code(version)
-        manifest["apk"] = files["apk"]
+        manifest["apks"] = {abi: files[abi] for abi in ("arm64-v8a", "x86_64") if abi in files}
         if "wear" in files:
             manifest["wear"] = files["wear"]
-    else:
-        manifest["zip"] = files["zip"]
-    (folder / f"{platform}-update.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    if platform != "extension":
+        (folder / f"{platform}-update.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
     body = [
         "### What's new",
@@ -133,6 +157,10 @@ def main() -> None:
         "<!-- notes -->",
         notes(platform, tag),
         "<!-- /notes -->",
+        "",
+        "### Requirements",
+        "",
+        *(f"- {line}" for line in REQUIREMENTS[platform]),
         "",
         "### Downloads",
         "",

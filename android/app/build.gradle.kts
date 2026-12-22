@@ -22,6 +22,8 @@ fun buildSetting(name: String): String {
     return ""
 }
 
+val abiSplits = providers.gradleProperty("keycove.abiSplits").isPresent
+
 android {
     namespace = "dev.xacnio.keycove"
     compileSdk = 35
@@ -34,8 +36,12 @@ android {
         targetSdk = 35
         versionCode = rootProject.extra["keycoveVersionCode"] as Int
         versionName = rootProject.extra["keycoveVersionName"] as String
-        ndk {
-            abiFilters += listOf("arm64-v8a", "x86_64")
+        // Only the ABIs the Rust core is built for (cargoAndroid): libraries bring more (JNA's
+        // jnidispatch). Splitting (below) does the same per apk, and Gradle refuses both at once.
+        if (!abiSplits) {
+            ndk {
+                abiFilters += listOf("arm64-v8a", "x86_64")
+            }
         }
     }
 
@@ -90,6 +96,17 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = false
+        }
+    }
+
+    // -Pkeycove.abiSplits (the release workflow's GitHub apks): one apk per ABI, about half the size of
+    // one with both. Local builds keep the single apk; Play's bundle, built without it, Play splits itself.
+    splits {
+        abi {
+            isEnable = abiSplits
+            reset()
+            include("arm64-v8a", "x86_64")
+            isUniversalApk = false
         }
     }
 }

@@ -174,7 +174,11 @@ object Updates {
 
     private fun parse(text: String): Release {
         val json = JSONObject(text)
-        val apk = json.getJSONObject("apk")
+        // One apk per ABI: the first this device runs, in its order of preference.
+        val apks = json.getJSONObject("apks")
+        val abi = Build.SUPPORTED_ABIS.firstOrNull { apks.has(it) }
+            ?: throw IOException("no apk for ${Build.SUPPORTED_ABIS.joinToString()}")
+        val apk = apks.getJSONObject(abi)
         val release = Release(
             version = json.getString("version"),
             code = json.getLong("versionCode"),
