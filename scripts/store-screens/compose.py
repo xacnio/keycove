@@ -1,15 +1,16 @@
 # Copyright (C) 2026 Alperen Çetin (xacnio)
 # SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
-"""Store images: the raw app screenshots on the Codex backgrounds, with English or Turkish captions.
+"""Store images: the raw app screenshots on background art, with English or Turkish captions.
 
     pip install playwright pillow && python -m playwright install chromium
-    python scripts/store-screens/compose.py
+    python scripts/store-screens/compose.py [folder ...]    only these folders of out/; all without one
 
 Reads design/store/raw/<source>/<lang>/<screen>.png (made by desktop.py, android.py, ios.sh) and
 design/store/art/*.png, writes design/store/out/<store>/<lang>/<screen>.png at the store's size.
 A source with no screenshots yet is skipped. Also writes the Google Play feature graphic and icon.
 """
 
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -49,9 +50,17 @@ TAGLINE = {
     "tr": "Parolalar ve 2FA kodları,\nuçtan uca şifreli.",
 }
 
+# On the App Store search image.
+SEARCH = {
+    "en": "Passwords,\n2FA codes\nand passkeys",
+    "tr": "Parolalar,\n2FA kodları\nve passkey'ler",
+}
+
 # store folder: (raw source, width, height, layout, backgrounds)
 TARGETS = {
     "app-store-iphone": ("ios-iphone", 1320, 2868, "phone", ["bg-phone.png", "bg-phone-2.png", "bg-phone-3.png"]),
+    # The slot App Store Connect shows first: "iPhone with Dynamic Island (medium display)".
+    "app-store-iphone-medium": ("ios-iphone", 1206, 2622, "phone", ["bg-phone.png", "bg-phone-2.png", "bg-phone-3.png"]),
     "app-store-ipad": ("ios-ipad", 2064, 2752, "tablet", ["bg-tablet.png"]),
     "google-play-phone": ("android", 1080, 1920, "phone", ["bg-phone.png", "bg-phone-2.png", "bg-phone-3.png"]),
     "microsoft-store": ("windows", 1920, 1080, "window", ["bg-landscape.png"]),
@@ -90,7 +99,15 @@ p {{ color: #bdb9d6; font-weight: 400; line-height: 1.35; margin: 0 auto; }}
 </style></head><body>"""
 
 
-def screen_html(layout: str, width: int, height: int, background: Path, shot: Path, title: str, line: str) -> str:
+def island(source: str) -> str:
+    """The Dynamic Island: simulator screenshots leave its place empty. 126 x 37 pt, 14 pt down, on a 440 pt screen."""
+    if source != "ios-iphone":
+        return ""
+    return ('<div style="position:absolute;left:35.7%;width:28.6%;top:0;padding-top:3.2%">'
+            '<div style="background:#000;border-radius:999px;aspect-ratio:126/37"></div></div>')
+
+
+def screen_html(source: str, layout: str, width: int, height: int, background: Path, shot: Path, title: str, line: str) -> str:
     html = head(width, height) + f'<div class="bg" style="background-image:url(\'{url(background)}\')"></div>'
     if layout == "window":
         size, top, shot_width = height * 0.062, height * 0.07, 0.80
@@ -112,7 +129,7 @@ def screen_html(layout: str, width: int, height: int, background: Path, shot: Pa
         style = (f"top:{shot_top:.0f}px;width:{width * shot_width:.0f}px;border-radius:{radius:.0f}px;"
                  f"border:{bezel:.0f}px solid #15141d;box-shadow:0 0 0 2px rgba(255,255,255,.12),0 40px 140px rgba(0,0,0,.7)")
     html += f'<div class="caption" style="top:{top:.0f}px">{caption}</div>'
-    html += f'<div class="shot" style="{style}"><img src="{url(shot)}"></div></body></html>'
+    html += f'<div class="shot" style="{style}"><img src="{url(shot)}">{island(source)}</div></body></html>'
     return html
 
 
@@ -126,6 +143,42 @@ def feature_html(lang: str) -> str:
     return html
 
 
+# Apple's optional creative assets: (width, height, safe area width, height). The App Store crops the
+# rest per device, so logo and words stay inside the safe area.
+CREATIVES = {"header": (3840, 1646, 1646, 661), "search": (3840, 2560, 2168, 1030),
+             # One image for both places ("Use header asset in search results").
+             "universal": (5244, 2950, 1402, 962)}
+
+
+def device(shot: Path, style: str, width: int) -> str:
+    return (f'<div style="position:absolute;width:{width}px;border-radius:{width * 0.13:.0f}px;overflow:hidden;'
+            f'border:{width * 0.024:.0f}px solid #15141d;box-shadow:0 0 0 3px rgba(255,255,255,.14),0 60px 180px rgba(0,0,0,.75);{style}">'
+            f'<img src="{url(shot)}" style="display:block;width:100%">{island("ios-iphone")}</div>')
+
+
+def creative_html(kind: str, lang: str) -> str:
+    width, height, safe_width, safe_height = CREATIVES[kind]
+    shots = RAW / "ios-iphone" / lang
+    html = head(width, height) + f'<div class="bg" style="background-image:url(\'{url(ART / "bg-landscape.png")}\')"></div>'
+    safe = (f'<div style="position:absolute;left:{(width - safe_width) // 2}px;top:{(height - safe_height) // 2}px;'
+            f'width:{safe_width}px;height:{safe_height}px;display:flex;flex-direction:column;justify-content:center;')
+    if kind == "universal":
+        html += device(shots / "04-codes.png", "left:640px;top:760px;transform:rotate(-8deg)", 960)
+        html += device(shots / "01-vault.png", "right:640px;top:760px;transform:rotate(8deg)", 960)
+        html += safe + f'align-items:center;text-align:center"><div style="width:360px;height:360px">{LOGO}</div>'
+        html += f'<h1 style="font-size:176px;margin-top:72px">{CAPTIONS[lang]["07-lock"][0]}</h1></div>'
+    elif kind == "header":
+        html += device(shots / "04-codes.png", "left:190px;top:270px;transform:rotate(-8deg)", 720)
+        html += device(shots / "01-vault.png", "right:190px;top:270px;transform:rotate(8deg)", 720)
+        html += safe + f'align-items:center;text-align:center"><div style="width:250px;height:250px">{LOGO}</div>'
+        html += f'<h1 style="font-size:150px;margin-top:56px">{CAPTIONS[lang]["07-lock"][0]}</h1></div>'
+    else:
+        html += device(shots / "01-vault.png", "left:2130px;top:420px", 860)
+        html += safe + f'align-items:flex-start"><div style="width:230px;height:230px">{LOGO}</div>'
+        html += f'<h1 style="font-size:150px;margin-top:64px">{SEARCH[lang]}</h1></div>'
+    return html + "</body></html>"
+
+
 def icon_html() -> str:
     # Google Play wants a full square; it rounds the corners itself.
     square = LOGO.replace('rx="112"', 'rx="0"').replace('stroke-width="6"', 'stroke-width="0"')
@@ -134,7 +187,7 @@ def icon_html() -> str:
 
 def render(page, html: str, out: Path, width: int, height: int, transparent: bool = False) -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
-    work = Path(tempfile.gettempdir()) / "keycove-store-compose.html"
+    work = Path(tempfile.gettempdir()) / f"keycove-store-compose-{os.getpid()}.html"
     work.write_text(html, encoding="utf-8")
     page.set_viewport_size({"width": width, "height": height})
     page.goto(work.as_uri())
@@ -145,10 +198,13 @@ def render(page, html: str, out: Path, width: int, height: int, transparent: boo
 
 def main() -> None:
     made = 0
+    only = sys.argv[1:]
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(args=["--allow-file-access-from-files"])
         page = browser.new_page(device_scale_factor=1)
         for store, (source, width, height, layout, backgrounds) in TARGETS.items():
+            if only and store not in only:
+                continue
             for lang in LANGS:
                 shots = [shot for shot in sorted((RAW / source / lang).glob("*.png")) if shot.stem in CAPTIONS[lang]]
                 for stale in (OUT / store / lang).glob("*.png"):
@@ -158,15 +214,22 @@ def main() -> None:
                     background = ART / backgrounds[index % len(backgrounds)]
                     # Numbered in upload order: the desktop has no 02-item, so its 03 becomes 02.
                     out = OUT / store / lang / f"{index + 1:02d}{shot.stem[2:]}.png"
-                    render(page, screen_html(layout, width, height, background, shot, title, line), out, width, height)
+                    render(page, screen_html(source, layout, width, height, background, shot, title, line), out, width, height)
                     made += 1
             if not any(any((RAW / source / lang).glob("*.png")) for lang in LANGS):
                 print(f"{store}: no screenshots in {RAW / source} yet, skipped")
-        for lang in LANGS:
-            render(page, feature_html(lang), OUT / "google-play" / lang / "feature-graphic.png", 1024, 500)
-        render(page, icon_html(), OUT / "google-play" / "icon-512.png", 512, 512)
+        if not only or "google-play" in only:
+            for lang in LANGS:
+                render(page, feature_html(lang), OUT / "google-play" / lang / "feature-graphic.png", 1024, 500)
+            render(page, icon_html(), OUT / "google-play" / "icon-512.png", 512, 512)
+        if not only or "app-store-creative" in only:
+            for lang in LANGS:
+                if not (RAW / "ios-iphone" / lang / "01-vault.png").exists():
+                    continue
+                for kind, (width, height, *_) in CREATIVES.items():
+                    render(page, creative_html(kind, lang), OUT / "app-store-creative" / lang / f"{kind}.png", width, height)
         browser.close()
-    print(f"{made} screenshots, 2 feature graphics and the Play icon in {OUT}")
+    print(f"{made} screenshots and the graphics in {OUT}")
 
 
 if __name__ == "__main__":
