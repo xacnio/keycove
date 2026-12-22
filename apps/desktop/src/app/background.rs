@@ -32,7 +32,7 @@ impl Keycove {
         if !isolated {
             match Tray::new(sender) {
                 Ok(tray) => self.tray = Some(tray),
-                Err(error) => eprintln!("keycove: no tray icon: {error}"),
+                Err(error) => crate::problems::note("app", "tray", error),
             }
         }
         self.sync_tray();

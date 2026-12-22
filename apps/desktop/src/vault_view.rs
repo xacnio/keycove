@@ -531,6 +531,18 @@ impl VaultView {
                     .detach();
                 }
             }
+            "settings-report" => {
+                self.set_category(Category::Settings, cx);
+                self.settings_page.section = settings_page::Section::About;
+                self.settings_page.report_open = true;
+                let scroll = self.settings_page.scroll.clone();
+                cx.spawn(async move |_, cx| {
+                    cx.background_executor().timer(std::time::Duration::from_millis(600)).await;
+                    scroll.set_offset(gpui::point(px(0.), px(-260.)));
+                    let _ = cx.update(|cx| cx.refresh_windows());
+                })
+                .detach();
+            }
             "settings-look" => {
                 self.set_category(Category::Settings, cx);
                 self.settings_page.section = settings_page::Section::Appearance;

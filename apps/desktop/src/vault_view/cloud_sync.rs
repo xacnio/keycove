@@ -492,7 +492,12 @@ impl VaultView {
                         None => this.adopt(provider, store, cx),
                     },
                     Err(AuthError::Cancelled) => {}
-                    Err(error) => this.cloud.error = Some(error.to_string().into()),
+                    Err(error) => {
+                        if let Some(code) = error.problem_code() {
+                            keycove_log::problem("sync", "sign-in", code);
+                        }
+                        this.cloud.error = Some(error.to_string().into());
+                    }
                 }
                 cx.notify();
             });
@@ -509,6 +514,7 @@ impl VaultView {
     fn adopt(&mut self, provider: Provider, store: Box<dyn Store>, cx: &mut Context<Self>) {
         cloud::renew_connection(&self.cloud.dir);
         if let Err(error) = self.save_session(store.as_ref()) {
+            crate::problems::note("sync", "save-session", &error);
             self.cloud.error = Some(tr!("Couldn’t save session: {error}", error).into());
         }
         match keycove_sync::account_pin(store.as_ref()) {

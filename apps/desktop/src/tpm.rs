@@ -191,7 +191,7 @@ pub fn available() -> bool {
     *usable.get_or_insert_with(|| match device_key() {
         Ok(_) => true,
         Err(reason) => {
-            eprintln!("keycove: the TPM is not used ({reason})");
+            crate::problems::note("tpm", "not-used", reason);
             false
         }
     })

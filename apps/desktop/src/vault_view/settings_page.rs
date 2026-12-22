@@ -114,6 +114,8 @@ pub(super) struct State {
     pub(super) credits_open: bool,
     /// About > donations: the address whose QR code shows.
     pub(super) donate_qr: Option<usize>,
+    /// About > Report a problem shows the report.
+    pub(super) report_open: bool,
     pub(super) credits_scroll: gpui::UniformListScrollHandle,
     import: Option<Preview>,
     import_error: Option<SharedString>,
@@ -246,6 +248,7 @@ impl State {
                 section: Section::Security,
                 credits_open: false,
                 donate_qr: None,
+                report_open: false,
                 credits_scroll: gpui::UniformListScrollHandle::new(),
                 import: None,
                 import_error: None,
@@ -1989,6 +1992,7 @@ impl VaultView {
             .child(header)
             .child(self.render_developer())
             .child(self.render_updates(cx))
+            .child(self.render_report(cx))
             .child(encryption)
             .child(self.render_support(cx))
             .into_any_element()

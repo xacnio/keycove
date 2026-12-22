@@ -31,7 +31,10 @@ pub fn start(sender: mpsc::UnboundedSender<Incoming>) {
         .spawn(move || {
             let mut server = match Server::new() {
                 Ok(server) => server,
-                Err(_) => return,
+                Err(error) => {
+                    crate::problems::note("browser", "listen", error);
+                    return;
+                }
             };
             let mut failures = 0u32;
             loop {

@@ -282,7 +282,10 @@ impl Keycove {
                         app.open_corner(cx);
                     }
                 }
-                Err(error) => app.phase = Phase::Broken(error.to_string().into()),
+                Err(error) => {
+                    crate::problems::note_vault("vault", "open", &error);
+                    app.phase = Phase::Broken(error.to_string().into());
+                }
             }
         } else {
             app.show_setup(window, cx);
@@ -391,7 +394,10 @@ impl Keycove {
                             renewed: false,
                         };
                     }
-                    Err(error) => this.error = Some(error.to_string().into()),
+                    Err(error) => {
+                        crate::problems::note_vault("vault", "create", &error);
+                        this.error = Some(error.to_string().into());
+                    }
                 }
                 cx.notify();
             });
@@ -465,6 +471,7 @@ impl Keycove {
                         this.open(vault, window, cx);
                     }
                     (Err(failed), _) => {
+                        crate::problems::note_vault("vault", "unlock", &failed.error);
                         if matches!(failed.error, keycove_core::Error::WrongCredentials) {
                             attempts::failed(Asked::Master);
                         }
@@ -535,6 +542,7 @@ impl Keycove {
                         Response::Ok
                     }
                     Err((locked, error)) => {
+                        crate::problems::note("hello", "unlock", &error);
                         if let Phase::Unlock { vault, password, .. } = &mut this.phase {
                             *vault = Some(locked);
                             password.read(cx).focus(window);
@@ -738,8 +746,19 @@ impl Render for Keycove {
             ),
             Phase::Broken(error) => centered(
                 div()
-                    .text_color(rgb(DANGER))
-                    .child(tr!("Couldn’t open the vault: {error}", error)),
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(16.))
+                    .child(div().text_color(rgb(DANGER)).child(tr!("Couldn’t open the vault: {error}", error)))
+                    .child(
+                        theme::secondary_button("report-broken")
+                            .child(icon("Mail", MUTE, 14.))
+                            .child(t("Report a problem"))
+                            .on_click(|_, _, cx| {
+                                crate::problems::send(cx);
+                            }),
+                    ),
             ),
         };
         let open = matches!(self.phase, Phase::Open(_));

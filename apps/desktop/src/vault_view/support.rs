@@ -5,6 +5,7 @@
 
 use keycove_i18n::t;
 use super::VaultView;
+use crate::problems;
 use crate::theme::{self, accent_text, DIM, MONO, MUTE, WARN, icon, panel, primary_button, px, rgb};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, SharedString, div};
@@ -70,6 +71,76 @@ impl VaultView {
                     .child(link("about-mail", "Mail", EMAIL, format!("mailto:{EMAIL}"))),
             );
         panel().rounded(px(10.)).p(px(16.)).flex_shrink_0().child(maker).into_any_element()
+    }
+
+    /// The report exactly as it would be sent, the email, and the log behind it.
+    pub(super) fn render_report(&self, cx: &mut Context<Self>) -> AnyElement {
+        let open = self.settings_page.report_open;
+        let shown = open.then(|| {
+            theme::well()
+                .px(px(12.))
+                .py(px(10.))
+                .flex()
+                .flex_col()
+                .text_size(px(11.))
+                .line_height(px(16.))
+                .font_family(MONO)
+                .text_color(rgb(DIM))
+                .children(problems::text().lines().map(|line| div().min_h(px(16.)).child(line.to_owned())))
+        });
+        let buttons = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.))
+            .child(primary_button("report-send", t("Send by email")).px(px(16.)).on_click(cx.listener(|this, _, _, cx| {
+                if !problems::send(cx) {
+                    this.notify_toast(t("The full report is on your clipboard. Paste it into the email."), cx);
+                }
+            })))
+            .child(
+                theme::secondary_button("report-show")
+                    .child(icon(if open { "EyeOff" } else { "Eye" }, MUTE, 14.))
+                    .child(if open { t("Hide") } else { t("Show what’s sent") })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.settings_page.report_open = !open;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                theme::secondary_button("report-copy")
+                    .child(icon("Copy", MUTE, 14.))
+                    .child(t("Copy"))
+                    .on_click(cx.listener(|this, _, _, cx| this.copy_public(&problems::text(), t("Report"), cx))),
+            )
+            .when(open, |row| {
+                row.child(
+                    theme::secondary_button("report-clear")
+                        .child(icon("Trash", MUTE, 14.))
+                        .child(t("Clear the log"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            keycove_log::clear();
+                            this.notify_toast(t("Log cleared"), cx);
+                        })),
+                )
+            });
+        panel()
+            .rounded(px(10.))
+            .p(px(16.))
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(
+                div()
+                    .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).child(t("Report a problem")))
+                    .child(div().mt(px(2.)).text_size(px(12.)).line_height(px(17.)).text_color(rgb(MUTE)).child(t(
+                        "Writes an email with your app and system version and the errors of the last 14 days. It never holds passwords, sites, account names or anything else from your vault. Nothing is sent until you send the email.",
+                    ))),
+            )
+            .child(buttons)
+            .children(shown)
+            .into_any_element()
     }
 
     pub(super) fn render_support(&self, cx: &mut Context<Self>) -> AnyElement {

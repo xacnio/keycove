@@ -807,7 +807,7 @@ pub fn set_window_icon(window: &Window) {
     set_dock_icon();
     #[cfg(all(unix, not(target_os = "macos")))]
     if let Err(error) = launcher_icon() {
-        eprintln!("launcher icon: {error}");
+        crate::problems::note("app", "launcher-icon", error);
     }
     #[cfg(not(windows))]
     let _ = window;
@@ -1406,7 +1406,7 @@ pub fn harden_process() {
     }
     #[cfg(windows)]
     if let Err(error) = restrict_process_access() {
-        eprintln!("keycove: process access not restricted: {error}");
+        crate::problems::note("harden", "process-access", error);
     }
     #[cfg(windows)]
     block_injection();
@@ -1453,12 +1453,12 @@ fn block_injection() {
             SetProcessMitigationPolicy(policy, std::ptr::from_ref(&flags).cast(), std::mem::size_of::<u32>())
         };
         if let Err(error) = result {
-            eprintln!("keycove: {name} not set: {}", error.message());
+            crate::problems::note("harden", name, error);
         }
     };
     // SAFETY: plain call; only changes where later loads look.
     if let Err(error) = unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_APPLICATION_DIR) } {
-        eprintln!("keycove: DLL search not narrowed: {}", error.message());
+        crate::problems::note("harden", "dll-search", error);
     }
     set(ProcessExtensionPointDisablePolicy, DISABLE_EXTENSION_POINTS, "extension point policy");
     set(ProcessImageLoadPolicy, NO_REMOTE_IMAGES | NO_LOW_LABEL_IMAGES | PREFER_SYSTEM32_IMAGES, "image load policy");
@@ -1519,7 +1519,7 @@ pub fn protect(data: &[u8]) -> Result<Vec<u8>, String> {
     if crate::tpm::available() {
         match crate::tpm::protect(data) {
             Ok(sealed) => return Ok(sealed),
-            Err(reason) => eprintln!("keycove: sealing with the TPM failed, using DPAPI ({reason})"),
+            Err(reason) => crate::problems::note("tpm", "seal", reason),
         }
     }
     dpapi_protect(data)

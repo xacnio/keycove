@@ -163,7 +163,7 @@ mod portal {
             .name("keycove-shortcut".into())
             .spawn(move || {
                 if let Err(error) = listen(&preferred, &sender, &ready) {
-                    eprintln!("keycove: global shortcut: {error}");
+                    crate::problems::note("shortcut", "listen", &error);
                     // The session isn't up yet, so the caller still waits for this.
                     let _ = ready.send(Err(error));
                 }
@@ -188,7 +188,7 @@ mod portal {
                 // Reaped on close to avoid a zombie.
                 std::thread::spawn(move || settings.wait());
             }).map_err(|error| {
-                eprintln!("keycove: gnome-control-center: {error}");
+                crate::problems::note("shortcut", "gnome-settings", &error);
                 t("Your desktop can’t change the shortcut from here. Change it in your system’s keyboard settings.").into()
             });
         }
@@ -196,7 +196,7 @@ mod portal {
         bus.call_method(Some(DESKTOP), PATH, Some(SHORTCUTS), "ConfigureShortcuts", &(&path, "", options))
             .map(|_| ())
             .map_err(|error| {
-                eprintln!("keycove: ConfigureShortcuts: {error}");
+                crate::problems::note("shortcut", "configure", &error);
                 t("Your desktop can’t change the shortcut from here. Change it in your system’s keyboard settings.").into()
             })
     }
@@ -283,7 +283,7 @@ mod portal {
         let bus = Connection::session().map_err(|error| error.to_string())?;
         // Outside Flatpak the app must register with the portal before any other call.
         if let Err(error) = bus.call_method(Some(DESKTOP), PATH, Some("org.freedesktop.host.portal.Registry"), "Register", &(APP_ID, HashMap::<&str, Value>::new())) {
-            eprintln!("keycove: portal Register: {error}");
+            crate::problems::note("shortcut", "portal-register", &error);
         }
         let version: Result<OwnedValue, _> = bus
             .call_method(Some(DESKTOP), PATH, Some("org.freedesktop.DBus.Properties"), "Get", &(SHORTCUTS, "version"))
@@ -302,7 +302,7 @@ mod portal {
         let (request, session_token) = (token(), token());
         let options = HashMap::from([("handle_token", Value::from(request.as_str())), ("session_handle_token", Value::from(session_token.as_str()))]);
         bus.call_method(Some(DESKTOP), PATH, Some(SHORTCUTS), "CreateSession", &(options,)).map_err(|error| {
-            eprintln!("keycove: CreateSession: {error}");
+            crate::problems::note("shortcut", "create-session", &error);
             unavailable()
         })?;
         let (code, results) = response(&bus, &mut messages, &handle_path(&bus, "request", &request))?;
@@ -324,7 +324,7 @@ mod portal {
         let details = HashMap::from([("description", Value::from(t("Open Keycove quick search"))), ("preferred_trigger", Value::from(preferred))]);
         let options = HashMap::from([("handle_token", Value::from(request.as_str()))]);
         if let Err(error) = bus.call_method(Some(DESKTOP), PATH, Some(SHORTCUTS), "BindShortcuts", &(&session, vec![(ID, details)], "", options)) {
-            eprintln!("keycove: BindShortcuts: {error}");
+            crate::problems::note("shortcut", "bind", &error);
             set_status(Status::Failed(t("Your desktop refused the shortcut. Try again.").into()));
         }
         let bind_path = handle_path(&bus, "request", &request);
@@ -345,7 +345,7 @@ mod portal {
                         continue;
                     };
                     let keys = results.get("shortcuts").and_then(|list| bound_keys(list));
-                    eprintln!("keycove: quick search shortcut: portal answered {code}, keys {keys:?}");
+                    crate::problems::note("shortcut", "portal-answer", format_args!("os error {code}"));
                     set_status(match code {
                         0 => Status::Bound(keys.unwrap_or_default()),
                         // GNOME answers a cancelled dialog with 2, not 1.

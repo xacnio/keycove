@@ -47,7 +47,7 @@ impl VaultView {
                     .collect(),
             ),
             // Retried on the next change.
-            Err(error) => eprintln!("keycove: renewal notifications not worked out: {error}"),
+            Err(error) => crate::problems::note_vault("notify", "renewals", &error),
         }
     }
 

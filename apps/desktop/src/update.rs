@@ -271,6 +271,7 @@ pub fn check(cx: &mut gpui::App, done: impl FnOnce(Option<Release>, &mut gpui::A
                 None
             }
             Err(error) => {
+                crate::problems::note("update", "check", &error);
                 set(Status::Failed(None, error));
                 None
             }
@@ -314,7 +315,10 @@ pub fn install(hidden: bool, cx: &mut gpui::App, ready: impl FnOnce(&mut gpui::A
             set(Status::Installing(release));
             let _ = cx.update(ready);
         }
-        Err(error) => set(Status::Failed(Some(release), error)),
+        Err(error) => {
+            crate::problems::note("update", "install", &error);
+            set(Status::Failed(Some(release), error));
+        }
     })
     .detach();
 }

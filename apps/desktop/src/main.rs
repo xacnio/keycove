@@ -25,6 +25,7 @@ mod keychain;
 mod motion;
 mod notify;
 mod platform;
+mod problems;
 mod profile_switcher;
 mod quick;
 mod rollback;
@@ -50,6 +51,7 @@ use gpui::{App, AppContext, Application, Bounds, TitlebarOptions, WindowBounds, 
 use crate::theme::px;
 
 fn main() {
+    problems::start();
     platform::harden_process();
     // Started by the browser with Apple's sign-in link: pass it to the running copy.
     #[cfg(not(target_os = "macos"))]
@@ -107,7 +109,7 @@ fn main() {
             })
             .detach();
             if let Err(error) = cx.text_system().add_fonts(theme::fonts()) {
-                eprintln!("Cannot load Geist: {error}");
+                problems::note("app", "fonts", error);
             }
             // Grown with text size, capped at the screen's work area.
             let (mut window_size, mut min_size) = (size(px(1080.), px(700.)), size(px(860.), px(560.)));

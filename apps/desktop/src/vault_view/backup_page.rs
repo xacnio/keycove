@@ -60,6 +60,7 @@ impl VaultView {
         let snapshot = match vault.export_snapshot() {
             Ok(snapshot) => snapshot,
             Err(error) => {
+                crate::problems::note_vault("backup", "prepare", &error);
                 self.backup.message = Some((tr!("Couldn’t prepare backup: {error}", error).into(), false));
                 cx.notify();
                 return;
@@ -78,7 +79,10 @@ impl VaultView {
                         t("Encrypted backup saved. You’ll need your master password and Secret Key to open it.").into(),
                         true,
                     ),
-                    Err(error) => (tr!("Couldn’t save: {error}", error).into(), false),
+                    Err(error) => {
+                        crate::problems::note("backup", "save", &error);
+                        (tr!("Couldn’t save: {error}", error).into(), false)
+                    }
                 });
                 cx.notify();
             });
@@ -104,7 +108,10 @@ impl VaultView {
             let _ = this.update(cx, |this, cx| {
                 let result = std::fs::read(&path).map_err(|error| error.to_string()).and_then(|bytes| {
                     let vault = this.vault.as_mut().ok_or_else(|| t("Keycove is locked").to_owned())?;
-                    vault.merge_snapshot(&bytes).map_err(|error| error.to_string())
+                    vault.merge_snapshot(&bytes).map_err(|error| {
+                        crate::problems::note_vault("backup", "merge", &error);
+                        error.to_string()
+                    })
                 });
                 if result.as_ref().is_ok_and(|report| report.prefs_changed) {
                     this.refresh_generator(cx);
@@ -163,7 +170,10 @@ impl VaultView {
                         tr!("Exported {count} {count|item|items}. The file is unencrypted. Delete it when you’re done.", count).into(),
                         true,
                     ),
-                    Err(error) => (tr!("Couldn’t export: {error}", error).into(), false),
+                    Err(error) => {
+                        crate::problems::note("backup", "export", &error);
+                        (tr!("Couldn’t export: {error}", error).into(), false)
+                    }
                 });
                 cx.notify();
             });

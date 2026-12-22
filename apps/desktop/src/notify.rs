@@ -132,12 +132,12 @@ mod imp {
                 }
                 let quiet = alerts.is_empty();
                 if !quiet && let Err(error) = register() {
-                    eprintln!("keycove: notifications not registered: {error}");
+                    crate::problems::note("notify", "register", error);
                 }
                 if let Err(error) = schedule(&alerts, keycove_core::now_ms())
                     && !quiet
                 {
-                    eprintln!("keycove: renewal notifications not scheduled: {error}");
+                    crate::problems::note("notify", "schedule", error);
                 }
             }
         });
@@ -325,7 +325,7 @@ mod imp {
         let bus = match Connection::session() {
             Ok(bus) => bus,
             Err(error) => {
-                eprintln!("keycove: no notifications: {error}");
+                crate::problems::note("notify", "no-bus", error);
                 return;
             }
         };
@@ -380,7 +380,7 @@ mod imp {
             .and_then(|reply| reply.body().deserialize::<u32>());
         match shown {
             Ok(id) => SHOWN.store(id, Ordering::Relaxed),
-            Err(error) => eprintln!("keycove: renewal notification not shown: {error}"),
+            Err(error) => crate::problems::note("notify", "show", error),
         }
     }
 
