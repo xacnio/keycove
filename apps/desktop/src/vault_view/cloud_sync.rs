@@ -551,6 +551,54 @@ impl VaultView {
         }
     }
 
+    /// A round, sign-in or deletion is running; the account can't be changed meanwhile.
+    pub(super) fn cloud_busy(&self) -> bool {
+        self.cloud.busy
+    }
+
+    /// Deletes every copy of this vault from the account, then disconnects (the next round would
+    /// upload it again). Other devices keep their own copies.
+    pub(super) fn delete_cloud_copy(&mut self, cx: &mut Context<Self>) {
+        if self.cloud.busy {
+            return;
+        }
+        let Some(own) = self.vault.as_ref().map(|vault| vault.header().vault_id) else {
+            return;
+        };
+        let Some(mut remote) = self.cloud.store.take() else {
+            return;
+        };
+        self.cloud.busy = true;
+        self.cloud.error = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let (remote, result) = cx
+                .background_executor()
+                .spawn(async move {
+                    let result = engine::remove_vault(remote.as_mut(), own);
+                    (remote, result)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.cloud.store = Some(remote);
+                this.cloud.busy = false;
+                let provider = this.sync_provider().map_or("", Provider::name);
+                match result {
+                    Ok(()) => {
+                        this.disconnect(cx);
+                        this.notify_toast(tr!("The copy on {provider} is deleted", provider), cx);
+                    }
+                    Err(error) => {
+                        this.cloud.error = Some(tr!("Couldn’t delete: {error}", error).into());
+                        this.notify_toast(tr!("Couldn’t delete: {error}", error), cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub fn sync_provider(&self) -> Option<Provider> {
         self.cloud.account.as_ref().map(|(provider, _)| *provider)
     }

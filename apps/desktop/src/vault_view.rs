@@ -44,6 +44,7 @@ mod pdf_view;
 mod bridge_api;
 mod cloud_sync;
 mod credits_page;
+mod danger_zone;
 mod look_sync;
 mod editor_modal;
 mod linking;
@@ -88,6 +89,8 @@ pub enum VaultEvent {
     /// From the About page (`crate::update`).
     CheckUpdates,
     InstallUpdate,
+    /// Settings > Danger zone, confirmed: delete this computer's vault and its device keys.
+    RemoveVault,
 }
 
 /// Passwords already checked against the vault.
@@ -181,6 +184,7 @@ pub struct VaultView {
     audit_page: audit_page::State,
     emails_page: emails_page::State,
     cloud: cloud_sync::State,
+    danger: danger_zone::State,
     backup: backup_page::State,
     protected: protected::State,
     /// Screenshot protection, while an Off choice awaits confirmation.
@@ -271,6 +275,7 @@ impl VaultView {
             audit_page: audit_page::State::default(),
             emails_page: emails_page::State::default(),
             cloud: cloud_sync::State::load(),
+            danger: danger_zone::State::default(),
             backup,
             protected,
             capture,

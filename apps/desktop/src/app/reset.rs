@@ -74,6 +74,35 @@ impl Keycove {
         cx.notify();
     }
 
+    /// Settings > Danger zone: locks as usual, then deletes the vault like [`Self::reset`]. The
+    /// view already signed out of sync and asked for the confirmation word.
+    fn remove_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(self.phase, Phase::Open(_)) {
+            return;
+        }
+        self.lock(window, cx);
+        let Phase::Unlock { vault, .. } = &mut self.phase else {
+            return;
+        };
+        // The file must be closed before it can be deleted.
+        drop(vault.take());
+        let path = store::vault_path();
+        Vault::cancel_replacement(&path);
+        if let Err(error) = Vault::remove_files(&path) {
+            match Vault::open(&path) {
+                Ok(vault) => self.show_unlock(Some(vault), window, cx),
+                Err(_) => self.show_unlock(None, window, cx),
+            }
+            self.error = Some(error.to_string().into());
+            cx.notify();
+            return;
+        }
+        forget_device_material();
+        self.error = None;
+        self.show_setup(window, cx);
+        cx.notify();
+    }
+
     pub(super) fn render_reset(&self, word: &Entity<InputState>, cx: &mut Context<Self>) -> AnyElement {
         card(
             t("Reset Keycove on this computer"),
@@ -131,6 +160,7 @@ impl Keycove {
             VaultEvent::AddProfile => this.ask_new_profile(window, cx),
             VaultEvent::CheckUpdates => this.check_updates(true, cx),
             VaultEvent::InstallUpdate => this.install_update(false, cx),
+            VaultEvent::RemoveVault => this.remove_vault(window, cx),
         }));
     }
 

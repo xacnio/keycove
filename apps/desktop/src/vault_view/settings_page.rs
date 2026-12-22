@@ -32,10 +32,11 @@ pub(super) enum Section {
     Browser,
     Appearance,
     About,
+    Danger,
 }
 
 impl Section {
-    const ALL: [Section; 11] = [
+    const ALL: [Section; 12] = [
         Self::General,
         Self::Profiles,
         Self::Security,
@@ -47,6 +48,7 @@ impl Section {
         Self::Browser,
         Self::Appearance,
         Self::About,
+        Self::Danger,
     ];
 
     fn glyph(self) -> &'static str {
@@ -62,6 +64,7 @@ impl Section {
             Self::Browser => "Globe",
             Self::Appearance => "Palette",
             Self::About => "Atom",
+            Self::Danger => "Alert",
         }
     }
 
@@ -78,6 +81,7 @@ impl Section {
             Self::Browser => t("Browser"),
             Self::Appearance => t("Appearance"),
             Self::About => t("About"),
+            Self::Danger => t("Danger zone"),
         }
     }
 
@@ -94,6 +98,7 @@ impl Section {
             Self::Browser => "browser",
             Self::Appearance => "appearance",
             Self::About => "about",
+            Self::Danger => "danger",
         }
     }
 
@@ -702,10 +707,12 @@ impl VaultView {
                 self.render_motion(cx),
             ],
             Section::About => vec![self.render_about(cx), self.render_credits(cx)],
+            Section::Danger => self.render_danger_zone(cx),
         };
         let entry = |section: Section| {
             let on = section == current;
-            theme::nav_row(SharedString::from(format!("settings-{}", section.id())), section.glyph(), section.label(), on)
+            let tint = (section == Section::Danger).then_some(DANGER);
+            theme::nav_row_tinted(SharedString::from(format!("settings-{}", section.id())), section.glyph(), tint, section.label(), on)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.settings_page.section = section;
                     cx.notify();
