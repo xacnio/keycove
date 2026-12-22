@@ -11,7 +11,8 @@
 // files and stay pre-releases (unlisted) until Apple releases the build.
 
 import { cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
-import { extname, join } from "node:path";
+import { createHash } from "node:crypto";
+import { basename, extname, join } from "node:path";
 import { transform } from "esbuild";
 import { minify } from "html-minifier-terser";
 
@@ -191,10 +192,20 @@ for (const [platform, { release, notes, manifest }] of Object.entries(found)) {
   console.log(`updates/${platform}.json: ${release.tag_name}`);
 }
 let saved = 0;
-for (const path of await files(out)) {
+// The CSS and JS first, so the pages can name them by content: Cloudflare keeps them for hours, and a
+// page pointing at assets/site.css?v=<hash> gets this build's copy, never one cached from the last.
+const hashes = {};
+const order = (path) => (extname(path) === ".html" ? 1 : 0);
+for (const path of (await files(out)).sort((a, b) => order(a) - order(b))) {
   if (![".html", ".css", ".js"].includes(extname(path))) continue;
   const before = (await readFile(path)).length;
-  const result = await build(path, found);
+  let result = await build(path, found);
+  if (extname(path) === ".html") {
+    result = result.replace(/((?:\.\.\/)*assets\/([\w-]+\.(?:css|js)))(?=["'])/g, (whole, ref, name) =>
+      hashes[name] ? `${ref}?v=${hashes[name]}` : whole);
+  } else {
+    hashes[basename(path)] = createHash("sha256").update(result).digest("hex").slice(0, 10);
+  }
   await writeFile(path, result);
   saved += before - Buffer.byteLength(result);
   console.log(`${path}: ${before} → ${Buffer.byteLength(result)} bytes`);
