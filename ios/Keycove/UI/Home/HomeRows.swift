@@ -78,6 +78,11 @@ extension View {
         glass(RoundedRectangle(cornerRadius: homeRowRadius, style: .continuous), tint: tint)
     }
 
+    /// Long-press preview and drag image cut to the card: the clear row around it showed as black bars.
+    func homeRowPreviewShape() -> some View {
+        contentShape([.contextMenuPreview, .dragPreview], RoundedRectangle(cornerRadius: homeRowRadius, style: .continuous))
+    }
+
     func homeRowInsets(leading: CGFloat = 8) -> some View {
         listRowInsets(EdgeInsets(top: homeRowGap / 2, leading: leading, bottom: homeRowGap / 2, trailing: 8))
     }
@@ -198,6 +203,7 @@ struct HomeListRow: View {
     let onTrash: (Item) -> Void
     @Environment(\.inSidebar) private var inSidebar
     @Environment(\.homeChoice) private var choice
+    @Environment(\.homeArrange) private var arrange
     @State private var tagging = false
 
     var body: some View {
@@ -215,6 +221,7 @@ struct HomeListRow: View {
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
         .homeRowInsets(leading: nested ? 30 : 8)
+        .homeRowPreviewShape()
         // No swipe actions: scrolling long lists triggered them by mistake.
         .contextMenu {
             let info = HomeKinds.of(item.kind)
@@ -247,6 +254,11 @@ struct HomeListRow: View {
                     choice.start(with: [item.id])
                 } label: {
                     Label(L("select"), systemImage: "checkmark.circle")
+                }
+            }
+            if let arrange {
+                Button(action: arrange) {
+                    Label(L("home_arrange"), systemImage: "arrow.up.arrow.down")
                 }
             }
             Button(role: .destructive) {
@@ -1113,6 +1125,7 @@ private struct HomeSiteRow: View {
     let onTap: () -> Void
     let onFold: () -> Void
     let onOpenSite: () -> Void
+    @Environment(\.homeArrange) private var arrange
     @Environment(\.homeSelected) private var selection
     @Environment(\.look) private var look
 
@@ -1159,6 +1172,7 @@ private struct HomeSiteRow: View {
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
         .homeRowInsets()
+        .homeRowPreviewShape()
         .contextMenu {
             Button(action: onOpenSite) {
                 Label(L("open"), systemImage: "rectangle.grid.1x2")
@@ -1168,6 +1182,11 @@ private struct HomeSiteRow: View {
                     choice.start(with: logins.map(\.id))
                 } label: {
                     Label(L("select"), systemImage: "checkmark.circle")
+                }
+            }
+            if let arrange {
+                Button(action: arrange) {
+                    Label(L("home_arrange"), systemImage: "arrow.up.arrow.down")
                 }
             }
         }
@@ -1261,6 +1280,7 @@ private struct HomeCodeCard: View {
         .glass(shape)
         .overlay(shape.stroke(selected ? look.accent.opacity(0.7) : Color.clear, lineWidth: 1))
         .contentShape(shape)
+        .contentShape(.contextMenuPreview, shape)
         .onTapGesture(perform: tap)
         .contextMenu {
             Button(action: open) { Label(L("codes_open_details"), systemImage: "info.circle") }

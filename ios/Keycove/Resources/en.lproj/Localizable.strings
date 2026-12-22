@@ -854,6 +854,7 @@
 "section_appearance" = "Appearance";
 "section_security" = "Security";
 "select" = "Select";
+"home_arrange" = "Move";
 "select_all" = "Select all";
 "selected_count" = "%1$d selected";
 "settings" = "Settings";

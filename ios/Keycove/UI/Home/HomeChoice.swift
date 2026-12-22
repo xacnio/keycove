@@ -37,10 +37,20 @@ private struct HomeChoiceKey: EnvironmentKey {
     static var defaultValue: HomeChoice? { nil }
 }
 
+private struct HomeArrangeKey: EnvironmentKey {
+    static var defaultValue: (() -> Void)? { nil }
+}
+
 extension EnvironmentValues {
     var homeChoice: HomeChoice? {
         get { self[HomeChoiceKey.self] }
         set { self[HomeChoiceKey.self] = newValue }
+    }
+
+    /// Set where the list can be reordered: starts the move mode with drag handles.
+    var homeArrange: (() -> Void)? {
+        get { self[HomeArrangeKey.self] }
+        set { self[HomeArrangeKey.self] = newValue }
     }
 }
 

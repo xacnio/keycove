@@ -20,6 +20,9 @@ struct CategoryListScreen: View {
     /// "Custom order" in Favorites or a tag's list when it has one (`HomeListSort`).
     @State private var sort: String
     @State private var reordered = 0
+    /// Move mode: drag handles on every row. A long press opens the context menu instead of dragging,
+    /// and iOS 15 drags rows only in this mode.
+    @State private var arranging = false
     @State private var cardFilter = HomeCardFilter.all
     @State private var adding = false
     /// In a tag's list, Add item asks: a new item with the tag, or existing ones.
@@ -98,6 +101,8 @@ struct CategoryListScreen: View {
                 )
             }
         }
+        .environment(\.editMode, .constant(arranging && canReorder ? .active : .inactive))
+        .environment(\.homeArrange, canReorder && !choice.active ? { withAnimation { arranging = true } } : nil)
         // Fresh list per search mode instead of one that jumps.
         .id(searching)
         .listStyle(.plain)
@@ -134,7 +139,11 @@ struct CategoryListScreen: View {
             }
         }
         // Hidden while searching (the close button takes the corner) and while choosing.
-        .toolbarItem(.topBarTrailing, if: isCodes && !searchActive && !choice.active) {
+        .toolbarItem(.topBarTrailing, if: arranging) {
+            Button(L("ios_done")) { withAnimation { arranging = false } }
+                .font(.geist(16, .semibold))
+        }
+        .toolbarItem(.topBarTrailing, if: isCodes && !searchActive && !choice.active && !arranging) {
             Button {
                 withAnimation(.easeOut(duration: 0.2)) { codesGrid.toggle() }
             } label: {
@@ -163,7 +172,13 @@ struct CategoryListScreen: View {
             if next != current { current = next }
         }
         // Another list, or one that gained an order via sync.
-        .onChangeCompat(of: current) { _, next in sort = HomeListSort.sort(for: next) }
+        .onChangeCompat(of: current) { _, next in
+            sort = HomeListSort.sort(for: next)
+            arranging = false
+        }
+        // Searching or choosing ends the move mode.
+        .onChangeCompat(of: canReorder) { _, can in if !can { arranging = false } }
+        .onChangeCompat(of: choice.active) { _, active in if active { arranging = false } }
         .onChangeCompat(of: listOrders.revision) { _, _ in sort = HomeListSort.sort(for: current) }
         .sheet(isPresented: $adding) {
             HomeAddItemSheet(first: newKind) { kind in

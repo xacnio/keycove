@@ -854,6 +854,7 @@
 "section_appearance" = "Görünüm";
 "section_security" = "Güvenlik";
 "select" = "Seç";
+"home_arrange" = "Taşı";
 "select_all" = "Tümünü seç";
 "selected_count" = "%1$d seçildi";
 "settings" = "Ayarlar";
