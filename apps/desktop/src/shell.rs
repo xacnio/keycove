@@ -342,6 +342,8 @@ pub struct Tray {
     unlocked: Option<bool>,
     /// Menu-bar logo before the padlock.
     picture: image::RgbaImage,
+    /// App icon shown: the default one as the tinted logo, any other in its own colours.
+    app_icon: &'static str,
 }
 
 #[cfg(target_os = "macos")]
@@ -382,11 +384,35 @@ impl Tray {
             language: current(),
             unlocked: None,
             picture,
+            app_icon: crate::app_icon::DEFAULT,
         })
     }
 
-    /// The menu bar always shows the tinted logo, whatever app icon is chosen.
-    pub fn follow_app_icon(&mut self) {}
+    pub fn follow_app_icon(&mut self) {
+        let id = crate::app_icon::current().id;
+        if self.app_icon == id {
+            return;
+        }
+        self.app_icon = id;
+        self.show_face();
+    }
+
+    /// The default icon as the tinted menu-bar logo; a chosen one in its colours, at the menu
+    /// bar's 18 pt (Retina pixels). A padlock while locked.
+    fn show_face(&mut self) {
+        let locked = self.unlocked != Some(true);
+        let (picture, template) = if self.app_icon == crate::app_icon::DEFAULT {
+            (Some(crate::tray_art::template(self.picture.clone(), locked)), true)
+        } else {
+            (crate::tray_art::app_icon(36, locked), false)
+        };
+        if let Some(picture) = picture {
+            let (width, height) = picture.dimensions();
+            if let Ok(image) = tray_icon::Icon::from_rgba(picture.into_raw(), width, height) {
+                let _ = self.icon.set_icon_with_as_template(Some(image), template);
+            }
+        }
+    }
 
     pub fn set_unlocked(&mut self, unlocked: bool) {
         let language = current();
@@ -404,11 +430,7 @@ impl Tray {
         let tooltip = if unlocked { t("Keycove · Unlocked") } else { t("Keycove · Locked") };
         let _ = self.icon.set_tooltip(Some(tooltip));
         if changed {
-            let picture = crate::tray_art::template(self.picture.clone(), !unlocked);
-            let (width, height) = picture.dimensions();
-            if let Ok(image) = tray_icon::Icon::from_rgba(picture.into_raw(), width, height) {
-                let _ = self.icon.set_icon_with_as_template(Some(image), true);
-            }
+            self.show_face();
         }
     }
 

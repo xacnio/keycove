@@ -5,7 +5,6 @@
 
 use image::{Rgba, RgbaImage, imageops};
 
-#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub fn app_icon(side: u32, locked: bool) -> Option<RgbaImage> {
     let picture = image::load_from_memory(crate::app_icon::current().picture).ok()?.into_rgba8();
     let icon = imageops::resize(&picture, side, side, imageops::FilterType::Lanczos3);

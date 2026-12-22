@@ -640,10 +640,85 @@ pub fn show_in_dock(shown: bool) {
             let current: isize = msg_send![app, activationPolicy];
             if current != policy {
                 let _: objc::runtime::BOOL = msg_send![app, setActivationPolicy: policy];
+                // Back in the Dock it shows the bundle's icon again: put the chosen one back.
+                if shown {
+                    set_dock_icon();
+                }
             }
         }
     }
     let _ = shown;
+}
+
+/// macOS: the chosen app icon in the Dock and the app switcher while Keycove runs.
+#[cfg(target_os = "macos")]
+fn set_dock_icon() {
+    use objc::runtime::Object;
+    use objc::{class, msg_send, sel, sel_impl};
+    let picture = crate::app_icon::current().picture;
+    // SAFETY: AppKit calls on the main thread; NSData copies the bytes, the dock keeps the image.
+    unsafe {
+        let data: *mut Object = msg_send![class!(NSData), dataWithBytes: picture.as_ptr() length: picture.len()];
+        let image: *mut Object = msg_send![class!(NSImage), alloc];
+        let image: *mut Object = msg_send![image, initWithData: data];
+        if !image.is_null() {
+            let app: *mut Object = msg_send![class!(NSApplication), sharedApplication];
+            let () = msg_send![app, setApplicationIconImage: image];
+            let () = msg_send![image, release];
+        }
+    }
+}
+
+/// macOS: the chosen icon on the app itself, so Finder, Launchpad and a Dock icon kept while
+/// Keycove is closed show it too. A custom icon is a Finder icon file (`Icon\r`) at the bundle's
+/// root: the app still launches, though a strict `codesign --verify` then reports it as unsealed.
+/// An update (a fresh bundle) comes back with the default until the next launch puts the choice back. `changed`: the user just picked one; otherwise only a missing one is set.
+/// Skipped when the app folder isn't writable. Elsewhere a no-op.
+pub fn set_bundle_icon(changed: bool) {
+    #[cfg(target_os = "macos")]
+    {
+        use objc::runtime::{BOOL, Object};
+        use objc::{class, msg_send, sel, sel_impl};
+        let icon = crate::app_icon::current();
+        let default = icon.id == crate::app_icon::DEFAULT;
+        // SAFETY: AppKit calls on the main thread; strings and images are released after use.
+        unsafe {
+            let bundle: *mut Object = msg_send![class!(NSBundle), mainBundle];
+            let path: *mut Object = msg_send![bundle, bundlePath];
+            if path.is_null() {
+                return;
+            }
+            let utf8: *const std::os::raw::c_char = msg_send![path, UTF8String];
+            if utf8.is_null() {
+                return;
+            }
+            let folder = std::path::PathBuf::from(std::ffi::CStr::from_ptr(utf8).to_string_lossy().into_owned());
+            if folder.extension().is_none_or(|extension| extension != "app") {
+                return;
+            }
+            let custom = folder.join("Icon\r").exists();
+            if !changed && (default || custom) {
+                return;
+            }
+            let workspace: *mut Object = msg_send![class!(NSWorkspace), sharedWorkspace];
+            let image: *mut Object = if default {
+                std::ptr::null_mut()
+            } else {
+                let data: *mut Object =
+                    msg_send![class!(NSData), dataWithBytes: icon.picture.as_ptr() length: icon.picture.len()];
+                let image: *mut Object = msg_send![class!(NSImage), alloc];
+                msg_send![image, initWithData: data]
+            };
+            if !default && image.is_null() {
+                return;
+            }
+            let _: BOOL = msg_send![workspace, setIcon: image forFile: path options: 0usize];
+            if !image.is_null() {
+                let () = msg_send![image, release];
+            }
+        }
+    }
+    let _ = changed;
 }
 
 pub fn is_hidden(window: &Window) -> bool {
@@ -685,8 +760,8 @@ pub fn request_close(window: &mut Window) {
     window.remove_window();
 }
 
-/// Sets the chosen app icon: the window's on Windows (small and large, at its DPI), the launcher's on
-/// Linux.
+/// Sets the chosen app icon: the window's on Windows (small and large, at its DPI), the dock's on macOS,
+/// the launcher's on Linux.
 pub fn set_window_icon(window: &Window) {
     #[cfg(windows)]
     if let Some(hwnd) = hwnd(window) {
@@ -720,6 +795,8 @@ pub fn set_window_icon(window: &Window) {
             }
         }
     }
+    #[cfg(target_os = "macos")]
+    set_dock_icon();
     #[cfg(all(unix, not(target_os = "macos")))]
     if let Err(error) = launcher_icon() {
         eprintln!("launcher icon: {error}");

@@ -139,6 +139,7 @@ fn main() {
                 |window, cx| {
                     theme::follow(window, cx);
                     platform::set_window_icon(window);
+                    platform::set_bundle_icon(false);
                     theme::set_frosted(platform::frost(window));
                     platform::apply_capture_protection(window);
                     let root = cx.new(|cx| app::Keycove::new(launch, window, cx));

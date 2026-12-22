@@ -235,6 +235,7 @@ impl VaultView {
         self.set_setting(cx, |settings| settings.app_icon = id.to_owned());
         crate::app_icon::set(id);
         crate::platform::set_window_icon(window);
+        crate::platform::set_bundle_icon(true);
         cx.refresh_windows();
     }
 
