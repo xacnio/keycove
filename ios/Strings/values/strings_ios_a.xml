@@ -35,4 +35,7 @@
     <string name="settings_fingerprint">Face ID / Touch ID</string>
     <string name="settings_fingerprint_off_text">This iPhone has no Face ID or Touch ID yet. Set one up in the Settings app to use it here.</string>
     <string name="lock_with_screen">Lock when I leave Keycove</string>
+    <string name="ios_secret_key_unseen">Keycove locked before you confirmed your Secret Key. After you unlock, write it down: Settings › Master password shows it.</string>
+    <string name="ios_restored_title">Vault opened</string>
+    <string name="home_arrange">Move</string>
 </resources>

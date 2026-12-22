@@ -45,6 +45,7 @@ struct RootView: View {
 private struct VaultStack: View {
     @EnvironmentObject private var router: Router
     @EnvironmentObject private var session: Session
+    @ObservedObject private var onboarding = Onboarding.shared
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     private var regular: Bool {
@@ -63,6 +64,24 @@ private struct VaultStack: View {
         .onAppear { router.setRegular(regular) }
         .onChangeCompat(of: regular) { _, now in router.setRegular(now) }
         .vaultConflictSheet()
+        .alert(L("biometric_ask_title"), isPresented: Binding(
+            get: { session.askingBiometric && session.olderVault == nil },
+            set: { if !$0 { session.askingBiometric = false } }
+        )) {
+            Button(L("biometric_ask_yes")) { Biometric.enabled = true }
+            Button(L("biometric_ask_no"), role: .cancel) { Biometric.enabled = false }
+        } message: {
+            Text(L("biometric_ask_text"))
+        }
+        // A first copy has nothing to be compared with: its age is shown instead.
+        .alert(L("ios_restored_title"), isPresented: Binding(
+            get: { session.restoredNewest != nil && !session.askingBiometric && session.olderVault == nil && !onboarding.showing },
+            set: { if !$0 { session.restoredNewest = nil } }
+        )) {
+            Button(L("close"), role: .cancel) {}
+        } message: {
+            Text(L("restore_newest_change", (session.restoredNewest ?? Date()).formatted(date: .long, time: .shortened)))
+        }
         // The unlocked vault is older than the last one seen here (rollback warning), or was changed
         // outside Keycove (both counts 0).
         .alert(

@@ -41,7 +41,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
             clientDataHash: requestParameters.clientDataHash,
             allowed: requestParameters.allowedCredentials,
             credentialID: nil
-        ))
+        ), verify: requestParameters.userVerificationPreference != .discouraged)
     }
 
     @available(macOS 14.0, *)
@@ -53,7 +53,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
                 clientDataHash: request.clientDataHash,
                 allowed: [],
                 credentialID: identity.credentialID
-            ))
+            ), verify: request.userVerificationPreference != .discouraged)
             return
         }
         if #available(macOS 15.0, *),
@@ -95,7 +95,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
             clientDataHash: request.clientDataHash,
             algorithms: request.supportedAlgorithms.map(\.rawValue),
             excluded: excluded
-        ))
+        ), verify: request.userVerificationPreference != .discouraged)
     }
 
     /// The site's logins that have an authenticator.
@@ -106,10 +106,11 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
 
     // MARK: The sheet
 
-    private func show(url: String, request: AutofillRequest) {
+    private func show(url: String, request: AutofillRequest, verify: Bool = true) {
         let model = AutofillModel(
             url: url,
             request: request,
+            verify: verify,
             finish: { [weak self] outcome in self?.finish(outcome) },
             cancel: { [weak self] in
                 self?.extensionContext.cancelRequest(withError: NSError(

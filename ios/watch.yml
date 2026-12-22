@@ -32,6 +32,7 @@ targets:
         excludes:
           - "Info.plist"
       - path: Shared/Strings.swift
+      - path: Shared/WatchSeal.swift
       - path: Keycove/Resources
         includes:
           - "en.lproj/Localizable*"

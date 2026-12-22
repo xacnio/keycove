@@ -3,6 +3,7 @@
 
 import AppKit
 import AuthenticationServices
+import LocalAuthentication
 
 enum AutofillRequest {
     /// `record`: the system's suggestion, filled without the list.
@@ -70,13 +71,18 @@ final class AutofillModel: ObservableObject {
 
     let url: String
     let request: AutofillRequest
+    /// Passkeys: the site wants the user verified (all but "discouraged").
+    private let verify: Bool
+    /// The master password was typed here, for this request.
+    private var typedHere = false
     private let bridge = Bridge()
     private let finish: (AutofillOutcome) -> Void
     let cancel: () -> Void
 
-    init(url: String, request: AutofillRequest, finish: @escaping (AutofillOutcome) -> Void, cancel: @escaping () -> Void) {
+    init(url: String, request: AutofillRequest, verify: Bool, finish: @escaping (AutofillOutcome) -> Void, cancel: @escaping () -> Void) {
         self.url = url
         self.request = request
+        self.verify = verify
         self.finish = finish
         self.cancel = cancel
     }
@@ -177,6 +183,7 @@ final class AutofillModel: ObservableObject {
         defer { unlocking = false }
         do {
             _ = try await ask(["type": "unlock_password", "password": password])
+            typedHere = true
             await opened()
         } catch {
             show(error)
@@ -232,8 +239,30 @@ final class AutofillModel: ObservableObject {
         }
     }
 
+    /// What the site may be told: an open vault alone says nothing about who sits here now. Asks for
+    /// Touch ID or the Mac's password; nil: refused.
+    private func userVerified() async -> Bool? {
+        if typedHere { return true }
+        guard verify else { return false }
+        let context = LAContext()
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else { return false }
+        let passed = try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: L("mac_autofill_verify", site))
+        return passed == true ? true : nil
+    }
+
     private func assert(rp: String, clientDataHash: Data, item: String?, credentialID: Data?) async {
-        var message: [String: Any] = ["type": "passkey_assert", "rp_id": rp, "client_data_hash": clientDataHash.base64EncodedString()]
+        guard let verified = await userVerified() else {
+            if phase != .list { await load() }
+            problem = L("mac_autofill_verify_needed")
+            return
+        }
+        problem = nil
+        var message: [String: Any] = [
+            "type": "passkey_assert",
+            "rp_id": rp,
+            "client_data_hash": clientDataHash.base64EncodedString(),
+            "user_verified": verified,
+        ]
         if let item { message["item"] = item }
         if let credentialID { message["credential_id"] = credentialID.base64EncodedString() }
         do {
@@ -259,6 +288,10 @@ final class AutofillModel: ObservableObject {
         working = true
         problem = nil
         defer { working = false }
+        guard let verified = await userVerified() else {
+            problem = L("mac_autofill_verify_needed")
+            return
+        }
         do {
             var message: [String: Any] = [
                 "type": "passkey_create",
@@ -267,6 +300,7 @@ final class AutofillModel: ObservableObject {
                 "display_name": displayName,
                 "user_handle": userHandle.base64EncodedString(),
                 "client_data_hash": hash.base64EncodedString(),
+                "user_verified": verified,
             ]
             // Keycove refuses a site that takes no key it can make, or an account that has a passkey.
             if !algorithms.isEmpty { message["algorithms"] = algorithms }

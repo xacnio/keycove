@@ -20,3 +20,5 @@
 "mac_autofill_register_heading" = "Geçiş anahtarı kaydedilsin mi?";
 "mac_autofill_register_body" = "Keycove %1$@ (%2$@) için bir geçiş anahtarı oluşturup kasanda saklayacak. Diğer cihazlarında da bununla giriş yapabilirsin.";
 "mac_autofill_register_save" = "Geçiş anahtarını kaydet";
+"mac_autofill_verify" = "%@ için geçiş anahtarı kullanmak istiyor";
+"mac_autofill_verify_needed" = "Keycove’un sen olduğunu bilmesi gerekiyor. Tekrar dene.";

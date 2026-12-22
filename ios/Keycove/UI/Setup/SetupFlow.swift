@@ -173,13 +173,7 @@ struct SetupFlow: View {
                 switch step {
                 case .create:
                     CreateScreen { key in
-                        // Password-only vaults have no key to show and are already open.
-                        if let key {
-                            newSecretKey = key
-                        } else {
-                            Onboarding.shared.vaultSetUp()
-                            Session.shared.refresh()
-                        }
+                        newSecretKey = key
                     }
                 case .restore: RestoreScreen()
                 }
@@ -275,8 +269,8 @@ extension View {
 }
 
 private struct CreateScreen: View {
-    /// Secret Key, or nil for a password-only vault (already open).
-    let onCreated: (String?) -> Void
+    /// The new vault's Secret Key; password-only vaults have none and open at once.
+    let onCreated: (String) -> Void
     @EnvironmentObject private var session: Session
     @Environment(\.look) private var look
     @State private var step = 1
@@ -373,17 +367,24 @@ private struct CreateScreen: View {
         guard ready, !busy else { return }
         busy = true
         let secret = Data(password.utf8)
+        let mark = session.closings
         Task { @MainActor in
             do {
                 if passwordOnly {
                     try await session.work { try KeycoveCore.createVaultPasswordOnly(password: secret) }
-                    onCreated(nil)
+                    _ = Biometric.passwordGiven(fresh: true)
+                    Onboarding.shared.vaultSetUp()
+                    session.opened(since: mark)
                 } else {
                     let key = try await session.work { try KeycoveCore.createVault(password: secret) }
                     Keys.saveSecretKey(key)
+                    _ = Biometric.passwordGiven(fresh: true)
                     // Vault is open; hold the Secret Key screen until confirmed.
-                    Session.shared.holdRefresh = true
-                    onCreated(key)
+                    if session.holdForSecretKey(since: mark) {
+                        onCreated(key)
+                    } else {
+                        Onboarding.shared.vaultSetUp()
+                    }
                 }
             } catch {
                 self.error = describe(error)

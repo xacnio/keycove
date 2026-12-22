@@ -265,6 +265,7 @@ struct SecuritySettingsPage: View {
     @State private var revealSeconds = Session.revealSeconds
     @State private var spotlight = SpotlightIndex.enabled
     @State private var biometricOn = Biometric.enabled
+    @State private var askingBiometric = false
     @ObservedObject private var capture = ScreenCapture.shared
     @State private var choosingCapture = false
     /// Off choice awaiting the master password (Face ID unavailable or declined).
@@ -334,8 +335,12 @@ struct SecuritySettingsPage: View {
                         isOn: Binding(
                             get: { biometricOn },
                             set: { on in
-                                Biometric.enabled = on
-                                biometricOn = on
+                                if on {
+                                    askingBiometric = true
+                                } else {
+                                    Biometric.enabled = false
+                                    biometricOn = false
+                                }
                             }
                         )
                     )
@@ -389,6 +394,12 @@ struct SecuritySettingsPage: View {
                 Button(choice.label + (captureChosen(choice) ? "  ✓" : "")) { pickCapture(choice) }
             }
             Button(L("cancel"), role: .cancel) {}
+        }
+        .sheet(isPresented: $askingBiometric) {
+            BiometricPasswordSheet {
+                Biometric.enabled = true
+                biometricOn = true
+            }
         }
         .sheet(item: $captureAsk) { choice in
             CapturePasswordSheet(choice: choice)
@@ -645,6 +656,64 @@ enum CaptureConfirm {
             return true
         } catch {
             return false
+        }
+    }
+}
+
+/// Before a face or finger may open the vault or its section.
+struct BiometricPasswordSheet: View {
+    let onDone: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var password = ""
+    @State private var error: String?
+    @State private var busy = false
+
+    var body: some View {
+        StackNavigation {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text(L("biometric_on_text")).font(PrefFont.title).foregroundStyle(Palette.onBackdropText).onBackdrop()
+                    KcField(
+                        label: L("master_password"), text: $password, secret: true, contentType: .password,
+                        error: error, submitLabel: .go, onSubmit: confirm
+                    )
+                    PrimaryButton(title: L("export_next"), busy: busy, enabled: !password.isEmpty, action: confirm)
+                }
+                .padding(20)
+            }
+            .dismissesKeyboardOnScroll()
+            .navigationTitle(L("settings_fingerprint"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(L("cancel")) { dismiss() }
+                }
+            }
+            .keycoveScreen()
+        }
+        .sheetLook([.medium, .large], background: Palette.background)
+        .preferredColorScheme(Palette.scheme)
+    }
+
+    private func confirm() {
+        guard !password.isEmpty, !busy else { return }
+        busy = true
+        error = nil
+        let secret = Data(password.utf8)
+        let key = Keys.secretKey() ?? ""
+        Task { @MainActor in
+            do {
+                if try await Session.shared.work({ try KeycoveCore.checkMasterPassword(password: secret, secretKey: key) }) {
+                    password = ""
+                    onDone()
+                    dismiss()
+                } else {
+                    error = L("wrong_master_password")
+                }
+            } catch {
+                self.error = describe(error)
+            }
+            busy = false
         }
     }
 }

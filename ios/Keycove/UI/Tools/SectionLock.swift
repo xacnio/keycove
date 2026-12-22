@@ -22,7 +22,7 @@ enum SectionKeys {
         ]
     }
 
-    /// The user's choice, kept across a stale key.
+    /// The user's choice. New faces or fingers turn it off.
     static var wanted: Bool {
         get { defaults.bool(forKey: wantedKey) }
         set {
@@ -79,7 +79,7 @@ enum SectionKeys {
         case errSecUserCanceled:
             throw BiometricFailure.cancelled
         case errSecItemNotFound:
-            clear()
+            wanted = false
             throw BiometricFailure.changed
         case errSecAuthFailed:
             throw BiometricFailure.lockedOut
@@ -101,7 +101,8 @@ enum SectionKeys {
         defaults.removeObject(forKey: Shared.scoped("section_biometric_vault", profile: id))
     }
 
-    /// Only when wanted and the device supports it.
+    /// Only when wanted and the device supports it, and only after the master password or for the same
+    /// faces and fingers.
     static func arm() throws {
         guard wanted, Biometry.available, let id = KeycoveCore.vaultId(), let key = try KeycoveCore.sectionKey() else { return }
         try seal(key, vaultId: id)
@@ -116,7 +117,7 @@ final class SectionLock: ObservableObject {
     /// Bumped on each lock, for screens showing the state.
     @Published private(set) var changes = 0
     private var task: Task<Void, Never>?
-    private var usedAt = Date()
+    private var usedAt = Elapsed.seconds
 
     private init() {}
 
@@ -125,9 +126,9 @@ final class SectionLock: ObservableObject {
 
     /// 0 locks only with the vault. Default from the core.
     var minutes: Int {
-        get { Shared.defaults.object(forKey: "section_lock_minutes") as? Int ?? Int(Session.settingChoices.sectionLockMinutes) }
+        get { Shared.defaults.object(forKey: Shared.scoped("section_lock_minutes")) as? Int ?? Int(Session.settingChoices.sectionLockMinutes) }
         set {
-            Shared.defaults.set(newValue, forKey: "section_lock_minutes")
+            Shared.defaults.set(newValue, forKey: Shared.scoped("section_lock_minutes"))
             objectWillChange.send()
             touch()
         }
@@ -135,7 +136,7 @@ final class SectionLock: ObservableObject {
 
     func touch() {
         task?.cancel()
-        usedAt = Date()
+        usedAt = Elapsed.seconds
         let minutes = self.minutes
         guard minutes > 0 else { return }
         let limit = UInt64(minutes) * 60
@@ -145,7 +146,7 @@ final class SectionLock: ObservableObject {
                 try? await Task.sleep(nanoseconds: wait * 1_000_000_000)
                 guard !Task.isCancelled, let self else { return }
                 // Same rule on every app, from the core.
-                let unused = UInt64(max(0, Date().timeIntervalSince(self.usedAt)))
+                let unused = UInt64(max(0, Elapsed.seconds - self.usedAt))
                 if KeycoveCore.sectionLockDue(minutes: UInt32(clamping: minutes), unusedSeconds: unused) {
                     self.lockNow()
                     return
@@ -153,6 +154,12 @@ final class SectionLock: ObservableObject {
                 wait = max(1, limit - min(unused, limit))
             }
         }
+    }
+
+    /// Back in the app, before anything shows: the timer stands still while iOS suspends it.
+    func check() {
+        let unused = UInt64(max(0, Elapsed.seconds - usedAt))
+        if KeycoveCore.sectionLockDue(minutes: UInt32(clamping: minutes), unusedSeconds: unused) { lockNow() }
     }
 
     func lockNow() {

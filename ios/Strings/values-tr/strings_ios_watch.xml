@@ -3,9 +3,11 @@
 <resources>
     <string name="ios_watch_title">Saat</string>
     <string name="ios_watch_show">Kodları saatte göster</string>
-    <string name="ios_watch_note">Keycove’un kilidi açıkken tek kullanımlık kodlarınız eşlenmiş Apple Watch’a gider; saat onları iPhone olmadan gösterir. Kapatırsanız saatten silinir.</string>
+    <string name="ios_watch_note">Keycove’un kilidi açıkken tek kullanımlık kodlarınız eşlenmiş Apple Watch’a gider; saat onları iPhone olmadan gösterir. Saatin parolası olmalıdır. Kapatırsanız saatten silinir.</string>
     <string name="ios_watch_empty_title">Henüz kod yok</string>
     <string name="ios_watch_empty">Tek kullanımlık kodlarınızı burada görmek için iPhone’da Keycove’u açıp kilidini açın.</string>
     <string name="ios_watch_bad_code">Bu kod gösterilemiyor.</string>
     <string name="ios_watch_seconds">%1$d sn</string>
+    <string name="ios_watch_passcode_title">Saate parola koyun</string>
+    <string name="ios_watch_passcode">Keycove kodlarınızı yalnızca parolası olan bir saatte tutar. Saatte Ayarlar › Parola bölümünden bir tane belirleyin, sonra iPhone’da Keycove’u açın.</string>
 </resources>

@@ -154,15 +154,35 @@ enum Keys {
         defaults.removeObject(forKey: biometricVaultKey)
     }
 
+    static func clearBiometric(profile id: String) {
+        SecItemDelete(base(Shared.scoped("vault_key.biometric", profile: id)) as CFDictionary)
+        defaults.removeObject(forKey: Shared.scoped("biometric_vault", profile: id))
+    }
+
     // MARK: AutoFill grace
+
+    /// What the grace item holds. Its limit counts on time since the phone started, which nobody can set
+    /// back; the date must agree too, for a phone that doesn't tell its starts apart.
+    struct Grace: Codable, Equatable {
+        var boot: String
+        var from: UInt64
+        var date: Date
+        var seconds: UInt64
+        var key: Data
+
+        func valid(boot: String, now: UInt64, date today: Date) -> Bool {
+            guard boot == self.boot, now >= from, now - from < seconds * 1_000_000_000 else { return false }
+            let passed = today.timeIntervalSince(date)
+            return passed >= -1 && passed < Double(seconds) + 1
+        }
+    }
 
     /// Each fill is a new extension process, so the key can't stay in memory. Readable only while
     /// unlocked, this device only, discarded when read past the deadline.
-    static func saveGrace(vaultKey: Data, until: Date) {
+    static func saveGrace(vaultKey: Data, seconds: UInt64) {
         clearGrace()
-        var stamp = until.timeIntervalSince1970.bitPattern.bigEndian
-        var data = Data(bytes: &stamp, count: MemoryLayout<UInt64>.size)
-        data.append(vaultKey)
+        let grace = Grace(boot: Elapsed.boot, from: Elapsed.nanoseconds, date: Date(), seconds: seconds, key: vaultKey)
+        guard let data = try? PropertyListEncoder().encode(grace) else { return }
         var query = base(graceAccount)
         query[kSecValueData as String] = data
         query[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
@@ -175,16 +195,18 @@ enum Keys {
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
-              let data = result as? Data, data.count > MemoryLayout<UInt64>.size else { return nil }
-        let raw = data.prefix(MemoryLayout<UInt64>.size).reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
-        let until = Date(timeIntervalSince1970: Double(bitPattern: raw))
-        // A deadline far ahead means a clock turned back or a foreign item: distrust it too.
-        guard until > Date(), until.timeIntervalSinceNow < 600 else {
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
+        guard let grace = try? PropertyListDecoder().decode(Grace.self, from: data),
+              grace.valid(boot: Elapsed.boot, now: Elapsed.nanoseconds, date: Date()) else {
             clearGrace()
             return nil
         }
-        return Data(data.dropFirst(MemoryLayout<UInt64>.size))
+        return grace.key
+    }
+
+    /// Nothing runs when the minute ends, so the app and the extension each clear what is over.
+    static func dropExpiredGrace() {
+        _ = graceKey()
     }
 
     static func clearGrace() {
@@ -204,6 +226,7 @@ enum Keys {
             SecItemDelete(base(Shared.scoped(name, profile: id)) as CFDictionary)
         }
         defaults.removeObject(forKey: Shared.scoped("biometric_vault", profile: id))
+        Biometric.forget(profile: id)
     }
 
     private static func message(for status: OSStatus) -> String {

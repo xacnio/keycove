@@ -65,7 +65,9 @@ struct UnlockScreen: View {
                         } face: {
                             ProfileBadge(profile: profiles.active)
                         }
+                        .disabled(busy)
                     }
+                    if session.keyUnseen { Note(text: L("ios_secret_key_unseen")).onBackdrop() }
                     KcField(
                         label: L("master_password"),
                         text: $password,
@@ -133,7 +135,12 @@ struct UnlockScreen: View {
             if biometricReady { unlockWithBiometrics() }
         }
         .onChangeCompat(of: phase) { old, new in
-            if new == .background { wasInBackground = true }
+            if new == .background {
+                wasInBackground = true
+                // Half typed: whoever picks the phone up next must not find it here.
+                password = ""
+                secretKeyText = ""
+            }
             // Back from the background, not from the system prompt: ask again.
             if new == .active, old != .active, wasInBackground {
                 wasInBackground = false
@@ -156,6 +163,7 @@ struct UnlockScreen: View {
         prompting = true
         // A profile switched to meanwhile shows its own lock screen, which asks for itself.
         let profile = Shared.profileId
+        let mark = session.closings
         Task { @MainActor in
             // Let the screen reach the window before the prompt covers it.
             try? await Task.sleep(nanoseconds: 250_000_000)
@@ -172,7 +180,7 @@ struct UnlockScreen: View {
             prompting = false
             switch outcome {
             case .unlocked:
-                session.refresh()
+                session.opened(since: mark)
             case .fallback(let message):
                 if let message { error = message }
             }
@@ -181,6 +189,7 @@ struct UnlockScreen: View {
 
     private func unlock() {
         guard canUnlock, !busy else { return }
+        let mark = session.closings
         if !vaultNeedsKey {
             busy = true
             let secret = Data(password.utf8)
@@ -188,7 +197,7 @@ struct UnlockScreen: View {
                 do {
                     try await session.work { try KeycoveCore.unlockPasswordOnly(password: secret) }
                     password = ""
-                    session.refresh()
+                    if session.opened(since: mark) { session.askingBiometric = Biometric.passwordGiven() }
                 } catch {
                     self.error = describe(error)
                 }
@@ -212,7 +221,7 @@ struct UnlockScreen: View {
                 try await session.work { try KeycoveCore.unlock(password: secret, secretKey: key) }
                 if storedKey == nil { Keys.saveSecretKey(key) }
                 password = ""
-                session.refresh()
+                if session.opened(since: mark) { session.askingBiometric = Biometric.passwordGiven() }
             } catch {
                 self.error = describe(error)
             }

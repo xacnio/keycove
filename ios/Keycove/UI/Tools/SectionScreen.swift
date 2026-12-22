@@ -38,6 +38,7 @@ struct SectionScreen: View {
     @State private var confirmRemove = false
     @State private var minutes = SectionLock.shared.minutes
     @State private var biometric = SectionKeys.wanted
+    @State private var askingBiometric = false
     /// Stored on this device, or the typed one when none is.
     @State private var savedKey = Keys.secretKey()
     @State private var typedKey = ""
@@ -68,11 +69,15 @@ struct SectionScreen: View {
     // MARK: Actions
 
     private func opened() async {
-        // On failure unlock stays password-only; the next unlock retries.
-        _ = try? await session.work { try SectionKeys.arm() }
+        // Faces or fingers added since turn it off; the section isn't sealed for them unasked.
+        let changed = SectionKeys.wanted && Biometry.available && !SectionKeys.ready(KeycoveCore.vaultId())
+        if changed {
+            SectionKeys.wanted = false
+            biometric = false
+        }
         lock.touch()
         session.reload(quiet: true)
-        message = nil
+        message = changed ? SectionMessage(text: L("tools_section_fingerprint_changed"), good: false) : nil
         Toaster.shared.show(L("tools_section_unlocked_toast"))
         refreshes += 1
     }
@@ -111,15 +116,18 @@ struct SectionScreen: View {
         } catch BiometricFailure.lockedOut {
             message = SectionMessage(text: L("tools_section_fingerprint_lockout"), good: false)
         } catch BiometricFailure.changed {
+            biometric = false
             message = SectionMessage(text: L("tools_section_fingerprint_changed"), good: false)
         } catch BiometricFailure.other(let text) {
             message = SectionMessage(text: text, good: false)
         } catch let failed as KeycoveError {
-            // Stale key: ask for the password and seal a new one.
-            SectionKeys.clear()
+            // Stale key: off until turned on again.
+            SectionKeys.wanted = false
+            biometric = false
             message = SectionMessage(text: failed.text, good: false)
         } catch {
-            SectionKeys.clear()
+            SectionKeys.wanted = false
+            biometric = false
             message = SectionMessage(text: L("tools_section_fingerprint_changed"), good: false)
         }
     }
@@ -157,9 +165,10 @@ struct SectionScreen: View {
             do {
                 try await session.work {
                     try KeycoveCore.changeSectionPassword(password: Data(password.utf8), confirm: Data(confirm.utf8), secretKeyText: key)
-                    // Forget the old sealed key; reseal if biometric unlock is on.
+                    // The old sealed key goes. Sealed again only for the faces and fingers it was sealed for.
+                    let same = SectionKeys.ready(KeycoveCore.vaultId())
                     SectionKeys.clear()
-                    _ = try? SectionKeys.arm()
+                    if same { _ = try? SectionKeys.arm() } else { SectionKeys.wanted = false }
                 }
                 done()
                 session.reload()
@@ -190,8 +199,13 @@ struct SectionScreen: View {
         }
     }
 
-    private func setBiometric(_ on: Bool) {
+    /// `confirmed`: the master password was just given.
+    private func setBiometric(_ on: Bool, confirmed: Bool = false) {
         lock.touch()
+        if on && !confirmed {
+            askingBiometric = true
+            return
+        }
         biometric = on
         if on {
             SectionKeys.wanted = true
@@ -237,6 +251,9 @@ struct SectionScreen: View {
                 prompted = true
                 await unlockWithBiometric()
             }
+        }
+        .sheet(isPresented: $askingBiometric) {
+            BiometricPasswordSheet { setBiometric(true, confirmed: true) }
         }
         .alert(L("tools_section_remove_title"), isPresented: $confirmRemove) {
             Button(L("cancel"), role: .cancel) {}
@@ -356,6 +373,7 @@ struct SectionScreen: View {
         }
 
         SectionLabel(L("tools_section_change_title"))
+        Note(text: L("tools_section_change_note"))
         keyField
         PasswordPair(busy: busy, button: L("tools_section_change"), busyButton: L("tools_section_saving"),
                      onSubmit: change, onError: { message = SectionMessage(text: $0, good: false) })

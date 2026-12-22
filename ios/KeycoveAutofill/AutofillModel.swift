@@ -59,10 +59,16 @@ final class AutofillModel: ObservableObject {
     @Published private(set) var passkeys: [PasskeyEntry] = []
     @Published var textChoice: TextChoice?
     @Published var nothingToInsert = false
+    /// Fits the site by its name or without a scheme only: ask before filling.
+    @Published var doubted: (item: Item, why: String)?
 
     let target: AutofillTarget
     /// Replaces "Unlock to fill <site>".
     let heading: String?
+    /// Asks for Face ID or the master password even within the grace (passkeys).
+    private let verify: Bool
+    /// Unlocked by the user for this request, not from the grace.
+    private(set) var fresh = false
     private let pick: (String) -> Void
     private let pickPasskey: (PasskeyEntry) -> Void
     private let insert: (String) -> Void
@@ -71,6 +77,7 @@ final class AutofillModel: ObservableObject {
     init(
         target: AutofillTarget,
         heading: String? = nil,
+        verify: Bool = false,
         pick: @escaping (String) -> Void,
         pickPasskey: @escaping (PasskeyEntry) -> Void = { _ in },
         insert: @escaping (String) -> Void = { _ in },
@@ -78,6 +85,7 @@ final class AutofillModel: ObservableObject {
     ) {
         self.target = target
         self.heading = heading
+        self.verify = verify
         self.pick = pick
         self.pickPasskey = pickPasskey
         self.insert = insert
@@ -132,8 +140,40 @@ final class AutofillModel: ObservableObject {
     func choose(_ item: Item) {
         if isInsert {
             offerText(item)
+        } else if let why = doubt(item) {
+            doubted = (item, why)
         } else {
             pick(item.id)
+        }
+    }
+
+    func fillAnyway(_ item: Item) {
+        doubted = nil
+        pick(item.id)
+    }
+
+    /// Where it goes, in full, for the question.
+    var address: String {
+        switch target {
+        case .list(let domains), .codes(let domains): return domains.first ?? place
+        default: return place
+        }
+    }
+
+    private func doubt(_ item: Item) -> String? {
+        let domains: [String]
+        switch target {
+        case .list(let given), .codes(let given), .passkeys(_, let given, _): domains = given
+        case .record, .insert: return nil
+        }
+        let pages = Self.pages(of: domains)
+        guard !pages.isEmpty else { return nil }
+        // Unreadable: the fill itself fails and says so.
+        guard let doubt = try? KeycoveCore.fillDoubt(id: item.id, pages: pages, packageName: nil, signer: nil, codes: isCodes) else { return nil }
+        switch doubt {
+        case .siteName: return L("fill_ask_why_code", place)
+        case .scheme: return L("fill_ask_why_scheme")
+        case .appName: return nil
         }
     }
 
@@ -195,8 +235,8 @@ final class AutofillModel: ObservableObject {
             phase = .missing
             return
         }
-        needsSecretKey = Keys.secretKey() == nil
-        if AutofillGrace.resume() {
+        needsSecretKey = Keys.secretKey() == nil && KeycoveCore.vaultNeedsSecretKey()
+        if !verify, AutofillGrace.resume() {
             opened()
             return
         }
@@ -211,6 +251,7 @@ final class AutofillModel: ObservableObject {
         error = nil
         switch await Biometric.unlock() {
         case .unlocked:
+            fresh = true
             AutofillGrace.start()
             opened()
         case .fallback(let message):
@@ -222,8 +263,11 @@ final class AutofillModel: ObservableObject {
 
     func unlockWithPassword() async {
         guard !busy, !password.isEmpty else { return }
-        let key: String
-        if let saved = Keys.secretKey() {
+        // `nil` for a vault that opens with the password alone.
+        let key: String?
+        if !KeycoveCore.vaultNeedsSecretKey() {
+            key = nil
+        } else if let saved = Keys.secretKey() {
             key = saved
         } else if let typed = KeycoveCore.normalizeSecretKey(text: secretKeyText) {
             key = typed
@@ -236,11 +280,16 @@ final class AutofillModel: ObservableObject {
         let typed = Data(password.utf8)
         do {
             try await Task.detached(priority: .userInitiated) {
-                try KeycoveCore.unlock(password: typed, secretKey: key)
+                if let key {
+                    try KeycoveCore.unlock(password: typed, secretKey: key)
+                } else {
+                    try KeycoveCore.unlockPasswordOnly(password: typed)
+                }
             }.value
-            if Keys.secretKey() == nil { Keys.saveSecretKey(key) }
+            if let key, Keys.secretKey() == nil { Keys.saveSecretKey(key) }
             password = ""
             secretKeyText = ""
+            fresh = true
             AutofillGrace.start()
             opened()
         } catch {

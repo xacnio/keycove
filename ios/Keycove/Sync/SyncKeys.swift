@@ -63,9 +63,15 @@ enum SyncKeys {
         }
     }
 
+    /// Which iCloud account this profile syncs with (`CloudKitStore.userHash`).
+    static var icloudUser: String? {
+        get { defaults.string(forKey: Shared.scoped("sync_icloud_user")) }
+        set { set(newValue, Shared.scoped("sync_icloud_user"), in: defaults) }
+    }
+
     static func forget(profile id: String) {
         SecItemDelete(base(Shared.scoped("google_refresh_token", profile: id)) as CFDictionary)
-        for key in ["sync_with", "sync_account", "sync_state"] {
+        for key in ["sync_with", "sync_account", "sync_state", "sync_icloud_user"] {
             defaults.removeObject(forKey: Shared.scoped(key, profile: id))
         }
     }

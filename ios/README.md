@@ -119,6 +119,9 @@ prefilled form, and adds the login, or updates the password of the login that al
 
 ## Notes
 
-- The vault key for Face ID / Touch ID is a Keychain item with `.biometryCurrentSet`; adding it needs no prompt, so it is sealed silently
-  after each master-password unlock, and it disappears when the enrolled faces or fingers change.
+- The vault key for Face ID / Touch ID is a Keychain item with `.biometryCurrentSet`; adding it needs no prompt, so it is sealed
+  only when the vault is made or right after the master password (`Biometric.passwordGiven`), and it disappears when the enrolled
+  faces or fingers change; Keycove then asks after the next master-password unlock whether to accept the new ones.
+- What goes to the watch is sealed to a key the watch makes and keeps (`Shared/WatchSeal.swift`); the iPhone can't open it again.
+- The privacy cover has a window of its own (`App/PrivacyShield.swift`), above sheets and alerts.
 - Nothing from the vault is written to the pasteboard without an expiry (30 s, this device only).

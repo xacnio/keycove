@@ -35,4 +35,7 @@
     <string name="settings_fingerprint">Face ID / Touch ID</string>
     <string name="settings_fingerprint_off_text">Bu iPhone’da henüz Face ID ya da Touch ID yok. Burada kullanmak için Ayarlar uygulamasından kur.</string>
     <string name="lock_with_screen">Keycove’dan çıkınca kilitle</string>
+    <string name="ios_secret_key_unseen">Gizli Anahtar’ını onaylamadan Keycove kilitlendi. Kilidi açtıktan sonra onu bir yere yaz: Ayarlar › Ana parola gösterir.</string>
+    <string name="ios_restored_title">Kasa açıldı</string>
+    <string name="home_arrange">Taşı</string>
 </resources>

@@ -3,6 +3,7 @@
 
 import Foundation
 import CloudKit
+import CryptoKit
 import KeycoveCore
 
 /// iCloud store: one KCFile record per file in the user's private database (record name = file name).
@@ -13,6 +14,42 @@ final class CloudKitStore: RemoteStore, @unchecked Sendable {
 
     private static var container: CKContainer { CKContainer(identifier: containerId) }
     private var database: CKDatabase { Self.container.privateCloudDatabase }
+
+    /// The account this connection was made with. iOS moves the app to another one silently, and the
+    /// vault must not follow. nil until first seen, for connections made before it was kept.
+    private var user: String?
+    private let seen: (String) -> Void
+    private let lock = NSLock()
+
+    init(user: String? = nil, seen: @escaping (String) -> Void = { _ in }) {
+        self.user = user
+        self.seen = seen
+    }
+
+    /// Stable per account; hashed, as only sameness matters.
+    static func userHash() async throws -> String {
+        do {
+            return hash(try await container.userRecordID())
+        } catch let failed as CKError {
+            throw SyncError(remote(failed))
+        }
+    }
+
+    private static func hash(_ id: CKRecord.ID) -> String {
+        SHA256.hash(data: Data(id.recordName.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func checkUser() throws {
+        let now = try mapped { Self.hash(try await Self.container.userRecordID()) }
+        lock.lock()
+        defer { lock.unlock() }
+        if let user {
+            guard user == now else { throw StoreError.OtherAccount }
+        } else {
+            user = now
+            seen(now)
+        }
+    }
 
     /// Throws `SyncError.SignedOut` unless signed in to iCloud with iCloud Drive on for apps.
     static func checkAccount() async throws {
@@ -31,7 +68,8 @@ final class CloudKitStore: RemoteStore, @unchecked Sendable {
     func account() -> String { "" }
 
     func list(prefix: String) throws -> [RemoteFile] {
-        try mapped { [database] in
+        try checkUser()
+        return try mapped { [database] in
             // CloudKit caps BEGINS_WITH values at 30 chars; our prefix `kc-<32 hex vault id>-` is 36.
             // Query the first 30 (still unique to the vault) and filter on the full prefix.
             let queryPrefix = String(prefix.prefix(30))
@@ -63,12 +101,18 @@ final class CloudKitStore: RemoteStore, @unchecked Sendable {
             guard let asset = record["data"] as? CKAsset, let url = asset.fileURL else {
                 throw StoreError.Api(status: 0, detail: "\(id) has no data")
             }
+            // As the other stores' limit in the shared library.
+            let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+            guard size <= 256 * 1024 * 1024 else {
+                throw StoreError.Api(status: 0, detail: "\(id) is too large")
+            }
             return try Data(contentsOf: url)
         }
     }
 
     /// Overwrites the record; the name is the record, so `existing` is unused.
     func upload(name: String, existing: String?, bytes: Data) throws -> RemoteFile {
+        try checkUser()
         // Assets upload from a file: a temp one, removed after save.
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         do {
@@ -91,6 +135,7 @@ final class CloudKitStore: RemoteStore, @unchecked Sendable {
     }
 
     func delete(id: String) throws {
+        try checkUser()
         do {
             _ = try mapped { [database] in try await database.deleteRecord(withID: CKRecord.ID(recordName: id)) }
         } catch StoreError.Api(let status, _) where status == UInt16(CKError.Code.unknownItem.rawValue) {

@@ -10,6 +10,7 @@ import KeycoveCore
 /// (AutofillGrace) skips re-asking for the next field. Keys come from the shared Keychain group.
 final class CredentialProviderViewController: ASCredentialProviderViewController {
     private var hosting: UIHostingController<AnyView>?
+    private var model: AutofillModel?
 
     /// Also called on the system's Cancel: lock this process. A grace started by a fill persists.
     override func viewDidDisappear(_ animated: Bool) {
@@ -39,7 +40,8 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
             .passkeys(rpId: rpId, domains: domains, allowed: requestParameters.allowedCredentials),
             passkey: { [weak self] passkey in
                 self?.completeAssertion(record: passkey.id, credentialID: passkey.credentialId, rpId: rpId, clientDataHash: hash)
-            }
+            },
+            verify: requestParameters.userVerificationPreference != .discouraged
         )
     }
 
@@ -70,11 +72,19 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
             fail(.credentialIdentityNotFound)
             return
         }
-        guard AutofillGrace.resume() else {
+        // The grace is an earlier check, not this one: a site that wants the user verified gets a new one.
+        guard !Self.wantsUser(credentialRequest), AutofillGrace.resume() else {
             fail(.userInteractionRequired)
             return
         }
         perform(request)
+    }
+
+    /// Whether the site asked for the user to be verified (all but "discouraged").
+    @available(iOSApplicationExtension 17.0, *)
+    private static func wantsUser(_ request: ASCredentialRequest) -> Bool {
+        guard let passkey = request as? ASPasskeyCredentialRequest else { return false }
+        return passkey.userVerificationPreference != .discouraged
     }
 
     @available(iOSApplicationExtension 17.0, *)
@@ -90,7 +100,11 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         case .passkey(_, _, let rpId, _): heading = L("passkey_unlock_to_sign_in", rpId)
         case .code: heading = L("otp_unlock_to_fill", credentialRequest.credentialIdentity.serviceIdentifier.identifier)
         }
-        show(.record(request.record), heading: heading, pick: { [weak self] _ in self?.perform(request) })
+        show(
+            .record(request.record), heading: heading,
+            pick: { [weak self] _ in self?.perform(request) },
+            verify: Self.wantsUser(credentialRequest)
+        )
     }
 
     // MARK: Saving a new passkey (iOS 17)
@@ -114,22 +128,25 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
             .record(""),
             heading: L("passkey_unlock_to_save", rpId),
             pick: { [weak self] _ in
-                self?.register(PasskeyRequest(
+                guard let self else { return }
+                self.register(PasskeyRequest(
                     rpId: rpId,
                     userName: identity.userName,
                     displayName: identity.userName,
                     userHandle: identity.userHandle,
                     clientDataHash: request.clientDataHash,
                     algorithms: algorithms,
-                    excluded: excluded
+                    excluded: excluded,
+                    userVerified: self.verified
                 ))
-            }
+            },
+            verify: Self.wantsUser(registrationRequest)
         )
     }
 
     // iOS 15/16 call these for passwords (no passkeys); iOS 17+ call the ASCredentialRequest ones.
     override func provideCredentialWithoutUserInteraction(for credentialIdentity: ASPasswordCredentialIdentity) {
-        fillWithoutAsking(credentialIdentity.recordIdentifier)
+        fillWithoutAsking(credentialIdentity)
     }
 
     override func prepareInterfaceToProvideCredential(for credentialIdentity: ASPasswordCredentialIdentity) {
@@ -138,7 +155,8 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
             return
         }
         Shared.startVault()
-        show(AutofillTarget.record(record))
+        let sites = Self.sites(of: [credentialIdentity.serviceIdentifier])
+        show(AutofillTarget.record(record), pick: { [weak self] _ in self?.perform(.password(record: record, sites: sites)) })
     }
 
     override func prepareInterfaceForExtensionConfiguration() {
@@ -164,13 +182,14 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     // MARK: Filling
 
     private enum Request {
-        case password(record: String)
+        /// `sites`: where the system suggested it; the item may have left them since.
+        case password(record: String, sites: [String])
         case passkey(record: String?, credentialID: Data, rpId: String, clientDataHash: Data)
-        case code(record: String)
+        case code(record: String, sites: [String])
 
         var record: String {
             switch self {
-            case .password(let record), .code(let record): return record
+            case .password(let record, _), .code(let record, _): return record
             case .passkey(let record, _, _, _): return record ?? ""
             }
         }
@@ -190,23 +209,46 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         if #available(iOSApplicationExtension 18.0, *),
            let identity = request.credentialIdentity as? ASOneTimeCodeCredentialIdentity,
            let record = identity.recordIdentifier {
-            return .code(record: record)
+            return .code(record: record, sites: sites(of: [identity.serviceIdentifier]))
         }
         if let identity = request.credentialIdentity as? ASPasswordCredentialIdentity, let record = identity.recordIdentifier {
-            return .password(record: record)
+            return .password(record: record, sites: sites(of: [identity.serviceIdentifier]))
         }
         return nil
     }
 
     private func perform(_ request: Request) {
         switch request {
-        case .password(let record): complete(record)
+        case .password(let record, let sites):
+            guard Self.fits(record, sites, codes: false) else { return fail(.credentialIdentityNotFound) }
+            complete(record)
         case .passkey(let record, let credentialID, let rpId, let hash):
             guard #available(iOSApplicationExtension 17.0, *) else { return fail(.failed) }
             completeAssertion(record: record, credentialID: credentialID, rpId: rpId, clientDataHash: hash)
-        case .code(let record): completeCode(record)
+        case .code(let record, let sites):
+            guard Self.fits(record, sites, codes: true) else { return fail(.credentialIdentityNotFound) }
+            completeCode(record)
         }
     }
+
+    /// The system keeps its own list, which may be older than the vault: the item must still be there
+    /// (not in the trash or archive) and belong to the site by its address.
+    private static func fits(_ record: String, _ sites: [String], codes: Bool) -> Bool {
+        let pages = sites.compactMap { KeycoveCore.pageFromAddress(text: $0) }
+        guard !pages.isEmpty else { return false }
+        do {
+            let found = codes
+                ? try KeycoveCore.findOneTimeCodesOn(pages: pages, packageName: nil)
+                : try KeycoveCore.findLoginsOn(pages: pages, packageName: nil)
+            guard found.contains(where: { $0.id == record }) else { return false }
+            return try KeycoveCore.fillDoubt(id: record, pages: pages, packageName: nil, signer: nil, codes: codes) == nil
+        } catch {
+            return false
+        }
+    }
+
+    /// Face ID or the master password was given for this request.
+    private var verified: Bool { model?.fresh ?? false }
 
     /// The private key never leaves the Rust vault.
     @available(iOSApplicationExtension 17.0, *)
@@ -216,7 +258,8 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
                 id: record?.isEmpty == false ? record : nil,
                 credentialId: credentialID,
                 rpId: rpId,
-                clientDataHash: clientDataHash
+                clientDataHash: clientDataHash,
+                userVerified: verified
             )
             let credential = ASPasskeyAssertionCredential(
                 userHandle: signed.userHandle,
@@ -227,7 +270,8 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
                 credentialID: signed.credentialId
             )
             extensionContext.completeAssertionRequest(using: credential, completionHandler: nil)
-            KeycoveCore.lock()
+            // Signed in: no field follows, so the grace ends too.
+            AutofillGrace.end()
         } catch {
             fail(.credentialIdentityNotFound)
         }
@@ -263,7 +307,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
                 attestationObject: made.attestationObject
             )
             extensionContext.completeRegistrationRequest(using: credential, completionHandler: nil)
-            KeycoveCore.lock()
+            AutofillGrace.end()
         } catch {
             fail(.failed)
         }
@@ -287,20 +331,20 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
                 return
             }
             extensionContext.completeOneTimeCodeRequest(using: ASOneTimeCodeCredential(code: code), completionHandler: nil)
-            KeycoveCore.lock()
+            AutofillGrace.end()
         } catch {
             fail(.failed)
         }
     }
 
     /// Fills only within a recent unlock's grace; otherwise asks the system for the UI.
-    private func fillWithoutAsking(_ record: String?) {
+    private func fillWithoutAsking(_ identity: ASPasswordCredentialIdentity) {
         Shared.startVault()
-        guard let record, AutofillGrace.resume() else {
+        guard let record = identity.recordIdentifier, AutofillGrace.resume() else {
             fail(.userInteractionRequired)
             return
         }
-        complete(record)
+        perform(.password(record: record, sites: Self.sites(of: [identity.serviceIdentifier])))
     }
 
     private func complete(_ id: String) {
@@ -324,22 +368,25 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     // MARK: The screen
 
     /// `pick` defaults to filling the login; `passkey` is for passkey sign-ins;
-    /// `insert` is for "AutoFill › Passwords".
+    /// `insert` is for "AutoFill › Passwords". `verify`: asks even within the grace.
     private func show(
         _ target: AutofillTarget,
         heading: String? = nil,
         pick: ((String) -> Void)? = nil,
         passkey: ((PasskeyEntry) -> Void)? = nil,
-        insert: ((String) -> Void)? = nil
+        insert: ((String) -> Void)? = nil,
+        verify: Bool = false
     ) {
         let model = AutofillModel(
             target: target,
             heading: heading,
+            verify: verify,
             pick: pick ?? { [weak self] id in self?.complete(id) },
             pickPasskey: passkey ?? { _ in },
             insert: insert ?? { _ in },
             cancel: { [weak self] in self?.fail(.userCanceled) }
         )
+        self.model = model
         host(AnyView(AutofillRoot(model: model)))
     }
 
@@ -364,7 +411,10 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         for identifier in identifiers {
             let site: String?
             switch identifier.type {
-            case .domain: site = identifier.identifier
+            // Associated domains are proven over https, and the app gives no scheme.
+            case .domain:
+                let name = identifier.identifier
+                site = name.isEmpty || name.contains("://") ? name : "https://" + name
             case .URL: site = URL(string: identifier.identifier)?.host == nil ? nil : identifier.identifier
             default: site = nil
             }
@@ -378,12 +428,12 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
 /// Each fill is a new process, so the vault key and deadline live in the Keychain (Keys.saveGrace).
 @MainActor
 enum AutofillGrace {
-    static let seconds: TimeInterval = 60
+    static let seconds: UInt64 = 60
 
     /// Just unlocked in this process.
     static func start() {
         guard let key = try? KeycoveCore.vaultKey() else { return }
-        Keys.saveGrace(vaultKey: key, until: Date().addingTimeInterval(seconds))
+        Keys.saveGrace(vaultKey: key, seconds: seconds)
     }
 
     /// Opens the vault from a running grace. True when open.

@@ -89,6 +89,7 @@ struct OnboardingScreen: View {
     /// Before iOS 17 Turn on opens Settings at Keycove's page, so the steps are shown.
     @State private var autofillSteps = false
     @State private var biometricOn = Biometric.enabled
+    @State private var askingPassword = false
 
     private static let width: CGFloat = 560
     private static let biometrySymbol = Biometry.symbol
@@ -121,6 +122,12 @@ struct OnboardingScreen: View {
         .task { await refresh() }
         .onChangeCompat(of: scenePhase) { _, phase in
             if phase == .active { Task { await refresh() } }
+        }
+        .sheet(isPresented: $askingPassword) {
+            BiometricPasswordSheet {
+                Biometric.enabled = true
+                biometricOn = true
+            }
         }
         .onChangeCompat(of: armedOn) { _, on in
             if on { advanceSoon() }
@@ -396,8 +403,7 @@ struct OnboardingScreen: View {
         case .autofill: setUpAutofill()
         case .notify: setUpNotifications()
         case .biometric:
-            Biometric.enabled = true
-            biometricOn = true
+            askingPassword = true
         case .welcome, .ready: break
         }
     }

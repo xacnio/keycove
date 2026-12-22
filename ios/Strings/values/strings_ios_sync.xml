@@ -21,4 +21,5 @@
     <string name="conflict_stop_text">Turns sync off; nothing is deleted.</string>
     <string name="conflict_take_warning">This phone’s vault is deleted, here and in the sync account, and the other vault takes its place. Enter the other vault’s Secret Key and master password.</string>
     <!-- SyncError messages, iOS wording -->
+    <string name="ios_sync_other_icloud">This device is now signed in to another iCloud account, so sync stopped and nothing was sent there. Sign in to the earlier account again, or connect iCloud again to sync with this one.</string>
 </resources>

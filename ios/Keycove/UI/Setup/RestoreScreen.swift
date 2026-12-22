@@ -327,6 +327,7 @@ struct RestoreScreen: View {
         busy = true
         let secret = Data(password.utf8)
         let joined = source
+        let mark = session.closings
         Task { @MainActor in
             do {
                 // Whether the opened vault used the key, so it is kept.
@@ -349,10 +350,14 @@ struct RestoreScreen: View {
                     throw failure ?? KeycoveError.WrongCredentials(message: L("wrong_master_password"))
                 }
                 if usedKey, let key { Keys.saveSecretKey(key) }
+                _ = Biometric.passwordGiven(fresh: true)
                 if let joined { CloudSync.shared.joined(joined) }
                 // First vault on this device: show the "get ready" screen once open.
                 Onboarding.shared.vaultSetUp()
-                Session.shared.refresh()
+                let newest = KeycoveCore.lastChangeAt()
+                if session.opened(since: mark), let newest {
+                    session.restoredNewest = Date(timeIntervalSince1970: Double(newest) / 1000)
+                }
             } catch {
                 self.error = describe(error)
                 busy = false

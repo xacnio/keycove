@@ -60,10 +60,14 @@ final class CloudSync: ObservableObject {
         let lastSync = worker.now { $0.lastSync() } ?? 0
         if let provider {
             let siblings = ProfileList.siblingVaults()
+            let icloudUser = SyncKeys.icloudUser
+            let icloudKey = Shared.scoped("sync_icloud_user")
             // Resume from kept state, no new connection. A session that can't resume
             // surfaces as "sign in again" via `roundReport`.
             worker.post { engine in
-                if let store = try? provider.store(email: email) {
+                if provider == .icloud {
+                    engine.resume(store: CloudKitStore(user: icloudUser) { Shared.defaults.set($0, forKey: icloudKey) })
+                } else if let store = try? provider.store(email: email) {
                     engine.resume(store: store)
                 } else {
                     engine.signedOutOf(provider: provider.sync)
@@ -149,7 +153,7 @@ final class CloudSync: ObservableObject {
             HomeListOrders.shared.changed()
         }
         if let lastSync = report.lastSync { status.lastSync = lastSync }
-        status.error = report.error
+        status.error = report.forgetAccount && status.provider == .icloud ? L("ios_sync_other_icloud") : report.error
         // Only Google's kept session is dropped; iCloud keeps none and returns once the device signs in.
         let google = status.provider == .google
         status.needsSignIn = report.needsSignIn
@@ -228,12 +232,17 @@ final class CloudSync: ObservableObject {
     func connect(_ provider: CloudProvider) async -> String? {
         let old = status.provider
         let email: String
+        var icloudUser: String?
         let siblings = ProfileList.siblingVaults()
         do {
-            if provider == .icloud { try await CloudKitStore.checkAccount() }
+            if provider == .icloud {
+                try await CloudKitStore.checkAccount()
+                icloudUser = try await CloudKitStore.userHash()
+            }
+            let user = icloudUser
             email = try await worker.run { engine in
                 // Fetching the address also proves the access works.
-                let store = try provider.store(email: nil)
+                let store: RemoteStore = provider == .icloud ? CloudKitStore(user: user) : try provider.store(email: nil)
                 if old != nil && old != provider { engine.disconnect() }
                 engine.connect(store: store)
                 // A new connection keeps sibling vaults alongside again.
@@ -248,6 +257,7 @@ final class CloudSync: ObservableObject {
         endProgress()
         SyncKeys.provider = provider
         SyncKeys.account = email
+        SyncKeys.icloudUser = icloudUser
         status = Status(provider: provider, email: email)
         now()
         return nil
@@ -260,6 +270,7 @@ final class CloudSync: ObservableObject {
         let was = status.provider
         SyncKeys.provider = nil
         SyncKeys.account = ""
+        SyncKeys.icloudUser = nil
         status = Status()
         worker.post { $0.disconnect() }
         // Also drops the refresh token (the store revokes with an access token, when it has one).
@@ -334,6 +345,7 @@ final class CloudSync: ObservableObject {
         // The other vault is used from now on; the biometric key was for the old one.
         if let secretKey { Keys.saveSecretKey(secretKey) } else { Keys.clearSecretKey() }
         Keys.clearBiometric()
+        _ = Biometric.passwordGiven(fresh: true)
         status.conflict = []
         Session.shared.refresh()
         return nil

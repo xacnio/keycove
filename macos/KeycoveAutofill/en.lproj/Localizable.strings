@@ -20,3 +20,5 @@
 "mac_autofill_register_heading" = "Save a passkey?";
 "mac_autofill_register_body" = "Keycove will make a passkey for %1$@ (%2$@) and keep it in your vault. You can sign in with it on your other devices too.";
 "mac_autofill_register_save" = "Save passkey";
+"mac_autofill_verify" = "use a passkey for %@";
+"mac_autofill_verify_needed" = "Keycove needs to know it’s you. Try again.";

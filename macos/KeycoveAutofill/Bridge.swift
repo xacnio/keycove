@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 
 import Foundation
+import Security
 
 /// Connection to the running app's AutoFill socket in the App Group folder. Same messages as the browser
 /// extension (4-byte little-endian length, then JSON). The app trusts only this extension in its own
-/// bundle, so no pairing.
+/// bundle, so no pairing; the extension talks only to Keycove signed by its own team, since any program
+/// could wait at the socket and be given the master password.
 final class Bridge {
     enum Failure: Error {
         /// Keycove isn't running, or this build has no App Group.
@@ -51,10 +53,43 @@ final class Bridge {
             Darwin.close(fd)
             throw Failure.notRunning
         }
+        guard Self.isKeycove(fd) else {
+            Darwin.close(fd)
+            throw Failure.notRunning
+        }
         var noSignal: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
         socket = fd
     }
+
+    /// The program at the other end, by the audit token the kernel gives (a process id could be reused).
+    private static func isKeycove(_ fd: Int32) -> Bool {
+        var token = audit_token_t()
+        var size = socklen_t(MemoryLayout<audit_token_t>.size)
+        // SOL_LOCAL, LOCAL_PEERTOKEN (sys/un.h).
+        guard getsockopt(fd, 0, 0x006, &token, &size) == 0, size == socklen_t(MemoryLayout<audit_token_t>.size) else { return false }
+        let data = withUnsafeBytes(of: &token) { Data($0) }
+        guard let team = ownTeam else { return false }
+        var code: SecCode?
+        var requirement: SecRequirement?
+        let text = "anchor apple generic and identifier \"dev.xacnio.keycove.desktop\" and certificate leaf[subject.OU] = \"\(team)\""
+        guard SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributeAudit: data] as CFDictionary, [], &code) == errSecSuccess,
+              SecRequirementCreateWithString(text as CFString, [], &requirement) == errSecSuccess,
+              let code, let requirement else { return false }
+        return SecCodeCheckValidity(code, [], requirement) == errSecSuccess
+    }
+
+    private static let ownTeam: String? = {
+        var own: SecCode?
+        guard SecCodeCopySelf([], &own) == errSecSuccess, let own else { return nil }
+        var still: SecStaticCode?
+        guard SecCodeCopyStaticCode(own, [], &still) == errSecSuccess, let still else { return nil }
+        var info: CFDictionary?
+        guard SecCodeCopySigningInformation(still, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess else { return nil }
+        let team = (info as? [String: Any])?[kSecCodeInfoTeamIdentifier as String] as? String
+        // Goes into the requirement as text.
+        return team.flatMap { $0.isEmpty || !$0.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) } ? nil : $0 }
+    }()
 
     func close() {
         if socket >= 0 { Darwin.close(socket) }

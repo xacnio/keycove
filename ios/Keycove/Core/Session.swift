@@ -16,6 +16,12 @@ final class Session: ObservableObject {
     /// Excluded from every list, count, search and suggestion fed by `all`.
     @Published private(set) var archived: [Item] = []
     @Published var olderVault: RollbackNotice?
+    /// The faces or fingers on the iPhone aren't the ones the vault was sealed for.
+    @Published var askingBiometric = false
+    /// The newest change in the copy just brought from the cloud, to tell.
+    @Published var restoredNewest: Date?
+    /// Locked before the new Secret Key was confirmed: the lock screen says where it is.
+    @Published private(set) var keyUnseen = false
 
     /// Keeps `refresh()` from changing state while a screen must stay up (the new Secret Key).
     var holdRefresh = false
@@ -25,11 +31,34 @@ final class Session: ObservableObject {
 
     nonisolated static let settingChoices = KeycoveCore.settingsDefaults()
 
+    /// Each profile's own, or a profile added from the lock screen could loosen another's.
+    private static let ruleNames = [
+        "lock_minutes", "lock_on_leave_seconds", "lock_with_screen", "section_lock_minutes", "watch_codes", "spotlight_enabled",
+    ]
+    /// Set once the rules, app-wide before, were copied to each profile.
+    private static let rulesScopedKey = "lock_rules_scoped"
+
+    private static func giveEachProfileItsRules(_ profiles: [String]) {
+        let defaults = Shared.defaults
+        guard !defaults.bool(forKey: rulesScopedKey) else { return }
+        for id in profiles where id != Shared.firstProfile {
+            for name in ruleNames {
+                if let value = defaults.object(forKey: name) { defaults.set(value, forKey: Shared.scoped(name, profile: id)) }
+            }
+        }
+        defaults.set(true, forKey: rulesScopedKey)
+    }
+
+    /// For a profile being removed (never the active one).
+    static func forgetRules(profile id: String) {
+        for name in ruleNames { Shared.defaults.removeObject(forKey: Shared.scoped(name, profile: id)) }
+    }
+
     /// 0 = lock only on leave or by hand.
     var lockMinutes: Int {
-        get { defaults.object(forKey: "lock_minutes") as? Int ?? Int(Self.settingChoices.autoLockMinutes) }
+        get { defaults.object(forKey: Shared.scoped("lock_minutes")) as? Int ?? Int(Self.settingChoices.autoLockMinutes) }
         set {
-            defaults.set(newValue, forKey: "lock_minutes")
+            defaults.set(newValue, forKey: Shared.scoped("lock_minutes"))
             objectWillChange.send()
             touch()
         }
@@ -39,12 +68,12 @@ final class Session: ObservableObject {
     /// The core maps the legacy `lock_with_screen` switch (off = never).
     var lockOnLeaveSeconds: Int {
         get {
-            let stored = (defaults.object(forKey: "lock_on_leave_seconds") as? Int).map { Int32(clamping: $0) }
-            let oldSwitch = defaults.object(forKey: "lock_with_screen") as? Bool
+            let stored = (defaults.object(forKey: Shared.scoped("lock_on_leave_seconds")) as? Int).map { Int32(clamping: $0) }
+            let oldSwitch = defaults.object(forKey: Shared.scoped("lock_with_screen")) as? Bool
             return Int(KeycoveCore.lockOnLeaveSecondsOf(stored: stored, oldLockWithScreen: oldSwitch))
         }
         set {
-            defaults.set(newValue, forKey: "lock_on_leave_seconds")
+            defaults.set(newValue, forKey: Shared.scoped("lock_on_leave_seconds"))
             objectWillChange.send()
         }
     }
@@ -78,7 +107,15 @@ final class Session: ObservableObject {
     static let revealOptions = settingChoices.revealChoices.map { Int($0) }
     static let leaveOptions = settingChoices.lockOnLeaveChoices.map { Int($0) }
 
-    private var leftAt: Date?
+    /// Both in `Elapsed.seconds`: setting the date back must not keep the vault open.
+    private var leftAt: TimeInterval?
+    private var usedAt: TimeInterval?
+    /// Counts every leave or iPhone lock that must close the vault, also while an unlock still runs
+    /// (`opened(since:)`).
+    private(set) var closings = 0
+
+    /// Also while `holdRefresh` keeps `state` from following the open vault.
+    private var isOpen: Bool { state == .unlocked || (holdRefresh && KeycoveCore.isUnlocked()) }
 
     private init() {
         // iPhone lock (with a passcode) locks the vault at once, whatever the delay.
@@ -87,9 +124,9 @@ final class Session: ObservableObject {
         ) { _ in
             MainActor.assumeIsolated {
                 let session = Session.shared
-                if session.state == .unlocked, KeycoveCore.shouldLock(policy: session.policy, event: .screenOff) {
-                    session.lockNow()
-                }
+                guard KeycoveCore.shouldLock(policy: session.policy, event: .screenOff) else { return }
+                session.closings += 1
+                if session.isOpen { session.lockNow() }
             }
         }
     }
@@ -104,20 +141,54 @@ final class Session: ObservableObject {
     }
 
     func didLeave() {
-        guard state == .unlocked else { return }
-        if KeycoveCore.shouldLock(policy: policy, event: .left(seconds: 0)) {
+        leftAt = Elapsed.seconds
+        guard KeycoveCore.shouldLock(policy: policy, event: .left(seconds: 0)) else { return }
+        closings += 1
+        if isOpen { lockNow() }
+    }
+
+    /// After an unlock or a new vault, with `closings` as it was before the work began: locks again when
+    /// the app was left or the iPhone locked meanwhile. False: locked.
+    @discardableResult
+    func opened(since mark: Int) -> Bool {
+        guard mark == closings else {
+            lockNow()
+            return false
+        }
+        refresh()
+        return true
+    }
+
+    /// The new vault is open; `state` waits until its Secret Key is confirmed. False: locked meanwhile.
+    func holdForSecretKey(since mark: Int) -> Bool {
+        holdRefresh = true
+        guard mark == closings else {
+            lockNow()
+            return false
+        }
+        touch()
+        return true
+    }
+
+    /// Before anything shows: locks if away at least the delay, or unused for the idle limit, whose timer
+    /// stands still while iOS suspends the app.
+    func willReturn() {
+        defer { leftAt = nil }
+        Keys.dropExpiredGrace()
+        let away = leftAt.map { UInt64(max(0, Elapsed.seconds - $0)) }
+        let leftTooLong = away.map { KeycoveCore.shouldLock(policy: policy, event: .left(seconds: $0)) } ?? false
+        if leftTooLong { closings += 1 }
+        guard isOpen else { return }
+        if leftTooLong || idleTooLong {
             lockNow()
         } else {
-            leftAt = Date()
+            SectionLock.shared.check()
         }
     }
 
-    /// Before anything shows: locks if away at least the delay.
-    func willReturn() {
-        defer { leftAt = nil }
-        guard let leftAt, state == .unlocked else { return }
-        let away = UInt64(max(0, Date().timeIntervalSince(leftAt)))
-        if KeycoveCore.shouldLock(policy: policy, event: .left(seconds: away)) { lockNow() }
+    private var idleTooLong: Bool {
+        guard let usedAt, lockMinutes > 0 else { return false }
+        return KeycoveCore.shouldLock(policy: policy, event: .idle(seconds: UInt64(max(0, Elapsed.seconds - usedAt))))
     }
 
     func start() {
@@ -125,15 +196,25 @@ final class Session: ObservableObject {
         #if DEBUG
         StoreDemo.seed()
         #endif
+        let profiles = KeycoveCore.profiles(root: Shared.vaultDirectory.path).map(\.id)
+        Biometric.giveEachProfileItsOwn(profiles)
+        Self.giveEachProfileItsRules(profiles)
+        Keys.dropExpiredGrace()
         refresh()
         WatchSync.shared.update()
     }
 
     func refresh() {
         guard !holdRefresh else { return }
+        // Back without `willReturn`: the idle limit holds before `touch` starts it anew.
+        if state == .unlocked, KeycoveCore.isUnlocked(), idleTooLong {
+            lockNow()
+            return
+        }
         let next: VaultState = KeycoveCore.isUnlocked() ? .unlocked : (KeycoveCore.hasVault() ? .locked : .none)
         if next != state { state = next }
         if next == .unlocked {
+            keyUnseen = false
             if let notice = KeycoveCore.takeRollbackNotice() { olderVault = notice }
             // Records which vault this profile holds, for the others' sync.
             ProfileList.shared.noteVault()
@@ -145,9 +226,11 @@ final class Session: ObservableObject {
             reload()
             GeneratorKept.shared.load()
             touch()
-            Biometric.enroll()
             CloudSync.shared.soon()
         } else {
+            usedAt = nil
+            askingBiometric = false
+            restoredNewest = nil
             TotpCache.clear()
             HomeTagFold.clear()
             // Generator history holds passwords: drop it when locked.
@@ -210,6 +293,7 @@ final class Session: ObservableObject {
 
     func touch() {
         lockTask?.cancel()
+        usedAt = Elapsed.seconds
         let minutes = lockMinutes
         guard minutes > 0, KeycoveCore.isUnlocked() else { return }
         lockTask = Task { [weak self] in
@@ -220,6 +304,13 @@ final class Session: ObservableObject {
 
     func lockNow() {
         lockTask?.cancel()
+        usedAt = nil
+        // Takes the new Secret Key off the screen too.
+        if holdRefresh {
+            holdRefresh = false
+            keyUnseen = true
+        }
+        Keys.clearGrace()
         CloudSync.shared.beforeLock()
         KeycoveCore.lock()
         refresh()

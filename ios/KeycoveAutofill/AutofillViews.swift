@@ -46,6 +46,16 @@ struct AutofillRoot: View {
         }
         .preferredColorScheme(.dark)
         .tint(Style.accent)
+        .alert(
+            L("fill_ask_title"),
+            isPresented: Binding(get: { model.doubted != nil }, set: { if !$0 { model.doubted = nil } }),
+            presenting: model.doubted
+        ) { doubted in
+            Button(L("fill_ask_yes")) { model.fillAnyway(doubted.item) }
+            Button(L("cancel"), role: .cancel) { model.doubted = nil }
+        } message: { doubted in
+            Text(verbatim: "\(doubted.item.title)\n\(model.address)\n\n\(doubted.why)")
+        }
         .task { await model.start() }
     }
 }

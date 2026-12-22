@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 
 import AuthenticationServices
+import UIKit
 import KeycoveCore
 
 /// Registers fillable logins, passkeys (iOS 17) and codes (iOS 18) with ASCredentialIdentityStore.
@@ -9,18 +10,30 @@ import KeycoveCore
 @MainActor
 enum AutofillIdentities {
     private static var pending: Task<Void, Never>?
+    /// What the store holds, once written since the start.
+    private static var written: Set<AutofillIdentity>?
 
-    /// Debounced. A locked vault makes the core throw; ignored so stored identities aren't wiped.
+    /// Debounced, unless something is gone: iOS must stop suggesting it even if the app ends now.
+    /// A locked vault makes the core throw; ignored so stored identities aren't wiped.
     static func refresh() {
         // Read now: the vault may lock before the write.
         guard let found = try? KeycoveCore.autofillIdentities() else { return }
+        let wanted = Set(found)
+        let onlyNew = written?.isSubset(of: wanted) ?? false
         pending?.cancel()
+        var background = UIBackgroundTaskIdentifier.invalid
+        background = UIApplication.shared.beginBackgroundTask(withName: "keycove-autofill") {
+            UIApplication.shared.endBackgroundTask(background)
+        }
+        let running = background
         pending = Task {
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            defer { UIApplication.shared.endBackgroundTask(running) }
+            if onlyNew { try? await Task.sleep(nanoseconds: 1_500_000_000) }
             guard !Task.isCancelled else { return }
             let store = ASCredentialIdentityStore.shared
             let state = await store.state()
-            guard state.isEnabled else { return }
+            guard state.isEnabled, !Task.isCancelled else { return }
+            written = nil
             // Before iOS 17 the store holds passwords only.
             guard #available(iOS 17.0, *) else {
                 var passwords: [ASPasswordCredentialIdentity] = []
@@ -32,6 +45,7 @@ enum AutofillIdentities {
                 await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
                     store.replaceCredentialIdentities(with: passwords) { _, _ in done.resume() }
                 }
+                if !Task.isCancelled { written = wanted }
                 return
             }
             var identities: [ASCredentialIdentity] = []
@@ -57,7 +71,12 @@ enum AutofillIdentities {
                     }
                 }
             }
-            try? await store.replaceCredentialIdentities(identities)
+            do {
+                try await store.replaceCredentialIdentities(identities)
+                if !Task.isCancelled { written = wanted }
+            } catch {
+                // Written again on the next change.
+            }
         }
     }
 
@@ -71,6 +90,7 @@ enum AutofillIdentities {
 
     static func clear() {
         pending?.cancel()
+        written = nil
         Task { _ = try? await ASCredentialIdentityStore.shared.removeAllCredentialIdentities() }
     }
 }

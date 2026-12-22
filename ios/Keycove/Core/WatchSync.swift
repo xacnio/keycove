@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 
 import SwiftUI
+import CryptoKit
 import WatchConnectivity
 import KeycoveCore
 
-/// Sends one-time codes to the paired watch, which generates them itself. Uses the application
-/// context (latest only); a locked vault sends nothing. Icons ride a separate context key because
+/// Sends one-time codes to the paired watch, which generates them itself, sealed to the watch's own key
+/// (WatchSeal). Uses the application context (latest only); a locked vault sends nothing. Icons ride a separate context key because
 /// `transferUserInfo` never arrives in the simulator.
 @MainActor
 final class WatchSync: NSObject, ObservableObject {
@@ -14,6 +15,7 @@ final class WatchSync: NSObject, ObservableObject {
 
     nonisolated static var supported: Bool { WCSession.isSupported() }
 
+    /// Hash of what was sent, not the codes themselves.
     private var lastSent: Data?
     /// Keeps the context small; past it the watch shows letters.
     private static let iconBudget: UInt32 = 48 * 1024
@@ -26,9 +28,9 @@ final class WatchSync: NSObject, ObservableObject {
     }
 
     var enabled: Bool {
-        get { Shared.defaults.object(forKey: "watch_codes") as? Bool ?? true }
+        get { Shared.defaults.object(forKey: Shared.scoped("watch_codes")) as? Bool ?? true }
         set {
-            Shared.defaults.set(newValue, forKey: "watch_codes")
+            Shared.defaults.set(newValue, forKey: Shared.scoped("watch_codes"))
             objectWillChange.send()
             update()
         }
@@ -67,10 +69,19 @@ final class WatchSync: NSObject, ObservableObject {
         guard session.activationState == .activated, session.isPaired, session.isWatchAppInstalled else { return }
         guard let iconData = try? JSONSerialization.data(withJSONObject: icons, options: [.sortedKeys]),
               let lookData = try? JSONSerialization.data(withJSONObject: looks, options: [.sortedKeys]) else { return }
-        let all = data + iconData + lookData
+        let key = session.receivedApplicationContext["key"] as? Data
+        let all = Data(SHA256.hash(data: (key ?? Data()) + data + iconData + lookData))
         guard all != lastSent else { return }
         do {
-            try session.updateApplicationContext(["payload": data, "icons": iconData, "looks": lookData])
+            if data == Self.empty {
+                // Nothing secret: this one also reaches a watch whose key isn't here.
+                try session.updateApplicationContext(["payload": data])
+            } else {
+                // Without a key the watch keeps what it has; it sends one when it starts.
+                guard let key else { return }
+                let parts = try PropertyListEncoder().encode(["payload": data, "icons": iconData, "looks": lookData])
+                try session.updateApplicationContext(["sealed": WatchSeal.seal(parts, to: key)])
+            }
             lastSent = all
         } catch {
             // Retried on the next change, activation or watch state change.
@@ -116,6 +127,11 @@ final class WatchSync: NSObject, ObservableObject {
 
 extension WatchSync: WCSessionDelegate {
     nonisolated func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState, error: Error?) {
+        Task { @MainActor in WatchSync.shared.update() }
+    }
+
+    /// The watch's key.
+    nonisolated func session(_ session: WCSession, didReceiveApplicationContext context: [String: Any]) {
         Task { @MainActor in WatchSync.shared.update() }
     }
 

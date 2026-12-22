@@ -106,9 +106,15 @@ struct ItemEditorScreen: View {
                 Task { await load(file: url, into: key) }
             }
         }
+        .onChangeCompat(of: model.dirty) { _, dirty in router.unsaved = dirty }
+        .onDisappear { router.unsaved = false }
+        // A widget, shortcut or link wants another screen.
+        .onReceive(QuickActions.shared.$pending) { place in
+            if place != nil, model.dirty { confirmDiscard = true }
+        }
         .alert(L("itm_discard_q"), isPresented: $confirmDiscard) {
             Button(L("itm_discard"), role: .destructive) { router.pop() }
-            Button(L("itm_keep_editing"), role: .cancel) {}
+            Button(L("itm_keep_editing"), role: .cancel) { QuickActions.shared.pending = nil }
         } message: {
             Text(L("itm_discard_text"))
         }

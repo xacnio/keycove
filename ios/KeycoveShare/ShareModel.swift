@@ -104,7 +104,7 @@ final class ShareModel: ObservableObject {
             phase = .missing
             return
         }
-        needsSecretKey = Keys.secretKey() == nil
+        needsSecretKey = Keys.secretKey() == nil && KeycoveCore.vaultNeedsSecretKey()
         if KeycoveCore.isUnlocked() {
             opened()
             return
@@ -130,8 +130,11 @@ final class ShareModel: ObservableObject {
 
     func unlockWithPassword() async {
         guard !busy, !unlockPassword.isEmpty else { return }
-        let key: String
-        if let saved = Keys.secretKey() {
+        // `nil` for a vault that opens with the password alone.
+        let key: String?
+        if !KeycoveCore.vaultNeedsSecretKey() {
+            key = nil
+        } else if let saved = Keys.secretKey() {
             key = saved
         } else if let typed = KeycoveCore.normalizeSecretKey(text: secretKeyText) {
             key = typed
@@ -144,9 +147,13 @@ final class ShareModel: ObservableObject {
         let typed = Data(unlockPassword.utf8)
         do {
             try await Task.detached(priority: .userInitiated) {
-                try KeycoveCore.unlock(password: typed, secretKey: key)
+                if let key {
+                    try KeycoveCore.unlock(password: typed, secretKey: key)
+                } else {
+                    try KeycoveCore.unlockPasswordOnly(password: typed)
+                }
             }.value
-            if Keys.secretKey() == nil { Keys.saveSecretKey(key) }
+            if let key, Keys.secretKey() == nil { Keys.saveSecretKey(key) }
             unlockPassword = ""
             secretKeyText = ""
             opened()

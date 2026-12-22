@@ -1,10 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- iOS overrides of the Android strings with the same name (scripts/ios_strings.py). -->
 <resources>
-    <string name="biometric_changed">Face ID veya Touch ID değişti. Bir kez ana parolanla aç; kendiliğinden geri gelir.</string>
+    <string name="biometric_changed">Face ID veya Touch ID değişti. Ana parolanla aç; Keycove yenisini kullanıp kullanmayacağını sorar.</string>
     <string name="settings_fingerprint">Face ID ve Touch ID</string>
     <string name="settings_fingerprint_off_text">Bu iPhone\'da henüz Face ID ya da Touch ID kurulu değil. Burada kullanmak için Ayarlar uygulamasından ekle.</string>
-    <string name="settings_fingerprint_on_text">Keycove\'u ve Otomatik Doldurma\'yı yüzün ya da parmağınla aç. Ana parolanla açtıktan sonra kendiliğinden kurulur.</string>
+    <string name="settings_fingerprint_on_text">Keycove\'u ve Otomatik Doldurma\'yı yüzün ya da parmağınla aç.</string>
     <string name="settings_fingerprint_switched_off_text">Kapalı: Keycove\'u ve Otomatik Doldurma\'yı yalnızca ana parolan açar.</string>
     <string name="lock_with_screen">Uygulamadan çıkınca kilitle</string>
+    <string name="biometric_ask_title">Face ID veya Touch ID ile açma sürsün mü?</string>
+    <string name="biometric_ask_text">Bu iPhone’da kayıtlı yüzler veya parmaklar değişmiş. Eklenen herkes kasanı açabilir. Sen eklemediysen önce Ayarlar uygulamasına bak.</string>
+    <string name="biometric_on_text">Bu iPhone’da yüzü veya parmağı kayıtlı olan herkes kasayı açabilecek. Açmak için ana parolanı gir.</string>
 </resources>

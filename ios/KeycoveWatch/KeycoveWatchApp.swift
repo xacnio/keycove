@@ -7,6 +7,7 @@ import SwiftUI
 @main
 struct KeycoveWatchApp: App {
     @StateObject private var store = CodeStore.shared
+    @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
@@ -14,6 +15,7 @@ struct KeycoveWatchApp: App {
                 .environmentObject(store)
                 .tint(store.accent)
                 .preferredColorScheme(.dark)
+                .onChange(of: phase) { now in if now == .active { store.wake() } }
         }
     }
 }
@@ -45,8 +47,10 @@ struct CodeList: View {
     @ViewBuilder
     private var content: some View {
         Group {
-            if store.codes.isEmpty {
-                EmptyCodes()
+            if store.needsPasscode {
+                EmptyCodes(symbol: "lock", title: L("ios_watch_passcode_title"), text: L("ios_watch_passcode"))
+            } else if store.codes.isEmpty {
+                EmptyCodes(symbol: "iphone", title: L("ios_watch_empty_title"), text: L("ios_watch_empty"))
             } else {
                 // One clock for every row.
                 TimelineView(.periodic(from: .now, by: 1)) { context in
@@ -71,8 +75,15 @@ private func codeColor(_ remaining: Double, _ accent: Color) -> Color {
     remaining <= 5 ? .red : accent
 }
 
+/// Shown for a code while the wrist is down (Always On).
+private func hiddenCode(_ digits: Int) -> String {
+    groupedCode(String(repeating: "•", count: digits))
+}
+
 struct CodeRow: View {
     @EnvironmentObject private var store: CodeStore
+    /// Always On: the wrist is down and anyone can read the screen.
+    @Environment(\.isLuminanceReduced) private var dimmed
     let code: WatchCode
     let now: Date
 
@@ -86,7 +97,7 @@ struct CodeRow: View {
                         .font(.headline)
                         .lineLimit(1)
                     if !code.account.isEmpty {
-                        Text(code.account)
+                        Text(dimmed ? "•••" : code.account)
                             .font(.caption2)
                             .foregroundColor(.secondary)
                             .lineLimit(1)
@@ -96,7 +107,7 @@ struct CodeRow: View {
             if let totp {
                 let remaining = totp.remaining(at: now)
                 HStack(spacing: 6) {
-                    Text(groupedCode(totp.code(at: now)))
+                    Text(dimmed ? hiddenCode(totp.digits) : groupedCode(totp.code(at: now)))
                         .font(.system(size: 26, weight: .semibold, design: .monospaced))
                         .foregroundColor(remaining <= 5 ? .red : .primary)
                         .lineLimit(1)
@@ -116,6 +127,7 @@ struct CodeRow: View {
 
 struct CodeDetail: View {
     @EnvironmentObject private var store: CodeStore
+    @Environment(\.isLuminanceReduced) private var dimmed
     let code: WatchCode
 
     var body: some View {
@@ -135,13 +147,13 @@ struct CodeDetail: View {
                         .font(.headline)
                         .lineLimit(1)
                     if !code.account.isEmpty {
-                        Text(code.account)
+                        Text(dimmed ? "•••" : code.account)
                             .font(.caption2)
                             .foregroundColor(.secondary)
                             .lineLimit(1)
                     }
                     if let totp {
-                        Text(groupedCode(totp.code(at: context.date)))
+                        Text(dimmed ? hiddenCode(totp.digits) : groupedCode(totp.code(at: context.date)))
                             .font(.system(size: 34, weight: .semibold, design: .monospaced))
                             .foregroundColor(remaining <= 5 ? .red : .primary)
                             .lineLimit(1)
@@ -258,17 +270,20 @@ struct Countdown: View {
 
 struct EmptyCodes: View {
     @EnvironmentObject private var store: CodeStore
+    let symbol: String
+    let title: String
+    let text: String
 
     var body: some View {
         ScrollView {
             VStack(spacing: 8) {
-                Image(systemName: "iphone")
+                Image(systemName: symbol)
                     .font(.system(size: 30))
                     .foregroundColor(store.accent)
-                Text(L("ios_watch_empty_title"))
+                Text(title)
                     .font(.headline)
                     .multilineTextAlignment(.center)
-                Text(L("ios_watch_empty"))
+                Text(text)
                     .font(.footnote)
                     .foregroundColor(.secondary)
                     .multilineTextAlignment(.center)

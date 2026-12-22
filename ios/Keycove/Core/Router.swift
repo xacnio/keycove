@@ -40,6 +40,8 @@ final class Router: ObservableObject {
     @Published var path: [Route] = []
     @Published private(set) var root: Route?
     @Published private(set) var regular = false
+    /// The open editor has changes: nothing from outside may replace it unasked.
+    @Published var unsaved = false
 
     var current: Route? { path.last ?? (regular ? root : nil) }
 

@@ -21,4 +21,5 @@
     <string name="conflict_stop_text">Eşitleme kapanır; hiçbir şey silinmez.</string>
     <string name="conflict_take_warning">Bu telefondaki kasa hem burada hem eşitleme hesabında silinir ve yerine diğer kasa gelir. Diğer kasanın Gizli Anahtar’ını ve ana parolasını gir.</string>
     <!-- SyncError messages, iOS wording -->
+    <string name="ios_sync_other_icloud">Bu cihazda artık başka bir iCloud hesabı açık. Eşitleme durdu, oraya hiçbir şey gönderilmedi. Önceki hesaba yeniden gir ya da bu hesapla eşitlemek için iCloud’u yeniden bağla.</string>
 </resources>

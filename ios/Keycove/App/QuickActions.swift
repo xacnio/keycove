@@ -31,9 +31,12 @@ final class QuickActions: ObservableObject {
         pending = "item:" + id
     }
 
+    /// Any app or page can open these: only the places the widgets use, never the lock.
     func handle(url: URL) {
         guard url.scheme == "keycove" else { return }
-        handle(url.host ?? url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")))
+        let place = url.host ?? url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard ["new", "generator", "search"].contains(place) else { return }
+        handle(place)
     }
 
     func takeHandoff() {
@@ -43,7 +46,8 @@ final class QuickActions: ObservableObject {
     }
 
     func perform(with router: Router) {
-        guard let place = pending else { return }
+        // The editor asks first; discarding or saving brings us back here.
+        guard let place = pending, !router.unsaved else { return }
         pending = nil
         switch place {
         case "new": router.open(.new("login"))
@@ -140,6 +144,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     ) -> Bool {
         // Set before launch finishes so the launching tap is delivered here too.
         UNUserNotificationCenter.current().delegate = self
+        PrivacyShield.shared.start()
         return true
     }
 

@@ -43,6 +43,7 @@ struct KeycoveApp: App {
                 // Store screenshots (debug builds started with -KeycoveStoreDemo); nothing otherwise.
                 .modifier(StoreDemoHook(router: router, session: session))
                 // App switcher, system prompts and screen capture (unless allowed) hide the vault.
+                // PrivacyShield does the same above sheets and alerts.
                 .overlay { if phase != .active || capture.covers { PrivacyCover().ignoresSafeArea() } }
                 .onOpenURL { url in quick.handle(url: url) }
                 .onContinueUserActivity(CSSearchableItemActionType) { activity in
@@ -54,8 +55,8 @@ struct KeycoveApp: App {
                 }
                 .onReceive(ProfileList.shared.$all) { all in QuickActions.publishShortcutItems(profiles: all) }
                 // Deferred until the vault is open and the stack has reset after unlock.
-                .onReceive(quick.$pending.combineLatest(session.$state)) { place, state in
-                    guard place != nil, state == .unlocked else { return }
+                .onReceive(quick.$pending.combineLatest(session.$state, router.$unsaved)) { place, state, unsaved in
+                    guard place != nil, state == .unlocked, !unsaved else { return }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { quick.perform(with: router) }
                 }
                 .onChangeCompat(of: phase) { _, new in

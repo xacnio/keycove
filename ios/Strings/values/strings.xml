@@ -1,10 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- iOS overrides of the Android strings with the same name (scripts/ios_strings.py). -->
 <resources>
-    <string name="biometric_changed">Your Face ID or Touch ID changed. Unlock with your master password once; it comes back by itself.</string>
+    <string name="biometric_changed">Your Face ID or Touch ID changed. Unlock with your master password; Keycove then asks whether to use the new one.</string>
     <string name="settings_fingerprint">Face ID and Touch ID</string>
     <string name="settings_fingerprint_off_text">This iPhone has no Face ID or Touch ID set up yet. Add one in the Settings app to use it here.</string>
-    <string name="settings_fingerprint_on_text">Open Keycove and AutoFill with your face or finger. Set up by itself after you unlock with your master password.</string>
+    <string name="settings_fingerprint_on_text">Open Keycove and AutoFill with your face or finger.</string>
     <string name="settings_fingerprint_switched_off_text">Off: only your master password opens Keycove and AutoFill.</string>
     <string name="lock_with_screen">Lock when I leave the app</string>
+    <string name="biometric_ask_title">Keep using Face ID or Touch ID?</string>
+    <string name="biometric_ask_text">The faces or fingers set up on this iPhone changed. Everyone added can open your vault. If you didn’t add one, check the Settings app first.</string>
+    <string name="biometric_on_text">Everyone whose face or finger is set up on this iPhone will be able to open the vault. Enter your master password to turn it on.</string>
 </resources>

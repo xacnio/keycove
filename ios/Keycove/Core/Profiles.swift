@@ -44,9 +44,11 @@ final class ProfileList: ObservableObject {
         // Set first so the old profile's lock screen (and its Face ID prompt) never shows.
         switching = true
         let session = Session.shared
-        if session.state == .unlocked { session.lockNow() }
+        // Whatever the state says: an unlock may just have ended.
+        session.lockNow()
         // Let pending sync for the old profile finish before its settings give way.
         await CloudSync.shared.drain()
+        KeycoveCore.lock()
         do {
             let next = try KeycoveCore.switchProfile(root: root, id: id)
             Shared.use(next)
@@ -108,8 +110,9 @@ final class ProfileList: ObservableObject {
         guard !switching, setupBack != nil else { return }
         switching = true
         let session = Session.shared
-        if session.state == .unlocked { session.lockNow() }
+        session.lockNow()
         await CloudSync.shared.drain()
+        KeycoveCore.lock()
         // Ask before the core follows the next profile.
         let hasVault = KeycoveCore.hasVault()
         let done: ProfileSetupCancel
@@ -187,5 +190,6 @@ final class ProfileList: ObservableObject {
         Look.forget(profile: id)
         HomeTagFold.forget(profile: id)
         RenewalNotifications.forget(profile: id)
+        Session.forgetRules(profile: id)
     }
 }
