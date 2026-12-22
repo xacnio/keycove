@@ -18,6 +18,7 @@ keycove-drive = { path = "crates/keycove-drive" }
 keycove-sync = { path = "crates/keycove-sync" }
 keycove-i18n = { path = "crates/keycove-i18n" }
 keycove-pdf = { path = "crates/keycove-pdf" }
+keycove-log = { path = "crates/keycove-log" }
 
 [patch.crates-io]
 # Shotcove's GPUI 0.2.2 with its startup, memory and window-control fixes.

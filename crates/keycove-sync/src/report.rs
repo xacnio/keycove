@@ -60,7 +60,12 @@ impl RoundReport {
                 reload: round.changed || round.password_changed,
                 password_changed: round.password_changed,
                 prefs_changed: round.prefs_changed,
-                error: round.problem.map(|error| tr!("Couldn’t merge a copy from another device: {error}", error)),
+                error: round.problem.map(|error| {
+                    if let Some(code) = error.problem_code() {
+                        keycove_log::problem("sync", "merge", &code);
+                    }
+                    tr!("Couldn’t merge a copy from another device: {error}", error)
+                }),
                 devices: Some(round.devices),
                 next_in,
                 ..RoundReport::default()
@@ -71,6 +76,9 @@ impl RoundReport {
 
     pub fn of_error(error: &Error) -> RoundReport {
         let next_in = timing::next_round_in(Outcome::of_error(error));
+        if let Some(code) = error.problem_code() {
+            keycove_log::problem("sync", "round", &code);
+        }
         match error {
             Error::SignedOut(provider) => RoundReport {
                 error: Some(tr!("Your {provider} session expired. Reconnect to keep syncing.", provider = provider.name())),

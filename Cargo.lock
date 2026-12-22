@@ -4406,6 +4406,7 @@ dependencies = [
  "keycove-crypto",
  "keycove-drive",
  "keycove-i18n",
+ "keycove-log",
  "keycove-pdf",
  "keycove-ssh",
  "keycove-sync",
@@ -4544,6 +4545,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "keycove-log"
+version = "0.1.0"
+
+[[package]]
 name = "keycove-mobile"
 version = "0.1.0"
 dependencies = [
@@ -4554,6 +4559,7 @@ dependencies = [
  "keycove-crypto",
  "keycove-drive",
  "keycove-i18n",
+ "keycove-log",
  "keycove-pdf",
  "keycove-ssh",
  "keycove-sync",
@@ -4595,6 +4601,7 @@ dependencies = [
  "keycove-core",
  "keycove-crypto",
  "keycove-i18n",
+ "keycove-log",
  "serde",
  "serde_json",
  "sha2 0.11.3",

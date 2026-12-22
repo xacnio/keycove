@@ -436,7 +436,11 @@ impl std::fmt::Display for SyncError {
 impl std::error::Error for SyncError {}
 
 impl From<Error> for SyncError {
+    #[track_caller]
     fn from(error: Error) -> Self {
+        if let Some(code) = error.problem_code() {
+            keycove_log::problem("sync", "call", &code);
+        }
         match error {
             Error::NotConfigured(provider) => SyncError::NotConfigured { provider: provider.into() },
             Error::SignedOut(provider) => SyncError::SignedOut { provider: provider.into() },
@@ -453,7 +457,11 @@ impl From<Error> for SyncError {
 }
 
 impl From<AuthError> for SyncError {
+    #[track_caller]
     fn from(error: AuthError) -> Self {
+        if let Some(code) = error.problem_code() {
+            keycove_log::problem("sync", "sign-in", code);
+        }
         match error {
             AuthError::NotConfigured(provider) => SyncError::NotConfigured { provider: provider.into() },
             AuthError::Cancelled => SyncError::Cancelled,

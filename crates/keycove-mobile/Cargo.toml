@@ -23,6 +23,7 @@ keycove-ssh.workspace = true
 keycove-cert.workspace = true
 keycove-pdf.workspace = true
 keycove-sync.workspace = true
+keycove-log.workspace = true
 # ring: rustls without extra build tools for the Android NDK and iOS.
 keycove-drive = { workspace = true, default-features = false, features = ["ring"] }
 base64 = "0.22"

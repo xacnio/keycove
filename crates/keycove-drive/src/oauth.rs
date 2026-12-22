@@ -37,6 +37,19 @@ impl std::fmt::Display for AuthError {
     }
 }
 
+impl AuthError {
+    /// For the problem log. `None` for what the user did on purpose.
+    pub fn problem_code(&self) -> Option<&'static str> {
+        match self {
+            AuthError::Cancelled => None,
+            AuthError::NotConfigured(_) => Some("not-configured"),
+            AuthError::TimedOut => Some("timed-out"),
+            AuthError::Denied => Some("denied"),
+            AuthError::Failed(_) => Some("failed"),
+        }
+    }
+}
+
 impl std::error::Error for AuthError {}
 
 impl From<keycove_sync::Error> for AuthError {

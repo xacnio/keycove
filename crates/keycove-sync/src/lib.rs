@@ -166,6 +166,28 @@ pub fn not_configured(provider: Provider) -> String {
     tr!("{provider} isn’t available in this build", provider = provider.name())
 }
 
+impl Error {
+    /// Code for the problem log: the provider and a status, never its message. `None` when nothing
+    /// is wrong with the app.
+    pub fn problem_code(&self) -> Option<String> {
+        let of = |provider: &Provider, what: &str| Some(format!("{}-{what}", provider.id()));
+        match self {
+            Error::NotConfigured(provider) => of(provider, "not-configured"),
+            Error::SignedOut(provider) => of(provider, "signed-out"),
+            Error::Offline(provider, reason) => {
+                let code = keycove_log::code_in(reason);
+                of(provider, if code.is_empty() { "offline" } else { &code })
+            }
+            Error::Api(provider, status, _) => of(provider, &status.to_string()),
+            Error::Vault(error) => error.problem_code(),
+            Error::Gone(provider) => of(provider, "gone"),
+            Error::Inconsistent(provider) => of(provider, "inconsistent"),
+            Error::OtherAccount(provider) => of(provider, "other-account"),
+            Error::Locked => None,
+        }
+    }
+}
+
 impl std::error::Error for Error {}
 
 impl From<keycove_core::Error> for Error {

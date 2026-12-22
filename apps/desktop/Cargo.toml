@@ -15,6 +15,7 @@ keycove-cert.workspace = true
 keycove-drive.workspace = true
 keycove-sync.workspace = true
 keycove-i18n.workspace = true
+keycove-log.workspace = true
 futures = "0.3"
 sha2 = "0.11"
 # Checks the release key's signature on an update (update.rs).

@@ -52,6 +52,32 @@ impl std::fmt::Display for Error {
     }
 }
 
+impl Error {
+    /// Code for the problem log, without any text from the vault. `None` for what the user can put
+    /// right (a wrong password, a file too large): that is no fault of the app.
+    pub fn problem_code(&self) -> Option<String> {
+        match self {
+            Self::UnsupportedFormat(version) => Some(format!("vault-format-{version}")),
+            Self::Corrupt(reason) => Some(format!("vault-corrupt:{reason}")),
+            Self::Sync(reason) => Some(format!("vault-sync:{reason}")),
+            Self::InvalidPasskey(reason) => Some(format!("passkey:{reason}")),
+            Self::Crypto(error) => Some(format!("crypto-{error:?}")),
+            Self::Storage(rusqlite::Error::SqliteFailure(failure, _)) => Some(format!("sqlite-{}", failure.extended_code)),
+            Self::Storage(_) => Some("sqlite".to_owned()),
+            Self::WrongCredentials
+            | Self::AlreadyExists
+            | Self::NotFound
+            | Self::SectionLocked
+            | Self::InvalidTotp(_)
+            | Self::InvalidRules(_)
+            | Self::FileTooLarge
+            | Self::NewPassword(_)
+            | Self::InvalidAllowance
+            | Self::FilesNotDownloaded => None,
+        }
+    }
+}
+
 impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {

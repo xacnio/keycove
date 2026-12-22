@@ -33,6 +33,7 @@ mod organize;
 mod passkeys;
 mod profiles;
 mod pdf;
+mod problems;
 mod rollback;
 mod screen_capture;
 mod section;
@@ -53,6 +54,7 @@ pub use linking::*;
 pub use listing::*;
 pub use look::*;
 pub use passkeys::*;
+pub use problems::*;
 pub use rollback::*;
 pub use screen_capture::*;
 pub use section::*;
@@ -98,7 +100,11 @@ impl std::fmt::Display for KeycoveError {
 impl std::error::Error for KeycoveError {}
 
 impl From<keycove_core::Error> for KeycoveError {
+    #[track_caller]
     fn from(error: keycove_core::Error) -> Self {
+        if let Some(code) = error.problem_code() {
+            keycove_log::problem("vault", "failed", &code);
+        }
         match error {
             keycove_core::Error::WrongCredentials => Self::WrongCredentials,
             other => Self::Failed(other.to_string()),
@@ -107,7 +113,9 @@ impl From<keycove_core::Error> for KeycoveError {
 }
 
 impl From<keycove_crypto::Error> for KeycoveError {
+    #[track_caller]
     fn from(error: keycove_crypto::Error) -> Self {
+        keycove_log::problem("vault", "failed", &format!("crypto-{error:?}"));
         Self::Failed(error.to_string())
     }
 }
