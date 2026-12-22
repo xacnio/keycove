@@ -313,5 +313,11 @@
   },
   "allowAccess": {
     "message": "İzin ver"
+  },
+  "fillWithShortcut": {
+    "message": "Buradan seçmek için $1 tuşlarına bas ya da araç çubuğundaki Keycove düğmesini kullan."
+  },
+  "fillFromToolbar": {
+    "message": "Doldurmak için araç çubuğundaki Keycove düğmesini kullan."
   }
 }

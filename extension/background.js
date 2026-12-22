@@ -137,19 +137,34 @@ async function pair(code) {
   return { error: reply.code, message: reply.message };
 }
 
-/** Secrets go only to the page scripts of frames on the login's site. */
+// A fill waiting for the tab's frames to collect it. The message to the frames carries no secrets.
+const HANDOVER_MS = 10_000;
+let handover = null;
+
+/** The app checks the login against the tab's address; each frame then asks for it with its own. */
 async function fillTab(tabId, url, item, wide = false) {
   const icon = await siteIcon(url);
   const reply = await call({ type: "fill", url, item, ...(wide ? { wide: true } : {}), ...(icon ? { icon } : {}) });
   if (reply.type !== "credentials") return { error: reply.code, message: reply.message };
-  await chrome.tabs.sendMessage(tabId, {
-    op: "doFill",
-    url,
-    username: reply.username,
-    password: reply.password,
-    totp: reply.totp,
-  });
+  const ticket = crypto.randomUUID();
+  const { username, password, totp } = reply;
+  handover = { ticket, tabId, url, item, credentials: { username, password, totp } };
+  setTimeout(() => {
+    if (handover?.ticket === ticket) handover = null;
+  }, HANDOVER_MS);
+  await chrome.tabs.sendMessage(tabId, { op: "doFill", ticket });
   return { ok: true };
+}
+
+/** The tab's own origin gets the login the app approved; a frame elsewhere on the site only what fits its own address. */
+async function collect(ticket, sender) {
+  const waiting = handover;
+  if (!waiting || waiting.ticket !== ticket || sender.tab?.id !== waiting.tabId) return { error: "denied" };
+  if (sender.origin === originOf(waiting.url)) return waiting.credentials;
+  if (!(await sameSite(waiting.url, sender.url))) return { error: "denied" };
+  const reply = await call({ type: "fill", url: sender.url, item: waiting.item });
+  if (reply.type !== "credentials") return { error: reply.code, message: reply.message };
+  return { username: reply.username, password: reply.password, totp: reply.totp };
 }
 
 // Site icons come from the browser's own favicon cache; nothing is fetched from the network.
@@ -351,6 +366,8 @@ async function handle(message, sender) {
   // arrive with a tab, so they are told apart by address.
   const fromPage = !String(sender.url || "").startsWith(chrome.runtime.getURL(""));
   const frameUrl = sender.url;
+  // A sandboxed document keeps the site's address but is not the site: its origin is opaque ("null").
+  if (fromPage && (!isWeb(frameUrl) || sender.origin !== originOf(frameUrl))) return { error: "denied" };
   switch (message.op) {
     case "state":
       return state();
@@ -409,6 +426,13 @@ async function handle(message, sender) {
       if (!tab || !isWeb(tab.url)) return { error: "no_page" };
       return fillTab(tab.id, tab.url, String(message.item), message.wide === true);
     }
+    case "collect":
+      if (!fromPage) return { error: "denied" };
+      return collect(String(message.ticket || ""), sender);
+    case "shortcut": {
+      const commands = await chrome.commands.getAll();
+      return { shortcut: commands.find((command) => command.name === "fill")?.shortcut || "" };
+    }
     case "autofill": {
       // Top page or a same-origin frame only: a cross-site frame is never filled unasked.
       if (!fromPage || !isWeb(frameUrl)) return { error: "denied" };
@@ -464,9 +488,6 @@ async function handle(message, sender) {
       await rememberUsername(sender.tab.id, frameUrl, username);
       return { ok: true };
     }
-    case "sameSite":
-      if (!fromPage) return { error: "denied" };
-      return { same: await sameSite(frameUrl, String(message.url || "")) };
     case "totpSetup":
       // Top page only: a cross-site frame is not the site being set up.
       if (!fromPage || sender.frameId !== 0 || !isWeb(frameUrl)) return { error: "denied" };
@@ -525,7 +546,7 @@ chrome.commands.onCommand.addListener(async (command) => {
   if (reply.type !== "logins") return;
   if (reply.items.length === 1) {
     fillTab(tab.id, tab.url, reply.items[0].id);
-  } else if (reply.items.length > 1) {
-    chrome.tabs.sendMessage(tab.id, { op: "openMenu" }, { frameId: 0 }).catch(() => {});
+  } else {
+    chrome.tabs.sendMessage(tab.id, { op: "openMenu" }).catch(() => {});
   }
 });

@@ -6,6 +6,8 @@
 
 (() => {
   if (!(document instanceof HTMLDocument) || !(document.documentElement instanceof HTMLElement)) return;
+  // A sandboxed document has the site's address but not its origin: it is not the site.
+  if (self.origin === "null") return;
 
   const run = chrome.runtime.id + ":" + chrome.runtime.getManifest().version;
   if (window.__keycove === run) return;
@@ -17,22 +19,6 @@
     const parsed = new DOMParser().parseFromString(`<body>${html}</body>`, "text/html");
     element.replaceChildren(...parsed.body.childNodes);
   };
-
-  function originOf(url) {
-    try {
-      return new URL(url).origin;
-    } catch {
-      return "";
-    }
-  }
-
-  /** Same origin needs no asking; otherwise Keycove decides by registrable domain. No answer means no. */
-  async function onSiteOf(url) {
-    const own = originOf(location.href);
-    if (own && own !== "null" && own === originOf(url)) return true;
-    const reply = await send({ op: "sameSite", url });
-    return reply?.same === true;
-  }
 
   const connected = () => {
     try {
@@ -228,6 +214,8 @@
   function place() {
     if (!field || !field.isConnected) return hideAll();
     const rect = field.getBoundingClientRect();
+    const spot = () => [button, menu].map(({ style }) => `${style.left},${style.top},${style.bottom}`).join();
+    const before = spot();
     button.style.left = `${rect.right - 28}px`;
     button.style.top = `${rect.top + (rect.height - 22) / 2}px`;
     const below = rect.bottom + 6;
@@ -235,6 +223,21 @@
     menu.style.left = `${Math.max(8, Math.min(rect.left, innerWidth - 308))}px`;
     menu.style.top = fitsBelow ? `${below}px` : "auto";
     menu.style.bottom = fitsBelow ? "auto" : `${innerHeight - rect.top + 6}px`;
+    // A page that slides them under the pointer gets no click from it.
+    if (spot() !== before) restartSeen(button, menu);
+  }
+
+  /** What was seen isn't what is there now: a click counts again only after `SEEN_FOR_MS`. */
+  function restartSeen(...changed) {
+    const now = performance.now();
+    // Still visible elements give the observer nothing new to report.
+    for (const el of changed) if (visibleSince.has(el)) visibleSince.set(el, now);
+    if (changed.includes(menu)) shownAt = now;
+  }
+
+  function fillMenu(html) {
+    setHTML(menu, html);
+    restartSeen(menu);
   }
 
   let tracking = 0;
@@ -295,41 +298,45 @@
       <div class="text"><div class="title">${escape(item.title)}</div><div class="sub">${escape(item.username)}</div></div>${extra}</div>`;
   }
 
-  async function openMenu() {
+  const note = (text) => fillMenu(`<div class="empty">${escape(text)}</div>`);
+
+  async function openMenu(asked = false) {
     if (!field) return;
+    askedAt = asked ? performance.now() : -Infinity;
+    shownAt = performance.now();
     mount();
     place();
     menu.style.display = "block";
-    setHTML(menu, `<div class="empty">${escape(chrome.i18n.getMessage("asking"))}</div>`);
+    fillMenu(`<div class="empty">${escape(chrome.i18n.getMessage("asking"))}</div>`);
     const status = await send({ op: "state" });
     if (status.error === "orphaned") return;
     if (status.error === "no_host") {
-      setHTML(menu, `<div class="empty">${escape(chrome.i18n.getMessage("installApp"))}</div>`);
+      fillMenu(`<div class="empty">${escape(chrome.i18n.getMessage("installApp"))}</div>`);
       return;
     }
     if (status.error === "timeout") {
-      setHTML(menu, `<div class="empty">${escape(chrome.i18n.getMessage("appBusy"))}</div>`);
+      fillMenu(`<div class="empty">${escape(chrome.i18n.getMessage("appBusy"))}</div>`);
       return;
     }
     if (status.error === "not_running") {
-      setHTML(menu, `<div class="empty">${escape(chrome.i18n.getMessage("startApp"))}</div>`);
+      fillMenu(`<div class="empty">${escape(chrome.i18n.getMessage("startApp"))}</div>`);
       return;
     }
     if (status.error) {
-      setHTML(menu, `<div class="empty">${escape(chrome.i18n.getMessage("connectionError", status.message || status.error))}</div>`);
+      fillMenu(`<div class="empty">${escape(chrome.i18n.getMessage("connectionError", status.message || status.error))}</div>`);
       return;
     }
     if (!status.paired) {
-      setHTML(menu, `<div class="empty">${chrome.i18n.getMessage("connectHint", "<b>" + escape(chrome.i18n.getMessage("connect")) + "</b>")}</div>`);
+      fillMenu(`<div class="empty">${chrome.i18n.getMessage("connectHint", "<b>" + escape(chrome.i18n.getMessage("connect")) + "</b>")}</div>`);
       return;
     }
     if (status.state !== "unlocked") {
-      setHTML(menu, `<div class="head"><b>${escape(chrome.i18n.getMessage("appLocked"))}</b></div><button class="action" data-act="unlock">${escape(chrome.i18n.getMessage("unlock"))}</button>`);
+      fillMenu(`<div class="head"><b>${escape(chrome.i18n.getMessage("appLocked"))}</b></div><button class="action" data-act="unlock">${escape(chrome.i18n.getMessage("unlock"))}</button>`);
       return;
     }
     const list = await send({ op: role === "otp" ? "codeList" : "list" });
     if (list.error) {
-      setHTML(menu, `<div class="empty">${escape(list.message || chrome.i18n.getMessage("genericError"))}</div>`);
+      fillMenu(`<div class="empty">${escape(list.message || chrome.i18n.getMessage("genericError"))}</div>`);
       return;
     }
     const items = list.items;
@@ -342,7 +349,8 @@
     if (role === "new-password" || (role === "login" && field.type === "password" && !items.length)) {
       html += `<button class="action ghost" data-act="generate">${escape(chrome.i18n.getMessage("generateStrong"))}</button>`;
     }
-    setHTML(menu, html);
+    if (items.length && !mayFill()) html += `<div class="empty">${escape(await howToFill())}</div>`;
+    fillMenu(html);
   }
 
   async function choose(id) {
@@ -352,21 +360,29 @@
     if (kind === "otp") {
       const reply = await send({ op: "totp", item: id });
       if (reply.code) setValue(target, reply.code);
+      else refused(reply, target);
       return;
     }
     const reply = await send({ op: "fill", item: id });
-    if (reply.error) return;
+    if (reply.error) return refused(reply, target);
     fillLogin(reply, target);
+  }
+
+  /** Says why nothing was filled, such as a code whose site Keycove first asks about in its own window. */
+  function refused(reply, target) {
+    if (!reply.message || field !== target) return;
+    note(reply.message);
+    menu.style.display = "block";
   }
 
   async function generate() {
     const reply = await send({ op: "generate" });
     if (!reply.password) return;
     const target = field;
-    setHTML(menu, `<div class="head"><b>${escape(chrome.i18n.getMessage("newPassword"))}</b></div><div class="gen">${escape(reply.password)}</div>
+    fillMenu(`<div class="head"><b>${escape(chrome.i18n.getMessage("newPassword"))}</b></div><div class="gen">${escape(reply.password)}</div>
       <button class="action" data-act="use">${escape(chrome.i18n.getMessage("usePassword"))}</button>`);
     menu.querySelector("[data-act=use]").addEventListener("click", (event) => {
-      if (!event.isTrusted) return;
+      if (!event.isTrusted || !plainlyShown(menu)) return;
       const fields = passwordFields(target.form || document);
       for (const el of fields.length ? fields : [target]) setValue(el, reply.password);
       menu.style.display = "none";
@@ -395,10 +411,29 @@
   watcher?.observe(button);
   watcher?.observe(menu);
 
+  // Firefox has no such observer, and nothing else tells whether the page covers the menu. There a click
+  // fills only after the keyboard shortcut opened the menu, which no page can press.
+  const ASKED_FOR_MS = 60_000;
+  let askedAt = -Infinity;
+  let shownAt = 0;
+  const mayFill = () => Boolean(watcher) || performance.now() - askedAt < ASKED_FOR_MS;
+
+  async function howToFill() {
+    const { shortcut } = await send({ op: "shortcut" });
+    return shortcut ? chrome.i18n.getMessage("fillWithShortcut", shortcut) : chrome.i18n.getMessage("fillFromToolbar");
+  }
+
   function plainlyShown(el) {
     if (!watcher) {
-      const style = getComputedStyle(host);
-      return Number(style.opacity) === 1 && style.visibility === "visible" && style.filter === "none";
+      if (el === menu && performance.now() - shownAt < SEEN_FOR_MS) return false;
+      return [host, document.documentElement].every((shown) => {
+        const style = getComputedStyle(shown);
+        return (
+          Number(style.opacity) === 1 &&
+          style.visibility === "visible" &&
+          [style.filter, style.clipPath, style.maskImage, style.transform].every((value) => !value || value === "none")
+        );
+      });
     }
     const since = visibleSince.get(el);
     return since !== undefined && performance.now() - since >= SEEN_FOR_MS;
@@ -416,16 +451,16 @@
     const action = event.target.closest("[data-act]")?.dataset.act;
     if (action === "unlock") {
       send({ op: "unlock" });
-      setHTML(menu, `<div class="empty">${escape(chrome.i18n.getMessage("unlockAndRetry"))}</div>`);
+      fillMenu(`<div class="empty">${escape(chrome.i18n.getMessage("unlockAndRetry"))}</div>`);
       return;
     }
     if (action === "generate") return generate();
     const id = event.target.closest(".row")?.dataset.id;
-    if (id) choose(id);
+    if (id && mayFill()) choose(id);
   });
   menu.addEventListener("keydown", (event) => {
     if (!event.isTrusted) return;
-    if (event.key === "Enter" && event.target.dataset?.id && plainlyShown(menu)) choose(event.target.dataset.id);
+    if (event.key === "Enter" && event.target.dataset?.id && plainlyShown(menu) && mayFill()) choose(event.target.dataset.id);
     if (event.key === "Escape") {
       menu.style.display = "none";
       field?.focus();
@@ -838,19 +873,21 @@
   chrome.runtime.onMessage.addListener((message, sender, respond) => {
     if (retired || sender.id !== chrome.runtime.id) return false;
     if (message.op === "doFill") {
-      // Only frames of the site the login belongs to receive it.
-      onSiteOf(message.url).then((onSite) => {
-        if (!onSite || retired) return;
-        const hasFields = passwordFields().length || usernameFor(null) || [...document.querySelectorAll("input")].some(isOtpField);
-        if (hasFields) fillLogin(message, document.activeElement instanceof HTMLInputElement ? document.activeElement : null);
-      });
+      // The login itself is collected apart: the worker checks this frame's own address first.
+      const hasFields = passwordFields().length || usernameFor(null) || [...document.querySelectorAll("input")].some(isOtpField);
+      if (hasFields) {
+        send({ op: "collect", ticket: message.ticket }).then((reply) => {
+          if (!reply || reply.error || retired) return;
+          fillLogin(reply, document.activeElement instanceof HTMLInputElement ? document.activeElement : null);
+        });
+      }
     } else if (message.op === "openMenu") {
       const target = document.activeElement;
       if (roleOf(target)) {
         field = target;
         role = roleOf(target);
         track();
-        openMenu();
+        openMenu(true);
       }
     }
     respond({ ok: true });

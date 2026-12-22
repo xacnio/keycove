@@ -324,8 +324,11 @@ main.addEventListener("click", async (event) => {
   if (totpButton) {
     const reply = await send({ op: "totp", item: totpButton.dataset.totp, wide: "wide" in totpButton.dataset });
     if (reply.code) {
-      await copyText(reply.code);
-      totpButton.textContent = reply.code;
+      const problem = await copyText(reply.code);
+      if (problem) setHTML(main, `<p class="note">${escape(problem)}</p>`);
+      else totpButton.textContent = reply.code;
+    } else if (reply.message) {
+      setHTML(main, `<p class="note">${escape(reply.message)}</p>`);
     }
   }
 });
@@ -341,10 +344,11 @@ async function addInKeycove() {
 }
 addButton.addEventListener("click", addInKeycove);
 
-// The app keeps copied secrets out of clipboard history and clears them; the browser is the fallback.
+// Only through the app, which keeps secrets out of clipboard history and clears them. Returns why it
+// failed, or null.
 async function copyText(text) {
   const reply = await send({ op: "copy", text });
-  if (!reply.ok) await navigator.clipboard.writeText(text);
+  return reply?.ok ? null : reply?.message || chrome.i18n.getMessage("genericError");
 }
 
 const ALL_SYMBOLS = "!@#$%^&*()-_=+[]{};:,.?/~'\"`\\|<>";
@@ -518,10 +522,10 @@ ambiguousInput.addEventListener("change", () => {
 document.getElementById("regen").addEventListener("click", generate);
 copyButton.addEventListener("click", async () => {
   if (!current) return;
-  await copyText(current);
-  copyButton.classList.add("done");
-  copyButton.textContent = chrome.i18n.getMessage("copied");
-  setTimeout(resetCopy, 1500);
+  const problem = await copyText(current);
+  if (!problem) copyButton.classList.add("done");
+  copyButton.textContent = problem || chrome.i18n.getMessage("copied");
+  setTimeout(resetCopy, problem ? 4000 : 1500);
 });
 
 loadGenerator().then(render);

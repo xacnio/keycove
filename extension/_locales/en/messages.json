@@ -313,5 +313,11 @@
   },
   "allowAccess": {
     "message": "Allow"
+  },
+  "fillWithShortcut": {
+    "message": "Press $1 to pick here, or use the Keycove toolbar button."
+  },
+  "fillFromToolbar": {
+    "message": "Use the Keycove toolbar button to fill."
   }
 }
