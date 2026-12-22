@@ -30,7 +30,7 @@ Each platform has its own releases (`desktop-v…`, `android-v…`); the apps do
 | **macOS** 13 or later | [Apple silicon and Intel](https://github.com/xacnio/keycove/releases/latest/download/Keycove-macos-universal.dmg) (dmg) |
 | **Linux** x86_64 | [.deb](https://github.com/xacnio/keycove/releases/latest/download/keycove-linux-amd64.deb) · [.rpm](https://github.com/xacnio/keycove/releases/latest/download/keycove-linux-x86_64.rpm) · [.tar.gz](https://github.com/xacnio/keycove/releases/latest/download/keycove-linux-x86_64.tar.gz) |
 | **Linux** aarch64 | [.deb](https://github.com/xacnio/keycove/releases/latest/download/keycove-linux-arm64.deb) · [.rpm](https://github.com/xacnio/keycove/releases/latest/download/keycove-linux-aarch64.rpm) · [.tar.gz](https://github.com/xacnio/keycove/releases/latest/download/keycove-linux-aarch64.tar.gz) |
-| **Android** 8 or later | Phone and Wear OS apks: [keycove.xacnio.dev](https://keycove.xacnio.dev/#download) or the newest [android release](https://github.com/xacnio/keycove/releases?q=android-v&expanded=true) |
+| **Android** 8 or later | Apks for phones (arm64-v8a), Chromebooks (x86_64) and Wear OS: [keycove.xacnio.dev](https://keycove.xacnio.dev/#download) or the newest [android release](https://github.com/xacnio/keycove/releases?q=android-v&expanded=true) |
 | **Chrome, Edge, Brave** | [Chrome Web Store](https://chromewebstore.google.com/detail/gipdfhcecibdpdohkjchbhdhjnpcdppn) (needs the desktop app) |
 
 <p>
@@ -49,9 +49,20 @@ The Microsoft Store, Google Play and the App Store (iPhone, iPad, Apple Watch) a
 * Linux: `sudo apt install ./keycove-linux-amd64.deb` or `sudo dnf install ./keycove-linux-x86_64.rpm`.
   The packages add the launcher and unlocking with your system password (polkit); the tar.gz runs as is.
 
+### Requirements
+
+| | Oldest supported |
+|---|---|
+| **Windows** | Windows 10, x64 or Arm64 |
+| **macOS** | macOS 13 Ventura, Apple silicon or Intel |
+| **Linux** | x86_64 or aarch64 with glibc 2.35 (Ubuntu 22.04, Debian 12, Fedora 36) and a Vulkan driver |
+| **Android** | Android 8.0 on a 64-bit device; passkeys need Android 14. Watches: Wear OS 3 |
+| **iPhone and iPad** | iOS and iPadOS 15; widgets need 16, passkeys 17. Apple Watch: watchOS 9 |
+| **Browser extension** | Chrome 116 or another Chromium browser, with the desktop app installed |
+
 ## Contents
 
-- [Download](#download)
+- [Download](#download) · [Requirements](#requirements)
 - [Why Keycove](#why-keycove)
 - [Platforms](#platforms)
 - [Security](#security)
