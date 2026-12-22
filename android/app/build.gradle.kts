@@ -26,14 +26,14 @@ val abiSplits = providers.gradleProperty("keycove.abiSplits").isPresent
 
 android {
     namespace = "dev.xacnio.keycove"
-    compileSdk = 35
+    compileSdk = 36
     ndkVersion = "27.0.12077973"
 
     defaultConfig {
         applicationId = "dev.xacnio.keycove"
         // Autofill framework needs API 26.
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
         versionCode = rootProject.extra["keycoveVersionCode"] as Int
         versionName = rootProject.extra["keycoveVersionName"] as String
         // Only the ABIs the Rust core is built for (cargoAndroid): libraries bring more (JNA's

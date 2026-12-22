@@ -10,13 +10,13 @@ plugins {
 
 android {
     namespace = "dev.xacnio.keycove.wear"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "dev.xacnio.keycove"
         // Wear OS 3.
         minSdk = 30
-        targetSdk = 34
+        targetSdk = 36
         // The phone's code + 1: both share the application id, and Play needs each apk's code unique.
         versionCode = (rootProject.extra["keycoveVersionCode"] as Int) + 1
         versionName = rootProject.extra["keycoveVersionName"] as String
