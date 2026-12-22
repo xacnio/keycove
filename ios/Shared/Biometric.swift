@@ -71,6 +71,7 @@ enum Biometric {
                     if !enabled { Keys.clearBiometric() }
                 }
             } catch {
+                Problems.note("biometric", "seal", error)
                 // The next master password asks again.
             }
         }
@@ -90,12 +91,14 @@ enum Biometric {
         } catch BiometricFailure.lockedOut {
             return .fallback(L("biometric_lockout"))
         } catch BiometricFailure.other(let message) {
+            Problems.note("biometric", "unlock", code: "other")
             return .fallback(message)
         } catch let error as KeycoveError {
             // Stale key: ask for the password.
             Keys.clearBiometric()
             return .fallback(error.text)
         } catch {
+            Problems.note("biometric", "unlock", error)
             Keys.clearBiometric()
             return .fallback(L("biometric_changed"))
         }

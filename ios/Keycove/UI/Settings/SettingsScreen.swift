@@ -223,6 +223,7 @@ struct SettingsPageScreen: View {
         case "appearance": AppearanceSettingsPage()
         case "about": AboutSettingsPage()
         case "open_source": OpenSourceSettingsPage()
+        case "report": ReportSettingsPage()
         case "tools": ToolsSettingsPage()
         case "manage": ManageDataPage()
         default: SettingsScreen()

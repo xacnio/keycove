@@ -361,6 +361,9 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
 
     /// Internal: SavePasswordSupport.swift ends requests the same way.
     func fail(_ code: ASExtensionError.Code) {
+        if code == .failed || code == .credentialIdentityNotFound {
+            Problems.note("autofill", "request", code: "\(ASExtensionErrorDomain):\(code.rawValue)")
+        }
         AutofillGrace.end()
         extensionContext.cancelRequest(withError: NSError(domain: ASExtensionErrorDomain, code: code.rawValue))
     }

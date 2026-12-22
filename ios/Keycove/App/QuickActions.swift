@@ -145,6 +145,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         // Set before launch finishes so the launching tap is delivered here too.
         UNUserNotificationCenter.current().delegate = self
         PrivacyShield.shared.start()
+        CrashReports.shared.start()
         return true
     }
 

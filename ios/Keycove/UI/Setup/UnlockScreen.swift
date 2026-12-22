@@ -33,6 +33,9 @@ struct UnlockScreen: View {
     @State private var busy = false
     @State private var error: String?
     @State private var resetting = false
+    /// Not a wrong password: something the developer should hear about.
+    @State private var broken = false
+    @State private var reporting = false
     @State private var prompting = false
     @State private var wasInBackground = false
     @State private var biometricReady = false
@@ -104,6 +107,10 @@ struct UnlockScreen: View {
                     .buttonStyle(.plain)
                     .padding(.top, 20)
                 }
+                if broken {
+                    QuietButton(L("report_title")) { reporting = true }
+                        .padding(.top, 20)
+                }
                 Button {
                     resetting = true
                 } label: {
@@ -123,6 +130,7 @@ struct UnlockScreen: View {
         .dismissesKeyboardOnScroll()
         .keycoveScreen()
         .sheet(isPresented: $resetting) { ResetSheet() }
+        .reportMail($reporting)
         .sheet(isPresented: $addingProfile) {
             ProfileNameSheet(title: L("profile_add"), button: L("profile_add")) { name in
                 profiles.addAndOpen(name)
@@ -200,6 +208,7 @@ struct UnlockScreen: View {
                     if session.opened(since: mark) { session.askingBiometric = Biometric.passwordGiven() }
                 } catch {
                     self.error = describe(error)
+                    broken = (error as? KeycoveError)?.isWrongCredentials != true
                 }
                 busy = false
             }
@@ -224,6 +233,7 @@ struct UnlockScreen: View {
                 if session.opened(since: mark) { session.askingBiometric = Biometric.passwordGiven() }
             } catch {
                 self.error = describe(error)
+                broken = (error as? KeycoveError)?.isWrongCredentials != true
             }
             busy = false
         }

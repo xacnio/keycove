@@ -48,6 +48,10 @@ struct AboutSettingsPage: View {
                 PrefDivider()
                 link(L("about_contact"), AppInfo.email, "envelope", URL(string: "mailto:\(AppInfo.email)")!)
                 PrefDivider()
+                PrefRow(title: L("report_title"), subtitle: L("report_row_text"), symbol: "ladybug", tint: PrefHue.app, action: { router.push(.settingsPage("report")) }) {
+                    PrefChevron()
+                }
+                PrefDivider()
                 PrefRow(title: L("about_licenses"), symbol: "doc.text", tint: PrefHue.app, action: { router.push(.settingsPage("open_source")) }) {
                     PrefChevron()
                 }

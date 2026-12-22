@@ -23,5 +23,6 @@ extension KeycoveError {
 func describe(_ error: Error) -> String {
     if let error = error as? KeycoveError { return error.text }
     if let error = error as? SyncError { return KeycoveCore.syncErrorText(error: error) }
+    Problems.note("app", "failed", error)
     return error.localizedDescription
 }

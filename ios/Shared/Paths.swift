@@ -102,6 +102,7 @@ enum Shared {
 
     /// Extensions call it per request: if the app switched profiles since, the open vault is locked.
     static func startVault() {
+        _ = Problems.start
         let active = KeycoveCore.activeProfile(root: vaultDirectory.path)
         profileLock.lock()
         let previous = started

@@ -855,6 +855,17 @@
 "renewal_off" = "Kapalı";
 "renewal_section" = "Yenileme zamanı gelenler";
 "renewal_section_text" = "Hatırlatıcısı gelmiş ya da bir hafta içinde gelecek kayıtlar.";
+"report_clear" = "Günlüğü temizle";
+"report_cleared" = "Günlük temizlendi";
+"report_contents" = "Gönderilecekler";
+"report_copied" = "Rapor kopyalandı";
+"report_copy" = "Raporu kopyala";
+"report_intro" = "Uygulama sürümünü, cihazını ve son 14 günün hatalarını içeren bir e-posta hazırlar. Parolalar, siteler, hesap adları ve kasandaki diğer bilgiler bu e-postaya hiç girmez. Sen e-postayı gönderene kadar hiçbir şey gönderilmez.";
+"report_no_mail" = "E-posta uygulaması bulunamadı. Raporu kopyalayabilirsin.";
+"report_prompt" = "Ne oldu? Hemen öncesinde ne yapıyordun?";
+"report_row_text" = "Son hataları geliştiriciye e-postayla gönder";
+"report_send" = "E-postayla gönder";
+"report_title" = "Sorun bildir";
 "reset" = "Sıfırla";
 "reset_link" = "Ana parolanı ya da Gizli Anahtar’ını mı unuttun? Keycove’u sıfırla";
 "reset_q" = "Keycove sıfırlansın mı?";

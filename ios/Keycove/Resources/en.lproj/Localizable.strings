@@ -855,6 +855,17 @@
 "renewal_off" = "Off";
 "renewal_section" = "Due for renewal";
 "renewal_section_text" = "Items whose reminder is due, or due within a week.";
+"report_clear" = "Clear the log";
+"report_cleared" = "Log cleared";
+"report_contents" = "What’s sent";
+"report_copied" = "Report copied";
+"report_copy" = "Copy the report";
+"report_intro" = "Writes an email with your app version, your device and the errors of the last 14 days. It never holds passwords, sites, account names or anything else from your vault. Nothing is sent until you send the email.";
+"report_no_mail" = "No mail app found. Copy the report instead.";
+"report_prompt" = "What happened? What were you doing just before it?";
+"report_row_text" = "Email the developer with recent errors";
+"report_send" = "Send by email";
+"report_title" = "Report a problem";
 "reset" = "Reset";
 "reset_link" = "Forgot your master password or Secret Key? Reset Keycove";
 "reset_q" = "Reset Keycove?";
