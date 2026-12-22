@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Alperen Çetin (xacnio)
 // SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 
-//! About > who makes Keycove, and optional donations. Every feature stays free.
+//! About > who makes Keycove, the source link, and optional donations. Every feature stays free.
 
 use keycove_i18n::t;
 use super::VaultView;
@@ -31,8 +31,27 @@ fn link(id: &'static str, glyph: &'static str, label: impl Into<SharedString>, u
         .into_any_element()
 }
 
+/// The project's source code, shown in About's header next to the version.
+pub(super) fn repository_link() -> AnyElement {
+    div()
+        .id("about-github")
+        .flex()
+        .items_center()
+        .gap(px(5.))
+        .mt(px(2.))
+        .cursor_pointer()
+        .text_size(px(12.))
+        .text_color(rgb(accent_text()))
+        .hover(|style| style.underline())
+        .child(icon("Code", accent_text(), 13.))
+        .child(REPOSITORY.trim_start_matches("https://"))
+        .on_click(|_, _, cx| cx.open_url(REPOSITORY))
+        .into_any_element()
+}
+
 impl VaultView {
-    pub(super) fn render_support(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// Who makes Keycove and how to reach them; sits right under About's header.
+    pub(super) fn render_developer(&self) -> AnyElement {
         let maker = div()
             .flex()
             .flex_col()
@@ -48,9 +67,12 @@ impl VaultView {
                     .flex_wrap()
                     .gap(px(8.))
                     .child(link("about-site", "Globe", "keycove.xacnio.dev", WEBSITE.to_owned()))
-                    .child(link("about-github", "Code", "GitHub", REPOSITORY.to_owned()))
                     .child(link("about-mail", "Mail", EMAIL, format!("mailto:{EMAIL}"))),
             );
+        panel().rounded(px(10.)).p(px(16.)).flex_shrink_0().child(maker).into_any_element()
+    }
+
+    pub(super) fn render_support(&self, cx: &mut Context<Self>) -> AnyElement {
 
         let shown = self.settings_page.donate_qr;
         let coins = COINS.iter().enumerate().map(|(index, &(ticker, name, address))| {
@@ -135,8 +157,6 @@ impl VaultView {
             .flex()
             .flex_col()
             .gap(px(16.))
-            .child(maker)
-            .child(div().h(px(1.)).bg(rgb(theme::LINE)))
             .child(support)
             .into_any_element()
     }

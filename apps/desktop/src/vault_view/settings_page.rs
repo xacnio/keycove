@@ -1837,7 +1837,8 @@ impl VaultView {
                     .gap(px(2.))
                     .child(div().text_size(px(18.)).font_weight(FontWeight::SEMIBOLD).child(version))
                     .child(div().text_size(px(12.)).text_color(rgb(MUTE)).child(built))
-                    .child(div().text_size(px(12.)).text_color(rgb(MUTE)).child(system)),
+                    .child(div().text_size(px(12.)).text_color(rgb(MUTE)).child(system))
+                    .child(div().flex().child(super::support::repository_link())),
             )
             .child(
                 theme::secondary_button("about-copy-details")
@@ -1948,6 +1949,7 @@ impl VaultView {
             .flex_col()
             .gap(px(14.))
             .child(header)
+            .child(self.render_developer())
             .child(self.render_updates(cx))
             .child(encryption)
             .child(self.render_support(cx))
