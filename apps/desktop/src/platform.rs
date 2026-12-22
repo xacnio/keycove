@@ -17,6 +17,16 @@ fn hwnd(window: &Window) -> Option<windows::Win32::Foundation::HWND> {
     }
 }
 
+/// GPUI's own view, the one that takes keys and text.
+#[cfg(target_os = "macos")]
+fn ns_view(window: &Window) -> Option<*mut objc::runtime::Object> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let RawWindowHandle::AppKit(handle) = HasWindowHandle::window_handle(window).ok()?.as_raw() else {
+        return None;
+    };
+    Some(handle.ns_view.as_ptr().cast())
+}
+
 #[cfg(target_os = "macos")]
 fn ns_window(window: &Window) -> Option<*mut objc::runtime::Object> {
     use objc::runtime::Object;
@@ -58,7 +68,7 @@ pub fn dark_frame(window: &Window) {
     let _ = window;
 }
 
-/// No system frame, corners or shadow on Windows 11, for windows that draw their own shape.
+/// No system frame, corners or shadow (Windows 11, macOS), for windows that draw their own shape.
 pub fn bare_frame(window: &Window) {
     #[cfg(windows)]
     if let Some(hwnd) = hwnd(window) {
@@ -74,6 +84,26 @@ pub fn bare_frame(window: &Window) {
             let _ = DwmSetWindowAttribute(hwnd, DWMWA_NCRENDERING_POLICY, std::ptr::from_ref(&policy).cast(), size_of_val(&policy) as u32);
             let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, std::ptr::from_ref(&corners).cast(), size_of_val(&corners) as u32);
             let _ = DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, std::ptr::from_ref(&border).cast(), size_of_val(&border) as u32);
+        }
+    }
+    // macOS: GPUI always gives the window a titled frame, which draws a light rim and a shadow around the
+    // whole transparent window. Borderless keeps only the panel's own edge and shadow.
+    #[cfg(target_os = "macos")]
+    if let Some(ns_window) = ns_window(window) {
+        use objc::runtime::NO;
+        use objc::{msg_send, sel, sel_impl};
+        const TITLED: u64 = 1 << 0;
+        // SAFETY: AppKit calls on the main thread on this live window. GPUI's window classes answer
+        // canBecomeKeyWindow themselves, so a borderless panel still takes the keyboard.
+        unsafe {
+            let mask: u64 = msg_send![ns_window, styleMask];
+            let () = msg_send![ns_window, setStyleMask: mask & !TITLED];
+            let () = msg_send![ns_window, setHasShadow: NO];
+            // A new style mask rebuilds the frame view and drops the first responder; without this,
+            // typing goes nowhere.
+            if let Some(view) = ns_view(window) {
+                let _: objc::runtime::BOOL = msg_send![ns_window, makeFirstResponder: view];
+            }
         }
     }
     let _ = window;
