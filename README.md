@@ -45,8 +45,9 @@ Each platform has its own releases (`desktop-v…`, `android-v…`, `extension-v
 The Microsoft Store, Google Play and the App Store (iPhone, iPad, Apple Watch) are coming soon. Every file is in
 [Releases](https://github.com/xacnio/keycove/releases), with `SHA256SUMS.txt`.
 
-* The builds are not code-signed yet. On Windows, SmartScreen may say "Windows protected your PC": choose
-  *More info* › *Run anyway*. On macOS, if it says the app is damaged, run `xattr -cr /Applications/Keycove.app`.
+* The builds are not code-signed yet (updates carry Keycove's own signature, checked before they install). On
+  Windows, SmartScreen may say "Windows protected your PC": choose *More info* › *Run anyway*. On macOS, if it
+  says the app is damaged, run `xattr -cr /Applications/Keycove.app`.
 * Linux: `sudo apt install ./keycove-*-linux-amd64.deb` or `sudo dnf install ./keycove-*-linux-x86_64.rpm`.
   The packages add the launcher and unlocking with your system password (polkit); the tar.gz runs as is.
 
@@ -172,11 +173,13 @@ flowchart TD
   Secret Key). Its items' keys are wrapped by both the Vault Key and the Section Key, and their real
   overview is sealed by the Section Key: the master password alone shows only a locked stub. An item
   moving in gets a new key and its files are sealed again, so an older copy of the vault can't open
-  what it holds from then on. The section relocks on its own after five minutes without use. Its
-  password must differ from the master password.
+  what it holds from then on. The section relocks on its own after five minutes without use
+  (configurable), also when the app was suspended meanwhile. Its password must differ from the master
+  password. Its names never reach system lists such as AutoFill suggestions or Spotlight.
 * **The vault file** is SQLite with `secure_delete` on. After every change Keycove seals a record of
   all items and deletions with the Vault Key, under a sequence number that only grows. Each device
-  remembers the last sequence it saw, so an older copy of the file put back in place is reported, and
+  remembers the last sequence it saw (the desktop in two places, so putting its whole data folder back
+  doesn't hide it), so an older copy of the file put back in place is reported, and
   so is a file whose rows were edited or mixed with an older copy's: without the Vault Key nobody can
   make a record that fits.
 * **No recovery backdoor.** Without the master password and the Secret Key (or a device that is still
@@ -211,10 +214,11 @@ flowchart LR
 * **The cloud is a mailbox.** Each device uploads one snapshot of the whole vault, sealed by the Vault
   Key, and reads the others'. Attachments travel as separate blobs, still sealed by their item's key and
   named by the SHA-256 of the sealed bytes, so a name says nothing about the file.
-* **Tamper and replay proof.** A snapshot's header, vault id, device id and counter are all bound into
-  its seal. Each device counts its snapshots, and the others refuse a counter lower than the highest they
-  have seen from it, so the cloud cannot roll a device back to an older vault. Every incoming row is
-  opened and checked before anything is written, and the merge is one transaction.
+* **Tamper and replay proof.** A snapshot's header, vault id, device id and counter are all bound into its seal.
+  Each device counts its snapshots, and the others refuse a counter lower than the highest they have seen from
+  it, so the cloud cannot roll a device back to an older vault. A device that joins has seen none yet: it can't
+  tell an old copy from the newest, so it shows the date of the last change for you to check. Every incoming row
+  is opened and checked before anything is written, and the merge is one transaction.
 * **Merging** is last writer wins per item, so every device converges whatever order it merges in. A
   deletion wins unless the item was edited after it.
 * **Password changes** on one device reach the others as a new header, which is accepted only if it opens
@@ -224,7 +228,8 @@ flowchart LR
 * **Google Drive** uses the `drive.appdata` scope: Keycove cannot see your other files, and its own are
   hidden in Drive; no other permission is asked for. Sign-in goes through the system browser with PKCE
   and a `state` check; the refresh token is sealed with the device's key (below). **iCloud** uses your
-  private CloudKit database. Its web sign-in (desktop, Android) comes straight back to the app through
+  private CloudKit database; iPhones and iPads stop syncing when the device changes to another iCloud
+  account. Its web sign-in (desktop, Android) comes straight back to the app through
   Apple's `cloudkit-icloud.dev.xacnio.keycove://` link, with no web page in between. The link counts only
   while a sign-in started in Keycove waits for it, only once, and only with a token CloudKit accepts. On
   Windows and Linux the copy the browser starts passes it on over a channel only your account can open
@@ -242,14 +247,16 @@ flowchart LR
     VK --> AN["Android Keystore<br/>RSA-2048 key, per-use biometric,<br/>invalidated by a new fingerprint"]
     VK --> IO["iOS Keychain<br/>this device only, biometryCurrentSet,<br/>invalidated by a new face or finger"]
     VK --> MAC["macOS data protection keychain<br/>opened by Touch ID itself,<br/>invalidated by a new finger"]
-    VK --> LX["Linux keyring + polkit"]
+    VK --> LX["Linux<br/>memory of the running app only,<br/>used after polkit's answer"]
 ```
 
 Biometrics never replace the master password; they hold a device-bound copy of the Vault Key that the
-password unlock made. Adding a fingerprint or face on Android, iOS and macOS destroys that copy. On
-macOS the system itself checks the finger before it releases the key (a local build without a signing
-team falls back to the login keychain behind a Touch ID prompt). On Windows and macOS the copy lasts
-until you sign out or restart, then the password is needed again.
+password unlock made. Turning them on takes the master password. Adding a fingerprint or face on Android,
+iOS and macOS destroys that copy; after the next password unlock Keycove says so and asks before it
+accepts the new one. On macOS the system itself checks the finger before it releases the key (a build
+without a signing team falls back to the login keychain behind a Touch ID prompt). On Windows and macOS
+the copy lasts until you sign out or restart, on Linux until Keycove quits; then the password is needed
+again.
 
 ### Desktop
 
@@ -279,16 +286,20 @@ until you sign out or restart, then the password is needed again.
   and cut are disabled and the input method never gets the text back.
 * **Locking.** After 5 minutes idle (configurable), when the screen locks, on sleep, or with Ctrl+L. Closing
   the window keeps Keycove in the tray so the extension keeps working; quitting locks first. Wrong master
-  passwords are throttled on the unlock screen, in the browser and in the quick window alike: 3 tries,
+  passwords are throttled wherever Keycove asks for one (unlock screen, browser, quick window, protected
+  section, forms inside the vault): 3 tries,
   then a wait that starts at 30 seconds and doubles up to 15 minutes. The count is kept in a file sealed
   with the device key, so restarting the app doesn't start over.
 * **Quick window and auto-type.** A global shortcut opens a small window ranked for the app in front.
+  A window's title proves nothing, so a login that matches only by title shows its full address and needs
+  a second confirmation.
   Auto-type (Windows) types only on an explicit Ctrl+Enter, only into the window that was in front, checks
   before *every character* that this window is still in front and no modifier key is held, and refuses
   full-screen games and elevated windows. Characters are sent as Unicode, independent of keyboard layout.
 * **SSH agent** (off by default). Serves keys only while the vault and the protected section are open,
   supports listing and signing and nothing else, and asks before signing, showing the calling program,
-  the key and the purpose (SSH login or a `git` signature). Ed25519, RSA (SHA-2 only) and the
+  the key and the purpose (SSH login or a `git` signature). "Allow for 10 minutes" covers only the same
+  program, key, purpose and server; a forwarded agent is asked every time. Ed25519, RSA (SHA-2 only) and the
   post-quantum hybrid `ssh-mldsa44-ed25519` are supported.
 
 ### Browser extension
@@ -323,16 +334,19 @@ sequenceDiagram
   `keycove-host`, and the host only its own app. On macOS and Linux, a 0600 socket in a 0700 folder with
   peer user and executable checks.
 * **Matching.** Sites are told apart by the [Public Suffix List](https://publicsuffix.org), built in, so
-  `alice.github.io` and `bob.github.io`, or `a.co.uk` and `b.co.uk`, are different sites. A login saved
-  for `https://` is never offered on an `http://` page, and one saved with a port (`localhost:3000`,
-  `192.168.1.1:8080`) only on that port. Each login can be limited to its whole site, its host or an
-  exact address.
+  `alice.github.io` and `bob.github.io`, or `a.co.uk` and `b.co.uk`, are different sites. A login saved for
+  `https://` (or with no scheme, outside the local network) is never offered on an `http://` page, and one saved
+  with a port (`localhost:3000`, `192.168.1.1:8080`) only on that port. Each login can be limited to its whole
+  site, its host or an exact address.
 * **Codes without an address** (an authenticator titled "GitHub") are offered on pages named like them.
-  The first time one is used on a page it is tied to that page's address, so from then on a look-alike
-  site (`github.evil`) no longer gets it.
+  The first time, Keycove's own window shows the page's full address and asks. If you agree, the code is
+  tied to that address, so a look-alike site (`github.evil`) no longer gets it.
 * **Inside the page.** Keycove's button and menu live in a closed shadow root that page scripts cannot
   read, act only on real user events (a page cannot fake a click to fill or to trigger a save) and fill
-  only visible fields.
+  only visible fields. A click counts only while nothing covers the menu. Firefox can't tell, so there the
+  menu fills only after you opened it with the keyboard shortcut. Sandboxed frames get nothing.
+* **The toolbar popup** tells the frames of the tab which login you chose, never its password: each frame
+  asks for itself and the app checks that frame's own address.
 * **Filling on page load** is off by default (Settings › Browser extension). Turned on, it fills the
   first login for the site, unless that login has it turned off, only in the top frame or same-origin
   frames, only into empty, plainly visible fields, never on sign-up or password-change forms and never
@@ -340,6 +354,7 @@ sequenceDiagram
 * **Saving** is always confirmed in Keycove's own window. Two-step sign-ins remember the username only in
   the browser's session memory, per tab, for five minutes.
 * **Passkeys** are served only to the system AutoFill on macOS, where the OS has already checked the site.
+  Touch ID or the Mac's password comes first, unless the site asks for no check.
   That AutoFill extension needs no pairing, so it may only list, fill, unlock and use passkeys; saving,
   copying and the rest need a paired browser. The sites and usernames macOS shows as suggestions are
   removed when the vault locks.
@@ -359,8 +374,11 @@ flowchart TD
 ```
 
 * **Matching apps and sites.** For web pages the page decides, not the browser. For apps, a login you
-  linked to the app wins, then a login whose site matches a word of the app's package name. Picking a
-  login for an app remembers that link, so the next fill is exact.
+  linked to the app wins, then a login whose site matches a word of the app's package name. Such a guess
+  asks the first time, because any app can choose its name. Agreeing, or picking a login yourself, links it
+  to the app and its signing certificate, so the next fill is exact.
+* **Browsers** are recognised by their signing certificate, not by what an app says about itself. Only the
+  page of the focused field is filled, never fields of another frame.
 * **No pointless save prompts.** When Android hands Keycove a submitted login, the shared capture rules
   compare it with the saved ones first:
 
@@ -391,13 +409,14 @@ flowchart TD
   app's identity is used. Passkeys from apps are bound to the app's signing key (`android:apk-key-hash`).
 * **Accessibility fallback** (optional, for apps where Autofill doesn't appear). Shown only after a
   disclosure. It reads form fields and, in known browsers, the address bar; it never reads password
-  fields, ignores the home screen and system UI, and fills only after you pick a login.
+  fields, ignores the home screen and system UI, and fills only after you pick a login and only if the
+  page is still the same.
 * **Keys.** A Keystore AES-256-GCM key seals the Secret Key and the sync sign-in on the device. Biometric
   unlock uses a separate Keystore RSA-2048 key that needs a strong biometric for every use and is
   invalidated when a new fingerprint is enrolled. The protected section has its own biometric key.
-* **Screen.** Keycove's windows are secure (`FLAG_SECURE`): no screenshots, recordings or Recents
-  thumbnails. Allowing captures needs biometrics or the password, can be time-limited, and is stored as a
-  record authenticated with a key from the Vault Key.
+* **Screen.** Keycove's windows are secure (`FLAG_SECURE`): no screenshots, recordings or Recents thumbnails.
+  Touches that arrive through another app's overlay are ignored. Allowing captures needs biometrics or the
+  password, can be time-limited, and is stored as a record authenticated with a key from the Vault Key.
 * **Clipboard.** Copies are marked sensitive (hidden in clipboard previews) and cleared after 30 seconds,
   also if Keycove was closed meanwhile. Optionally Keycove pushes blank entries to flush keyboards that keep
   their own clipboard history (Samsung).
@@ -410,14 +429,17 @@ flowchart TD
   *this device only* with `biometryCurrentSet`, so it disappears if a new face or finger is added.
 * **AutoFill extension.** Runs in its own process and unlocks on its own with the password or Face ID /
   Touch ID. To fill a username and then a password without asking twice, it keeps the Vault Key in the
-  Keychain for 60 seconds after an unlock, then forgets it.
+  Keychain for 60 seconds after an unlock, then forgets it; the time comes from the device's uptime, so
+  setting the clock back doesn't extend it. A passkey asks again within that minute, unless the site asks
+  for no check.
 * **What iOS learns.** To suggest logins above the keyboard, Keycove gives iOS only sites, usernames,
   passkey ids and record ids, never passwords, codes or private keys. AutoFill › Text inserts a chosen
   field directly into the app, without the clipboard.
 * **Clipboard.** Copies are local only (never sent to your other devices through Universal Clipboard) and
   expire after 30 seconds.
 * **Privacy cover.** The app switcher shows a cover with the Keycove logo, also while the screen is being
-  recorded or mirrored.
+  recorded or mirrored. It lies above every sheet and alert.
+* **Locking.** Like Android; the rules are kept per profile.
 * **Spotlight** (optional) indexes only titles and site names, never usernames, passwords or notes.
 * **Share extension and widgets.** The Share extension unlocks on its own and only adds what was shared;
   widgets only open places inside Keycove and hold no vault data.
@@ -427,9 +449,11 @@ flowchart TD
 ### Watches
 
 The phone sends the watch what it needs to show two-factor codes offline: each code's TOTP secret,
-algorithm and title. Passwords, passkeys and the Vault Key are never sent. The watch keeps them encrypted
-(Wear OS: Android Keystore AES-256-GCM; Apple Watch: Keychain, this device only), so codes keep working
-while the phone is locked. Turning the watch off in Keycove deletes them.
+algorithm and title. Passwords, passkeys, the Vault Key and codes of the protected section are never sent.
+On the way an Apple Watch's codes are sealed to a key that watch made; Wear OS encrypts its messages in
+transit. The watch stores them encrypted (Wear OS: Android
+Keystore AES-256-GCM; Apple Watch: Keychain, this device only, and only on a watch with a passcode), so
+codes keep working while the phone is locked. Turning the watch off in Keycove deletes them.
 
 ### Network requests
 
@@ -443,7 +467,11 @@ Keycove talks only to the sync provider you chose, plus these, each only when yo
   third-party icon service, and stored inside the sealed vault. The browser extension takes icons from the
   browser's own cache with no request at all.
 
-There is no telemetry, crash reporting, analytics or automatic update check.
+* **Updates** (copies from GitHub; can be turned off): once a day a small file from `keycove.xacnio.dev`,
+  with no identifier. An update downloads from GitHub Releases when you ask, and installs only if the
+  release key's signature fits its version, kind, size and SHA-256. Store copies leave updates to the store.
+
+There is no telemetry, crash reporting or analytics.
 
 ### Post-quantum: what is and is not
 
@@ -477,8 +505,10 @@ Some things are left readable on purpose because a device needs them before it h
   (for example through an XSS bug on that site) can receive the login.
 * **Changing the master password re-wraps the same Vault Key.** Renew the keys (desktop) when a key or
   the Secret Key may have leaked; a stolen key still opens copies made before.
-* **polkit (Linux)** guards the app, not the keyring item itself. The Touch ID key binding and the Linux
-  clipboard hint have not been tried on real hardware yet.
+* **System unlock on Linux** needs the master password once after every start of Keycove: no keyring
+  there can tie a key to one program. The Touch ID key binding and the Linux clipboard hint have not been
+  tried on real hardware yet.
+* **Changing the protected section's password** re-wraps the same Section Key; renewing the keys replaces it.
 * **Rollback detection warns**; it doesn't refuse to open the file.
 * **Watches** hold copies of TOTP secrets so that codes work offline.
 
