@@ -1,28 +1,43 @@
 name: release
 
-# Manual run. Builds the desktop app for Windows (x64, arm64: setup and zip), macOS (universal dmg, ad hoc signed) and
-# Linux (x86_64, aarch64: tar.gz, deb, rpm), and the Android phone and Wear OS apks, after the tests.
-# The files stay on the run's page; with "publish" they also go to a draft release v<version> (publish it
-# on GitHub; the README's download links point at the latest release).
-# Leaving out macOS saves minutes while the repository is private; a release then needs it again.
+# Manual run, one platform at a time; each has its own version and tag:
+#   desktop    apps/desktop/Cargo.toml       desktop-v<version>  Windows (x64, arm64: setup and zip), macOS
+#                                                                (universal dmg, ad hoc signed), Linux (x86_64,
+#                                                                aarch64: tar.gz, deb, rpm)
+#   android    android/version.properties    android-v<version>  the phone apk (GitHub build, updates itself)
+#                                                                and the Wear OS apk; the Play bundle stays on
+#                                                                the run's page
+#   extension  extension/manifest.json       extension-v<version>
+# iOS goes through Xcode Cloud and the App Store.
 #
-# Secrets, all optional:
+# The tests run beside the builds; the release waits for both. Every Rust job keeps its build in a cache
+# (Swatinem/rust-cache, keyed by Cargo.lock); the last job drops older copies of each, since the
+# repository's 10 GB of caches otherwise evicts the newest ones and the next run starts cold.
+#
+# Bump the version first (chore(<platform>): bump version to X). The run makes a draft release with
+# notes from the platform's commits since its previous tag: edit them between the markers, then publish.
+# Publishing starts the site's build, which serves https://keycove.xacnio.dev/updates/<platform>.json,
+# what the apps check for updates, and points the site's download links at the release.
+#
+# Secrets:
+#   KEYCOVE_UPDATE_KEY                                      signs the desktop updates (base64 Ed25519 key)
+#   ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
+#     the Android release key; every release must use the same one, or installed apps can't update
 #   KEYCOVE_GOOGLE_CLIENT_ID, KEYCOVE_GOOGLE_CLIENT_SECRET  Google Drive sync on the desktop
 #   KEYCOVE_CLOUDKIT_API_TOKEN                              iCloud sync on the desktop and Android
-#   ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
-#     the Android release key; without it the apks are signed with a throwaway debug key.
 
 on:
   workflow_dispatch:
     inputs:
-      publish:
-        description: Put the files in a draft release v<version>
-        type: boolean
-        default: false
+      platform:
+        description: What to release
+        type: choice
+        options: [desktop, android, extension]
+        default: desktop
       macos:
-        description: Build for macOS (private repos pay 10x for macOS minutes)
+        description: "Desktop: build for macOS too"
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: write
@@ -38,7 +53,38 @@ env:
   KEYCOVE_CLOUDKIT_API_TOKEN: ${{ secrets.KEYCOVE_CLOUDKIT_API_TOKEN }}
 
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          case "$PLATFORM" in
+            desktop) version="$(sed -n 's/^version = "\(.*\)"/\1/p' apps/desktop/Cargo.toml | head -1)" ;;
+            android) version="$(sed -n 's/^versionName=//p' android/version.properties | tr -d '[:space:]')" ;;
+            extension) version="$(jq -r .version extension/manifest.json)" ;;
+          esac
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::The $PLATFORM version is '$version', not three numbers."; exit 1
+          fi
+          tag="$PLATFORM-v$version"
+          if gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null | grep -q false; then
+            echo "::error::$tag is already published: bump the version first."; exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Releasing $tag" >> "$GITHUB_STEP_SUMMARY"
+
   test:
+    needs: prepare
+    if: inputs.platform != 'extension'
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
@@ -62,7 +108,8 @@ jobs:
         run: cargo test --workspace --locked
 
   windows:
-    needs: test
+    needs: prepare
+    if: inputs.platform == 'desktop'
     strategy:
       fail-fast: false
       matrix:
@@ -111,7 +158,8 @@ jobs:
           if-no-files-found: error
 
   linux:
-    needs: test
+    needs: prepare
+    if: inputs.platform == 'desktop'
     strategy:
       fail-fast: false
       matrix:
@@ -149,8 +197,8 @@ jobs:
           if-no-files-found: error
 
   macos:
-    needs: test
-    if: inputs.macos
+    needs: prepare
+    if: inputs.platform == 'desktop' && inputs.macos
     runs-on: macos-15
     timeout-minutes: 90
     env:
@@ -183,7 +231,8 @@ jobs:
           if-no-files-found: error
 
   android:
-    needs: test
+    needs: prepare
+    if: inputs.platform == 'android'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -211,17 +260,18 @@ jobs:
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.0.12077973" > /dev/null
 
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-cleanup: on-success
 
       - name: Release key
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
-          if [ -n "$KEYSTORE" ]; then
-            echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.jks"
-            echo "KEYCOVE_ANDROID_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
-          else
-            echo "::warning::No ANDROID_KEYSTORE_BASE64: the apks are signed with a throwaway debug key."
+          if [ -z "$KEYSTORE" ]; then
+            echo "::error::No ANDROID_KEYSTORE_BASE64: a release must be signed with the release key."; exit 1
           fi
+          echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "KEYCOVE_ANDROID_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
 
       - name: Build
         working-directory: android
@@ -230,10 +280,17 @@ jobs:
           KEYCOVE_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEYCOVE_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          ./gradlew :app:assembleRelease :wear:assembleRelease --no-daemon
-          mkdir -p ../target/dist
-          cp app/build/outputs/apk/release/app-release.apk ../target/dist/Keycove-android.apk
+          ./gradlew :app:assembleGithubRelease :app:bundlePlayRelease :wear:assembleRelease --no-daemon
+          mkdir -p ../target/dist ../target/play
+          cp app/build/outputs/apk/github/release/app-github-release.apk ../target/dist/Keycove-android.apk
           cp wear/build/outputs/apk/release/wear-release.apk ../target/dist/Keycove-wear-os.apk
+          cp app/build/outputs/bundle/playRelease/app-play-release.aab ../target/play/Keycove-play.aab
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: play
+          path: target/play/*.aab
+          if-no-files-found: error
 
       - uses: actions/upload-artifact@v4
         with:
@@ -241,41 +298,91 @@ jobs:
           path: target/dist/*.apk
           if-no-files-found: error
 
-  release:
-    needs: [windows, linux, macos, android]
-    # Also when macOS was left out on purpose.
-    if: ${{ !cancelled() && !failure() }}
+  extension:
+    needs: prepare
+    if: inputs.platform == 'extension'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
+      - name: Package
+        run: python3 scripts/package_extension.py
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: extension
+          path: target/dist/keycove-extension-*.zip
+          if-no-files-found: error
+
+  release:
+    needs: [prepare, test, windows, linux, macos, android, extension]
+    if: ${{ !cancelled() && !failure() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - uses: actions/download-artifact@v4
         with:
           path: files
+          pattern: "{windows-*,ubuntu-*,macos,android,extension}"
           merge-multiple: true
 
-      - name: Checksums
+      - name: Manifest and notes
+        env:
+          KEYCOVE_UPDATE_KEY: ${{ secrets.KEYCOVE_UPDATE_KEY }}
         run: |
+          pip install --quiet cryptography
+          python3 scripts/release-manifest.py "${{ inputs.platform }}" "${{ needs.prepare.outputs.version }}" \
+            "${{ needs.prepare.outputs.tag }}" files notes.md
           cd files
           sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: all
-          path: files/*
-
       - name: Draft release
-        if: inputs.publish && inputs.macos
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          case "$PLATFORM" in
+            desktop) title="Keycove Desktop $VERSION" ;;
+            android) title="Keycove for Android $VERSION" ;;
+            extension) title="Keycove Browser Extension $VERSION" ;;
+          esac
+          gh release delete "$TAG" --yes 2>/dev/null || true
+          latest=false
+          if [ "$PLATFORM" = desktop ]; then latest=true; fi
+          gh release create "$TAG" files/* --draft --target "$GITHUB_SHA" --title "$title" \
+            --notes-file notes.md --latest=$latest
+          echo "Draft: https://github.com/$GITHUB_REPOSITORY/releases (edit the notes, then publish)" >> "$GITHUB_STEP_SUMMARY"
+
+  caches:
+    needs: release
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Drop older caches
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
-          tag="v$version"
-          if gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null | grep -q false; then
-            echo "::error::$tag is already published"; exit 1
-          fi
-          # A draft from an earlier run is replaced.
-          gh release delete "$tag" --yes 2>/dev/null || true
-          gh release create "$tag" files/* --draft --target "$GITHUB_SHA" --title "Keycove $version" --generate-notes
-          echo "Draft: https://github.com/$GITHUB_REPOSITORY/releases" >> "$GITHUB_STEP_SUMMARY"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/caches?per_page=100" --jq '.actions_caches[] | [.id, .key, .created_at] | @tsv' > caches.tsv
+          # One per kind: the key without its last part (the lock file's or the inputs' hash).
+          python3 - <<'PY' > stale.txt
+          import csv
+          newest = {}
+          rows = list(csv.reader(open("caches.tsv"), delimiter="\t"))
+          for id, key, created in rows:
+              kind = key.rsplit("-", 1)[0]
+              if kind not in newest or created > newest[kind][1]:
+                  newest[kind] = (id, created)
+          keep = {id for id, _ in newest.values()}
+          print("\n".join(id for id, key, _ in rows if id not in keep))
+          PY
+          while read -r id; do
+            [ -n "$id" ] && gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" && echo "dropped $id"
+          done < stale.txt

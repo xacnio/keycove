@@ -22,13 +22,15 @@
 
 ## Download
 
+Each platform has its own releases (`desktop-v…`, `android-v…`); the apps downloaded here update themselves.
+
 | Platform | Download |
 |---|---|
 | **Windows** 10 and 11 | Installer: [x64](https://github.com/xacnio/keycove/releases/latest/download/Keycove-windows-x64-setup.exe) · [Arm64](https://github.com/xacnio/keycove/releases/latest/download/Keycove-windows-arm64-setup.exe) — portable zip: [x64](https://github.com/xacnio/keycove/releases/latest/download/Keycove-windows-x64.zip) · [Arm64](https://github.com/xacnio/keycove/releases/latest/download/Keycove-windows-arm64.zip) |
 | **macOS** 13 or later | [Apple silicon and Intel](https://github.com/xacnio/keycove/releases/latest/download/Keycove-macos-universal.dmg) (dmg) |
 | **Linux** x86_64 | [.deb](https://github.com/xacnio/keycove/releases/latest/download/keycove-linux-amd64.deb) · [.rpm](https://github.com/xacnio/keycove/releases/latest/download/keycove-linux-x86_64.rpm) · [.tar.gz](https://github.com/xacnio/keycove/releases/latest/download/keycove-linux-x86_64.tar.gz) |
 | **Linux** aarch64 | [.deb](https://github.com/xacnio/keycove/releases/latest/download/keycove-linux-arm64.deb) · [.rpm](https://github.com/xacnio/keycove/releases/latest/download/keycove-linux-aarch64.rpm) · [.tar.gz](https://github.com/xacnio/keycove/releases/latest/download/keycove-linux-aarch64.tar.gz) |
-| **Android** 8 or later | [Phone apk](https://github.com/xacnio/keycove/releases/latest/download/Keycove-android.apk) · [Wear OS apk](https://github.com/xacnio/keycove/releases/latest/download/Keycove-wear-os.apk) |
+| **Android** 8 or later | Phone and Wear OS apks: [keycove.xacnio.dev](https://keycove.xacnio.dev/#download) or the newest [android release](https://github.com/xacnio/keycove/releases?q=android-v&expanded=true) |
 | **Chrome, Edge, Brave** | [Chrome Web Store](https://chromewebstore.google.com/detail/gipdfhcecibdpdohkjchbhdhjnpcdppn) (needs the desktop app) |
 
 <p>
@@ -543,9 +545,11 @@ builds the Rust engine and its Kotlin bindings itself:
 
 ```
 cd android
-./gradlew :app:assembleDebug
+./gradlew :app:assembleGithubDebug
 ```
 
+The phone app has two flavors: `github` updates itself from the GitHub releases, `play` (for Google Play)
+has no updater and no install permission. The version is in `android/version.properties`.
 `-PskipCargo` skips the Rust step when nothing under `crates/` changed. Release builds are debug-signed
 unless `KEYCOVE_ANDROID_KEYSTORE` names a keystore, with `KEYCOVE_ANDROID_KEYSTORE_PASSWORD`,
 `KEYCOVE_ANDROID_KEY_ALIAS` and `KEYCOVE_ANDROID_KEY_PASSWORD`; the phone and Wear OS apps use the same key.

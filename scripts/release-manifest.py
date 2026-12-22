@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+# Copyright (C) 2026 Alperen Çetin (xacnio)
+# SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+"""Writes the update manifest and the notes of one platform's release, for .github/workflows/release.yml.
+
+    release-manifest.py <desktop|android|extension> <version> <tag> <files-dir> <notes-out>
+
+<files-dir>/<platform>-update.json lists the files the apps update from, with their size, SHA-256 and,
+for the desktop, an Ed25519 signature made with KEYCOVE_UPDATE_KEY (the base64 of the 32-byte private
+key; the app holds the public half). The site's build (scripts/pages-build.mjs) adds the notes and
+serves it as https://keycove.xacnio.dev/updates/<platform>.json once the release is published.
+
+<notes-out> is the release's body: the notes, between markers the site reads, then the downloads.
+The notes are the platform's feat/fix/perf commits since its previous tag; edit them in the draft.
+"""
+
+import base64
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+REPO = os.environ.get("GITHUB_REPOSITORY", "xacnio/keycove")
+
+# Where each platform's code lives, for its notes.
+PATHS = {
+    "desktop": ["apps", "crates", "vendor", ":(exclude)crates/keycove-mobile"],
+    "android": ["android", "crates"],
+    "extension": ["extension"],
+}
+TITLES = {"desktop": "Desktop", "android": "Android", "extension": "Browser extension"}
+
+# Update keys the desktop app asks for: <os>-<arch>-<kind>.
+DESKTOP_FILES = [
+    (r"Keycove-windows-x64-setup\.exe", "windows-x86_64-setup", "Windows (x64) setup"),
+    (r"Keycove-windows-arm64-setup\.exe", "windows-aarch64-setup", "Windows (Arm) setup"),
+    (r"Keycove-windows-x64\.zip", "windows-x86_64-zip", "Windows (x64) portable"),
+    (r"Keycove-windows-arm64\.zip", "windows-aarch64-zip", "Windows (Arm) portable"),
+    (r"keycove-linux-amd64\.deb", "linux-x86_64-deb", "Linux (x86_64) .deb"),
+    (r"keycove-linux-arm64\.deb", "linux-aarch64-deb", "Linux (Arm) .deb"),
+    (r"keycove-linux-x86_64\.rpm", "linux-x86_64-rpm", "Linux (x86_64) .rpm"),
+    (r"keycove-linux-aarch64\.rpm", "linux-aarch64-rpm", "Linux (Arm) .rpm"),
+    (r"keycove-linux-x86_64\.tar\.gz", "linux-x86_64-tar", "Linux (x86_64) archive"),
+    (r"keycove-linux-aarch64\.tar\.gz", "linux-aarch64-tar", "Linux (Arm) archive"),
+    (r"Keycove-macos-universal\.dmg", "macos-universal-dmg", "macOS"),
+]
+ANDROID_FILES = [
+    (r"Keycove-android\.apk", "apk", "Android phone"),
+    (r"Keycove-wear-os\.apk", "wear", "Wear OS watch"),
+]
+EXTENSION_FILES = [(r"keycove-extension-.*\.zip", "zip", "Chrome, Edge, Brave (unpacked)")]
+
+
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as file:
+        for chunk in iter(lambda: file.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def signer():
+    key = os.environ.get("KEYCOVE_UPDATE_KEY", "").strip()
+    if not key:
+        sys.exit("KEYCOVE_UPDATE_KEY is not set: the desktop updates must be signed.")
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    private = Ed25519PrivateKey.from_private_bytes(base64.b64decode(key))
+    return lambda path: base64.b64encode(private.sign(path.read_bytes())).decode()
+
+
+def version_code(version: str) -> int:
+    """android/version.properties' versionName as the app's versionCode (android/app/build.gradle.kts)."""
+    major, minor, patch = (int(part) for part in version.split("."))
+    return major * 1_000_000 + minor * 10_000 + patch * 100 + 90
+
+
+def git(*args: str) -> str:
+    return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout.strip()
+
+
+def notes(platform: str, tag: str) -> str:
+    tags = [t for t in git("tag", "--list", f"{platform}-v*", "--sort=-v:refname").splitlines() if t != tag]
+    if not tags:
+        return f"The first release of Keycove for {TITLES[platform]}."
+    log = git("log", "--no-merges", "--pretty=format:%s", f"{tags[0]}..HEAD", "--", *PATHS[platform])
+    lines = []
+    for subject in log.splitlines():
+        match = re.match(r"^(feat|fix|perf)(\([^)]*\))?!?:\s*(.+)$", subject)
+        if match:
+            text = match.group(3)
+            lines.append(f"- {text[0].upper()}{text[1:]}")
+    return "\n".join(dict.fromkeys(lines)) or "- Fixes and improvements."
+
+
+def main() -> None:
+    platform, version, tag, folder, notes_out = sys.argv[1:6]
+    folder = Path(folder)
+    table = {"desktop": DESKTOP_FILES, "android": ANDROID_FILES, "extension": EXTENSION_FILES}[platform]
+    sign = signer() if platform == "desktop" else None
+
+    files, rows = {}, []
+    for path in sorted(folder.iterdir()):
+        for pattern, key, label in table:
+            if re.fullmatch(pattern, path.name):
+                url = f"https://github.com/{REPO}/releases/download/{tag}/{path.name}"
+                entry = {"name": path.name, "url": url, "size": path.stat().st_size, "sha256": sha256(path)}
+                if sign:
+                    entry["signature"] = sign(path)
+                files[key] = entry
+                rows.append((label, path.name, url))
+    if not files:
+        sys.exit(f"no {platform} files in {folder}")
+
+    manifest = {"version": version, "tag": tag}
+    if platform == "desktop":
+        manifest["platforms"] = files
+    elif platform == "android":
+        manifest["versionCode"] = version_code(version)
+        manifest["apk"] = files["apk"]
+        if "wear" in files:
+            manifest["wear"] = files["wear"]
+    else:
+        manifest["zip"] = files["zip"]
+    (folder / f"{platform}-update.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
+    body = [
+        "### What's new",
+        "",
+        "<!-- notes -->",
+        notes(platform, tag),
+        "<!-- /notes -->",
+        "",
+        "### Downloads",
+        "",
+        "| | File |",
+        "|---|---|",
+        *(f"| {label} | [{name}]({url}) |" for label, name, url in rows),
+        "",
+        "SHA-256 checksums are in `SHA256SUMS.txt`.",
+    ]
+    Path(notes_out).write_text("\n".join(body) + "\n", encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()

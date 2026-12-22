@@ -36,9 +36,11 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
+      # Only master saves: pull requests reuse it instead of adding ~1 GB copies of their own.
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/master' }}
 
       # Apple silicon runner: no Intel simulator slice. Debug keeps app code unoptimised, dependencies optimised.
       - name: Build the Rust vault (writes ios/KeycoveCore)

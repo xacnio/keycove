@@ -2,14 +2,67 @@
 // SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 
 // Copies pages/ to <out> with HTML, CSS and JS minified, keeping each file's copyright header.
+//
+// It also reads the repository's releases (GITHUB_TOKEN, GITHUB_REPOSITORY): each platform has its own,
+// tagged <platform>-v<version>. The newest published one of each becomes <out>/updates/<platform>.json,
+// the file the apps check for updates (its <platform>-update.json asset plus the notes from the release's
+// body), and the site's download links point at its files. Without releases the links go to the list.
 
-import { cp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { transform } from "esbuild";
 import { minify } from "html-minifier-terser";
 
 const source = "pages";
 const out = process.argv[2] ?? "_site";
+const repo = process.env.GITHUB_REPOSITORY ?? "xacnio/keycove";
+const PLATFORMS = ["desktop", "android", "extension"];
+
+async function github(path, accept = "application/vnd.github+json") {
+  const headers = { accept, "user-agent": "keycove-pages" };
+  if (process.env.GITHUB_TOKEN) headers.authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+  const response = await fetch(path.startsWith("https:") ? path : `https://api.github.com${path}`, { headers });
+  if (!response.ok) throw new Error(`${path}: ${response.status}`);
+  return accept.includes("json") ? response.json() : response.text();
+}
+
+/** The newest published release of each platform, with its update manifest and notes. */
+async function releases() {
+  let list;
+  try {
+    list = await github(`/repos/${repo}/releases?per_page=100`);
+  } catch (error) {
+    console.warn(`no releases: ${error.message}`);
+    return {};
+  }
+  const found = {};
+  for (const platform of PLATFORMS) {
+    const release = list.find((r) => !r.draft && !r.prerelease && r.tag_name.startsWith(`${platform}-v`));
+    if (!release) continue;
+    const notes = release.body?.match(/<!-- notes -->([\s\S]*?)<!-- \/notes -->/)?.[1].trim() ?? "";
+    const asset = release.assets.find((a) => a.name === `${platform}-update.json`);
+    const manifest = asset ? JSON.parse(await github(asset.url, "application/octet-stream")) : null;
+    found[platform] = { release, notes, manifest };
+  }
+  return found;
+}
+
+function platformOf(file) {
+  if (/android|wear/i.test(file)) return "android";
+  if (/extension/i.test(file)) return "extension";
+  return "desktop";
+}
+
+/** Points the release links in the site's pages at each platform's newest release. */
+function links(html, found) {
+  const base = `https://github.com/${repo}/releases`;
+  return html
+    .replaceAll(new RegExp(`${base.replaceAll(".", "\\.")}/latest/download/([\\w.-]+)`, "g"), (_, file) => {
+      const release = found[platformOf(file)]?.release;
+      return release?.assets.some((a) => a.name === file) ? `${base}/download/${release.tag_name}/${file}` : base;
+    })
+    .replaceAll(`${base}/latest"`, `${found.desktop ? `${base}/tag/${found.desktop.release.tag_name}` : base}"`);
+}
 
 const HEADERS = {
   ".css": /^\/\*[\s\S]*?\*\/\n/,
@@ -25,11 +78,11 @@ async function files(dir) {
   return nested.flat();
 }
 
-async function build(path) {
+async function build(path, found) {
   const type = extname(path);
   const text = await readFile(path, "utf8");
   if (type === ".html") {
-    return minify(text, {
+    return minify(links(text, found), {
       collapseWhitespace: true,
       conservativeCollapse: true,
       removeComments: true,
@@ -45,11 +98,19 @@ async function build(path) {
 
 await rm(out, { recursive: true, force: true });
 await cp(source, out, { recursive: true });
+const found = await releases();
+await mkdir(join(out, "updates"), { recursive: true });
+for (const [platform, { release, notes, manifest }] of Object.entries(found)) {
+  if (!manifest) continue;
+  const update = { ...manifest, notes, published: release.published_at, page: release.html_url };
+  await writeFile(join(out, "updates", `${platform}.json`), JSON.stringify(update, null, 2) + "\n");
+  console.log(`updates/${platform}.json: ${release.tag_name}`);
+}
 let saved = 0;
 for (const path of await files(out)) {
   if (![".html", ".css", ".js"].includes(extname(path))) continue;
   const before = (await readFile(path)).length;
-  const result = await build(path);
+  const result = await build(path, found);
   await writeFile(path, result);
   saved += before - Buffer.byteLength(result);
   console.log(`${path}: ${before} → ${Buffer.byteLength(result)} bytes`);

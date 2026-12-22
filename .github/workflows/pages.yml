@@ -1,7 +1,10 @@
 name: pages
 
 # Publishes pages/ to GitHub Pages at keycove.xacnio.dev, with HTML, CSS and JS minified. The custom domain
-# is set in the repository's Pages settings.
+# is set in the repository's Pages settings. Runs again when a release is published or edited: the build
+# writes updates/<platform>.json, what the apps check for updates, and points the download links at it.
+# A release event runs on its tag, which the github-pages environment doesn't deploy from, so it only
+# starts this workflow again on master.
 
 on:
   push:
@@ -10,9 +13,12 @@ on:
       - "pages/**"
       - "scripts/pages-build.mjs"
       - ".github/workflows/pages.yml"
+  release:
+    types: [published, edited, deleted]
   workflow_dispatch:
 
 permissions:
+  actions: write
   contents: read
   pages: write
   id-token: write
@@ -22,7 +28,16 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  release:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pages.yml --repo "$GITHUB_REPOSITORY" --ref "${{ github.event.repository.default_branch }}"
+
   deploy:
+    if: github.event_name != 'release'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
@@ -34,7 +49,9 @@ jobs:
         with:
           node-version: 22
 
-      - name: Minify
+      - name: Build
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           npm install --no-save --no-audit --no-fund esbuild@0.25 html-minifier-terser@7
           node scripts/pages-build.mjs _site
