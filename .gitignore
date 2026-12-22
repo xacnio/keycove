@@ -18,3 +18,5 @@ __pycache__/
 /docs/store/
 /docs/chrome-web-store.md
 /design/chrome-web-store/
+
+node_modules/

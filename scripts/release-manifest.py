@@ -6,9 +6,10 @@
     release-manifest.py <desktop|android|extension|ios> <version> <tag> <files-dir> <notes-out>
 
 <files-dir>/<platform>-update.json (desktop and android; the Chrome Web Store updates the extension)
-lists the files the apps update from, with their size, SHA-256 and,
-for the desktop, an Ed25519 signature made with KEYCOVE_UPDATE_KEY (the base64 of the 32-byte private
-key; the app holds the public half). The site's build (scripts/pages-build.mjs) adds the notes and
+lists the files the apps update from, with their size, SHA-256 and, for the desktop, Ed25519 signatures made with KEYCOVE_UPDATE_KEY (the base64 of the 32-byte private
+key; the app holds the public half): "release_signature" covers the version, the file's kind, size and
+hash (statement() here and in apps/desktop/src/update.rs), so an old release can't pass for a new one;
+"signature" covers the bytes only, for desktop 1.1.0 and older. The site's build (scripts/pages-build.mjs) adds the notes and
 serves it as https://keycove.xacnio.dev/updates/<platform>.json once the release is published.
 
 The files are renamed with the version (Keycove-1.2.0-windows-x64-setup.exe) before they are listed.
@@ -24,6 +25,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "xacnio/keycove")
@@ -111,10 +113,29 @@ def signer():
     key = os.environ.get("KEYCOVE_UPDATE_KEY", "").strip()
     if not key:
         sys.exit("KEYCOVE_UPDATE_KEY is not set: the desktop updates must be signed.")
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    seed = base64.b64decode(key, validate=True)
+    if len(seed) != 32:
+        sys.exit("KEYCOVE_UPDATE_KEY is not a 32-byte key.")
+    # openssl rather than a PyPI package: nothing downloaded for this job sees the key. PKCS#8 for Ed25519.
+    pem = base64.b64encode(bytes.fromhex("302e020100300506032b657004220420") + seed).decode()
 
-    private = Ed25519PrivateKey.from_private_bytes(base64.b64decode(key))
-    return lambda path: base64.b64encode(private.sign(path.read_bytes())).decode()
+    def sign(data: bytes) -> str:
+        with tempfile.TemporaryDirectory() as folder:
+            private, message = Path(folder, "key.pem"), Path(folder, "message")
+            private.touch(mode=0o600)
+            private.write_text(f"-----BEGIN PRIVATE KEY-----\n{pem}\n-----END PRIVATE KEY-----\n", encoding="ascii")
+            message.write_bytes(data)
+            command = ["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", str(private), "-in", str(message)]
+            signature = subprocess.run(command, capture_output=True, check=True).stdout
+        if len(signature) != 64:
+            sys.exit("openssl made no Ed25519 signature.")
+        return base64.b64encode(signature).decode()
+
+    return sign
+
+
+def statement(version: str, key: str, entry: dict) -> bytes:
+    return f"keycove-desktop-update-v1\n{version}\n{key}\n{entry['size']}\n{entry['sha256']}\n".encode()
 
 
 def version_code(version: str) -> int:
@@ -134,7 +155,10 @@ def notes(platform: str, tag: str) -> str:
     log = git("log", "--no-merges", "--pretty=format:%s", f"{tags[0]}..HEAD", "--", *PATHS[platform])
     lines = []
     for subject in log.splitlines():
-        match = re.match(r"^(feat|fix|perf)(\([^)]*\))?!?:\s*(.+)$", subject)
+        match = re.match(r"^(feat|fix|perf)(?:\(([^)]*)\))?!?:\s*(.+)$", subject)
+        # Shared code (crates) carries other apps' commits: their scope keeps them out.
+        if match and match.group(2) in PATHS and match.group(2) != platform:
+            continue
         if match:
             text = match.group(3)
             lines.append(f"- {text[0].upper()}{text[1:]}")
@@ -158,7 +182,8 @@ def main() -> None:
                 url = f"https://github.com/{REPO}/releases/download/{tag}/{path.name}"
                 entry = {"name": path.name, "url": url, "size": path.stat().st_size, "sha256": sha256(path)}
                 if sign:
-                    entry["signature"] = sign(path)
+                    entry["signature"] = sign(path.read_bytes())
+                    entry["release_signature"] = sign(statement(version, key, entry))
                 files[key] = entry
                 rows.append((label, path.name, url))
     if not files:

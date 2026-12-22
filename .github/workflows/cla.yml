@@ -1,7 +1,9 @@
 name: cla
 
 # Asks everyone who opens a pull request to sign CLA.md once, by posting the sentence below. The
-# signatures are kept in signatures/cla.json on the cla-signatures branch. The maintainer is exempt.
+# signatures are kept in signatures/cla.json on the cla-signatures branch. The maintainer and the bots
+# are exempt by the account that opened the pull request, never by a commit's author name, which
+# anyone can set.
 
 on:
   issue_comment:
@@ -19,17 +21,37 @@ jobs:
   cla:
     runs-on: ubuntu-latest
     if: >-
-      github.event_name == 'pull_request_target' ||
+      !contains(fromJSON('["xacnio", "dependabot[bot]", "github-actions[bot]"]'),
+        github.event.pull_request.user.login || github.event.issue.user.login) &&
+      (github.event_name == 'pull_request_target' ||
       (github.event.issue.pull_request &&
         (github.event.comment.body == 'recheck' ||
-         github.event.comment.body == 'I have read the CLA Document and I hereby sign the CLA'))
+         github.event.comment.body == 'I have read the CLA Document and I hereby sign the CLA')))
     steps:
+      # Without an account behind it, nobody can be asked to sign for a commit.
+      - name: Every commit has a GitHub account
+        if: github.event.action != 'closed'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PULL: ${{ github.event.pull_request.number || github.event.issue.number }}
+        run: |
+          commits=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PULL/commits?per_page=100" --jq '.[] | [.sha, .author.login // "", .committer.login // ""] | @tsv')
+          # The API lists at most 250 commits.
+          if [ "$(printf '%s\n' "$commits" | wc -l)" -ge 250 ]; then
+            echo "::error::Too many commits to check. Squash them first."
+            exit 1
+          fi
+          unknown=$(printf '%s\n' "$commits" | awk -F '\t' '$2 == "" || $3 == "" { print substr($1, 1, 10) }')
+          if [ -n "$unknown" ]; then
+            echo "::error::These commits have no linked GitHub account: $(echo $unknown). Add their email to the account, or commit with one that is."
+            exit 1
+          fi
+
       # Runs no code from the pull request.
-      - uses: contributor-assistant/github-action@v2.6.1
+      - uses: contributor-assistant/github-action@ca4a40a7d1004f18d9960b404b97e5f30a505a08 # v2.6.1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           path-to-signatures: signatures/cla.json
           path-to-document: https://github.com/xacnio/keycove/blob/master/CLA.md
           branch: cla-signatures
-          allowlist: xacnio,dependabot[bot],github-actions[bot]

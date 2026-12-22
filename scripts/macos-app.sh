@@ -2,7 +2,7 @@
 # Builds target/dist/Keycove.app (app, native messaging host). `debug` for a debug build, `universal` for
 # Apple silicon and Intel together. The browser
 # extension comes from the Chrome Web Store. KEYCOVE_SIGN_IDENTITY="Developer ID Application: …" signs
-# for notarization; otherwise ad hoc (this Mac only).
+# for notarization; otherwise ad hoc. scripts/macos-dmg.sh packs it, and signs it in the release workflow.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
@@ -138,7 +138,8 @@ fi
 if [ -n "$identity" ]; then
     sign=(codesign --force --timestamp --options runtime --sign "$identity")
 else
-    sign=(codesign --force --sign -)
+    # The hardened runtime here too: it keeps other programs from loading a library into the app.
+    sign=(codesign --force --options runtime --sign -)
 fi
 "${sign[@]}" "$app/Contents/MacOS/keycove-host"
 "${sign[@]}" ${entitlements[@]+"${entitlements[@]}"} "$app"
