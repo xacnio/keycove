@@ -241,8 +241,12 @@ pub fn say(text: &'static str) -> &'static str {
     }
     let turkish = keycove_i18n::current() == keycove_i18n::Lang::Tr;
     // Turkish suffixes follow the last sound ("Hello'yu", "Touch ID'yi").
-    let replaced = if cfg!(target_os = "macos") {
+    let replaced = if cfg!(target_os = "macos") && !mac_password() {
         text.replace("Windows Hello'yu", "Touch ID'yi").replace("Windows Hello", "Touch ID")
+    } else if cfg!(target_os = "macos") && turkish {
+        text.replace("Windows Hello'yu", "Mac parolasını").replace("Windows Hello", "Mac parolası")
+    } else if cfg!(target_os = "macos") {
+        text.replace("Windows Hello", "Mac password")
     } else if turkish {
         text.replace("Windows Hello'yu", "sistem doğrulamasını").replace("Windows Hello", "sistem doğrulaması")
     } else {
@@ -259,10 +263,20 @@ pub fn say(text: &'static str) -> &'static str {
     said
 }
 
+/// macOS without Touch ID or a watch: the login password stands in for it.
+pub fn mac_password() -> bool {
+    #[cfg(target_os = "macos")]
+    return !platform::sensor();
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
 /// Settings title.
 pub fn title() -> &'static str {
     if cfg!(windows) {
         "Windows Hello"
+    } else if mac_password() {
+        keycove_i18n::t("Mac password")
     } else if cfg!(target_os = "macos") {
         "Touch ID"
     } else {
@@ -445,9 +459,19 @@ mod platform {
         }
     }
 
-    /// Debug builds accept the login password alone with `KEYCOVE_TOUCH_ID_PASSWORD=1` (no sensor).
+    /// Touch ID or a paired watch. Checked once a run: names and texts follow it.
+    pub fn sensor() -> bool {
+        static SENSOR: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *SENSOR.get_or_init(|| {
+            !(cfg!(debug_assertions) && std::env::var_os("KEYCOVE_TOUCH_ID_PASSWORD").is_some())
+                && can_evaluate(POLICY_BIOMETRICS_OR_WATCH)
+        })
+    }
+
+    /// A Mac without Touch ID (or a watch) unlocks with its login password instead. Debug builds
+    /// force that with `KEYCOVE_TOUCH_ID_PASSWORD=1`.
     fn password_allowed() -> bool {
-        cfg!(debug_assertions) && std::env::var_os("KEYCOVE_TOUCH_ID_PASSWORD").is_some()
+        !sensor()
     }
 
     pub fn available() -> bool {

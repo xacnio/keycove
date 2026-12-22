@@ -520,6 +520,8 @@ pub(crate) const ENTRIES: &[(&str, &str)] = &[
     ("Enter your master password to turn it off.", "Kapatmak için ana parolanı yaz."),
     ("Turn off", "Kapat"),
     ("Use Windows Hello", "Windows Hello'yu kullan"),
+    ("Mac password", "Mac parolası"),
+    ("This Mac has no Touch ID: unlock with your Mac’s login password instead of the master password.", "Bu Mac’te Touch ID yok: ana parola yerine Mac’in oturum parolasıyla açabilirsin."),
     ("Hide empty categories", "Boş türleri gizle"),
     ("Categories with no items stay out of the list until you add one.", "Öğesi olmayan türler, bir öğe ekleyene kadar listede görünmez."),
     ("Renew keys…", "Anahtarları yenile…"),

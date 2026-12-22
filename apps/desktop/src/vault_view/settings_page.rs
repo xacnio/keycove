@@ -1163,6 +1163,8 @@ impl VaultView {
             crate::hello::title(),
             if cfg!(windows) {
                 t("Unlock with your face or fingerprint without entering your master password every time.")
+            } else if crate::hello::mac_password() {
+                t("This Mac has no Touch ID: unlock with your Mac’s login password instead of the master password.")
             } else if cfg!(all(unix, not(target_os = "macos"))) {
                 t("Unlock with your computer’s password or fingerprint instead of the master password.")
             } else {
