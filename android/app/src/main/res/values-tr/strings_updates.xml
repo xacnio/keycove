@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="update_section">Güncellemeler</string>
+    <string name="update_check">Güncellemeleri kontrol et</string>
+    <string name="update_checking">Kontrol ediliyor…</string>
+    <string name="update_last_checked">Son kontrol: %1$s</string>
+    <string name="update_never_checked">Henüz kontrol edilmedi</string>
+    <string name="update_auto">Güncellemeleri otomatik kontrol et</string>
+    <string name="update_auto_text">Günde bir kez, Keycove’un GitHub’daki sürümlerinden.</string>
+    <string name="update_up_to_date">Keycove güncel.</string>
+    <string name="update_check_failed">Güncellemeler kontrol edilemedi. Daha sonra yeniden dene.</string>
+    <string name="update_available_title">Güncelleme var</string>
+    <string name="update_available_text">Keycove %1$s yüklenmeye hazır. Şu anki sürümün: %2$s.</string>
+    <string name="update_whats_new">Yenilikler</string>
+    <string name="update_install">Güncelle</string>
+    <string name="update_later">Sonra</string>
+    <string name="update_skip">Bu sürümü atla</string>
+    <string name="update_permission_title">Güncellemelere izin ver</string>
+    <string name="update_permission_text">Keycove’un kendi güncellemelerini yükleyebilmesi için Android senden izin istiyor. Keycove için “Bu kaynaktan izin ver”i aç, sonra geri dön.</string>
+    <string name="update_open_settings">Ayarları aç</string>
+    <string name="update_downloading">Keycove %1$s indiriliyor…</string>
+    <string name="update_percent">%%%1$d</string>
+    <string name="update_installing">Güncelleme yükleniyor…</string>
+    <string name="update_failed_title">Güncelleme başarısız</string>
+    <string name="update_failed_download">İndirme tamamlanmadı. Bağlantını kontrol edip yeniden dene.</string>
+    <string name="update_failed_verify">İndirilen dosya sürümle eşleşmedi, bu yüzden Keycove onu sildi.</string>
+    <string name="update_failed_install">Android güncellemeyi yükleyemedi.</string>
+    <string name="update_failed_conflict">Bu güncelleme, bu telefondaki Keycove’dan farklı bir anahtarla imzalanmış; Android onu mevcut uygulamanın üzerine yüklemiyor.</string>
+    <string name="update_canceled">Güncelleme iptal edildi.</string>
+    <string name="update_retry">Yeniden dene</string>
+    <string name="update_release_page">Sürüm sayfasını aç</string>
+</resources>

@@ -6,8 +6,8 @@
 Builds nothing. First build and install the DEBUG app (only debug builds carry the demo link):
 
     cd android
-    ./gradlew :app:assembleDebug -q
-    adb -s <serial> install -r app/build/outputs/apk/debug/app-debug.apk
+    ./gradlew :app:assembleGithubDebug -q
+    adb -s <serial> install -r app/build/outputs/apk/github/debug/app-github-debug.apk
 
 Then, from the repo root:
 

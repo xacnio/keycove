@@ -90,7 +90,11 @@ class MainActivity : FragmentActivity() {
         Shortcuts.handle(this, intent)
         setContent {
             KeycoveTheme {
-                dev.xacnio.keycove.ui.OverlayHost { Root(this@MainActivity) }
+                dev.xacnio.keycove.ui.OverlayHost {
+                    Root(this@MainActivity)
+                    // Over every screen, the lock screen too: the permission and installer screens can lock the vault.
+                    dev.xacnio.keycove.ui.UpdateDialog()
+                }
             }
         }
     }

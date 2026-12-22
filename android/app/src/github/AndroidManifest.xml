@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- GitHub builds only: Keycove updates itself from GitHub Releases (update/Updates.kt). Play forbids the permission. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Android 12+: once Keycove installed itself, its updates need no tap (setRequireUserAction). -->
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+    <!-- Android 14+: later updates from elsewhere ask the user first (setRequestUpdateOwnership). -->
+    <uses-permission android:name="android.permission.ENFORCE_UPDATE_OWNERSHIP" />
+
+    <application>
+        <!-- The result of installing a downloaded update. -->
+        <receiver
+            android:name=".update.UpdateReceiver"
+            android:exported="false" />
+    </application>
+</manifest>

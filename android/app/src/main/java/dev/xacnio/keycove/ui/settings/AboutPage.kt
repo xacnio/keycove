@@ -21,13 +21,20 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material.icons.outlined.Update
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -42,6 +49,9 @@ import dev.xacnio.keycove.ui.Palette
 import dev.xacnio.keycove.ui.TextLift
 import dev.xacnio.keycove.ui.CardShape
 import dev.xacnio.keycove.ui.glass
+import dev.xacnio.keycove.ui.rememberToast
+import dev.xacnio.keycove.update.Updates
+import kotlinx.coroutines.launch
 
 /** Mirrors iOS `AppInfo` (AboutSettings.swift). */
 object AppInfo {
@@ -92,6 +102,8 @@ internal fun ColumnScope.AboutPage(onOpenSource: () -> Unit) {
         SettingRow(stringResource(R.string.about_licenses), icon = Icons.Outlined.Description, onClick = onOpenSource) { Chevron() }
     }
 
+    UpdatesGroup()
+
     SettingsGroup(stringResource(R.string.about_app_info), note = stringResource(R.string.about_privacy)) {
         FactRow(stringResource(R.string.about_version), BuildConfig.VERSION_NAME, Icons.Outlined.Info)
         RowDivider()
@@ -107,6 +119,52 @@ internal fun ColumnScope.AboutPage(onOpenSource: () -> Unit) {
         textAlign = TextAlign.Center,
         modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
     )
+}
+
+/** GitHub builds only: Play updates the others. */
+@Composable
+private fun UpdatesGroup() {
+    val context = LocalContext.current
+    if (!remember { Updates.available(context) }) return
+    val scope = rememberCoroutineScope()
+    val toast = rememberToast(context)
+    val checking by Updates.checking.collectAsState()
+    var auto by remember { mutableStateOf(Updates.auto(context)) }
+    var last by remember { mutableLongStateOf(Updates.lastCheck(context)) }
+    val upToDate = stringResource(R.string.update_up_to_date)
+    val failed = stringResource(R.string.update_check_failed)
+    val lastText = if (last <= 0L) {
+        stringResource(R.string.update_never_checked)
+    } else {
+        stringResource(
+            R.string.update_last_checked,
+            android.text.format.DateUtils.getRelativeTimeSpanString(last, System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS).toString(),
+        )
+    }
+    SettingsGroup(stringResource(R.string.update_section)) {
+        SettingRow(
+            stringResource(if (checking) R.string.update_checking else R.string.update_check),
+            lastText,
+            Icons.Outlined.SystemUpdate,
+            enabled = !checking,
+            onClick = {
+                scope.launch {
+                    when (Updates.check(context)) {
+                        Updates.Check.UpToDate -> toast(upToDate)
+                        Updates.Check.Failed -> toast(failed)
+                        // The update dialog opens.
+                        Updates.Check.Available -> {}
+                    }
+                    last = Updates.lastCheck(context)
+                }
+            },
+        ) { if (checking) Spinner() }
+        RowDivider()
+        SwitchSettingRow(stringResource(R.string.update_auto), auto, Icons.Outlined.Update, Palette.Dim, stringResource(R.string.update_auto_text)) {
+            auto = it
+            Updates.setAuto(context, it)
+        }
+    }
 }
 
 @Composable

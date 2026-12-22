@@ -32,8 +32,8 @@ android {
         // Autofill framework needs API 26.
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = rootProject.extra["keycoveVersionCode"] as Int
+        versionName = rootProject.extra["keycoveVersionName"] as String
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
         }
@@ -59,6 +59,20 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+    }
+
+    // github: the apk on GitHub Releases, which updates itself (Updates.kt). play: Google Play, which
+    // updates it and forbids REQUEST_INSTALL_PACKAGES, so the updater's manifest lives in src/github.
+    flavorDimensions += "store"
+    productFlavors {
+        create("github") {
+            dimension = "store"
+            buildConfigField("boolean", "SELF_UPDATE", "true")
+        }
+        create("play") {
+            dimension = "store"
+            buildConfigField("boolean", "SELF_UPDATE", "false")
         }
     }
 
@@ -106,6 +120,7 @@ dependencies {
     implementation("dev.chrisbanes.haze:haze:1.5.4")
     implementation("net.java.dev.jna:jna:5.15.0@aar")
     implementation("com.google.zxing:core:3.5.3")
+    testImplementation("junit:junit:4.13.2")
 }
 
 val repoRoot: File = rootDir.parentFile

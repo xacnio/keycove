@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Updating itself from GitHub Releases (update/Updates.kt). GitHub builds only; Play updates the others. -->
+<resources>
+    <string name="update_section">Updates</string>
+    <string name="update_check">Check for updates</string>
+    <string name="update_checking">Checking…</string>
+    <string name="update_last_checked">Last checked %1$s</string>
+    <string name="update_never_checked">Not checked yet</string>
+    <string name="update_auto">Check for updates automatically</string>
+    <string name="update_auto_text">Once a day, from Keycove’s releases on GitHub.</string>
+    <string name="update_up_to_date">Keycove is up to date.</string>
+    <string name="update_check_failed">Couldn’t check for updates. Try again later.</string>
+    <string name="update_available_title">Update available</string>
+    <string name="update_available_text">Keycove %1$s is ready to install. You have %2$s.</string>
+    <string name="update_whats_new">What’s new</string>
+    <string name="update_install">Update</string>
+    <string name="update_later">Later</string>
+    <string name="update_skip">Skip this version</string>
+    <string name="update_permission_title">Allow updates</string>
+    <string name="update_permission_text">Android needs your permission before Keycove can install its own updates. Turn on “Allow from this source” for Keycove, then come back.</string>
+    <string name="update_open_settings">Open settings</string>
+    <string name="update_downloading">Downloading Keycove %1$s…</string>
+    <string name="update_percent">%1$d%%</string>
+    <string name="update_installing">Installing the update…</string>
+    <string name="update_failed_title">Update failed</string>
+    <string name="update_failed_download">The download didn’t finish. Check your connection and try again.</string>
+    <string name="update_failed_verify">The downloaded file didn’t match the release, so Keycove deleted it.</string>
+    <string name="update_failed_install">Android couldn’t install the update.</string>
+    <string name="update_failed_conflict">This update is signed with a different key than the Keycove on this phone, so Android won’t install it over it.</string>
+    <string name="update_canceled">The update was canceled.</string>
+    <string name="update_retry">Try again</string>
+    <string name="update_release_page">Open the release page</string>
+</resources>
