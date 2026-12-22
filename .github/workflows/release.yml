@@ -8,7 +8,12 @@ name: release
 #                                                                and the Wear OS apk; the Play bundle stays on
 #                                                                the run's page
 #   extension  extension/manifest.json       extension-v<version>
-# iOS goes through Xcode Cloud and the App Store.
+#   ios        ios/project.yml               ios-v<version>      no files, only the notes, as a pre-release.
+#              (MARKETING_VERSION)                               Publishing it makes the tag, which starts
+#                                                                Xcode Cloud (start condition: tags ios-v*)
+#                                                                for TestFlight and the App Store; once Apple
+#                                                                releases it, untick pre-release and the
+#                                                                site's changelog lists it.
 #
 # The tests run beside the builds; the release waits for both. Every Rust job keeps its build in a cache
 # (Swatinem/rust-cache, keyed by Cargo.lock); the last job drops older copies of each, since the
@@ -32,7 +37,7 @@ on:
       platform:
         description: What to release
         type: choice
-        options: [desktop, android, extension]
+        options: [desktop, android, extension, ios]
         default: desktop
       macos:
         description: "Desktop: build for macOS too"
@@ -70,6 +75,7 @@ jobs:
             desktop) version="$(sed -n 's/^version = "\(.*\)"/\1/p' apps/desktop/Cargo.toml | head -1)" ;;
             android) version="$(sed -n 's/^versionName=//p' android/version.properties | tr -d '[:space:]')" ;;
             extension) version="$(jq -r .version extension/manifest.json)" ;;
+            ios) version="$(sed -n 's/^ *MARKETING_VERSION: *"\([0-9.]*\)".*/\1/p' ios/project.yml | head -1)" ;;
           esac
           if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::The $PLATFORM version is '$version', not three numbers."; exit 1
@@ -84,7 +90,7 @@ jobs:
 
   test:
     needs: prepare
-    if: inputs.platform != 'extension'
+    if: inputs.platform == 'desktop' || inputs.platform == 'android'
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
@@ -328,7 +334,9 @@ jobs:
         with:
           fetch-depth: 0
 
+      # iOS has no files here: its builds go from Xcode Cloud to the App Store.
       - uses: actions/download-artifact@v4
+        if: inputs.platform != 'ios'
         with:
           path: files
           pattern: "{windows-*,ubuntu-*,macos,android,extension}"
@@ -339,11 +347,14 @@ jobs:
           KEYCOVE_UPDATE_KEY: ${{ secrets.KEYCOVE_UPDATE_KEY }}
         run: |
           pip install --quiet cryptography
+          mkdir -p files
           python3 scripts/release-manifest.py "${{ inputs.platform }}" "${{ needs.prepare.outputs.version }}" \
             "${{ needs.prepare.outputs.tag }}" files notes.md
           cd files
-          sha256sum * > SHA256SUMS.txt
-          cat SHA256SUMS.txt
+          if [ -n "$(ls)" ]; then
+            sha256sum * > SHA256SUMS.txt
+            cat SHA256SUMS.txt
+          fi
 
       - name: Draft release
         env:
@@ -356,14 +367,19 @@ jobs:
             desktop) title="Keycove Desktop $VERSION" ;;
             android) title="Keycove for Android $VERSION" ;;
             extension) title="Keycove Browser Extension $VERSION" ;;
+            ios) title="Keycove for iPhone and iPad $VERSION" ;;
           esac
           gh release delete "$TAG" --yes 2>/dev/null || true
           # A draft can't be marked latest (the API refuses it): desktop takes "Latest" when published,
           # the others opt out now so publishing them later doesn't take it away.
           latest=--latest=false
           if [ "$PLATFORM" = desktop ]; then latest=; fi
+          # iOS stays a pre-release until Apple releases the build (see the top).
+          pre=
+          if [ "$PLATFORM" = ios ]; then pre=--prerelease; fi
+          shopt -s nullglob
           gh release create "$TAG" files/* --draft --target "$GITHUB_SHA" --title "$title" \
-            --notes-file notes.md $latest
+            --notes-file notes.md $latest $pre
           echo "Draft: https://github.com/$GITHUB_REPOSITORY/releases (edit the notes, then publish)" >> "$GITHUB_STEP_SUMMARY"
 
   caches:

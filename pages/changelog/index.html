@@ -6,21 +6,21 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Keycove Changelog</title>
-  <meta name="description" content="What changed in each Keycove release, for the desktop app, Android and the browser extension.">
+  <meta name="description" content="What changed in each Keycove release, for the desktop app, Android, iPhone and iPad and the browser extension.">
   <meta name="theme-color" content="#0b0b10">
   <link rel="canonical" href="https://keycove.xacnio.dev/changelog/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Keycove">
   <meta property="og:url" content="https://keycove.xacnio.dev/changelog/">
   <meta property="og:title" content="Keycove Changelog">
-  <meta property="og:description" content="What changed in each Keycove release, for the desktop app, Android and the browser extension.">
+  <meta property="og:description" content="What changed in each Keycove release, for the desktop app, Android, iPhone and iPad and the browser extension.">
   <meta property="og:image" content="https://keycove.xacnio.dev/assets/img/og.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="The Keycove logo">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Keycove Changelog">
-  <meta name="twitter:description" content="What changed in each Keycove release, for the desktop app, Android and the browser extension.">
+  <meta name="twitter:description" content="What changed in each Keycove release, for the desktop app, Android, iPhone and iPad and the browser extension.">
   <meta name="twitter:image" content="https://keycove.xacnio.dev/assets/img/og.png">
   <link rel="icon" href="../favicon.ico" sizes="48x48">
   <link rel="icon" href="../favicon.svg" type="image/svg+xml">
@@ -30,7 +30,7 @@
   <link rel="stylesheet" href="../assets/site.css">
   <script src="../assets/site.js" defer></script>
   <!-- The app whose releases show, from the address (#android, #android-1.2.0), before the first paint. -->
-  <script>document.documentElement.classList.add("js"); document.documentElement.dataset.log = (/^#(desktop|android|extension)/.exec(location.hash) || [, "desktop"])[1];</script>
+  <script>document.documentElement.classList.add("js"); document.documentElement.dataset.log = (/^#(desktop|android|extension|ios)/.exec(location.hash) || [, "desktop"])[1];</script>
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -85,10 +85,11 @@
       <div class="legal-head reveal">
         <div class="eyebrow">Keycove</div>
         <h1>Changelog</h1>
-        <p class="date">Each app has its own releases. iPhone, iPad and Apple Watch notes are in the App Store.</p>
+        <p class="date">Each app has its own releases.</p>
         <div class="tabs glass legal-tabs log-tabs" role="navigation" aria-label="Apps">
           <a href="#desktop" aria-current="page">Desktop</a>
           <a href="#android">Android</a>
+          <a href="#ios">iOS</a>
           <a href="#extension">Extension</a>
         </div>
       </div>
@@ -97,6 +98,9 @@
       </div>
       <div class="log" id="log-android" role="region" aria-label="Android">
         <!-- changelog:android -->
+      </div>
+      <div class="log" id="log-ios" role="region" aria-label="iPhone and iPad">
+        <!-- changelog:ios -->
       </div>
       <div class="log" id="log-extension" role="region" aria-label="Browser extension">
         <!-- changelog:extension -->

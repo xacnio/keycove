@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 """Writes the update manifest and the notes of one platform's release, for .github/workflows/release.yml.
 
-    release-manifest.py <desktop|android|extension> <version> <tag> <files-dir> <notes-out>
+    release-manifest.py <desktop|android|extension|ios> <version> <tag> <files-dir> <notes-out>
 
 <files-dir>/<platform>-update.json (desktop and android; the Chrome Web Store updates the extension)
 lists the files the apps update from, with their size, SHA-256 and,
@@ -33,8 +33,16 @@ PATHS = {
     "desktop": ["apps", "crates", "vendor", ":(exclude)crates/keycove-mobile"],
     "android": ["android", "crates"],
     "extension": ["extension"],
+    "ios": ["ios", "crates", "scripts/ios-rust.sh"],
 }
-NAMES = {"desktop": "Keycove for desktop", "android": "Keycove for Android", "extension": "the Keycove browser extension"}
+NAMES = {
+    "desktop": "Keycove for desktop",
+    "android": "Keycove for Android",
+    "extension": "the Keycove browser extension",
+    "ios": "Keycove for iPhone and iPad",
+}
+# The App Store page, once the app is there; until then iOS releases say it's coming.
+APP_STORE = ""
 
 # Update keys the desktop app asks for: <os>-<arch>-<kind>.
 DESKTOP_FILES = [
@@ -74,6 +82,10 @@ REQUIREMENTS = {
         "The Keycove desktop app, which the extension fills from",
         "The zip is for loading unpacked and doesn't update itself;"
         " the [Chrome Web Store](https://chromewebstore.google.com/detail/gipdfhcecibdpdohkjchbhdhjnpcdppn) does",
+    ],
+    "ios": [
+        "**iOS and iPadOS** 15 or later; widgets need 16, passkeys 17",
+        "**watchOS** 9 or later for the Apple Watch codes",
     ],
 }
 
@@ -132,6 +144,9 @@ def notes(platform: str, tag: str) -> str:
 def main() -> None:
     platform, version, tag, folder, notes_out = sys.argv[1:6]
     folder = Path(folder)
+    if platform == "ios":
+        Path(notes_out).write_text("\n".join(body(platform, tag, ios_download())) + "\n", encoding="utf-8")
+        return
     table = {"desktop": DESKTOP_FILES, "android": ANDROID_FILES, "extension": EXTENSION_FILES}[platform]
     sign = signer() if platform == "desktop" else None
 
@@ -160,10 +175,31 @@ def main() -> None:
         manifest["apks"] = {abi: files[abi] for abi in ("arm64-v8a", "x86_64") if abi in files}
         if "wear" in files:
             manifest["wear"] = files["wear"]
-    if platform != "extension":
+    if platform in ("desktop", "android"):
         (folder / f"{platform}-update.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
-    body = [
+    downloads = [
+        "### Downloads",
+        "",
+        "| | File |",
+        "|---|---|",
+        *(f"| {label} | [{name}]({url}) |" for label, name, url in rows),
+        "",
+        "SHA-256 checksums are in `SHA256SUMS.txt`.",
+    ]
+    Path(notes_out).write_text("\n".join(body(platform, tag, downloads)) + "\n", encoding="utf-8")
+
+
+def ios_download() -> list[str]:
+    """iOS releases have no files: the App Store has the app."""
+    if APP_STORE:
+        return ["### Download", "", f"[Download on the App Store]({APP_STORE}), on iPhone, iPad and Apple Watch."]
+    return ["### Download", "", "Coming soon to the App Store, for iPhone, iPad and Apple Watch."]
+
+
+def body(platform: str, tag: str, downloads: list[str]) -> list[str]:
+    """The release's body: the notes between the markers the site reads, the requirements, the downloads."""
+    return [
         "### What's new",
         "",
         "<!-- notes -->",
@@ -174,15 +210,8 @@ def main() -> None:
         "",
         *(f"- {line}" for line in REQUIREMENTS[platform]),
         "",
-        "### Downloads",
-        "",
-        "| | File |",
-        "|---|---|",
-        *(f"| {label} | [{name}]({url}) |" for label, name, url in rows),
-        "",
-        "SHA-256 checksums are in `SHA256SUMS.txt`.",
+        *downloads,
     ]
-    Path(notes_out).write_text("\n".join(body) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

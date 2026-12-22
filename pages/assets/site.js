@@ -744,7 +744,7 @@ if (toc) {
 const logTabs = document.querySelectorAll(".log-tabs a");
 if (logTabs.length) {
   const pick = () => {
-    const app = (/^#(desktop|android|extension)/.exec(location.hash) || [, "desktop"])[1];
+    const app = (/^#(desktop|android|extension|ios)/.exec(location.hash) || [, "desktop"])[1];
     document.documentElement.dataset.log = app;
     logTabs.forEach((tab) => {
       if (tab.hash === `#${app}`) tab.setAttribute("aria-current", "page");

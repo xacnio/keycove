@@ -22,7 +22,7 @@
 
 ## Download
 
-Each platform has its own releases (`desktop-v…`, `android-v…`); the apps downloaded here update themselves.
+Each platform has its own releases (`desktop-v…`, `android-v…`, `extension-v…`, and `ios-v…` with notes only: the app comes from the App Store); the apps downloaded here update themselves.
 
 | Platform | Download |
 |---|---|

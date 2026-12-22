@@ -649,7 +649,7 @@ footer .fine { margin-top: 18px; font-size: 12.5px; max-width: 60em; }
 .log + .log { margin-top: 56px; }
 .js .log { display: none; }
 .js .log + .log { margin-top: 0; }
-[data-log="desktop"] #log-desktop, [data-log="android"] #log-android, [data-log="extension"] #log-extension { display: flex; }
+[data-log="desktop"] #log-desktop, [data-log="android"] #log-android, [data-log="extension"] #log-extension, [data-log="ios"] #log-ios { display: flex; }
 .release { padding: 30px 36px 26px; scroll-margin-top: 110px; }
 .release-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; margin-bottom: 12px; }
 .release-head h2 { margin: 0; font-size: 24px; font-weight: 600; letter-spacing: -.02em; }
@@ -808,6 +808,8 @@ footer .fine { margin-top: 18px; font-size: 12.5px; max-width: 60em; }
   .doc { padding: 28px 22px 32px; }
   .doc h2 { font-size: 19px; }
   .release { padding: 22px 20px 20px; }
+  .log-tabs { flex-wrap: nowrap; }
+  .log-tabs a { padding: 9px 13px; font-size: 13.5px; }
   .release-head a { margin-left: 0; flex-basis: 100%; }
   .fill-stage { padding: 20px 16px 0; }
   .demo:not(.on) { inset: 20px 16px 0; }

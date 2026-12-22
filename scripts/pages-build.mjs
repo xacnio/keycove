@@ -7,7 +7,8 @@
 // tagged <platform>-v<version>. The newest published one of each becomes <out>/updates/<platform>.json,
 // the file the apps check for updates (its <platform>-update.json asset plus the notes from the release's
 // body), and the site's download links point at its files. Without releases the links go to the list.
-// changelog/ lists every published release of each platform with its notes.
+// changelog/ lists every published release of each platform with its notes; iOS releases have no
+// files and stay pre-releases (unlisted) until Apple releases the build.
 
 import { cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { extname, join } from "node:path";
@@ -17,7 +18,7 @@ import { minify } from "html-minifier-terser";
 const source = "pages";
 const out = process.argv[2] ?? "_site";
 const repo = process.env.GITHUB_REPOSITORY ?? "xacnio/keycove";
-const PLATFORMS = ["desktop", "android", "extension"];
+const PLATFORMS = ["desktop", "android", "extension", "ios"];
 /** Every published release, newest first. */
 let published = [];
 
@@ -96,7 +97,10 @@ function markdown(text) {
 /** A platform's releases for changelog/, newest first. */
 function changelog(platform) {
   const releases = published.filter((r) => r.tag_name.startsWith(`${platform}-v`));
-  if (!releases.length) return '<p class="log-empty glass">No releases yet.</p>';
+  if (!releases.length) {
+    const empty = platform === "ios" ? "Coming soon to the App Store." : "No releases yet.";
+    return `<p class="log-empty glass">${empty}</p>`;
+  }
   return releases
     .map((release, i) => {
       const version = release.tag_name.slice(`${platform}-v`.length);
