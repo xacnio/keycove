@@ -53,15 +53,24 @@ function platformOf(file) {
   return "desktop";
 }
 
-/** Points the release links in the site's pages at each platform's newest release. */
+/**
+ * Points the release links in the site's pages at each platform's newest release: GitHub's "latest" is
+ * one release of the repository, whichever platform published last. A file that release lacks goes to
+ * its page, and a platform without releases to the list filtered to its tags.
+ */
 function links(html, found) {
   const base = `https://github.com/${repo}/releases`;
+  const page = (platform) => {
+    const release = found[platform]?.release;
+    return release ? `${base}/tag/${release.tag_name}` : `${base}?q=${platform}-v&amp;expanded=true`;
+  };
   return html
     .replaceAll(new RegExp(`${base.replaceAll(".", "\\.")}/latest/download/([\\w.-]+)`, "g"), (_, file) => {
-      const release = found[platformOf(file)]?.release;
-      return release?.assets.some((a) => a.name === file) ? `${base}/download/${release.tag_name}/${file}` : base;
+      const platform = platformOf(file);
+      const release = found[platform]?.release;
+      return release?.assets.some((a) => a.name === file) ? `${base}/download/${release.tag_name}/${file}` : page(platform);
     })
-    .replaceAll(`${base}/latest"`, `${found.desktop ? `${base}/tag/${found.desktop.release.tag_name}` : base}"`);
+    .replaceAll(`${base}/latest"`, `${page("desktop")}"`);
 }
 
 const HEADERS = {
