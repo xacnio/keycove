@@ -50,6 +50,7 @@ import uniffi.keycove_mobile.KeycoveException
 import uniffi.keycove_mobile.credentials
 import uniffi.keycove_mobile.findLogins
 import android.text.InputType
+import dev.xacnio.keycove.Problems
 import uniffi.keycove_mobile.items
 import java.util.Locale
 import kotlin.math.abs
@@ -612,7 +613,7 @@ class KeycoveAccessibilityService : AccessibilityService() {
             tabCount = null
             tabIcon = null
         } catch (failed: Exception) {
-            Log.w("Keycove", "could not show the button", failed)
+            Problems.note("accessibility", "button", failed)
         }
     }
 
@@ -798,7 +799,7 @@ class KeycoveAccessibilityService : AccessibilityService() {
             view.translationX = dp(12).toFloat()
             view.animate().alpha(1f).translationX(0f).setDuration(160).setInterpolator(PathInterpolator(0.2f, 0f, 0f, 1f)).start()
         } catch (failed: Exception) {
-            Log.w("Keycove", "could not show the menu", failed)
+            Problems.note("accessibility", "menu", failed)
         }
     }
 
@@ -971,7 +972,7 @@ class KeycoveAccessibilityService : AccessibilityService() {
                 }
             })
         } catch (failed: Exception) {
-            Log.w("Keycove", "could not show the list", failed)
+            Problems.note("accessibility", "list", failed)
         }
     }
 

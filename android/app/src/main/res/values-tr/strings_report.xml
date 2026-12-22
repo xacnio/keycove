@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="report_title">Sorun bildir</string>
+    <string name="report_row_text">Son hataları geliştiriciye e-postayla gönder</string>
+    <string name="report_intro">Uygulama sürümünü, cihazını ve son 14 günün hatalarını içeren bir e-posta hazırlar. Parolalar, siteler, hesap adları ve kasandaki diğer bilgiler bu e-postaya hiç girmez. Sen e-postayı gönderene kadar hiçbir şey gönderilmez.</string>
+    <string name="report_send">E-postayla gönder</string>
+    <string name="report_copy">Raporu kopyala</string>
+    <string name="report_copied">Rapor kopyalandı</string>
+    <string name="report_clear">Günlüğü temizle</string>
+    <string name="report_cleared">Günlük temizlendi</string>
+    <string name="report_contents">Gönderilecekler</string>
+    <string name="report_no_mail">E-posta uygulaması bulunamadı. Raporu kopyalayabilirsin.</string>
+    <string name="report_prompt">Ne oldu? Hemen öncesinde ne yapıyordun?</string>
+</resources>

@@ -39,6 +39,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import dev.xacnio.keycove.Keys
+import dev.xacnio.keycove.Problems
 import dev.xacnio.keycove.R
 import dev.xacnio.keycove.Session
 import dev.xacnio.keycove.ui.KcField
@@ -252,6 +253,7 @@ internal fun ExportPage(toast: (String) -> Unit) {
                 Session.work { context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes) } }
                 toast(context.resources.getQuantityString(R.plurals.export_csv_done, csvCount, csvCount))
             } catch (failed: Exception) {
+                Problems.note("backup", "export", failed)
                 toast(failed.message.orEmpty())
             } finally {
                 Arrays.fill(bytes, 0)
@@ -269,6 +271,7 @@ internal fun ExportPage(toast: (String) -> Unit) {
                 Session.work { context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes) } }
                 toast(context.getString(R.string.backup_saved))
             } catch (failed: Exception) {
+                Problems.note("backup", "save", failed)
                 toast(failed.message.orEmpty())
             }
         }
@@ -514,6 +517,7 @@ private fun copyToCache(context: Context, uri: Uri): File {
         context.contentResolver.openInputStream(uri)?.use { input -> file.outputStream().use { input.copyTo(it) } }
             ?: throw IllegalStateException(context.getString(R.string.import_cant_read))
     } catch (failed: Exception) {
+        Problems.note("import", "copy", failed)
         shred(file)
         throw failed
     }

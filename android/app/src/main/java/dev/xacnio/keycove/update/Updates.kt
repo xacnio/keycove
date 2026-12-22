@@ -15,6 +15,7 @@ import androidx.annotation.StringRes
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
 import dev.xacnio.keycove.BuildConfig
+import dev.xacnio.keycove.Problems
 import dev.xacnio.keycove.R
 import dev.xacnio.keycove.Session
 import kotlinx.coroutines.CoroutineScope
@@ -143,7 +144,7 @@ object Updates {
             val found = try {
                 fetch()
             } catch (e: Exception) {
-                Log.i(TAG, "check failed: $e")
+                Problems.note("update", "check", e)
                 return@withContext Check.Failed
             }
             val prefs = prefs(context)
@@ -259,12 +260,12 @@ object Updates {
             val file = try {
                 download(app, release)
             } catch (e: Mismatch) {
-                Log.w(TAG, "download rejected: ${e.message}")
+                Problems.note("update", "rejected", e)
                 fail(R.string.update_failed_verify)
                 return@launch
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                Log.w(TAG, "download failed", e)
+                Problems.note("update", "download", e)
                 fail(R.string.update_failed_download)
                 return@launch
             }
@@ -272,7 +273,7 @@ object Updates {
             try {
                 install(app, file)
             } catch (e: Exception) {
-                Log.w(TAG, "install failed", e)
+                Problems.note("update", "install", e)
                 fail(R.string.update_failed_install)
             } finally {
                 // The session holds its own copy once committed.
@@ -399,7 +400,7 @@ object Updates {
         try {
             context.startActivity(confirm)
         } catch (e: Exception) {
-            Log.w(TAG, "confirmation", e)
+            Problems.note("update", "confirm", e)
             Session.awaitingResult = false
             fail(R.string.update_failed_install)
         }

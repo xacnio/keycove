@@ -68,7 +68,8 @@ object Biometric {
                     // Switched off while sealing: nothing may stay behind.
                     if (!enabled) Keys.clearBiometric()
                 }
-            } catch (_: Exception) {
+            } catch (failed: Exception) {
+                Problems.note("biometric", "seal", failed)
                 // The next master password asks again.
             }
         }.start()
@@ -90,6 +91,7 @@ object Biometric {
                 Keys.clearBiometric()
                 onFallback(failed.message ?: "")
             } catch (failed: Exception) {
+                Problems.note("biometric", "unlock", failed)
                 Keys.clearBiometric()
                 onFallback(activity.getString(R.string.biometric_changed))
             }

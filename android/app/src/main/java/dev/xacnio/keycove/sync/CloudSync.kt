@@ -17,6 +17,7 @@ import androidx.browser.customtabs.CustomTabsIntent
 import dev.xacnio.keycove.Biometric
 import dev.xacnio.keycove.Keys
 import dev.xacnio.keycove.Look
+import dev.xacnio.keycove.Problems
 import dev.xacnio.keycove.Profiles
 import dev.xacnio.keycove.R
 import dev.xacnio.keycove.Session
@@ -716,7 +717,10 @@ object CloudSync {
     /** Empty when cancelled. */
     fun errorText(error: Throwable): String = when (error) {
         is SyncException -> syncErrorText(error)
-        else -> error.message ?: error.javaClass.simpleName
+        else -> {
+            Problems.note("sync", "failed", error)
+            error.message ?: error.javaClass.simpleName
+        }
     }
 
     /** One-time migration of pre-engine prefs and the iCloud token into engine state. */

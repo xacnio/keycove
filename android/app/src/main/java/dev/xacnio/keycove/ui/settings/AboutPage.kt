@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Description
@@ -64,7 +65,7 @@ object AppInfo {
 }
 
 @Composable
-internal fun ColumnScope.AboutPage(onOpenSource: () -> Unit) {
+internal fun ColumnScope.AboutPage(onOpenSource: () -> Unit, onReport: () -> Unit) {
     val context = LocalContext.current
     val open: (Intent) -> Unit = { intent -> runCatching { context.startActivity(intent) } }
     val view: (String) -> Unit = { url -> open(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
@@ -98,6 +99,8 @@ internal fun ColumnScope.AboutPage(onOpenSource: () -> Unit) {
         LinkRow(stringResource(R.string.about_contact), AppInfo.EMAIL, Icons.Outlined.Email) {
             open(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:${AppInfo.EMAIL}")))
         }
+        RowDivider()
+        SettingRow(stringResource(R.string.report_title), stringResource(R.string.report_row_text), Icons.Outlined.BugReport, onClick = onReport) { Chevron() }
         RowDivider()
         SettingRow(stringResource(R.string.about_licenses), icon = Icons.Outlined.Description, onClick = onOpenSource) { Chevron() }
     }

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Settings > About > Report a problem (Problems.kt, ReportPage.kt; ReportSettings.swift on iOS). -->
+<resources>
+    <string name="report_title">Report a problem</string>
+    <string name="report_row_text">Email the developer with recent errors</string>
+    <string name="report_intro">Writes an email with your app version, your device and the errors of the last 14 days. It never holds passwords, sites, account names or anything else from your vault. Nothing is sent until you send the email.</string>
+    <string name="report_send">Send by email</string>
+    <string name="report_copy">Copy the report</string>
+    <string name="report_copied">Report copied</string>
+    <string name="report_clear">Clear the log</string>
+    <string name="report_cleared">Log cleared</string>
+    <string name="report_contents">What’s sent</string>
+    <string name="report_no_mail">No mail app found. Copy the report instead.</string>
+    <string name="report_prompt">What happened? What were you doing just before it?</string>
+</resources>

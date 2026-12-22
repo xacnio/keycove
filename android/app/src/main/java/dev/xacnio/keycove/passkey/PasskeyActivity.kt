@@ -21,7 +21,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
-import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.setContent
 import androidx.annotation.RequiresApi
@@ -54,6 +53,7 @@ import androidx.credentials.exceptions.domerrors.NotSupportedError
 import androidx.credentials.exceptions.publickeycredential.CreatePublicKeyCredentialDomException
 import androidx.credentials.provider.PendingIntentHandler
 import androidx.fragment.app.FragmentActivity
+import dev.xacnio.keycove.Problems
 import dev.xacnio.keycove.R
 import dev.xacnio.keycove.Session
 import dev.xacnio.keycove.autofill.Capture
@@ -223,7 +223,7 @@ class PasskeyActivity : FragmentActivity() {
             val credential = PublicKeyCredential(WebAuthn.assertionJson(signed, clientData))
             PendingIntentHandler.setGetCredentialResponse(result, GetCredentialResponse(credential))
         } catch (failed: Exception) {
-            Log.w("Keycove", "passkey sign-in failed", failed)
+            Problems.note("passkey", "sign-in", failed)
             PendingIntentHandler.setGetCredentialException(result, GetCredentialUnknownException(getString(R.string.passkey_failed)))
         }
         answer(result)
@@ -269,7 +269,7 @@ class PasskeyActivity : FragmentActivity() {
                 }
             }
         } catch (failed: Exception) {
-            Log.w("Keycove", "passkey registration failed", failed)
+            Problems.note("passkey", "register", failed)
             PendingIntentHandler.setCreateCredentialException(result, CreateCredentialUnknownException(getString(R.string.passkey_failed)))
         }
         answer(result)
@@ -290,7 +290,7 @@ class PasskeyActivity : FragmentActivity() {
             dev.xacnio.keycove.autofill.AppLinking.remember(this, itemId, caller.packageName, caller.page)
             PendingIntentHandler.setGetCredentialResponse(result, GetCredentialResponse(PasswordCredential(login.username, login.password)))
         } catch (failed: Exception) {
-            Log.w("Keycove", "password sign-in failed", failed)
+            Problems.note("passkey", "password-sign-in", failed)
             PendingIntentHandler.setGetCredentialException(result, GetCredentialUnknownException(getString(R.string.password_fill_failed)))
         }
         answer(result)
@@ -319,7 +319,7 @@ class PasskeyActivity : FragmentActivity() {
                 savedMessage(saved)?.let { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() }
             }
         } catch (failed: Exception) {
-            Log.w("Keycove", "password save failed", failed)
+            Problems.note("passkey", "password-save", failed)
             PendingIntentHandler.setCreateCredentialException(result, CreateCredentialUnknownException(getString(R.string.password_save_failed)))
         }
         answer(result)

@@ -8,7 +8,6 @@ import android.content.Context
 import android.os.Build
 import android.os.CancellationSignal
 import android.os.OutcomeReceiver
-import android.util.Log
 import androidx.annotation.RequiresApi
 import androidx.credentials.exceptions.ClearCredentialException
 import androidx.credentials.exceptions.CreateCredentialException
@@ -28,6 +27,7 @@ import androidx.credentials.provider.CreateEntry
 import androidx.credentials.provider.CredentialProviderService
 import androidx.credentials.provider.ProviderClearCredentialStateRequest
 import androidx.credentials.provider.PublicKeyCredentialEntry
+import dev.xacnio.keycove.Problems
 import dev.xacnio.keycove.R
 import dev.xacnio.keycove.Session
 import uniffi.keycove_mobile.findPasskeys
@@ -63,7 +63,7 @@ class KeycoveCredentialService : CredentialProviderService() {
             Session.touch()
             callback.onResult(Passkeys.entries(this, request))
         } catch (failed: Exception) {
-            Log.w("Keycove", "credential list failed", failed)
+            Problems.note("passkey", "list", failed)
             callback.onError(GetCredentialUnknownException(failed.message.orEmpty()))
         }
     }
@@ -101,7 +101,7 @@ class KeycoveCredentialService : CredentialProviderService() {
                 .build()
             callback.onResult(BeginCreateCredentialResponse.Builder().addCreateEntry(entry).build())
         } catch (failed: Exception) {
-            Log.w("Keycove", "credential create offer failed", failed)
+            Problems.note("passkey", "create-offer", failed)
             callback.onError(CreateCredentialUnknownException(failed.message.orEmpty()))
         }
     }

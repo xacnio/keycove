@@ -20,6 +20,7 @@ import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.common.api.Scope
 import com.google.android.gms.tasks.Tasks
+import dev.xacnio.keycove.Problems
 import uniffi.keycove_mobile.GoogleTokens
 import uniffi.keycove_mobile.StoreException
 import java.util.concurrent.Executors
@@ -97,6 +98,7 @@ object GoogleAuth {
                 val token = answer.accessToken
                 if (token != null) granted(token) else errorCallback.value(null)
             } catch (error: Exception) {
+                Problems.note("sync", "google-sign-in", error)
                 errorCallback.value(describe(context, error))
             }
         }
@@ -184,6 +186,7 @@ internal class PlayTokens(private val context: Context, first: String?) : Google
     private fun fetch(): String? = try {
         GoogleAuth.token(context)
     } catch (failed: Exception) {
+        Problems.note("sync", "google-token", failed)
         throw StoreException.Offline(failed.message ?: failed.javaClass.simpleName)
     }
 

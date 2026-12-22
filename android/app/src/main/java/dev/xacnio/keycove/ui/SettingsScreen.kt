@@ -59,6 +59,7 @@ import dev.xacnio.keycove.ui.settings.ImportPage
 import dev.xacnio.keycove.ui.settings.ManagePage
 import dev.xacnio.keycove.ui.settings.MasterPasswordPage
 import dev.xacnio.keycove.ui.settings.OpenSourcePage
+import dev.xacnio.keycove.ui.settings.ReportPage
 import dev.xacnio.keycove.ui.settings.ProfilesPage
 import dev.xacnio.keycove.ui.settings.ProtectedPage
 import dev.xacnio.keycove.ui.settings.RowDivider
@@ -86,7 +87,7 @@ fun SettingsScreen(onBack: () -> Unit, onOpen: (String) -> Unit = {}, start: Str
         when (page) {
             // Opened straight on a page (home sync button): back returns there.
             null, start -> onBack()
-            "open_source" -> page = "about"
+            "open_source", "report" -> page = "about"
             "manage" -> page = "general"
             "excluded_apps" -> page = "autofill"
             else -> page = null
@@ -135,8 +136,9 @@ fun SettingsScreen(onBack: () -> Unit, onOpen: (String) -> Unit = {}, start: Str
                             "autofill" -> AutofillPage(autofill, accessibility, onExcluded = { page = "excluded_apps" })
                             "excluded_apps" -> ExcludedAppsPage()
                             "appearance" -> AppearancePage(toast)
-                            "about" -> AboutPage(onOpenSource = { page = "open_source" })
+                            "about" -> AboutPage(onOpenSource = { page = "open_source" }, onReport = { page = "report" })
                             "open_source" -> OpenSourcePage()
+                            "report" -> ReportPage(toast)
                             else -> SettingsHome(autofill, accessibility, tools) { page = it }
                         }
                     }
@@ -148,7 +150,7 @@ fun SettingsScreen(onBack: () -> Unit, onOpen: (String) -> Unit = {}, start: Str
 
 private fun pageDepth(page: String?): Int = when (page) {
     null -> 0
-    "open_source", "manage", "excluded_apps" -> 2
+    "open_source", "report", "manage", "excluded_apps" -> 2
     else -> 1
 }
 
@@ -169,6 +171,7 @@ private fun pageTitle(page: String?): String = stringResource(
         "appearance" -> R.string.section_appearance
         "about" -> R.string.settings_about
         "open_source" -> R.string.about_licenses
+        "report" -> R.string.report_title
         else -> R.string.settings
     },
 )

@@ -12,7 +12,7 @@ import android.service.autofill.FillRequest
 import android.service.autofill.FillResponse
 import android.service.autofill.SaveCallback
 import android.service.autofill.SaveRequest
-import android.util.Log
+import dev.xacnio.keycove.Problems
 import dev.xacnio.keycove.R
 import dev.xacnio.keycove.Session
 import uniffi.keycove_mobile.findLoginsOn
@@ -71,7 +71,7 @@ class KeycoveAutofillService : AutofillService() {
             }
             callback.onSuccess(Datasets.response(this, form, matches, inlineRequest, claimed))
         } catch (failed: Exception) {
-            Log.w("Keycove", "fill request failed", failed)
+            Problems.note("autofill", "fill", failed)
             callback.onSuccess(null)
         }
     }
@@ -121,7 +121,7 @@ class KeycoveAutofillService : AutofillService() {
         try {
             AppLinking.fromHistory(this, fillEventHistory)
         } catch (failed: Exception) {
-            Log.w("Keycove", "fill history failed", failed)
+            Problems.note("autofill", "history", failed)
         }
     }
 

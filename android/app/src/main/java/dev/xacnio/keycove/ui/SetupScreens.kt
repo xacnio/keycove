@@ -881,6 +881,8 @@ fun UnlockScreen(
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var resetting by remember { mutableStateOf(false) }
+    // Not a wrong password: something the developer should hear about.
+    var broken by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val noKey = stringResource(R.string.secret_key_missing)
     val needsKey = remember { vaultNeedsSecretKey() }
@@ -903,6 +905,7 @@ fun UnlockScreen(
                 onUnlocked()
             } catch (failed: KeycoveException) {
                 error = failed.message
+                broken = failed !is KeycoveException.WrongCredentials
             }
             busy = false
         }
@@ -956,6 +959,20 @@ fun UnlockScreen(
                     Icon(Icons.Outlined.Fingerprint, null, tint = Palette.AccentText)
                     Text(stringResource(R.string.use_biometric), color = Palette.AccentText, fontWeight = FontWeight.SemiBold)
                 }
+            }
+            if (broken && !compact) {
+                val noMail = stringResource(R.string.report_no_mail)
+                val toast = rememberToast(context)
+                Spacer(Modifier.height(20.dp))
+                Text(
+                    stringResource(R.string.report_title),
+                    color = Palette.AccentText,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(FieldShape)
+                        .clickable { if (!dev.xacnio.keycove.Problems.send(context)) toast(noMail) }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                )
             }
             if (!compact) {
                 Spacer(Modifier.height(28.dp))
