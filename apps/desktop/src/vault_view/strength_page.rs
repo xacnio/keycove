@@ -20,29 +20,28 @@ impl VaultView {
         if page.strength_password.read(cx).is_empty() {
             return;
         }
-        let Some(secret_key) = crate::store::load_secret_key() else {
-            self.settings_page.strength_message = Some((t("Secret Key not found on this device.").into(), false));
-            cx.notify();
-            return;
-        };
         let typed = self.settings_page.strength_password.update(cx, |field, _| field.take_typed());
+        let started = std::time::Instant::now();
+        let secret_key = match self.check_master(&typed) {
+            Ok(secret_key) => secret_key,
+            Err(refused) => {
+                self.settings_page.strength_message = Some((refused.message(), false));
+                cx.notify();
+                return;
+            }
+        };
         let Some(vault) = self.vault.as_mut() else {
             return;
         };
         let level = self.settings_page.strength_level.unwrap_or_else(|| level_of(vault.header().kdf).unwrap_or(0));
         let kdf = LEVELS[level.min(LEVELS.len() - 1)];
-        let started = std::time::Instant::now();
-        let result = match typed.verify(vault, &secret_key) {
-            Ok(true) => vault.rewrap(&typed.text, &secret_key, kdf).map(|()| true),
-            other => other,
-        };
+        let result = vault.rewrap_opt(&typed.text, secret_key.as_ref(), kdf);
         let seconds = started.elapsed().as_secs_f32();
         self.settings_page.strength_message = Some(match result {
-            Ok(true) => (
+            Ok(()) => (
                 tr!("Done. The new setting reaches your other devices when they sync. (This took {seconds} s.)", seconds = format!("{seconds:.1}")).into(),
                 true,
             ),
-            Ok(false) => (t("Incorrect master password.").into(), false),
             Err(error) => (tr!("Couldn’t change it: {error}", error).into(), false),
         });
         cx.notify();

@@ -36,6 +36,13 @@ pub(super) struct State {
     run: u64,
 }
 
+impl State {
+    /// The section locked: its addresses must not stay on the page.
+    pub(super) fn drop_list(&mut self) {
+        self.list = None;
+    }
+}
+
 impl VaultView {
     pub(super) fn load_emails(&mut self, cx: &mut Context<Self>) {
         let Some(vault) = self.vault.as_ref() else {
@@ -46,7 +53,10 @@ impl VaultView {
                 self.emails_page.list = Some(list);
                 self.emails_page.error = None;
             }
-            Err(error) => self.emails_page.error = Some(tr!("Couldn’t list the addresses: {error}", error).into()),
+            Err(error) => {
+                self.emails_page.list = None;
+                self.emails_page.error = Some(tr!("Couldn’t list the addresses: {error}", error).into());
+            }
         }
         cx.notify();
     }

@@ -227,19 +227,12 @@ fn can_open(protocol: &str) -> bool {
     cfg!(windows) && matches!(protocol, "ssh" | "sftp" | "telnet" | "rdp")
 }
 
-/// Only characters valid in a host, address or user name reach the command line.
-fn plain(text: &str) -> bool {
-    !text.is_empty()
-        && !text.starts_with('-')
-        && text.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '[' | ']' | '%'))
-}
-
 fn launch(connection: &kinds::Connection) -> Result<(), String> {
-    if !plain(connection.host) {
+    if !kinds::plain(connection.host) {
         return Err(t("The server address contains unexpected characters").into());
     }
-    if !connection.username.is_empty() && !plain(connection.username) {
-        return Err(t("The username contains unexpected characters. Copy and run the command manually").into());
+    if !connection.username.is_empty() && !kinds::plain(connection.username) {
+        return Err(t("The username contains unexpected characters").into());
     }
     let target = if connection.username.is_empty() {
         connection.host.to_owned()

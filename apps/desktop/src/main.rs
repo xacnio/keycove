@@ -4,6 +4,7 @@
 
 mod app;
 mod app_icon;
+mod attempts;
 mod autotype;
 mod bridge;
 mod capture;
@@ -28,6 +29,7 @@ mod profile_switcher;
 mod quick;
 mod rollback;
 mod secure_input;
+mod settled;
 mod shell;
 mod sign_in_link;
 mod site_icon;
@@ -52,6 +54,8 @@ fn main() {
     // Started by the browser with Apple's sign-in link: pass it to the running copy.
     #[cfg(not(target_os = "macos"))]
     if let Some(link) = sign_in_link::from_arguments() {
+        #[cfg(unix)]
+        sign_in_link::hide_arguments();
         sign_in_link::forward(&link);
         return;
     }
@@ -92,9 +96,13 @@ fn main() {
         .run(move |cx: &mut App| {
             gpui_component::init(cx);
             theme::apply_component_theme(cx);
+            // Left by a run that ended without its quit.
+            identity_store::replace(Vec::new());
             // Wipe a copied secret still pending however the app ends.
             cx.on_app_quit(|cx| {
                 platform::clear_pending_clipboard(cx);
+                #[cfg(target_os = "macos")]
+                identity_store::clear_on_quit();
                 async {}
             })
             .detach();

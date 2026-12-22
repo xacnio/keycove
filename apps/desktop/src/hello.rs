@@ -4,12 +4,22 @@
 //! Windows Hello unlock (Touch ID and polkit at the end; Touch ID's key opens only after Touch ID). A TPM key signs a random challenge;
 //! the deterministic PKCS#1 v1.5 signature goes through HKDF into the Hello key. `hello.key`
 //! keeps it sealed by the vault key; `hello.session` (CryptProtectMemory SAME_LOGON) keeps the
-//! vault key sealed by it, so the password is needed once per sign-in. Signing blocks the caller.
+//! vault key sealed by it, so the password is needed once per sign-in. Linux keeps the vault key in
+//! this process only. Signing blocks the caller.
+
+// Linux uses only the parts that say it is on.
+#![cfg_attr(all(unix, not(target_os = "macos")), allow(dead_code))]
 
 use keycove_i18n::t;
 use keycove_core::VaultId;
-use keycove_crypto::seal::{open_key, seal_key};
-use keycove_crypto::{Key, SecretBytes, derive_key};
+#[cfg(not(all(unix, not(target_os = "macos"))))]
+use keycove_crypto::derive_key;
+#[cfg(not(all(unix, not(target_os = "macos"))))]
+use keycove_crypto::seal::open_key;
+use keycove_crypto::seal::seal_key;
+#[cfg(not(all(unix, not(target_os = "macos"))))]
+use keycove_crypto::SecretBytes;
+use keycove_crypto::Key;
 use sha2::{Digest, Sha256};
 
 /// Version 1 sealed the vault key with the Hello key, valid across restarts.
@@ -112,6 +122,7 @@ fn session_tag(challenge: &[u8]) -> [u8; SESSION_TAG_LEN] {
 }
 
 /// The key sealed by the Hello key, readable in this sign-in only.
+#[cfg(not(all(unix, not(target_os = "macos"))))]
 fn write_session(slot: Slot, hello_key: &Key, key: &Key, vault_id: VaultId, challenge: &[u8]) -> Result<(), String> {
     let sealed = seal_key(hello_key, key, &slot.context(vault_id, b"/session")).map_err(|error| error.to_string())?;
     let mut plain = vec![SESSION_VERSION];
@@ -123,6 +134,7 @@ fn write_session(slot: Slot, hello_key: &Key, key: &Key, vault_id: VaultId, chal
 }
 
 /// `None` unless written in this sign-in.
+#[cfg(not(all(unix, not(target_os = "macos"))))]
 fn read_session(slot: Slot, challenge: &[u8]) -> Option<Vec<u8>> {
     let protected = std::fs::read(slot.session_path()).ok()?;
     let plain = platform::unprotect_for_session(protected).ok()?;
@@ -137,18 +149,65 @@ pub fn is_enabled(slot: Slot) -> bool {
     slot.path().exists()
 }
 
+/// Linux has no keyring item that only one program can read, nor one bound to polkit's answer. The key
+/// waits in this process instead, until it quits: unlocking after that takes the password.
+#[cfg(all(unix, not(target_os = "macos")))]
+mod held {
+    use super::{Key, Slot, VaultId};
+    use std::sync::Mutex;
+
+    static KEYS: Mutex<Vec<(String, VaultId, Key)>> = Mutex::new(Vec::new());
+
+    fn with<T>(run: impl FnOnce(&mut Vec<(String, VaultId, Key)>) -> T) -> T {
+        run(&mut KEYS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()))
+    }
+
+    pub fn put(slot: Slot, vault_id: VaultId, key: &Key) {
+        let name = slot.credential();
+        with(|keys| {
+            keys.retain(|(kept, ..)| *kept != name);
+            keys.push((name, vault_id, key.try_clone()));
+        });
+    }
+
+    pub fn get(slot: Slot, vault_id: Option<VaultId>) -> Option<Key> {
+        let name = slot.credential();
+        with(|keys| {
+            keys.iter().find(|(kept, id, _)| *kept == name && vault_id.is_none_or(|wanted| wanted == *id)).map(|(.., key)| key.try_clone())
+        })
+    }
+
+    pub fn forget(name: &str) {
+        with(|keys| keys.retain(|(kept, ..)| kept != name));
+    }
+}
+
 /// On, and the password opened it this sign-in (v1 files count as ready). No prompt.
 pub fn is_ready(slot: Slot) -> bool {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    return is_enabled(slot) && held::get(slot, None).is_some();
+    #[cfg(not(all(unix, not(target_os = "macos"))))]
     read_kept(slot).is_ok_and(|kept| kept.version == OLD_VERSION || read_session(slot, &kept.challenge).is_some())
 }
 
 /// Prompts for Hello.
 pub fn enable(slot: Slot, key: &Key, vault_id: VaultId) -> Result<(), String> {
     let challenge: [u8; CHALLENGE_LEN] = keycove_crypto::random_array().map_err(|error| error.to_string())?;
-    let signature = platform::create_and_sign(&slot.credential(), &challenge)?;
-    let hello_key = derive_key(signature.expose(), &challenge, "hello").map_err(|error| error.to_string())?;
-    write_kept(slot, &hello_key, key, vault_id, &challenge)?;
-    write_session(slot, &hello_key, key, vault_id, &challenge)
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        platform::confirm()?;
+        // The file only says it is on; nothing on disk opens the vault.
+        write_kept(slot, &Key::generate().map_err(|error| error.to_string())?, key, vault_id, &challenge)?;
+        held::put(slot, vault_id, key);
+        return Ok(());
+    }
+    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    {
+        let signature = platform::create_and_sign(&slot.credential(), &challenge)?;
+        let hello_key = derive_key(signature.expose(), &challenge, "hello").map_err(|error| error.to_string())?;
+        write_kept(slot, &hello_key, key, vault_id, &challenge)?;
+        write_session(slot, &hello_key, key, vault_id, &challenge)
+    }
 }
 
 fn write_kept(slot: Slot, hello_key: &Key, key: &Key, vault_id: VaultId, challenge: &[u8]) -> Result<(), String> {
@@ -162,30 +221,55 @@ fn write_kept(slot: Slot, hello_key: &Key, key: &Key, vault_id: VaultId, challen
 
 /// After the password opened `slot`: readies Hello for this sign-in. No prompt; no-op if off.
 pub fn arm(slot: Slot, key: &Key, vault_id: VaultId) {
-    let Ok(kept) = read_kept(slot) else {
-        return;
-    };
-    // A v1 file is upgraded on the next Hello unlock, which has the Hello key.
-    if kept.version != FILE_VERSION || read_session(slot, &kept.challenge).is_some() {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if is_enabled(slot) {
+            held::put(slot, vault_id, key);
+            // Older versions kept enough on the computer to open the vault without polkit.
+            if slot.session_path().exists() {
+                platform::delete(&slot.credential());
+                let _ = std::fs::remove_file(slot.session_path());
+            }
+        }
         return;
     }
-    if let Ok(hello_key) = open_key(key, &kept.sealed, &slot.context(vault_id, b"/kept")) {
-        let _ = write_session(slot, &hello_key, key, vault_id, &kept.challenge);
+    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    {
+        let Ok(kept) = read_kept(slot) else {
+            return;
+        };
+        // A v1 file is upgraded on the next Hello unlock, which has the Hello key.
+        if kept.version != FILE_VERSION || read_session(slot, &kept.challenge).is_some() {
+            return;
+        }
+        if let Ok(hello_key) = open_key(key, &kept.sealed, &slot.context(vault_id, b"/kept")) {
+            let _ = write_session(slot, &hello_key, key, vault_id, &kept.challenge);
+        }
     }
 }
 
 /// Refuses before the prompt if the password hasn't opened `slot` this sign-in.
 pub fn unlock(slot: Slot, vault_id: VaultId) -> Result<Key, String> {
-    let kept = read_kept(slot)?;
-    let session = match kept.version {
-        FILE_VERSION => Some(read_session(slot, &kept.challenge).ok_or_else(|| say(t(NEEDS_PASSWORD)).to_owned())?),
-        _ => None,
-    };
-    let signature = platform::sign(&slot.credential(), &kept.challenge)?;
-    let hello_key = derive_key(signature.expose(), &kept.challenge, "hello").map_err(|error| error.to_string())?;
-    open_with(slot, vault_id, &kept, session, &hello_key)
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let key = held::get(slot, Some(vault_id)).ok_or_else(|| say(t(NEEDS_PASSWORD)).to_owned())?;
+        platform::confirm()?;
+        return Ok(key);
+    }
+    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    {
+        let kept = read_kept(slot)?;
+        let session = match kept.version {
+            FILE_VERSION => Some(read_session(slot, &kept.challenge).ok_or_else(|| say(t(NEEDS_PASSWORD)).to_owned())?),
+            _ => None,
+        };
+        let signature = platform::sign(&slot.credential(), &kept.challenge)?;
+        let hello_key = derive_key(signature.expose(), &kept.challenge, "hello").map_err(|error| error.to_string())?;
+        open_with(slot, vault_id, &kept, session, &hello_key)
+    }
 }
 
+#[cfg(not(all(unix, not(target_os = "macos"))))]
 fn open_with(slot: Slot, vault_id: VaultId, kept: &Kept, session: Option<Vec<u8>>, hello_key: &Key) -> Result<Key, String> {
     let changed = || crate::hello::say(t("Your Windows Hello key has changed. Unlock with your password and set up Windows Hello again.")).to_owned();
     match session {
@@ -200,17 +284,25 @@ fn open_with(slot: Slot, vault_id: VaultId, kept: &Kept, session: Option<Vec<u8>
     }
 }
 
-pub const NEEDS_PASSWORD: &str = "Your computer restarted. Enter your master password first to use Windows Hello again.";
+pub const NEEDS_PASSWORD: &str = if cfg!(target_os = "linux") {
+    "Keycove was restarted. Enter your master password first to use Windows Hello again."
+} else {
+    "Your computer restarted. Enter your master password first to use Windows Hello again."
+};
 
 pub fn disable(slot: Slot) {
     let _ = std::fs::remove_file(slot.path());
     let _ = std::fs::remove_file(slot.session_path());
+    #[cfg(all(unix, not(target_os = "macos")))]
+    held::forget(&slot.credential());
     platform::delete(&slot.credential());
 }
 
 /// Its files go with its folder.
 pub fn forget_profile(id: &str) {
     for slot in [Slot::Vault, Slot::Section] {
+        #[cfg(all(unix, not(target_os = "macos")))]
+        held::forget(&slot.credential_of(Some(id)));
         platform::delete(&slot.credential_of(Some(id)));
     }
 }
@@ -421,9 +513,9 @@ mod platform {
 
 /// Touch ID. The secret is 32 random bytes in the data protection keychain under a biometry access
 /// control: the system releases it only after Touch ID (or a paired watch) on this Mac, with the
-/// fingers enrolled when it was set up. A local build without a team can't use that keychain and
-/// keeps the secret in the login keychain behind a LocalAuthentication prompt instead; one set up
-/// that way, or by an older build, moves over at its next use. The session file is sealed with the
+/// fingers enrolled when it was set up. A build without a team can't use that keychain and keeps the
+/// secret in the login keychain behind a LocalAuthentication prompt instead, with a digest of the
+/// fingers enrolled then: others don't pass. One set up that way moves over at its next use. The session file is sealed with the
 /// device key bound to the boot session id, so a reboot requires the master password.
 #[cfg(target_os = "macos")]
 mod platform {
@@ -481,7 +573,9 @@ mod platform {
         can_evaluate(POLICY_BIOMETRICS_OR_WATCH)
     }
 
-    fn confirm() -> Result<(), String> {
+    /// Asks for the finger (the login password only without a sensor). A digest of the fingers enrolled.
+    fn confirm() -> Result<[u8; 32], String> {
+        let policy = if password_allowed() { POLICY_OWNER } else { POLICY_BIOMETRICS_OR_WATCH };
         let (sender, receiver) = std::sync::mpsc::channel::<Result<(), isize>>();
         let reply = ConcreteBlock::new(move |success: BOOL, error: *mut Object| {
             let result = if success == YES {
@@ -503,15 +597,28 @@ mod platform {
                 return Err(t("Touch ID failed").into());
             }
             let reason: *mut Object = msg_send![class!(NSString), stringWithUTF8String: reason.as_ptr()];
-            let _: () = msg_send![context, evaluatePolicy: POLICY_OWNER localizedReason: reason reply: &*reply];
+            let _: () = msg_send![context, evaluatePolicy: policy localizedReason: reason reply: &*reply];
             context
         };
         let result = receiver.recv().unwrap_or(Err(0));
+        // SAFETY: the context made above; NSData or nil (without a sensor), copied before the release.
+        let enrolled: [u8; 32] = unsafe {
+            let state: *mut Object = msg_send![context, evaluatedPolicyDomainState];
+            let mut bytes: &[u8] = &[];
+            if !state.is_null() {
+                let length: usize = msg_send![state, length];
+                let start: *const u8 = msg_send![state, bytes];
+                if !start.is_null() {
+                    bytes = std::slice::from_raw_parts(start, length);
+                }
+            }
+            <sha2::Sha256 as sha2::Digest>::digest(bytes).into()
+        };
         // SAFETY: the context made above, no longer used.
         unsafe {
             let _: () = msg_send![context, release];
         }
-        result.map_err(|code| {
+        result.map(|()| enrolled).map_err(|code| {
             match code {
                 // User, system and app cancel.
                 -2 | -4 | -9 => t("Canceled"),
@@ -525,7 +632,10 @@ mod platform {
         })
     }
 
-    fn read_secret(name: &str) -> Result<SecretBytes, String> {
+    const SECRET_LEN: usize = 32;
+
+    /// The secret, then the digest of the fingers it was kept for.
+    fn read_kept(name: &str) -> Result<SecretBytes, String> {
         match crate::keychain::read(SERVICE, name)? {
             Some(bytes) => Ok(SecretBytes::from_slice(&bytes)),
             None => Err(t("Touch ID setup not found. Set it up again.").into()),
@@ -542,23 +652,26 @@ mod platform {
     }
 
     /// Under Touch ID's own lock when the build may use it; otherwise behind the prompt.
-    fn keep(name: &str, secret: &[u8]) -> Result<(), String> {
+    fn keep(name: &str, secret: &[u8], enrolled: &[u8; 32]) -> Result<(), String> {
         match biometric::write(BOUND_SERVICE, name, secret, password_allowed()) {
             Ok(()) => {
                 crate::keychain::remove(SERVICE, name);
                 Ok(())
             }
-            Err(Problem::Unsigned) => crate::keychain::write(SERVICE, name, secret),
+            Err(Problem::Unsigned) => {
+                let kept = zeroize::Zeroizing::new([secret, enrolled].concat());
+                crate::keychain::write(SERVICE, name, &kept)
+            }
             Err(problem) => Err(said(problem)),
         }
     }
 
     /// Replaces any existing secret.
     pub fn create_and_sign(name: &str, _challenge: &[u8]) -> Result<SecretBytes, String> {
-        confirm()?;
-        let secret: zeroize::Zeroizing<[u8; 32]> =
+        let enrolled = confirm()?;
+        let secret: zeroize::Zeroizing<[u8; SECRET_LEN]> =
             zeroize::Zeroizing::new(keycove_crypto::random_array().map_err(|error| error.to_string())?);
-        keep(name, secret.as_slice())?;
+        keep(name, secret.as_slice(), &enrolled)?;
         Ok(SecretBytes::from_slice(secret.as_slice()))
     }
 
@@ -569,10 +682,16 @@ mod platform {
             // Set up behind the prompt (older or unsigned build): confirm, then move it under Touch ID.
             Err(Problem::NotFound | Problem::Unsigned) => {
                 // Missing setup shows before the prompt.
-                read_secret(name)?;
-                confirm()?;
-                let secret = read_secret(name)?;
-                let _ = keep(name, secret.expose());
+                read_kept(name)?;
+                let enrolled = confirm()?;
+                let kept = read_kept(name)?;
+                let same = kept.expose().get(SECRET_LEN..) == Some(enrolled.as_slice());
+                if !same && !password_allowed() {
+                    delete(name);
+                    return Err(t("The fingerprints on this Mac changed. Unlock with your password and set up Touch ID again.").into());
+                }
+                let secret = SecretBytes::from_slice(kept.expose().get(..SECRET_LEN).ok_or(t("damaged"))?);
+                let _ = keep(name, secret.expose(), &enrolled);
                 Ok(secret)
             }
             Err(problem) => Err(said(problem)),
@@ -582,6 +701,23 @@ mod platform {
     pub fn delete(name: &str) {
         biometric::remove(BOUND_SERVICE, name);
         crate::keychain::remove(SERVICE, name);
+    }
+
+    /// Changes on every boot and every sign-in to the Mac.
+    fn login_session() -> Result<Vec<u8>, String> {
+        #[link(name = "Security", kind = "framework")]
+        unsafe extern "C" {
+            fn SecuritySessionGetInfo(session: u32, id: *mut u32, attributes: *mut u32) -> i32;
+        }
+        const CALLER: u32 = u32::MAX;
+        let (mut id, mut attributes) = (0, 0);
+        // SAFETY: both are written by the call.
+        if unsafe { SecuritySessionGetInfo(CALLER, &mut id, &mut attributes) } != 0 {
+            return Err(t("damaged").into());
+        }
+        let mut session = boot_session()?;
+        session.extend_from_slice(&id.to_le_bytes());
+        Ok(session)
     }
 
     /// Changes on every boot.
@@ -600,26 +736,25 @@ mod platform {
 
     pub fn protect_for_session(plain: Vec<u8>) -> Result<Vec<u8>, String> {
         let plain = zeroize::Zeroizing::new(plain);
-        crate::keychain::seal_bound(&plain, &boot_session()?)
+        crate::keychain::seal_bound(&plain, &login_session()?)
     }
 
-    /// Fails after a reboot: the boot id changed.
+    /// Fails after a reboot or a sign-out: the session changed.
     pub fn unprotect_for_session(data: Vec<u8>) -> Result<SecretBytes, String> {
-        crate::keychain::open_bound(&data, &boot_session()?)
+        crate::keychain::open_bound(&data, &login_session()?)
     }
 }
 
-/// polkit unlock. The secret is 32 random bytes in the keyring, released after polkit's
-/// dialog (password, or fingerprint via PAM). The session file is sealed with the device key bound
-/// to the boot id, so a reboot requires the master password.
+/// polkit unlock: its dialog (password, or fingerprint via PAM) comes before the key [`held`] in this
+/// process is used again.
 #[cfg(all(unix, not(target_os = "macos")))]
 mod platform {
-    use super::SecretBytes;
     use keycove_i18n::t;
     use std::collections::HashMap;
     use zbus::blocking::{Connection, Proxy};
     use zbus::zvariant::Value;
 
+    /// Keyring items of older versions.
     const SERVICE: &str = "Keycove system unlock";
     /// From `assets/linux/dev.xacnio.keycove.policy`.
     const ACTION: &str = "dev.xacnio.keycove.unlock";
@@ -630,7 +765,7 @@ mod platform {
         std::path::Path::new(POLICY).exists() && crate::keychain::available()
     }
 
-    fn confirm() -> Result<(), String> {
+    pub fn confirm() -> Result<(), String> {
         let bus = Connection::system().map_err(|error| error.to_string())?;
         let authority = Proxy::new(
             &bus,
@@ -649,44 +784,8 @@ mod platform {
         if authorized { Ok(()) } else { Err(t("The system didn’t confirm it was you").into()) }
     }
 
-    fn read_secret(name: &str) -> Result<SecretBytes, String> {
-        match crate::keychain::read(SERVICE, name)? {
-            Some(bytes) => Ok(SecretBytes::from_slice(&bytes)),
-            None => Err(t("System unlock setup not found. Set it up again.").into()),
-        }
-    }
-
-    pub fn create_and_sign(name: &str, _challenge: &[u8]) -> Result<SecretBytes, String> {
-        confirm()?;
-        let secret: zeroize::Zeroizing<[u8; 32]> =
-            zeroize::Zeroizing::new(keycove_crypto::random_array().map_err(|error| error.to_string())?);
-        crate::keychain::write(SERVICE, name, secret.as_slice())?;
-        Ok(SecretBytes::from_slice(secret.as_slice()))
-    }
-
-    pub fn sign(name: &str, _challenge: &[u8]) -> Result<SecretBytes, String> {
-        read_secret(name)?;
-        confirm()?;
-        read_secret(name)
-    }
-
     pub fn delete(name: &str) {
         crate::keychain::remove(SERVICE, name);
-    }
-
-    /// Changes on every boot.
-    pub(super) fn boot_session() -> Result<Vec<u8>, String> {
-        let id = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").map_err(|error| error.to_string())?;
-        Ok(id.trim().as_bytes().to_vec())
-    }
-
-    pub fn protect_for_session(plain: Vec<u8>) -> Result<Vec<u8>, String> {
-        let plain = zeroize::Zeroizing::new(plain);
-        crate::keychain::seal_bound(&plain, &boot_session()?)
-    }
-
-    pub fn unprotect_for_session(data: Vec<u8>) -> Result<SecretBytes, String> {
-        crate::keychain::open_bound(&data, &boot_session()?)
     }
 }
 
@@ -696,6 +795,25 @@ mod unix_tests {
     fn asks_the_system_without_a_prompt() {
         // Either answer is fine; the call must not fail or hang.
         let _ = super::platform::available();
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn the_key_waits_in_memory_for_its_vault() {
+        use super::{Key, Slot, VaultId, held};
+        let (vault, other) = (VaultId::from_bytes([1; 16]), VaultId::from_bytes([2; 16]));
+        assert!(held::get(Slot::Section, None).is_none());
+        let key = Key::generate().unwrap();
+        held::put(Slot::Section, vault, &key);
+        assert!(held::get(Slot::Section, Some(vault)).is_some());
+        assert!(held::get(Slot::Section, Some(other)).is_none());
+        held::forget(&Slot::Section.credential());
+        assert!(held::get(Slot::Section, Some(vault)).is_none());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_boot_has_an_id() {
         let boot = super::platform::boot_session().unwrap();
         assert!(boot.len() >= 32, "a UUID string");
         assert_eq!(boot, super::platform::boot_session().unwrap());

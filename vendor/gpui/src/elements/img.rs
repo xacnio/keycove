@@ -7,7 +7,7 @@ use crate::{
 };
 use anyhow::{Context as _, Result};
 
-use futures::{AsyncReadExt, Future};
+use futures::{AsyncReadExt, Future, FutureExt};
 use image::{
     AnimationDecoder, DynamicImage, Frame, ImageBuffer, ImageError, ImageFormat, Rgba,
     codecs::{gif::GifDecoder, webp::WebPDecoder},
@@ -559,7 +559,15 @@ impl ImageSource {
                 cx.remove_asset::<ImgResourceLoader>(resource);
             }
             ImageSource::Custom(_) | ImageSource::Render(_) => {}
-            ImageSource::Image(data) => cx.remove_asset::<AssetLogger<ImageDecoder>>(data),
+            ImageSource::Image(data) => {
+                // Keycove: also off the graphics card, where it would stay for the app's lifetime.
+                let (task, is_first) = cx.fetch_asset::<AssetLogger<ImageDecoder>>(data);
+                if !is_first && let Some(Ok(image)) = task.now_or_never() {
+                    // Later: the window being updated isn't in the list now.
+                    cx.defer(move |cx| cx.drop_image(image, None));
+                }
+                cx.remove_asset::<AssetLogger<ImageDecoder>>(data);
+            }
         }
     }
 }

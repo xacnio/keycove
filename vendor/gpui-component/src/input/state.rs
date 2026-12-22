@@ -289,6 +289,7 @@ pub struct InputState {
     pub(super) size: Size,
     pub(super) disabled: bool,
     pub(super) masked: bool,
+    pub(super) on_copy: Option<Rc<dyn Fn(&str, &mut App)>>,
     pub(super) clean_on_escape: bool,
     pub(super) soft_wrap: bool,
     pub(super) pattern: Option<regex::Regex>,
@@ -382,6 +383,7 @@ impl InputState {
             selecting: false,
             disabled: false,
             masked: false,
+            on_copy: None,
             clean_on_escape: false,
             soft_wrap: true,
             loading: false,
@@ -684,6 +686,25 @@ impl InputState {
         debug_assert!(self.mode.is_single_line());
         self.masked = masked;
         self
+    }
+
+    /// Copy and cut hand the text to `copy` instead of the clipboard, for fields with secrets.
+    pub fn on_copy(mut self, copy: impl Fn(&str, &mut App) + 'static) -> Self {
+        self.on_copy = Some(Rc::new(copy));
+        self
+    }
+
+    /// False when nothing may leave: a masked field's text isn't on screen either.
+    fn copy_selection(&self, cx: &mut Context<Self>) -> bool {
+        if self.selected_range.is_empty() || self.masked {
+            return false;
+        }
+        let selected_text = self.text.slice(self.selected_range).to_string();
+        match self.on_copy.clone() {
+            Some(copy) => copy(&selected_text, cx),
+            None => cx.write_to_clipboard(ClipboardItem::new_string(selected_text)),
+        }
+        true
     }
 
     /// Set the password masked state of the input field.
@@ -1427,21 +1448,13 @@ impl InputState {
     }
 
     pub(super) fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
-        if self.selected_range.is_empty() {
-            return;
-        }
-
-        let selected_text = self.text.slice(self.selected_range).to_string();
-        cx.write_to_clipboard(ClipboardItem::new_string(selected_text));
+        self.copy_selection(cx);
     }
 
     pub(super) fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
-        if self.selected_range.is_empty() {
+        if !self.copy_selection(cx) {
             return;
         }
-
-        let selected_text = self.text.slice(self.selected_range).to_string();
-        cx.write_to_clipboard(ClipboardItem::new_string(selected_text));
 
         self.replace_text_in_range_silent(None, "", window, cx);
     }

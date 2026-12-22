@@ -214,6 +214,8 @@ pub struct QuickView {
     /// Losing focus closes the window only after it had focus once.
     was_active: bool,
     linked: Option<ItemId>,
+    /// Asked to type this login somewhere it isn't known to belong; the same again types it.
+    asking: Option<(ItemId, Instant)>,
     /// Own focus for Esc when no field is shown (biometric unlock only, no vault).
     keys: gpui::FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -229,6 +231,7 @@ impl QuickView {
                     this.selected = 0;
                     this.scroll.scroll_to_item(0);
                     this.error = None;
+                    this.asking = None;
                     cx.notify();
                 }
             }),
@@ -277,6 +280,7 @@ impl QuickView {
             busy: false,
             was_active: false,
             linked: None,
+            asking: None,
             keys: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
@@ -337,6 +341,18 @@ impl QuickView {
             cx.notify();
             return;
         }
+        // Any page may call itself GitHub: the title doesn't say whose the window is.
+        if !known_place(&view.read(cx).quick_reason(id, self.focus.as_ref()), self.focus.as_ref()) {
+            let asked = self.asking.is_some_and(|(asked, at)| asked == id && at.elapsed() > ASK_AT_LEAST);
+            if !asked {
+                if self.asking.is_none_or(|(asked, _)| asked != id) {
+                    self.asking = Some((id, Instant::now()));
+                }
+                self.error = None;
+                cx.notify();
+                return;
+            }
+        }
         let enter = view.read(cx).settings().quick_type_enter;
         let (steps, last) = match view.read(cx).quick_type_steps(id, field, enter) {
             Ok(plan) => plan,
@@ -376,7 +392,7 @@ impl QuickView {
         let (Some(view), Some(focus)) = (self.view(cx), self.focus.clone()) else {
             return;
         };
-        let link = AppLink { platform: focus.platform, id: focus.app.clone(), title: String::new(), name: app_stem(&focus.app) };
+        let link = AppLink { platform: focus.platform, id: focus.app.clone(), title: String::new(), name: app_stem(&focus.app), ..AppLink::default() };
         match view.update(cx, |view, cx| view.link_app(id, link, cx)) {
             Ok(()) => self.linked = Some(id),
             Err(error) => self.error = Some(error.into()),
@@ -448,6 +464,7 @@ impl QuickView {
         };
         if let Some(selected) = moved {
             self.selected = selected;
+            self.asking = None;
             self.scroll.scroll_to_item(selected);
             cx.stop_propagation();
             cx.notify();
@@ -509,6 +526,14 @@ fn enter_action(shift: bool, control: bool, alt: bool, platform: bool, can_type:
     } else {
         Enter::Copy(None)
     }
+}
+
+/// A held key repeats: time to read the question first.
+const ASK_AT_LEAST: Duration = Duration::from_millis(700);
+
+/// The window is an app the login was paired with. A browser shows any site, whatever its title.
+fn known_place(reason: &Option<Reason>, focus: Option<&Focus>) -> bool {
+    *reason == Some(Reason::App) && focus.is_some_and(|focus| !focus.is_browser())
 }
 
 /// Auto-type target: username and password for a login (none), else its code.
@@ -691,6 +716,30 @@ impl QuickView {
             // Results scroll between a hairline and the hints row so half-scrolled rows never overlap them.
             .child(div().mx(px(18.)).h(px(1.)).flex_shrink_0().bg(theme::ink(0.08)))
             .child(div().id("quick-results").flex_1().min_h_0().overflow_hidden().child(list))
+            .children(self.asking.and_then(|(id, _)| rows.iter().find(|row| row.id == id)).map(|row| {
+                let place = row.overview.urls.first().map(|url| keycove_core::model::host_of(url)).filter(|host| !host.is_empty());
+                let login = place.unwrap_or_else(|| row.overview.title.clone());
+                div()
+                    .mx(px(14.))
+                    .my(px(6.))
+                    .px(px(12.))
+                    .py(px(8.))
+                    .flex_shrink_0()
+                    .rounded(px(12.))
+                    .bg(theme::raised())
+                    .border_1()
+                    .border_color(rgb(theme::WARN))
+                    .flex()
+                    .gap(px(8.))
+                    .child(icon("Alert", theme::WARN, 14.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(11.5))
+                            .child(tr!("This login is for {login}. Keycove can’t see whether the window in front is really that. Check its address, then press Ctrl+Enter again to type.", login)),
+                    )
+            }))
             .child(
                 // Inset to clear the panel's rounded bottom corners.
                 div()
@@ -819,7 +868,7 @@ impl QuickView {
         } else {
             match row.reason {
                 Some(Reason::App) => Some((t("This app"), accent_text())),
-                Some(Reason::Site | Reason::Title) => Some((t("This window"), DIM)),
+                Some(Reason::Site | Reason::Title) => Some((t("Similar title"), DIM)),
                 None => None,
             }
         };
@@ -870,6 +919,7 @@ impl QuickView {
             .child(actions)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.selected = index;
+                this.asking = None;
                 cx.notify();
             }))
             .into_any_element()
@@ -1001,6 +1051,18 @@ mod tests {
         assert_eq!(enter_action(false, false, true, false, false), Enter::Copy(None));
         assert_eq!(typed_field(true), None);
         assert_eq!(typed_field(false), Some(QuickField::Code));
+    }
+
+    #[test]
+    fn only_a_paired_app_is_typed_into_without_asking() {
+        use keycove_core::apps::Platform;
+        let window = |app: &str| Focus { platform: Platform::Windows, app: app.into(), title: "GitHub".into(), class: String::new() };
+        assert!(known_place(&Some(Reason::App), Some(&window("discord.exe"))));
+        assert!(!known_place(&Some(Reason::App), Some(&window("chrome.exe"))));
+        assert!(!known_place(&Some(Reason::Site), Some(&window("chrome.exe"))));
+        assert!(!known_place(&Some(Reason::Title), Some(&window("discord.exe"))));
+        assert!(!known_place(&None, Some(&window("discord.exe"))));
+        assert!(!known_place(&None, None));
     }
 
     #[test]

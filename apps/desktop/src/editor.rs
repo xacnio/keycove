@@ -69,6 +69,8 @@ trait FieldLook: Copy {
     fn mono(self) -> bool;
     fn label(self) -> &'static str;
     fn masked(self) -> bool;
+    /// Copied like a password: kept out of the clipboard history and wiped later.
+    fn secret(self) -> bool;
 }
 
 impl FieldLook for Field {
@@ -158,6 +160,13 @@ impl FieldLook for Field {
         match self {
             Field::Value(key) => value_style(key) == kinds::Style::Secret,
             _ => matches!(self, Field::Password | Field::Cvv | Field::Pin | Field::Totp | Field::NationalId),
+        }
+    }
+
+    fn secret(self) -> bool {
+        match self {
+            Field::Value(key) => value_style(key).hidden(),
+            _ => self.masked() || matches!(self, Field::Number | Field::BackupCodes | Field::Notes),
         }
     }
 }
@@ -264,6 +273,7 @@ impl Editor {
                     } else {
                         state.masked(field.masked())
                     };
+                    let state = if field.secret() { state.on_copy(crate::platform::copy_and_wipe) } else { state };
                     // Card fields reject what doesn't fit as it is typed.
                     let state = match field {
                         Field::Number => state.validate(|text, _| crate::cards::number_input_ok(text)),
@@ -363,6 +373,10 @@ impl Editor {
         editor.refresh_hints(window, cx);
         editor.focus_first(window, cx);
         editor
+    }
+
+    pub fn kind(&self) -> ItemKind {
+        self.kind
     }
 
     pub fn hide_kinds(&mut self, kinds: Vec<ItemKind>) {
@@ -693,7 +707,7 @@ impl Editor {
         self.card_virtual = shown.card.virtual_card;
         let card = &shown.card;
         let identity = &shown.identity;
-        let urls = form::split_urls(&shown.urls).join(", ");
+        let urls = form::join_urls(&shown.urls);
         for (field, value) in [
             (Field::Title, shown.title.as_str()),
             (Field::Username, &shown.username),
@@ -1063,7 +1077,7 @@ impl Editor {
     /// Name and address prefilled (`keycove_core::editor::prefill_for_site`); username is next.
     pub fn prefill_site(&mut self, prefilled: &ItemForm, window: &mut Window, cx: &mut Context<Self>) {
         self.set(Field::Title, &prefilled.title, window, cx);
-        self.set(Field::Url, &form::split_urls(&prefilled.urls).join(", "), window, cx);
+        self.set(Field::Url, &form::join_urls(&prefilled.urls), window, cx);
         if let Some(input) = self.input(Field::Username) {
             input.update(cx, |input, cx| input.focus(window, cx));
         }

@@ -3,8 +3,8 @@
 
 //! Updates for copies downloaded from GitHub: https://keycove.xacnio.dev/updates/desktop.json names the
 //! newest desktop release and its files (`scripts/release-manifest.py`). The setup (Windows) or package
-//! (Linux .deb and .rpm) is downloaded, checked against its size, SHA-256 and an Ed25519 signature made
-//! with the release key, and installed; Keycove quits and the setup opens it again. Portable copies and
+//! (Linux .deb and .rpm) is downloaded, checked against its size and SHA-256, and installed. An Ed25519
+//! signature made with the release key covers both, with the version and the kind of file they are for; Keycove quits and the setup opens it again. Portable copies and
 //! macOS get the release page. Microsoft Store copies leave updates to the Store.
 
 use base64::Engine;
@@ -43,8 +43,9 @@ pub struct File {
     pub url: String,
     pub size: u64,
     pub sha256: String,
+    /// Over [`statement`].
     #[serde(default)]
-    pub signature: String,
+    pub release_signature: String,
 }
 
 #[derive(Deserialize)]
@@ -234,8 +235,20 @@ fn fetch_release() -> Result<Option<Release>, String> {
         Install::Manual => None,
         _ => manifest.platforms.get(&file_key(install)).cloned(),
     };
-    let page = if manifest.page.is_empty() { "https://github.com/xacnio/keycove/releases".to_owned() } else { manifest.page };
+    // Before it is offered: the version shown is the one the release key signed.
+    if let Some(file) = &file {
+        check_statement(&manifest.version, &file_key(install), file)?;
+    }
+    let page = if known_page(&manifest.page) { manifest.page } else { RELEASES.to_owned() };
     Ok(Some(Release { version: manifest.version, notes: manifest.notes, page, file }))
+}
+
+const RELEASES: &str = "https://github.com/xacnio/keycove/releases";
+
+/// The page comes unsigned and opens on a click: only our own two places, over https.
+fn known_page(page: &str) -> bool {
+    let plain = page.bytes().all(|byte| byte.is_ascii_graphic() && !matches!(byte, b'\\' | b'"' | b'\'' | b'<' | b'>' | b'`'));
+    plain && (page == RELEASES || ["https://github.com/xacnio/keycove/", "https://keycove.xacnio.dev/"].iter().any(|start| page.starts_with(start)))
 }
 
 /// Checks in the background, then calls `done` with the release when there is a newer one.
@@ -283,7 +296,7 @@ pub fn install(hidden: bool, cx: &mut gpui::App, ready: impl FnOnce(&mut gpui::A
     set(Status::Downloading(release.clone(), 0.));
     let progress_release = release.clone();
     let task = cx.background_executor().spawn(async move {
-        let path = fetch_file(&file, &mut |done| {
+        let (path, checked) = fetch_file(&progress_release.version, &file, &mut |done| {
             let fraction = (done as f32 / file.size.max(1) as f32).min(1.);
             if let Ok(mut state) = STATE.lock() {
                 // Whole percents only, so views don't redraw for every chunk.
@@ -294,7 +307,7 @@ pub fn install(hidden: bool, cx: &mut gpui::App, ready: impl FnOnce(&mut gpui::A
                 }
             }
         })?;
-        launch(&path, hidden)
+        launch(&path, checked, hidden)
     });
     cx.spawn(async move |cx| match task.await {
         Ok(()) => {
@@ -306,26 +319,91 @@ pub fn install(hidden: bool, cx: &mut gpui::App, ready: impl FnOnce(&mut gpui::A
     .detach();
 }
 
-fn fetch_file(file: &File, progress: &mut dyn FnMut(u64)) -> Result<PathBuf, String> {
-    if file.size > FILE_LIMIT || file.name.contains(['/', '\\']) || file.name.starts_with('.') {
+const FOLDER: &str = "update-";
+
+/// A new folder only this user can open, inside Keycove's own: in a shared temporary folder someone
+/// else could own it and swap the checked file before root installs it. Earlier ones are removed.
+fn private_folder(parent: &std::path::Path) -> Result<PathBuf, String> {
+    for old in std::fs::read_dir(parent).into_iter().flatten().flatten() {
+        if old.file_name().to_string_lossy().starts_with(FOLDER) && old.file_type().is_ok_and(|kind| kind.is_dir()) {
+            let _ = std::fs::remove_dir_all(old.path());
+        }
+    }
+    let random: [u8; 16] = keycove_crypto::random_array().map_err(|error| error.to_string())?;
+    let name: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
+    let folder = parent.join(format!("{FOLDER}{name}"));
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    // Fails when it exists.
+    builder.create(&folder).map_err(|error| error.to_string())?;
+    Ok(folder)
+}
+
+fn fetch_file(version: &str, file: &File, progress: &mut dyn FnMut(u64)) -> Result<(PathBuf, std::fs::File), String> {
+    if file.size > FILE_LIMIT {
         return Err("unexpected file".to_owned());
     }
-    let folder = std::env::temp_dir().join("keycove-update");
-    let _ = std::fs::remove_dir_all(&folder);
-    std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
-    let path = folder.join(&file.name);
+    let install = install_kind();
+    check_statement(version, &file_key(install), file)?;
+    // Our own name: the manifest's could hold a drive or a path.
+    let name = match install {
+        Install::Setup { .. } => "keycove-setup.exe",
+        Install::Deb => "keycove.deb",
+        Install::Rpm => "keycove.rpm",
+        Install::Manual => return Err("this copy can’t install updates".to_owned()),
+    };
+    let path = private_folder(&crate::store::app_dir())?.join(name);
     keycove_drive::download::save(&file.url, &path, file.size, progress)?;
-    let bytes = std::fs::read(&path).map_err(|error| error.to_string())?;
+    let mut held = hold(&path)?;
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut held, &mut bytes).map_err(|error| error.to_string())?;
     let checked = verify(&bytes, file);
     drop(bytes);
     if let Err(error) = checked {
+        drop(held);
         let _ = std::fs::remove_file(&path);
         return Err(error);
     }
-    Ok(path)
+    Ok((path, held))
 }
 
-/// Size, SHA-256 and the release key's signature.
+/// Opens the download so that, on Windows, nobody can write to it, delete it or put another file in
+/// its place while the handle is open.
+fn hold(path: &std::path::Path) -> Result<std::fs::File, String> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        const FILE_SHARE_READ: u32 = 1;
+        std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, FILE_SHARE_READ);
+    }
+    options.open(path).map_err(|error| error.to_string())
+}
+
+/// What the release key signs (`scripts/release-manifest.py`): an old release can't be offered as a
+/// new one, nor a file of another platform.
+fn statement(version: &str, key: &str, file: &File) -> String {
+    format!("keycove-desktop-update-v1\n{version}\n{key}\n{}\n{}\n", file.size, file.sha256.to_ascii_lowercase())
+}
+
+fn check_statement(version: &str, key: &str, file: &File) -> Result<(), String> {
+    check_statement_with(PUBLIC_KEY, version, key, file)
+}
+
+fn check_statement_with(public_key: &str, version: &str, key: &str, file: &File) -> Result<(), String> {
+    let engine = base64::engine::general_purpose::STANDARD;
+    let public_key: [u8; 32] = engine.decode(public_key).ok().and_then(|key| key.try_into().ok()).ok_or("bad key")?;
+    let signature: [u8; 64] =
+        engine.decode(&file.release_signature).ok().and_then(|signature| signature.try_into().ok()).ok_or(t("The update isn’t signed."))?;
+    ed25519_dalek::VerifyingKey::from_bytes(&public_key)
+        .map_err(|error| error.to_string())?
+        .verify_strict(statement(version, key, file).as_bytes(), &ed25519_dalek::Signature::from_bytes(&signature))
+        .map_err(|_| t("The update’s signature doesn’t match.").to_owned())
+}
+
+/// Size and SHA-256, which [`check_statement`] found signed.
 fn verify(bytes: &[u8], file: &File) -> Result<(), String> {
     if bytes.len() as u64 != file.size {
         return Err(t("The download is incomplete.").to_owned());
@@ -333,13 +411,7 @@ fn verify(bytes: &[u8], file: &File) -> Result<(), String> {
     if !sha256_hex(bytes).eq_ignore_ascii_case(&file.sha256) {
         return Err(t("The download is damaged.").to_owned());
     }
-    let engine = base64::engine::general_purpose::STANDARD;
-    let key: [u8; 32] = engine.decode(PUBLIC_KEY).ok().and_then(|key| key.try_into().ok()).ok_or("bad key")?;
-    let signature: [u8; 64] =
-        engine.decode(&file.signature).ok().and_then(|signature| signature.try_into().ok()).ok_or(t("The update isn’t signed."))?;
-    let key = ed25519_dalek::VerifyingKey::from_bytes(&key).map_err(|error| error.to_string())?;
-    key.verify_strict(bytes, &ed25519_dalek::Signature::from_bytes(&signature))
-        .map_err(|_| t("The update’s signature doesn’t match.").to_owned())
+    Ok(())
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -347,13 +419,23 @@ fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 /// Starts the installer; Keycove quits right after.
-fn launch(path: &std::path::Path, hidden: bool) -> Result<(), String> {
+/// `checked`: the open file [`fetch_file`] checked.
+fn launch(path: &std::path::Path, checked: std::fs::File, hidden: bool) -> Result<(), String> {
     let reopen = if hidden { crate::shell::BACKGROUND_ARGUMENT } else { "--show" };
     match install_kind() {
         #[cfg(windows)]
         Install::Setup { all_users } => {
             use std::os::windows::process::CommandExt;
             const DETACHED_PROCESS: u32 = 0x0000_0008;
+            // The setup inherits the handle: this app quits, and the setup is read again when it
+            // asks for administrator rights.
+            // SAFETY: the handle is open for as long as `checked` lives.
+            unsafe {
+                use std::os::windows::io::AsRawHandle;
+                use windows::Win32::Foundation::{HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation};
+                SetHandleInformation(HANDLE(checked.as_raw_handle()), HANDLE_FLAG_INHERIT.0, HANDLE_FLAG_INHERIT)
+                    .map_err(|error| error.to_string())?;
+            }
             std::process::Command::new(path)
                 .args(["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/NOCANCEL"])
                 .arg(if all_users { "/ALLUSERS" } else { "/CURRENTUSER" })
@@ -387,7 +469,7 @@ fn launch(path: &std::path::Path, hidden: bool) -> Result<(), String> {
                 .map_err(|error| error.to_string())
         }
         _ => {
-            let _ = (path, reopen);
+            let _ = (path, &checked, reopen);
             Err("this copy can’t install updates".to_owned())
         }
     }
@@ -407,7 +489,7 @@ pub fn demo() {
 - Fixes for the tray icon after sleep
 - Turkish translation updates".to_owned(),
         page: "https://github.com/xacnio/keycove/releases".to_owned(),
-        file: Some(File { name: "Keycove-windows-x64-setup.exe".to_owned(), url: String::new(), size: 1, sha256: String::new(), signature: String::new() }),
+        file: Some(File { name: "Keycove-windows-x64-setup.exe".to_owned(), url: String::new(), size: 1, sha256: String::new(), release_signature: String::new() }),
     };
     set(match kind.as_str() {
         "downloading" => Status::Downloading(release, 0.42),
@@ -492,9 +574,60 @@ mod tests {
     }
 
     #[test]
-    fn signature_is_checked() {
-        let file = File { name: "a".into(), url: String::new(), size: 3, sha256: sha256_hex(b"abc"), signature: String::new() };
-        assert!(verify(b"abc", &file).is_err());
+    fn signature_covers_the_version_and_the_file() {
+        use ed25519_dalek::Signer;
+        let engine = base64::engine::general_purpose::STANDARD;
+        let private = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
+        let public = engine.encode(private.verifying_key().to_bytes());
+        let mut file = File { name: "a".into(), url: String::new(), size: 3, sha256: sha256_hex(b"abc"), release_signature: String::new() };
+        assert!(check_statement_with(&public, "1.2.0", "windows-x86_64-setup", &file).is_err(), "unsigned");
+        file.release_signature = engine.encode(private.sign(statement("1.2.0", "windows-x86_64-setup", &file).as_bytes()).to_bytes());
+        assert_eq!(check_statement_with(&public, "1.2.0", "windows-x86_64-setup", &file), Ok(()));
+        // An old release shown as newer, another platform's file, other bytes.
+        assert!(check_statement_with(&public, "9.0.0", "windows-x86_64-setup", &file).is_err());
+        assert!(check_statement_with(&public, "1.2.0", "linux-x86_64-deb", &file).is_err());
+        let other = File { sha256: sha256_hex(b"abd"), ..file.clone() };
+        assert!(check_statement_with(&public, "1.2.0", "windows-x86_64-setup", &other).is_err());
+        assert!(check_statement("1.2.0", "windows-x86_64-setup", &file).is_err(), "not our key");
+        assert_eq!(verify(b"abc", &file), Ok(()));
         assert!(verify(b"abd", &file).is_err());
+        assert!(verify(b"ab", &file).is_err());
+    }
+
+    /// Signed by `scripts/release-manifest.py` with the private key `[7; 32]`: both write the same text.
+    #[test]
+    fn statement_is_the_release_scripts() {
+        let file = File { name: String::new(), url: String::new(), size: 3, sha256: sha256_hex(b"abc").to_uppercase(), release_signature: String::new() };
+        assert_eq!(
+            statement("1.2.0", "linux-x86_64-deb", &file),
+            "keycove-desktop-update-v1\n1.2.0\nlinux-x86_64-deb\n3\nba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\n"
+        );
+    }
+
+    #[test]
+    fn only_our_pages_open() {
+        for page in [RELEASES, "https://github.com/xacnio/keycove/releases/tag/desktop-v1.2.0", "https://keycove.xacnio.dev/changelog/"] {
+            assert!(known_page(page), "{page}");
+        }
+        for page in [
+            "", "file:///C:/Windows/System32/calc.exe", r"\\evil\share\a.exe", "http://github.com/xacnio/keycove/", "https://github.com/xacnio/keycove-evil",
+            "https://github.com.evil.example/", "https://keycove.xacnio.dev.evil.example/", "https://keycove.xacnio.dev/a b",
+        ] {
+            assert!(!known_page(page), "{page}");
+        }
+    }
+
+    #[test]
+    fn the_folder_is_new_each_time() {
+        let parent = std::env::temp_dir().join(format!("keycove-update-test-{}", std::process::id()));
+        std::fs::create_dir_all(&parent).unwrap();
+        let first = private_folder(&parent).unwrap();
+        std::fs::write(first.join("a"), b"x").unwrap();
+        let second = private_folder(&parent).unwrap();
+        assert_ne!(first, second);
+        assert!(!first.exists() && second.exists());
+        #[cfg(unix)]
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&second).unwrap().permissions()) & 0o777, 0o700);
+        std::fs::remove_dir_all(&parent).unwrap();
     }
 }

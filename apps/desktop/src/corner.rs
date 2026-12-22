@@ -56,7 +56,8 @@ pub struct SignCard {
     pub detail: String,
     /// Behind this one.
     pub waiting: usize,
-    pub remember: bool,
+    /// `None`: this one is asked every time.
+    pub remember: Option<bool>,
 }
 
 /// A newer Keycove, from `crate::update`'s state.
@@ -194,6 +195,7 @@ pub struct CornerView {
     password: Entity<SecureInput>,
     error: Option<SharedString>,
     busy: bool,
+    settled: crate::settled::Settled,
     /// Wrong passwords so far; each one shakes the field again.
     wrong: usize,
     /// This window opened the vault or section, so its last card shows the unlock.
@@ -237,6 +239,7 @@ impl CornerView {
             password,
             error: None,
             busy: false,
+            settled: Default::default(),
             wrong: 0,
             unlocked: false,
             done: false,
@@ -390,9 +393,13 @@ impl CornerView {
         .detach();
     }
 
-    fn answer(&mut self, allow: bool, cx: &mut Context<Self>) {
+    /// `serial`: the card the button or key was for.
+    fn answer(&mut self, serial: u64, allow: bool, cx: &mut Context<Self>) {
+        if allow && !self.settled.ready() {
+            return;
+        }
         if let Some(root) = self.root.upgrade() {
-            root.update(cx, |root, cx| root.corner_answer(allow, cx));
+            root.update(cx, |root, cx| root.corner_answer(serial, allow, cx));
         }
     }
 
@@ -408,7 +415,11 @@ impl CornerView {
             cx.stop_propagation();
             match self.shown {
                 // One request at a time; the next one shows.
-                Kind::Sign => self.answer(false, cx),
+                Kind::Sign => {
+                    if let Need::Sign(card) = self.need(cx) {
+                        self.answer(card.serial, false, cx);
+                    }
+                }
                 _ => self.dismiss(window, cx),
             }
         }
@@ -594,6 +605,8 @@ impl CornerView {
     }
 
     fn render_sign(&mut self, card: SignCard, cx: &mut Context<Self>) -> AnyElement {
+        let serial = card.serial;
+        self.settled.drawn(serial);
         let note = if card.waiting > 0 {
             tr!("Decline if you didn’t initiate this. {waiting} more {waiting|request|requests} waiting.", waiting = card.waiting)
         } else {
@@ -630,14 +643,14 @@ impl CornerView {
                 cx,
             ))
             .child(key)
-            .child(
+            .children(card.remember.map(|remember| {
                 theme::tabbable(div().id("corner-remember"))
                     .mt(px(12.))
                     .flex()
                     .items_center()
                     .gap(px(10.))
                     .cursor_pointer()
-                    .child(theme::toggle(card.remember))
+                    .child(theme::toggle(remember))
                     .child(
                         div()
                             .flex_1()
@@ -652,8 +665,8 @@ impl CornerView {
                         if let Some(root) = this.root.upgrade() {
                             root.update(cx, |root, cx| root.corner_remember(cx));
                         }
-                    })),
-            )
+                    }))
+            }))
             .child(div().mt(px(10.)).text_size(px(11.)).text_color(rgb(MUTE)).child(note))
             .child(
                 div()
@@ -666,9 +679,9 @@ impl CornerView {
                             .h(px(36.))
                             .justify_center()
                             .child(t("Decline"))
-                            .on_click(cx.listener(|this, _, _, cx| this.answer(false, cx))),
+                            .on_click(cx.listener(move |this, _, _, cx| this.answer(serial, false, cx))),
                     )
-                    .child(theme::primary_button("corner-allow", t("Allow")).flex_1().on_click(cx.listener(|this, _, _, cx| this.answer(true, cx)))),
+                    .child(theme::primary_button("corner-allow", t("Allow")).flex_1().on_click(cx.listener(move |this, _, _, cx| this.answer(serial, true, cx)))),
             );
         crate::motion::fade(body, SharedString::from(format!("corner-sign-{}", card.serial)))
     }

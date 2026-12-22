@@ -20,7 +20,15 @@ pub fn fingerprint(vault: &UnlockedVault) -> (usize, i64, usize) {
 pub fn replace(identities: Vec<SystemIdentity>) {
     let _ = std::thread::Builder::new()
         .name("keycove-identities".into())
-        .spawn(move || platform::replace(&identities));
+        .spawn(move || platform::replace(&identities, None));
+}
+
+/// Empties the store before the app is gone; waits a moment for the system to have done it.
+#[cfg(target_os = "macos")]
+pub fn clear_on_quit() {
+    let (done, answer) = std::sync::mpsc::channel();
+    platform::replace(&[], Some(done));
+    let _ = answer.recv_timeout(std::time::Duration::from_millis(500));
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -58,7 +66,7 @@ mod platform {
         }
     }
 
-    pub fn replace(identities: &[Identity]) {
+    pub fn replace(identities: &[Identity], done: Option<std::sync::mpsc::Sender<()>>) {
         objc::rc::autoreleasepool(|| {
             // SAFETY: AuthenticationServices calls; each alloc'd object is released once the array
             // retains it.
@@ -112,8 +120,13 @@ mod platform {
                         let _: () = msg_send![made, release];
                     }
                 }
-                // The store keeps the block until it answers; nothing waits.
-                let done = ConcreteBlock::new(|_success: BOOL, _error: *mut Object| {}).copy();
+                // The store keeps the block until it answers.
+                let done = ConcreteBlock::new(move |_success: BOOL, _error: *mut Object| {
+                    if let Some(done) = &done {
+                        let _ = done.send(());
+                    }
+                })
+                .copy();
                 let _: () = if entries_api {
                     msg_send![store, replaceCredentialIdentityEntries: list completion: &*done]
                 } else {

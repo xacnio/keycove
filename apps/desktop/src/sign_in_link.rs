@@ -14,6 +14,24 @@ pub fn from_arguments() -> Option<String> {
     std::env::args_os().skip(1).filter_map(|argument| argument.into_string().ok()).find(|argument| cloudkit::is_redirect(argument))
 }
 
+/// The link holds a token until Apple renews it, and every user can read a process's arguments:
+/// blanks them. Call once the arguments aren't needed any more. The browser's own `xdg-open` still
+/// shows the link for a moment.
+#[cfg(all(unix, not(target_os = "macos")))]
+pub fn hide_arguments() {
+    let Ok(stat) = std::fs::read_to_string("/proc/self/stat") else { return };
+    // Fields after the parenthesised name; arg_start and arg_end are the 48th and 49th of all.
+    let Some((_, rest)) = stat.rsplit_once(')') else { return };
+    let mut fields = rest.split_ascii_whitespace().skip(45).map(|field| field.parse::<usize>().unwrap_or(0));
+    let (Some(start), Some(end)) = (fields.next(), fields.next()) else { return };
+    if start == 0 || end <= start || end - start > 1 << 20 {
+        return;
+    }
+    // SAFETY: the kernel's own bounds of this process's argument strings, on its writable stack; no
+    // other thread runs yet and nothing reads them afterwards.
+    unsafe { std::ptr::write_bytes(start as *mut u8, 0, end - start) };
+}
+
 /// Gives the link to a sign-in waiting in this app; shows the window when one took it.
 pub fn deliver(link: &str, sender: &UnboundedSender<Command>) {
     if cloudkit::deliver(link) {

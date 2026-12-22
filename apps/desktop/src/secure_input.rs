@@ -667,18 +667,18 @@ impl Typed {
     pub fn verify(
         &self,
         vault: &mut keycove_core::UnlockedVault,
-        secret_key: &keycove_crypto::AccountSecretKey,
+        secret_key: Option<&keycove_crypto::AccountSecretKey>,
     ) -> keycove_core::Result<bool> {
-        if vault.verify_password(&self.text, secret_key)? {
+        if vault.verify_password_opt(&self.text, secret_key)? {
             return Ok(true);
         }
         let Some(legacy) = &self.legacy else {
             return Ok(false);
         };
-        if !vault.verify_password(legacy, secret_key)? {
+        if !vault.verify_password_opt(legacy, secret_key)? {
             return Ok(false);
         }
-        let _ = vault.change_password(&self.text, secret_key);
+        let _ = vault.change_password_opt(&self.text, secret_key);
         Ok(true)
     }
 
@@ -720,7 +720,7 @@ mod tests {
         let plain = Typed { text: SecretBytes::from_slice(b"CORRECT HORSE"), legacy: None };
         let mut vault = plain.unlock(Vault::open(&path).unwrap(), &key).unwrap();
         assert!(!vault.verify_password(&SecretBytes::from_slice(b"correcthorse"), &key).unwrap());
-        assert!(plain.verify(&mut vault, &key).unwrap());
+        assert!(plain.verify(&mut vault, Some(&key)).unwrap());
         drop(vault);
         let wrong = Typed { text: SecretBytes::from_slice(b"nope"), legacy: Some(SecretBytes::from_slice(b"nope2")) };
         assert!(wrong.unlock(Vault::open(&path).unwrap(), &key).is_err());

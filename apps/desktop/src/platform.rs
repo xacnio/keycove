@@ -509,6 +509,14 @@ pub fn set_registry_value(key: &str, name: &str, value: &str) -> Result<(), Stri
     Ok(())
 }
 
+#[cfg(windows)]
+pub fn remove_registry_value(key: &str, name: &str) {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RegDeleteKeyValueW};
+    use windows::core::HSTRING;
+    // SAFETY: valid strings.
+    let _ = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(key), &HSTRING::from(name)) };
+}
+
 pub fn bring_to_front(window: &gpui::Window) {
     show(window);
     #[cfg(debug_assertions)]
@@ -952,9 +960,15 @@ fn autostart_command() -> Option<String> {
 
 #[cfg(windows)]
 fn read_run_value() -> Option<String> {
+    registry_value(RUN_KEY, RUN_VALUE)
+}
+
+/// A string value under HKCU.
+#[cfg(windows)]
+pub fn registry_value(key: &str, name: &str) -> Option<String> {
     use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
     use windows::core::HSTRING;
-    let (key, name) = (HSTRING::from(RUN_KEY), HSTRING::from(RUN_VALUE));
+    let (key, name) = (HSTRING::from(key), HSTRING::from(name));
     let mut size = 0u32;
     // SAFETY: the first call asks for the size, the second fills a buffer of that size.
     unsafe {
@@ -1237,22 +1251,145 @@ fn mac_session_locked() -> bool {
     }
 }
 
-/// Linux: asks logind whether this session is locked.
+/// Linux: logind, the desktop's screen saver, or `loginctl lock-session`.
 #[cfg(all(unix, not(target_os = "macos")))]
 fn linux_session_locked() -> bool {
-    static BUS: std::sync::OnceLock<Option<zbus::blocking::Connection>> = std::sync::OnceLock::new();
-    let Some(bus) = BUS.get_or_init(|| zbus::blocking::Connection::system().ok()) else {
+    session_lock::locked()
+}
+
+/// Linux: false when nothing here says whether the screen is locked.
+#[cfg(all(unix, not(target_os = "macos")))]
+pub fn lock_is_noticed() -> bool {
+    session_lock::noticed()
+}
+
+/// Match rules don't stop a signal sent straight to us: only what the owner of `service` sent counts.
+#[cfg(all(unix, not(target_os = "macos")))]
+pub fn sent_by(bus: &zbus::blocking::Connection, header: &zbus::message::Header<'_>, service: &str) -> bool {
+    let Some(sender) = header.sender() else {
         return false;
     };
-    let Ok(session) = zbus::blocking::Proxy::new(
-        bus,
-        "org.freedesktop.login1",
-        "/org/freedesktop/login1/session/auto",
-        "org.freedesktop.login1.Session",
-    ) else {
-        return false;
-    };
-    session.get_property::<bool>("LockedHint").unwrap_or(false)
+    let owner = zbus::blocking::fdo::DBusProxy::new(bus)
+        .ok()
+        .and_then(|proxy| proxy.get_name_owner(zbus::names::BusName::try_from(service).ok()?).ok());
+    owner.is_some_and(|owner| owner.as_str() == sender.as_str())
+}
+
+/// Asked on threads of their own: a service that hangs must not hold up the window.
+#[cfg(all(unix, not(target_os = "macos")))]
+mod session_lock {
+    use std::sync::Once;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+    use zbus::blocking::{Connection, MessageIterator, Proxy};
+
+    const LOGIND: &str = "org.freedesktop.login1";
+    const SESSION: &str = "org.freedesktop.login1.Session";
+    /// KDE and others, then GNOME.
+    const SAVERS: [(&str, &str); 2] = [
+        ("org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver"),
+        ("org.gnome.ScreenSaver", "/org/gnome/ScreenSaver"),
+    ];
+    const POLL: Duration = Duration::from_secs(1);
+    const RETRY: Duration = Duration::from_secs(30);
+
+    static HINT: AtomicBool = AtomicBool::new(false);
+    static SAVER: AtomicBool = AtomicBool::new(false);
+    /// Someone asked for a lock; screen lockers that follow it don't always tell logind.
+    static ASKED: AtomicBool = AtomicBool::new(false);
+    static LOGIND_ANSWERS: AtomicBool = AtomicBool::new(false);
+    static SAVER_ANSWERS: AtomicBool = AtomicBool::new(false);
+
+    pub fn locked() -> bool {
+        static START: Once = Once::new();
+        START.call_once(|| {
+            for (name, work) in [("keycove-logind", logind as fn()), ("keycove-saver", saver), ("keycove-lock", requests)] {
+                let _ = std::thread::Builder::new().name(name.into()).spawn(move || {
+                    loop {
+                        work();
+                        std::thread::sleep(RETRY);
+                    }
+                });
+            }
+        });
+        let asked = ASKED.swap(false, Ordering::SeqCst);
+        asked || HINT.load(Ordering::SeqCst) || SAVER.load(Ordering::SeqCst)
+    }
+
+    pub fn noticed() -> bool {
+        LOGIND_ANSWERS.load(Ordering::SeqCst) || SAVER_ANSWERS.load(Ordering::SeqCst)
+    }
+
+    /// Returns when the bus or logind is gone.
+    fn logind() {
+        if let Ok(bus) = Connection::system()
+            && let Ok(session) = Proxy::new(&bus, LOGIND, "/org/freedesktop/login1/session/auto", SESSION)
+        {
+            while let Ok(hint) = session.get_property::<bool>("LockedHint") {
+                HINT.store(hint, Ordering::SeqCst);
+                LOGIND_ANSWERS.store(true, Ordering::SeqCst);
+                std::thread::sleep(POLL);
+            }
+        }
+        HINT.store(false, Ordering::SeqCst);
+        LOGIND_ANSWERS.store(false, Ordering::SeqCst);
+    }
+
+    fn saver() {
+        let Ok(bus) = Connection::session() else {
+            return;
+        };
+        let Ok(names) = zbus::blocking::fdo::DBusProxy::new(&bus) else {
+            return;
+        };
+        // Only one that runs: asking would start the others.
+        let running = SAVERS
+            .into_iter()
+            .filter(|(name, _)| zbus::names::BusName::try_from(*name).is_ok_and(|name| names.name_has_owner(name).unwrap_or(false)));
+        for (name, path) in running {
+            let Ok(proxy) = Proxy::new(&bus, name, path, name) else {
+                continue;
+            };
+            while let Ok(active) = proxy.call::<_, _, bool>("GetActive", &()) {
+                SAVER.store(active, Ordering::SeqCst);
+                SAVER_ANSWERS.store(true, Ordering::SeqCst);
+                std::thread::sleep(POLL);
+            }
+        }
+        SAVER.store(false, Ordering::SeqCst);
+        SAVER_ANSWERS.store(false, Ordering::SeqCst);
+    }
+
+    /// `loginctl lock-session`.
+    fn requests() {
+        let Ok(bus) = Connection::system() else {
+            return;
+        };
+        let own = Proxy::new(&bus, LOGIND, "/org/freedesktop/login1/session/auto", SESSION)
+            .and_then(|session| session.get_property::<String>("Id"))
+            .and_then(|id| {
+                let manager = Proxy::new(&bus, LOGIND, "/org/freedesktop/login1", "org.freedesktop.login1.Manager")?;
+                manager.call::<_, _, zbus::zvariant::OwnedObjectPath>("GetSession", &(id,))
+            });
+        let rule = zbus::MatchRule::builder()
+            .msg_type(zbus::message::Type::Signal)
+            .sender(LOGIND)
+            .and_then(|rule| rule.interface(SESSION))
+            .and_then(|rule| rule.member("Lock"))
+            .map(|rule| rule.build());
+        let (Ok(own), Ok(rule)) = (own, rule) else {
+            return;
+        };
+        let Ok(messages) = MessageIterator::for_match_rule(rule, &bus, Some(8)) else {
+            return;
+        };
+        for message in messages.flatten() {
+            let header = message.header();
+            if header.path().is_some_and(|path| path.as_str() == own.as_str()) && super::sent_by(&bus, &header, LOGIND) {
+                ASKED.store(true, Ordering::SeqCst);
+            }
+        }
+    }
 }
 
 /// Blocks crash dumps (they hold decrypted memory) and same-user memory reads of this process.
@@ -1275,12 +1412,17 @@ pub fn harden_process() {
     block_injection();
     #[cfg(unix)]
     {
-        let none = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        // Linux ignores 0 when a program collects the dumps (systemd-coredump, apport); 1 stops those too.
+        let limit = if cfg!(target_os = "linux") { 1 } else { 0 };
+        let none = libc::rlimit { rlim_cur: limit, rlim_max: limit };
         // SAFETY: plain calls about this process. No core files, which would hold decrypted memory.
         // Linux stays dumpable: keycove-host checks this app through /proc/<pid>/exe.
         unsafe {
             let _ = libc::setrlimit(libc::RLIMIT_CORE, &none);
         }
+        // Should a dump be piped to a crash handler anyway, it holds no memory.
+        #[cfg(target_os = "linux")]
+        let _ = std::fs::write("/proc/self/coredump_filter", "0");
         // No debugger can attach to a release build.
         #[cfg(all(target_os = "macos", not(debug_assertions)))]
         // SAFETY: PT_DENY_ATTACH takes no address or data.
@@ -1509,17 +1651,37 @@ pub fn unprotect(data: &[u8]) -> Result<keycove_crypto::SecretBytes, String> {
     crate::keychain::unprotect(data)
 }
 
+/// Seconds a copied secret stays (the setting), for [`copy_and_wipe`].
+static CLIPBOARD_SECONDS: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(keycove_core::settings::CLIPBOARD_SECONDS);
+
+pub fn set_clipboard_seconds(seconds: u32) {
+    CLIPBOARD_SECONDS.store(seconds, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// [`copy_secret`] with the wipe planned, for text fields that hold secrets.
+pub fn copy_and_wipe(text: &str, cx: &mut gpui::App) {
+    let Some(token) = copy_secret(text, cx) else {
+        return;
+    };
+    let seconds = CLIPBOARD_SECONDS.load(std::sync::atomic::Ordering::Relaxed);
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(std::time::Duration::from_secs(u64::from(seconds))).await;
+        let _ = cx.update(|cx| clear_clipboard_if_unchanged(token, cx));
+    })
+    .detach();
+}
+
 /// Copies a secret excluded from clipboard history and cloud clipboard (Windows) or marked concealed
-/// for clipboard managers (macOS). Returns a wipe token.
-pub fn copy_secret(text: &str, cx: &mut gpui::App) -> u32 {
+/// for clipboard managers (macOS). Returns a wipe token; `None` when another program holds the
+/// clipboard, which must not end in a plain copy.
+pub fn copy_secret(text: &str, cx: &mut gpui::App) -> Option<u32> {
     #[cfg(windows)]
     {
-        if let Some(sequence) = windows_clipboard::copy(text) {
-            PENDING_CLIPBOARD.store(sequence, std::sync::atomic::Ordering::SeqCst);
-            return sequence;
-        }
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_owned()));
-        0
+        let _ = &cx;
+        let sequence = windows_clipboard::copy(text)?;
+        PENDING_CLIPBOARD.store(sequence, std::sync::atomic::Ordering::SeqCst);
+        Some(sequence)
     }
     #[cfg(not(windows))]
     {
@@ -1530,14 +1692,17 @@ pub fn copy_secret(text: &str, cx: &mut gpui::App) -> u32 {
         }
         // With the hint clipboard managers honour where the session allows it; else as plain text.
         #[cfg(not(target_os = "macos"))]
-        if !linux_clipboard::copy(text) {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_owned()));
+        {
+            WIPE_WAITS.store(false, std::sync::atomic::Ordering::SeqCst);
+            if !linux_clipboard::copy(text) {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_owned()));
+            }
         }
         let token = NEXT_COPY.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         if let Ok(mut pending) = PENDING_COPY.lock() {
             *pending = Some((token, copy_digest(text)));
         }
-        token
+        Some(token)
     }
 }
 
@@ -1554,12 +1719,48 @@ static NEXT_COPY: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::n
 #[cfg(not(windows))]
 fn copy_digest(text: &str) -> [u8; 32] {
     use sha2::{Digest, Sha256};
+    // Read back from Wayland, line breaks come without the CR.
+    let text = zeroize::Zeroizing::new(text.replace("\r\n", "\n"));
     Sha256::digest(text.as_bytes()).into()
+}
+
+/// A wipe came due while Wayland let us neither read nor write the clipboard ([`retry_clipboard_wipe`]).
+#[cfg(all(unix, not(target_os = "macos")))]
+static WIPE_WAITS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Wayland gives the clipboard only to a focused window. The copy stays pending until one of ours is.
+#[cfg(not(windows))]
+fn must_wait(cx: &gpui::App) -> bool {
+    #[cfg(not(target_os = "macos"))]
+    {
+        let waits = std::env::var_os("WAYLAND_DISPLAY").is_some() && cx.active_window().is_none() && !linux_clipboard::serving();
+        WIPE_WAITS.store(waits, std::sync::atomic::Ordering::SeqCst);
+        waits
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = cx;
+        false
+    }
+}
+
+/// A Keycove window got the focus: does the wipe that had to wait.
+pub fn retry_clipboard_wipe(cx: &mut gpui::App) {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    if WIPE_WAITS.load(std::sync::atomic::Ordering::SeqCst) {
+        clear_pending_clipboard(cx);
+    }
+    let _ = cx;
 }
 
 /// Empties the clipboard if it still holds the copy `digest` was made from.
 #[cfg(not(windows))]
 fn clear_if_holds(digest: [u8; 32], cx: &mut gpui::App) -> bool {
+    // Our own wl-copy serves it: ending that empties the clipboard, focused or not.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    if let Some(held) = linux_clipboard::stop_serving() {
+        return held;
+    }
     let current = cx.read_from_clipboard().and_then(|item| item.text());
     let holds = current.as_deref().is_some_and(|text| copy_digest(text) == digest);
     if let Some(mut text) = current {
@@ -1575,13 +1776,41 @@ fn clear_if_holds(digest: [u8; 32], cx: &mut gpui::App) -> bool {
     true
 }
 
+/// The copy stays pending while another program holds the clipboard, and is tried again.
+#[cfg(windows)]
+fn wipe_windows(token: u32, cx: &mut gpui::App) -> bool {
+    use std::sync::atomic::Ordering;
+    const TRIES: u32 = 60;
+    let done = move |cleared: Option<bool>| {
+        if cleared.is_some() {
+            let _ = PENDING_CLIPBOARD.compare_exchange(token, 0, Ordering::SeqCst, Ordering::SeqCst);
+        }
+        cleared
+    };
+    if let Some(cleared) = done(windows_clipboard::clear_if(token)) {
+        return cleared;
+    }
+    cx.spawn(async move |cx| {
+        for _ in 0..TRIES {
+            cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+            if PENDING_CLIPBOARD.load(Ordering::SeqCst) != token || done(windows_clipboard::clear_if(token)).is_some() {
+                break;
+            }
+        }
+    })
+    .detach();
+    false
+}
+
 /// Empties the clipboard if it still holds our copy. Returns whether it did.
 pub fn clear_clipboard_if_unchanged(token: u32, cx: &mut gpui::App) -> bool {
     #[cfg(windows)]
     if token != 0 {
-        use std::sync::atomic::Ordering;
-        let _ = PENDING_CLIPBOARD.compare_exchange(token, 0, Ordering::SeqCst, Ordering::SeqCst);
-        return windows_clipboard::clear_if(token);
+        return wipe_windows(token, cx);
+    }
+    #[cfg(not(windows))]
+    if PENDING_COPY.lock().is_ok_and(|pending| pending.is_some_and(|(kept, _)| kept == token)) && must_wait(cx) {
+        return false;
     }
     #[cfg(not(windows))]
     {
@@ -1607,11 +1836,14 @@ pub fn clear_clipboard_if_unchanged(token: u32, cx: &mut gpui::App) -> bool {
 pub fn clear_pending_clipboard(cx: &mut gpui::App) -> bool {
     #[cfg(windows)]
     {
-        let _ = cx;
-        let token = PENDING_CLIPBOARD.swap(0, std::sync::atomic::Ordering::SeqCst);
+        let token = PENDING_CLIPBOARD.load(std::sync::atomic::Ordering::SeqCst);
         if token != 0 {
-            return windows_clipboard::clear_if(token);
+            return wipe_windows(token, cx);
         }
+    }
+    #[cfg(not(windows))]
+    if PENDING_COPY.lock().is_ok_and(|pending| pending.is_some()) && must_wait(cx) {
+        return false;
     }
     #[cfg(not(windows))]
     {
@@ -1624,9 +1856,9 @@ pub fn clear_pending_clipboard(cx: &mut gpui::App) -> bool {
 }
 
 /// The clipboard with `x-kde-passwordManagerHint: secret`, which Klipper and other clipboard
-/// managers take as "keep out of the history". GPUI can't add a type, so: `wl-copy --sensitive`
-/// (wl-clipboard 2.3+) on Wayland, and a selection owner of our own on X11. Reading and clearing
-/// stay with GPUI; taking the clipboard back ends either.
+/// managers take as "keep out of the history". GPUI can't add a type, so: `wl-copy` on Wayland
+/// (`--sensitive` from wl-clipboard 2.3), kept as a child so ending it wipes the clipboard, and a
+/// selection owner of our own on X11, which GPUI reads and clears.
 #[cfg(all(unix, not(target_os = "macos")))]
 mod linux_clipboard {
     use std::io::Write;
@@ -1657,19 +1889,45 @@ mod linux_clipboard {
         })
     }
 
+    /// The wl-copy that serves our last copy. It ends by itself once something else is copied.
+    static SERVING: std::sync::Mutex<Option<std::process::Child>> = std::sync::Mutex::new(None);
+
     fn wayland(text: &str) -> bool {
-        if !sensitive_wl_copy() {
-            return false;
+        let mut command = Command::new("wl-copy");
+        command.arg("--foreground");
+        if sensitive_wl_copy() {
+            command.arg("--sensitive");
         }
-        let Ok(mut child) =
-            Command::new("wl-copy").arg("--sensitive").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
-        else {
+        let Ok(mut child) = command.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() else {
             return false;
         };
         let written = child.stdin.take().is_some_and(|mut stdin| stdin.write_all(text.as_bytes()).is_ok());
-        // It serves the clipboard from a forked copy; this one returns once it has the text.
-        let done = child.wait().is_ok_and(|status| status.success());
-        written && done
+        // One that can't reach the clipboard ends right away.
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        if !written || !matches!(child.try_wait(), Ok(None)) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return false;
+        }
+        let before = SERVING.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).replace(child);
+        if let Some(mut before) = before {
+            let _ = before.kill();
+            let _ = before.wait();
+        }
+        true
+    }
+
+    pub fn serving() -> bool {
+        SERVING.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).is_some()
+    }
+
+    /// `None` when the last copy wasn't served by wl-copy, else whether it was still on the clipboard.
+    pub fn stop_serving() -> Option<bool> {
+        let mut child = SERVING.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take()?;
+        let held = matches!(child.try_wait(), Ok(None));
+        let _ = child.kill();
+        let _ = child.wait();
+        Some(held)
     }
 
     #[cfg(target_os = "linux")]
@@ -1780,7 +2038,8 @@ mod mac_pasteboard {
         // SAFETY: AppKit calls on the main thread; every object is autoreleased or owned by AppKit.
         unsafe {
             let board: *mut Object = msg_send![class!(NSPasteboard), generalPasteboard];
-            let _: isize = msg_send![board, clearContents];
+            // NSPasteboardContentsCurrentHostOnly: not to other devices through Universal Clipboard.
+            let _: isize = msg_send![board, prepareForNewContentsWithOptions: 1usize];
             let _: BOOL = msg_send![board, setString: ns_string(text) forType: ns_string("public.utf8-plain-text")];
             // Clipboard managers skip concealed and transient items instead of keeping them.
             for marker in ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"] {
@@ -1893,8 +2152,9 @@ mod windows_clipboard {
         result
     }
 
-    /// Empties the clipboard if its sequence is still `sequence`. Retries if another app holds it.
-    pub fn clear_if(sequence: u32) -> bool {
+    /// Empties the clipboard if its sequence is still `sequence`, and says whether it was. `None`: another
+    /// app held it all along.
+    pub fn clear_if(sequence: u32) -> Option<bool> {
         for attempt in 0..5 {
             if attempt > 0 {
                 std::thread::sleep(std::time::Duration::from_millis(20));
@@ -1902,7 +2162,7 @@ mod windows_clipboard {
             // SAFETY: plain clipboard calls on this thread; the clipboard is closed again.
             unsafe {
                 if GetClipboardSequenceNumber() != sequence {
-                    return false;
+                    return Some(false);
                 }
                 if OpenClipboard(HWND::default()).is_err() {
                     continue;
@@ -1910,10 +2170,10 @@ mod windows_clipboard {
                 // Rechecked while the clipboard is held.
                 let cleared = GetClipboardSequenceNumber() == sequence && EmptyClipboard().is_ok();
                 let _ = CloseClipboard();
-                return cleared;
+                return Some(cleared);
             }
         }
-        false
+        None
     }
 }
 

@@ -7,12 +7,14 @@
 use keycove_i18n::{t, tr};
 use super::VaultView;
 use super::bridge_api::TotpTarget;
+use crate::settled::Settled;
 use crate::theme::{self, accent, accent_text, DANGER, DIM, LINE, LINE_STRONG, MUTE, TEXT, WARN, icon, primary_button, px};
 use gpui::prelude::*;
 use gpui::{AnyElement, Bounds, Context, Entity, FontWeight, MouseButton, SharedString, Subscription, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowControlArea, WindowOptions, div, point, rgba, size};
 use crate::theme::rgb;
 use gpui_component::input::{Input, InputState};
-use keycove_core::model::{BackupCode, host_of, registrable_domain, site_name};
+use keycove_core::matching::{Place, placement};
+use keycove_core::model::{BackupCode, host_of, site_name};
 use keycove_core::{ItemId, SecretString};
 use keycove_core::totp::{Totp, group_code, unix_seconds};
 use std::time::{Duration, Instant};
@@ -33,6 +35,8 @@ pub(super) struct TotpOffer {
     totp: Option<Totp>,
     /// Backup codes only, for this item (title) that just got the site's key.
     codes_for: Option<(ItemId, String)>,
+    /// Asks whether this code (title), saved without an address, belongs to the site.
+    belongs: Option<(ItemId, String)>,
     codes: Entity<InputState>,
     label: Option<SharedString>,
     targets: Vec<TotpTarget>,
@@ -41,29 +45,46 @@ pub(super) struct TotpOffer {
     copied: Option<Instant>,
     vault: WeakEntity<VaultView>,
     error: Option<SharedString>,
+    settled: Settled,
+    /// `codes_for` already has codes; these take their place.
+    replaces_codes: bool,
     _subscriptions: Vec<Subscription>,
 }
 
 struct Draft {
+    replaces_codes: bool,
     url: String,
     icon: Option<String>,
     totp: Option<Totp>,
     codes_for: Option<(ItemId, String)>,
+    belongs: Option<(ItemId, String)>,
     label: Option<SharedString>,
     targets: Vec<TotpTarget>,
     chosen: Option<ItemId>,
 }
 
+/// Scheme and host: codes only join what came from the same place, not a sibling subdomain.
+pub(super) fn origin(url: &str) -> String {
+    format!("{}://{}", url.split("://").next().unwrap_or_default(), host_of(url))
+}
+
 impl TotpOffer {
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.settled.ready() {
+            return;
+        }
         let codes = self.codes.read(cx).value();
         let codes = Some(codes.trim()).filter(|codes| !codes.is_empty()).map(SecretString::new);
         let url = self.url.clone();
-        let saved = if let Some((id, _)) = self.codes_for {
+        let saved = if let Some((id, _)) = self.belongs {
+            self.vault
+                .update(cx, |vault, cx| vault.keep_code_site(id, &url, cx))
+                .unwrap_or_else(|_| Err(t("Keycove is locked").into()))
+        } else if let Some((id, _)) = self.codes_for {
             match codes {
                 Some(codes) => self
                     .vault
-                    .update(cx, |vault, cx| vault.save_backup_codes(id, codes, cx))
+                    .update(cx, |vault, cx| vault.save_backup_codes(id, Some(&url), codes, cx))
                     .unwrap_or_else(|_| Err(t("Keycove is locked").into())),
                 None => Err(t("Paste backup codes").into()),
             }
@@ -89,10 +110,8 @@ impl TotpOffer {
         let Some(code) = self.totp.as_ref().and_then(|totp| totp.code_now().ok()) else {
             return;
         };
-        let _ = self.vault.update(cx, |vault, cx| {
-            vault.copy_and_clear(&code, cx);
-        });
-        self.copied = Some(Instant::now());
+        let copied = self.vault.update(cx, |vault, cx| vault.copy_and_clear(&code, cx).is_some()).unwrap_or(false);
+        self.copied = copied.then(Instant::now);
         cx.notify();
     }
 
@@ -208,6 +227,7 @@ impl TotpOffer {
 
 impl Render for TotpOffer {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.settled.drawn(0);
         // Everything but the close button drags the window.
         let titlebar = div()
             .h(px(36.))
@@ -245,7 +265,8 @@ impl Render for TotpOffer {
                     .on_click(|_, window, _| window.remove_window()),
             );
 
-        let codes_only = self.codes_for.is_some();
+        let asks_site = self.belongs.is_some();
+        let codes_only = self.codes_for.is_some() || asks_site;
         let codes = div()
             .flex()
             .flex_col()
@@ -254,11 +275,24 @@ impl Render for TotpOffer {
             .child(Input::new(&self.codes).h(px(CODES_HEIGHT)).font_family(theme::MONO).text_size(px(12.5)));
         let targets: Vec<(ItemId, String, String, bool)> =
             self.targets.iter().map(|target| (target.id, target.title.clone(), target.username.clone(), target.replaces)).collect();
-        let destination = if let Some((_, title)) = &self.codes_for {
+        let destination = if let Some((_, title)) = &self.belongs {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .text_size(px(12.))
+                .text_color(rgb(DIM))
+                .child(theme::well().px(px(12.)).py(px(9.)).font_family(theme::MONO).text_size(px(13.)).text_color(rgb(TEXT)).child(self.host.clone()))
+                .child(tr!("“{title}” has no address, only a name like this site’s, and any site can have that name. If the address above is the right one, Keycove saves it to the code and doesn’t ask again.", title))
+                .into_any_element()
+        } else if let Some((_, title)) = &self.codes_for {
             div()
                 .text_size(px(12.))
                 .text_color(rgb(MUTE))
                 .child(tr!("Save these codes separately from your notes in “{title}”, where you just added two-step verification.", title))
+                .when(self.replaces_codes, |text| {
+                    text.child(div().pt(px(4.)).text_color(rgb(WARN)).child(t("It already has backup codes. These replace them.")))
+                })
                 .into_any_element()
         } else if targets.is_empty() {
             div()
@@ -311,7 +345,9 @@ impl Render for TotpOffer {
                     .child(
                         div()
                             .min_w_0()
-                            .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(if codes_only {
+                            .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(if asks_site {
+                                t("Use this code here?")
+                            } else if codes_only {
                                 t("Add backup codes?")
                             } else {
                                 t("Add two-step verification?")
@@ -330,7 +366,7 @@ impl Render for TotpOffer {
             )
             .when(!codes_only, |body| body.child(self.render_code(cx)))
             .child(destination)
-            .child(codes)
+            .when(!asks_site, |body| body.child(codes))
             .children(self.error.clone().map(|error| div().text_size(px(12.)).text_color(rgb(DANGER)).child(error)))
             .child(
                 div()
@@ -345,7 +381,7 @@ impl Render for TotpOffer {
                             .on_click(|_, window, _| window.remove_window()),
                     )
                     .child(
-                        primary_button("totp-save", t("Add"))
+                        primary_button("totp-save", if asks_site { t("Allow") } else { t("Add") })
                             .flex_1()
                             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                     ),
@@ -378,7 +414,7 @@ impl VaultView {
         }
         .map(SharedString::from);
         // Codes copied before the key showed (some sites hand them out first).
-        let site = registrable_domain(&url);
+        let site = origin(&url);
         let codes = self
             .pending_backup_codes
             .take_if(|(pending, _, at)| *pending == site && at.elapsed() < CODES_WAIT)
@@ -392,9 +428,11 @@ impl VaultView {
             icon,
             totp: Some(totp),
             codes_for: None,
+            belongs: None,
             label,
             targets,
             chosen,
+            replaces_codes: false,
         };
         self.open_totp_window(draft, codes, height, cx);
     }
@@ -402,9 +440,9 @@ impl VaultView {
     /// Codes join the site's open offer, or are offered for the item that just got the site's
     /// key, or wait a while for the key to show.
     pub(super) fn receive_backup_codes(&mut self, url: &str, codes: SecretString, cx: &mut Context<Self>) {
-        let site = registrable_domain(url);
+        let site = origin(url);
         if let (Some(handle), Some(offer)) = (self.totp_offer, self.totp_offer_view.as_ref().and_then(WeakEntity::upgrade))
-            && registrable_domain(&offer.read(cx).url) == site
+            && origin(&offer.read(cx).url) == site
         {
             let input = offer.read(cx).codes.clone();
             let _ = handle.update(cx, |_, window, cx| {
@@ -422,23 +460,53 @@ impl VaultView {
             self.pending_backup_codes = Some((site, codes, Instant::now()));
             return;
         };
+        let replaces_codes =
+            self.vault.as_ref().and_then(|vault| vault.details(id).ok()).is_some_and(|details| !details.backup_codes.is_empty());
         let draft = Draft {
             url: url.to_owned(),
             icon: self.vault.as_ref().and_then(|vault| vault.entry(id)?.overview.icon().map(str::to_owned)),
             totp: None,
             codes_for: Some((id, title)),
+            belongs: None,
             label: None,
             targets: Vec::new(),
             chosen: Some(id),
+            replaces_codes,
         };
-        self.open_totp_window(draft, Some(codes), 300. + CODES_HEIGHT, cx);
+        self.open_totp_window(draft, Some(codes), if replaces_codes { 322. } else { 300. } + CODES_HEIGHT, cx);
     }
 
-    /// Stores backup codes in their own field, apart from the notes.
-    pub(super) fn save_backup_codes(&mut self, id: ItemId, codes: SecretString, cx: &mut Context<Self>) -> Result<(), String> {
+    /// A page wants the code of an item that only shares the site's name.
+    pub(super) fn ask_code_site(&mut self, url: String, id: ItemId, title: String, cx: &mut Context<Self>) {
+        let icon = self.vault.as_ref().and_then(|vault| vault.entry(id)?.overview.icon().map(str::to_owned));
+        let draft =
+            Draft { url, icon, totp: None, codes_for: None, belongs: Some((id, title)), label: None, targets: Vec::new(), chosen: Some(id), replaces_codes: false };
+        self.open_totp_window(draft, None, 300., cx);
+    }
+
+    fn keep_code_site(&mut self, id: ItemId, url: &str, cx: &mut Context<Self>) -> Result<(), String> {
+        let vault = self.vault.as_mut().ok_or(t("Keycove is locked"))?;
+        keycove_core::linking::bind_named_code(vault, id, &[url]).map_err(|error| error.to_string())?;
+        if self.selected == Some(id) {
+            self.select(Some(id), cx);
+        }
+        self.notify_toast(t("Address saved. Pick the code again in the browser."), cx);
+        cx.notify();
+        Ok(())
+    }
+
+    /// Stores backup codes in their own field, apart from the notes. `url`: the page they came from,
+    /// which the item must still belong to.
+    pub(super) fn save_backup_codes(&mut self, id: ItemId, url: Option<&str>, codes: SecretString, cx: &mut Context<Self>) -> Result<(), String> {
         let Some(vault) = self.vault.as_mut() else {
             return Err(t("Keycove is locked").into());
         };
+        let fits = |entry: &keycove_core::vault::Entry| {
+            entry.overview.active() && url.is_none_or(|url| placement(&entry.overview, url) == Some(Place::Here))
+        };
+        if !vault.entry(id).is_some_and(fits) {
+            return Err(t("This login no longer belongs to this site").into());
+        }
         let mut details = vault.details(id).map_err(|error| error.to_string())?;
         details.backup_codes = BackupCode::parse(codes.expose(), &details.backup_codes);
         if details.backup_codes.is_empty() {
@@ -499,6 +567,7 @@ impl VaultView {
             let codes_input = cx.new(|cx| {
                 let mut input = InputState::new(window, cx)
                     .multi_line(true)
+                    .on_copy(crate::platform::copy_and_wipe)
                     .placeholder(t("Optional backup codes from the site"));
                 if let Some(codes) = &codes {
                     input.set_value(codes.expose().to_owned(), window, cx);
@@ -532,6 +601,7 @@ impl VaultView {
                     icon: draft.icon,
                     totp: draft.totp,
                     codes_for: draft.codes_for,
+                    belongs: draft.belongs,
                     codes: codes_input,
                     label: draft.label,
                     targets: draft.targets,
@@ -539,6 +609,8 @@ impl VaultView {
                     copied: None,
                     vault,
                     error: None,
+                    settled: Settled::default(),
+                    replaces_codes: draft.replaces_codes,
                     _subscriptions: subscriptions,
                 }
             });

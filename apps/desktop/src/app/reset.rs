@@ -175,12 +175,15 @@ impl Keycove {
             return;
         };
         let view = view.clone();
-        self.settings = view.read(cx).settings().clone();
-        drop(view.update(cx, |view, cx| view.take_vault(cx)));
+        self.settings = view.read(cx).settings().without_places();
+        let old_key = view.update(cx, |view, cx| view.take_replaced_vault(cx)).and_then(|vault| vault.device_files_key().ok());
+        cloud::renew_connection(&store::profile_dir());
+        self.end_capture_allowance(window, cx);
         self.phase = Phase::Broken(Default::default());
         let path = store::vault_path();
         match Vault::finish_replacement(&path, vault_key) {
             Ok(vault) => {
+                reseal_device_files(old_key.as_ref(), &vault);
                 match &secret_key {
                     Some(secret_key) => {
                         if let Err(error) = store::save_secret_key(secret_key) {
@@ -223,10 +226,12 @@ impl Keycove {
             return;
         };
         let view = view.clone();
-        self.settings = view.read(cx).settings().clone();
-        let Some(mut vault) = view.update(cx, |view, cx| view.take_vault(cx)) else {
+        self.settings = view.read(cx).settings().without_places();
+        let Some(mut vault) = view.update(cx, |view, cx| view.take_replaced_vault(cx)) else {
             return;
         };
+        self.end_capture_allowance(window, cx);
+        self.lock_waits = false;
         self.phase = Phase::Working(t("Encrypting your vault again under new keys…").into());
         cx.notify();
         let secret_key = store::load_secret_key();
@@ -245,7 +250,23 @@ impl Keycove {
         .detach();
     }
 
+    /// A lock asked for while the keys were being renewed (sleep, screen lock, Ctrl+L) comes now.
     fn finish_rotation(
+        &mut self,
+        vault: UnlockedVault,
+        result: keycove_core::Result<Rotation>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let renewed = result.is_ok();
+        self.swap_in_rotation(vault, result, window, cx);
+        if std::mem::take(&mut self.lock_waits) {
+            self.renewed_unseen = renewed && matches!(self.phase, Phase::Kit { .. });
+            self.lock(window, cx);
+        }
+    }
+
+    fn swap_in_rotation(
         &mut self,
         vault: UnlockedVault,
         result: keycove_core::Result<Rotation>,
@@ -264,6 +285,7 @@ impl Keycove {
             }
         };
         let old = vault.header().vault_id;
+        let old_key = vault.device_files_key().ok();
         drop(vault);
         let path = store::vault_path();
         let renewed = match Vault::finish_replacement(&path, rotation.vault_key) {
@@ -292,7 +314,9 @@ impl Keycove {
         crate::hello::disable(crate::hello::Slot::Vault);
         crate::hello::disable(crate::hello::Slot::Section);
         let dir = store::profile_dir();
-        let connected = cloud::load(&dir).is_some();
+        cloud::renew_connection(&dir);
+        reseal_device_files(old_key.as_ref(), &renewed);
+        let connected = cloud::is_connected(&dir);
         let mut state = cloud::load_state(&dir, connected);
         state.retire(old);
         cloud::save_state(&dir, &state);
@@ -313,12 +337,21 @@ impl Keycove {
     }
 }
 
+/// The sync sign-in and the lists beside it open only with the vault's key: they move to the new one's.
+fn reseal_device_files(old: Option<&keycove_crypto::Key>, vault: &UnlockedVault) {
+    if let (Some(old), Ok(new)) = (old, vault.device_files_key()) {
+        cloud::reseal(&store::profile_dir(), old, &new);
+        store::reseal(&store::place_paths(), old, &new);
+    }
+}
+
 /// Everything device-side for the old vault except the vault file.
 fn forget_device_material() {
     store::forget_secret_key();
     crate::hello::disable(crate::hello::Slot::Vault);
     crate::hello::disable(crate::hello::Slot::Section);
     cloud::forget(&store::profile_dir());
+    crate::bridge::forget_pairings();
     crate::rollback::forget();
     crate::notify::replace(Vec::new());
 }

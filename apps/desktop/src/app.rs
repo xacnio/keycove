@@ -4,6 +4,7 @@
 //! Root view: setup, unlock, Emergency Kit and the open vault.
 
 use keycove_i18n::{t, tr};
+use crate::attempts::{self, Asked};
 use crate::secure_input::{SecureInput, SecureInputEvent};
 use crate::store::{self, Settings};
 use crate::theme::{self, DANGER, DIM, MUTE, TEXT, icon, primary_button};
@@ -69,10 +70,15 @@ pub struct Keycove {
     error: Option<SharedString>,
     settings: Settings,
     last_input: Instant,
+    /// Asked to lock while the vault was in a background task.
+    lock_waits: bool,
+    /// The keys were renewed, but the lock came before the new Secret Key was read.
+    renewed_unseen: bool,
+    /// Set up from the cloud just now: say how new the copy is.
+    joined: bool,
     pending_pair: Option<browser::PendingPair>,
     pair_serial: u64,
     /// Consecutive wrong passwords from the browser; they slow the next tries.
-    unlock_attempts: browser::Attempts,
     quick_window: Option<gpui::AnyWindowHandle>,
     /// The small window by the clock (`crate::corner`).
     corner_window: Option<gpui::AnyWindowHandle>,
@@ -110,7 +116,7 @@ impl Keycove {
         // Bound keys skip key-down listeners: catch Tab here so the new control draws its ring.
         let this = cx.entity().downgrade();
         let keys = cx.intercept_keystrokes(move |event, window, cx| {
-            this.update(cx, |this, _| this.touch()).ok();
+            this.update(cx, |this, cx| this.touch(cx)).ok();
             if event.keystroke.key != "tab" {
                 return;
             }
@@ -129,15 +135,30 @@ impl Keycove {
         let settings = store::load_settings();
         crate::motion::apply(settings.motion);
         let appearance = cx.observe_window_appearance(window, |_, window, cx| theme::follow(window, cx));
+        cx.observe_window_activation(window, |_, window, cx| {
+            if window.is_window_active() {
+                crate::platform::retry_clipboard_wipe(cx);
+            }
+        })
+        .detach();
+        cx.on_app_quit(|this, cx| {
+            if let Phase::Open(view) = &this.phase {
+                view.read(cx).remember_state();
+            }
+            async {}
+        })
+        .detach();
         let mut app = Self {
             phase: Phase::Broken(SharedString::default()),
             busy: false,
             error: None,
             settings,
             last_input: Instant::now(),
+            lock_waits: false,
+            renewed_unseen: false,
+            joined: false,
             pending_pair: None,
             pair_serial: 0,
-            unlock_attempts: browser::Attempts::default(),
             quick_window: None,
             corner_window: None,
             corner_update: false,
@@ -393,8 +414,8 @@ impl Keycove {
         if password.read(cx).is_empty() {
             return;
         }
-        if let Some(wait) = self.unlock_attempts.blocked() {
-            self.error = Some(tr!("Too many failed attempts. Try again in {seconds} {seconds|second|seconds}.", seconds = wait.as_secs() + 1).into());
+        if let Some(message) = attempts::blocked(Asked::Master) {
+            self.error = Some(message.into());
             cx.notify();
             return;
         }
@@ -445,7 +466,7 @@ impl Keycove {
                     }
                     (Err(failed), _) => {
                         if matches!(failed.error, keycove_core::Error::WrongCredentials) {
-                            this.unlock_attempts.failed();
+                            attempts::failed(Asked::Master);
                         }
                         if let Phase::Unlock { vault, password, .. } = &mut this.phase {
                             *vault = Some(*failed.vault);
@@ -533,22 +554,31 @@ impl Keycove {
 
     fn open(&mut self, vault: UnlockedVault, window: &mut Window, cx: &mut Context<Self>) {
         // Any unlock (password, Hello, setup) ends a run of failures.
-        self.unlock_attempts.succeeded();
+        attempts::succeeded(Asked::Master);
         self._subscriptions.clear();
         self.profile_switcher.close();
+        let known = store::knows_vault(vault.header().vault_id);
         store::note_vault(vault.header().vault_id);
         // Opened with the password: Hello works again until reboot.
         crate::hello::arm(crate::hello::Slot::Vault, &vault.export_vault_key(), vault.header().vault_id);
         let settings = self.settings.clone();
         // A lower sealed sequence than this device last saw means an older copy was restored.
-        let older = match crate::rollback::check(&vault) {
-            crate::rollback::Verdict::Older { was, now } => Some((was, now)),
-            crate::rollback::Verdict::Changed => Some((0, 0)),
-            crate::rollback::Verdict::Fine => None,
-        };
+        let older = crate::rollback::check(&vault, known);
+        let copy_from = std::mem::take(&mut self.joined).then(|| vault.last_change_at()).flatten();
         let view = cx.new(|cx| VaultView::new(vault, settings, window, cx));
-        if let Some((was, now)) = older {
-            view.update(cx, |view, cx| view.warn_older_vault(was, now, cx));
+        if let Some(changed_at) = copy_from {
+            let date = keycove_core::detail::date(changed_at / 1000);
+            view.update(cx, |view, cx| {
+                view.notify_toast(tr!("The newest change in this copy is from {date}. If another device has newer ones, open Keycove there and let it sync.", date), cx)
+            });
+        }
+        if let Some(notice) = older {
+            view.update(cx, |view, cx| view.warn_older_vault(notice, cx));
+        }
+        if std::mem::take(&mut self.renewed_unseen) {
+            view.update(cx, |view, cx| {
+                view.notify_toast(t("Your keys were renewed. Write down your new Secret Key: Settings › Master password shows it."), cx)
+            });
         }
         self.watch_vault(&view, window, cx);
         if std::mem::take(&mut self.renewals_asked) {
@@ -569,8 +599,9 @@ impl Keycove {
     }
 
     pub fn lock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // The vault is in a background task; it comes back open or as it was.
+        // The vault is in a background task; the lock comes when it is back.
         if matches!(self.phase, Phase::Working(_)) {
+            self.lock_waits = true;
             return;
         }
         // Copied secrets don't outlive the vault on the clipboard.
@@ -580,7 +611,7 @@ impl Keycove {
         let vault = match std::mem::replace(&mut self.phase, Phase::Broken(SharedString::default()))
         {
             Phase::Open(view) => {
-                self.settings = view.read(cx).settings().clone();
+                self.settings = view.read(cx).settings().without_places();
                 view.update(cx, |view, cx| view.take_vault(cx)).map(|vault| {
                     crate::rollback::remember(&vault);
                     vault.lock()
@@ -597,10 +628,7 @@ impl Keycove {
         };
         // macOS keeps published sites and usernames until replaced; unlocking publishes them again.
         crate::identity_store::replace(Vec::new());
-        // Block screen capture again; "until lock" allowances end here.
-        crate::capture::lock();
-        crate::platform::apply_capture_protection(window);
-        crate::capture::reapply(cx);
+        self.end_capture_allowance(window, cx);
         self.show_unlock(vault, window, cx);
         self.sync_tray();
         // Locked in the tray: the vault's memory was just freed.
@@ -608,6 +636,13 @@ impl Keycove {
             self.trim_soon(window, cx);
         }
         cx.notify();
+    }
+
+    /// Blocks screen capture again; "until lock" allowances end here.
+    fn end_capture_allowance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        crate::capture::lock();
+        crate::platform::apply_capture_protection(window);
+        crate::capture::reapply(cx);
     }
 
     /// TOTP codes, reveal timeouts and the idle lock.
@@ -634,17 +669,22 @@ impl Keycove {
                             this.trim_soon(window, cx);
                         }
                     }
-                    if let Phase::Open(view) = &this.phase {
-                        // `keycove_core::lock` rules; on desktop only idle and system lock count.
-                        let policy = view.update(cx, |view, cx| {
+                    // `keycove_core::lock` rules; on desktop only idle and system lock count.
+                    let policy_of = |settings: &Settings| lock::Policy {
+                        idle_minutes: settings.auto_lock_minutes,
+                        leave_seconds: keycove_core::settings::LOCK_ON_LEAVE_NEVER,
+                        with_screen: settings.lock_with_system,
+                    };
+                    let policy = match &this.phase {
+                        Phase::Open(view) => Some(view.update(cx, |view, cx| {
                             view.tick(cx);
-                            let settings = view.settings();
-                            lock::Policy {
-                                idle_minutes: settings.auto_lock_minutes,
-                                leave_seconds: keycove_core::settings::LOCK_ON_LEAVE_NEVER,
-                                with_screen: settings.lock_with_system,
-                            }
-                        });
+                            policy_of(view.settings())
+                        })),
+                        // The vault is open behind these too.
+                        Phase::Kit { vault: Some(_), .. } | Phase::Working(_) => Some(policy_of(&this.settings)),
+                        _ => None,
+                    };
+                    if let Some(policy) = policy {
                         let idle = policy.should_lock(lock::Event::Idle(this.last_input.elapsed()));
                         let system = (slept || crate::platform::session_locked()) && policy.should_lock(lock::Event::SystemLock);
                         if idle || system {
@@ -659,8 +699,11 @@ impl Keycove {
         })
         .detach();
     }
-    fn touch(&mut self) {
+    fn touch(&mut self, cx: &mut Context<Self>) {
         self.last_input = Instant::now();
+        if let Phase::Open(view) = &self.phase {
+            view.update(cx, |view, cx| view.section_used(cx));
+        }
     }
 }
 
@@ -751,19 +794,19 @@ impl Render for Keycove {
             .font_family("Geist")
             .text_size(px(13.))
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                this.touch();
+                this.touch(cx);
                 let modifiers = event.keystroke.modifiers;
                 if (modifiers.control || modifiers.platform) && event.keystroke.key == "l" {
                     this.lock(window, cx);
                 }
             }))
-            .capture_any_mouse_down(cx.listener(|this, _, window, _| {
-                this.touch();
+            .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+                this.touch(cx);
                 if theme::set_keyboard_focus(false) {
                     window.refresh();
                 }
             }))
-            .on_mouse_move(cx.listener(|this, _, _, _| this.touch()))
+            .on_mouse_move(cx.listener(|this, _, _, cx| this.touch(cx)))
             .child(theme::wallpaper_layer(cx))
             .when(locked, |root| root.child(lock_screen::backdrop()))
             .child(bar)
@@ -902,7 +945,7 @@ impl Keycove {
                             .text_size(px(12.))
                             .text_color(rgb(DIM))
                             .child(icon(crate::hello::GLYPH, DIM, 14.))
-                            .child(div().flex_1().min_w_0().whitespace_normal().child(crate::hello::say(t("Your computer restarted. Unlock once with your master password to use Windows Hello again.")))),
+                            .child(div().flex_1().min_w_0().whitespace_normal().child(crate::hello::say(t(crate::hello::NEEDS_PASSWORD)))),
                     )
                 })
                 .child(
@@ -992,13 +1035,8 @@ impl Keycove {
                         .on_click(cx.listener(|this, _, _, cx| {
                             if let Phase::Kit { secret_key, .. } = &this.phase {
                                 let text = secret_key.to_display();
-                                let token = crate::platform::copy_secret(&text, cx);
-                                let seconds = this.settings.clipboard_seconds;
-                                cx.spawn(async move |_, cx| {
-                                    cx.background_executor().timer(Duration::from_secs(u64::from(seconds))).await;
-                                    let _ = cx.update(|cx| crate::platform::clear_clipboard_if_unchanged(token, cx));
-                                })
-                                .detach();
+                                crate::platform::set_clipboard_seconds(this.settings.clipboard_seconds);
+                                crate::platform::copy_and_wipe(&text, cx);
                             }
                         })),
                 )

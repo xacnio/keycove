@@ -5,6 +5,7 @@
 
 use keycove_i18n::{t, tr};
 use super::{Keycove, Phase, centered};
+use crate::attempts::{self, Asked};
 use crate::bridge::{self, Incoming};
 use crate::theme::{self, accent_text, DIM, MONO, MUTE, icon, primary_button};
 use futures::StreamExt;
@@ -25,66 +26,6 @@ pub(super) struct PendingPair {
     code: SharedString,
     reply: oneshot::Sender<Response>,
     serial: u64,
-}
-
-/// Failed master passwords from the unlock screen, the browser and the quick window. After a few
-/// free tries each wait doubles, up to 15 minutes. Kept per profile in a file sealed with the device
-/// key, so restarting the app doesn't start over.
-#[derive(Default)]
-pub(super) struct Attempts;
-
-const FREE_TRIES: u32 = 3;
-const FIRST_WAIT: Duration = Duration::from_secs(30);
-const LONGEST_WAIT: Duration = Duration::from_secs(15 * 60);
-const ATTEMPTS_MAGIC: &[u8] = b"KCUA1";
-
-impl Attempts {
-    fn path() -> std::path::PathBuf {
-        store::profile_dir().join("unlock-attempts.sealed")
-    }
-
-    /// Failures and the end of the wait (Unix ms). A file that doesn't open counts as used-up free tries.
-    fn read() -> (u32, i64) {
-        let Ok(sealed) = std::fs::read(Self::path()) else {
-            return (0, 0);
-        };
-        let plain = crate::platform::unprotect(&sealed).ok();
-        let body = plain.as_ref().and_then(|plain| plain.expose().strip_prefix(ATTEMPTS_MAGIC));
-        match body {
-            Some(body) if body.len() == 12 => (
-                u32::from_le_bytes(body[..4].try_into().unwrap_or_default()),
-                i64::from_le_bytes(body[4..].try_into().unwrap_or_default()),
-            ),
-            _ => (FREE_TRIES, 0),
-        }
-    }
-
-    pub(super) fn blocked(&self) -> Option<Duration> {
-        let (_, until) = Self::read();
-        let left = until.saturating_sub(keycove_core::now_ms());
-        // A clock turned back can't stretch a wait past the longest one.
-        (left > 0).then(|| Duration::from_millis(left as u64).min(LONGEST_WAIT))
-    }
-
-    pub(super) fn failed(&mut self) {
-        let (failures, mut until) = Self::read();
-        let failures = failures.saturating_add(1);
-        if failures >= FREE_TRIES {
-            let doublings = (failures - FREE_TRIES).min(8);
-            let wait = (FIRST_WAIT * 2u32.pow(doublings)).min(LONGEST_WAIT);
-            until = keycove_core::now_ms() + wait.as_millis() as i64;
-        }
-        let mut plain = ATTEMPTS_MAGIC.to_vec();
-        plain.extend_from_slice(&failures.to_le_bytes());
-        plain.extend_from_slice(&until.to_le_bytes());
-        if let Ok(sealed) = crate::platform::protect(&plain) {
-            let _ = store::write_private(&Self::path(), &sealed);
-        }
-    }
-
-    pub(super) fn succeeded(&mut self) {
-        let _ = std::fs::remove_file(Self::path());
-    }
 }
 
 const PAIR_TIMEOUT: Duration = Duration::from_secs(120);
@@ -246,8 +187,8 @@ impl Keycove {
             let _ = reply.send(Response::Ok);
             return;
         }
-        if let Some(wait) = self.unlock_attempts.blocked() {
-            return refuse(reply, ErrorCode::TryLater, tr!("Too many failed attempts. Try again in {seconds} {seconds|second|seconds}.", seconds = wait.as_secs() + 1));
+        if let Some(message) = attempts::blocked(Asked::Master) {
+            return refuse(reply, ErrorCode::TryLater, message);
         }
         if password.is_empty() || password.len() > 1024 {
             return refuse(reply, ErrorCode::BadRequest, t("Enter your master password.").into());
@@ -285,7 +226,7 @@ impl Keycove {
                             *vault = Some(*failed.vault);
                         }
                         if wrong {
-                            this.unlock_attempts.failed();
+                            attempts::failed(Asked::Master);
                             Response::error(ErrorCode::WrongPassword, t("Incorrect master password."))
                         } else {
                             Response::error(ErrorCode::Failed, failed.error.to_string())

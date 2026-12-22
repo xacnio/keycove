@@ -39,6 +39,7 @@ impl Editor {
         let value = cx.new(|cx| {
             let state = InputState::new(window, cx);
             let state = if kind.multiline() { state.auto_grow(2, 12) } else { state.masked(kind.hidden()) };
+            let state = if kind.hidden() { state.on_copy(crate::platform::copy_and_wipe) } else { state };
             let mut state = state.placeholder(placeholder(kind));
             if let Some(field) = field {
                 state.set_value(field.value.clone(), window, cx);

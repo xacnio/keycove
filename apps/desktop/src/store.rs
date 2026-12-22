@@ -7,7 +7,7 @@
 use keycove_core::VaultId;
 use keycove_core::profiles::{self, Profiles};
 use keycove_core::settings as core_settings;
-use keycove_crypto::AccountSecretKey;
+use keycove_crypto::{AccountSecretKey, Key, SecretBytes};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -61,10 +61,23 @@ pub fn profile_dir() -> PathBuf {
     dir
 }
 
+/// Whether this profile opened this vault before. Ask before [`note_vault`].
+pub fn knows_vault(vault: VaultId) -> bool {
+    profiles().get(&active_profile()).is_some_and(|profile| profile.vault_id.as_deref() == Some(vault.to_string().as_str()))
+}
+
+/// The profile's vault was reset or replaced on purpose; the next one is new to it.
+pub fn forget_vault() {
+    let id = active_profile();
+    if profiles().get(&id).is_some_and(|profile| profile.vault_id.is_some()) {
+        let _ = change_profiles(|profiles| Ok(profiles.set_vault_id(&id, None)));
+    }
+}
+
 /// Records the vault id on its profile so sync can tell this device's vaults from a stranger's.
 pub fn note_vault(vault: VaultId) {
     let id = active_profile();
-    if profiles().get(&id).is_some_and(|profile| profile.vault_id.as_deref() == Some(vault.to_string().as_str())) {
+    if knows_vault(vault) {
         return;
     }
     let _ = change_profiles(|profiles| Ok(profiles.set_vault_id(&id, Some(vault.to_string()))));
@@ -123,14 +136,58 @@ pub fn load_secret_key() -> Option<AccountSecretKey> {
 }
 
 pub fn write_private(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
-    let temporary = path.with_extension("tmp");
-    std::fs::write(&temporary, bytes).map_err(|error| error.to_string())?;
+    use std::io::Write;
+    // Our own new file, closed to others from the start: in a shared folder someone could have made
+    // one with a name they can guess.
+    let random: [u8; 8] = keycove_crypto::random_array().map_err(|error| error.to_string())?;
+    let temporary = path.with_file_name(format!(".keycove-{:016x}.tmp", u64::from_le_bytes(random)));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o600));
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let written = options
+        .open(&temporary)
+        .and_then(|mut file| file.write_all(bytes))
+        .and_then(|()| std::fs::rename(&temporary, path));
+    written.map_err(|error| {
+        let _ = std::fs::remove_file(&temporary);
+        error.to_string()
+    })
+}
+
+/// Inside the device seal, a second one with a key only the open vault gives
+/// (`UnlockedVault::device_files_key`): the device key alone is in reach of every program of the user.
+const VAULT_MAGIC: &[u8] = b"KCVF1";
+const VAULT_CONTEXT: &[u8] = b"keycove/v1/vault-file";
+
+pub fn protect_with(key: &Key, data: &[u8]) -> Result<Vec<u8>, String> {
+    let sealed = keycove_crypto::seal::seal(key, data, VAULT_CONTEXT).map_err(|error| error.to_string())?;
+    crate::platform::protect(&[VAULT_MAGIC, &sealed].concat())
+}
+
+/// `true`: an older version wrote it without the vault's seal, so it is due for a new one.
+pub fn unprotect_with(key: &Key, data: &[u8]) -> Result<(SecretBytes, bool), String> {
+    let plain = crate::platform::unprotect(data)?;
+    match plain.expose().strip_prefix(VAULT_MAGIC) {
+        Some(sealed) => {
+            let opened = keycove_crypto::seal::open(key, sealed, VAULT_CONTEXT).map_err(|error| error.to_string())?;
+            Ok((opened, crate::platform::is_unprotected(data)))
+        }
+        None => Ok((plain, true)),
     }
-    std::fs::rename(&temporary, path).map_err(|error| error.to_string())
+}
+
+/// The vault got new keys: what this device keeps under the old ones follows.
+pub fn reseal(paths: &[std::path::PathBuf], old: &Key, new: &Key) {
+    for path in paths {
+        let Ok(sealed) = std::fs::read(path) else {
+            continue;
+        };
+        let moved = unprotect_with(old, &sealed).and_then(|(plain, _)| protect_with(new, plain.expose()));
+        if moved.and_then(|sealed| write_private(path, &sealed)).is_err() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -212,6 +269,11 @@ pub struct Settings {
 
 impl Settings {
     /// The picked language, else the system's.
+    /// For the locked app: folded tags and the start list are the vault's.
+    pub fn without_places(&self) -> Self {
+        Self { folded_tags: Vec::new(), start_screen: String::new(), last_place: String::new(), ..self.clone() }
+    }
+
     pub fn lang(&self) -> keycove_i18n::Lang {
         keycove_i18n::Lang::from_code(&self.language).unwrap_or_else(keycove_i18n::Lang::system)
     }
@@ -284,9 +346,27 @@ fn start_screen_list(settings: &Settings) -> Vec<String> {
     vec![settings.start_screen.clone(), settings.last_place.clone()]
 }
 
-/// Saves only the start screen and last place, which change as the user navigates.
-pub fn save_start_screen(settings: &Settings) -> Result<(), String> {
-    save_sealed(&start_screen_path(), &start_screen_list(settings))
+/// Folded tags, the start screen and the last place.
+pub fn save_places(settings: &Settings, key: &Key) -> Result<(), String> {
+    save_sealed(&folded_tags_path(), &settings.folded_tags, Some(key))?;
+    save_sealed(&start_screen_path(), &start_screen_list(settings), Some(key))
+}
+
+pub fn load_places(settings: &mut Settings, key: &Key) {
+    let (folded, old_folded) = load_sealed(&folded_tags_path(), Some(key));
+    let (start, old_start) = load_sealed(&start_screen_path(), Some(key));
+    let mut start = start.into_iter();
+    settings.folded_tags = folded;
+    settings.start_screen = start.next().unwrap_or_default();
+    settings.last_place = start.next().unwrap_or_default();
+    if old_folded || old_start {
+        let _ = save_places(settings, key);
+    }
+}
+
+/// What [`reseal`] moves to a renewed vault's key.
+pub fn place_paths() -> [std::path::PathBuf; 2] {
+    [folded_tags_path(), start_screen_path()]
 }
 
 /// `settings.json` content: everything but the site list.
@@ -339,9 +419,7 @@ fn join_settings(mut app: Fields, own: Option<Fields>) -> Fields {
 pub fn save_settings(settings: &Settings) -> Result<(), String> {
     let bytes = settings_json(settings)?;
     // List first: a failure leaves it in `settings.json`.
-    save_sealed(&never_save_path(), &settings.never_save)?;
-    save_sealed(&folded_tags_path(), &settings.folded_tags)?;
-    save_start_screen(settings)?;
+    save_sealed(&never_save_path(), &settings.never_save, None)?;
     let app_file = app_dir().join("settings.json");
     if profile_tag().is_none() {
         return write_private(&app_file, &bytes);
@@ -354,23 +432,29 @@ pub fn save_settings(settings: &Settings) -> Result<(), String> {
 }
 
 /// None: no file.
-fn save_sealed(path: &std::path::Path, list: &[String]) -> Result<(), String> {
+fn save_sealed(path: &std::path::Path, list: &[String], key: Option<&Key>) -> Result<(), String> {
     if list.is_empty() {
         let _ = std::fs::remove_file(path);
         return Ok(());
     }
     let json = zeroize::Zeroizing::new(serde_json::to_vec(list).map_err(|error| error.to_string())?);
-    write_private(path, &crate::platform::protect(&json)?)
+    let sealed = match key {
+        Some(key) => protect_with(key, &json)?,
+        None => crate::platform::protect(&json)?,
+    };
+    write_private(path, &sealed)
 }
 
-fn load_sealed(path: &std::path::Path) -> Vec<String> {
+/// With `true` when it is due for a new seal ([`unprotect_with`]).
+fn load_sealed(path: &std::path::Path, key: Option<&Key>) -> (Vec<String>, bool) {
     let Ok(sealed) = std::fs::read(path) else {
-        return Vec::new();
+        return (Vec::new(), false);
     };
-    let Ok(plain) = crate::platform::unprotect(&sealed) else {
-        return Vec::new();
+    let opened = match key {
+        Some(key) => unprotect_with(key, &sealed),
+        None => crate::platform::unprotect(&sealed).map(|plain| (plain, false)),
     };
-    serde_json::from_slice(plain.expose()).unwrap_or_default()
+    opened.map_or((Vec::new(), false), |(plain, old)| (serde_json::from_slice(plain.expose()).unwrap_or_default(), old))
 }
 
 pub fn load_settings() -> Settings {
@@ -386,13 +470,9 @@ pub fn load_settings() -> Settings {
     settings.clipboard_seconds = core_settings::choose(settings.clipboard_seconds, &core_settings::CLIPBOARD_CHOICES, core_settings::CLIPBOARD_SECONDS);
     settings.reveal_seconds = core_settings::choose(settings.reveal_seconds, &core_settings::REVEAL_CHOICES, core_settings::REVEAL_SECONDS);
     settings.renewal_hour = core_settings::choose(settings.renewal_hour, &core_settings::RENEWAL_HOUR_CHOICES, core_settings::RENEWAL_HOUR);
-    settings.folded_tags = load_sealed(&folded_tags_path());
-    let mut start = load_sealed(&start_screen_path()).into_iter();
-    settings.start_screen = start.next().unwrap_or_default();
-    settings.last_place = start.next().unwrap_or_default();
     let moved = move_old_shortcut(&mut settings);
     if settings.never_save.is_empty() {
-        settings.never_save = load_sealed(&never_save_path());
+        settings.never_save = load_sealed(&never_save_path(), None).0;
         if moved {
             let _ = save_settings(&settings);
         }

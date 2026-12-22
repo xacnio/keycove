@@ -18,16 +18,17 @@ const MAGIC: &[u8] = b"KCKC1";
 const CONTEXT: &[u8] = b"keycove/v1/macos-keychain";
 
 /// Read once per run: an unknown app (each unsigned macOS build) makes the keychain prompt.
-static CACHED: std::sync::Mutex<Option<Zeroizing<[u8; Key::LEN]>>> = std::sync::Mutex::new(None);
+static CACHED: std::sync::Mutex<Option<Key>> = std::sync::Mutex::new(None);
 
 /// Created in the keychain on first use.
 fn device_key() -> Result<Key, String> {
     let mut cached = CACHED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    if cached.is_none() {
-        *cached = Some(read_device_key()?);
+    if let Some(key) = cached.as_ref() {
+        return Ok(key.try_clone());
     }
-    let mut copy = cached.as_ref().map(|bytes| **bytes).unwrap_or_default();
-    Ok(Key::from_array(&mut copy))
+    let key = Key::from_array(&mut *read_device_key()?);
+    *cached = Some(key.try_clone());
+    Ok(key)
 }
 
 fn read_device_key() -> Result<Zeroizing<[u8; Key::LEN]>, String> {
@@ -56,10 +57,12 @@ pub fn unprotect(data: &[u8]) -> Result<SecretBytes, String> {
 }
 
 /// Also bound to `bound`: opens only with the same value.
+#[cfg(any(target_os = "macos", test))]
 pub fn seal_bound(data: &[u8], bound: &[u8]) -> Result<Vec<u8>, String> {
     seal(&device_key()?, data, &[CONTEXT, b"/bound/", bound].concat()).map_err(|error| error.to_string())
 }
 
+#[cfg(any(target_os = "macos", test))]
 pub fn open_bound(data: &[u8], bound: &[u8]) -> Result<SecretBytes, String> {
     open(&device_key()?, data, &[CONTEXT, b"/bound/", bound].concat()).map_err(|error| error.to_string())
 }

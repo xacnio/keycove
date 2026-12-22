@@ -32,7 +32,7 @@ const KEY_NAME: PCWSTR = w!("Keycove-Device-v1");
 const KEY_NAME: PCWSTR = w!("Keycove-Device-v1-test");
 
 /// Unwrapped key: the TPM is asked once per run.
-static CACHED: Mutex<Option<Zeroizing<[u8; Key::LEN]>>> = Mutex::new(None);
+static CACHED: Mutex<Option<Key>> = Mutex::new(None);
 /// `Some(false)` after the TPM refused; retried next start.
 static USABLE: Mutex<Option<bool>> = Mutex::new(None);
 
@@ -177,11 +177,12 @@ fn read_device_key() -> Result<Zeroizing<[u8; Key::LEN]>, String> {
 
 fn device_key() -> Result<Key, String> {
     let mut cached = CACHED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    if cached.is_none() {
-        *cached = Some(read_device_key()?);
+    if let Some(key) = cached.as_ref() {
+        return Ok(key.try_clone());
     }
-    let mut copy = cached.as_ref().map(|bytes| **bytes).unwrap_or_default();
-    Ok(Key::from_array(&mut copy))
+    let key = Key::from_array(&mut *read_device_key()?);
+    *cached = Some(key.try_clone());
+    Ok(key)
 }
 
 /// False without a TPM, or when it refuses.

@@ -150,13 +150,13 @@ fn seed(vault: &mut UnlockedVault) {
         true,
         Some("Hesap ID: 4821-7730-1956\nAccess key: AKIAEXAMPLE7Q3Z\nKurtarma e-postası: ops@example.com"),
     );
-    login(vault, "Apple ID", "alperen@icloud.com", "idmsa.apple.com", "Apple-Pass-42!", None, false);
+    login(vault, "Apple ID", "alperen@example.com", "idmsa.apple.com", "Apple-Pass-42!", None, false);
     login(vault, "Cloudflare", "alperen@example.com", "dash.cloudflare.com", "cf_Token!2026xyz", Some("NBSWY3DPEB3W64TMMQQQ"), false);
     login(vault, "Discord", "alperen@example.com", "discord.com", "D1sc0rd!Strong#Pass", Some("OBQXG43XN5ZGIZLSMVZXG4Q"), true);
     let discord = vault.entries().iter().find(|entry| entry.overview.title == "Discord").map(|entry| entry.id);
     if let Some(id) = discord {
         use keycove_core::apps::{AppLink, Platform};
-        let link = |platform, id: &str| AppLink { platform, id: id.into(), title: String::new(), name: "Discord".into() };
+        let link = |platform, id: &str| AppLink { platform, id: id.into(), title: String::new(), name: "Discord".into(), ..AppLink::default() };
         let _ = vault.edit_overview_quietly(id, |overview| {
             overview.apps = vec![link(Platform::Windows, "Discord.exe"), link(Platform::Android, "com.discord")];
         });
@@ -211,7 +211,7 @@ fn seed(vault: &mut UnlockedVault) {
         },
     );
     // Standalone codes, for linking.
-    for (title, account, secret) in [("Apple", "alperen@icloud.com", "JBSWY3DPEHPK3PXQ"), ("Steam", "xacnio", "KRSXG5DSNFXGOIDB")] {
+    for (title, account, secret) in [("Apple", "alperen@example.com", "JBSWY3DPEHPK3PXQ"), ("Steam", "xacnio", "KRSXG5DSNFXGOIDB")] {
         let mut overview = Overview::new(ItemKind::Authenticator, title);
         overview.subtitle = account.into();
         overview.has_totp = true;

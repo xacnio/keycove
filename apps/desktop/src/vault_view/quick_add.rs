@@ -42,7 +42,7 @@ impl QuickAdd {
                                 vault.give_icon(id, icon, true, cx);
                             }
                             if saved.is_some() {
-                                vault.remember_generated(generated.as_ref(), cx);
+                                vault.remember_saved(overview.kind, generated.as_ref(), cx);
                             }
                             saved.is_some()
                         })

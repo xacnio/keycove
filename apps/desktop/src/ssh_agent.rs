@@ -11,7 +11,7 @@ use keycove_ssh::agent::{self, Request};
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 #[cfg(windows)]
 const PIPE: &str = r"\\.\pipe\openssh-ssh-agent";
@@ -29,6 +29,8 @@ pub fn address() -> Option<String> {
 #[derive(Clone, Debug)]
 pub struct Client {
     pub path: PathBuf,
+    /// It passes on requests from another computer (agent forwarding).
+    pub forwarded: bool,
 }
 
 impl Client {
@@ -80,7 +82,15 @@ pub fn connect(sender: mpsc::UnboundedSender<Incoming>) {
     }
 }
 
+/// Turned on by the person; requests of open connections are refused otherwise.
+static ON: AtomicBool = AtomicBool::new(false);
+
+pub fn is_on() -> bool {
+    ON.load(Ordering::SeqCst)
+}
+
 pub fn set_running(on: bool) {
+    ON.store(on, Ordering::SeqCst);
     let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     let was_running = status() == Status::Running;
     let Some(address) = address() else {
@@ -128,10 +138,10 @@ fn serve(name: &str, generation: u64, sender: mpsc::UnboundedSender<Incoming>) {
             Ok((connection, path)) => {
                 failures = 0;
                 let sender = sender.clone();
-                let client = Client { path };
+                let client = Client { path, forwarded: false };
                 let _ = std::thread::Builder::new()
                     .name("keycove-ssh-client".into())
-                    .spawn(move || answer(connection, client, sender));
+                    .spawn(move || answer(connection, client, generation, sender));
             }
             Err(_) if !server.owns_name() => {
                 // Our own previous server may still be releasing the name.
@@ -150,11 +160,24 @@ fn serve(name: &str, generation: u64, sender: mpsc::UnboundedSender<Incoming>) {
     }
 }
 
-fn answer(mut connection: keycove_bridge::pipe::Stream, client: Client, sender: mpsc::UnboundedSender<Incoming>) {
+fn answer(mut connection: keycove_bridge::pipe::Stream, mut client: Client, generation: u64, sender: mpsc::UnboundedSender<Incoming>) {
+    let current = || GENERATION.load(Ordering::SeqCst) == generation;
     while let Some(message) = agent::read_message(&mut connection) {
+        // Turned off since: this connection ends too.
+        if !current() {
+            return;
+        }
         let ask = match agent::parse(&message) {
             Request::List => Some(Ask::List),
             Request::Sign { key, data, flags } => Some(Ask::Sign { key, data, flags }),
+            Request::Bind { forwarded } => {
+                // Never back to false: one forwarded hop taints the connection.
+                client.forwarded |= forwarded;
+                if connection.write_all(&agent::success()).is_err() {
+                    return;
+                }
+                continue;
+            }
             Request::Other(_) => None,
         };
         let reply = match ask {
@@ -167,7 +190,7 @@ fn answer(mut connection: keycove_bridge::pipe::Stream, client: Client, sender: 
             }
             None => agent::failure(),
         };
-        if connection.write_all(&reply).is_err() {
+        if !current() || connection.write_all(&reply).is_err() {
             return;
         }
     }

@@ -6,10 +6,10 @@
 
 use keycove_i18n::{t, tr};
 use super::{Category, VaultView, settings_page::section};
+use crate::attempts::{self, Asked};
 use crate::hello::Slot;
 use crate::secure_input::{SecureInput, SecureInputEvent, Typed};
 use futures::channel::oneshot;
-use crate::store;
 use crate::theme::{self, accent_text, DANGER, DIM, MUTE, SUCCESS, TEXT, WARN, icon, primary_button, toggle};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, FontWeight, SharedString, Subscription, Window, div};
@@ -21,6 +21,8 @@ use std::time::Instant;
 
 pub(super) struct State {
     password: Entity<SecureInput>,
+    /// The section's password again, for changing it, removing the section or turning Hello on.
+    current: Entity<SecureInput>,
     new: Entity<SecureInput>,
     confirm: Entity<SecureInput>,
     busy: bool,
@@ -56,11 +58,13 @@ impl State {
             }));
             field
         };
+        let current = field(t("Current section password"), cx);
         let new = field(t("Section password (at least 8 characters)"), cx);
         let confirm = field(t("Confirm password"), cx);
         (
             Self {
                 password,
+                current,
                 new,
                 confirm,
                 busy: false,
@@ -76,7 +80,7 @@ impl State {
     }
 
     pub(super) fn clear(&mut self, cx: &mut Context<VaultView>) {
-        for field in [&self.password, &self.new, &self.confirm] {
+        for field in [&self.password, &self.current, &self.new, &self.confirm] {
             field.update(cx, |field, _| field.clear());
         }
     }
@@ -98,23 +102,31 @@ impl VaultView {
         })
     }
 
-    fn in_section(&self) -> bool {
+    fn in_section(&self, cx: &gpui::App) -> bool {
+        if self.editor.as_ref().is_some_and(|editor| editor.read(cx).kind().has_values()) {
+            return true;
+        }
         let technical = |kind: ItemKind| kind.has_values();
+        if matches!(self.category, Category::Generator | Category::Audit | Category::Emails | Category::Settings) {
+            return false;
+        }
         matches!(self.category, Category::Kind(kind) if technical(kind))
-            || self.editor.is_some()
             || self
                 .selected
                 .and_then(|id| self.vault.as_ref()?.entry(id))
                 .is_some_and(|entry| technical(entry.overview.kind))
     }
 
+    /// The person moved, clicked or typed: counts as use of the section while they are in it.
+    pub fn section_used(&mut self, cx: &gpui::App) {
+        if self.section_state() == SectionState::Open && self.in_section(cx) {
+            self.protected.used_at = Instant::now();
+        }
+    }
+
     /// Once a second: locks the section after the set idle time.
     pub(super) fn section_tick(&mut self, cx: &mut Context<Self>) {
         if self.section_state() != SectionState::Open {
-            return;
-        }
-        if self.in_section() {
-            self.protected.used_at = Instant::now();
             return;
         }
         if keycove_core::lock::section_due(self.settings.section_lock_minutes, self.protected.used_at.elapsed()) {
@@ -137,6 +149,17 @@ impl VaultView {
             self.selected = None;
             self.select_first_visible(cx);
         }
+        // Codes and addresses read from its items go too.
+        self.authenticators.clear();
+        self.live_codes.borrow_mut().clear();
+        if self.category == Category::Authenticator {
+            self.load_authenticators(cx);
+        }
+        self.emails_page.drop_list();
+        if self.category == Category::Emails {
+            self.load_emails(cx);
+        }
+        self.protected.current.update(cx, |field, _| field.clear());
         self.protected.confirm_remove = false;
         self.notify_toast(t("Protected section locked"), cx);
     }
@@ -161,8 +184,6 @@ impl VaultView {
         }
         let message = if self.protected.password.read(cx).is_empty() {
             Some(t("Enter your section password."))
-        } else if store::load_secret_key().is_none() {
-            Some(t("Secret Key not found on this device."))
         } else {
             None
         };
@@ -186,12 +207,28 @@ impl VaultView {
 
     /// `reply` set: the outcome goes there instead of under the section's own field.
     fn open_section(&mut self, typed: Typed, reply: Option<oneshot::Sender<Result<(), SharedString>>>, cx: &mut Context<Self>) {
-        let (Some(params), Some(secret_key)) = (self.vault().section_params(), store::load_secret_key()) else {
-            if let Some(reply) = reply {
-                let _ = reply.send(Err(t("Secret Key not found on this device.").into()));
+        let ready = match attempts::blocked(Asked::Section) {
+            Some(message) => Err(message.into()),
+            None => self.vault_secret_key(),
+        };
+        let secret_key = match (ready, reply.is_some()) {
+            (Ok(secret_key), _) => secret_key,
+            (Err(message), true) => {
+                if let Some(reply) = reply {
+                    let _ = reply.send(Err(message));
+                }
+                return;
             }
+            (Err(message), false) => {
+                self.protected.unlock_message = Some(message);
+                cx.notify();
+                return;
+            }
+        };
+        let Some(params) = self.vault().section_params() else {
             return;
         };
+        let cost = self.vault().new_section_cost();
         self.protected.busy = true;
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -199,17 +236,17 @@ impl VaultView {
             let derived = cx
                 .background_executor()
                 .spawn(async move {
-                    let typed_password = SectionPassword::derive(params, &typed.text, &secret_key)?;
+                    let typed_password = SectionPassword::derive_opt(params, &typed.text, secret_key.as_ref())?;
                     let old = match &typed.legacy {
-                        Some(legacy) => Some(SectionPassword::derive(params, legacy, &secret_key)?),
+                        Some(legacy) => Some(SectionPassword::derive_opt(params, legacy, secret_key.as_ref())?),
                         None => None,
                     };
                     // Ready to migrate to the typed password if the legacy reading opens it.
                     let renewed = match old {
-                        Some(_) => Some(SectionPassword::new(&typed.text, &secret_key)?),
+                        Some(_) => Some(SectionPassword::new_at(cost, &typed.text, secret_key.as_ref())?),
                         None => None,
                     };
-                    Ok::<_, Error>((typed_password, old, renewed))
+                    Ok::<_, Error>((typed_password, old, renewed, typed.text, secret_key))
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -217,22 +254,30 @@ impl VaultView {
                 let Some(vault) = this.vault.as_mut() else {
                     return;
                 };
-                let opened = derived.and_then(|(typed_password, old, renewed)| match vault.unlock_section(&typed_password) {
-                    Err(Error::WrongCredentials) if old.is_some() => {
-                        vault.unlock_section(old.as_ref().expect("checked"))?;
-                        if let Some(renewed) = renewed {
-                            let _ = vault.change_section_password(&renewed);
+                let opened = derived.and_then(|(typed_password, old, renewed, text, secret_key)| {
+                    match vault.unlock_section(&typed_password) {
+                        Err(Error::WrongCredentials) if old.is_some() => {
+                            vault.unlock_section(old.as_ref().expect("checked"))?;
+                            if let Some(renewed) = renewed {
+                                let _ = vault.change_section_password(&renewed);
+                            }
                         }
-                        Ok(())
+                        other => other?,
                     }
-                    other => other,
+                    // Items another device left under a section it had made anew.
+                    let _ = vault.rescue_section_items(&text, secret_key.as_ref());
+                    Ok(())
                 });
                 let outcome = match opened {
                     Ok(()) => {
+                        attempts::succeeded(Asked::Section);
                         this.section_opened(cx);
                         Ok(())
                     }
-                    Err(Error::WrongCredentials) => Err(SharedString::from(t("Incorrect password."))),
+                    Err(Error::WrongCredentials) => {
+                        attempts::failed(Asked::Section);
+                        Err(SharedString::from(t("Incorrect password.")))
+                    }
                     Err(error) => Err(tr!("Couldn’t open: {error}", error).into()),
                 };
                 match (reply, outcome) {
@@ -312,24 +357,32 @@ impl VaultView {
         if self.protected.busy || state == SectionState::Locked {
             return;
         }
+        let password_only = !self.vault().needs_secret_key();
         let (new, confirm) = (self.protected.new.read(cx), self.protected.confirm.read(cx));
-        if let Err(problem) = keycove_core::strength::check_new_section(new.secret().expose(), confirm.secret().expose()) {
+        if let Err(problem) = keycove_core::strength::check_new_section(new.secret().expose(), confirm.secret().expose(), password_only) {
             self.protected.settings_message = Some((problem.message().into(), false));
             cx.notify();
             return;
         }
-        let Some(secret_key) = store::load_secret_key() else {
-            self.protected.settings_message = Some((t("Secret Key not found on this device.").into(), false));
-            cx.notify();
-            return;
+        let secret_key = match self.vault_secret_key() {
+            Ok(secret_key) => secret_key,
+            Err(message) => {
+                self.protected.settings_message = Some((message, false));
+                cx.notify();
+                return;
+            }
         };
         // Must differ from the vault password, or the second lock opens with the first. Checked
         // here because `new_section_password` would derive the key on this thread.
-        if self.vault().verify_password(self.protected.new.read(cx).secret(), &secret_key).unwrap_or(false) {
+        if self.vault().verify_password_opt(self.protected.new.read(cx).secret(), secret_key.as_ref()).unwrap_or(false) {
             self.protected.settings_message = Some((keycove_core::strength::PasswordProblem::SameAsMaster.message().into(), false));
             cx.notify();
             return;
         }
+        if state == SectionState::Open && !self.current_section_password_fits(cx) {
+            return;
+        }
+        let cost = self.vault().new_section_cost();
         let password = self.protected.new.update(cx, |field, _| field.take());
         self.protected.confirm.update(cx, |field, _| field.clear());
         self.protected.busy = true;
@@ -337,7 +390,7 @@ impl VaultView {
         cx.spawn(async move |this, cx| {
             let derived = cx
                 .background_executor()
-                .spawn(async move { SectionPassword::new(&password, &secret_key) })
+                .spawn(async move { SectionPassword::new_at(cost, &password, secret_key.as_ref()) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.protected.busy = false;
@@ -355,13 +408,35 @@ impl VaultView {
                         this.notify_toast(text.clone(), cx);
                         (text.into(), true)
                     }
-                    Ok(None) => (t("Section password changed.").into(), true),
+                    Ok(None) => {
+                        // Set up again by someone who knows the new password.
+                        crate::hello::disable(Slot::Section);
+                        this.protected.hello_enabled = false;
+                        this.protected.hello_ready = false;
+                        (t("Section password changed.").into(), true)
+                    }
                     Err(error) => (tr!("Couldn’t save: {error}", error).into(), false),
                 });
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// Asks for the section's password again under its settings; says why not there.
+    fn current_section_password_fits(&mut self, cx: &mut Context<Self>) -> bool {
+        let typed = self.protected.current.update(cx, |field, _| field.take_typed());
+        let refused = if typed.text.expose().is_empty() {
+            Some(t("Enter the current section password first.").into())
+        } else {
+            self.check_section(typed).err().map(|refused| refused.message())
+        };
+        let fits = refused.is_none();
+        if let Some(message) = refused {
+            self.protected.settings_message = Some((message, false));
+        }
+        cx.notify();
+        fits
     }
 
     fn toggle_section_hello(&mut self, cx: &mut Context<Self>) {
@@ -375,6 +450,9 @@ impl VaultView {
             self.protected.hello_ready = false;
             self.protected.settings_message = Some((crate::hello::say(t("Windows Hello turned off for this section")).into(), true));
             cx.notify();
+            return;
+        }
+        if !self.current_section_password_fits(cx) {
             return;
         }
         let Some(key) = self.vault().export_section_key() else {
@@ -411,6 +489,9 @@ impl VaultView {
             return;
         }
         self.protected.confirm_remove = false;
+        if !self.current_section_password_fits(cx) {
+            return;
+        }
         let Some(vault) = self.vault.as_mut() else {
             return;
         };
@@ -646,6 +727,16 @@ impl VaultView {
                             .child(label(t("Auto-lock"), t("The section locks again after this much time without using technical items.")))
                             .child(div().flex().gap(px(5.)).children(lock_options)),
                     )
+                    .child(
+                        div()
+                            .pt(px(4.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.))
+                            .max_w(px(420.))
+                            .child(label(t("Current section password"), t("Needed for every change below.")))
+                            .child(div().w_full().flex().child(page.current.clone())),
+                    )
                     .when(self.settings_page.hello_available == Some(true), |column| {
                         column.child(
                             theme::tabbable(div().id("section-hello-toggle"))
@@ -663,6 +754,14 @@ impl VaultView {
                         )
                     })
                     .child(div().pt(px(4.)).text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child(t("Change section password")))
+                    .child(
+                        div()
+                            .max_w(px(520.))
+                            .text_size(px(11.5))
+                            .line_height(px(16.))
+                            .text_color(rgb(MUTE))
+                            .child(t("If someone else learned the old password, also renew your keys in Settings › Master password: a copy of the vault made earlier still opens with it.")),
+                    )
                     .child(fields())
                     .children(message)
                     .child(

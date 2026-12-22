@@ -324,10 +324,20 @@ impl VaultView {
         crate::motion::flipped();
         let seconds = self.settings.clipboard_seconds;
         self.generator.update(cx, |generator, _| generator.set_clipboard_seconds(seconds));
-        if let Err(error) = store::save_settings(&self.settings) {
+        crate::platform::set_clipboard_seconds(seconds);
+        let saved = store::save_settings(&self.settings).and_then(|()| self.save_places());
+        if let Err(error) = saved {
             self.notify_toast(tr!("Couldn’t save settings: {error}", error), cx);
         }
         cx.notify();
+    }
+
+    /// Folded tags and the start list, which only the open vault can read back.
+    pub(super) fn save_places(&self) -> Result<(), String> {
+        match &self.cloud.key {
+            Some(key) => store::save_places(&self.settings, key),
+            None => Ok(()),
+        }
     }
 
     /// The never-save list is the vault's (`UnlockedVault::set_never_save`), so it syncs.
@@ -627,29 +637,26 @@ impl VaultView {
             cx.notify();
             return;
         }
-        let Some(secret_key) = store::load_secret_key() else {
-            self.settings_page.password_message =
-                Some((t("Secret Key not found on this device.").into(), false));
-            cx.notify();
-            return;
-        };
         let current = self.settings_page.current.update(cx, |field, _| field.take_typed());
+        let secret_key = match self.check_master(&current) {
+            Ok(secret_key) => secret_key,
+            Err(refused) => {
+                let message = if refused.wrong() { t("Incorrect current password.").into() } else { refused.message() };
+                self.settings_page.password_message = Some((message, false));
+                cx.notify();
+                return;
+            }
+        };
+        let new = self.settings_page.new.update(cx, |field, _| field.take());
         let Some(vault) = self.vault.as_mut() else {
             return;
         };
-        let result = match current.verify(vault, &secret_key) {
-            Ok(true) => {
-                let new = self.settings_page.new.update(cx, |field, _| field.take());
-                vault.change_master_password(&new, Some(&secret_key)).map(|()| true)
-            }
-            other => other,
-        };
-        self.settings_page.password_message = Some(match result {
-            Ok(true) => {
+        self.settings_page.password_message = Some(match vault.change_master_password(&new, secret_key.as_ref()) {
+            Ok(()) => {
                 self.settings_page.confirm.update(cx, |field, _| field.clear());
-                (t("Master password changed. Your Secret Key is unchanged.").into(), true)
+                let text = if password_only { t("Master password changed.") } else { t("Master password changed. Your Secret Key is unchanged.") };
+                (text.into(), true)
             }
-            Ok(false) => (t("Incorrect current password.").into(), false),
             Err(keycove_core::Error::NewPassword(problem)) => (problem.message().into(), false),
             Err(error) => (tr!("Couldn’t change password: {error}", error).into(), false),
         });
@@ -834,6 +841,13 @@ impl VaultView {
                     } else if cfg!(target_os = "macos") {
                         t("Lock the vault when you lock your Mac’s screen, another user takes it over, or it goes to sleep.")
                     } else {
+                        #[cfg(all(unix, not(target_os = "macos")))]
+                        if !crate::platform::lock_is_noticed() {
+                            t("This desktop doesn’t say when its screen is locked, so the vault locks only on sleep and after the time above.")
+                        } else {
+                            t("Lock the vault when you lock the screen or the computer goes to sleep.")
+                        }
+                        #[cfg(not(all(unix, not(target_os = "macos"))))]
                         t("Lock the vault when you lock the screen or the computer goes to sleep.")
                     },
                     vec![
@@ -1651,13 +1665,18 @@ impl VaultView {
 
     /// The vault file is older than this device last saw (see `rollback.rs`).
     fn render_older_vault(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (was, now) = self.older_vault?;
-        // (0, 0): the file's rows or its sealed record changed outside Keycove.
-        let changed = (was, now) == (0, 0);
+        use crate::rollback::Notice;
+        let notice = self.older_vault?;
         Some(section(
             "Alert",
-            if changed { t("This vault was changed outside Keycove") } else { t("This vault is older than before") },
-            if changed {
+            match notice {
+                Notice::Older { .. } => t("This vault is older than before"),
+                Notice::Changed => t("This vault was changed outside Keycove"),
+                Notice::Unknown => t("Keycove can’t tell if this vault is the latest one"),
+            },
+            if notice == Notice::Unknown {
+                t("This device’s note about the vault’s last state is missing or can’t be read. That happens when Keycove’s folder is copied from another computer, or when the system’s key store was reset. It also happens if someone put an older copy of the vault back and removed the note.")
+            } else if notice == Notice::Changed {
                 t("The vault file on this device holds items or deletions that Keycove didn’t write, or its seal was replaced. Someone may have edited the file or mixed in parts of an old copy, which can bring back a password you deleted.")
             } else {
                 t("The vault file on this device has fewer changes than the last time you opened it here. That happens when a backup is put back, or when a sync folder goes back in time. It also happens if someone swapped the file for an old copy, which can bring back a password you deleted or an old master password.")
@@ -1667,7 +1686,7 @@ impl VaultView {
                 .flex_col()
                 .gap(px(10.))
                 .max_w(px(480.))
-                .when(!changed, |body| {
+                .when_some(if let Notice::Older { was, now } = notice { Some((was, now)) } else { None }, |body, (was, now)| {
                     body.child(
                         div()
                             .text_size(px(12.))
@@ -1679,6 +1698,7 @@ impl VaultView {
                 .child(
                     div().flex().child(
                         theme::secondary_button("older-vault-ok").child(t("I know, dismiss")).on_click(cx.listener(|this, _, _, cx| {
+                            crate::rollback::dismiss();
                             this.older_vault = None;
                             cx.notify();
                         })),

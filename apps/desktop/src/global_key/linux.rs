@@ -145,10 +145,10 @@ mod portal {
         parts.join("+")
     }
 
+    /// Random: another program must not know the request's path before the portal answers.
     fn token() -> String {
-        use std::sync::atomic::{AtomicU32, Ordering};
-        static NEXT: AtomicU32 = AtomicU32::new(0);
-        format!("keycove{}_{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed))
+        let random: [u8; 16] = keycove_crypto::random_array().unwrap_or_default();
+        format!("keycove_{:032x}", u128::from_le_bytes(random))
     }
 
     fn handle_path(bus: &Connection, kind: &str, token: &str) -> String {
@@ -264,11 +264,13 @@ mod portal {
         parts.join("+")
     }
 
-    fn response(messages: &mut MessageIterator, path: &str) -> Result<(u32, HashMap<String, OwnedValue>), String> {
+    fn response(bus: &Connection, messages: &mut MessageIterator, path: &str) -> Result<(u32, HashMap<String, OwnedValue>), String> {
         for message in messages.by_ref() {
             let message = message.map_err(|error| error.to_string())?;
             let header = message.header();
-            if header.path().is_some_and(|at| at.as_str() == path) && header.member().is_some_and(|member| member.as_str() == "Response") {
+            if header.path().is_some_and(|at| at.as_str() == path) && header.member().is_some_and(|member| member.as_str() == "Response")
+                && crate::platform::sent_by(bus, &header, DESKTOP)
+            {
                 return message.body().deserialize().map_err(|error| error.to_string());
             }
         }
@@ -291,7 +293,8 @@ mod portal {
         }
         let rule = zbus::MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
-            .path_namespace(PATH)
+            .sender(DESKTOP)
+            .and_then(|rule| rule.path_namespace(PATH))
             .map_err(|error| error.to_string())?
             .build();
         let mut messages = MessageIterator::for_match_rule(rule, &bus, Some(64)).map_err(|error| error.to_string())?;
@@ -302,7 +305,7 @@ mod portal {
             eprintln!("keycove: CreateSession: {error}");
             unavailable()
         })?;
-        let (code, results) = response(&mut messages, &handle_path(&bus, "request", &request))?;
+        let (code, results) = response(&bus, &mut messages, &handle_path(&bus, "request", &request))?;
         if code != 0 {
             return Err(unavailable());
         }
@@ -333,6 +336,9 @@ mod portal {
             let (Some(path), Some(member)) = (header.path(), header.member()) else {
                 continue;
             };
+            if !crate::platform::sent_by(&bus, &header, DESKTOP) {
+                continue;
+            }
             match member.as_str() {
                 "Response" if path.as_str() == bind_path => {
                     let Ok((code, results)) = message.body().deserialize::<(u32, HashMap<String, OwnedValue>)>() else {

@@ -404,8 +404,12 @@ impl Keycove {
                             let _ = store::save_secret_key(key);
                         }
                         this.onboarding = true;
+                        this.joined = true;
                         if let Some(remote) = &remote
-                            && let Err(error) = cloud::save(&store::profile_dir(), remote.as_ref())
+                            && let Err(error) = vault
+                                .device_files_key()
+                                .map_err(|error| error.to_string())
+                                .and_then(|key| cloud::save(&store::profile_dir(), remote.as_ref(), &key))
                         {
                             this.error = Some(tr!("Couldn’t save session: {error}", error).into());
                         }

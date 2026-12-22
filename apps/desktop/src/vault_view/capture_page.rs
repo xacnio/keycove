@@ -9,7 +9,6 @@ use super::select::Choice as Pick;
 use super::settings_page::section;
 use crate::capture::{self, Choice, State as Capture};
 use crate::secure_input::{SecureInput, SecureInputEvent};
-use crate::store;
 use crate::theme::{self, DANGER, DIM, MUTE, SUCCESS, WARN, icon, primary_button};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, FontWeight, SharedString, Subscription, Window, div};
@@ -108,30 +107,16 @@ impl VaultView {
             cx.notify();
             return;
         }
-        let Some(vault) = self.vault.as_ref() else {
-            return;
-        };
-        let secret_key = store::load_secret_key();
-        if vault.needs_secret_key() && secret_key.is_none() {
-            self.capture.message = Some(t("Secret Key not found on this device.").into());
-            cx.notify();
-            return;
-        }
         let typed = self.capture.password.update(cx, |field, _| field.take_typed());
-        // Typed text, then the field's legacy key reading (see `secure_input::Typed`).
-        let verified = std::iter::once(&typed.text)
-            .chain(typed.legacy.as_ref())
-            .try_fold(false, |found, text| Ok::<_, keycove_core::Error>(found || vault.verify_password_opt(text, secret_key.as_ref())?));
-        match verified {
-            Ok(true) => self.apply_capture(choice, cx),
-            Ok(false) => {
-                self.capture.message = Some(t("Incorrect master password.").into());
+        match self.check_master(&typed) {
+            Ok(_) => self.apply_capture(choice, cx),
+            Err(refused) => {
+                self.capture.message = Some(refused.message());
                 self.capture.password.update(cx, |field, cx| {
-                    field.invalid = true;
+                    field.invalid = refused.wrong();
                     cx.notify();
                 });
             }
-            Err(error) => self.capture.message = Some(error.to_string().into()),
         }
         cx.notify();
     }

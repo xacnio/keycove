@@ -7,6 +7,7 @@
 use keycove_i18n::{t, tr};
 use super::VaultView;
 use super::bridge_api::SaveKind;
+use crate::settled::Settled;
 use crate::theme::{self, DANGER, DIM, MUTE, icon, primary_button, px};
 use gpui::prelude::*;
 use gpui::{Bounds, Context, Entity, FontWeight, MouseButton, SharedString, Subscription, Task, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowControlArea, WindowOptions, div, point, rgba, size};
@@ -29,13 +30,16 @@ struct SaveOffer {
     update: bool,
     /// No username caught (password-only page, or typed a page earlier): the user may type it.
     ask_username: bool,
-    /// What saving would do for the username typed so far. Only changes while `ask_username`.
+    /// What saving would do for the username typed so far. Fixed while `update`.
     shown: SaveKind,
     recheck: Option<Task<()>>,
     username: Entity<InputState>,
     password: Entity<InputState>,
     vault: WeakEntity<VaultView>,
     error: Option<SharedString>,
+    settled: Settled,
+    /// Bumped when the question changes.
+    question: u64,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -57,13 +61,14 @@ impl SaveOffer {
             return false;
         }
         self.shown = kind;
+        self.question += 1;
         self.error = None;
         cx.notify();
         true
     }
 
     fn typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.ask_username {
+        if self.update {
             return;
         }
         self.recheck = Some(cx.spawn_in(window, async move |this, cx| {
@@ -75,7 +80,7 @@ impl SaveOffer {
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // What is shown is what gets saved: if it changed, show that first and let the user press
         // again.
-        if self.ask_username && self.recheck(cx) {
+        if !self.settled.ready() || (!self.update && self.recheck(cx)) {
             return;
         }
         if matches!(self.shown, SaveKind::Same(_)) {
@@ -100,6 +105,9 @@ impl SaveOffer {
     }
 
     fn never(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.settled.ready() {
+            return;
+        }
         let domain = registrable_domain(&self.url);
         let _ = self.vault.update(cx, |vault, cx| {
             vault.set_never_save(&domain, true, cx);
@@ -111,6 +119,7 @@ impl SaveOffer {
 
 impl Render for SaveOffer {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.settled.drawn(self.question);
         // Everything but the close button drags the window.
         let titlebar = div()
             .h(px(36.))
@@ -152,10 +161,10 @@ impl Render for SaveOffer {
         if self.update {
             username = username.disabled(true);
         }
-        let heading: SharedString = match (&self.shown, self.ask_username) {
+        let heading: SharedString = match (&self.shown, self.update) {
             (SaveKind::Add, _) => t("Save this login?").into(),
-            (SaveKind::Update(_), false) => t("Update password?").into(),
-            (SaveKind::Update(title), true) => tr!("Update the password of “{title}”?", title).into(),
+            (SaveKind::Update(_), true) => t("Update password?").into(),
+            (SaveKind::Update(title), false) => tr!("Update the password of “{title}”?", title).into(),
             (SaveKind::Same(title), _) => tr!("“{title}” already has this password", title).into(),
         };
         let primary = match self.shown {
@@ -342,7 +351,7 @@ impl VaultView {
                 username_input.update(cx, |field, cx| field.focus(window, cx));
             }
             let password_input = cx.new(|cx| {
-                let mut input = InputState::new(window, cx).masked(true);
+                let mut input = InputState::new(window, cx).masked(true).on_copy(crate::platform::copy_and_wipe);
                 input.set_value(password.expose().to_owned(), window, cx);
                 input
             });
@@ -376,6 +385,8 @@ impl VaultView {
                     password: password_input,
                     vault,
                     error: None,
+                    settled: Settled::default(),
+                    question: 0,
                     _subscriptions: subscriptions,
                 }
             });

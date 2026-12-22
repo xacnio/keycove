@@ -96,9 +96,9 @@ pub struct PairedBrowser {
 }
 
 /// Sealed with the device key, so a program can't pair itself by writing the file, and a copy is useless
-/// on another computer.
+/// on another computer. Per profile: a browser approved for one vault gets nothing from another.
 fn paired_path() -> std::path::PathBuf {
-    crate::store::app_dir().join("browsers.sealed")
+    crate::store::profile_dir().join("browsers.sealed")
 }
 
 /// The former plain list. Not carried over: anything could have written it, so browsers pair again.
@@ -113,6 +113,10 @@ pub fn paired() -> Vec<PairedBrowser> {
     let Ok(sealed) = std::fs::read(paired_path()) else {
         return Vec::new();
     };
+    // Never written without the device key: a plain file is someone else's.
+    if crate::platform::is_unprotected(&sealed) {
+        return Vec::new();
+    }
     let Ok(plain) = crate::platform::unprotect(&sealed) else {
         return Vec::new();
     };
@@ -128,6 +132,11 @@ fn save_paired(list: &[PairedBrowser]) -> Result<(), String> {
     let mut plain = zeroize::Zeroizing::new(PAIRED_MAGIC.to_vec());
     plain.extend_from_slice(&serde_json::to_vec(list).map_err(|error| error.to_string())?);
     crate::store::write_private(&paired_path(), &crate::platform::protect(&plain)?)
+}
+
+/// The vault was removed from this computer.
+pub fn forget_pairings() {
+    let _ = std::fs::remove_file(paired_path());
 }
 
 /// Removes the plain list left by older versions.

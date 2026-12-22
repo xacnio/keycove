@@ -48,7 +48,7 @@ impl Editor {
     }
 
     fn add_window(&mut self, focus: &Focus, cx: &mut Context<Self>) {
-        let link = AppLink { platform: focus.platform, id: focus.app.clone(), title: String::new(), name: app_stem(&focus.app) };
+        let link = AppLink { platform: focus.platform, id: focus.app.clone(), title: String::new(), name: app_stem(&focus.app), ..AppLink::default() };
         if !self.apps.iter().any(|known| known.platform == link.platform && known.id.eq_ignore_ascii_case(&link.id)) {
             self.apps.push(link);
         }
@@ -105,6 +105,7 @@ impl Editor {
             id: text(&form.id),
             title: if form.platform.has_windows() { text(&form.title) } else { String::new() },
             name: text(&form.name),
+            ..AppLink::default()
         };
         if link.is_empty() {
             self.error = Some(if form.platform.has_windows() {

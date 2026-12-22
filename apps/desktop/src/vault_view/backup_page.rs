@@ -134,27 +134,11 @@ impl VaultView {
             cx.notify();
             return;
         }
-        let Some(secret_key) = store::load_secret_key() else {
-            self.backup.message = Some((t("Secret Key not found on this device.").into(), false));
+        let typed = self.backup.password.update(cx, |field, _| field.take_typed());
+        if let Err(refused) = self.check_master(&typed) {
+            self.backup.message = Some((refused.message(), false));
             cx.notify();
             return;
-        };
-        let typed = self.backup.password.update(cx, |field, _| field.take_typed());
-        let Some(vault) = self.vault.as_mut() else {
-            return;
-        };
-        match typed.verify(vault, &secret_key) {
-            Ok(true) => {}
-            Ok(false) => {
-                self.backup.message = Some((t("Incorrect master password.").into(), false));
-                cx.notify();
-                return;
-            }
-            Err(error) => {
-                self.backup.message = Some((error.to_string().into(), false));
-                cx.notify();
-                return;
-            }
         }
         let path = cx.prompt_for_new_path(&documents(), Some(&export::csv_file_name(keycove_core::now_ms(), 0)));
         cx.spawn_in(window, async move |this, cx| {

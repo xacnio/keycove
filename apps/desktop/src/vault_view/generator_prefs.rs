@@ -7,6 +7,7 @@ use keycove_i18n::{t, tr};
 use super::VaultView;
 use crate::generator_view::GeneratorEvent;
 use gpui::{Context, Window};
+use keycove_core::model::ItemKind;
 use keycove_core::SecretString;
 
 impl VaultView {
@@ -25,6 +26,13 @@ impl VaultView {
         };
         if let Ok(true) = vault.remember_generated(password.expose()) {
             self.refresh_generator(cx);
+        }
+    }
+
+    /// After a save. Not for the protected section's items: the history opens without its password.
+    pub(super) fn remember_saved(&mut self, kind: ItemKind, password: Option<&SecretString>, cx: &mut Context<Self>) {
+        if self.vault.as_ref().is_some_and(|vault| !vault.section_holds(kind)) {
+            self.remember_generated(password, cx);
         }
     }
 

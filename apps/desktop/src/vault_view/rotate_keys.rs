@@ -7,16 +7,15 @@
 use keycove_i18n::t;
 use super::settings_page::section;
 use super::{RotateRequest, VaultEvent, VaultView};
-use crate::store;
 use crate::theme::{self, DANGER, DIM, WARN, icon, primary_button};
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, div};
+use gpui::{AnyElement, Context, SharedString, div};
 use crate::theme::rgb;
 use crate::theme::px;
-use keycove_core::vault::{SectionPassword, SectionState};
+use keycove_core::vault::SectionState;
 
 impl VaultView {
-    fn rotate_message(&mut self, message: &'static str, cx: &mut Context<Self>) {
+    fn rotate_message(&mut self, message: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.settings_page.rotate_message = Some(message.into());
         cx.notify();
     }
@@ -42,40 +41,23 @@ impl VaultView {
         if has_section && self.settings_page.rotate_section.read(cx).is_empty() {
             return self.rotate_message(t("Enter your section password."), cx);
         }
-        let secret_key = store::load_secret_key();
-        if vault.needs_secret_key() && secret_key.is_none() {
-            return self.rotate_message(t("Secret Key not found on this device."), cx);
-        }
         if let Err(error) = vault.can_rotate() {
             self.settings_page.rotate_message = Some(error.to_string().into());
             cx.notify();
             return;
         }
         let typed = self.settings_page.rotate_password.update(cx, |field, _| field.take_typed());
-        let verified = match &secret_key {
-            Some(secret_key) if vault.needs_secret_key() => typed.verify(vault, secret_key),
-            _ => vault.verify_password_opt(&typed.text, None),
-        };
-        match verified {
-            Ok(true) => {}
-            Ok(false) => return self.rotate_message(t("Incorrect master password."), cx),
-            Err(error) => {
-                self.settings_page.rotate_message = Some(error.to_string().into());
-                cx.notify();
-                return;
-            }
+        if let Err(refused) = self.check_master(&typed) {
+            return self.rotate_message(refused.message(), cx);
         }
-        let section_password = match vault.section_params() {
-            Some(params) => {
-                let typed = self.settings_page.rotate_section.update(cx, |field, _| field.take());
-                let fits = SectionPassword::derive_opt(params, &typed, secret_key.as_ref())
-                    .is_ok_and(|derived| vault.section_password_fits(&derived));
-                if !fits {
-                    return self.rotate_message(t("Incorrect section password."), cx);
-                }
-                Some(typed)
+        let section_password = if has_section {
+            let typed = self.settings_page.rotate_section.update(cx, |field, _| field.take_typed());
+            match self.check_section(typed) {
+                Ok(password) => Some(password),
+                Err(refused) => return self.rotate_message(refused.message(), cx),
             }
-            None => None,
+        } else {
+            None
         };
         self.settings_page.rotate_open = false;
         self.settings_page.rotate_message = None;

@@ -32,8 +32,8 @@ pub(super) struct State {
     pub(super) account: Option<(Provider, SharedString)>,
     busy: bool,
     signing_in: Option<(Provider, Arc<AtomicBool>)>,
-    /// Signed in to another account than the one last synced with; waits for the user to confirm.
-    other_account: Option<(Provider, Box<dyn Store>)>,
+    /// Signed in, but maybe not to the user's account; gets nothing until they confirm.
+    other_account: Option<(Provider, Box<dyn Store>, cloud::AccountDoubt)>,
     /// Persisted between runs; a round works on a copy.
     sync: SyncState,
     changed_since: Option<Instant>,
@@ -44,6 +44,8 @@ pub(super) struct State {
     /// Another vault in the account; rounds pause until the user chooses.
     pub(super) conflict: Option<super::vault_conflict::Conflict>,
     dir: std::path::PathBuf,
+    /// `UnlockedVault::device_files_key`, for the sign-in and the lists kept beside it.
+    pub(super) key: Option<keycove_crypto::Key>,
     /// Attachment transfer progress; poll while `busy`.
     pub(super) progress: Arc<SyncProgress>,
     /// Final upload before lock is running; `progress` may still move.
@@ -52,9 +54,9 @@ pub(super) struct State {
 }
 
 impl State {
-    pub(super) fn load() -> Self {
+    pub(super) fn load(key: Option<keycove_crypto::Key>) -> Self {
         let dir = crate::store::profile_dir();
-        let store = cloud::load(&dir);
+        let store = key.as_ref().and_then(|key| cloud::load(&dir, key));
         Self {
             account: store.as_ref().map(|store| (store.provider(), cloud::label(store.provider(), &store.account()).into())),
             sync: cloud::load_state(&dir, store.is_some()),
@@ -68,6 +70,7 @@ impl State {
             error: None,
             conflict: None,
             dir,
+            key,
             progress: Arc::new(SyncProgress::new()),
             flushing: false,
             watching: false,
@@ -288,11 +291,11 @@ impl VaultView {
         }
         self.cloud.sync = sync;
         if store.take_session_changed() {
-            let _ = cloud::save(&self.cloud.dir, store.as_ref());
+            let _ = self.save_session(store.as_ref());
         }
         let report = RoundReport::of(result, &crate::store::sibling_vaults());
         if report.forget_account {
-            cloud::forget_pin(&self.cloud.dir);
+            cloud::doubt_pin(&self.cloud.dir);
         } else if !report.forget_session
             && cloud::load_pin(&self.cloud.dir).is_none()
             && let Some(pin) = keycove_sync::account_pin(store.as_ref())
@@ -371,13 +374,24 @@ impl VaultView {
         };
         let dir = self.cloud.dir.clone();
         let progress = self.cloud.progress.clone();
+        let connection = cloud::connection(&dir);
+        let key = self.cloud.key.as_ref().map(keycove_crypto::Key::try_clone);
         let flush = cx.background_executor().spawn(async move {
-            if prepared.send(store.as_mut(), &mut sync, &progress).is_ok() {
-                cloud::save_state(&dir, &sync);
+            let _running = cloud::FLUSH.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            if cloud::connection(&dir) != connection {
+                return;
             }
-            if store.take_session_changed() {
-                let _ = cloud::save(&dir, store.as_ref());
-            }
+            let sent = prepared.send(store.as_mut(), &mut sync, &progress).is_ok();
+            cloud::if_connected(&dir, connection, || {
+                if sent {
+                    cloud::save_state(&dir, &sync);
+                }
+                if store.take_session_changed()
+                    && let Some(key) = &key
+                {
+                    let _ = cloud::save(&dir, store.as_ref(), key);
+                }
+            });
         });
         self.cloud.flushing = true;
         self.watch_progress(cx);
@@ -473,10 +487,10 @@ impl VaultView {
             let _ = this.update(cx, |this, cx| {
                 this.cloud.signing_in = None;
                 match result {
-                    Ok(store) if cloud::is_other_account(&this.cloud.dir, store.as_ref()) => {
-                        this.cloud.other_account = Some((provider, store));
-                    }
-                    Ok(store) => this.adopt(provider, store, cx),
+                    Ok(store) => match cloud::account_doubt(&this.cloud.dir, store.as_ref()) {
+                        Some(doubt) => this.cloud.other_account = Some((provider, store, doubt)),
+                        None => this.adopt(provider, store, cx),
+                    },
                     Err(AuthError::Cancelled) => {}
                     Err(error) => this.cloud.error = Some(error.to_string().into()),
                 }
@@ -486,9 +500,15 @@ impl VaultView {
         .detach();
     }
 
+    fn save_session(&self, store: &dyn Store) -> Result<(), String> {
+        let key = self.cloud.key.as_ref().ok_or("no key")?;
+        cloud::save(&self.cloud.dir, store, key)
+    }
+
     /// Starts syncing with a store just signed in to.
     fn adopt(&mut self, provider: Provider, store: Box<dyn Store>, cx: &mut Context<Self>) {
-        if let Err(error) = cloud::save(&self.cloud.dir, store.as_ref()) {
+        cloud::renew_connection(&self.cloud.dir);
+        if let Err(error) = self.save_session(store.as_ref()) {
             self.cloud.error = Some(tr!("Couldn’t save session: {error}", error).into());
         }
         match keycove_sync::account_pin(store.as_ref()) {
@@ -497,15 +517,16 @@ impl VaultView {
         }
         self.cloud.account = Some((provider, cloud::label(provider, &store.account()).into()));
         self.cloud.store = Some(store);
-        self.cloud.sync = SyncState::default();
+        // A renewal's old copies are still to be deleted, also after signing in again.
+        self.cloud.sync = self.cloud.sync.signed_out();
         cloud::save_state(&self.cloud.dir, &self.cloud.sync);
         self.cloud.conflict = None;
         self.sync_now(cx);
     }
 
-    /// The user chose the other account after all.
+    /// The user says the account is theirs.
     fn use_other_account(&mut self, cx: &mut Context<Self>) {
-        if let Some((provider, store)) = self.cloud.other_account.take() {
+        if let Some((provider, store, _)) = self.cloud.other_account.take() {
             self.adopt(provider, store, cx);
         }
         cx.notify();
@@ -544,10 +565,20 @@ impl VaultView {
         }
         let provider = self.cloud.account.take().map(|(provider, _)| provider);
         self.cloud.error = None;
-        self.cloud.sync = SyncState::default();
+        self.cloud.sync = self.cloud.sync.signed_out();
         self.cloud.devices = 0;
+        let left = self.cloud.sync.has_retired();
+        if left {
+            cloud::save_state(&self.cloud.dir, &self.cloud.sync);
+        }
         if let Some(provider) = provider {
-            self.notify_toast(tr!("Disconnected from {provider}", provider = provider.name()), cx);
+            let provider = provider.name();
+            let text = if left {
+                tr!("Disconnected from {provider}. The copy under your old keys is still there: connect to it again to have it deleted.", provider)
+            } else {
+                tr!("Disconnected from {provider}", provider)
+            };
+            self.notify_toast(text, cx);
         }
     }
 
@@ -575,6 +606,8 @@ impl VaultView {
             let (remote, result) = cx
                 .background_executor()
                 .spawn(async move {
+                    // An upload from before the last lock would bring the copy back.
+                    drop(cloud::FLUSH.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
                     let result = engine::remove_vault(remote.as_mut(), own);
                     (remote, result)
                 })
@@ -654,7 +687,20 @@ impl VaultView {
                                 .on_click(cx.listener(|this, _, _, cx| this.disconnect(cx))),
                         ),
                 );
-        } else if let Some((provider, _)) = &state.other_account {
+        } else if let Some((provider, _, doubt)) = &state.other_account {
+            let provider = provider.name();
+            let first = *doubt == cloud::AccountDoubt::First;
+            let (title, text) = if first {
+                (
+                    tr!("Did you just sign in to {provider}?", provider),
+                    tr!("{provider} answered the sign-in, but doesn’t say whose account it is. Go on only if you finished signing in yourself in the browser just now. If its page is still waiting for you, someone may have sent you a sign-in link: cancel.", provider),
+                )
+            } else {
+                (
+                    tr!("Another {provider} account", provider),
+                    tr!("You signed in to a different {provider} account than the one this vault synced with before. If you didn’t mean to switch, someone may have sent you a sign-in link: don’t use it.", provider),
+                )
+            };
             body = body.child(
                 well()
                     .p(px(12.))
@@ -671,19 +717,16 @@ impl VaultView {
                                 div()
                                     .text_size(px(12.5))
                                     .font_weight(FontWeight::MEDIUM)
-                                    .child(tr!("Another {provider} account", provider = provider.name())),
+                                    .child(title),
                             ),
                     )
-                    .child(div().text_size(px(12.)).text_color(rgb(DIM)).child(tr!(
-                        "You signed in to a different {provider} account than the one this vault synced with before. If you didn’t mean to switch, someone may have sent you a sign-in link: don’t use it.",
-                        provider = provider.name()
-                    )))
+                    .child(div().text_size(px(12.)).text_color(rgb(DIM)).child(text))
                     .child(
                         div()
                             .flex()
                             .gap(px(8.))
                             .child(
-                                primary_button("sync-other-account", t("Use this account"))
+                                primary_button("sync-other-account", if first { t("Yes, it was me") } else { t("Use this account") })
                                     .on_click(cx.listener(|this, _, _, cx| this.use_other_account(cx))),
                             )
                             .child(

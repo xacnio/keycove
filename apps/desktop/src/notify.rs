@@ -385,7 +385,7 @@ mod imp {
     }
 
     fn listen(bus: &Connection, commands: &UnboundedSender<Command>) {
-        let rule = match zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).interface(SERVICE).and_then(|rule| rule.path(PATH)) {
+        let rule = match zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).sender(SERVICE).and_then(|rule| rule.interface(SERVICE)).and_then(|rule| rule.path(PATH)) {
             Ok(rule) => rule.build(),
             Err(_) => return,
         };
@@ -395,6 +395,16 @@ mod imp {
         for message in messages.flatten() {
             let header = message.header();
             let member = header.member().map(|member| member.as_str().to_owned());
+            if !crate::platform::sent_by(bus, &header, SERVICE) {
+                continue;
+            }
+            // Closed: a click on it can't come any more.
+            if member.as_deref() == Some("NotificationClosed") {
+                if let Ok((id, _)) = message.body().deserialize::<(u32, u32)>() {
+                    let _ = SHOWN.compare_exchange(id, 0, Ordering::Relaxed, Ordering::Relaxed);
+                }
+                continue;
+            }
             let Ok((id, value)) = message.body().deserialize::<(u32, String)>() else {
                 continue;
             };
@@ -405,6 +415,7 @@ mod imp {
                 // Sent just before the click; on Wayland only it lets the window come forward.
                 Some("ActivationToken") => gpui::set_activation_token(value),
                 Some("ActionInvoked") if value == "default" => {
+                    SHOWN.store(0, Ordering::Relaxed);
                     let _ = commands.unbounded_send(Command::Renewals);
                 }
                 _ => {}

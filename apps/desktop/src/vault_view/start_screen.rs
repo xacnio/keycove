@@ -8,7 +8,7 @@
 use super::select::Choice;
 use super::settings_page::section;
 use super::{Category, NavGroup, VaultView, nav_entries};
-use crate::{store, tag_icons};
+use crate::tag_icons;
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, SharedString, div};
 use keycove_core::organize;
@@ -137,7 +137,7 @@ impl VaultView {
             return;
         }
         self.settings.last_place = key;
-        let _ = store::save_start_screen(&self.settings);
+        let _ = self.save_places();
     }
 
     /// Follows a tag rename (`to` empty: deleted), as folded tags do.
@@ -147,7 +147,7 @@ impl VaultView {
         if start != self.settings.start_screen || last != self.settings.last_place {
             self.settings.start_screen = start;
             self.settings.last_place = last;
-            let _ = store::save_start_screen(&self.settings);
+            let _ = self.save_places();
         }
     }
 

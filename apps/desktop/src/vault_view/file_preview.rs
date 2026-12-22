@@ -59,12 +59,42 @@ pub(super) fn can_show(name: &str) -> bool {
     files::kind_of(name, &[]) != FileKind::Media
 }
 
+/// A small file can unpack to gigabytes, and pictures open by themselves.
+fn affordable(format: ImageFormat, bytes: &[u8]) -> bool {
+    use image::AnimationDecoder;
+    const MAX_PIXELS: u64 = 80_000_000;
+    let Some(room) = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()
+        .and_then(|reader| reader.into_dimensions().ok())
+        .and_then(|(width, height)| MAX_PIXELS.checked_div((u64::from(width) * u64::from(height)).max(1)))
+    else {
+        return false;
+    };
+    match format {
+        // Every frame is kept, at full size.
+        ImageFormat::Gif => image::codecs::gif::GifDecoder::new(std::io::Cursor::new(bytes))
+            .is_ok_and(|decoder| decoder.into_frames().take(room as usize + 1).filter(Result::is_ok).count() as u64 <= room && room > 0),
+        ImageFormat::Webp => room > 0 && !keycove_drive::site_icon::animated_webp(bytes),
+        _ => room > 0,
+    }
+}
+
 const UNREADABLE_PDF: &str = "This PDF can’t be read. It may be damaged or password-protected.";
 
 impl VaultView {
+    /// Decoded pictures go too: GPUI keeps them until told, past the lock.
+    pub(super) fn close_preview(&mut self, cx: &mut Context<Self>) {
+        match self.file_preview.take().map(|preview| preview.shown) {
+            Some(Shown::Picture(image)) => image.remove_asset(cx),
+            Some(Shown::Pdf(view)) => view.into_images().for_each(|image| image.remove_asset(cx)),
+            _ => {}
+        }
+    }
+
     pub(super) fn view_file(&mut self, file_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.file_preview.as_ref().is_some_and(|preview| preview.file_id == file_id) {
-            self.file_preview = None;
+            self.close_preview(cx);
             self.preview_dismissed = true;
         } else {
             self.open_preview(file_id, window, cx);
@@ -101,11 +131,14 @@ impl VaultView {
             }
         };
         let shown = match kind_of(&file.name, bytes.expose()) {
+            Kind::Picture(format) if !affordable(format, bytes.expose()) => {
+                Shown::Unsupported("This picture is too large to show here. Save it to open it.")
+            }
             Kind::Picture(format) => Shown::Picture(Arc::new(gpui::Image::from_bytes(format, bytes.expose().to_vec()))),
             Kind::Text => {
                 let (text, cut) = files::preview_text(bytes.expose());
                 let state = cx.new(|cx| {
-                    let mut state = gpui_component::input::InputState::new(window, cx).auto_grow(1, 28);
+                    let mut state = gpui_component::input::InputState::new(window, cx).auto_grow(1, 28).on_copy(crate::platform::copy_and_wipe);
                     state.set_value(text, window, cx);
                     state
                 });

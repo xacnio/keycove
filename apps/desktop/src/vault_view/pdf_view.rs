@@ -48,6 +48,10 @@ pub(super) fn render(bytes: &[u8], dark: bool) -> Option<(Vec<keycove_pdf::Page>
 }
 
 impl PdfView {
+    pub(super) fn into_images(self) -> impl Iterator<Item = Arc<gpui::Image>> {
+        self.pages.into_iter().flat_map(|page| [page.light, page.dark]).flatten()
+    }
+
     pub(super) fn new(
         rendered: Vec<keycove_pdf::Page>,
         total: usize,
@@ -269,8 +273,9 @@ impl VaultView {
 
     /// Copies through the clipboard protections without marking the item used.
     fn copy_plain(&mut self, text: &str, what: &str, cx: &mut Context<Self>) {
-        let seconds = self.copy_and_clear(text, cx);
-        self.notify_toast(tr!("{what} copied · Clipboard clears in {seconds} sec", what, seconds), cx);
+        if let Some(seconds) = self.copy_and_clear(text, cx) {
+            self.notify_toast(tr!("{what} copied · Clipboard clears in {seconds} sec", what, seconds), cx);
+        }
     }
 
     pub(super) fn render_pdf(&self, view: &PdfView, cx: &mut Context<Self>) -> AnyElement {

@@ -72,6 +72,10 @@ impl VaultView {
         rows.into_iter().take(LIMIT).map(|(_, _, row)| row).collect()
     }
 
+    pub fn quick_reason(&self, id: ItemId, focus: Option<&Focus>) -> Option<Reason> {
+        apps::score(&self.vault.as_ref()?.entry(id)?.overview, focus?).map(|(_, reason)| reason)
+    }
+
     pub fn quick_secret(&self, id: ItemId, field: QuickField) -> Result<Zeroizing<String>, String> {
         let vault = self.vault.as_ref().ok_or(t("Vault locked"))?;
         let details = vault.details(id).map_err(|error| error.to_string())?;
@@ -95,7 +99,9 @@ impl VaultView {
         let text = self.quick_secret(id, field)?;
         match field {
             QuickField::Password | QuickField::Code => {
-                self.copy_and_clear(&text, cx);
+                if self.copy_and_clear(&text, cx).is_none() {
+                    return Err(t("Couldn’t copy: another program is using the clipboard. Try again.").into());
+                }
             }
             QuickField::Username => cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_string())),
         }

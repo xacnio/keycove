@@ -22,8 +22,14 @@ use std::time::{Duration, Instant};
 
 /// Wait for an unlock or an answer.
 const WAIT: Duration = Duration::from_secs(60);
-/// How long "do not ask again" lasts per program and key.
+/// How long "do not ask again" lasts for the same program, key and purpose.
 const REMEMBER: Duration = Duration::from_secs(10 * 60);
+/// Requests waiting at once, from one program and from all.
+const MOST_PER_CLIENT: usize = 16;
+const MOST: usize = 48;
+/// A program declined this often in a row, or whose window was closed, isn't asked about for a while.
+const DECLINES: u32 = 3;
+const PAUSE: Duration = Duration::from_secs(10);
 
 pub(super) struct PendingSign {
     client: Client,
@@ -43,9 +49,48 @@ pub(super) struct State {
     queue: VecDeque<PendingSign>,
     /// Key lists waiting for the vault or section to open.
     waiting: Vec<(Client, oneshot::Sender<Vec<u8>>, Instant)>,
-    allowed: Vec<(PathBuf, Vec<u8>, Instant)>,
+    allowed: Vec<Allowed>,
+    /// For the request in front only.
     remember: bool,
     serial: u64,
+    declined: Vec<(PathBuf, u32, Instant)>,
+}
+
+impl State {
+    fn has_room(&self, client: &Client) -> bool {
+        let clients = self.queue.iter().map(|pending| &pending.client).chain(self.waiting.iter().map(|(client, _, _)| client));
+        let (mut own, mut all) = (0, 0);
+        for waiting in clients {
+            all += 1;
+            own += usize::from(waiting.path == client.path);
+        }
+        own < MOST_PER_CLIENT && all < MOST
+    }
+
+    fn paused(&mut self, client: &Client) -> bool {
+        self.declined.retain(|(_, _, at)| at.elapsed() < PAUSE);
+        self.declined.iter().any(|(path, count, _)| *path == client.path && *count >= DECLINES)
+    }
+
+    fn decline(&mut self, path: &std::path::Path, times: u32) {
+        match self.declined.iter_mut().find(|(known, _, _)| known == path) {
+            Some((_, count, at)) => (*count, *at) = (count.saturating_add(times), Instant::now()),
+            None => self.declined.push((path.to_owned(), times, Instant::now())),
+        }
+    }
+}
+
+/// Signed again without asking until then: only the same request, for the same user and server.
+struct Allowed {
+    path: PathBuf,
+    key: Vec<u8>,
+    purpose: Purpose,
+    until: Instant,
+}
+
+/// What can't be read, or comes from a server the user is on, is asked every time.
+fn can_remember(client: &Client, purpose: &Purpose) -> bool {
+    !client.forwarded && *purpose != Purpose::Unknown
 }
 
 impl Keycove {
@@ -79,6 +124,10 @@ impl Keycove {
 
     fn on_ssh(&mut self, incoming: Incoming, window: &mut Window, cx: &mut Context<Self>) {
         let Incoming { client, ask, reply } = incoming;
+        if !ssh_agent::is_on() || !self.ssh.has_room(&client) || self.ssh.paused(&client) {
+            let _ = reply.send(agent::failure());
+            return;
+        }
         match ask {
             Ask::List => match self.offer(cx) {
                 Some(Offer::Keys(keys)) => {
@@ -99,8 +148,11 @@ impl Keycove {
                     return;
                 };
                 let now = Instant::now();
-                self.ssh.allowed.retain(|(_, _, until)| *until > now);
-                if self.ssh.allowed.iter().any(|(path, blob, _)| *path == client.path && *blob == key) {
+                let purpose = agent::purpose(&data);
+                self.ssh.allowed.retain(|allowed| allowed.until > now);
+                if can_remember(&client, &purpose)
+                    && self.ssh.allowed.iter().any(|allowed| allowed.path == client.path && allowed.key == key && allowed.purpose == purpose)
+                {
                     self.sign(id, data, flags, reply, cx);
                     return;
                 }
@@ -108,7 +160,7 @@ impl Keycove {
                 self.ssh.queue.push_back(PendingSign {
                     client,
                     title: title.into(),
-                    purpose: agent::purpose(&data),
+                    purpose,
                     id,
                     key,
                     data,
@@ -132,7 +184,11 @@ impl Keycove {
     /// What the corner window should ask about SSH, if anything waits.
     pub(super) fn ssh_need(&self, cx: &App) -> Option<Need> {
         if let Some(pending) = self.ssh.queue.front() {
-            let (what, detail) = describe(&pending.purpose);
+            let (what, mut detail) = describe(&pending.purpose);
+            if pending.client.forwarded {
+                let from = t("Asked by the server you are connected to, not by this computer");
+                detail = if detail.is_empty() { from.to_owned() } else { format!("{detail} · {from}") };
+            }
             return Some(Need::Sign(SignCard {
                 serial: pending.serial,
                 app: pending.client.name(),
@@ -141,7 +197,7 @@ impl Keycove {
                 what,
                 detail,
                 waiting: self.ssh.queue.len() - 1,
-                remember: self.ssh.remember,
+                remember: can_remember(&pending.client, &pending.purpose).then_some(self.ssh.remember),
             }));
         }
         let (client, _, _) = self.ssh.waiting.first()?;
@@ -162,7 +218,9 @@ impl Keycove {
 
     /// The corner window was closed: nothing waits for an answer any more.
     pub(super) fn dismiss_ssh(&mut self, cx: &mut Context<Self>) {
-        for pending in self.ssh.queue.drain(..) {
+        self.ssh.remember = false;
+        for pending in std::mem::take(&mut self.ssh.queue) {
+            self.ssh.decline(&pending.client.path, DECLINES);
             let _ = pending.reply.send(agent::failure());
         }
         for (_, reply, _) in self.ssh.waiting.drain(..) {
@@ -178,6 +236,16 @@ impl Keycove {
 
     /// Answers key lists that can be answered now and expires stale requests.
     pub(super) fn ssh_tick(&mut self, cx: &mut Context<Self>) {
+        #[cfg(debug_assertions)]
+        let on = ssh_agent::is_on() || crate::demo::enabled();
+        #[cfg(not(debug_assertions))]
+        let on = ssh_agent::is_on();
+        if !on {
+            self.cancel_ssh();
+            for (_, reply, _) in self.ssh.waiting.drain(..) {
+                let _ = reply.send(identities(&[]));
+            }
+        }
         if !self.ssh.waiting.is_empty() {
             let keys = match self.offer(cx) {
                 Some(Offer::Keys(keys)) => Some(keys),
@@ -206,6 +274,7 @@ impl Keycove {
             let _ = pending.reply.send(agent::failure());
         }
         if self.ssh.queue.len() != before {
+            self.ssh.remember = false;
             cx.notify();
         }
     }
@@ -214,20 +283,30 @@ impl Keycove {
         for pending in self.ssh.queue.drain(..) {
             let _ = pending.reply.send(agent::failure());
         }
+        self.ssh.remember = false;
         self.ssh.allowed.clear();
     }
 
-    pub(super) fn answer_sign(&mut self, allow: bool, cx: &mut Context<Self>) {
-        let Some(pending) = self.ssh.queue.pop_front() else {
+    /// `serial`: the request that was on screen. Another one in front by now stays unanswered.
+    pub(super) fn answer_sign(&mut self, serial: u64, allow: bool, cx: &mut Context<Self>) {
+        let Some(pending) = self.ssh.queue.pop_front_if(|pending| pending.serial == serial) else {
             return;
         };
+        let remember = std::mem::take(&mut self.ssh.remember);
         if !allow {
+            self.ssh.decline(&pending.client.path, 1);
             let _ = pending.reply.send(agent::failure());
             cx.notify();
             return;
         }
-        if self.ssh.remember {
-            self.ssh.allowed.push((pending.client.path.clone(), pending.key.clone(), Instant::now() + REMEMBER));
+        self.ssh.declined.retain(|(path, _, _)| *path != pending.client.path);
+        if remember && can_remember(&pending.client, &pending.purpose) {
+            self.ssh.allowed.push(Allowed {
+                path: pending.client.path.clone(),
+                key: pending.key.clone(),
+                purpose: pending.purpose.clone(),
+                until: Instant::now() + REMEMBER,
+            });
         }
         self.sign(pending.id, pending.data, pending.flags, pending.reply, cx);
         cx.notify();
@@ -278,9 +357,9 @@ impl Keycove {
         let (reply, _) = oneshot::channel();
         self.ssh.serial += 1;
         self.ssh.queue.push_back(PendingSign {
-            client: Client { path: r"C:\Windows\System32\OpenSSH\ssh.exe".into() },
+            client: Client { path: r"C:\Windows\System32\OpenSSH\ssh.exe".into(), forwarded: false },
             title: title.into(),
-            purpose: Purpose::Login { user: "git".into() },
+            purpose: Purpose::Login { user: "git".into(), host_key: None },
             id,
             key,
             data: Vec::new(),
@@ -295,7 +374,7 @@ impl Keycove {
     #[cfg(debug_assertions)]
     pub(super) fn demo_ssh_wait(&mut self) {
         let (reply, _) = oneshot::channel();
-        let client = Client { path: r"C:\Windows\System32\OpenSSH\ssh.exe".into() };
+        let client = Client { path: r"C:\Windows\System32\OpenSSH\ssh.exe".into(), forwarded: false };
         self.ssh.waiting.push((client, reply, Instant::now()));
     }
 
@@ -332,7 +411,7 @@ impl Keycove {
 /// What a signature is for, and a detail line (may be empty).
 fn describe(purpose: &Purpose) -> (&'static str, String) {
     match purpose {
-        Purpose::Login { user } => (t("sign in to a server"), tr!("User: {user}", user)),
+        Purpose::Login { user, .. } => (t("sign in to a server"), tr!("User: {user}", user)),
         Purpose::Signature { namespace } if namespace == "git" => (t("sign a Git commit"), t("Signature namespace: git").to_owned()),
         Purpose::Signature { namespace } => (t("sign a file"), tr!("Signature namespace: {namespace}", namespace)),
         Purpose::Unknown => (t("create a signature"), String::new()),

@@ -442,7 +442,9 @@ impl GeneratorView {
             return;
         };
         let used = SecretString::new(password.expose());
-        self.copy_secret(&used, cx);
+        if !self.copy_secret(&used, cx) {
+            return;
+        }
         self.copied = true;
         self.copied_entry = None;
         cx.emit(GeneratorEvent::Used(used));
@@ -450,8 +452,11 @@ impl GeneratorView {
     }
 
     /// Cleared after the set time unless something else was copied meanwhile.
-    fn copy_secret(&self, password: &SecretString, cx: &mut Context<Self>) {
-        let token = crate::platform::copy_secret(password.expose(), cx);
+    /// False when another program holds the clipboard.
+    fn copy_secret(&self, password: &SecretString, cx: &mut Context<Self>) -> bool {
+        let Some(token) = crate::platform::copy_secret(password.expose(), cx) else {
+            return false;
+        };
         let seconds = self.clipboard_seconds;
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_secs(u64::from(seconds))).await;
@@ -462,6 +467,7 @@ impl GeneratorView {
             }
         })
         .detach();
+        true
     }
 
     /// Keeps its place in the list.
@@ -469,7 +475,9 @@ impl GeneratorView {
         let Some(entry) = self.history.iter().find(|entry| entry.id == id) else {
             return;
         };
-        self.copy_secret(&entry.password, cx);
+        if !self.copy_secret(&entry.password, cx) {
+            return;
+        }
         self.copied_entry = Some(id.to_owned());
         self.copied = false;
         cx.notify();

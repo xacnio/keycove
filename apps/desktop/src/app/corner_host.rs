@@ -62,8 +62,8 @@ impl Keycove {
         }
     }
 
-    pub(crate) fn corner_answer(&mut self, allow: bool, cx: &mut Context<Self>) {
-        self.answer_sign(allow, cx);
+    pub(crate) fn corner_answer(&mut self, serial: u64, allow: bool, cx: &mut Context<Self>) {
+        self.answer_sign(serial, allow, cx);
     }
 
     pub(crate) fn corner_update_now(&mut self, cx: &mut Context<Self>) {

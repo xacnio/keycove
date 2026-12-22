@@ -53,6 +53,7 @@ mod organizing;
 mod reorder;
 mod item_pick;
 mod profiles_page;
+mod passwords;
 mod protected;
 mod quick_add;
 pub mod quick_api;
@@ -174,7 +175,7 @@ pub struct VaultView {
     /// Toast counter, so each new toast plays its entrance.
     toast_serial: usize,
     /// Vault file has fewer changes than this device last saw: (then, now). Shown until dismissed.
-    older_vault: Option<(u64, u64)>,
+    older_vault: Option<crate::rollback::Notice>,
     /// Bumped on page change so the new rows animate in.
     view_epoch: usize,
     /// Rows animate only just after an epoch change, not when scrolled into view later.
@@ -201,8 +202,9 @@ pub struct VaultView {
 }
 
 impl VaultView {
-    pub fn new(vault: UnlockedVault, settings: Settings, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(vault: UnlockedVault, mut settings: Settings, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(t("Search sites, users, notes…")));
+        crate::platform::set_clipboard_seconds(settings.clipboard_seconds);
         let generator = cx.new(|cx| GeneratorView::new(settings.clipboard_seconds, window, cx));
         let mut subscriptions = vec![cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
@@ -231,6 +233,10 @@ impl VaultView {
         crate::capture::load(&vault);
         crate::platform::apply_capture_protection(window);
         crate::capture::reapply(cx);
+        let device_key = vault.device_files_key().ok();
+        if let Some(key) = &device_key {
+            crate::store::load_places(&mut settings, key);
+        }
         let mut view = Self {
             identity_fingerprint: None,
             vault: Some(vault),
@@ -274,7 +280,7 @@ impl VaultView {
             site_icons: site_icons::State::default(),
             audit_page: audit_page::State::default(),
             emails_page: emails_page::State::default(),
-            cloud: cloud_sync::State::load(),
+            cloud: cloud_sync::State::load(device_key),
             danger: danger_zone::State::default(),
             backup,
             protected,
@@ -400,7 +406,7 @@ impl VaultView {
                 };
                 if page == "totpoffer-new" {
                     let codes = SecretString::new("1234 5678\n2345 6789\n3456 7890\n4567 8901\n5678 9012");
-                    self.pending_backup_codes = Some(("example.net".into(), codes, Instant::now()));
+                    self.pending_backup_codes = Some(("https://example.net".into(), codes, Instant::now()));
                 }
                 if let Ok(totp) = Totp::from_uri(uri) {
                     self.offer_totp(url.into(), totp, crate::demo::icon_named("dark"), cx);
@@ -409,7 +415,7 @@ impl VaultView {
             "backupoffer" => {
                 let github = self.vault().entries().iter().find(|entry| entry.overview.title == "GitHub").map(|entry| entry.id);
                 if let Some(id) = github {
-                    self.recent_totp = Some(("github.com".into(), id, Instant::now()));
+                    self.recent_totp = Some(("https://github.com".into(), id, Instant::now()));
                     let codes = SecretString::new("a1b2c-3d4e5\nf6a7b-8c9d0\n1a2b3-c4d5e\n6f7a8-b9c0d");
                     self.receive_backup_codes("https://github.com/settings/two_factor_authentication/setup/intro", codes, cx);
                 }
@@ -418,7 +424,7 @@ impl VaultView {
                 let github = self.vault().entries().iter().find(|entry| entry.overview.title == "GitHub").map(|entry| entry.id);
                 if let Some(id) = github {
                     let codes = SecretString::new("a1b2c-3d4e5\nf6a7b-8c9d0\n1a2b3-c4d5e\n6f7a8-b9c0d\ne1f2a-3b4c5");
-                    let _ = self.save_backup_codes(id, codes, cx);
+                    let _ = self.save_backup_codes(id, None, codes, cx);
                     self.select(Some(id), cx);
                     if let Some(vault) = self.vault.as_mut()
                         && let Ok(mut details) = vault.details(id)
@@ -614,8 +620,13 @@ impl VaultView {
 
     pub fn take_vault(&mut self, cx: &mut Context<Self>) -> Option<UnlockedVault> {
         self.flush_cloud(cx);
+        self.take_replaced_vault(cx)
+    }
+
+    /// For a vault about to be replaced: nothing of it is uploaded any more.
+    pub fn take_replaced_vault(&mut self, cx: &mut Context<Self>) -> Option<UnlockedVault> {
         self.details = None;
-        self.file_preview = None;
+        self.close_preview(cx);
         self.notes_view = None;
         self.authenticators.clear();
         self.editor = None;
@@ -647,8 +658,16 @@ impl VaultView {
         self.cloud_tick(cx);
         self.section_tick(cx);
         self.capture_tick(cx);
+        self.remember_state();
         self.plan_renewal_alerts();
         cx.notify();
+    }
+
+    /// Keeps the rollback mark up with changes: the session may end without a lock.
+    pub fn remember_state(&self) {
+        if let Some(vault) = &self.vault {
+            crate::rollback::remember_changes(vault);
+        }
     }
 
     /// macOS: hands logins, passkeys and codes to system AutoFill when the vault changed.
@@ -749,7 +768,7 @@ impl VaultView {
         self.notes_view = None;
         self.link_open = false;
         self.removing_file = None;
-        self.file_preview = None;
+        self.close_preview(cx);
         self.preview_dismissed = false;
         self.selected = id;
         if let Some(id) = id {
@@ -846,7 +865,10 @@ impl VaultView {
         }
         self.selected = None;
         self.selected_site = None;
-        self.select_first_visible(cx);
+        // Tool pages show no item: one opened behind them would only keep its secrets around.
+        if !matches!(category, Category::Generator | Category::Audit | Category::Emails | Category::Settings) {
+            self.select_first_visible(cx);
+        }
         self.note_place();
         cx.notify();
     }
@@ -869,11 +891,17 @@ impl VaultView {
             .collect();
     }
 
-    /// The vault file is older than the one this device last opened (see `rollback.rs`).
-    pub fn warn_older_vault(&mut self, was: u64, now: u64, cx: &mut Context<Self>) {
-        self.older_vault = Some((was, now));
+    /// The vault file isn't the one this device last saw (see `rollback.rs`).
+    pub fn warn_older_vault(&mut self, notice: crate::rollback::Notice, cx: &mut Context<Self>) {
+        use crate::rollback::Notice;
+        self.older_vault = Some(notice);
         self.settings_page.section = settings_page::Section::Security;
-        self.notify_toast(t("This vault is older than the last time you opened it here. See Settings › Security."), cx);
+        let text = match notice {
+            Notice::Older { .. } => t("This vault is older than the last time you opened it here. See Settings › Security."),
+            Notice::Changed => t("This vault was changed outside Keycove. See Settings › Security."),
+            Notice::Unknown => t("Keycove can’t tell if this vault is the latest one. See Settings › Security."),
+        };
+        self.notify_toast(text, cx);
     }
 
     pub fn notify_toast(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
@@ -895,8 +923,9 @@ impl VaultView {
             let _ = vault.record_use(id);
         }
         if secret {
-            let seconds = self.copy_and_clear(text, cx);
-            self.notify_toast(tr!("{what} copied · Clipboard clears in {seconds} sec", what, seconds), cx);
+            if let Some(seconds) = self.copy_and_clear(text, cx) {
+                self.notify_toast(tr!("{what} copied · Clipboard clears in {seconds} sec", what, seconds), cx);
+            }
         } else {
             self.copy_public(text, what, cx);
         }
@@ -922,9 +951,12 @@ impl VaultView {
         }
     }
 
-    /// Copies with clipboard protections and schedules the wipe. Returns the delay.
-    fn copy_and_clear(&mut self, text: &str, cx: &mut Context<Self>) -> u32 {
-        let token = crate::platform::copy_secret(text, cx);
+    /// Copies with clipboard protections and schedules the wipe. Returns the delay; says so itself when nothing was copied.
+    fn copy_and_clear(&mut self, text: &str, cx: &mut Context<Self>) -> Option<u32> {
+        let Some(token) = crate::platform::copy_secret(text, cx) else {
+            self.notify_toast(t("Couldn’t copy: another program is using the clipboard. Try again."), cx);
+            return None;
+        };
         let seconds = self.settings.clipboard_seconds;
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_secs(u64::from(seconds))).await;
@@ -934,7 +966,7 @@ impl VaultView {
             }
         })
         .detach();
-        seconds
+        Some(seconds)
     }
 
     /// Called only when the secret was still on the clipboard.
@@ -944,8 +976,9 @@ impl VaultView {
 
     /// Copy requested by the browser extension (2FA code or generated password).
     pub(super) fn copy_from_browser(&mut self, text: &str, cx: &mut Context<Self>) {
-        let seconds = self.copy_and_clear(text, cx);
-        self.notify_toast(tr!("Copied from browser · Clipboard clears in {seconds} sec", seconds), cx);
+        if let Some(seconds) = self.copy_and_clear(text, cx) {
+            self.notify_toast(tr!("Copied from browser · Clipboard clears in {seconds} sec", seconds), cx);
+        }
     }
 
     fn open_editor(&mut self, id: Option<ItemId>, window: &mut Window, cx: &mut Context<Self>) {
@@ -1047,11 +1080,12 @@ impl VaultView {
                 EditorEvent::Save(id, overview, details) => {
                     let generated = editor.read(cx).used_generated(cx);
                     let mut overview = (**overview).clone();
+                    let kind = overview.kind;
                     if favorite && id.is_none() {
                         overview.favorite = true;
                     }
                     if this.store(*id, overview, details, cx).is_some() {
-                        this.remember_generated(generated.as_ref(), cx);
+                        this.remember_saved(kind, generated.as_ref(), cx);
                         this.editor = None;
                         this.discard_ask = false;
                     }
@@ -2319,8 +2353,8 @@ impl VaultView {
                             .child(div().text_size(px(11.5)).text_color(rgb(MUTE)).child(if name == site { count } else { format!("{site} · {count}") })),
                     )
                     .children(sort_menu)
-                    .children(page.map(|page| {
-                        icon_button("site-open", "ExternalLink", MUTE).on_click(move |_, _, cx| cx.open_url(&detail::with_scheme(&page)))
+                    .children(page.as_deref().and_then(detail::web_address).map(|page| {
+                        icon_button("site-open", "ExternalLink", MUTE).on_click(move |_, _, cx| cx.open_url(&page))
                     }))
                     .child(add_account),
             )
@@ -2352,7 +2386,7 @@ impl VaultView {
             self.notes_view
                 .get_or_insert_with(|| {
                     cx.new(|cx| {
-                        let mut state = InputState::new(window, cx).auto_grow(1, 400);
+                        let mut state = InputState::new(window, cx).auto_grow(1, 400).on_copy(crate::platform::copy_and_wipe);
                         state.set_value(notes.expose().to_owned(), window, cx);
                         state
                     })

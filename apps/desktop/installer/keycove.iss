@@ -93,7 +93,7 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopico
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#StringChange(AppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
 ; The app's own updater (update.rs) runs the setup silently with /RELAUNCH=<argument> and quits; this opens
 ; it again with that argument (--background back in the tray).
-Filename: "{app}\{#AppExe}"; Parameters: "{param:relaunch|}"; Flags: nowait; Check: Relaunch
+Filename: "{app}\{#AppExe}"; Parameters: "{param:relaunch|}"; Flags: nowait runasoriginaluser; Check: Relaunch
 
 ; The vault and settings live in the user's AppData and stay after uninstall.
 

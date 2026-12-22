@@ -22,28 +22,19 @@ impl VaultView {
         if self.settings_page.kit_password.read(cx).is_empty() {
             return;
         }
-        let Some(secret_key) = store::load_secret_key() else {
-            self.settings_page.kit_message = Some(t("Secret Key not found on this device.").into());
-            cx.notify();
-            return;
-        };
         let typed = self.settings_page.kit_password.update(cx, |field, _| field.take_typed());
-        let Some(vault) = self.vault.as_mut() else {
-            return;
-        };
-        match typed.verify(vault, &secret_key) {
-            Ok(true) => {
+        match self.check_master(&typed) {
+            Ok(_) => {
                 self.settings_page.kit_message = None;
                 self.revealed = Some((SHOWN.into(), Instant::now()));
             }
-            Ok(false) => {
-                self.settings_page.kit_message = Some(t("Incorrect master password.").into());
+            Err(refused) => {
+                self.settings_page.kit_message = Some(refused.message());
                 self.settings_page.kit_password.update(cx, |field, cx| {
-                    field.invalid = true;
+                    field.invalid = refused.wrong();
                     cx.notify();
                 });
             }
-            Err(error) => self.settings_page.kit_message = Some(error.to_string().into()),
         }
         cx.notify();
     }
@@ -82,8 +73,9 @@ impl VaultView {
                                     .child(icon("Copy", DIM, 13.))
                                     .child(t("Copy"))
                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                        let seconds = this.copy_and_clear(&text, cx);
-                                        this.notify_toast(tr!("Secret Key copied · clears in {seconds} s", seconds), cx);
+                                        if let Some(seconds) = this.copy_and_clear(&text, cx) {
+                                            this.notify_toast(tr!("Secret Key copied · clears in {seconds} s", seconds), cx);
+                                        }
                                     })),
                             )
                             .child(

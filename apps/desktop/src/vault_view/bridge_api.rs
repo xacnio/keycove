@@ -14,7 +14,7 @@ use keycove_core::capture::{self, Offer};
 use keycove_core::passkey;
 use keycove_core::model::{
     BackupCode,
-    Details, ItemKind, Overview, host_of, page_address, registrable_domain,
+    Details, ItemKind, Overview, host_of, page_address,
     site_name,
 };
 use keycove_core::totp::Totp;
@@ -153,16 +153,18 @@ impl VaultView {
                     Ok(id) => id,
                     Err(response) => return response,
                 };
-                let Some(vault) = self.vault.as_mut() else {
-                    return Response::error(ErrorCode::Locked, t("Keycove is locked"));
-                };
-                // Offered by its name only: from now on it belongs to this site's address.
-                if let Ok(true) = keycove_core::linking::bind_named_code(vault, id, &[url.as_str()]) {
-                    cx.notify();
-                }
                 let Some(vault) = self.vault.as_ref() else {
                     return Response::error(ErrorCode::Locked, t("Keycove is locked"));
                 };
+                // Offered by its name only, which any site can have: once the user agrees in our own
+                // window, it belongs to this site's address.
+                if let Some(entry) = vault.entry(id)
+                    && matching::doubt(&entry.overview, &[url.as_str()], None, Want::Codes) == Some(matching::Doubt::SiteName)
+                {
+                    let title = entry.overview.title.clone();
+                    self.ask_code_site(url, id, title, cx);
+                    return Response::error(ErrorCode::Denied, t("Confirm the site in Keycove’s window, then pick the code again"));
+                }
                 let details = match vault.details(id) {
                     Ok(details) => details,
                     Err(error) => return Response::error(ErrorCode::Failed, error.to_string()),
@@ -286,7 +288,7 @@ impl VaultView {
                     return Response::error(ErrorCode::Locked, t("Keycove is locked"));
                 };
                 // Shared rule: given both an item and a credential id, both must name the same passkey.
-                let signed = match passkey::sign_in(vault, &rp_id, item, wanted.as_deref(), &hash) {
+                let signed = match passkey::sign_in(vault, &rp_id, item, wanted.as_deref(), &hash, options.user_verified) {
                     Ok(signed) => signed,
                     Err(keycove_core::Error::NotFound) => return Response::error(ErrorCode::NotFound, t("No passkey for this site")),
                     Err(keycove_core::Error::InvalidPasskey("relying party")) => {
@@ -337,7 +339,7 @@ impl VaultView {
                 cx.notify();
                 Response::PasskeyRegistration {
                     credential_id: STANDARD.encode(&made.passkey.credential_id),
-                    attestation_object: STANDARD.encode(made.passkey.attestation_object()),
+                    attestation_object: STANDARD.encode(made.passkey.attestation_object(options.user_verified)),
                 }
             }
             _ => Response::error(ErrorCode::BadRequest, t("Unexpected request")),
@@ -569,7 +571,7 @@ impl VaultView {
             }
         };
         // Codes the site shows after setup are offered for this item.
-        self.recent_totp = Some((registrable_domain(url), id, std::time::Instant::now()));
+        self.recent_totp = Some((super::totp_offer::origin(url), id, std::time::Instant::now()));
         if self.category == super::Category::Authenticator {
             self.load_authenticators(cx);
         } else if self.selected == Some(id) {
