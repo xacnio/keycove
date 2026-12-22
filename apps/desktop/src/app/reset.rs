@@ -129,6 +129,8 @@ impl Keycove {
             }
             VaultEvent::SwitchProfile(id) => this.switch_profile(id.clone(), window, cx),
             VaultEvent::AddProfile => this.ask_new_profile(window, cx),
+            VaultEvent::CheckUpdates => this.check_updates(true, cx),
+            VaultEvent::InstallUpdate => this.install_update(false, cx),
         }));
     }
 

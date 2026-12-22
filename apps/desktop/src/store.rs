@@ -145,6 +145,8 @@ pub struct Settings {
     pub close_to_tray: bool,
     /// A sign-in start asks for the master password in a small window by the clock.
     pub unlock_at_startup: bool,
+    /// Check for a newer release once a day (copies from GitHub; `update.rs`).
+    pub auto_update: bool,
     /// Legacy device-local never-save list. Moved into the vault at next unlock
     /// (`VaultView::move_never_save_into_vault`), then emptied.
     pub never_save: Vec<String>,
@@ -222,6 +224,7 @@ impl Default for Settings {
             lock_with_system: true,
             close_to_tray: true,
             unlock_at_startup: true,
+            auto_update: true,
             never_save: Vec::new(),
             motion: crate::motion::Motion::default(),
             theme: crate::theme::ThemeChoice::default(),

@@ -41,6 +41,7 @@ mod titlebar;
 #[cfg(windows)]
 mod tpm;
 mod tray_art;
+mod update;
 mod vault_view;
 
 use gpui::{App, AppContext, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, size};

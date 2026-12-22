@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 
 //! Corner window: a small card by the clock, like a notification. It asks for the master password
-//! when Keycove starts at sign-in and answers SSH requests, without opening the Keycove window.
+//! when Keycove starts at sign-in, answers SSH requests and offers updates, without opening the
+//! Keycove window.
 
 use keycove_i18n::{t, tr};
 use crate::app::Keycove;
@@ -38,6 +39,7 @@ pub enum Need {
     /// SSH keys wait in the locked protected section.
     Section { hello: bool, app: Option<String> },
     Sign(SignCard),
+    Update(UpdateCard),
     /// Only the Keycove window can go on (no Secret Key on this device, a damaged vault…).
     Elsewhere,
     Nothing,
@@ -57,11 +59,48 @@ pub struct SignCard {
     pub remember: bool,
 }
 
+/// A newer Keycove, from `crate::update`'s state.
+#[derive(Clone, PartialEq)]
+pub struct UpdateCard {
+    pub version: String,
+    pub notes: Vec<String>,
+    /// Downloaded fraction while downloading.
+    pub progress: Option<f32>,
+    pub installing: bool,
+    pub error: Option<String>,
+    /// No file for this copy: the button opens the release page.
+    pub manual: bool,
+}
+
+impl UpdateCard {
+    pub fn now() -> Option<Self> {
+        use crate::update::Status;
+        let status = crate::update::status();
+        let release = status.release()?.clone();
+        let mut card = Self {
+            version: release.version.clone(),
+            notes: crate::update::short_notes(&release.notes, 4),
+            progress: None,
+            installing: false,
+            error: None,
+            manual: release.file.is_none(),
+        };
+        match status {
+            Status::Downloading(_, fraction) => card.progress = Some(fraction),
+            Status::Installing(_) => card.installing = true,
+            Status::Failed(_, error) => card.error = Some(error),
+            _ => {}
+        }
+        Some(card)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Password,
     Section,
     Sign,
+    Update,
     Elsewhere,
     Nothing,
 }
@@ -72,6 +111,7 @@ impl Need {
             Self::Vault { .. } => Kind::Password,
             Self::Section { .. } => Kind::Section,
             Self::Sign(_) => Kind::Sign,
+            Self::Update(_) => Kind::Update,
             Self::Elsewhere => Kind::Elsewhere,
             Self::Nothing => Kind::Nothing,
         }
@@ -84,6 +124,7 @@ impl Kind {
         match self {
             Self::Password | Self::Section | Self::Nothing => 180.,
             Self::Sign => 290.,
+            Self::Update => 230.,
             Self::Elsewhere => 120.,
         }
     }
@@ -355,6 +396,13 @@ impl CornerView {
         }
     }
 
+    fn update_now(&mut self, cx: &mut Context<Self>) {
+        if let Some(root) = self.root.upgrade() {
+            root.update(cx, |root, cx| root.corner_update_now(cx));
+        }
+        cx.notify();
+    }
+
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if event.keystroke.key == "escape" {
             cx.stop_propagation();
@@ -397,6 +445,7 @@ impl Render for CornerView {
                 Need::Vault { hello, app } => self.render_password(Kind::Password, hello, app, cx),
                 Need::Section { hello, app } => self.render_password(Kind::Section, hello, app, cx),
                 Need::Sign(card) => self.render_sign(card, cx),
+                Need::Update(card) => self.render_update(card, window, cx),
                 Need::Elsewhere => self.render_elsewhere(cx),
                 Need::Nothing => div().into_any_element(),
             }
@@ -622,6 +671,105 @@ impl CornerView {
                     .child(theme::primary_button("corner-allow", t("Allow")).flex_1().on_click(cx.listener(|this, _, _, cx| this.answer(true, cx)))),
             );
         crate::motion::fade(body, SharedString::from(format!("corner-sign-{}", card.serial)))
+    }
+
+    fn render_update(&mut self, card: UpdateCard, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let _ = window;
+        let busy = card.progress.is_some() || card.installing;
+        let line = tr!("You have {current}. Keycove closes for a moment and opens again.", current = env!("CARGO_PKG_VERSION"));
+        let line = if card.manual { tr!("You have {current}. Download the new version from its release page.", current = env!("CARGO_PKG_VERSION")) } else { line };
+        let notes = (!card.notes.is_empty()).then(|| {
+            div()
+                .mt(px(12.))
+                .px(px(12.))
+                .py(px(10.))
+                .rounded(px(10.))
+                .bg(theme::field())
+                .border_1()
+                .border_color(rgb(theme::LINE))
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .children(card.notes.iter().map(|note| {
+                    div()
+                        .flex()
+                        .gap(px(8.))
+                        .text_size(px(11.5))
+                        .line_height(px(15.))
+                        .text_color(rgb(DIM))
+                        .child(div().flex_shrink_0().text_color(rgb(accent_text())).child("•"))
+                        .child(div().flex_1().min_w_0().child(note.clone()))
+                }))
+        });
+        let progress = card.progress.map(|fraction| {
+            div()
+                .mt(px(14.))
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .h(px(6.))
+                        .w_full()
+                        .rounded_full()
+                        .bg(theme::ink(0.08))
+                        .child(div().h_full().rounded_full().bg(rgb(accent_text())).w(gpui::relative(fraction.clamp(0.02, 1.)))),
+                )
+                .child(div().text_size(px(11.5)).text_color(rgb(DIM)).child(tr!("Downloading… {percent}%", percent = (fraction * 100.).round() as u32)))
+        });
+        let buttons = (!busy).then(|| {
+            div()
+                .mt(px(14.))
+                .flex()
+                .gap(px(8.))
+                .child(
+                    theme::secondary_button("corner-later")
+                        .flex_1()
+                        .h(px(36.))
+                        .justify_center()
+                        .child(t("Later"))
+                        .on_click(cx.listener(|this, _, window, cx| this.dismiss(window, cx))),
+                )
+                .child(
+                    theme::primary_button(
+                        "corner-update",
+                        if card.manual {
+                            t("Download")
+                        } else if card.error.is_some() {
+                            t("Try again")
+                        } else {
+                            t("Update")
+                        },
+                    )
+                    .flex_1()
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.update_now(cx);
+                        if card.manual {
+                            this.dismiss(window, cx);
+                        }
+                    })),
+                )
+        });
+        div()
+            .flex()
+            .flex_col()
+            .child(header(theme::logo_tile(34.).into_any_element(), tr!("Keycove {version} is available", version = card.version), line, cx))
+            .children(notes)
+            .children(progress)
+            .when(card.installing, |body| {
+                body.child(div().mt(px(14.)).text_size(px(12.)).text_color(rgb(DIM)).child(t("Starting the update…")))
+            })
+            .children(card.error.map(|error| {
+                div()
+                    .mt(px(10.))
+                    .px(px(2.))
+                    .text_size(px(12.))
+                    .line_height(px(16.))
+                    .text_color(rgb(DANGER))
+                    .child(tr!("Couldn’t update: {error}", error))
+            }))
+            .children(buttons)
+            .into_any_element()
     }
 
     fn render_elsewhere(&mut self, cx: &mut Context<Self>) -> AnyElement {

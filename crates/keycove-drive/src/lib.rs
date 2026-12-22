@@ -5,6 +5,7 @@
 //! Drive uses only the hidden app folder (`drive.appdata`) and stores sealed data. Blocking calls.
 
 pub mod cloudkit;
+pub mod download;
 pub mod favicon;
 mod loopback;
 mod mask;

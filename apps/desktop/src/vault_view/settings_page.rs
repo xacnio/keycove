@@ -107,6 +107,8 @@ pub(super) struct State {
     pub(super) section: Section,
     /// About > Credits shows every package, not just the credits.
     pub(super) credits_open: bool,
+    /// About > donations: the address whose QR code shows.
+    pub(super) donate_qr: Option<usize>,
     pub(super) credits_scroll: gpui::UniformListScrollHandle,
     import: Option<Preview>,
     import_error: Option<SharedString>,
@@ -238,6 +240,7 @@ impl State {
             Self {
                 section: Section::Security,
                 credits_open: false,
+                donate_qr: None,
                 credits_scroll: gpui::UniformListScrollHandle::new(),
                 import: None,
                 import_error: None,
@@ -1938,7 +1941,121 @@ impl VaultView {
                     .child(div().mt(px(2.)).text_size(px(12.)).text_color(rgb(MUTE)).child(t("How your vault is protected on this computer."))),
             )
             .child(rows);
-        div().flex().flex_col().gap(px(14.)).child(header).child(encryption).into_any_element()
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .child(header)
+            .child(self.render_updates(cx))
+            .child(encryption)
+            .child(self.render_support(cx))
+            .into_any_element()
+    }
+
+    /// Where updates come from, the newest version and the daily check (`crate::update`).
+    fn render_updates(&self, cx: &mut Context<Self>) -> AnyElement {
+        use crate::update::Status;
+        let managed = crate::update::managed_by();
+        let status = crate::update::status();
+        let auto = self.settings.auto_update;
+        let (line, color): (SharedString, u32) = match (managed, &status) {
+            (Some("store"), _) => (t("Updates come from the Microsoft Store.").into(), MUTE),
+            (Some(_), _) => (t("Development builds don’t update themselves.").into(), MUTE),
+            (None, Status::Checking) => (t("Checking for updates…").into(), MUTE),
+            (None, Status::Current) => (t("You have the latest version.").into(), SUCCESS),
+            (None, Status::Available(release)) => (tr!("Keycove {version} is available.", version = release.version).into(), TEXT),
+            (None, Status::Downloading(_, fraction)) => {
+                (tr!("Downloading… {percent}%", percent = (fraction * 100.).round() as u32).into(), MUTE)
+            }
+            (None, Status::Installing(_)) => (t("Starting the update…").into(), MUTE),
+            (None, Status::Failed(_, error)) => (tr!("Couldn’t update: {error}", error).into(), DANGER),
+            (None, Status::Idle) if auto => (t("Keycove looks for a new version once a day.").into(), MUTE),
+            (None, Status::Idle) => (t("Automatic checks are off.").into(), MUTE),
+        };
+        let release = status.release().cloned().filter(|_| managed.is_none());
+        let busy = matches!(status, Status::Checking | Status::Downloading(..) | Status::Installing(_));
+        let button = if managed.is_some() || busy {
+            None
+        } else if let Some(release) = &release {
+            let label = if release.file.is_none() {
+                t("Download")
+            } else if matches!(status, Status::Failed(..)) {
+                t("Try again")
+            } else {
+                t("Update now")
+            };
+            Some(primary_button("about-update", label).px(px(16.)).on_click(cx.listener(|_, _, _, cx| cx.emit(super::VaultEvent::InstallUpdate))).into_any_element())
+        } else {
+            Some(
+                theme::secondary_button("about-check-update")
+                    .child(icon("Refresh", MUTE, 14.))
+                    .child(t("Check for updates"))
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(super::VaultEvent::CheckUpdates)))
+                    .into_any_element(),
+            )
+        };
+        let notes = release.as_ref().map(|release| crate::update::short_notes(&release.notes, 6)).unwrap_or_default();
+        let page = release.as_ref().map(|release| release.page.clone());
+        let top = div()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).child(t("Updates")))
+                    .child(div().mt(px(2.)).text_size(px(12.)).text_color(rgb(color)).child(line)),
+            )
+            .children(page.map(|page| {
+                theme::secondary_button("about-release-notes")
+                    .child(t("Release notes"))
+                    .on_click(move |_, _, cx| cx.open_url(&page))
+            }))
+            .children(button);
+        panel()
+            .rounded(px(10.))
+            .p(px(16.))
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(top)
+            .when(!notes.is_empty(), |panel| {
+                panel.child(
+                    well().px(px(12.)).py(px(10.)).flex().flex_col().gap(px(4.)).children(notes.into_iter().map(|note| {
+                        div()
+                            .flex()
+                            .gap(px(8.))
+                            .text_size(px(12.))
+                            .line_height(px(17.))
+                            .text_color(rgb(DIM))
+                            .child(div().flex_shrink_0().text_color(rgb(accent_text())).child("•"))
+                            .child(div().flex_1().min_w_0().child(note))
+                    })),
+                )
+            })
+            .when(managed.is_none(), |panel| {
+                panel.child(
+                    theme::tabbable(div().id("auto-update"))
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .py(px(2.))
+                        .rounded(px(6.))
+                        .cursor_pointer()
+                        .child(toggle(auto))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child(t("Check for updates automatically")))
+                                .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(t("Once a day. A small window by the clock tells you about a new version."))),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.set_setting(cx, |settings| settings.auto_update = !settings.auto_update))),
+                )
+            })
+            .into_any_element()
     }
 }
 

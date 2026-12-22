@@ -43,7 +43,7 @@ impl VaultView {
 }
 
 /// Whole-pixel squares so no seams show.
-fn qr(text: &str) -> Option<impl IntoElement> {
+pub(super) fn qr(text: &str) -> Option<impl IntoElement> {
     let code = QrCode::new(text.as_bytes()).ok()?;
     let width = code.width();
     let dark: Vec<bool> = code.to_colors().into_iter().map(|color| color == Color::Dark).collect();

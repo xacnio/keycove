@@ -91,10 +91,18 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopico
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#StringChange(AppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+; The app's own updater (update.rs) runs the setup silently with /RELAUNCH=<argument> and quits; this opens
+; it again with that argument (--background back in the tray).
+Filename: "{app}\{#AppExe}"; Parameters: "{param:relaunch|}"; Flags: nowait; Check: Relaunch
 
 ; The vault and settings live in the user's AppData and stay after uninstall.
 
 [Code]
+function Relaunch: Boolean;
+begin
+  Result := ExpandConstant('{param:relaunch|}') <> '';
+end;
+
 { What Keycove registers for the user when it runs: the browsers' native host, its links, its
   notifications and its start at sign-in. Removed with the app. }
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);

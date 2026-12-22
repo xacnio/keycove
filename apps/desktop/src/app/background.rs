@@ -21,6 +21,7 @@ impl Keycove {
             mut commands,
         } = launch;
         crate::notify::start(sender.clone());
+        self.commands = Some(sender.clone());
         if renewals {
             let _ = sender.unbounded_send(Command::Renewals);
         }

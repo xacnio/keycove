@@ -30,6 +30,7 @@ mod profiles;
 mod quick_host;
 mod reset;
 mod ssh;
+mod updates;
 
 enum Phase {
     Setup {
@@ -75,6 +76,14 @@ pub struct Keycove {
     quick_window: Option<gpui::AnyWindowHandle>,
     /// The small window by the clock (`crate::corner`).
     corner_window: Option<gpui::AnyWindowHandle>,
+    /// The corner window shows the update card (`updates.rs`).
+    corner_update: bool,
+    /// A new version was found: its card opens once the corner window is free.
+    update_waiting: bool,
+    /// The Keycove window, for updates started elsewhere.
+    main_window: Option<gpui::AnyWindowHandle>,
+    /// Tray and second-launch requests; updates quit through it.
+    commands: Option<futures::channel::mpsc::UnboundedSender<crate::shell::Command>>,
     /// Hello is on and the password opened the vault since boot. Read when the lock screen shows.
     hello_ready: bool,
     /// New vault without a Secret Key. Off by default.
@@ -129,6 +138,10 @@ impl Keycove {
             unlock_attempts: browser::Attempts::default(),
             quick_window: None,
             corner_window: None,
+            corner_update: false,
+            update_waiting: false,
+            main_window: Some(window.window_handle()),
+            commands: None,
             hello_ready: false,
             setup_password_only: false,
             quick_asks: None,
@@ -146,9 +159,11 @@ impl Keycove {
         app.start_ssh_agent(window, cx);
         app.start_quick(window, cx);
         app.start_background(launch, window, cx);
+        app.start_updates(window, cx);
         #[cfg(debug_assertions)]
         if crate::demo::enabled() {
             let screen = crate::demo::screen();
+            crate::update::demo();
             if screen == "setup" || screen == "profile-setup" {
                 if screen == "profile-setup" {
                     let root = store::app_dir();
@@ -174,12 +189,16 @@ impl Keycove {
                     app.show_reset(window, cx);
                     return app;
                 }
-                if screen == "lock" || screen.starts_with("profile-") || screen == "ssh-wait" || screen == "corner-lock" || screen == "quick-locked" || screen.starts_with("browser-unlock") {
+                if screen == "lock" || screen.starts_with("profile-") || screen == "ssh-wait" || screen == "corner-lock" || screen == "update" || screen == "quick-locked" || screen.starts_with("browser-unlock") {
                     app.show_unlock(Some(vault.lock()), window, cx);
                     if screen == "ssh-wait" {
                         app.demo_ssh_wait();
                     }
                     if screen == "ssh-wait" || screen == "corner-lock" {
+                        app.open_corner(cx);
+                    }
+                    if screen == "update" {
+                        app.corner_update = true;
                         app.open_corner(cx);
                     }
                     if screen == "profile-menu" {
@@ -590,11 +609,13 @@ impl Keycove {
                 let alive = this.update_in(cx, |this, window, cx| {
                     this.sync_tray();
                     this.ssh_tick(cx);
+                    this.update_tick(cx);
                     // The corner window closed while the Keycove window is in the tray.
                     if let Some(corner) = this.corner_window
                         && corner.update(cx, |_, _, _| ()).is_err()
                     {
                         this.corner_window = None;
+                        this.corner_update = false;
                         if crate::platform::is_hidden(window) {
                             this.trim_soon(window, cx);
                         }

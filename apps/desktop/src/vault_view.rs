@@ -68,6 +68,7 @@ mod strength_page;
 mod select;
 mod start_screen;
 mod settings_page;
+mod support;
 mod site_icons;
 pub mod ssh_keys;
 
@@ -83,6 +84,9 @@ pub enum VaultEvent {
     SwitchProfile(String),
     /// Ask for a new profile's name, then lock and set it up.
     AddProfile,
+    /// From the About page (`crate::update`).
+    CheckUpdates,
+    InstallUpdate,
 }
 
 /// Passwords already checked against the vault.
@@ -161,6 +165,8 @@ pub struct VaultView {
     editor: Option<Entity<Editor>>,
     generator: Entity<GeneratorView>,
     toast: Option<(SharedString, Instant)>,
+    /// `crate::update::generation` last drawn.
+    update_seen: u64,
     /// Toast counter, so each new toast plays its entrance.
     toast_serial: usize,
     /// Vault file has fewer changes than this device last saw: (then, now). Shown until dismissed.
@@ -252,6 +258,7 @@ impl VaultView {
             editor: None,
             generator,
             toast: None,
+            update_seen: 0,
             toast_serial: 0,
             older_vault: None,
             view_epoch: 0,
@@ -623,6 +630,11 @@ impl VaultView {
             && since.elapsed() > TOAST_LIFE {
                 self.toast = None;
             }
+        let update = crate::update::generation();
+        if update != self.update_seen {
+            self.update_seen = update;
+            cx.notify();
+        }
         self.cloud_tick(cx);
         self.section_tick(cx);
         self.capture_tick(cx);
