@@ -42,6 +42,9 @@ pub struct PasskeyOptions {
     /// `excludeCredentials`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub excluded: Vec<String>,
+    /// The system's AutoFill asked for a finger or a password for this request.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub user_verified: bool,
 }
 
 impl PasskeyOptions {

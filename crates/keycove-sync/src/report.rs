@@ -30,7 +30,8 @@ pub struct RoundReport {
     pub needs_sign_in: bool,
     /// The stored session no longer works.
     pub forget_session: bool,
-    /// Unsure which account is the user's: forget the kept [`crate::account_pin`] too.
+    /// Unsure which account is the user's: forget the kept [`crate::account_pin`] too, unless it was
+    /// there before this sign-in and matched it.
     pub forget_account: bool,
     /// Only this device's profiles were found.
     pub run_again_now: bool,

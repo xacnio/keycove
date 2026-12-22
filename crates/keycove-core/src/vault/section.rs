@@ -53,7 +53,7 @@ pub struct SectionPassword {
 }
 
 impl SectionPassword {
-    /// Fresh salt, for a new section or password.
+    /// Fresh salt, for a new section or password, at the default cost.
     pub fn new(password: &SecretBytes, secret_key: &AccountSecretKey) -> Result<Self> {
         Self::with(KdfParams::RECOMMENDED, keycove_crypto::random_array()?, password, Some(secret_key))
     }
@@ -61,6 +61,11 @@ impl SectionPassword {
     /// Password-only vault: no Secret Key.
     pub fn new_opt(password: &SecretBytes, secret_key: Option<&AccountSecretKey>) -> Result<Self> {
         Self::with(KdfParams::RECOMMENDED, keycove_crypto::random_array()?, password, secret_key)
+    }
+
+    /// Fresh salt, at [`UnlockedVault::new_section_cost`]. No Secret Key for a password-only vault.
+    pub fn new_at(kdf: KdfParams, password: &SecretBytes, secret_key: Option<&AccountSecretKey>) -> Result<Self> {
+        Self::with(kdf, keycove_crypto::random_array()?, password, secret_key)
     }
 
     /// For opening the existing section.
@@ -168,9 +173,19 @@ pub(super) fn read(conn: &Connection) -> Result<Option<SectionHeader>> {
 }
 
 pub(super) fn changed_at(conn: &Connection) -> Result<i64> {
+    // A lost header is no removal for other devices to follow, and any of theirs replaces it.
+    if read(conn)?.is_none() && has_protected_rows(conn)? {
+        return Ok(0);
+    }
     let bytes: Option<Vec<u8>> =
         conn.query_row("SELECT value FROM meta WHERE key = 'section_changed_at'", [], |row| row.get(0)).optional()?;
     Ok(bytes.and_then(|bytes| bytes.try_into().ok()).map(i64::from_le_bytes).unwrap_or(0))
+}
+
+/// Protected items without a section header: the header was lost or taken out of the file, since
+/// [`UnlockedVault::remove_section`] moves every item out first.
+pub(super) fn has_protected_rows(conn: &Connection) -> Result<bool> {
+    Ok(conn.query_row("SELECT EXISTS (SELECT 1 FROM items WHERE protected_overview IS NOT NULL)", [], |row| row.get(0))?)
 }
 
 /// Stores the section (or its removal) with a timestamp for other devices to follow.
@@ -186,13 +201,56 @@ pub(super) fn write(conn: &Connection, header: Option<&SectionHeader>, at: i64) 
     Ok(())
 }
 
+/// Headers another device's section replaced while items were left under them, oldest first. Kept
+/// here only: without one, nobody could open its items again.
+const RETIRED_KEY: &str = "section_retired";
+const MAX_RETIRED: usize = 4;
+
+fn read_retired(conn: &Connection) -> Result<Vec<SectionHeader>> {
+    let bytes: Option<Vec<u8>> =
+        conn.query_row("SELECT value FROM meta WHERE key = ?1", params![RETIRED_KEY], |row| row.get(0)).optional()?;
+    let bytes = bytes.unwrap_or_default();
+    let mut rest = bytes.as_slice();
+    let mut out = Vec::new();
+    while let Some((len, after)) = rest.split_first_chunk::<4>() {
+        let Some(header) = after.get(..u32::from_le_bytes(*len) as usize) else { break };
+        rest = &after[header.len()..];
+        out.extend(SectionHeader::decode(header));
+    }
+    Ok(out)
+}
+
+pub(super) fn retire(conn: &Connection, header: &SectionHeader) -> Result<()> {
+    let mut kept = read_retired(conn)?;
+    if kept.contains(header) {
+        return Ok(());
+    }
+    kept.push(header.clone());
+    let skip = kept.len().saturating_sub(MAX_RETIRED);
+    let mut bytes = Vec::new();
+    for header in &kept[skip..] {
+        let header = header.encode();
+        bytes.extend_from_slice(&(header.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&header);
+    }
+    conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)", params![RETIRED_KEY, bytes])?;
+    Ok(())
+}
+
 impl UnlockedVault {
     pub fn section_state(&self) -> SectionState {
         match (&self.section, &self.section_key) {
+            (None, _) if self.section_header_lost() => SectionState::Locked,
             (None, _) => SectionState::Off,
             (Some(_), None) => SectionState::Locked,
             (Some(_), Some(_)) => SectionState::Open,
         }
+    }
+
+    /// Protected items are left but their section's header is gone: treated as locked, never as off,
+    /// until another device's copy brings it back.
+    fn section_header_lost(&self) -> bool {
+        self.section.is_none() && self.entries.iter().any(|entry| entry.locked)
     }
 
     pub fn section_params(&self) -> Option<SectionParams> {
@@ -202,9 +260,14 @@ impl UnlockedVault {
         })
     }
 
+    /// Whether items of `kind` belong in the section, locked or not.
+    pub fn section_holds(&self, kind: crate::model::ItemKind) -> bool {
+        kind.has_values() && self.section_state() != SectionState::Off
+    }
+
     /// Every technical kind, once a section exists. Errors while locked.
     pub(super) fn protects(&self, kind: crate::model::ItemKind) -> Result<bool> {
-        if self.section.is_none() || !kind.has_values() {
+        if !kind.has_values() || (self.section.is_none() && !self.section_header_lost()) {
             Ok(false)
         } else if self.section_key.is_none() {
             Err(Error::SectionLocked)
@@ -216,28 +279,48 @@ impl UnlockedVault {
     /// Checks with [`crate::strength::check_new_section`] and against the master password,
     /// then derives (about a second).
     pub fn new_section_password(&self, password: &SecretBytes, confirm: &SecretBytes, secret_key: Option<&AccountSecretKey>) -> Result<SectionPassword> {
-        crate::strength::check_new_section(password.expose(), confirm.expose()).map_err(Error::NewPassword)?;
+        crate::strength::check_new_section(password.expose(), confirm.expose(), !self.needs_secret_key()).map_err(Error::NewPassword)?;
         if self.verify_password_opt(password, secret_key).unwrap_or(false) {
             return Err(Error::NewPassword(crate::strength::PasswordProblem::SameAsMaster));
         }
-        SectionPassword::new_opt(password, secret_key)
+        SectionPassword::new_at(self.new_section_cost(), password, if self.needs_secret_key() { secret_key } else { None })
+    }
+
+    /// For [`SectionPassword::new_at`]: the cost chosen for the vault holds for its second password too.
+    pub fn new_section_cost(&self) -> KdfParams {
+        let (chosen, floor) = (self.header.kdf, KdfParams::RECOMMENDED);
+        KdfParams {
+            memory_kib: chosen.memory_kib.max(floor.memory_kib),
+            iterations: chosen.iterations.max(floor.iterations),
+            parallelism: chosen.parallelism.max(floor.parallelism),
+        }
+    }
+
+    /// Past the last change, or a device whose clock was ahead would put the old section back.
+    fn section_time(&self) -> Result<i64> {
+        Ok(crate::now_ms().max(changed_at(&self.conn)?.saturating_add(1)))
     }
 
     /// Makes the section and moves the technical items into it. Returns how many moved.
     pub fn create_section(&mut self, password: &SectionPassword) -> Result<usize> {
-        if self.section.is_some() {
+        if self.section.is_some() || self.section_header_lost() {
             return Err(Error::AlreadyExists);
         }
+        // An item whose file is still on its way would keep the key the master password opens.
+        if self.entries.iter().any(|entry| entry.overview.kind.has_values() && self.awaits_files(entry.id)) {
+            return Err(Error::FilesNotDownloaded);
+        }
+        let at = self.section_time()?;
         let section_key = Key::generate()?;
         let header = SectionHeader::make(self.header.vault_id, password, &section_key)?;
         self.section = Some(header);
         self.section_key = Some(section_key);
-        let moved = self.move_items(true);
-        let saved = moved.and_then(|moved| {
-            write(&self.conn, self.section.as_ref(), crate::now_ms())?;
-            Ok(moved)
-        });
+        // The header first: cut short, unlocking the section moves the rest in.
+        let saved = write(&self.conn, self.section.as_ref(), at).and_then(|()| self.move_items(true));
         if saved.is_err() {
+            // `move_items` is all or none, so no item needs the header.
+            let _ = write(&self.conn, None, at);
+            let _ = self.seal_state();
             self.section = None;
             self.section_key = None;
         }
@@ -269,6 +352,8 @@ impl UnlockedVault {
         if !header.fits(self.header.vault_id, &key) {
             return Err(Error::WrongCredentials);
         }
+        // A replaced header with the same key is the section's own earlier password.
+        self.drop_retired(&key)?;
         self.section_key = Some(key);
         // Technical items added on a device that had not heard of the section yet go in now.
         self.move_items(true)?;
@@ -292,7 +377,8 @@ impl UnlockedVault {
     pub fn change_section_password(&mut self, password: &SectionPassword) -> Result<()> {
         let key = self.section_key.as_ref().ok_or(Error::SectionLocked)?;
         let header = SectionHeader::make(self.header.vault_id, password, key)?;
-        write(&self.conn, Some(&header), crate::now_ms())?;
+        write(&self.conn, Some(&header), self.section_time()?)?;
+        self.seal_state()?;
         self.section = Some(header);
         Ok(())
     }
@@ -303,7 +389,12 @@ impl UnlockedVault {
             return Err(Error::SectionLocked);
         }
         let moved = self.move_items(false)?;
-        write(&self.conn, None, crate::now_ms())?;
+        // An item another device changed meanwhile may still arrive under this key.
+        if let Some(header) = &self.section {
+            retire(&self.conn, header)?;
+        }
+        write(&self.conn, None, self.section_time()?)?;
+        self.seal_state()?;
         self.section = None;
         self.section_key = None;
         self.reload_entries()?;
@@ -319,8 +410,10 @@ impl UnlockedVault {
         let mut rows = Vec::new();
         let mut new_files: Vec<([u8; 16], ItemId, Vec<u8>)> = Vec::new();
         let mut old_files: Vec<[u8; 16]> = Vec::new();
+        let mut secrets = Vec::new();
         for entry in &self.entries {
-            if !entry.overview.kind.has_values() {
+            // Going in, an earlier section's items stay as they are; they are in already.
+            if !entry.overview.kind.has_values() || (into && entry.locked) {
                 continue;
             }
             let (item_key, revision, sealed_details, protected) = self.load_item(entry.id)?;
@@ -345,6 +438,9 @@ impl UnlockedVault {
             let (sealed_overview, protected_overview, sealed_details) =
                 self.seal_content(entry.id, revision, &item_key, &overview, &details, into)?;
             rows.push((entry.id, revision, key, sealed_overview, protected_overview, sealed_details));
+            if into {
+                secrets.extend(super::prefs::secrets_of(&details));
+            }
         }
         let tx = self.conn.transaction()?;
         for (id, revision, key, overview, protected_overview, details) in &rows {
@@ -361,7 +457,82 @@ impl UnlockedVault {
         }
         tx.commit()?;
         self.seal_state()?;
+        self.forget_generated_values(&secrets)?;
         Ok(rows.len())
+    }
+
+    fn drop_retired(&self, key: &Key) -> Result<()> {
+        let retired = read_retired(&self.conn)?;
+        if retired.iter().any(|header| header.fits(self.header.vault_id, key)) {
+            self.conn.execute("DELETE FROM meta WHERE key = ?1", params![RETIRED_KEY])?;
+            for header in retired.iter().filter(|header| !header.fits(self.header.vault_id, key)) {
+                retire(&self.conn, header)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn awaits_files(&self, id: ItemId) -> bool {
+        self.conn
+            .query_row("SELECT 1 FROM pending_files WHERE item = ?1", params![&id.as_bytes()[..]], |_| Ok(()))
+            .is_ok()
+    }
+
+    /// Items of an earlier section, left when another device made the section again: with that
+    /// section's password (often the same one) they move into this one. Needs the section open.
+    /// Costs nothing when there are none. Returns how many moved.
+    pub fn rescue_section_items(&mut self, password: &SecretBytes, secret_key: Option<&AccountSecretKey>) -> Result<usize> {
+        let Some(section_key) = self.section_key.as_ref().map(Key::try_clone) else {
+            return Ok(0);
+        };
+        let left: Vec<ItemId> = self.entries.iter().filter(|entry| entry.locked).map(|entry| entry.id).collect();
+        let retired = if left.is_empty() { Vec::new() } else { read_retired(&self.conn)? };
+        let secret_key = if self.needs_secret_key() { secret_key } else { None };
+        let mut moved = 0;
+        for header in retired {
+            let old = SectionPassword::with(header.kdf, header.salt, password, secret_key)?;
+            let Ok(old_key) = open_key(&old.unlock_key, &header.wrapped_key, &key_context(self.header.vault_id, &header.kdf, &header.salt)) else {
+                continue;
+            };
+            for id in &left {
+                moved += usize::from(self.move_from_section(*id, &old_key, &section_key)?);
+            }
+        }
+        if moved > 0 {
+            self.seal_state()?;
+            self.reload_entries()?;
+        }
+        Ok(moved)
+    }
+
+    /// `false` when `old` isn't the key `id` is under.
+    fn move_from_section(&self, id: ItemId, old: &Key, new: &Key) -> Result<bool> {
+        let (sealed_key, revision, sealed_overview, sealed_details): (Vec<u8>, i64, Option<Vec<u8>>, Vec<u8>) = self.conn.query_row(
+            "SELECT item_key, revision, protected_overview, details FROM items WHERE id = ?1",
+            params![&id.as_bytes()[..]],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )?;
+        let Ok(inner) = open(&self.vault_key, &sealed_key, &self.protected_item_key_context(id)) else {
+            return Ok(false);
+        };
+        let (Ok(item_key), Some(sealed_overview)) = (open_key(old, inner.expose(), &self.section_item_key_context(id)), sealed_overview) else {
+            return Ok(false);
+        };
+        let damaged = || Error::Corrupt(t("item details do not open"));
+        let overview = open(old, &sealed_overview, &self.content_context("protected-overview", id, revision)).map_err(|_| damaged())?;
+        let details = open(&item_key, &sealed_details, &self.content_context("details", id, revision)).map_err(|_| damaged())?;
+        let mut overview: crate::Overview = from_secret_json(&overview)?;
+        let details: crate::Details = from_secret_json(&details)?;
+        overview.updated_at = crate::now_ms().max(overview.updated_at.saturating_add(1));
+        let revision = revision + 1;
+        let inner = seal_key(new, &item_key, &self.section_item_key_context(id))?;
+        let key = seal(&self.vault_key, &inner, &self.protected_item_key_context(id))?;
+        let (stub, protected_overview, details) = self.seal_content(id, revision, &item_key, &overview, &details, true)?;
+        self.conn.execute(
+            "UPDATE items SET revision = ?2, item_key = ?3, overview = ?4, protected_overview = ?5, details = ?6 WHERE id = ?1",
+            params![&id.as_bytes()[..], revision, key, stub, protected_overview, details],
+        )?;
+        Ok(true)
     }
 
     /// A new key for `id`, with each of its files sealed under it as a new file id, and `details`
@@ -448,6 +619,33 @@ mod tests {
     use crate::model::{ItemKind, Overview};
     use crate::vault::Vault;
     use crate::{Details, SecretString};
+
+    #[test]
+    fn the_generator_history_keeps_nothing_of_the_section() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut vault, secret_key) =
+            Vault::create_with(&dir.path().join("v.kcvault"), &password("pw"), KdfParams::MINIMUM).unwrap();
+        let history = |vault: &UnlockedVault| -> Vec<String> {
+            vault.generator_history().iter().map(|entry| entry.password.expose().to_owned()).collect()
+        };
+        for made in ["before-section", "for-login", "for-server"] {
+            vault.remember_generated(made).unwrap();
+        }
+        let (overview, details) = server("Old", "before-section");
+        vault.add(overview, &details).unwrap();
+        assert_eq!(history(&vault).len(), 3);
+        // Moved in with the section, saved into it, and changed inside it.
+        vault.create_section(&SectionPassword::fast(&password("iki"), &secret_key).unwrap()).unwrap();
+        assert_eq!(history(&vault), ["for-server", "for-login"]);
+        let (overview, details) = server("New", "for-server");
+        let id = vault.add(overview, &details).unwrap();
+        assert_eq!(history(&vault), ["for-login"]);
+        vault.remember_generated("changed").unwrap();
+        let (overview, details) = server("New", "changed");
+        vault.update(id, overview, Some(&details)).unwrap();
+        assert_eq!(history(&vault), ["for-login"]);
+        assert!(vault.section_holds(ItemKind::Server) && !vault.section_holds(ItemKind::Login));
+    }
 
     fn password(text: &str) -> SecretBytes {
         SecretBytes::from_slice(text.as_bytes())

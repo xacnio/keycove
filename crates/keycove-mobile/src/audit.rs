@@ -97,7 +97,7 @@ pub fn check_breaches(progress: Option<Arc<dyn BreachProgress>>) -> Result<Vec<B
     Ok(ranges)
 }
 
-/// Last breach check results and their vault id, kept for the app's lifetime.
+/// Last breach check results and their vault id, kept until the vault locks.
 static RANGES: std::sync::Mutex<Option<(String, Vec<BreachRange>)>> = std::sync::Mutex::new(None);
 
 fn keep_ranges(ranges: &[BreachRange]) {
@@ -105,7 +105,11 @@ fn keep_ranges(ranges: &[BreachRange]) {
     *RANGES.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((vault, ranges.to_vec()));
 }
 
-/// Cached breach results for the open vault, if any this run.
+pub(crate) fn forget_ranges() {
+    *RANGES.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+}
+
+/// Cached breach results for the open vault, if any since it opened.
 #[uniffi::export]
 pub fn audit_breaches() -> Option<Vec<BreachRange>> {
     let vault = crate::vault_id().unwrap_or_default();

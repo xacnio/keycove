@@ -289,7 +289,10 @@ impl Vault {
                     section_key: None,
                 };
                 // Prune expired generator passwords. Listing skips them anyway, so failure is ignored.
-                let _ = vault.prune_generated();
+                // Never over a broken record: the change would seal it afresh before anyone looked.
+                if matches!(vault.state_seal(), Ok(StateSeal::Sealed(_))) {
+                    let _ = vault.prune_generated();
+                }
                 Ok(vault)
             }
             Err(error) => Err(UnlockError {
@@ -339,6 +342,12 @@ impl UnlockedVault {
         &self.header
     }
 
+    /// When any item last changed, Unix ms. A device set up from the cloud shows it: the cloud can
+    /// hand out an old copy, and a first contact has nothing to compare it with.
+    pub fn last_change_at(&self) -> Option<i64> {
+        self.entries.iter().map(|entry| entry.overview.updated_at).max()
+    }
+
     pub fn entries(&self) -> &[Entry] {
         &self.entries
     }
@@ -356,6 +365,7 @@ impl UnlockedVault {
         let (id, row) = self.seal_new(&overview, details)?;
         insert(&self.conn, id, &row)?;
         self.seal_state()?;
+        self.forget_generated_in(overview.kind, details)?;
         self.entries.push(Entry {
             id,
             revision: 1,
@@ -366,7 +376,17 @@ impl UnlockedVault {
     }
 
     /// All or none, in one transaction.
-    pub fn add_many(&mut self, items: Vec<(Overview, Details)>) -> Result<Vec<ItemId>> {
+    pub fn add_many(&mut self, mut items: Vec<(Overview, Details)>) -> Result<Vec<ItemId>> {
+        // Another manager's file: its addresses may hold what the editors split at.
+        let now = crate::now_ms();
+        for (overview, _) in &mut items {
+            for url in &mut overview.urls {
+                *url = crate::model::clean_address(url);
+            }
+            // A time ahead of the clock would win every later sync.
+            overview.created_at = overview.created_at.min(now);
+            overview.updated_at = overview.updated_at.min(now);
+        }
         let mut sealed = Vec::with_capacity(items.len());
         for (overview, details) in &items {
             sealed.push(self.seal_new(overview, details)?);
@@ -377,6 +397,9 @@ impl UnlockedVault {
         }
         tx.commit()?;
         self.seal_state()?;
+        for (overview, details) in &items {
+            self.forget_generated_in(overview.kind, details)?;
+        }
         let ids: Vec<ItemId> = sealed.iter().map(|(id, _)| *id).collect();
         for ((overview, _details), id) in items.into_iter().zip(&ids) {
             self.entries.push(Entry {
@@ -423,7 +446,8 @@ impl UnlockedVault {
         let (item_key, revision, _, protected) = self.load_item(id)?;
         let revision = revision + 1;
         if touch {
-            overview.updated_at = crate::now_ms();
+            // Past the last change even when that came from a clock ahead of this one.
+            overview.updated_at = crate::now_ms().max(self.changed_at(id).saturating_add(1));
         }
         let (sealed_overview, protected_overview, sealed_details) =
             self.seal_content(id, revision, &item_key, &overview, details, protected)?;
@@ -432,6 +456,9 @@ impl UnlockedVault {
             params![&id.as_bytes()[..], revision, sealed_overview, protected_overview, sealed_details],
         )?;
         self.seal_state()?;
+        if protected {
+            self.forget_generated_in(overview.kind, details)?;
+        }
         let entry = self
             .entries
             .iter_mut()
@@ -457,8 +484,13 @@ impl UnlockedVault {
         self.write(id, overview, None, false)
     }
 
+    fn changed_at(&self, id: ItemId) -> i64 {
+        self.entry(id).map_or(0, |entry| entry.overview.updated_at)
+    }
+
     /// Deletes for good; trashing is `edit_overview` with `trashed`.
     pub fn delete(&mut self, id: ItemId) -> Result<()> {
+        let deleted_at = crate::now_ms().max(self.changed_at(id).saturating_add(1));
         let tx = self.conn.transaction()?;
         let removed = tx.execute("DELETE FROM items WHERE id = ?1", params![&id.as_bytes()[..]])?;
         if removed == 0 {
@@ -469,7 +501,7 @@ impl UnlockedVault {
         // Tombstone so other devices delete it too instead of syncing it back.
         tx.execute(
             "INSERT OR REPLACE INTO tombstones (id, deleted_at) VALUES (?1, ?2)",
-            params![&id.as_bytes()[..], crate::now_ms()],
+            params![&id.as_bytes()[..], deleted_at],
         )?;
         tx.commit()?;
         self.seal_state()?;
@@ -532,6 +564,12 @@ impl UnlockedVault {
         if let Some(problem) = strength::new_master_problem(new_password.expose(), !self.needs_secret_key()) {
             return Err(Error::NewPassword(problem));
         }
+        if let Some(params) = self.section_params() {
+            let secret_key = if self.header.needs_secret_key { secret_key } else { None };
+            if self.section_password_fits(&section::SectionPassword::derive_opt(params, new_password, secret_key)?) {
+                return Err(Error::NewPassword(strength::PasswordProblem::SameAsSection));
+            }
+        }
         self.change_password_opt(new_password, secret_key)
     }
 
@@ -566,11 +604,14 @@ impl UnlockedVault {
         let unlock_key = derive_unlock_key_opt(password, secret_key, &header.salt, header.kdf)?;
         header.wrapped_vault_key =
             seal_key(&unlock_key, &self.vault_key, &header.vault_key_context())?;
+        // Past the last change, or a device whose clock was ahead would put the old password back.
+        let at = crate::now_ms().max(sync::header_changed_at(&self.conn)?.saturating_add(1));
         let tx = self.conn.transaction()?;
         write_header(&tx, &header)?;
-        sync::set_header_changed_at(&tx, crate::now_ms())?;
+        sync::set_header_changed_at(&tx, at)?;
         tx.commit()?;
         self.header = header;
+        self.seal_state()?;
         Ok(())
     }
 
@@ -670,7 +711,24 @@ fn insert(conn: &Connection, id: ItemId, row: &SealedRow) -> Result<()> {
     Ok(())
 }
 
+/// Other accounts of the computer have no business in the file. SQLite gives its companions the
+/// same mode. Best effort: some file systems have no modes.
+#[cfg(unix)]
+fn owner_only(path: &Path, create: bool) {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    if create {
+        let _ = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path);
+    }
+    if std::fs::metadata(path).is_ok_and(|file| file.permissions().mode() & 0o077 != 0) {
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+}
+
+#[cfg(not(unix))]
+fn owner_only(_: &Path, _: bool) {}
+
 fn connect(path: &Path, create: bool) -> Result<Connection> {
+    owner_only(path, create);
     let mut flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     if create {
         flags |= OpenFlags::SQLITE_OPEN_CREATE;
@@ -763,19 +821,27 @@ fn load_entries(conn: &Connection, header: &Header, vault_key: &Key, section_key
     })?;
     let mut entries = Vec::new();
     for row in rows {
-        let (id, revision, sealed, protected) = row?;
+        let (id, revision, stub, protected) = row?;
+        let stub = &stub;
         let id = ItemId::from_slice(&id).ok_or(Error::Corrupt(t("bad item id")))?;
         let (sealed, key, purpose) = match (&protected, section_key) {
             (Some(protected), Some(section_key)) => (protected, section_key, "protected-overview"),
-            _ => (&sealed, vault_key, "overview"),
+            _ => (stub, vault_key, "overview"),
         };
-        let plaintext = open(key, sealed, &content_context(header, purpose, id, revision))
-            .map_err(|_| Error::Corrupt(t("item overview does not open")))?;
+        let opened = open(key, sealed, &content_context(header, purpose, id, revision));
+        // An item of an earlier section (made again on another device meanwhile): it stays locked,
+        // and the rest opens. `UnlockedVault::rescue_section_items` brings it over.
+        let foreign = opened.is_err() && purpose == "protected-overview";
+        let plaintext = match opened {
+            Err(_) if foreign => open(vault_key, stub, &content_context(header, "overview", id, revision)),
+            other => other,
+        }
+        .map_err(|_| Error::Corrupt(t("item overview does not open")))?;
         entries.push(Entry {
             id,
             revision,
             overview: from_secret_json(&plaintext)?,
-            locked: protected.is_some() && section_key.is_none(),
+            locked: foreign || (protected.is_some() && section_key.is_none()),
         });
     }
     Ok(entries)

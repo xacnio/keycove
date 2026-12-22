@@ -9,7 +9,7 @@ use crate::SecretString;
 use crate::totp::Totp;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 pub type Extra = BTreeMap<String, serde_json::Value>;
 
@@ -443,6 +443,20 @@ impl UrlMatch {
     }
 }
 
+/// Commas and whitespace percent-encoded. The editors write a login's addresses as one list split
+/// at them, so a raw one would turn part of a page's path into a second site.
+pub fn clean_address(url: &str) -> String {
+    let mut out = String::with_capacity(url.len());
+    for c in url.trim().chars() {
+        match c {
+            ',' => out.push_str("%2C"),
+            c if c.is_whitespace() => out.push_str("%20"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 /// Scheme, host and path only: query and fragment can carry session or reset tokens.
 /// `https://a.com/login?next=x#y` → `https://a.com/login`.
 pub fn page_address(url: &str) -> String {
@@ -452,14 +466,15 @@ pub fn page_address(url: &str) -> String {
     let (authority, path) = rest.find('/').map_or((rest, ""), |slash| (&rest[..slash], &rest[slash..]));
     let authority = authority.rsplit('@').next().unwrap_or(authority).to_lowercase();
     let path = if path == "/" { "" } else { path };
-    format!("{}://{authority}{path}", scheme.to_lowercase())
+    clean_address(&format!("{}://{authority}{path}", scheme.to_lowercase()))
 }
 
 /// The path of a URL, without query or fragment: `https://a.com/x/y?q` → `/x/y`.
 fn path_of(url: &str) -> String {
     let rest = url.trim().split_once("://").map_or(url.trim(), |(_, rest)| rest);
     let rest = rest.split(['?', '#']).next().unwrap_or_default();
-    rest.find('/').map(|slash| rest[slash..].to_owned()).unwrap_or_default()
+    // As saved addresses are, so the two compare.
+    rest.find('/').map(|slash| clean_address(&rest[slash..])).unwrap_or_default()
 }
 
 /// `https://accounts.google.com/x` → `Google`, `www.example.co.uk` → `Example`.
@@ -584,27 +599,27 @@ pub struct BackupCode {
 impl BackupCode {
     /// One per line (numbering, bullets dropped) or comma-separated. Codes in `before` keep "used".
     pub fn parse(text: &str, before: &[BackupCode]) -> Vec<BackupCode> {
-        let strip = |line: &str| -> String {
+        let strip = |line: &str| -> Zeroizing<String> {
             let line = line.trim();
             let unnumbered = line
                 .split_once(['.', ')'])
                 .filter(|(number, rest)| !number.is_empty() && number.len() <= 2 && number.chars().all(|c| c.is_ascii_digit()) && rest.starts_with(' '))
                 .map_or(line, |(_, rest)| rest);
-            unnumbered.trim_start_matches(['-', '•', '*', '·']).trim().to_owned()
+            Zeroizing::new(unnumbered.trim_start_matches(['-', '•', '*', '·']).trim().to_owned())
         };
-        let lines: Vec<String> = text.lines().map(strip).filter(|line| !line.is_empty()).collect();
-        let items: Vec<String> = match lines.as_slice() {
+        let lines: Vec<Zeroizing<String>> = text.lines().map(strip).filter(|line| !line.is_empty()).collect();
+        let items: Vec<Zeroizing<String>> = match lines.as_slice() {
             [single] if single.contains([',', ';']) => {
-                single.split([',', ';']).map(|code| code.trim().to_owned()).filter(|code| !code.is_empty()).collect()
+                single.split([',', ';']).map(|code| Zeroizing::new(code.trim().to_owned())).filter(|code| !code.is_empty()).collect()
             }
             _ => lines,
         };
         let mut codes: Vec<BackupCode> = Vec::new();
         for item in items {
-            if codes.iter().any(|code| code.code.expose() == item) {
+            if codes.iter().any(|code| code.code.expose() == item.as_str()) {
                 continue;
             }
-            let used_at = before.iter().find(|code| code.code.expose() == item).and_then(|code| code.used_at);
+            let used_at = before.iter().find(|code| code.code.expose() == item.as_str()).and_then(|code| code.used_at);
             codes.push(BackupCode {
                 code: SecretString::new(&item),
                 used_at,
@@ -915,6 +930,8 @@ mod site_name_tests {
         assert_eq!(page_address("https://example.com/"), "https://example.com");
         assert_eq!(page_address("http://user:pw@example.com:8080/admin"), "http://example.com:8080/admin");
         assert_eq!(page_address("https://example.com?x=1"), "https://example.com");
+        assert_eq!(page_address("https://a.com/x,https://b.com/ c"), "https://a.com/x%2Chttps://b.com/%20c");
+        assert!(super::UrlMatch::Prefix.matches("https://a.com/x%2Cy", "https://a.com/x,y/z"));
     }
 
     #[test]

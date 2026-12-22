@@ -40,7 +40,7 @@ pub fn render(bytes: &[u8], range: Range<usize>, width: f32, dark: bool) -> Opti
     let mut out = Vec::new();
     for page in pages.iter().skip(range.start).take(range.end.saturating_sub(range.start)) {
         let (page_width, page_height) = page.render_dimensions();
-        let scale = (width / page_width.max(1.)).clamp(0.25, 4.);
+        let scale = scale_for(page_width, page_height, width)?;
         let mut pixmap = hayro::render(
             page,
             &cache,
@@ -65,6 +65,23 @@ pub fn render(bytes: &[u8], range: Range<usize>, width: f32, dark: bool) -> Opti
         out.push(Page { png, ratio: page_width.max(1.) / page_height.max(1.), chars });
     }
     Some((out, pages.len()))
+}
+
+/// The file sets its page's size: neither side nor the whole picture may grow without end.
+fn scale_for(page_width: f32, page_height: f32, width: f32) -> Option<f32> {
+    const MAX_SIDE: f32 = 8_192.;
+    const MAX_PIXELS: f32 = 24_000_000.;
+    if !(page_width.is_finite() && page_height.is_finite()) {
+        return None;
+    }
+    let (page_width, page_height) = (page_width.max(1.), page_height.max(1.));
+    let scale = (width / page_width)
+        .min(4.)
+        .min(MAX_SIDE / page_width)
+        .min(MAX_SIDE / page_height)
+        .min((MAX_PIXELS / page_width / page_height).sqrt());
+    // Under a pixel on one side: nothing to see.
+    (page_width.min(page_height) * scale >= 1.).then_some(scale)
 }
 
 /// Caret positions are (page, char index). Pages are separated by a blank line.

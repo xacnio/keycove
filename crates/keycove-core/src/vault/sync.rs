@@ -33,6 +33,9 @@ const MAGIC_V1: &[u8; 8] = b"KCSNAP01";
 const MAX_BLOB: usize = 16 * 1024 * 1024;
 /// File id under `prefs::SNAPSHOT_ITEM` saying, in a v4 snapshot, which version the writer reads.
 const READS_FILE: [u8; 16] = *b"keycove-reads-01";
+/// File id under `prefs::SNAPSHOT_ITEM` naming, in a v4 snapshot, the files its writer lists but
+/// is still downloading, laid out as v5 names its blobs. Without it they would look removed.
+const WAITING_FILE: [u8; 16] = *b"keycove-waits-01";
 /// Largest file plus seal overhead, with room.
 const MAX_SEALED_FILE: usize = super::files::MAX_FILE_SIZE + 4096;
 
@@ -135,7 +138,7 @@ pub(super) fn set_header_changed_at(conn: &Connection, at: i64) -> Result<()> {
     Ok(())
 }
 
-fn header_changed_at(conn: &Connection) -> Result<i64> {
+pub(super) fn header_changed_at(conn: &Connection) -> Result<i64> {
     Ok(meta_i64(conn, "header_changed_at")?.unwrap_or(0))
 }
 
@@ -356,7 +359,11 @@ impl UnlockedVault {
             return Err(Error::Sync(t("bad snapshot")));
         }
         // Worked out before the counter moves, so a failure here wastes none.
-        let refs = if version >= 5 { self.file_refs()? } else { Vec::new() };
+        let (refs, waiting) = if version >= 5 {
+            (self.file_refs()?, Vec::new())
+        } else {
+            (Vec::new(), self.file_refs()?.into_iter().filter(|file| !file.held).collect())
+        };
         let device = device_id(&self.conn)?;
         let counter = meta_i64(&self.conn, "sync_counter")?.unwrap_or(0) + 1;
         set_meta_i64(&self.conn, "sync_counter", counter)?;
@@ -420,6 +427,11 @@ impl UnlockedVault {
             if version < 5 && says_reads {
                 files.push((READS_FILE.to_vec(), super::prefs::SNAPSHOT_ITEM.as_bytes().to_vec(), vec![LATEST_VERSION]));
             }
+            if !waiting.is_empty() {
+                let mut named = Vec::new();
+                put_refs(&mut named, &waiting);
+                files.push((WAITING_FILE.to_vec(), super::prefs::SNAPSHOT_ITEM.as_bytes().to_vec(), named));
+            }
             put_u32(&mut body, files.len());
             for (id, item, data) in &files {
                 put_blob(&mut body, id);
@@ -428,13 +440,7 @@ impl UnlockedVault {
             }
         }
         if version >= 5 {
-            put_u32(&mut body, refs.len());
-            for file in &refs {
-                body.extend_from_slice(&file.id);
-                body.extend_from_slice(file.item.as_bytes());
-                body.extend_from_slice(&file.sha);
-                body.extend_from_slice(&file.size.to_le_bytes());
-            }
+            put_refs(&mut body, &refs);
         }
         // Zero padding up to a size bucket, so the file size tells little about the item count.
         let padding = padded_len(body.len() + 4) - body.len() - 4;
@@ -561,22 +567,7 @@ impl UnlockedVault {
             *slot = (*slot).max(*deleted_at);
         }
 
-        // A newer section replaces ours; if its key differs, it locks until its password is given.
-        let new_section = match &body.section {
-            Some((changed_at, section)) if *changed_at > super::section::changed_at(&self.conn)? && *section != self.section => {
-                Some((*changed_at, section.clone()))
-            }
-            _ => None,
-        };
-        if let Some((_, section)) = &new_section {
-            let keeps_key = match (section, &self.section_key) {
-                (Some(section), Some(key)) => section.fits(self.header.vault_id, key),
-                _ => false,
-            };
-            if !keeps_key {
-                self.section_key = None;
-            }
-        }
+        let local_section_at = super::section::changed_at(&self.conn)?;
 
         // Merge settings, then prune expired history. Settings that don't open are skipped.
         let merged_prefs = body
@@ -619,6 +610,14 @@ impl UnlockedVault {
         for file in &body.refs {
             remote_files.entry(file.item).or_default().insert(file.id);
         }
+        // What an item's details list, for the items with files here: a file they still list stays
+        // even if the snapshot lacks it. Unknown while the section is locked.
+        let with_files: HashSet<ItemId> = self.items_with_files()?;
+        let listed: HashMap<ItemId, HashSet<[u8; 16]>> = incoming
+            .iter()
+            .filter(|(item, _)| with_files.contains(&item.id))
+            .filter_map(|(item, _)| Some((item.id, self.listed_files(item)?)))
+            .collect();
         // Items whose files follow the remote: those it won, and those equal on both sides.
         let mut follow_remote = HashSet::new();
 
@@ -709,9 +708,9 @@ impl UnlockedVault {
                     )?;
                 }
             }
-            // The remote holds every file its item lists, so one it lacks was removed there.
+            // A file neither carried, named nor listed by the item was removed there.
             for id in &follow_remote {
-                let keep = remote_files.get(id);
+                let keep: HashSet<[u8; 16]> = [remote_files.get(id), listed.get(id)].into_iter().flatten().flatten().copied().collect();
                 let local: Vec<Vec<u8>> = {
                     let mut statement = tx.prepare("SELECT id FROM files WHERE item = ?1")?;
                     let rows = statement.query_map(params![&id.as_bytes()[..]], |row| row.get(0))?;
@@ -719,14 +718,14 @@ impl UnlockedVault {
                 };
                 for file in local {
                     let kept = <[u8; 16]>::try_from(file.as_slice())
-                        .is_ok_and(|file| keep.is_some_and(|keep| keep.contains(&file)));
+                        .is_ok_and(|file| keep.contains(&file));
                     if !kept {
                         tx.execute("DELETE FROM files WHERE id = ?1", params![file])?;
                     }
                 }
                 // A file still to come that the other device no longer lists isn't fetched.
                 for (file, item) in &pending {
-                    if item == id && !keep.is_some_and(|keep| keep.contains(file)) {
+                    if item == id && !keep.contains(file) {
                         tx.execute("DELETE FROM pending_files WHERE id = ?1", params![&file[..]])?;
                     }
                 }
@@ -747,7 +746,23 @@ impl UnlockedVault {
             set_header_changed_at(&tx, changed_at)?;
             report.header_changed = true;
         }
+        // A newer section replaces ours. One removed elsewhere stays while a protected item is left
+        // (edited here since, or the removal is forged), and comes back where such an item arrives:
+        // without its header nobody could open that item again.
+        let protected_left = super::section::has_protected_rows(&tx)?;
+        let new_section = match body.section {
+            Some((_, None)) if protected_left => None,
+            Some((changed_at, section)) if section != self.section => {
+                let orphaned = self.section.is_none() && protected_left;
+                (changed_at > local_section_at || orphaned).then_some((changed_at, section))
+            }
+            _ => None,
+        };
         if let Some((changed_at, section)) = &new_section {
+            // Items here, or still to come from a third device, may be under the section it replaces.
+            if let Some(old) = &self.section {
+                super::section::retire(&tx, old)?;
+            }
             super::section::write(&tx, section.as_ref(), *changed_at)?;
             report.section_changed = true;
         }
@@ -766,12 +781,39 @@ impl UnlockedVault {
             self.header = header;
         }
         if let Some((_, section)) = new_section {
+            // With another key, it locks until its password is given.
+            let keeps_key = match (&section, &self.section_key) {
+                (Some(section), Some(key)) => section.fits(self.header.vault_id, key),
+                _ => false,
+            };
+            if !keeps_key {
+                self.section_key = None;
+            }
             self.section = section;
         }
         if report.changed_items() || report.section_changed {
             self.reload_entries()?;
         }
         Ok(report)
+    }
+
+    /// Items with a file here or still to come.
+    fn items_with_files(&self) -> Result<HashSet<ItemId>> {
+        let mut statement = self.conn.prepare("SELECT item FROM files UNION SELECT item FROM pending_files")?;
+        let rows = statement.query_map([], |row| row.get::<_, Vec<u8>>(0))?;
+        let mut out = HashSet::new();
+        for row in rows {
+            out.insert(ItemId::from_slice(&row?).ok_or(Error::Corrupt(t("bad item id")))?);
+        }
+        Ok(out)
+    }
+
+    /// The files a remote item's details list; `None` when they can't be read (locked section).
+    fn listed_files(&self, item: &RemoteItem) -> Option<HashSet<[u8; 16]>> {
+        let key = self.unwrap_item_key(item.id, &item.row.key, item.row.protected_overview.is_some()).ok()?;
+        let plain = open(&key, &item.row.details, &content_context(&self.header, "details", item.id, item.revision)).ok()?;
+        let details: crate::Details = from_secret_json(&plain).ok()?;
+        Some(details.files.iter().filter_map(|file| super::files::parse_id(&file.id)).collect())
     }
 
     /// The files still to come from other devices: file id → item.
@@ -903,6 +945,9 @@ impl UnlockedVault {
             tx.execute("DELETE FROM pending_files WHERE id = ?1", params![&file[..]])?;
             tx.commit()?;
             stored = true;
+        }
+        if stored {
+            self.seal_state()?;
         }
         Ok(stored)
     }
@@ -1051,7 +1096,7 @@ struct Body {
     items: Vec<RemoteItem>,
     /// v3+; from v5 only the vault's settings.
     files: Vec<RemoteFile>,
-    /// Files named by their blobs (v5+).
+    /// Files named by their blobs: all of them from v5, those still downloading in v4.
     refs: Vec<FileRef>,
     tombstones: Vec<(ItemId, i64)>,
     /// When the sender's protected section last changed, and its header (v2+).
@@ -1174,16 +1219,11 @@ fn open_body(parsed: &Parsed<'_>, vault_key: &keycove_crypto::Key) -> Result<Bod
     }
     let mut refs = Vec::new();
     if parsed.version >= 5 {
-        let count = reader.u32()?;
-        for _ in 0..count {
-            refs.push(FileRef {
-                id: reader.array()?,
-                item: ItemId::from_bytes(reader.array()?),
-                sha: reader.array()?,
-                size: u64::from_le_bytes(reader.array()?),
-                held: true,
-            });
-        }
+        refs = read_refs(&mut reader)?;
+    } else if let Some(waiting) = files.iter().find(|file| file.item == super::prefs::SNAPSHOT_ITEM && file.id == WAITING_FILE) {
+        let mut named = Reader(&waiting.data);
+        refs = read_refs(&mut named)?;
+        named.end()?;
     }
     let padding = reader.u32()?;
     if reader.take(padding)?.iter().any(|byte| *byte != 0) {
@@ -1191,6 +1231,31 @@ fn open_body(parsed: &Parsed<'_>, vault_key: &keycove_crypto::Key) -> Result<Bod
     }
     reader.end()?;
     Ok(Body { counter, header_changed_at, items, files, refs, tombstones, section })
+}
+
+fn put_refs(out: &mut Vec<u8>, refs: &[FileRef]) {
+    put_u32(out, refs.len());
+    for file in refs {
+        out.extend_from_slice(&file.id);
+        out.extend_from_slice(file.item.as_bytes());
+        out.extend_from_slice(&file.sha);
+        out.extend_from_slice(&file.size.to_le_bytes());
+    }
+}
+
+fn read_refs(reader: &mut Reader<'_>) -> Result<Vec<FileRef>> {
+    let count = reader.u32()?;
+    let mut refs = Vec::with_capacity(count.min(10_000));
+    for _ in 0..count {
+        refs.push(FileRef {
+            id: reader.array()?,
+            item: ItemId::from_bytes(reader.array()?),
+            sha: reader.array()?,
+            size: u64::from_le_bytes(reader.array()?),
+            held: true,
+        });
+    }
+    Ok(refs)
 }
 
 /// The next size bucket: steps of an eighth of the enclosing power of two (at least 4 KiB), so
@@ -1358,6 +1423,120 @@ mod tests {
         assert!(a.entry(id).is_none());
         let left: i64 = a.conn.query_row("SELECT COUNT(*) FROM files", [], |row| row.get(0)).unwrap();
         assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn a_section_header_taken_out_comes_back_and_never_spreads() {
+        use crate::vault::{SectionPassword, SectionState};
+        let (_dir, mut a, mut b, secret_key) = pair();
+        let id = a.add(Overview::new(ItemKind::Server, "Prod"), &Details::default()).unwrap();
+        a.create_section(&SectionPassword::fast(&password("iki"), &secret_key).unwrap()).unwrap();
+        b.merge_snapshot(&a.export_snapshot().unwrap()).unwrap();
+
+        // Someone deletes A's header, with a time newer than any.
+        a.conn.execute("DELETE FROM meta WHERE key = 'section'", []).unwrap();
+        a.conn.execute("UPDATE meta SET value = ?1 WHERE key = 'section_changed_at'", params![&i64::MAX.to_le_bytes()[..]]).unwrap();
+        a.section = None;
+        a.section_key = None;
+        a.reload_entries().unwrap();
+        b.merge_snapshot(&a.export_snapshot().unwrap()).unwrap();
+        assert_eq!(b.section_state(), SectionState::Locked);
+        assert!(b.section_params().is_some());
+
+        a.merge_snapshot(&b.export_snapshot().unwrap()).unwrap();
+        let params = a.section_params().unwrap();
+        a.unlock_section(&SectionPassword::derive(params, &password("iki"), &secret_key).unwrap()).unwrap();
+        assert_eq!(a.entry(id).unwrap().overview.title, "Prod");
+    }
+
+    #[test]
+    fn a_removed_section_returns_for_an_item_edited_meanwhile() {
+        use crate::vault::{SectionPassword, SectionState};
+        let (_dir, mut a, mut b, secret_key) = pair();
+        let id = a.add(Overview::new(ItemKind::Server, "Prod"), &Details::default()).unwrap();
+        a.create_section(&SectionPassword::fast(&password("iki"), &secret_key).unwrap()).unwrap();
+        b.merge_snapshot(&a.export_snapshot().unwrap()).unwrap();
+        let params = b.section_params().unwrap();
+        b.unlock_section(&SectionPassword::derive(params, &password("iki"), &secret_key).unwrap()).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        a.remove_section().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        b.edit_overview(id, |overview| overview.title = "Later".into()).unwrap();
+
+        // B's newer edit is still in the section, so neither device may drop the key to it.
+        b.merge_snapshot(&a.export_snapshot().unwrap()).unwrap();
+        assert_eq!(b.section_state(), SectionState::Open);
+        assert_eq!(b.entry(id).unwrap().overview.title, "Later");
+        a.merge_snapshot(&b.export_snapshot().unwrap()).unwrap();
+        assert_eq!(a.section_state(), SectionState::Locked);
+        let params = a.section_params().unwrap();
+        a.unlock_section(&SectionPassword::derive(params, &password("iki"), &secret_key).unwrap()).unwrap();
+        assert_eq!(a.entry(id).unwrap().overview.title, "Later");
+    }
+
+    #[test]
+    fn an_item_of_a_section_made_again_elsewhere_can_be_brought_over() {
+        use crate::vault::SectionPassword;
+        let (_dir, mut a, mut b, secret_key) = pair();
+        let prod = a.add(Overview::new(ItemKind::Server, "Prod"), &Details::default()).unwrap();
+        a.create_section(&SectionPassword::fast(&password("iki"), &secret_key).unwrap()).unwrap();
+        b.merge_snapshot(&a.export_snapshot().unwrap()).unwrap();
+        let open = |vault: &mut UnlockedVault, text: &str| {
+            let derived = SectionPassword::derive(vault.section_params().unwrap(), &password(text), &secret_key).unwrap();
+            vault.unlock_section(&derived).unwrap();
+        };
+        open(&mut b, "iki");
+        let pause = || std::thread::sleep(std::time::Duration::from_millis(5));
+        pause();
+        a.remove_section().unwrap();
+        let test = a.add(Overview::new(ItemKind::Server, "Test"), &Details::default()).unwrap();
+        a.create_section(&SectionPassword::fast(&password("yeni"), &secret_key).unwrap()).unwrap();
+        pause();
+        b.edit_overview(prod, |overview| overview.title = "Later".into()).unwrap();
+
+        // B's own edit is under the old section's key. The new section still opens, without it.
+        for (to, from) in [(&mut b, a.export_snapshot().unwrap())] {
+            to.merge_snapshot(&from).unwrap();
+        }
+        a.merge_snapshot(&b.export_snapshot().unwrap()).unwrap();
+        for vault in [&mut a, &mut b] {
+            open(vault, "yeni");
+            assert_eq!(vault.entry(test).unwrap().overview.title, "Test");
+            assert!(vault.entry(prod).unwrap().locked);
+            assert_eq!(vault.rescue_section_items(&password("wrong"), Some(&secret_key)).unwrap(), 0);
+        }
+        assert_eq!(b.rescue_section_items(&password("iki"), Some(&secret_key)).unwrap(), 1);
+        assert_eq!(b.entry(prod).unwrap().overview.title, "Later");
+        assert!(b.details(prod).is_ok() && !b.entry(prod).unwrap().locked);
+        assert_eq!(a.rescue_section_items(&password("iki"), Some(&secret_key)).unwrap(), 1);
+        assert_eq!(a.entry(prod).unwrap().overview.title, "Later");
+        assert!(matches!(b.state_seal().unwrap(), crate::vault::StateSeal::Sealed(_)));
+    }
+
+    #[test]
+    fn a_file_still_downloading_is_not_taken_for_removed() {
+        let (_dir, mut a, mut b, _) = pair();
+        let id = a.entries()[0].id;
+        let file = a.attach(id, "scan.pdf", b"bytes").unwrap();
+        b.merge_snapshot(&a.export_snapshot_v5().unwrap().0).unwrap();
+        assert!(!b.has_file(id, &file.id));
+
+        // B, without the bytes, writes version 4: A keeps its file, and B still waits for it.
+        a.merge_snapshot(&b.export_snapshot().unwrap()).unwrap();
+        assert!(a.has_file(id, &file.id));
+        let report = b.merge_snapshot(&a.export_snapshot_v5().unwrap().0).unwrap();
+        assert_eq!(report.blobs.len(), 1);
+        assert_eq!(b.blob_refs().unwrap().len(), 1);
+
+        // So does an edit of B's that wins, and a snapshot that doesn't say what it waits for.
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        b.edit_overview(id, |overview| overview.title = "Newer".into()).unwrap();
+        a.merge_snapshot(&b.export_snapshot().unwrap()).unwrap();
+        assert_eq!(a.entry(id).unwrap().overview.title, "Newer");
+        assert!(a.has_file(id, &file.id));
+        b.conn.execute("DELETE FROM pending_files", []).unwrap();
+        a.merge_snapshot(&b.export_snapshot().unwrap()).unwrap();
+        assert!(a.has_file(id, &file.id));
     }
 
     #[test]

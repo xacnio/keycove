@@ -4,11 +4,10 @@
 //! Import, CSV export and unlock cost. Imports are held here between [`import_open`] and
 //! [`import_commit`] so their secrets never cross to Kotlin or Swift; only counts do.
 
-use crate::{KeycoveError, Result, secret, with_vault};
+use crate::{KeycoveError, Result, secret, with_master_password, with_vault};
 use keycove_core::import::{self, Imported, Locked, OpenError};
 use keycove_core::vault::SectionState;
 use keycove_core::{ItemKind, SecretString, unlock_cost};
-use keycove_crypto::AccountSecretKey;
 use keycove_i18n::{t, tr};
 use std::path::Path;
 use std::sync::Mutex;
@@ -89,11 +88,14 @@ pub fn import_open(path: String, password: Option<Vec<u8>>) -> Result<ImportStep
 }
 
 /// Reads a Credential Exchange (iOS 26 `ASCredentialImportManager`) CXF JSON payload. Like
-/// [`import_open`], returns only counts.
+/// [`import_open`], returns only counts. Refused while another import waits for the user: what they
+/// then confirm must be what they were shown.
 #[uniffi::export]
 pub fn import_exchange(json: Vec<u8>) -> Result<ImportPreview> {
-    *pending() = None;
     let json = keycove_crypto::SecretBytes::from_vec(json);
+    if pending().is_some() {
+        return Err(KeycoveError::Failed(t("Another import is open. Finish or cancel it first.").into()));
+    }
     let nothing = || KeycoveError::Failed(t("The other app sent nothing Keycove can import.").into());
     let imported = match import::read_exchange(&json) {
         Ok(imported) => imported,
@@ -198,6 +200,13 @@ pub fn import_cancel() {
     *pending() = None;
 }
 
+fn incorrect(error: KeycoveError) -> KeycoveError {
+    match error {
+        KeycoveError::WrongCredentials => KeycoveError::Failed(t("Incorrect master password.").into()),
+        other => other,
+    }
+}
+
 /// Plaintext CSV export (BOM so spreadsheets decode every letter), after a master password check.
 /// Fails while the protected section is locked so the file never silently misses items.
 #[derive(Debug, Clone, uniffi::Record)]
@@ -218,20 +227,16 @@ pub fn export_csv(password: Vec<u8>, secret_key: String) -> Result<CsvExport> {
         if password.is_empty() {
             return Err(KeycoveError::Failed(t("Enter your master password first.").into()));
         }
-        let key = if vault.needs_secret_key() {
-            Some(AccountSecretKey::parse(&secret_key).map_err(|_| KeycoveError::WrongCredentials)?)
-        } else {
-            None
-        };
-        if !vault.verify_password_opt(&password, key.as_ref())? {
-            return Err(KeycoveError::Failed(t("Incorrect master password.").into()));
-        }
+        Ok(())
+    })?;
+    with_master_password(&password, &secret_key, |vault, _| {
         let (csv, count) = keycove_core::export::to_csv(vault)?;
         let mut bytes = Vec::with_capacity(csv.len() + 3);
         bytes.extend_from_slice(b"\xEF\xBB\xBF");
         bytes.extend_from_slice(csv.as_bytes());
         Ok(CsvExport { bytes, count: count as u32 })
     })
+    .map_err(incorrect)
 }
 
 /// CSV export file name with today's date.
@@ -283,18 +288,8 @@ pub fn set_unlock_cost(level: u32, password: Vec<u8>, secret_key: String) -> Res
         return Err(KeycoveError::Failed(t("This phone can’t use that setting.").into()));
     }
     let password = secret(password);
-    with_vault(|vault| {
-        let key = if vault.needs_secret_key() {
-            Some(AccountSecretKey::parse(&secret_key).map_err(|_| KeycoveError::WrongCredentials)?)
-        } else {
-            None
-        };
-        if !vault.verify_password_opt(&password, key.as_ref())? {
-            return Err(KeycoveError::Failed(t("Incorrect master password.").into()));
-        }
-        vault.rewrap_opt(&password, key.as_ref(), unlock_cost::LEVELS[level])?;
-        Ok(())
-    })
+    with_master_password(&password, &secret_key, |vault, key| Ok(vault.rewrap_opt(&password, key, unlock_cost::LEVELS[level])?))
+        .map_err(incorrect)
 }
 
 #[cfg(test)]

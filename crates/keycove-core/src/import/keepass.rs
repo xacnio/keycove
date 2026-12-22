@@ -25,7 +25,7 @@ pub(super) fn is_kdbx(bytes: &[u8]) -> bool {
 
 /// KDF cost limits. The file sets its own cost and runs in full before a wrong password shows,
 /// so a crafted one could exhaust memory or CPU. KeePass/KeePassXC defaults sit far below.
-const MAX_ARGON2_MEMORY: u64 = 512 * 1024 * 1024;
+pub(super) const MAX_ARGON2_MEMORY: u64 = if cfg!(any(target_os = "android", target_os = "ios")) { 256 } else { 512 } * 1024 * 1024;
 /// Memory times passes: 8 GB is 512 MB done 16 times, 64 MB done 128 times.
 const MAX_ARGON2_WORK: u128 = 8 * 1024 * 1024 * 1024;
 const MAX_ARGON2_PARALLELISM: u64 = 64;
@@ -39,7 +39,7 @@ const UUID_AES_KDF_KDBX3: [u8; 16] = [0x7c, 0x02, 0xbb, 0x82, 0x79, 0xa7, 0x4a, 
 enum Kdf {
     Aes { rounds: u64 },
     Argon2 { memory: u64, iterations: u64, parallelism: u64 },
-    /// Damaged header: the reader reports the error.
+    /// Damaged header, or one that names its cost twice.
     Unknown,
 }
 
@@ -49,6 +49,7 @@ fn kdf_of(bytes: &[u8]) -> Kdf {
     let major = u32::from_le_bytes(*version) >> 16;
     // KDBX 3 sizes its header fields in 2 bytes, KDBX 4 in 4.
     let wide = major >= 4;
+    let mut found = None;
     loop {
         let Some((&id, after)) = rest.split_first() else { return Kdf::Unknown };
         let (size, after) = if wide {
@@ -61,13 +62,15 @@ fn kdf_of(bytes: &[u8]) -> Kdf {
         let Some(data) = after.get(..size) else { return Kdf::Unknown };
         rest = &after[size..];
         match (id, wide) {
-            (0, _) => return Kdf::Unknown,
+            (0, _) => return found.unwrap_or(Kdf::Unknown),
+            // The reader takes the last one: a second would hide the cost checked here.
+            (6, false) | (11, true) if found.is_some() => return Kdf::Unknown,
             // KDBX 3: AES-KDF's rounds.
             (6, false) => {
-                return data.try_into().map_or(Kdf::Unknown, |rounds| Kdf::Aes { rounds: u64::from_le_bytes(rounds) });
+                found = Some(data.try_into().map_or(Kdf::Unknown, |rounds| Kdf::Aes { rounds: u64::from_le_bytes(rounds) }));
             }
             // KDBX 4: the KDF's parameters.
-            (11, true) => return kdf_parameters(data),
+            (11, true) => found = Some(kdf_parameters(data)),
             _ => {}
         }
     }
@@ -93,13 +96,16 @@ fn kdf_parameters(data: &[u8]) -> Kdf {
             8 => Some(u64::from_le_bytes(value.try_into().unwrap_or_default())),
             _ => None,
         };
-        match key {
-            b"$UUID" => uuid = Some(value),
-            b"R" => rounds = number,
-            b"M" => memory = number,
-            b"I" => iterations = number,
-            b"P" => parallelism = number,
-            _ => {}
+        let again = match key {
+            b"$UUID" => uuid.replace(value).is_some(),
+            b"R" => number.is_none() || std::mem::replace(&mut rounds, number).is_some(),
+            b"M" => number.is_none() || std::mem::replace(&mut memory, number).is_some(),
+            b"I" => number.is_none() || std::mem::replace(&mut iterations, number).is_some(),
+            b"P" => number.is_none() || std::mem::replace(&mut parallelism, number).is_some(),
+            _ => false,
+        };
+        if again {
+            return Kdf::Unknown;
         }
     }
     match uuid {
@@ -124,6 +130,9 @@ pub(super) fn check_cost(bytes: &[u8]) -> Result<(), OpenError> {
         {
             Some(format!("Argon2 · {} MB × {iterations} · {parallelism}", memory / (1024 * 1024)))
         }
+        Kdf::Unknown => {
+            return Err(OpenError::Failed(tr!("Couldn’t open the KeePass database: {reason}", reason = "KDF")));
+        }
         _ => None,
     };
     match too_much {
@@ -136,6 +145,18 @@ pub(super) fn check_cost(bytes: &[u8]) -> Result<(), OpenError> {
 }
 
 pub(super) fn read(bytes: &[u8], password: &[u8]) -> Result<Imported, OpenError> {
+    // The library reads nested groups recursively: a big stack for a deep file.
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(64 * 1024 * 1024)
+            .spawn_scoped(scope, || read_here(bytes, password))
+            .map_err(|error| OpenError::Failed(error.to_string()))?
+            .join()
+            .unwrap_or_else(|_| Err(OpenError::Failed(tr!("Couldn’t open the KeePass database: {reason}", reason = "XML"))))
+    })
+}
+
+fn read_here(bytes: &[u8], password: &[u8]) -> Result<Imported, OpenError> {
     let password = std::str::from_utf8(password).map_err(|_| OpenError::WrongPassword)?;
     let db = Database::parse(bytes, DatabaseKey::new().with_password(password)).map_err(|error| match error {
         keepass::db::DatabaseOpenError::Key(_) => OpenError::WrongPassword,
@@ -151,16 +172,31 @@ pub(super) fn read(bytes: &[u8], password: &[u8]) -> Result<Imported, OpenError>
         attachments: Vec::new(),
     };
     let recycle_bin = db.recycle_bin().map(|group| group.id());
-    walk(db.root(), &[], recycle_bin, true, &mut out);
+    let mut room = super::onepassword::MAX_ATTACHMENTS;
+    walk(db.root(), &[], recycle_bin, 0, &mut room, &mut out);
     Ok(out)
 }
 
-fn walk(group: GroupRef<'_>, path: &[String], recycle_bin: Option<keepass::db::GroupId>, root: bool, out: &mut Imported) {
+/// Deeper groups are left out.
+const MAX_DEPTH: usize = 100;
+
+fn walk(
+    group: GroupRef<'_>,
+    path: &[String],
+    recycle_bin: Option<keepass::db::GroupId>,
+    depth: usize,
+    room: &mut usize,
+    out: &mut Imported,
+) {
     if Some(group.id()) == recycle_bin {
         return;
     }
+    if depth > MAX_DEPTH {
+        out.skipped += group.entries().count().max(1);
+        return;
+    }
     let mut here = path.to_vec();
-    if !root && !group.name.trim().is_empty() {
+    if depth > 0 && !group.name.trim().is_empty() {
         here.push(group.name.trim().to_owned());
     }
     let mut entries: Vec<_> = group.entries().collect();
@@ -176,10 +212,11 @@ fn walk(group: GroupRef<'_>, path: &[String], recycle_bin: Option<keepass::db::G
         files.sort_by(|a, b| a.0.cmp(b.0));
         for (name, attachment) in files {
             let data = attachment.data.get();
-            if data.len() > MAX_FILE_SIZE {
+            if data.len() > MAX_FILE_SIZE.min(*room) {
                 out.files += 1;
                 continue;
             }
+            *room -= data.len();
             out.attachments.push(ImportedFile {
                 item: index,
                 name: name.to_owned(),
@@ -190,7 +227,7 @@ fn walk(group: GroupRef<'_>, path: &[String], recycle_bin: Option<keepass::db::G
     let mut groups: Vec<_> = group.groups().collect();
     groups.sort_by_key(|group| group.name.to_lowercase());
     for child in groups {
-        walk(child, &here, recycle_bin, false, out);
+        walk(child, &here, recycle_bin, depth + 1, room, out);
     }
 }
 
@@ -330,7 +367,7 @@ fn totp_of(entry: &keepass::db::Entry) -> Option<Totp> {
     } else {
         let raw: Option<Zeroizing<Vec<u8>>> = if let Some(hex) = text("TimeOtp-Secret-Hex") {
             let hex: String = hex.chars().filter(|c| !c.is_whitespace()).collect();
-            hex.len().is_multiple_of(2)
+            (hex.is_ascii() && hex.len().is_multiple_of(2))
                 .then(|| (0..hex.len()).step_by(2).map(|at| u8::from_str_radix(&hex[at..at + 2], 16).ok()).collect::<Option<Vec<u8>>>())
                 .flatten()
                 .map(Zeroizing::new)

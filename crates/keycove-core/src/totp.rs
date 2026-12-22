@@ -104,12 +104,16 @@ impl Totp {
             .map(str::trim)
             .filter(|issuer| !issuer.is_empty())
             .unwrap_or(title.trim());
-        let mut uri = Zeroizing::new(String::from("otpauth://totp/"));
+        let account = self.account.as_deref().unwrap_or_default();
+        // Room for all of it (three bytes for an escaped one): growing would leave copies.
+        let room = 128 + 6 * issuer.len() + 3 * account.len() + self.secret.expose().len();
+        let mut uri = Zeroizing::new(String::with_capacity(room));
+        uri.push_str("otpauth://totp/");
         if !issuer.is_empty() {
             uri.push_str(&encode(issuer));
             uri.push(':');
         }
-        uri.push_str(&encode(self.account.as_deref().unwrap_or_default()));
+        uri.push_str(&encode(account));
         uri.push_str("?secret=");
         uri.push_str(self.secret.expose());
         if !issuer.is_empty() {
@@ -145,7 +149,7 @@ impl Totp {
         let mut period = 30;
         for (key, value) in url.query_pairs() {
             match key.to_ascii_lowercase().as_str() {
-                "secret" => secret = Some(normalize_secret(&value)?),
+                "secret" => secret = Some(normalize_secret(&Zeroizing::new(value.into_owned()))?),
                 "issuer" => totp_issuer = Some(value.into_owned()),
                 "algorithm" => {
                     algorithm = match value.to_ascii_uppercase().as_str() {
@@ -160,6 +164,9 @@ impl Totp {
                 _ => {}
             }
         }
+
+        // The parser's own copy of the link.
+        drop(Zeroizing::new(String::from(url)));
 
         let totp = Self {
             secret: secret.ok_or(Error::InvalidTotp(t("no secret")))?,
@@ -269,7 +276,8 @@ fn normalize_secret(text: &str) -> Result<SecretString> {
 
 /// RFC 4648 base32, case-insensitive, padding optional. Decodes into protected memory.
 fn decode_base32(text: &str) -> Result<SecretBytes> {
-    let symbols: Zeroizing<Vec<u8>> = Zeroizing::new(text.bytes().filter(|&b| b != b'=').collect());
+    let mut symbols = Zeroizing::new(Vec::with_capacity(text.len()));
+    symbols.extend(text.bytes().filter(|&b| b != b'='));
     let mut out = SecretBytes::zeroed(symbols.len() * 5 / 8);
     let mut buffer: u64 = 0;
     let mut bits = 0;

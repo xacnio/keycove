@@ -90,16 +90,18 @@ pub fn passkey_exists(rp_id: String, credential_ids: Vec<Vec<u8>>) -> Result<boo
 
 /// Signs in to `rp_id` with a passkey picked by item id, credential id, or both (must agree). The
 /// passkey must belong to the site and the client data hash be 32 bytes. Records the use.
+/// `user_verified`: a biometric or the master password was given for this request, not before it.
 #[uniffi::export]
 pub fn passkey_assert(
     id: Option<String>,
     credential_id: Option<Vec<u8>>,
     rp_id: String,
     client_data_hash: Vec<u8>,
+    user_verified: bool,
 ) -> Result<PasskeyAssertion> {
     let item = id.filter(|id| !id.is_empty()).map(|id| parse_id(&id)).transpose()?;
     with_vault(|vault| {
-        let signed = passkey::sign_in(vault, &rp_id, item, credential_id.as_deref(), &client_data_hash).map_err(|error| match error {
+        let signed = passkey::sign_in(vault, &rp_id, item, credential_id.as_deref(), &client_data_hash, user_verified).map_err(|error| match error {
             keycove_core::Error::NotFound => not_found(),
             other => other.into(),
         })?;
@@ -128,6 +130,8 @@ pub struct PasskeyRequest {
     pub algorithms: Vec<i64>,
     /// `excludeCredentials`.
     pub excluded: Vec<Vec<u8>>,
+    /// As in [`passkey_assert`].
+    pub user_verified: bool,
 }
 
 /// `outcome`: `made` (`registration` set), `unsupported` (no ES256: `NotSupportedError`) or
@@ -156,7 +160,7 @@ pub fn passkey_register(request: PasskeyRequest) -> Result<PasskeyRegisterResult
         Ok(made) => Ok(PasskeyRegisterResult {
             outcome: "made".into(),
             message: String::new(),
-            registration: Some(registration_of(made)),
+            registration: Some(registration_of(made, request.user_verified)),
         }),
         Err(refused @ (passkey::RegisterError::Unsupported | passkey::RegisterError::Excluded)) => Ok(PasskeyRegisterResult {
             outcome: refused.key().into(),
@@ -167,14 +171,14 @@ pub fn passkey_register(request: PasskeyRequest) -> Result<PasskeyRegisterResult
     })
 }
 
-fn registration_of(made: passkey::Registered) -> PasskeyRegistration {
+fn registration_of(made: passkey::Registered, user_verified: bool) -> PasskeyRegistration {
     let key = made.passkey;
     PasskeyRegistration {
         id: made.id.to_string(),
         rp_id: key.rp_id.clone(),
         credential_id: key.credential_id.clone(),
-        attestation_object: key.attestation_object(),
-        authenticator_data: key.registration_authenticator_data(),
+        attestation_object: key.attestation_object(user_verified),
+        authenticator_data: key.registration_authenticator_data(user_verified),
         public_key_der: key.public_key_der(),
         algorithm: passkey::ES256,
     }
@@ -197,6 +201,7 @@ pub fn passkey_create(
         client_data_hash,
         algorithms: Vec::new(),
         excluded: Vec::new(),
+        user_verified: true,
     })?;
     result.registration.ok_or(crate::KeycoveError::Failed(result.message))
 }

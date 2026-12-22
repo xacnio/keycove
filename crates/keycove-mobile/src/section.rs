@@ -4,6 +4,7 @@
 //! Protected section: technical items behind their own password, stretched with the Secret Key.
 //! Locked items show only as a count. Key derivation can take ~1 s on a phone: run off the main thread.
 
+use crate::throttle::{Password, guarded};
 use crate::{KeycoveError, Result, secret, with_vault};
 use keycove_core::vault::{SectionPassword, SectionState};
 use keycove_crypto::{AccountSecretKey, Key};
@@ -56,11 +57,20 @@ pub fn unlock_section(password: Vec<u8>, secret_key_text: String) -> Result<()> 
     if password.is_empty() {
         return Err(KeycoveError::Failed(t("Enter your section password.").into()));
     }
-    with_vault(|vault| {
+    crate::with_state(|state| {
+        let result = guarded(state, Password::Section, |state| {
+        let vault = state.vault.as_mut().ok_or(KeycoveError::Locked)?;
         let key = section_secret_key(vault, &secret_key_text)?;
         let params = vault.section_params().ok_or_else(|| KeycoveError::Failed(t("There is no protected section.").into()))?;
         let derived = SectionPassword::derive_opt(params, &password, key.as_ref()).map_err(failed)?;
-        vault.unlock_section(&derived).map_err(failed)
+        vault.unlock_section(&derived)?;
+        let _ = vault.rescue_section_items(&password, key.as_ref());
+        Ok(())
+        });
+        result.map_err(|error| match error {
+            KeycoveError::WrongCredentials => failed(keycove_core::Error::WrongCredentials),
+            other => other,
+        })
     })
 }
 
@@ -97,7 +107,7 @@ fn new_password(password: Vec<u8>, confirm: Vec<u8>, secret_key_text: &str, vaul
     let password = secret(password);
     let confirm = secret(confirm);
     // Rules first, so a short password fails before the Secret Key lookup.
-    keycove_core::strength::check_new_section(password.expose(), confirm.expose())
+    keycove_core::strength::check_new_section(password.expose(), confirm.expose(), !vault.needs_secret_key())
         .map_err(|problem| KeycoveError::Failed(problem.message()))?;
     let key = section_secret_key(vault, secret_key_text)?;
     vault.new_section_password(&password, &confirm, key.as_ref()).map_err(failed)

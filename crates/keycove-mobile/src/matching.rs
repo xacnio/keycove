@@ -58,6 +58,48 @@ pub fn find_one_time_codes_on(pages: Vec<String>, package_name: Option<String>) 
     ranked_pages(Want::Codes, &pages, package_name.as_deref())
 }
 
+/// Why filling an item here needs the user's word first ([`fill_doubt`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FillDoubt {
+    /// The item isn't linked to this app: it was picked by hand, or fits by the app's name alone,
+    /// which any app may choose.
+    AppName,
+    /// A code without an address, titled as the page's site (`GitHub` on `github.xyz`).
+    SiteName,
+    /// An https login on a page given without a scheme, so maybe http.
+    Scheme,
+}
+
+/// What to ask before filling `id` on `pages`, or in `package_name` without any. Ask once: filling
+/// an app links it (`link_app`) and filling a code binds its site (`fill_one_time_code_on`). `codes`:
+/// a one-time code is wanted. `signer`: the app's signing certificate, SHA-256 in hex. A link made for
+/// another signer, or without one, is asked about once more.
+#[uniffi::export]
+pub fn fill_doubt(id: String, pages: Vec<String>, package_name: Option<String>, signer: Option<String>, codes: bool) -> Result<Option<FillDoubt>> {
+    use keycove_core::matching::Doubt;
+    let id = crate::parse_id(&id)?;
+    let pages: Vec<&str> = pages.iter().map(|page| page.trim()).filter(|page| !page.is_empty()).collect();
+    let app = if pages.is_empty() { target(None, package_name.as_deref()).app } else { None };
+    with_vault(|vault| {
+        let overview = &vault.entry(id).ok_or_else(crate::not_found)?.overview;
+        let doubt = matching::doubt(overview, &pages, app, if codes { Want::Codes } else { Want::Logins });
+        Ok(match doubt {
+            Some(Doubt::AppName) => Some(FillDoubt::AppName),
+            Some(Doubt::SiteName) => Some(FillDoubt::SiteName),
+            Some(Doubt::Scheme) => Some(FillDoubt::Scheme),
+            None => {
+                let linked = app.is_none_or(|(_, id)| {
+                    overview.apps.iter().any(|link| {
+                        link.is_for(phone_platform(), id)
+                            && signer.as_deref().is_none_or(|signer| link.signer.eq_ignore_ascii_case(signer.trim()))
+                    })
+                });
+                (!linked).then_some(FillDoubt::AppName)
+            }
+        })
+    })
+}
+
 /// Every key a login or code item could match a fill request under, sorted and unique. A locked
 /// phone keeps them hashed to know whether unlocking will find something. Fails `Locked`.
 #[uniffi::export]
@@ -90,7 +132,7 @@ pub enum AutofillIdentity {
 }
 
 /// Everything the system may suggest (`keycove_core::matching::system_identities`): web
-/// addresses only, no trash, archive or locked section. Fails `Locked`: keep the store as is.
+/// addresses only, no trash, archive or protected section. Fails `Locked`: keep the store as is.
 #[uniffi::export]
 pub fn autofill_identities() -> Result<Vec<AutofillIdentity>> {
     use keycove_core::matching::SystemIdentity;

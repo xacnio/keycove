@@ -357,6 +357,15 @@ fn another_vault_stops_the_round_until_one_is_chosen() {
     assert!(!stopped.changed && !b.state.checked());
     assert!(engine::prepare_flush(&mut b.vault, &b.state).unwrap().is_none());
 
+    // A checked the account before the other vault came: its upload on lock must notice, too.
+    a.add("late");
+    assert!(a.state.checked());
+    let files = a.store.list(names::ALL).unwrap();
+    let prepared = engine::prepare_flush(&mut a.vault, &a.state).unwrap().unwrap();
+    prepared.send(&mut a.store, &mut a.state, &SyncProgress::new()).unwrap();
+    assert_eq!(a.store.list(names::ALL).unwrap(), files);
+    assert!(!a.state.checked());
+
     // Keeping this vault: the other one's files go, and sync goes on.
     engine::remove_vault(&mut b.store, other_id).unwrap();
     assert!(b.round().others.is_empty());

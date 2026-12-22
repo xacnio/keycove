@@ -19,13 +19,24 @@ pub const RENEWAL_SOON_DAYS: i64 = 7;
 /// Renewal intervals offered, in days.
 pub const RENEWAL_CHOICES: [u32; 6] = [30, 60, 90, 180, 365, 730];
 
-/// Each level trimmed, empty levels dropped: `" Work / /Servers "` → `Work/Servers`.
+/// The tag tree lists every level's whole path, so its size grows with depth times length.
+const TAG_LEVELS_MAX: usize = 16;
+const TAG_CHARS_MAX: usize = 256;
+
+/// Each level trimmed, empty levels dropped: `" Work / /Servers "` → `Work/Servers`. Levels past
+/// [`TAG_LEVELS_MAX`] and characters past [`TAG_CHARS_MAX`] are cut off.
 pub fn clean_tag(tag: &str) -> String {
-    tag.split(TAG_SEPARATOR)
+    let joined = tag
+        .split(TAG_SEPARATOR)
         .map(str::trim)
         .filter(|level| !level.is_empty())
+        .take(TAG_LEVELS_MAX)
         .collect::<Vec<_>>()
-        .join("/")
+        .join("/");
+    match joined.char_indices().nth(TAG_CHARS_MAX) {
+        Some((end, _)) => joined[..end].trim_end_matches(|c: char| c == TAG_SEPARATOR || c.is_whitespace()).to_owned(),
+        None => joined,
+    }
 }
 
 /// Cleaned, without empties and case-insensitive repeats, order kept.
@@ -1187,6 +1198,17 @@ mod tests {
         sort_site(&mut site, SiteSort::Username);
         assert_eq!(titles(&site), ["ali", "Ömer", "zeynep"]);
         assert_eq!(SiteSort::from_key("recent"), Some(SiteSort::Recent));
+    }
+
+    #[test]
+    fn a_very_deep_or_long_tag_is_cut_off() {
+        let deep = vec!["a"; 5000].join("/");
+        assert_eq!(clean_tag(&deep).split('/').count(), TAG_LEVELS_MAX);
+        assert_eq!(clean_tag(&"é".repeat(5000)).chars().count(), TAG_CHARS_MAX);
+        assert_eq!(clean_tag(&clean_tag(&deep)), clean_tag(&deep));
+        let mut overview = Overview::new(ItemKind::Login, "Deep");
+        overview.tags = vec![deep];
+        assert_eq!(tag_tree([&overview]).len(), TAG_LEVELS_MAX);
     }
 
     #[test]

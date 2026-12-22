@@ -97,7 +97,8 @@ pub fn set_never_save<S: AsRef<str>>(never_save: &[S], site_or_url: &str, on: bo
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Place<'a> {
-    /// Ranked together (top page, then sign-in frame); a new login keeps the first. Empty for apps.
+    /// Ranked together (top page, then sign-in frame); a new login keeps the
+    /// first, or the frame when that is another site. Empty for apps.
     pub pages: &'a [&'a str],
     pub app: Option<(Platform, &'a str)>,
     pub app_name: Option<&'a str>,
@@ -117,12 +118,27 @@ impl Offered {
     }
 }
 
+/// Whether an existing login may be overwritten from here: it names this app, or belongs to the page
+/// the password was typed on. A guess by name, or a match on another page only, adds instead.
+fn sure(vault: &UnlockedVault, id: ItemId, reason: matching::Reason, place: &Place, typed_on: Option<&str>) -> bool {
+    match (reason, typed_on) {
+        (matching::Reason::App, _) => true,
+        (matching::Reason::Page, Some(page)) => vault
+            .entry(id)
+            .and_then(|entry| matching::fit(&entry.overview, &Target { page: Some(page), app: place.app }))
+            .is_some_and(|fit| fit.reason == matching::Reason::Page),
+        _ => false,
+    }
+}
+
 /// `never_save`: an extra list kept outside the vault, besides the vault's own.
 pub fn offer_on<S: AsRef<str>>(vault: &UnlockedVault, place: &Place, username: &str, password: &str, never_save: &[S]) -> Result<Offered> {
     if password.is_empty() {
         return Ok(Offered::of(Offer::Nothing));
     }
     let pages: Vec<&str> = place.pages.iter().map(|page| page.trim()).filter(|page| !page.is_empty()).collect();
+    // The sign-in frame when it is another site's: the password is that site's, not the page's around it.
+    let typed_on = pages.last().copied();
     if !pages.is_empty() || place.app.is_some() {
         // No username (password-only page): a login here with this password is the one used.
         let unknown_user = username.trim().is_empty();
@@ -132,7 +148,7 @@ pub fn offer_on<S: AsRef<str>>(vault: &UnlockedVault, place: &Place, username: &
             let details = vault.details(id)?;
             let saved = details.username.as_ref().map(SecretString::expose).unwrap_or_default();
             let same = details.password.as_ref().is_some_and(|saved| saved.expose() == password);
-            if same_username(saved, username) {
+            if same_username(saved, username) && (same || sure(vault, id, ranked.fit.reason, place, typed_on)) {
                 let offer = if same { Offer::Same { id } } else { Offer::Update { id } };
                 return Ok(Offered { offer, never: None, existing_title: Some(ranked.entry.overview.title.clone()) });
             }
@@ -144,8 +160,12 @@ pub fn offer_on<S: AsRef<str>>(vault: &UnlockedVault, place: &Place, username: &
             return Ok(Offered { offer: Offer::Same { id }, never: None, existing_title: Some(title) });
         }
     }
-    let first = Target { page: pages.first().copied(), app: place.app };
-    let Some((url, site)) = page_parts(&first) else {
+    let site_of = |page: &str| registrable_domain(&matching::page_of(page)).to_lowercase();
+    let own = match (pages.first(), typed_on) {
+        (Some(top), Some(frame)) if site_of(top) == site_of(frame) => Some(*top),
+        _ => typed_on,
+    };
+    let Some((url, site)) = page_parts(&Target { page: own, app: place.app }) else {
         let Some((platform, app)) = place.app else {
             // Nothing to go by: the user names the login.
             return Ok(Offered::of(Offer::Add { title: String::new(), url: None, site: None }));
@@ -316,6 +336,7 @@ fn apply_offer(vault: &mut UnlockedVault, place: &Place, offered: Offered, extra
                     id: id.to_owned(),
                     title: String::new(),
                     name: place.app_name.map(str::trim).unwrap_or_default().to_owned(),
+                    ..AppLink::default()
                 });
             }
             let details = Details {
@@ -555,9 +576,20 @@ third");
         assert_eq!((offered.offer, offered.existing_title.as_deref()), (Offer::Update { id }, Some("Accounts")));
         assert_eq!(save_on(&mut vault, &place, Extras::default(), "ada", "new", NONE).unwrap(), Saved::Updated(id));
         assert_eq!(save_on(&mut vault, &place, Extras::default(), "ada", "new", NONE).unwrap(), Saved::Unchanged(id));
-        // A new one keeps the first page.
+        // A new one belongs to the frame it was typed in, never to the page around it.
         let Saved::Added(new) = save_on(&mut vault, &place, Extras::default(), "bob", "pw", NONE).unwrap() else { panic!() };
-        assert_eq!(vault.entry(new).unwrap().overview.urls, ["https://shop.test"]);
+        assert_eq!(vault.entry(new).unwrap().overview.urls, ["https://accounts.example.com"]);
+        // On one site the page itself is kept.
+        let same = Place { pages: &["https://www.example.org/in", "https://login.example.org"], ..Place::default() };
+        let Saved::Added(new) = save_on(&mut vault, &same, Extras::default(), "dan", "pw", NONE).unwrap() else { panic!() };
+        assert_eq!(vault.entry(new).unwrap().overview.urls, ["https://www.example.org/in"]);
+        // A login of the page around the frame isn't overwritten with the frame's password.
+        let shop = add_login(&mut vault, "Shop", "https://shop.test", "eve", "shop pw");
+        assert!(matches!(offer_on(&vault, &place, "eve", "new", NONE).unwrap().offer, Offer::Add { .. }));
+        assert_eq!(offer_on(&vault, &place, "eve", "shop pw", NONE).unwrap().offer, Offer::Same { id: shop });
+        // Nor one that an app's name only suggests.
+        let app = Place { app: Some((Platform::Android, "com.shop.android")), ..Place::default() };
+        assert!(matches!(offer_on(&vault, &app, "eve", "new", NONE).unwrap().offer, Offer::Add { .. }));
         // A never-save site among the pages refuses a new login.
         vault.set_never_save("shop.test", true).unwrap();
         assert_eq!(save_on(&mut vault, &place, Extras::default(), "carl", "pw", NONE).unwrap(), Saved::Refused);

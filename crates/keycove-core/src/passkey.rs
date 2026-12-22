@@ -91,7 +91,7 @@ impl Passkey {
             .and_then(|rp_id| normalize_rp_id(&rp_id))?;
         let credential_id = decode(&value(CREDENTIAL_ID, "Credential ID")?)?;
         let user_handle = value(USER_HANDLE, "User handle").and_then(|handle| decode(&handle)).unwrap_or_default();
-        let key = parse_key(&value(PRIVATE_KEY, "Private key")?)?;
+        let key = parse_key(&zeroize::Zeroizing::new(value(PRIVATE_KEY, "Private key")?))?;
         let user_name = details
             .username
             .as_ref()
@@ -130,9 +130,10 @@ impl Passkey {
         Ok((overview, details))
     }
 
-    /// Authenticator data for this site, signed with the client data hash.
-    pub fn assert(&self, client_data_hash: &[u8]) -> Assertion {
-        let authenticator_data = self.authenticator_data(UP | UV | BE | BS, None);
+    /// Authenticator data for this site, signed with the client data hash. `user_verified`: a
+    /// biometric or password was given for this very request.
+    pub fn assert(&self, client_data_hash: &[u8], user_verified: bool) -> Assertion {
+        let authenticator_data = self.authenticator_data(UP | verified(user_verified) | BE | BS, None);
         let mut signed = authenticator_data.clone();
         signed.extend_from_slice(client_data_hash);
         let signature: Signature = self.key.sign(&signed);
@@ -143,14 +144,14 @@ impl Passkey {
     }
 
     /// Registration attestation object, "none" attestation: public key and id, no certificate.
-    pub fn attestation_object(&self) -> Vec<u8> {
+    pub fn attestation_object(&self, user_verified: bool) -> Vec<u8> {
         let mut attested = Vec::with_capacity(16 + 2 + self.credential_id.len() + 77);
         // AAGUID: all zeros, as for "none" attestation.
         attested.extend_from_slice(&[0u8; 16]);
         attested.extend_from_slice(&(self.credential_id.len() as u16).to_be_bytes());
         attested.extend_from_slice(&self.credential_id);
         attested.extend_from_slice(&self.cose_public_key());
-        let authenticator_data = self.authenticator_data(UP | UV | BE | BS | AT, Some(&attested));
+        let authenticator_data = self.authenticator_data(UP | verified(user_verified) | BE | BS | AT, Some(&attested));
         let mut object = vec![0xa3];
         cbor_text(&mut object, "fmt");
         cbor_text(&mut object, "none");
@@ -162,13 +163,13 @@ impl Passkey {
     }
 
     /// Registration authenticator data (with the public key); some platforms want it separately.
-    pub fn registration_authenticator_data(&self) -> Vec<u8> {
+    pub fn registration_authenticator_data(&self, user_verified: bool) -> Vec<u8> {
         let mut attested = Vec::new();
         attested.extend_from_slice(&[0u8; 16]);
         attested.extend_from_slice(&(self.credential_id.len() as u16).to_be_bytes());
         attested.extend_from_slice(&self.credential_id);
         attested.extend_from_slice(&self.cose_public_key());
-        self.authenticator_data(UP | UV | BE | BS | AT, Some(&attested))
+        self.authenticator_data(UP | verified(user_verified) | BE | BS | AT, Some(&attested))
     }
 
     /// The public key as COSE_Key (RFC 9053): EC2, ES256, P-256, x and y.
@@ -203,6 +204,10 @@ impl Passkey {
         }
         data
     }
+}
+
+fn verified(user_verified: bool) -> u8 {
+    if user_verified { UV } else { 0 }
 }
 
 /// `example.com` from `https://Example.com/` or `Example.COM`; `None` for non-host names.
@@ -272,9 +277,10 @@ fn parse_key(text: &str) -> Option<SigningKey> {
 }
 
 fn decode_any(text: &str) -> Option<Vec<u8>> {
-    let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    let mut compact = zeroize::Zeroizing::new(String::with_capacity(text.len()));
+    compact.extend(text.chars().filter(|c| !c.is_whitespace()));
     STANDARD
-        .decode(&compact)
+        .decode(compact.as_str())
         .ok()
         .or_else(|| decode(&compact))
 }
@@ -353,12 +359,14 @@ pub struct SignIn {
 
 /// Picks the passkey by item, credential id, or both (then both must match: an item the system
 /// suggested for another credential is refused). Must belong to `rp_id`. Records use, not a change.
+/// `user_verified` goes into the signed data as it is.
 pub fn sign_in(
     vault: &mut crate::UnlockedVault,
     rp_id: &str,
     item: Option<crate::ItemId>,
     credential_id: Option<&[u8]>,
     client_data_hash: &[u8],
+    user_verified: bool,
 ) -> Result<SignIn> {
     if client_data_hash.len() != CLIENT_DATA_HASH_LEN {
         return Err(Error::InvalidPasskey("client data hash"));
@@ -374,7 +382,7 @@ pub fn sign_in(
     if !matches(&passkey.rp_id, rp_id) {
         return Err(Error::InvalidPasskey("relying party"));
     }
-    let assertion = passkey.assert(client_data_hash);
+    let assertion = passkey.assert(client_data_hash, user_verified);
     // A sign-in that worked must not fail because the use couldn't be written down.
     let _ = vault.record_use(id);
     Ok(SignIn { id, passkey, assertion })
@@ -498,9 +506,10 @@ mod tests {
         assert_eq!(passkey.user_name, "ada");
 
         let client_data_hash = Sha256::digest(b"{\"type\":\"webauthn.get\"}");
-        let assertion = passkey.assert(&client_data_hash);
+        let assertion = passkey.assert(&client_data_hash, true);
         assert_eq!(&assertion.authenticator_data[..32], Sha256::digest(b"example.com").as_slice());
         assert_eq!(assertion.authenticator_data[32], UP | UV | BE | BS);
+        assert_eq!(passkey.assert(&client_data_hash, false).authenticator_data[32], UP | BE | BS, "no one was verified");
         let mut signed = assertion.authenticator_data.clone();
         signed.extend_from_slice(&client_data_hash);
         let verifying: VerifyingKey = *made.key.verifying_key();
@@ -511,11 +520,11 @@ mod tests {
     #[test]
     fn the_attestation_object_carries_the_public_key_in_cbor() {
         let passkey = Passkey::generate("example.com", "ada", "", b"u").unwrap();
-        let object = passkey.attestation_object();
+        let object = passkey.attestation_object(true);
         // {"fmt": "none", "attStmt": {}, "authData": …}
         assert_eq!(object[0], 0xa3);
         assert_eq!(&object[1..5], b"cfmt");
-        let auth = passkey.registration_authenticator_data();
+        let auth = passkey.registration_authenticator_data(true);
         assert!(object.ends_with(&auth));
         assert_eq!(auth[32], UP | UV | BE | BS | AT);
         let id_len = u16::from_be_bytes([auth[53], auth[54]]) as usize;
@@ -608,16 +617,16 @@ mod tests {
         assert_eq!(only_bob[0].id, bob.id);
 
         let hash = [9u8; 32];
-        assert!(sign_in(&mut vault, "example.com", Some(ada.id), None, &hash[..31]).is_err(), "32-byte hash only");
-        assert!(sign_in(&mut vault, "example.com", None, None, &hash).is_err());
+        assert!(sign_in(&mut vault, "example.com", Some(ada.id), None, &hash[..31], true).is_err(), "32-byte hash only");
+        assert!(sign_in(&mut vault, "example.com", None, None, &hash, true).is_err());
         // Both given: they must be the same passkey.
         assert!(matches!(
-            sign_in(&mut vault, "example.com", Some(ada.id), Some(&bob.passkey.credential_id), &hash),
+            sign_in(&mut vault, "example.com", Some(ada.id), Some(&bob.passkey.credential_id), &hash, true),
             Err(Error::NotFound)
         ));
-        assert!(matches!(sign_in(&mut vault, "example.com", Some(other.id), None, &hash), Err(Error::InvalidPasskey(_))));
+        assert!(matches!(sign_in(&mut vault, "example.com", Some(other.id), None, &hash, true), Err(Error::InvalidPasskey(_))));
         let updated = vault.entry(bob.id).unwrap().overview.updated_at;
-        let signed = sign_in(&mut vault, "EXAMPLE.com", None, Some(&bob.passkey.credential_id), &hash).unwrap();
+        let signed = sign_in(&mut vault, "EXAMPLE.com", None, Some(&bob.passkey.credential_id), &hash, true).unwrap();
         assert_eq!(signed.id, bob.id);
         let entry = vault.entry(bob.id).unwrap();
         assert!(entry.overview.used_at.is_some());
@@ -627,6 +636,6 @@ mod tests {
         // Trashed passkeys are gone from the list and can't sign.
         vault.edit_overview(bob.id, |overview| overview.trashed = true).unwrap();
         assert_eq!(find(&vault, Some("example.com"), &[]).len(), 1);
-        assert!(sign_in(&mut vault, "example.com", Some(bob.id), None, &hash).is_err());
+        assert!(sign_in(&mut vault, "example.com", Some(bob.id), None, &hash, true).is_err());
     }
 }

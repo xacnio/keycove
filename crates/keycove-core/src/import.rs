@@ -9,6 +9,7 @@ use keycove_i18n::t;
 use crate::model::{CustomField, Details, FieldKind, ItemKind, Overview, site_name};
 use crate::totp::Totp;
 use crate::SecretString;
+use crate::encoding::SecretText;
 use keycove_crypto::SecretBytes;
 use zeroize::Zeroizing;
 
@@ -691,12 +692,9 @@ fn csv_item(columns: &Columns, row: &[Zeroizing<String>]) -> Option<(Overview, D
     overview.favorite = cell(columns.favorite).is_some_and(|value| matches!(value, "1" | "true" | "TRUE" | "yes"));
     if !is_note {
         if let Some(url) = url {
-            overview.urls = url
-                .split([',', '\n'])
-                .map(str::trim)
-                .filter(|url| !url.is_empty())
-                .map(str::to_owned)
-                .collect();
+            // A space inside an address is part of it, unlike between two typed ones.
+            let lines: Vec<String> = url.split('\n').flat_map(|line| line.split(", ")).map(crate::model::clean_address).collect();
+            overview.urls = crate::editor::split_urls(&lines);
         }
         if let Some(username) = username {
             overview.subtitle = username.to_owned();
@@ -715,7 +713,7 @@ fn csv_item(columns: &Columns, row: &[Zeroizing<String>]) -> Option<(Overview, D
 fn csv_rows(data: &str, delimiter: char) -> Vec<Vec<Zeroizing<String>>> {
     let mut rows = Vec::new();
     let mut row = Vec::new();
-    let mut cell = Zeroizing::new(String::new());
+    let mut cell = SecretText::default();
     let mut quoted = false;
     let mut chars = data.chars().peekable();
     while let Some(ch) = chars.next() {
@@ -736,15 +734,15 @@ fn csv_rows(data: &str, delimiter: char) -> Vec<Vec<Zeroizing<String>>> {
             '"' if cell.is_empty() => quoted = true,
             '\r' => {}
             '\n' => {
-                row.push(std::mem::replace(&mut cell, Zeroizing::new(String::new())));
+                row.push(std::mem::take(&mut cell).into_inner());
                 rows.push(std::mem::take(&mut row));
             }
-            ch if ch == delimiter => row.push(std::mem::replace(&mut cell, Zeroizing::new(String::new()))),
+            ch if ch == delimiter => row.push(std::mem::take(&mut cell).into_inner()),
             ch => cell.push(ch),
         }
     }
     if !cell.is_empty() || !row.is_empty() {
-        row.push(cell);
+        row.push(cell.into_inner());
         rows.push(row);
     }
     rows

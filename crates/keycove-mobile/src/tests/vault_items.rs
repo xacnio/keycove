@@ -79,7 +79,7 @@ fn every_kind_saves_and_reads_back() {
     login.tags = vec!["work".into(), " Work ".into(), "home".into()];
     login.url_match = "host".into();
     login.autofill = false;
-    login.apps = vec![AppLinkInput { platform: "android".into(), id: "com.example.app".into(), title: "ignored".into(), name: "Example".into() }];
+    login.apps = vec![AppLinkInput { platform: "android".into(), id: "com.example.app".into(), title: "ignored".into(), name: "Example".into(), signer: String::new() }];
     login.custom_fields = vec![
         CustomFieldInput { name: "PIN".into(), value: "1234".into(), kind: "hidden".into() },
         CustomFieldInput { name: String::new(), value: String::new(), kind: "text".into() },
@@ -612,8 +612,9 @@ fn the_protected_section_locks_technical_items() {
     assert!(matches!(short, Err(KeycoveError::Failed(message)) if message.contains("8 characters")));
     let mismatch = create_section(b"section password".to_vec(), b"other password".to_vec(), secret_key.clone());
     assert!(matches!(mismatch, Err(KeycoveError::Failed(message)) if message.contains("match")));
+    // The vault's own password is this one, too common for a section either way.
     let master = create_section(b"master password".to_vec(), b"master password".to_vec(), secret_key.clone());
-    assert!(matches!(master, Err(KeycoveError::Failed(message)) if message.contains("master password")));
+    assert!(matches!(master, Err(KeycoveError::Failed(message)) if message.contains("too easy")));
     assert_eq!(create_section(b"section password".to_vec(), b"section password".to_vec(), secret_key.clone()).unwrap(), 1);
     assert_eq!(section_state().unwrap(), "open");
     let key = section_key().unwrap().unwrap();

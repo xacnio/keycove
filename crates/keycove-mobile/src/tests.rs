@@ -26,8 +26,7 @@ fn login(title: &str, urls: &[&str], packages: &[&str]) -> Overview {
         .map(|package| AppLink {
             platform: Platform::Android,
             id: (*package).to_owned(),
-            title: String::new(),
-            name: String::new(),
+            ..AppLink::default()
         })
         .collect();
     overview

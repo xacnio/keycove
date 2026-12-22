@@ -240,3 +240,14 @@ fn identities_show_birth_date_and_id_number() {
     assert_eq!(Part::NationalId.key(), "identity.national_id");
     assert!(!editable(ItemKind::Passkey) && editable(ItemKind::Login));
 }
+
+#[test]
+fn a_comma_in_a_path_makes_no_second_site() {
+    assert_eq!(split_urls(&["a.com, b.com,c.com  d.com"]), ["a.com", "b.com", "c.com", "d.com"]);
+    assert_eq!(split_urls(&["https://a.com/x,https://evil.com/"]), ["https://a.com/x%2Chttps://evil.com/"]);
+    assert_eq!(split_urls(&["https://a.com/x, https://b.com/y"]), ["https://a.com/x", "https://b.com/y"]);
+    let stored = ["https://a.com/x,https://evil.com", "https://a.com/x evil.com"];
+    let line = join_urls(&stored);
+    assert_eq!(line, "https://a.com/x%2Chttps://evil.com, https://a.com/x%20evil.com");
+    assert_eq!(join_urls(&split_urls(&[line.as_str()])), line);
+}

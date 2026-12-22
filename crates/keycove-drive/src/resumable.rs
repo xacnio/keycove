@@ -93,6 +93,8 @@ fn session(transport: &mut dyn Transport, bytes: &[u8], progress: &mut dyn FnMut
         return Err(Error::Api(Provider::Google, opened.status, "no upload session".into()));
     };
     let mut offset = 0;
+    // The most Drive has confirmed: only going past it is progress.
+    let mut reached = 0;
     let mut failures = 0;
     // After a failure, ask where Drive stands before resending.
     let mut ask = false;
@@ -112,9 +114,10 @@ fn session(transport: &mut dyn Transport, bytes: &[u8], progress: &mut dyn FnMut
                 308 => {
                     let next = next_offset(answer.range.as_deref()).min(total);
                     // Only progress counts as success; a piece Drive didn't take is a failure.
-                    let stalled = !ask && next <= offset;
-                    if next > offset {
+                    let stalled = (!ask && next <= offset) || next < reached;
+                    if next > reached {
                         failures = 0;
+                        reached = next;
                     }
                     offset = next;
                     ask = false;

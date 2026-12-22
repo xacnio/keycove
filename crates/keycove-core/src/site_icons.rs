@@ -181,7 +181,7 @@ mod tests {
         let mut entry = login(url, icon, trashed);
         entry.overview.apps = apps
             .iter()
-            .map(|(platform, id)| AppLink { platform: *platform, id: (*id).to_owned(), title: String::new(), name: String::new() })
+            .map(|(platform, id)| AppLink { platform: *platform, id: (*id).to_owned(), title: String::new(), name: String::new(), ..AppLink::default() })
             .collect();
         entry
     }

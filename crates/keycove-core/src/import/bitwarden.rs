@@ -22,7 +22,8 @@ use zeroize::Zeroizing;
 
 const PBKDF2_ITERATIONS: std::ops::RangeInclusive<i64> = 5_000..=2_000_000;
 const ARGON2_ITERATIONS: std::ops::RangeInclusive<i64> = 2..=10;
-const ARGON2_MEMORY_MIB: std::ops::RangeInclusive<i64> = 16..=1024;
+/// As for KeePass: the file sets the cost, and a phone has less to spare.
+const ARGON2_MEMORY_MIB: std::ops::RangeInclusive<i64> = 16..=(super::keepass::MAX_ARGON2_MEMORY / (1024 * 1024)) as i64;
 const ARGON2_PARALLELISM: std::ops::RangeInclusive<i64> = 1..=16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -244,7 +245,7 @@ fn read_item(item: &Loose, folders: &HashMap<&str, &str>) -> ((Overview, Details
             let expiry = match (card.text("expMonth"), card.text("expYear")) {
                 (Some(month), Some(year)) => {
                     let month = month.parse::<u32>().map_or_else(|_| month.to_owned(), |month| format!("{month:02}"));
-                    let year = if year.len() == 4 { &year[2..] } else { year };
+                    let year = if year.len() == 4 { year.get(2..).unwrap_or(year) } else { year };
                     Some(SecretString::from_string(format!("{month}/{year}")))
                 }
                 (Some(month), None) => Some(SecretString::new(month)),

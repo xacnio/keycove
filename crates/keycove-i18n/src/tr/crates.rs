@@ -255,6 +255,9 @@ pub(crate) const ENTRIES: &[(&str, &str)] = &[
     ("Recently changed", "Son değiştirilen"),
     ("Custom order", "Özel sıralama"),
     // keycove-core local prefs, capture, sync, emails.
+    ("Choose a password different from your section password.", "Bölüm parolandan farklı bir parola seç."),
+    ("This password is too easy to guess. Choose a longer, less common one.", "Bu parola çok kolay tahmin edilir. Daha uzun ve daha az bilinen bir parola seç."),
+    ("the preferences couldn’t be read", "tercihler okunamadı"),
     ("the preferences couldn’t be saved", "tercihler kaydedilemedi"),
     ("Couldn’t check: {problem}", "Kontrol edilemedi: {problem}"),
     ("Sign in again to keep syncing.", "Eşitlemeye devam etmek için yeniden giriş yap."),

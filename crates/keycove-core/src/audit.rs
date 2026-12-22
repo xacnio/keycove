@@ -11,7 +11,7 @@ use crate::{ItemId, Result};
 use keycove_i18n::t;
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 pub const OLD_AFTER_DAYS: i64 = 365;
@@ -393,7 +393,7 @@ impl UnlockedVault {
 pub fn breach_query(vault: &UnlockedVault) -> Result<BreachQuery> {
     let mut query = BreachQuery {
         ids: Vec::new(),
-        digests: Zeroizing::new(Vec::new()),
+        digests: Zeroizing::new(Vec::with_capacity(vault.entries().len())),
     };
     for entry in vault.entries() {
         if entry.overview.trashed || entry.overview.kind != ItemKind::Login || is_ignored(&entry.overview) {
@@ -410,7 +410,8 @@ pub fn breach_query(vault: &UnlockedVault) -> Result<BreachQuery> {
 
 pub fn audit(vault: &UnlockedVault, now_ms: i64) -> Result<Report> {
     let mut report = Report::default();
-    let mut digests: Vec<([u8; 32], usize)> = Vec::new();
+    // Never grows and wipes itself: unsalted digests of the passwords.
+    let mut digests: Vec<(Zeroizing<[u8; 32]>, usize)> = Vec::with_capacity(vault.entries().len());
 
     for entry in vault.entries() {
         let overview = &entry.overview;
@@ -443,22 +444,19 @@ pub fn audit(vault: &UnlockedVault, now_ms: i64) -> Result<Report> {
         }
         issues.missing_2fa = !overview.has_totp && overview.urls.iter().any(|url| offers_totp(url));
 
-        let digest = reuse_digest(password.expose());
+        let digest = Zeroizing::new(reuse_digest(password.expose()));
         digests.push((digest, report.items.len()));
         report.items.push((entry.id, issues));
         report.checked += 1;
     }
 
-    digests.sort_unstable_by_key(|(digest, _)| *digest);
+    digests.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     for group in digests.chunk_by(|a, b| a.0 == b.0) {
         if group.len() > 1 {
             for (_, index) in group {
                 report.items[*index].1.reused_with = group.len() - 1;
             }
         }
-    }
-    for (digest, _) in &mut digests {
-        digest.zeroize();
     }
 
     report.tally();

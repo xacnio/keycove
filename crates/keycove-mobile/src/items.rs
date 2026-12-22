@@ -66,6 +66,9 @@ pub struct AppLinkInput {
     /// Window title substring (desktop platforms), or empty.
     pub title: String,
     pub name: String,
+    /// Android: the app's signing certificate, SHA-256 in hex; empty when unknown.
+    #[uniffi(default = "")]
+    pub signer: String,
 }
 
 /// Editor state for any kind: from [`new_item`] or [`ItemFull::input`], passed to [`save_item`].
@@ -247,6 +250,7 @@ fn form_of_input(input: ItemInput) -> Result<(Option<ItemId>, ItemForm)> {
                 id: link.id,
                 title: link.title,
                 name: link.name,
+                signer: link.signer,
             })
         })
         .collect();
@@ -314,6 +318,7 @@ fn input_of_form(id: Option<ItemId>, form: &ItemForm) -> ItemInput {
                 id: link.id.clone(),
                 title: link.title.clone(),
                 name: link.name.clone(),
+                signer: link.signer.clone(),
             })
             .collect(),
         favorite: form.favorite,

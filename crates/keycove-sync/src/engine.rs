@@ -191,6 +191,7 @@ pub fn round(
             }
         }
         // Nothing merges or uploads until the user chooses.
+        state.checked = false;
         return Ok(Round { others, ..Round::default() });
     }
     state.checked = true;
@@ -215,8 +216,13 @@ pub fn round(
             continue;
         }
         let bytes = store.download(&file.id)?;
-        // Unreadable versions count as older, so v4 stays readable for them.
-        let version = keycove_core::vault::sync::snapshot_version(&bytes).unwrap_or(0);
+        // No snapshot at all (anyone with the storage can put a file there): it isn't a device whose
+        // version counts.
+        let Ok(version) = keycove_core::vault::sync::snapshot_version(&bytes) else {
+            round.devices -= 1;
+            round.problem = Some(Error::Inconsistent(store.provider()));
+            continue;
+        };
         let mut peer = Peer { modified: file.modified.clone(), version, reads: version, blobs: None };
         match vault.merge_snapshot(&bytes) {
             Ok(report) => {
@@ -624,10 +630,17 @@ pub fn prepare_flush(vault: &mut dyn LocalVault, state: &SyncState) -> Result<Op
 }
 
 impl Prepared {
-    /// Uploads missing blobs then the snapshot; works while locked.
+    /// Uploads missing blobs then the snapshot; works while locked. Sends nothing when another vault
+    /// showed up since the last round: this one may have been retired on another device.
     pub fn send(self, store: &mut dyn Store, state: &mut SyncState, progress: &SyncProgress) -> Result<()> {
         let _idle = IdleOnDrop(progress);
-        let listed = store.list(&names::prefix(self.vault))?;
+        let everything = store.list(names::ALL)?;
+        if other_vaults(&everything, self.vault).iter().any(|other| !state.is_alongside(other.vault)) {
+            state.checked = false;
+            return Ok(());
+        }
+        let prefix = names::prefix(self.vault);
+        let listed: Vec<RemoteFile> = everything.into_iter().filter(|file| file.name.starts_with(&prefix)).collect();
         let blobs: Vec<(&String, String, &[u8])> =
             self.blobs.iter().map(|(sha, bytes)| (sha, names::blob(self.vault, sha), bytes.as_slice())).collect();
         let missing = |name: &str| !listed.iter().any(|file| file.name == name);

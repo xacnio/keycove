@@ -88,11 +88,24 @@ pub fn page_of(text: &str) -> String {
     }
 }
 
-/// False for an https login on an http page, where the network could read or change the fill.
+/// False for an https login on an http page, where the network could read or change the fill. An
+/// address saved without a scheme counts as https, except on the local network.
 pub fn scheme_ok(saved: &str, page: &str) -> bool {
-    let secure = |url: &str| url.trim_start().get(..8).is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"));
+    let secure = |url: &str| {
+        let url = url.trim_start();
+        url.get(..8).is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://")) || (!url.contains("://") && !local_host(&host_of(url)))
+    };
     let plain = |url: &str| url.trim_start().get(..7).is_some_and(|scheme| scheme.eq_ignore_ascii_case("http://"));
     !(secure(saved) && plain(page))
+}
+
+/// Routers and development servers, which rarely have https: an IP address, a name without a dot,
+/// or one under a local suffix.
+fn local_host(host: &str) -> bool {
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    bare.parse::<std::net::IpAddr>().is_ok()
+        || !host.contains('.')
+        || [".local", ".localhost", ".lan", ".internal", ".home.arpa"].iter().any(|suffix| host.ends_with(suffix))
 }
 
 /// False when the login names a port and the page is on another: `localhost:3000` and
@@ -158,7 +171,7 @@ pub fn fit(overview: &Overview, target: &Target) -> Option<Fit> {
         let linked = overview
             .apps
             .iter()
-            .any(|link| link.platform == platform && !link.id.trim().is_empty() && link.id.trim().eq_ignore_ascii_case(id));
+            .any(|link| link.is_for(platform, id));
         if linked {
             return Some(Fit { reason: Reason::App, specificity: 0 });
         }
@@ -197,7 +210,10 @@ pub fn fit_by_name(overview: &Overview, target: &Target) -> Option<Fit> {
     }
     let named = match target.page.map(page_of).filter(|page| !page.is_empty()) {
         Some(page) => squash(&site_name(&page)) == title,
-        None => target.app.is_some_and(|(_, id)| package_words(id).contains(&title)),
+        // Tied to an app already: only that one, by its link.
+        None => target.app.is_some_and(|(platform, id)| {
+            !overview.apps.iter().any(|link| link.platform == platform && !link.id.trim().is_empty()) && package_words(id).contains(&title)
+        }),
     };
     named.then_some(Fit { reason: Reason::Named, specificity: 0 })
 }
@@ -247,6 +263,41 @@ pub fn place_keys(entries: &[Entry], platform: Platform) -> Vec<String> {
         }
     }
     keys.into_iter().collect()
+}
+
+/// Why a fit is only a guess. The user must see the real page or app and agree before the first
+/// fill; the item is then linked to it, so it no longer fits by name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Doubt {
+    /// Only the app's package name points at the login, and anyone may choose one.
+    AppName,
+    /// An item without an address, titled as the page's site: `github.xyz` is named `GitHub` too.
+    SiteName,
+    /// An https login on a page given without a scheme: it may be http.
+    Scheme,
+}
+
+/// The [`Doubt`] about filling `overview` here; `None` when certain, or when it doesn't fit at all.
+/// The certain page or app wins over a doubtful one.
+pub fn doubt(overview: &Overview, pages: &[&str], app: Option<(Platform, &str)>, want: Want) -> Option<Doubt> {
+    let one = |target: &Target| -> Option<Option<Doubt>> {
+        let fit = fit(overview, target).or_else(|| (want == Want::Codes).then(|| fit_by_name(overview, target)).flatten())?;
+        Some(match (fit.reason, target.page) {
+            (Reason::AppName | Reason::Title, _) | (Reason::Named, None) => Some(Doubt::AppName),
+            (Reason::Named, Some(_)) => Some(Doubt::SiteName),
+            (Reason::Page | Reason::Nearby, Some(page)) if !page.contains("://") => {
+                let plain = format!("http://{}", page.trim());
+                placement(overview, &plain).is_none().then_some(Doubt::Scheme)
+            }
+            _ => None,
+        })
+    };
+    let doubts: Vec<Option<Doubt>> = if pages.is_empty() {
+        one(&Target { page: None, app }).into_iter().collect()
+    } else {
+        pages.iter().filter_map(|page| one(&Target { page: Some(page), app })).collect()
+    };
+    if doubts.contains(&None) { None } else { doubts.into_iter().flatten().next() }
 }
 
 /// The [`place_keys`] a [`rank_pages`] lookup could match: each page's site and site name,
@@ -345,7 +396,8 @@ pub fn rank_pages<'a>(entries: &'a [Entry], pages: &[&str], app: Option<(Platfor
     found
 }
 
-/// Address bar text as `scheme://host` or a bare host, lowercased. `None` for blank text, a space,
+/// Address bar text as `scheme://host` or a bare host, lowercased, with a port that isn't the
+/// scheme's own. `None` for blank text, a space,
 /// or a host without a dot or under 4 chars (page text misread as the bar). A later scheme, as in
 /// `continue=https://…`, is not the site.
 pub fn page_from_address(text: &str) -> Option<String> {
@@ -365,9 +417,17 @@ pub fn page_from_address(text: &str) -> Option<String> {
     };
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
     let authority = authority.rsplit('@').next().unwrap_or(authority);
-    let host = authority.split(':').next().unwrap_or_default().to_lowercase();
+    let (host, port) = authority.split_once(':').unwrap_or((authority, ""));
+    let mut host = host.to_lowercase();
     if !host.contains('.') || host.chars().count() < 4 {
         return None;
+    }
+    let usual = match scheme.as_deref() {
+        Some("http") => 80,
+        _ => 443,
+    };
+    if let Some(port) = port.parse::<u16>().ok().filter(|port| *port != usual) {
+        host.push_str(&format!(":{port}"));
     }
     Some(match scheme {
         Some(scheme) => format!("{scheme}://{host}"),
@@ -385,25 +445,35 @@ pub enum SystemIdentity {
     Passkey { rp: String, user: String, credential_id: Vec<u8>, user_handle: Vec<u8>, record: ItemId },
 }
 
-/// Never items in a locked section, the trash or the archive. Web addresses only; the site is the
-/// registrable domain (`mail.google.com` → `google.com`), else the host, once per item.
+/// Never items in the trash, the archive or the protected section, open or not: the system keeps its
+/// list after the vault locks. Web addresses only; the site is the
+/// registrable domain (`mail.google.com` → `google.com`), else the host, once per item. The system
+/// matches a site and everything under it, so a login limited to its host gives the host, and one
+/// limited to a path or a port is left to the list inside the app.
 pub fn system_identities(vault: &crate::UnlockedVault) -> Vec<SystemIdentity> {
     let mut identities = Vec::new();
     for entry in vault.entries() {
         let overview = &entry.overview;
-        if entry.locked || !overview.active() {
+        if entry.locked || !overview.active() || vault.section_holds(overview.kind) {
             continue;
         }
         let record = entry.id;
+        let mode = UrlMatch::of(overview);
         let sites = || {
             let mut sites: Vec<String> = Vec::new();
+            if mode == UrlMatch::Prefix {
+                return sites;
+            }
             for url in &overview.urls {
                 let url = url.trim();
                 let scheme = url.split_once("://").map(|(scheme, _)| scheme.to_ascii_lowercase());
                 if !matches!(scheme.as_deref(), None | Some("http" | "https")) {
                     continue;
                 }
-                let mut site = registrable_domain(url);
+                if crate::model::explicit_port(url).is_some() {
+                    continue;
+                }
+                let mut site = if mode == UrlMatch::Host { String::new() } else { registrable_domain(url) };
                 if site.is_empty() {
                     site = crate::model::host_of(url);
                 }
@@ -435,7 +505,8 @@ pub fn system_identities(vault: &crate::UnlockedVault) -> Vec<SystemIdentity> {
             _ => {}
         }
     }
-    for found in crate::passkey::find(vault, None, &[]) {
+    let passkeys = if vault.section_holds(ItemKind::Passkey) { Vec::new() } else { crate::passkey::find(vault, None, &[]) };
+    for found in passkeys {
         let passkey = found.passkey;
         let user = if passkey.user_name.trim().is_empty() { passkey.display_name.clone() } else { passkey.user_name.clone() };
         identities.push(SystemIdentity::Passkey {
@@ -461,13 +532,55 @@ pub fn autofill_choice<'a>(entries: &'a [Entry], page: &str) -> Option<&'a Entry
             ranked.fit.reason == Reason::Page
                 && ranked.entry.overview.autofill()
                 && !host.is_empty()
-                && ranked.entry.overview.urls.iter().any(|saved| host_of(saved) == host)
+                && ranked.entry.overview.urls.iter().any(|saved| scheme_ok(saved, page) && port_ok(saved, page) && host_of(saved) == host)
         })
         .map(|ranked| ranked.entry)
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_login_without_a_scheme_is_https_except_on_the_local_network() {
+        assert!(!scheme_ok("example.com", "http://example.com"));
+        assert!(scheme_ok("example.com", "https://example.com"));
+        assert!(scheme_ok("http://example.com", "http://example.com"));
+        for local in ["192.168.1.1", "localhost:3000", "router", "nas.local"] {
+            assert!(scheme_ok(local, &format!("http://{local}")), "{local}");
+        }
+        assert!(!scheme_ok("https://192.168.1.1", "http://192.168.1.1"));
+    }
+
+    #[test]
+    fn doubts_guesses_by_name_and_pages_without_a_scheme() {
+        let mut login = Overview::new(ItemKind::Login, "Instagram");
+        login.urls = vec!["https://instagram.com".into()];
+        let app = |id: &'static str| Some((Platform::Android, id));
+        assert_eq!(doubt(&login, &[], app("com.evil.instagram"), Want::Logins), Some(Doubt::AppName));
+        assert_eq!(doubt(&login, &["https://instagram.com"], None, Want::Logins), None);
+        assert_eq!(doubt(&login, &["instagram.com"], None, Want::Logins), Some(Doubt::Scheme));
+        // One certain page is enough; one that doesn't fit says nothing.
+        assert_eq!(doubt(&login, &["instagram.com", "https://instagram.com"], None, Want::Logins), None);
+        assert_eq!(doubt(&login, &["https://other.com"], None, Want::Logins), None);
+        login.apps.push(crate::apps::AppLink {
+            platform: Platform::Android,
+            id: "com.evil.instagram".into(),
+            name: String::new(),
+            title: String::new(),
+            ..Default::default()
+        });
+        assert_eq!(doubt(&login, &[], app("com.evil.instagram"), Want::Logins), None);
+        login.urls = vec!["http://instagram.com".into()];
+        assert_eq!(doubt(&login, &["instagram.com"], None, Want::Logins), None);
+
+        let mut code = Overview::new(ItemKind::Authenticator, "GitHub");
+        code.has_totp = true;
+        assert_eq!(doubt(&code, &["https://github.xyz"], None, Want::Codes), Some(Doubt::SiteName));
+        assert_eq!(doubt(&code, &[], app("com.github.android"), Want::Codes), Some(Doubt::AppName));
+        assert_eq!(doubt(&code, &["https://gitlab.com"], None, Want::Codes), None);
+        code.urls = vec!["https://github.com".into()];
+        assert_eq!(doubt(&code, &["https://github.com"], None, Want::Codes), None);
+    }
+
     use super::*;
     use crate::apps::AppLink;
 
@@ -491,7 +604,7 @@ mod tests {
         let domain = login("https://github.com", UrlMatch::Domain);
         assert_eq!(placement(&domain, "https://github.com/login"), Some(Place::Here));
         assert_eq!(placement(&domain, "http://github.com/login"), None);
-        assert_eq!(placement(&login("github.com", UrlMatch::Domain), "http://github.com"), Some(Place::Here));
+        assert_eq!(placement(&login("github.com", UrlMatch::Domain), "http://github.com"), None);
         assert_eq!(placement(&login("http://github.com", UrlMatch::Domain), "https://github.com"), Some(Place::Here));
         assert_eq!(placement(&domain, "https://evil.com"), None);
         // A bare host, as Android gives it, is taken as https.
@@ -602,7 +715,7 @@ mod tests {
 
     #[test]
     fn matches_apps_by_link_and_by_name() {
-        let android = |id: &str| AppLink { platform: Platform::Android, id: id.into(), title: String::new(), name: String::new() };
+        let android = |id: &str| AppLink { platform: Platform::Android, id: id.into(), title: String::new(), name: String::new(), ..AppLink::default() };
         let app = |id: &'static str| Target { page: None, app: Some((Platform::Android, id)) };
         let mut instagram = login("https://www.instagram.com/accounts/login", UrlMatch::Domain);
         instagram.title = "Instagram".into();
@@ -654,7 +767,7 @@ mod tests {
     #[test]
     fn address_bar_text_becomes_a_page() {
         assert_eq!(page_from_address("m.example.com/login").as_deref(), Some("m.example.com"));
-        assert_eq!(page_from_address(" HTTPS://User@Mail.Example.com:8443/x?y#z ").as_deref(), Some("https://mail.example.com"));
+        assert_eq!(page_from_address(" HTTPS://User@Mail.Example.com:8443/x?y#z ").as_deref(), Some("https://mail.example.com:8443"));
         assert_eq!(page_from_address("http://example.com").as_deref(), Some("http://example.com"));
         // A scheme after the path is part of the address, not its start.
         assert_eq!(page_from_address("accounts.google.com/signin?continue=https://evil.com").as_deref(), Some("accounts.google.com"));
@@ -685,7 +798,7 @@ mod tests {
 
     #[test]
     fn place_keys_name_sites_apps_and_words() {
-        let android = |id: &str| AppLink { platform: Platform::Android, id: id.into(), title: String::new(), name: String::new() };
+        let android = |id: &str| AppLink { platform: Platform::Android, id: id.into(), title: String::new(), name: String::new(), ..AppLink::default() };
         let mut github = login("https://Gist.GitHub.com/login", UrlMatch::Prefix);
         github.title = "Git Hub".into();
         github.apps = vec![android(" Com.GitHub.Android "), AppLink { platform: Platform::Ios, ..android("com.github.ios") }];
@@ -724,7 +837,7 @@ mod tests {
     /// Whatever a phone lookup finds shares a key with its target, for logins and codes.
     #[test]
     fn place_keys_cover_every_match() {
-        let android = |id: &str| AppLink { platform: Platform::Android, id: id.into(), title: String::new(), name: String::new() };
+        let android = |id: &str| AppLink { platform: Platform::Android, id: id.into(), title: String::new(), name: String::new(), ..AppLink::default() };
         let urls = [
             "https://github.com",
             "https://mail.example.com",
@@ -863,9 +976,9 @@ mod tests {
         assert_eq!((rp.as_str(), user.as_str(), *record), ("example.com", "Ada L.", passkey.id));
         assert_eq!(identities.len(), 5);
 
-        // Locked section passkeys are hidden from the system.
+        // The section's passkeys are hidden from the system, also while it is open.
         vault.create_section(&SectionPassword::fast(&SecretBytes::from_slice(b"second"), &secret_key).unwrap()).unwrap();
-        assert_eq!(system_identities(&vault).len(), 5);
+        assert_eq!(system_identities(&vault).len(), 4);
         vault.lock_section().unwrap();
         assert_eq!(system_identities(&vault).len(), 4);
     }

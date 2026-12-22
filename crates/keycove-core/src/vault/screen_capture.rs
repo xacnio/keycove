@@ -33,7 +33,7 @@ pub const MAX_TIMED_MS: i64 = 24 * 60 * 60 * 1000;
 /// How far the clock may go back since sealing before a timed allowance stops opening.
 pub const CLOCK_SLACK_MS: i64 = 5 * 60 * 1000;
 
-const EPOCH_KEY: &str = "capture_epoch";
+pub(super) const EPOCH_KEY: &str = "capture_epoch";
 const EPOCH_LEN: usize = 16;
 
 /// "Until the vault locks" is never stored, so it isn't one.
@@ -104,6 +104,11 @@ impl UnlockedVault {
         }
     }
 
+    /// Seals what an app keeps on this device beside the vault, so it opens only while the vault does.
+    pub fn device_files_key(&self) -> Result<keycove_crypto::Key> {
+        Ok(keycove_crypto::derive_key(&self.vault_key.as_bytes(), self.header.vault_id.as_bytes(), "device-files")?)
+    }
+
     /// Voids every allowance: for turning protection back on, and for "until the vault locks".
     pub fn revoke_capture_allowances(&self) -> Result<()> {
         self.renew_capture_epoch().map(drop)
@@ -128,12 +133,13 @@ impl UnlockedVault {
         stored.try_into().ok()
     }
 
-    fn renew_capture_epoch(&self) -> Result<[u8; EPOCH_LEN]> {
+    pub(super) fn renew_capture_epoch(&self) -> Result<[u8; EPOCH_LEN]> {
         let epoch: [u8; EPOCH_LEN] = keycove_crypto::random_array()?;
         self.conn.execute(
             "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
             params![EPOCH_KEY, &epoch[..]],
         )?;
+        self.seal_state()?;
         Ok(epoch)
     }
 }

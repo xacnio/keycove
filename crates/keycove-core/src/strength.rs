@@ -5,6 +5,7 @@
 //! Works on a wiped scratch copy and keeps no other copies, unlike zxcvbn.
 
 use keycove_i18n::{t, tr};
+use crate::encoding::{SecretText, secret_chars};
 use zeroize::Zeroizing;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -67,6 +68,39 @@ const COMMON: &[&str] = &[
     "qwerty123", "asd123", "a123456", "q1w2e3r4", "1q2w3e4r", "1qaz2wsx", "zaq12wsx",
 ];
 
+/// More of what guessing lists try first, whole or as part of a password.
+const MORE_COMMON: &[&str] = &[
+    "1q2w3e4r5t6y", "1q2w3e4r5t", "1q2w3e", "q1w2e3r4t5", "q1w2e3", "qazwsxedc", "qazwsx", "wsxedc", "1qazxsw2", "zxcvbn",
+    "qweasdzxc", "qweasd", "asdzxc", "qweqwe", "asdasd", "zxczxc", "147258369", "147258", "159753", "159357", "741852963",
+    "789456123", "789456", "456789", "987654321", "87654321", "7654321", "112233", "121212", "131313", "123321", "123654",
+    "696969", "666666", "777777", "888888", "999999", "555555", "222222", "333333", "444444", "102030", "101010", "a1b2c3",
+    "abcd1234", "abcdef", "abcdefg", "abcdefgh", "aa123456", "pass", "pass123", "passwort", "contrasena", "motdepasse",
+    "changeme", "administrator", "temp", "guest123", "letmein1", "welcome1", "hunter", "hunter2", "biteme", "fuckyou",
+    "fuckoff", "asshole", "bitch", "pussy", "sexy", "babygirl", "lovely", "loveyou", "lover", "sweetheart", "butterfly",
+    "liverpool", "arsenal", "chelsea", "barcelona", "juventus", "manchester", "realmadrid", "ronaldo", "messi", "cowboys",
+    "eagles", "yankees", "lakers", "steelers", "patriots", "basketball", "softball", "volleyball", "maverick", "phoenix",
+    "spiderman", "ironman", "naruto", "sasuke", "minecraft", "fortnite", "roblox", "warcraft", "counterstrike", "playstation",
+    "nintendo", "zelda", "mario", "gandalf", "frodo", "hogwarts", "harrypotter", "snoopy", "garfield", "tigger", "scooby",
+    "jessica", "jennifer", "ashley", "amanda", "nicole", "michelle", "elizabeth", "samantha", "stephanie", "melissa",
+    "christian", "christopher", "matthew", "anthony", "william", "alexander", "alexandra", "victoria", "vanessa", "natasha",
+    "george", "harley", "jackson", "justin", "brandon", "nathan", "patrick", "richard", "steven", "taylor", "austin",
+    "dallas", "london", "paris", "berlin", "america", "canada", "mexico", "brazil", "russia", "germany", "australia",
+    "correcthorsebatterystaple", "tobeornottobe", "blink182", "metallica", "nirvana",
+    "slipknot", "eminem", "rockyou", "monkey1", "tiger", "lion", "eagle", "falcon", "panther", "wolf", "bear",
+    "dolphin", "rabbit", "kitty", "doggy", "puppy", "chicken", "cheese", "pizza", "coffee", "whiskey", "marlboro",
+    "corvette", "ferrari", "porsche", "mercedes", "toyota", "honda", "yamaha", "kawasaki", "bmw", "audi", "money", "dollar",
+    "lucky", "jesus", "christ", "heaven", "blessed", "god", "peace", "rainbow", "unicorn", "crystal", "midnight", "thunder",
+    "lightning", "hacker", "security", "system", "server", "windows", "linux", "android", "iphone", "gmail", "yahoo",
+    "hotmail", "youtube", "twitter", "netflix", "spotify", "linkedin", "adobe", "dropbox", "monday", "friday", "sunday",
+    "january", "december", "november", "october", "september", "august",
+    // Turkish
+    "sifre123", "parola123", "deneme", "turkiyem", "türkiyem", "karakartal", "sarikirmizi", "ultraslan", "trabzon", "bursa",
+    "antalya", "adana", "konya", "samsun", "kayseri", "eskisehir", "diyarbakir", "seniseviyorum", "seviyorum", "askimsin",
+    "hayatim", "hayatım", "birtanem", "melegim", "meleğim", "prenses", "kralice", "yusuf", "omer", "ömer", "yasin", "serkan",
+    "hakan", "volkan", "gokhan", "gökhan", "furkan", "onur", "ugur", "uğur", "selin", "esra", "kubra", "kübra", "busra",
+    "büşra", "gamze", "tugba", "tuğba", "asdqwe", "bismillah", "muhammed", "besmele", "kurtlar", "polat", "vatan", "bayrak",
+];
+
 const KEYBOARD_ROWS: &[&str] = &["1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm", "qwertyuıopğü", "asdfghjklşi"];
 
 fn leet(ch: char) -> char {
@@ -106,6 +140,38 @@ fn pool_bits(password: &[char]) -> f64 {
         pool += 20.;
     }
     f64::log2(pool.max(10.))
+}
+
+/// Neighbours in any direction: `1` and `q`, `q` and `a`.
+fn touching_on_keyboard(a: char, b: char) -> bool {
+    let place = |c: char| {
+        ["1234567890", "qwertyuiop", "asdfghjkl;", "zxcvbnm,./"]
+            .iter()
+            .enumerate()
+            .find_map(|(row, keys)| keys.chars().position(|key| key == c).map(|column| (row as i32, column as i32)))
+    };
+    match (place(a), place(b)) {
+        (Some(a), Some(b)) => a != b && (a.0 - b.0).abs() <= 1 && (a.1 - b.1).abs() <= 1,
+        _ => false,
+    }
+}
+
+/// Characters reached by a walk of at least four keys in any direction (`1qaz`, `1q2w`). Shorter
+/// ones turn up in random passwords too often to count.
+fn keyboard_walks(lowered: &[char]) -> Vec<bool> {
+    let mut walked = vec![false; lowered.len()];
+    let mut start = 1;
+    while start < lowered.len() {
+        let mut end = start;
+        while end < lowered.len() && touching_on_keyboard(lowered[end - 1], lowered[end]) {
+            end += 1;
+        }
+        if end - start >= 3 {
+            walked[start..end].fill(true);
+        }
+        start = end + 1;
+    }
+    walked
 }
 
 fn adjacent_on_keyboard(a: char, b: char) -> bool {
@@ -154,11 +220,13 @@ impl Words {
 /// Marks the characters covered by common words (longest first), counting the words.
 fn cover_words(normalized: &[char], covered: &mut [bool]) -> Words {
     let mut words = Words::default();
-    let mut by_length: Vec<&str> = COMMON.iter().copied().filter(|word| word.chars().count() >= 3).collect();
+    let mut by_length: Vec<&str> = COMMON.iter().chain(MORE_COMMON).copied().filter(|word| word.chars().count() >= 3).collect();
     by_length.sort_by_key(|word| std::cmp::Reverse(word.chars().count()));
     for text in by_length {
-        let word: Vec<char> = text.chars().collect();
-        if word.len() > normalized.len() {
+        // Read as the password was: `1q2w3e4r` would never be found otherwise.
+        let word: Vec<char> = text.chars().map(leet).collect();
+        // One repeated character is cheaper as a repeat; `444444` would also read as `aaaaaa`.
+        if word.len() > normalized.len() || word.iter().all(|ch| *ch == word[0]) {
             continue;
         }
         let mut start = 0;
@@ -234,7 +302,7 @@ struct Signals {
 
 /// The one pass both [`estimate`] and [`analyze`] use, so the two can't disagree.
 fn examine(password: &str) -> (Estimate, Signals) {
-    let chars: Zeroizing<Vec<char>> = Zeroizing::new(password.chars().collect());
+    let chars = secret_chars(password.chars());
     if chars.is_empty() {
         let estimate = Estimate {
             bits: 0.,
@@ -243,8 +311,7 @@ fn examine(password: &str) -> (Estimate, Signals) {
         };
         return (estimate, Signals::default());
     }
-    let normalized: Zeroizing<Vec<char>> =
-        Zeroizing::new(chars.iter().map(|c| leet(lower(*c))).collect());
+    let normalized = secret_chars(chars.iter().map(|c| leet(lower(*c))));
     let common = {
         let trimmed: &[char] = {
             let mut end = normalized.len();
@@ -253,9 +320,15 @@ fn examine(password: &str) -> (Estimate, Signals) {
             }
             if end == 0 { &normalized[..] } else { &normalized[..end] }
         };
-        let raw: Zeroizing<String> = Zeroizing::new(chars.iter().map(|c| lower(*c)).collect());
-        let trimmed: Zeroizing<String> = Zeroizing::new(trimmed.iter().collect());
-        COMMON.contains(&raw.as_str()) || COMMON.contains(&trimmed.as_str())
+        let text = |chars: &mut dyn Iterator<Item = char>| {
+            let mut out = SecretText::default();
+            chars.for_each(|c| out.push(c));
+            out
+        };
+        let raw = text(&mut chars.iter().map(|c| lower(*c)));
+        let trimmed = text(&mut trimmed.iter().copied());
+        let known = |text: &str| COMMON.contains(&text) || MORE_COMMON.contains(&text);
+        known(&raw) || known(&trimmed)
     };
 
     let per_char = pool_bits(&chars);
@@ -263,12 +336,13 @@ fn examine(password: &str) -> (Estimate, Signals) {
     let words = cover_words(&normalized, &mut covered);
     let years = cover_years(&chars, &mut covered);
     let mut bits = words.total() as f64 * 11. + years as f64 * 7.;
-    let lowered: Zeroizing<Vec<char>> = Zeroizing::new(chars.iter().map(|c| lower(*c)).collect());
+    let lowered = secret_chars(chars.iter().map(|c| lower(*c)));
     let mut signals = Signals {
         chars: chars.len(),
         years,
         ..Signals::default()
     };
+    let walked = keyboard_walks(&lowered);
     let mut run = (Charge::Covered, 0);
     for index in 0..chars.len() {
         let charge = if covered[index] {
@@ -279,7 +353,7 @@ fn examine(password: &str) -> (Estimate, Signals) {
             match previous {
                 Some((prev, false)) if prev == current => Charge::Repeat,
                 Some((prev, false)) if (prev as i64 - current as i64).abs() == 1 => Charge::Sequence,
-                Some((prev, false)) if adjacent_on_keyboard(prev, current) => Charge::Walk,
+                Some((prev, false)) if adjacent_on_keyboard(prev, current) || walked[index] => Charge::Walk,
                 _ => Charge::Fresh,
             }
         };
@@ -616,6 +690,10 @@ pub enum PasswordProblem {
     Mismatch,
     /// The second lock would open with the first.
     SameAsMaster,
+    /// And the first with the second.
+    SameAsSection,
+    /// Among the first ones anybody tries.
+    TooCommon,
 }
 
 impl PasswordProblem {
@@ -625,6 +703,8 @@ impl PasswordProblem {
             Self::TooWeak => "too_weak",
             Self::Mismatch => "mismatch",
             Self::SameAsMaster => "same_as_master",
+            Self::SameAsSection => "same_as_section",
+            Self::TooCommon => "too_common",
         }
     }
 
@@ -635,6 +715,8 @@ impl PasswordProblem {
             Self::TooWeak => t("Without a Secret Key your password is all that protects the vault. Choose a longer, less guessable one — a few unrelated words work well.").to_owned(),
             Self::Mismatch => t("Passwords don’t match.").to_owned(),
             Self::SameAsMaster => t("Choose a password different from your master password.").to_owned(),
+            Self::SameAsSection => t("Choose a password different from your section password.").to_owned(),
+            Self::TooCommon => t("This password is too easy to guess. Choose a longer, less common one.").to_owned(),
         }
     }
 }
@@ -675,11 +757,19 @@ pub fn check_new_master(password: &[u8], confirm: &[u8], password_only: bool) ->
     Ok(())
 }
 
-/// [`MIN_SECTION_CHARS`], typed the same twice. Differing from the master password is checked by
+/// [`MIN_SECTION_CHARS`], not a very weak one (nor below [`PASSWORD_ONLY_MIN`] for a password-only
+/// vault), typed the same twice. Differing from the master password is checked by
 /// [`crate::UnlockedVault::new_section_password`].
-pub fn check_new_section(password: &[u8], confirm: &[u8]) -> Result<(), PasswordProblem> {
+pub fn check_new_section(password: &[u8], confirm: &[u8], password_only: bool) -> Result<(), PasswordProblem> {
     if char_count(password) < MIN_SECTION_CHARS {
         return Err(PasswordProblem::TooShort { min: MIN_SECTION_CHARS });
+    }
+    let strength = std::str::from_utf8(password).map_or(Strength::VeryWeak, |text| estimate(text).strength);
+    if password_only && strength < PASSWORD_ONLY_MIN {
+        return Err(PasswordProblem::TooWeak);
+    }
+    if strength == Strength::VeryWeak {
+        return Err(PasswordProblem::TooCommon);
     }
     if password != confirm {
         return Err(PasswordProblem::Mismatch);
@@ -696,6 +786,20 @@ mod tests {
         assert_eq!(estimate("password").label(), "Very common");
         assert_eq!(estimate("zq").label(), "Very weak");
         assert_eq!(estimate("correct horse battery staple 9!Q").label(), estimate("correct horse battery staple 9!Q").strength.label());
+    }
+
+    #[test]
+    fn a_password_only_vault_refuses_well_known_passwords() {
+        for password in [
+            "1q2w3e4r5t", "1qaz2wsx3edc", "1q2w3e4r5t6y", "q1w2e3r4t5", "zaq12wsxcde3", "qazwsxedcrfv", "Galatasaray1905", "Fenerbahce1907!",
+            "iloveyou123", "Password2024!", "abcd1234efgh", "147258369000", "correcthorsebatterystaple", "liverpool123!", "minecraft2015",
+        ] {
+            assert!(new_master_problem(password.as_bytes(), true).is_some(), "{password}: {:?}", estimate(password));
+        }
+        // Random ones and long phrases still pass.
+        for password in ["vN8#kQ2z!Lw7", "lantern-gravel-seventeen-moss", "Tz8!qW3#nM6$rB1@"] {
+            assert_eq!(new_master_problem(password.as_bytes(), true), None, "{password}: {:?}", estimate(password));
+        }
     }
 
     #[test]
@@ -748,9 +852,11 @@ mod tests {
 
     #[test]
     fn new_section_passwords() {
-        assert_eq!(check_new_section(b"short", b"short"), Err(PasswordProblem::TooShort { min: 8 }));
-        assert_eq!(check_new_section(b"long enough", b"long enougH"), Err(PasswordProblem::Mismatch));
-        assert_eq!(check_new_section(b"long enough", b"long enough"), Ok(()));
+        assert_eq!(check_new_section(b"password", b"password", false), Err(PasswordProblem::TooCommon));
+        assert_eq!(check_new_section(b"password12", b"password12", true), Err(PasswordProblem::TooWeak));
+        assert_eq!(check_new_section(b"short", b"short", false), Err(PasswordProblem::TooShort { min: 8 }));
+        assert_eq!(check_new_section(b"long enough", b"long enougH", false), Err(PasswordProblem::Mismatch));
+        assert_eq!(check_new_section(b"long enough", b"long enough", false), Ok(()));
         assert_eq!(PasswordProblem::TooShort { min: 8 }.message(), "Your section password must be at least 8 characters long.");
         assert_eq!(PasswordProblem::TooShort { min: 10 }.message(), "Your master password must be at least 10 characters long.");
     }
@@ -787,7 +893,7 @@ mod tests {
             findings("Galatasaray1905!"),
             [Finding::CommonWord, Finding::Year, Finding::PredictableCaps, Finding::EndingDigitsSymbols]
         );
-        assert_eq!(findings("qwerty123"), [Finding::Common, Finding::Short, Finding::Sequence, Finding::EndingDigitsSymbols]);
+        assert_eq!(findings("qwerty123"), [Finding::Common, Finding::Short, Finding::EndingDigitsSymbols]);
         assert_eq!(findings("aaaaaaa"), [Finding::Short, Finding::Repeats, Finding::OneKind]);
         assert_eq!(
             findings("Password1"),

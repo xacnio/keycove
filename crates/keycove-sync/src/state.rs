@@ -119,6 +119,16 @@ impl SyncState {
         self.retired.insert(vault.to_string());
     }
 
+    /// Vaults whose old files still have to go from the account.
+    pub fn has_retired(&self) -> bool {
+        !self.retired.is_empty()
+    }
+
+    /// Fresh for a new sign-in, which still has to clear the old vaults' files.
+    pub fn signed_out(&self) -> SyncState {
+        SyncState { retired: self.retired.clone(), ..SyncState::default() }
+    }
+
     /// Rounds no longer stop for `vault`.
     pub fn keep_alongside(&mut self, vault: VaultId) {
         self.alongside.insert(vault.to_string());

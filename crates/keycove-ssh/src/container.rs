@@ -41,6 +41,9 @@ pub(crate) fn read(text: &str) -> Option<File> {
     let mut rest = bytes.strip_prefix(MAGIC)?;
     let cipher = Cipher::new(std::str::from_utf8(&take_string(&mut rest)?).ok()?).ok()?;
     let kdf = Kdf::decode(&mut rest).ok()?;
+    if !affordable(&kdf) {
+        return None;
+    }
     if take_u32(&mut rest)? != 1 {
         return None;
     }
@@ -51,6 +54,11 @@ pub(crate) fn read(text: &str) -> Option<File> {
         false => None,
     };
     Some(File { cipher, kdf, public, secret, tag })
+}
+
+/// The file sets its own cost. `ssh-keygen` does 24 rounds; careful people a few hundred.
+pub(crate) fn affordable(kdf: &Kdf) -> bool {
+    !matches!(kdf, Kdf::Bcrypt { rounds, .. } if *rounds > 2_000)
 }
 
 impl File {

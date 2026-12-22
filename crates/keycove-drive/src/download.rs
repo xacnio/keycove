@@ -8,7 +8,8 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::time::Duration;
 
-fn agent() -> ureq::Agent {
+/// `body`: at most this long for the whole body, so a server can't hold a download open forever.
+fn agent(body: Duration) -> ureq::Agent {
     use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
     let tls = TlsConfig::builder()
         .provider(TlsProvider::Rustls)
@@ -23,6 +24,7 @@ fn agent() -> ureq::Agent {
         .http_status_as_error(false)
         .timeout_connect(Some(Duration::from_secs(10)))
         .timeout_recv_response(Some(Duration::from_secs(30)))
+        .timeout_recv_body(Some(body))
         .user_agent("Keycove")
         .build()
         .into()
@@ -30,7 +32,7 @@ fn agent() -> ureq::Agent {
 
 /// The body, at most `limit` bytes. `Ok(None)` when the server has no such file (404).
 pub fn fetch(url: &str, limit: u64) -> Result<Option<Vec<u8>>, String> {
-    let mut response = agent().get(url).call().map_err(|error| error.to_string())?;
+    let mut response = agent(Duration::from_secs(60)).get(url).call().map_err(|error| error.to_string())?;
     let status = response.status();
     if status == 404 {
         return Ok(None);
@@ -48,7 +50,7 @@ pub fn fetch(url: &str, limit: u64) -> Result<Option<Vec<u8>>, String> {
 
 /// Writes the file at `url` to `to`, at most `limit` bytes, telling `progress` the bytes so far.
 pub fn save(url: &str, to: &Path, limit: u64, progress: &mut dyn FnMut(u64)) -> Result<(), String> {
-    let mut response = agent().get(url).call().map_err(|error| error.to_string())?;
+    let mut response = agent(Duration::from_secs(60 * 60)).get(url).call().map_err(|error| error.to_string())?;
     let status = response.status();
     if !status.is_success() {
         return Err(format!("HTTP {status}"));

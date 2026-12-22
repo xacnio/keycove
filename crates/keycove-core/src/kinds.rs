@@ -383,14 +383,20 @@ impl Connection<'_> {
     /// `ssh://user@host:port`, `sftp://…`, `telnet://…` for terminal apps; user percent-encoded,
     /// IPv6 host in brackets. `None` for other protocols or without a host.
     pub fn open_link(&self) -> Option<String> {
-        if self.host.is_empty() || !matches!(self.protocol, "ssh" | "sftp" | "telnet") {
+        if !plain(self.host) || !matches!(self.protocol, "ssh" | "sftp" | "telnet") {
             return None;
         }
         Some(Connection { database: "", ..self.clone() }.url(self.protocol))
     }
 
+    /// For pasting into a terminal: `None` with a value a shell would act on.
     pub fn command(&self) -> Option<String> {
-        if self.host.is_empty() {
+        let link = matches!(self.protocol, "ftp" | "ftps" | "vnc" | "postgresql" | "mongodb" | "redis");
+        // A link percent-encodes the user and the database.
+        let plain = |text: &str| text.is_empty() || (link && !text.contains(char::is_control)) || plain(text);
+        // These name the host only (`DOMAIN\user` stays out of them).
+        let host_only = matches!(self.protocol, "rdp" | "smb" | "telnet");
+        if !self::plain(self.host) || (!host_only && !(plain(self.username) && plain(self.database))) {
             return None;
         }
         let port = self.custom_port();
@@ -453,6 +459,13 @@ impl Connection<'_> {
 }
 
 /// IPv6 addresses go in brackets before a port or in a URL.
+/// Only characters of a host, address, user or database name; never an option (`-x`).
+pub fn plain(text: &str) -> bool {
+    !text.is_empty()
+        && !text.starts_with('-')
+        && text.chars().all(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '[' | ']' | '%' | '@' | '+'))
+}
+
 fn bracketed(host: &str) -> String {
     if host.contains(':') && !host.starts_with('[') {
         format!("[{host}]")
@@ -622,6 +635,11 @@ mod tests {
         let ipv6 = Connection { protocol: "ssh", host: "2001:db8::1", port: Some(2200), ..Default::default() };
         assert_eq!(ipv6.command().unwrap(), "ssh -p 2200 2001:db8::1");
         assert!(Connection { protocol: "ssh", ..Default::default() }.command().is_none());
+        for bad in ["root; rm -rf ~", "$(id)", "a\nb", "-oProxyCommand=x", "`id`", "a|b", "a b"] {
+            assert!(server("ssh", None, bad, "").command().is_none(), "{bad}");
+            assert!(server("mysql", None, "root", bad).command().is_none(), "{bad}");
+            assert!(Connection { host: bad, protocol: "smb", ..Default::default() }.command().is_none(), "{bad}");
+        }
     }
 
     #[test]

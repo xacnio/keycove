@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use zeroize::Zeroize;
 
-const META_KEY: &str = "prefs";
+pub(super) const META_KEY: &str = "prefs";
 /// Snapshot item id no item has (ids are random); older builds skip its files.
 pub(super) const SNAPSHOT_ITEM: ItemId = ItemId::from_bytes([0; 16]);
 pub(super) const SNAPSHOT_FILE: [u8; 16] = *b"keycove-prefs-01";
@@ -1098,6 +1098,18 @@ fn history_id() -> Result<String> {
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
+/// Everything in an item a generated password may have been saved as.
+pub(super) fn secrets_of(details: &crate::Details) -> Vec<SecretString> {
+    details
+        .password
+        .iter()
+        .chain(details.values.values())
+        .chain(details.fields.iter().map(|field| &field.value))
+        .filter(|secret| !secret.expose().is_empty())
+        .map(|secret| SecretString::new(secret.expose()))
+        .collect()
+}
+
 fn prefs_context(vault: &UnlockedVault) -> Vec<u8> {
     context("vault-prefs", &[vault.header.vault_id.as_bytes()])
 }
@@ -1119,8 +1131,9 @@ impl UnlockedVault {
     }
 
     pub(super) fn seal_prefs(&self, prefs: &VaultPrefs) -> Result<Vec<u8>> {
-        let json = serde_json::to_vec(prefs).map_err(|_| crate::Error::Corrupt(keycove_i18n::t("the preferences couldn’t be saved")))?;
-        Ok(seal(&self.vault_key, &json, &prefs_context(self))?)
+        // Holds the generator's history: passwords.
+        let json = crate::encoding::to_secret_json(prefs)?;
+        Ok(seal(&self.vault_key, json.expose(), &prefs_context(self))?)
     }
 
     /// Empty when none yet or they don't open.
@@ -1130,12 +1143,19 @@ impl UnlockedVault {
 
     /// `edit` returns whether it changed anything; only then are they written (and synced).
     pub fn edit_prefs(&mut self, edit: impl FnOnce(&mut VaultPrefs) -> bool) -> Result<bool> {
-        let mut prefs = self.prefs();
+        let mut prefs = match load_sealed(&self.conn)? {
+            // Never written over: a newer build may read them.
+            Some(sealed) => self
+                .open_prefs(&sealed)
+                .ok_or(crate::Error::Corrupt(keycove_i18n::t("the preferences couldn’t be read")))?,
+            None => VaultPrefs::default(),
+        };
         if !edit(&mut prefs) {
             return Ok(false);
         }
         let sealed = self.seal_prefs(&prefs)?;
         store_sealed(&self.conn, &sealed)?;
+        self.seal_state()?;
         Ok(true)
     }
 
@@ -1168,6 +1188,33 @@ impl UnlockedVault {
     pub fn clear_generated(&mut self) -> Result<bool> {
         let now = crate::now_ms();
         self.edit_prefs(|prefs| prefs.clear_generated(now))
+    }
+
+    /// After saving an item of `kind`: if it is in the protected section, the generator's history
+    /// must not keep its passwords, since the master password alone opens that.
+    pub(super) fn forget_generated_in(&mut self, kind: crate::ItemKind, details: &crate::Details) -> Result<()> {
+        if !self.section_holds(kind) {
+            return Ok(());
+        }
+        self.forget_generated_values(&secrets_of(details))
+    }
+
+    pub(super) fn forget_generated_values(&mut self, secrets: &[SecretString]) -> Result<()> {
+        if secrets.is_empty() {
+            return Ok(());
+        }
+        let now = crate::now_ms();
+        self.edit_prefs(|prefs| {
+            let mut changed = false;
+            for entry in prefs.generated.values_mut() {
+                if entry.password.as_deref().is_some_and(|password| secrets.iter().any(|secret| secret.expose() == password)) {
+                    entry.remove(now);
+                    changed = true;
+                }
+            }
+            changed
+        })?;
+        Ok(())
     }
 
     /// Hours the history keeps a password, one of [`GENERATOR_HISTORY_CHOICES`]; 0 = off.
@@ -1262,15 +1309,35 @@ impl UnlockedVault {
         })
     }
 
+    fn seen(&self, id: ItemId) -> bool {
+        self.entry(id).is_some_and(|entry| !entry.locked)
+    }
+
+    /// `ids` with the locked items of `before` back behind the item they followed: the screen that
+    /// saves an order doesn't know them.
+    fn keep_locked(&self, mut ids: Vec<ItemId>, before: Option<Vec<ItemId>>) -> Vec<ItemId> {
+        let before = before.unwrap_or_default();
+        for (at, id) in before.iter().enumerate() {
+            if self.seen(*id) || self.entry(*id).is_none() || ids.contains(id) {
+                continue;
+            }
+            let after = before[..at].iter().rev().find_map(|earlier| ids.iter().position(|kept| kept == earlier));
+            ids.insert(after.map_or(0, |after| after + 1), *id);
+        }
+        ids
+    }
+
     /// Counts for the order: carries the tag or one under it in any state (trashed and archived
     /// keep their place), or is in a locked section (tags unseen).
     fn in_tag_order(&self, id: ItemId, tag: &str) -> bool {
         self.entry(id).is_some_and(|entry| entry.locked || organize::has_tag(&entry.overview.tags, tag))
     }
 
-    /// Ids still in the tag, any case. `None` when none are left: lists use another sort.
+    /// Ids still in the tag, any case, without a locked section's: their tags are its secret.
+    /// `None` when none are left: lists use another sort.
     pub fn tag_order(&self, tag: &str) -> Option<Vec<ItemId>> {
-        let order: Vec<ItemId> = self.prefs().tag_order(tag)?.into_iter().filter(|id| self.in_tag_order(*id, tag)).collect();
+        let order: Vec<ItemId> =
+            self.prefs().tag_order(tag)?.into_iter().filter(|id| self.seen(*id) && self.in_tag_order(*id, tag)).collect();
         (!order.is_empty()).then_some(order)
     }
 
@@ -1278,6 +1345,7 @@ impl UnlockedVault {
     /// none left removes the order. The path's own; follows renames. Returns whether it changed.
     pub fn set_tag_order(&mut self, tag: &str, ids: &[ItemId]) -> Result<bool> {
         let ids: Vec<ItemId> = ids.iter().copied().filter(|id| self.in_tag_order(*id, tag)).collect();
+        let ids = self.keep_locked(ids, self.prefs().tag_order(tag));
         let now = crate::now_ms();
         self.edit_prefs(|prefs| prefs.set_tag_order(tag, &ids, now))
     }
@@ -1289,13 +1357,15 @@ impl UnlockedVault {
 
     /// Ids still favourite. `None` when none are left: lists use another sort.
     pub fn favorites_order(&self) -> Option<Vec<ItemId>> {
-        let order: Vec<ItemId> = self.prefs().favorites_order()?.into_iter().filter(|id| self.in_favorites_order(*id)).collect();
+        let order: Vec<ItemId> =
+            self.prefs().favorites_order()?.into_iter().filter(|id| self.seen(*id) && self.in_favorites_order(*id)).collect();
         (!order.is_empty()).then_some(order)
     }
 
     /// Saves a drag. Drops non-favourites and repeats; none left removes the order.
     pub fn set_favorites_order(&mut self, ids: &[ItemId]) -> Result<bool> {
         let ids: Vec<ItemId> = ids.iter().copied().filter(|id| self.in_favorites_order(*id)).collect();
+        let ids = self.keep_locked(ids, self.prefs().favorites_order());
         let now = crate::now_ms();
         self.edit_prefs(|prefs| prefs.set_favorites_order(&ids, now))
     }

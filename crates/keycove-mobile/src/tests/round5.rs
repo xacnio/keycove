@@ -74,7 +74,7 @@ fn one_save_for_pages_frames_and_no_page() {
     let again = save_captured_on(pages.clone(), None, None, None, "ada".into(), "new".into(), Some("a note".into())).unwrap();
     assert_eq!(again.action, "unchanged");
     let added = save_captured_on(pages, None, None, None, "bob".into(), "pw".into(), None).unwrap();
-    assert_eq!((added.action.as_str(), added.title.as_str()), ("added", "Shop"));
+    assert_eq!((added.action.as_str(), added.title.as_str()), ("added", "Accounts"));
 
     // No page, no app: a login with only a name, or "Enter a title.".
     let offer = save_offer_on(vec![], None, None, "x".into(), "pw".into()).unwrap();

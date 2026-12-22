@@ -54,8 +54,8 @@ impl KdfParams {
 
     /// Caps keep a hostile header from exhausting memory or time.
     pub const MAXIMUM: Self = Self {
-        memory_kib: 4 * 1024 * 1024,
-        iterations: 64,
+        memory_kib: 1024 * 1024,
+        iterations: 10,
         parallelism: 16,
     };
 

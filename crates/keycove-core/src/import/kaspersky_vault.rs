@@ -21,6 +21,7 @@ use hmac::{Hmac, KeyInit, Mac};
 use keycove_crypto::SecretBytes;
 use keycove_i18n::{t, tr};
 use rusqlite::types::ValueRef;
+use rusqlite::limits::Limit;
 use rusqlite::{Connection, OpenFlags};
 use sha2::Sha256;
 use std::collections::{HashMap, HashSet};
@@ -296,11 +297,19 @@ fn open(path: &Path) -> rusqlite::Result<Connection> {
     let uri = url::Url::from_file_path(path)
         .map(|url| format!("{url}?mode=ro&immutable=1"))
         .unwrap_or_else(|()| path.to_string_lossy().into_owned());
-    Connection::open_with_flags(
+    let conn = Connection::open_with_flags(
         uri,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
+    )?;
+    conn.set_limit(Limit::SQLITE_LIMIT_LENGTH, MAX_CELL)?;
+    Ok(conn)
 }
+
+/// A file at its largest, in base64 with its seal, and some room.
+const MAX_CELL: i32 = (crate::vault::files::MAX_FILE_SIZE as i32 / 3) * 4 + 1024 * 1024;
+/// One table's cells together, and its rows.
+const MAX_TABLE: usize = 768 * 1024 * 1024;
+const MAX_ROWS: usize = 200_000;
 
 fn has_table(conn: &Connection, name: &str) -> bool {
     conn.query_row("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1", [name], |_| Ok(()))
@@ -347,12 +356,19 @@ fn rows(conn: &Connection, table: &str) -> Result<Vec<Row>, Error> {
         return Err(Error::Unsupported(format!("{table} has no id")));
     };
     let mut out = Vec::new();
+    let mut size = 0;
     let mut query = statement.query([])?;
     while let Some(row) = query.next()? {
         let mut cells = HashMap::new();
         for (index, name) in names.iter().enumerate() {
             let cell = match row.get_ref(index)? {
-                ValueRef::Text(bytes) | ValueRef::Blob(bytes) => Cell::Text(String::from_utf8_lossy(bytes).into_owned()),
+                ValueRef::Text(bytes) | ValueRef::Blob(bytes) => {
+                    size += bytes.len();
+                    if size > MAX_TABLE || out.len() >= MAX_ROWS {
+                        return Err(Error::Unsupported(format!("{table} is too large")));
+                    }
+                    Cell::Text(String::from_utf8_lossy(bytes).into_owned())
+                }
                 ValueRef::Integer(value) => Cell::Int(value),
                 ValueRef::Real(value) => Cell::Int(value as i64),
                 ValueRef::Null => continue,
@@ -566,6 +582,13 @@ fn filetime_month(value: i64) -> Option<(i64, u32)> {
     Some((year, month))
 }
 
+/// The columns Kaspersky leaves unsealed: links between rows, and the icon.
+const PLAIN_COLUMNS: &[&str] = &["m_icon", "m_account", "m_defaultLogin", "m_linkedLogin"];
+const NUMBER_COLUMNS: &[&str] = &[
+    "m_cardType", "m_coseAlgorithmIdentifier", "m_digits", "m_expDate", "m_hashAlgorithm", "m_isFavorite", "m_osType",
+    "m_periodInSeconds", "m_publicKeyCredentialType", "m_signatureCounter", "m_validFrom",
+];
+
 /// Decrypts values, remembering the first failure instead of stopping at it.
 struct Reader<'a> {
     key: &'a [u8; KEY_LEN],
@@ -591,12 +614,14 @@ impl Reader<'_> {
         match row.cells.get(column)? {
             Cell::Text(text) if text.trim().is_empty() => None,
             Cell::Text(text) => {
-                let plain = self.meta.get(&row.id).is_some_and(|meta| meta.plain.contains(column));
+                // The metadata isn't sealed, so it can't turn decryption off for what matters: a
+                // changed backup could put someone's password under another site.
+                let plain = PLAIN_COLUMNS.contains(&column) && self.meta.get(&row.id).is_some_and(|meta| meta.plain.contains(column));
                 if plain {
                     return Some(Raw::Plain(SecretBytes::from_slice(text.as_bytes())));
                 }
                 // A number stored as it is, which a sealed value (base64, 64+ characters) never is.
-                if let Ok(value) = text.trim().parse::<i64>() {
+                if NUMBER_COLUMNS.contains(&column) && let Ok(value) = text.trim().parse::<i64>() {
                     return Some(Raw::Int(value));
                 }
                 match open_value(self.key, text) {
@@ -607,7 +632,12 @@ impl Reader<'_> {
                     }
                 }
             }
-            Cell::Int(value) => Some(Raw::Int(*value)),
+            Cell::Int(value) if NUMBER_COLUMNS.contains(&column) => Some(Raw::Int(*value)),
+            // A number where a sealed value belongs.
+            Cell::Int(_) => {
+                self.fail(table, column, FieldError::Text);
+                None
+            }
         }
     }
 
@@ -778,7 +808,7 @@ fn build(reader: &mut Reader, tables: &Tables) -> Imported {
         let title = account_title(account, None);
         let mut overview = Overview::new(ItemKind::Login, title);
         let mut details = Details::default();
-        dress(reader, &mut overview, account, &[&account.id]);
+        dress(reader, &mut overview, &mut details, account, &[&account.id]);
         details.notes = account.comment.as_ref().map(SecretString::try_clone);
         add_program(&mut details, account);
         items.push((overview, details));
@@ -948,7 +978,18 @@ fn png_icon(reader: &mut Reader, table: &str, row: &Row) -> Option<String> {
     let stored = reader.bytes(table, row, "m_icon")?;
     let text = stored.expose_str().ok()?.trim();
     let bytes = STANDARD.decode(text).ok()?;
-    bytes.starts_with(b"\x89PNG\r\n\x1a\n").then(|| text.to_owned())
+    small_png(&bytes).then(|| text.to_owned())
+}
+
+/// Icons go around other sizing: Android decodes them at full size.
+fn small_png(bytes: &[u8]) -> bool {
+    const MAX_ICON: usize = 24 * 1024;
+    const MAX_SIDE: u32 = 256;
+    let side = |at: usize| bytes.get(at..at + 4).and_then(|side| side.try_into().ok()).map_or(0, u32::from_be_bytes);
+    bytes.len() <= MAX_ICON
+        && bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+        && bytes.get(12..16) == Some(b"IHDR")
+        && [side(16), side(20)].iter().all(|side| (1..=MAX_SIDE).contains(side))
 }
 
 /// `m_osType`: 1 Windows (.exe path), 2 Android app id, 3 and 4 plain program names kept as text.
@@ -984,6 +1025,7 @@ fn app_link(reader: &mut Reader, row: &Row, name: Option<&str>) -> (Option<AppLi
         id: id.to_owned(),
         title: String::new(),
         name: name.unwrap_or_default().to_owned(),
+        ..AppLink::default()
     });
     (link, None)
 }
@@ -1009,9 +1051,19 @@ fn account_title(account: &Account, username: Option<&str>) -> String {
 }
 
 /// Applies the site or program's address, icon, app and favourite mark.
-fn dress(reader: &Reader, overview: &mut Overview, account: &Account, ids: &[&str]) {
+fn dress(reader: &Reader, overview: &mut Overview, details: &mut Details, account: &Account, ids: &[&str]) {
     if let Some(url) = &account.url {
-        overview.urls = vec![url.clone()];
+        // The backup doesn't protect an address's first characters, so one changed there would be
+        // filled in on the wrong site. Kept where it is read, not filled.
+        if url.trim_start().to_ascii_lowercase().starts_with("https://") {
+            overview.urls = vec![url.clone()];
+        } else {
+            details.fields.push(CustomField {
+                name: t("Website").to_owned(),
+                value: SecretString::new(url),
+                kind: FieldKind::Text,
+            });
+        }
     }
     if let Some(app) = &account.app {
         overview.apps = vec![app.clone()];
@@ -1070,7 +1122,7 @@ fn login(reader: &mut Reader, row: &Row, account: Option<&Account>) -> (Overview
     let mut details = Details::default();
     match account {
         Some(account) => {
-            dress(reader, &mut overview, account, &[&row.id, &account.id]);
+            dress(reader, &mut overview, &mut details, account, &[&row.id, &account.id]);
             if let Some(comment) = &account.comment {
                 append_note(&mut details, comment.expose());
             }
@@ -1590,7 +1642,7 @@ pub(crate) mod tests {
             .unwrap();
         };
 
-        let png = STANDARD.encode(b"\x89PNG\r\n\x1a\nrest-of-a-tiny-png");
+        let png = STANDARD.encode(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x20\0\0\0\x20rest-of-a-tiny-png");
         let web = "aaaaaaaa-0000-0000-0000-000000000001";
         meta(&conn, web, &["m_icon", "m_defaultLogin"], false, 1_700_000_000_000);
         conn.execute(

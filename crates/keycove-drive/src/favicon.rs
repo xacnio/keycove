@@ -26,6 +26,7 @@ pub fn fetch<T>(url: &str, mut accept: impl FnMut(&[u8]) -> Option<T>) -> Option
         for candidate in icon_links(&text, &base).into_iter().take(MAX_TRIES) {
             let bytes = match candidate.strip_prefix("data:") {
                 Some(data) => decode_data(data),
+                None if https_authority(&candidate).is_none() => None,
                 None => get(&agent, &candidate, MAX_ICON, false).map(|(_, bytes)| bytes),
             };
             if let Some(found) = bytes.and_then(|bytes| accept(&bytes)) {
@@ -83,7 +84,7 @@ fn agent() -> ureq::Agent {
         .root_certs(RootCerts::WebPki)
         .unversioned_rustls_crypto_provider(crate::crypto())
         .build();
-    ureq::Agent::config_builder()
+    let config = ureq::Agent::config_builder()
         .tls_config(tls)
         .https_only(true)
         .max_redirects(4)
@@ -92,8 +93,57 @@ fn agent() -> ureq::Agent {
         .timeout_global(Some(Duration::from_secs(12)))
         // Some sites refuse requests without a browser-like agent.
         .user_agent("Mozilla/5.0 (compatible; Keycove site icon)")
-        .build()
-        .into()
+        .build();
+    ureq::Agent::with_parts(config, ureq::unversioned::transport::DefaultConnector::default(), PublicOnly::default())
+}
+
+/// Every connection asks here first, so an icon link or a redirect can't reach a device on this
+/// network either.
+#[derive(Debug, Default)]
+struct PublicOnly(ureq::unversioned::resolver::DefaultResolver);
+
+impl ureq::unversioned::resolver::Resolver for PublicOnly {
+    fn resolve(
+        &self,
+        uri: &ureq::http::Uri,
+        config: &ureq::config::Config,
+        timeout: ureq::unversioned::transport::NextTimeout,
+    ) -> Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
+        let found = self.0.resolve(uri, config, timeout)?;
+        // The system's proxy is often on this network, and looks the site up itself.
+        if config.proxy().is_some() {
+            return Ok(found);
+        }
+        if https_authority(&uri.to_string()).is_none() || !found.iter().all(|address| public(address.ip())) {
+            return Err(ureq::Error::HostNotFound);
+        }
+        Ok(found)
+    }
+}
+
+fn public(ip: std::net::IpAddr) -> bool {
+    use std::net::IpAddr;
+    match ip {
+        IpAddr::V4(ip) => {
+            let [first, second, ..] = ip.octets();
+            !(ip.is_loopback()
+                || ip.is_private()
+                || ip.is_link_local()
+                || ip.is_unspecified()
+                || ip.is_broadcast()
+                || ip.is_multicast()
+                || first == 0
+                // Shared by a provider's customers (RFC 6598); also Tailscale.
+                || (first == 100 && (64..128).contains(&second)))
+        }
+        IpAddr::V6(ip) => match ip.to_ipv4_mapped() {
+            Some(ip) => public(IpAddr::V4(ip)),
+            None => {
+                let first = ip.segments()[0];
+                !(ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() || first & 0xfe00 == 0xfc00 || first & 0xffc0 == 0xfe80)
+            }
+        },
+    }
 }
 
 /// Final address and body, at most `limit` bytes; HTML only when `page`.
@@ -254,6 +304,16 @@ fn decode_data(data: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_public_addresses() {
+        for ip in ["127.0.0.1", "10.0.0.1", "192.168.1.1", "172.16.0.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "::1", "fe80::1", "fd00::1", "::ffff:10.0.0.1"] {
+            assert!(!public(ip.parse().unwrap()), "{ip}");
+        }
+        for ip in ["1.1.1.1", "100.128.0.1", "2606:4700::1111", "::ffff:1.1.1.1"] {
+            assert!(public(ip.parse().unwrap()), "{ip}");
+        }
+    }
 
     #[test]
     fn finds_the_named_icons_best_first() {

@@ -179,6 +179,7 @@ impl UnlockedVault {
                 "DELETE FROM pending_files WHERE id = ?1 AND item = ?2",
                 params![&file[..], &id.as_bytes()[..]],
             )?;
+            self.seal_state()?;
         }
         Ok(())
     }

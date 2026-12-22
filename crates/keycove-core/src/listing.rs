@@ -568,8 +568,8 @@ mod tests {
     #[test]
     fn finds_apps_and_cards() {
         let mut steam = item(ItemKind::Login, "Oyun");
-        steam.apps.push(AppLink { platform: Platform::Windows, id: "steamwebhelper.exe".into(), title: String::new(), name: "Steam".into() });
-        steam.apps.push(AppLink { platform: Platform::Android, id: "com.valvesoftware.android.steam.community".into(), title: String::new(), name: String::new() });
+        steam.apps.push(AppLink { platform: Platform::Windows, id: "steamwebhelper.exe".into(), title: String::new(), name: "Steam".into(), ..AppLink::default() });
+        steam.apps.push(AppLink { platform: Platform::Android, id: "com.valvesoftware.android.steam.community".into(), title: String::new(), name: String::new(), ..AppLink::default() });
         assert!(Query::parse("steam").matches(&steam));
         assert!(Query::parse("valvesoftware").matches(&steam));
 

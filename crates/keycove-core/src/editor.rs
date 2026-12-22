@@ -377,17 +377,37 @@ pub fn prefill_for_site<'a>(site: &str, logins: impl IntoIterator<Item = &'a Ove
     let logins: Vec<&Overview> = logins.into_iter().collect();
     let mut form = ItemForm::new(ItemKind::Login);
     form.title = crate::model::site_group_name(site, logins.iter().map(|login| login.title.as_str()));
-    let url = logins.iter().find_map(|login| login.urls.first().cloned());
+    let url = logins.iter().find_map(|login| login.urls.first().map(|url| crate::model::clean_address(url)));
     form.urls = vec![url.unwrap_or_else(|| format!("https://{site}"))];
     form
 }
 
-/// Split at commas and whitespace, empty ones dropped.
+/// Split at whitespace and commas, empty ones dropped. A comma inside an address's path belongs to
+/// it, or part of a page's path would become a second site; written `%2C`, it stays that way.
 pub fn split_urls<S: AsRef<str>>(urls: &[S]) -> Vec<String> {
-    urls.iter()
-        .flat_map(|url| url.as_ref().split(|c: char| c == ',' || c.is_whitespace()).map(str::to_owned).collect::<Vec<_>>())
-        .filter(|url| !url.is_empty())
-        .collect()
+    let mut out = Vec::new();
+    for word in urls.iter().flat_map(|url| url.as_ref().split_whitespace()) {
+        let mut address = String::new();
+        for part in word.split(',') {
+            let after_scheme = address.find("://").map_or(0, |at| at + 3);
+            if address[after_scheme..].contains('/') && !part.is_empty() {
+                address.push_str("%2C");
+            } else {
+                out.push(std::mem::take(&mut address));
+            }
+            address.push_str(part);
+        }
+        out.push(address);
+    }
+    out.retain(|url| !url.is_empty());
+    out
+}
+
+/// A login's stored addresses as the one line [`split_urls`] reads back unchanged.
+pub fn join_urls<S: AsRef<str>>(urls: &[S]) -> String {
+    let urls: Vec<String> =
+        urls.iter().map(|url| crate::model::clean_address(url.as_ref())).filter(|url| !url.is_empty()).collect();
+    urls.join(", ")
 }
 
 /// Normalizes the lists as saving would, so two forms compare ("unsaved changes?").
@@ -584,6 +604,7 @@ fn tidy_apps(apps: &[AppLink]) -> Vec<AppLink> {
                 id: id.to_owned(),
                 title: if link.platform.has_windows() { link.title.trim().to_owned() } else { String::new() },
                 name: link.name.trim().to_owned(),
+                signer: if link.platform == crate::apps::Platform::Android { link.signer.trim().to_ascii_lowercase() } else { String::new() },
             })
         })
         .collect()

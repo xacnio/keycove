@@ -47,11 +47,11 @@ pub fn normalize(text: &str) -> String {
     text.trim().to_lowercase()
 }
 
-/// Most used first, then alphabetical; trash excluded. Opens every item: run off the main thread.
+/// Most used first, then alphabetical; trash and locked items excluded. Opens every item: run off the main thread.
 pub fn collect(vault: &UnlockedVault) -> Result<Vec<EmailAddress>> {
     let mut list: Vec<EmailAddress> = Vec::new();
     for entry in vault.entries() {
-        if entry.overview.trashed {
+        if entry.overview.trashed || entry.locked {
             continue;
         }
         let details = vault.details(entry.id)?;
@@ -93,8 +93,11 @@ fn places(details: &Details, kind: crate::model::ItemKind) -> Vec<(String, Strin
     }
     let specs = kinds::specs(kind);
     for (key, value) in &details.values {
-        let label = specs.iter().find(|spec| spec.key == key).map_or(key.as_str(), |spec| t(spec.label));
-        out.push((label.to_owned(), value.expose().to_owned()));
+        // Hidden or unknown values are secrets too.
+        let Some(spec) = specs.iter().find(|spec| spec.key == key && !spec.style.hidden()) else {
+            continue;
+        };
+        out.push((t(spec.label).to_owned(), value.expose().to_owned()));
     }
     out
 }

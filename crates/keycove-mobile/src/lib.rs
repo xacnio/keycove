@@ -38,6 +38,7 @@ mod screen_capture;
 mod section;
 mod site_icons;
 mod tools;
+mod throttle;
 mod transfer;
 
 pub use audit::*;
@@ -71,6 +72,8 @@ struct State {
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
+
+use throttle::Password;
 
 #[derive(Debug, uniffi::Error)]
 #[uniffi(flat_error)]
@@ -118,7 +121,12 @@ fn with_state<T>(work: impl FnOnce(&mut State) -> Result<T>) -> Result<T> {
 }
 
 fn with_vault<T>(work: impl FnOnce(&mut UnlockedVault) -> Result<T>) -> Result<T> {
-    with_state(|state| state.vault.as_mut().ok_or(KeycoveError::Locked).and_then(work))
+    with_state(|state| {
+        let result = state.vault.as_mut().ok_or(KeycoveError::Locked).and_then(work);
+        // The system may end the process at any time, without a lock.
+        rollback::remember_changes(state);
+        result
+    })
 }
 
 fn vault_path(state: &State) -> PathBuf {
@@ -133,7 +141,7 @@ fn secret(mut bytes: Vec<u8>) -> SecretBytes {
 }
 
 fn parse_id(id: &str) -> Result<ItemId> {
-    let bytes: Option<Vec<u8>> = (id.len() == 32)
+    let bytes: Option<Vec<u8>> = (id.len() == 32 && id.is_ascii())
         .then(|| (0..32).step_by(2).map(|at| u8::from_str_radix(&id[at..at + 2], 16).ok()).collect())
         .flatten();
     bytes
@@ -148,7 +156,18 @@ pub fn start(data_dir: String, language: String) {
     keycove_i18n::set(Lang::from_code(&language).unwrap_or(Lang::En));
     let mut guard = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     match guard.as_mut() {
-        Some(state) => state.dir = PathBuf::from(data_dir),
+        Some(state) => {
+            let dir = PathBuf::from(data_dir);
+            // An open vault belongs to its folder.
+            if state.dir != dir {
+                if state.vault.is_some() {
+                    rollback::remember(state);
+                }
+                state.vault = None;
+                state.staged = None;
+            }
+            state.dir = dir;
+        }
         None => {
             *guard = Some(State {
                 dir: PathBuf::from(data_dir),
@@ -298,8 +317,10 @@ pub fn unlock(password: Vec<u8>, secret_key: String) -> Result<()> {
         if state.vault.is_some() {
             return Ok(());
         }
-        let vault = Vault::open(&vault_path(state))?;
-        let unlocked = vault.unlock(&password, &secret_key).map_err(|failed| KeycoveError::from(failed.error))?;
+        let unlocked = throttle::guarded(state, Password::Master, |state| {
+            let vault = Vault::open(&vault_path(state))?;
+            vault.unlock(&password, &secret_key).map_err(|failed| KeycoveError::from(failed.error))
+        })?;
         state.vault = Some(unlocked);
         rollback::check(state);
         Ok(())
@@ -313,8 +334,10 @@ pub fn unlock_password_only(password: Vec<u8>) -> Result<()> {
         if state.vault.is_some() {
             return Ok(());
         }
-        let vault = Vault::open(&vault_path(state))?;
-        let unlocked = vault.unlock_opt(&password, None).map_err(|failed| KeycoveError::from(failed.error))?;
+        let unlocked = throttle::guarded(state, Password::Master, |state| {
+            let vault = Vault::open(&vault_path(state))?;
+            vault.unlock_opt(&password, None).map_err(|failed| KeycoveError::from(failed.error))
+        })?;
         state.vault = Some(unlocked);
         rollback::check(state);
         Ok(())
@@ -339,6 +362,13 @@ pub fn unlock_with_key(mut key: Vec<u8>) -> Result<()> {
     })
 }
 
+/// When any item last changed, Unix ms. Shown after setting up from the cloud, which can hand out an
+/// old copy.
+#[uniffi::export]
+pub fn last_change_at() -> Option<i64> {
+    with_vault(|vault| Ok(vault.last_change_at())).ok().flatten()
+}
+
 /// The vault key, to keep behind biometrics. Never stored as is.
 #[uniffi::export]
 pub fn vault_key() -> Result<Vec<u8>> {
@@ -353,6 +383,9 @@ pub fn lock() {
         state.vault = None;
         Ok(())
     });
+    // What came out of the vault, or waits to go in, closes with it.
+    audit::forget_ranges();
+    transfer::import_cancel();
 }
 
 /// Removes the vault from this phone. Locks first.
@@ -364,22 +397,42 @@ pub fn delete_vault() -> Result<()> {
         Vault::cancel_replacement(&vault_path(state));
         Vault::remove_files(&vault_path(state))?;
         rollback::forget(state);
+        throttle::forget(state, Password::Master);
+        throttle::forget(state, Password::Section);
         Ok(())
+    })
+}
+
+/// Runs `work` on the open vault once `password` proves to be the master password
+/// (`WrongCredentials` if not). One key derivation; wrong ones make the next wait.
+fn with_master_password<T>(
+    password: &SecretBytes,
+    secret_key: &str,
+    work: impl FnOnce(&mut UnlockedVault, Option<&AccountSecretKey>) -> Result<T>,
+) -> Result<T> {
+    with_state(|state| {
+        let vault = state.vault.as_ref().ok_or(KeycoveError::Locked)?;
+        let key = if vault.needs_secret_key() {
+            // Not a wrong password: no wait for it.
+            Some(AccountSecretKey::parse(secret_key).map_err(|_| KeycoveError::WrongCredentials)?)
+        } else {
+            None
+        };
+        throttle::guarded(state, Password::Master, |state| {
+            let vault = state.vault.as_ref().ok_or(KeycoveError::Locked)?;
+            if vault.verify_password_opt(password, key.as_ref())? { Ok(()) } else { Err(KeycoveError::WrongCredentials) }
+        })?;
+        work(state.vault.as_mut().ok_or(KeycoveError::Locked)?, key.as_ref())
     })
 }
 
 /// Checks the master password (with this phone's Secret Key, if any). One key derivation.
 #[uniffi::export]
 pub fn check_master_password(password: Vec<u8>, secret_key: String) -> Result<bool> {
-    let password = secret(password);
-    with_vault(|vault| {
-        let key = if vault.needs_secret_key() {
-            Some(AccountSecretKey::parse(&secret_key).map_err(|_| KeycoveError::WrongCredentials)?)
-        } else {
-            None
-        };
-        Ok(vault.verify_password_opt(&password, key.as_ref())?)
-    })
+    match with_master_password(&secret(password), &secret_key, |_, _| Ok(true)) {
+        Err(KeycoveError::WrongCredentials) => Ok(false),
+        other => other,
+    }
 }
 
 /// Re-wraps the vault key under a new master password; other devices get the header on the next
@@ -389,18 +442,7 @@ pub fn check_master_password(password: Vec<u8>, secret_key: String) -> Result<bo
 pub fn change_master_password(current: Vec<u8>, new_password: Vec<u8>, secret_key: String) -> Result<()> {
     let current = secret(current);
     let new_password = secret(new_password);
-    with_vault(|vault| {
-        let key = if vault.needs_secret_key() {
-            Some(AccountSecretKey::parse(&secret_key).map_err(|_| KeycoveError::WrongCredentials)?)
-        } else {
-            None
-        };
-        if !vault.verify_password_opt(&current, key.as_ref())? {
-            return Err(KeycoveError::WrongCredentials);
-        }
-        vault.change_master_password(&new_password, key.as_ref())?;
-        Ok(())
-    })
+    with_master_password(&current, &secret_key, |vault, key| Ok(vault.change_master_password(&new_password, key)?))
 }
 
 /// Password rules for the screens to show up front.
@@ -450,7 +492,8 @@ pub fn check_new_master_password(password: Vec<u8>, confirm: Vec<u8>, password_o
 pub fn check_new_section_password(password: Vec<u8>, confirm: Vec<u8>) -> Option<PasswordProblemInfo> {
     let password = secret(password);
     let confirm = secret(confirm);
-    strength::check_new_section(password.expose(), confirm.expose()).err().map(Into::into)
+    let password_only = with_vault(|vault| Ok(!vault.needs_secret_key())).unwrap_or(false);
+    strength::check_new_section(password.expose(), confirm.expose(), password_only).err().map(Into::into)
 }
 
 /// Step 1 of a vault takeover: opens another vault's snapshot with its credentials and stages it.
@@ -473,8 +516,11 @@ pub fn stage_vault_replacement(snapshot: Vec<u8>, password: Vec<u8>, secret_key:
 pub fn finish_vault_replacement() -> Result<()> {
     with_state(|state| {
         let key = state.staged.take().ok_or_else(|| KeycoveError::Failed(t("Nothing to replace the vault with.").into()))?;
-        state.vault = None;
-        state.vault = Some(Vault::finish_replacement(&vault_path(state), key)?);
+        // Locked since: the swap is finished (the old vault may be gone from the cloud already), but
+        // the new one opens with its password.
+        let open = state.vault.take().is_some();
+        let vault = Vault::finish_replacement(&vault_path(state), key)?;
+        state.vault = open.then_some(vault);
         rollback::forget(state);
         Ok(())
     })
@@ -774,10 +820,12 @@ pub fn watch_codes() -> Result<Vec<WatchCode>> {
 }
 
 fn watch_codes_in(vault: &UnlockedVault) -> Result<Vec<WatchCode>> {
+    // The watch keeps them past the section's lock, so what it holds never goes.
+    let sectioned = |entry: &keycove_core::vault::Entry| vault.section_holds(entry.overview.kind);
     let ids: Vec<(ItemId, ItemKind, String, String, Option<String>)> = vault
         .entries()
         .iter()
-        .filter(|entry| !entry.locked && entry.overview.active() && entry.overview.has_totp)
+        .filter(|entry| !entry.locked && !sectioned(entry) && entry.overview.active() && entry.overview.has_totp)
         .map(|entry| {
             let overview = &entry.overview;
             (entry.id, overview.kind, overview.title.clone(), overview.subtitle.clone(), overview.icon().map(str::to_owned))
@@ -1042,6 +1090,7 @@ pub fn save_login(input: LoginInput) -> Result<String> {
                     id: package.to_owned(),
                     title: String::new(),
                     name: input.app_name.clone().unwrap_or_default(),
+                    ..AppLink::default()
                 });
             }
         }
@@ -1144,14 +1193,15 @@ pub fn mark_used(id: String) -> Result<()> {
 
 /// Links login `id` to app `app_id` on `platform` (`android`/`ios`) after a fill, so it matches by
 /// link next time. Quiet like [`record_use`]. Returns false for a blank id, a non-login, or an
-/// existing link (any case). The caller schedules sync on `true`.
+/// existing link (any case). `signer`: the app's signing certificate, SHA-256 in hex, on Android; it
+/// replaces the link's. The caller schedules sync on `true`.
 #[uniffi::export]
-pub fn link_app(id: String, platform: String, app_id: String, name: String) -> Result<bool> {
+pub fn link_app(id: String, platform: String, app_id: String, name: String, signer: String) -> Result<bool> {
     let platform = catalog::platform_of(&platform.trim().to_ascii_lowercase())
         .ok_or_else(|| KeycoveError::Failed(format!("Unknown platform: {platform}")))?;
     let id = parse_id(&id)?;
     with_vault(|vault| {
-        Ok(keycove_core::apps::link_app(vault, id, AppLink { platform, id: app_id, title: String::new(), name })?)
+        Ok(keycove_core::apps::link_app(vault, id, AppLink { platform, id: app_id, title: String::new(), name, signer })?)
     })
 }
 

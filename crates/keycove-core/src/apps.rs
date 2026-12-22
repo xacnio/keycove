@@ -60,7 +60,7 @@ impl Platform {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppLink {
     pub platform: Platform,
     /// Executable, bundle id, app id or package name. Empty: any program whose title matches.
@@ -71,6 +71,10 @@ pub struct AppLink {
     pub title: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
+    /// Android: the app's signing certificate, SHA-256 in hex. Anyone may take a package name, so an
+    /// app with another signer, or a link without one, is asked about first.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub signer: String,
 }
 
 impl AppLink {
@@ -80,6 +84,11 @@ impl AppLink {
 
     pub fn is_empty(&self) -> bool {
         self.id.trim().is_empty() && self.title.trim().is_empty()
+    }
+
+    /// Whether this links `app_id`, whoever signed it.
+    pub fn is_for(&self, platform: Platform, app_id: &str) -> bool {
+        self.platform == platform && !app_id.trim().is_empty() && self.id.trim().eq_ignore_ascii_case(app_id.trim())
     }
 
     fn matches(&self, focus: &Focus) -> bool {
@@ -93,26 +102,30 @@ impl AppLink {
 }
 
 /// Links login `id` to an app after a fill. Quiet: keeps the item's "last changed" time.
-/// `false` for a blank id, a non-login, a locked section or an existing link.
+/// `false` for a blank id, neither login nor code, a locked section or an existing link. An existing
+/// link takes the new signer: the user has just agreed to that app.
 pub fn link_app(vault: &mut UnlockedVault, id: ItemId, link: AppLink) -> Result<bool> {
     let app_id = link.id.trim().to_owned();
     if app_id.is_empty() {
         return Ok(false);
     }
     let Some(entry) = vault.entry(id) else { return Err(crate::Error::NotFound) };
-    if entry.locked || entry.overview.kind != ItemKind::Login {
+    if entry.locked || !matches!(entry.overview.kind, ItemKind::Login | ItemKind::Authenticator) {
         return Ok(false);
     }
-    let linked = |overview: &Overview| {
-        overview
-            .apps
-            .iter()
-            .any(|have| have.platform == link.platform && have.id.trim().eq_ignore_ascii_case(&app_id))
-    };
-    if linked(&entry.overview) {
-        return Ok(false);
+    let signer = link.signer.trim().to_ascii_lowercase();
+    if let Some(at) = entry.overview.apps.iter().position(|have| have.is_for(link.platform, &app_id)) {
+        if signer.is_empty() || entry.overview.apps[at].signer == signer {
+            return Ok(false);
+        }
+        vault.edit_overview_quietly(id, |overview| {
+            if let Some(have) = overview.apps.get_mut(at) {
+                have.signer = signer;
+            }
+        })?;
+        return Ok(true);
     }
-    let added = AppLink { platform: link.platform, id: app_id, title: String::new(), name: link.name.trim().to_owned() };
+    let added = AppLink { platform: link.platform, id: app_id, name: link.name.trim().to_owned(), signer, ..AppLink::default() };
     vault.edit_overview_quietly(id, |overview| overview.apps.push(added))?;
     Ok(true)
 }
@@ -135,8 +148,7 @@ impl Default for Platform {
 
 impl Focus {
     pub fn is_browser(&self) -> bool {
-        let app = self.app.to_lowercase();
-        BROWSERS.iter().any(|browser| app == *browser || app.trim_end_matches(".exe") == *browser)
+        is_browser_name(&self.app) || is_browser_name(&self.class)
     }
 
     /// "Instagram - Profile 1 - Google Chrome" -> "Instagram".
@@ -173,11 +185,45 @@ impl Focus {
     }
 }
 
+/// `brave-browser-nightly`, `C:\…\chrome.exe`, `firefox-esr`, `com.google.Chrome.canary`: the browser
+/// in every channel.
+fn is_browser_name(app: &str) -> bool {
+    const CHANNELS: &[&str] = &["stable", "beta", "dev", "nightly", "canary", "esr", "snapshot", "developer-edition", "developeredition", "bin", "browser", "portable"];
+    let app = app.rsplit(['\\', '/']).next().unwrap_or(app).trim().to_lowercase();
+    let mut name = app.trim_end_matches(".exe").trim_end_matches(".desktop");
+    if name.is_empty() {
+        return false;
+    }
+    loop {
+        if BROWSERS.contains(&name) || BROWSER_CLASSES.contains(&name) {
+            return true;
+        }
+        let shorter = CHANNELS.iter().find_map(|channel| {
+            let rest = name.strip_suffix(channel)?;
+            Some(rest.trim_end_matches(['-', '.', '_', ' '])).filter(|rest| !rest.is_empty())
+        });
+        match shorter {
+            Some(shorter) => name = shorter,
+            None => return false,
+        }
+    }
+}
+
+/// Window classes only browsers use: Firefox and its kin on Linux.
+const BROWSER_CLASSES: &[&str] = &["navigator"];
+
 const BROWSERS: &[&str] = &[
     "chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc", "chromium", "librewolf", "waterfox", "yandex",
     "com.google.chrome", "com.microsoft.edgemac", "org.mozilla.firefox", "com.brave.browser", "com.apple.safari",
     "com.operasoftware.opera", "com.vivaldi.vivaldi", "company.thebrowser.browser", "google-chrome", "chromium-browser",
-    "brave-browser", "microsoft-edge", "opera", "zen", "zen-browser",
+    "brave-browser", "microsoft-edge", "zen", "zen-browser", "iexplore", "floorp", "thorium", "palemoon", "basilisk", "seamonkey",
+    "iridium", "ungoogled-chromium", "epiphany", "org.gnome.epiphany", "gnome-web", "konqueror", "org.kde.konqueror", "falkon",
+    "org.kde.falkon", "midori", "qutebrowser", "org.qutebrowser.qutebrowser", "nyxt", "min", "vivaldi-stable", "vivaldi-bin",
+    "librewolf-default", "mullvad-browser", "mullvadbrowser", "tor browser", "torbrowser", "opera_gx", "operagx", "comet", "dia",
+    "orion", "com.kagi.kagimacos", "com.duckduckgo.macos", "duckduckgo", "org.chromium.chromium", "io.gitlab.librewolf-community",
+    "app.zen_browser.zen", "net.waterfox.waterfox", "one.ablaze.floorp", "org.torproject.torbrowser", "yandexbrowser",
+    "ru.yandex.desktop.yandex-browser", "yandex-browser", "maxthon", "whale", "slimjet", "cent", "centbrowser", "360se", "360chrome",
+    "avastbrowser", "avgbrowser", "ccleanerbrowser", "supermium", "sidekick", "wavebox", "helium",
 ];
 
 const BROWSER_NAMES: &[&str] = &[
@@ -206,7 +252,9 @@ impl Reason {
 
 /// Higher is better; `None` if the login does not fit.
 pub fn score(overview: &Overview, focus: &Focus) -> Option<(u32, Reason)> {
-    if overview.apps.iter().any(|link| link.matches(focus)) {
+    let linked = overview.apps.iter().any(|link| link.matches(focus));
+    // Any page can be in a browser, whatever a link to the browser itself says.
+    if linked && !focus.is_browser() {
         return Some((Reason::App.score(), Reason::App));
     }
     let title = focus.page_title().to_lowercase();
@@ -237,6 +285,9 @@ pub fn score(overview: &Overview, focus: &Focus) -> Option<(u32, Reason)> {
     }
     let name = overview.title.trim().to_lowercase();
     if name.chars().count() >= 3 && (contains_word(&title, &name) || (!focus.is_browser() && stem == name)) {
+        consider(Reason::Title.score(), Reason::Title);
+    }
+    if linked {
         consider(Reason::Title.score(), Reason::Title);
     }
     best
@@ -281,6 +332,18 @@ fn contains_word(haystack: &str, needle: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn browsers_in_every_channel() {
+        for app in ["chrome.exe", "C:\\Program Files\\Google\\chrome.exe", "google-chrome-stable", "google-chrome-beta", "firefox-esr", "brave-browser-nightly", "com.google.Chrome.canary", "firefox-bin", "org.mozilla.firefox", "iexplore.exe", "opera_gx.exe"] {
+            assert!(is_browser_name(app), "{app}");
+        }
+        for app in ["discord.exe", "steam", "-stable", "", "com.hnc.Discord", "chromecast.exe"] {
+            assert!(!is_browser_name(app), "{app}");
+        }
+        let gecko = Focus { app: "unknown".into(), class: "Navigator".into(), ..Focus::default() };
+        assert!(gecko.is_browser());
+    }
     use crate::model::ItemKind;
 
     fn login(title: &str, url: &str) -> Overview {
@@ -327,18 +390,18 @@ mod tests {
 
         let mut steam = login("Oyun hesabım", "");
         assert_eq!(score(&steam, &window("steamwebhelper.exe", "Steam")), None);
-        steam.apps.push(AppLink { platform: Platform::Windows, id: "steamwebhelper.exe".into(), title: String::new(), name: "Steam".into() });
+        steam.apps.push(AppLink { platform: Platform::Windows, id: "steamwebhelper.exe".into(), title: String::new(), name: "Steam".into(), ..AppLink::default() });
         assert_eq!(score(&steam, &window(r"C:\Program Files\Steam\steamwebhelper.exe", "Steam")).map(|(_, reason)| reason), Some(Reason::App));
         // A link for another platform does not count here.
         let mut mobile = login("Ziraat", "");
-        mobile.apps.push(AppLink { platform: Platform::Android, id: "com.banka".into(), title: String::new(), name: String::new() });
+        mobile.apps.push(AppLink { platform: Platform::Android, id: "com.banka".into(), title: String::new(), name: String::new(), ..AppLink::default() });
         assert_eq!(score(&mobile, &window("com.banka", "Hesaplarım")), None);
     }
 
     #[test]
     fn a_link_can_look_at_the_title_only() {
         let mut vpn = login("Şirket VPN", "");
-        vpn.apps.push(AppLink { platform: Platform::Windows, id: String::new(), title: "FortiClient".into(), name: String::new() });
+        vpn.apps.push(AppLink { platform: Platform::Windows, id: String::new(), title: "FortiClient".into(), name: String::new(), ..AppLink::default() });
         assert!(score(&vpn, &window("FortiClient.exe", "FortiClient -- Zero Trust Fabric Agent")).is_some());
         assert!(score(&vpn, &window("notepad.exe", "notlar.txt")).is_none());
     }
@@ -371,12 +434,12 @@ mod tests {
         assert_eq!(fit(&vault.entry(id).unwrap().overview, &target).map(|fit| fit.reason), Some(Fits::AppName));
 
         let (before, revision) = (vault.entry(id).unwrap().overview.updated_at, vault.entry(id).unwrap().revision);
-        let link = |app: &str, name: &str| AppLink { platform: Platform::Android, id: app.into(), title: "ignored".into(), name: name.into() };
+        let link = |app: &str, name: &str| AppLink { platform: Platform::Android, id: app.into(), title: "ignored".into(), name: name.into(), ..AppLink::default() };
         assert!(link_app(&mut vault, id, link(" com.instagram.android ", "Instagram")).unwrap());
         let entry = vault.entry(id).unwrap();
         assert_eq!(
             entry.overview.apps,
-            [AppLink { platform: Platform::Android, id: "com.instagram.android".into(), title: String::new(), name: "Instagram".into() }]
+            [AppLink { platform: Platform::Android, id: "com.instagram.android".into(), title: String::new(), name: "Instagram".into(), ..AppLink::default() }]
         );
         assert_eq!(entry.revision, revision + 1, "a new revision, so it syncs");
         assert_eq!(entry.overview.updated_at, before, "quiet: last changed stays");

@@ -11,6 +11,7 @@ use keycove_crypto::SecretBytes;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::io::{self, Write};
+use zeroize::Zeroizing;
 
 pub fn to_secret_json<T: Serialize>(value: &T) -> Result<SecretBytes> {
     let mut counter = Counter(0);
@@ -27,6 +28,45 @@ pub fn to_secret_json<T: Serialize>(value: &T) -> Result<SecretBytes> {
 
 pub fn from_secret_json<T: DeserializeOwned>(bytes: &SecretBytes) -> Result<T> {
     serde_json::from_slice(bytes.expose()).map_err(|_| Error::Corrupt(t("unreadable item")))
+}
+
+/// Text that wipes what it leaves behind when it grows; a plain `String` leaves copies in the heap.
+#[derive(Default)]
+pub(crate) struct SecretText(Zeroizing<String>);
+
+impl SecretText {
+    pub(crate) fn push_str(&mut self, text: &str) {
+        let wanted = self.0.len() + text.len();
+        if wanted > self.0.capacity() {
+            let mut larger = Zeroizing::new(String::with_capacity(wanted.max(self.0.capacity() * 2).max(64)));
+            larger.push_str(&self.0);
+            self.0 = larger;
+        }
+        self.0.push_str(text);
+    }
+
+    pub(crate) fn push(&mut self, character: char) {
+        self.push_str(character.encode_utf8(&mut [0; 4]));
+    }
+
+    pub(crate) fn into_inner(self) -> Zeroizing<String> {
+        self.0
+    }
+}
+
+impl std::ops::Deref for SecretText {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+/// `chars` in one buffer of the right size.
+pub(crate) fn secret_chars(chars: impl Iterator<Item = char> + Clone) -> Zeroizing<Vec<char>> {
+    let mut out = Zeroizing::new(Vec::with_capacity(chars.clone().count()));
+    out.extend(chars);
+    out
 }
 
 struct Counter(usize);

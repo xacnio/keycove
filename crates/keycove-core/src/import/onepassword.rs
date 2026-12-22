@@ -17,11 +17,19 @@ use std::io::{Cursor, Read};
 use zeroize::Zeroizing;
 
 /// Larger than this is not a real export.
-const MAX_DATA: u64 = 512 * 1024 * 1024;
+const MAX_DATA: u64 = 128 * 1024 * 1024;
+/// All attachments together. The rest count as left out.
+pub(super) const MAX_ATTACHMENTS: usize = 512 * 1024 * 1024;
+
+/// Offset 0: looking for the archive's start in a damaged file takes minutes.
+fn archive(bytes: &[u8]) -> zip::result::ZipResult<zip::ZipArchive<Cursor<&[u8]>>> {
+    let config = zip::read::Config { archive_offset: zip::read::ArchiveOffset::Known(0) };
+    zip::ZipArchive::with_config(config, Cursor::new(bytes))
+}
 
 pub(super) fn is_export(bytes: &[u8]) -> bool {
     bytes.starts_with(b"PK\x03\x04")
-        && zip::ZipArchive::new(Cursor::new(bytes)).is_ok_and(|archive| archive.index_for_name("export.data").is_some())
+        && archive(bytes).is_ok_and(|archive| archive.index_for_name("export.data").is_some())
 }
 
 fn failed(reason: impl std::fmt::Display) -> OpenError {
@@ -29,11 +37,19 @@ fn failed(reason: impl std::fmt::Display) -> OpenError {
 }
 
 pub(super) fn read(bytes: &[u8]) -> Result<Imported, OpenError> {
-    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(failed)?;
+    let mut archive = archive(bytes).map_err(failed)?;
     let data = {
         let entry = archive.by_name("export.data").map_err(failed)?;
-        let mut data = Zeroizing::new(Vec::new());
-        entry.take(MAX_DATA).read_to_end(&mut data).map_err(failed)?;
+        let size = entry.size();
+        if size > MAX_DATA {
+            return Err(failed("export.data"));
+        }
+        // One buffer of the right size: a growing one leaves plaintext behind.
+        let mut data = Zeroizing::new(Vec::with_capacity(size as usize + 64));
+        entry.take(size + 1).read_to_end(&mut data).map_err(failed)?;
+        if data.len() as u64 > size {
+            return Err(failed("export.data"));
+        }
         SecretBytes::from_slice(&data)
     };
     let doc = Loose::parse(data.expose()).ok_or_else(|| failed("export.data"))?;
@@ -66,6 +82,7 @@ pub(super) fn read(bytes: &[u8]) -> Result<Imported, OpenError> {
         files: 0,
         attachments: Vec::new(),
     };
+    let mut room = MAX_ATTACHMENTS;
     for account in doc.list("accounts") {
         for vault in account.list("vaults") {
             for item in vault.list("items") {
@@ -81,8 +98,13 @@ pub(super) fn read(bytes: &[u8]) -> Result<Imported, OpenError> {
                 let index = out.items.len();
                 out.items.push((overview, details));
                 for (id, name) in wanted {
-                    match document(&mut archive, documents.get(&id).copied()) {
-                        Some(bytes) => out.attachments.push(ImportedFile { item: index, name, bytes }),
+                    // Each document once, so a small file can't name one over and over.
+                    let bytes = document(&mut archive, documents.remove(&id)).filter(|bytes| bytes.len() <= room);
+                    match bytes {
+                        Some(bytes) => {
+                            room -= bytes.len();
+                            out.attachments.push(ImportedFile { item: index, name, bytes });
+                        }
                         None => out.files += 1,
                     }
                 }
@@ -134,10 +156,10 @@ fn read_item(item: &Loose) -> (Overview, Details, Vec<(String, String)>) {
     overview.tags = overview_doc.list("tags").iter().filter_map(Loose::str).map(str::to_owned).collect();
     overview.favorite = item.get("favIndex").and_then(Loose::int).unwrap_or(0) > 0;
     if let Some(created) = item.get("createdAt").and_then(Loose::int).filter(|at| *at > 0) {
-        overview.created_at = created * 1000;
+        overview.created_at = created.saturating_mul(1000);
     }
     if let Some(updated) = item.get("updatedAt").and_then(Loose::int).filter(|at| *at > 0) {
-        overview.updated_at = (updated * 1000).max(overview.created_at);
+        overview.updated_at = updated.saturating_mul(1000).max(overview.created_at);
     }
 
     let mut details = Details {
@@ -151,7 +173,7 @@ fn read_item(item: &Loose) -> (Overview, Details, Vec<(String, String)>) {
         .filter_map(|past| {
             Some(PastPassword {
                 password: past.secret("value")?,
-                replaced_at: past.get("time").and_then(Loose::int).map_or(0, |at| at * 1000),
+                replaced_at: past.get("time").and_then(Loose::int).map_or(0, |at| at.saturating_mul(1000)),
             })
         })
         .collect();
@@ -426,7 +448,7 @@ fn read_item(item: &Loose) -> (Overview, Details, Vec<(String, String)>) {
 /// `04/2031` → `04/31`, as Keycove keeps a card's expiry.
 fn short_year(text: &str) -> String {
     match text.split_once('/') {
-        Some((month, year)) if year.len() == 4 => format!("{month}/{}", &year[2..]),
+        Some((month, year)) if year.len() == 4 && year.is_ascii() => format!("{month}/{}", &year[2..]),
         _ => text.to_owned(),
     }
 }

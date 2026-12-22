@@ -100,6 +100,7 @@ pub fn deliver(link: &str) -> bool {
         }
     }
     let finished = FINISHED.lock().unwrap_or_else(PoisonError::into_inner);
+    // The flag outlives a lock: a session read back from disk picks it up ([`watched`]).
     let Some(finished) = finished.as_ref().filter(|finished| Instant::now() < finished.until) else {
         return false;
     };
@@ -113,6 +114,17 @@ pub fn deliver(link: &str) -> bool {
         }
     });
     true
+}
+
+/// The flag of the sign-in `user`'s session came from, while a link for another account may still
+/// come or once one did.
+fn watched(user: Option<&str>) -> Option<Arc<AtomicBool>> {
+    let finished = FINISHED.lock().unwrap_or_else(PoisonError::into_inner);
+    finished
+        .as_ref()
+        .filter(|finished| Some(finished.user.as_str()) == user)
+        .filter(|finished| Instant::now() < finished.until || finished.other_account.load(Ordering::Relaxed))
+        .map(|finished| finished.other_account.clone())
 }
 
 /// The account a redirect's token belongs to; `None` if CloudKit doesn't take the token.
@@ -221,17 +233,21 @@ impl SignIn {
             let mut store = CloudKit::new(SecretString::new(&token));
             match store.get("/private/users/current") {
                 Ok(body) => {
-                    store.session.user = user_record_name(&body);
-                    if let Some(user) = store.session.user.clone() {
-                        let other_account = Arc::new(AtomicBool::new(false));
-                        store.other_account = Some(other_account.clone());
-                        *FINISHED.lock().unwrap_or_else(PoisonError::into_inner) =
-                            Some(Finished { user, until: Instant::now() + WAIT, other_account });
-                    }
+                    // An account that can't be told apart from another is no sign-in to trust.
+                    let Some(user) = user_record_name(&body) else {
+                        continue;
+                    };
+                    store.session.user = Some(user.clone());
+                    let other_account = Arc::new(AtomicBool::new(false));
+                    store.other_account = Some(other_account.clone());
+                    *FINISHED.lock().unwrap_or_else(PoisonError::into_inner) =
+                        Some(Finished { user, until: Instant::now() + WAIT, other_account });
                     return Ok(store);
                 }
                 // Not a token CloudKit knows: keep waiting for Apple's.
                 Err(Error::SignedOut(_)) => {}
+                // Too many requests says nothing about the token; every other refusal is about it.
+                Err(Error::Api(_, status, _)) if (400..500).contains(&status) && status != 429 => {}
                 Err(error) => return Err(error.into()),
             }
         }
@@ -415,7 +431,10 @@ impl CloudKit {
 
     pub fn from_session(bytes: &[u8]) -> Option<Self> {
         let session: Session = serde_json::from_slice(bytes).ok()?;
-        (!session.token.is_empty()).then(|| Self { session, agent: agent(), changed: false, other_account: None })
+        (!session.token.is_empty()).then(|| {
+            let other_account = watched(session.user.as_deref());
+            Self { session, agent: agent(), changed: false, other_account }
+        })
     }
 
     /// Legacy sessions that stored only the web auth token.

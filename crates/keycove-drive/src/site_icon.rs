@@ -79,8 +79,19 @@ impl IconLook {
 
 pub const SOLID_ALPHA: u8 = 240;
 
+/// An animated WebP. Its decoder panics on a damaged frame, and an icon needs only one picture.
+pub fn animated_webp(bytes: &[u8]) -> bool {
+    const ANIMATION: u8 = 0x02;
+    bytes.starts_with(b"RIFF")
+        && bytes.get(8..12) == Some(b"WEBP")
+        && (bytes.get(12..16) == Some(b"VP8X") && bytes.get(20).is_none_or(|flags| flags & ANIMATION != 0))
+}
+
 /// With limits, at its own size.
 fn decode(bytes: &[u8]) -> Option<image::DynamicImage> {
+    if animated_webp(bytes) {
+        return None;
+    }
     let mut reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(1024);
@@ -173,6 +184,19 @@ mod tests {
         assert!(normalize(&png(32, 32, |_, _| [200, 200, 200, 255])).is_none());
         assert!(normalize(&png(4, 4, |x, _| [x as u8 * 60, 0, 0, 255])).is_none());
         assert!(from_browser("!!!").is_none());
+    }
+
+    #[test]
+    fn an_animated_webp_never_reaches_the_decoder() {
+        let webp = |flags: u8| {
+            let mut bytes = b"RIFF\x16\0\0\0WEBPVP8X\x0a\0\0\0".to_vec();
+            bytes.push(flags);
+            bytes.extend_from_slice(&[0; 9]);
+            bytes
+        };
+        assert!(animated_webp(&webp(0x02)) && animated_webp(&webp(0x12)));
+        assert!(!animated_webp(&webp(0x10)) && !animated_webp(b"RIFF\x16\0\0\0WEBPVP8 ") && !animated_webp(b"\x89PNG"));
+        assert_eq!(normalize(&webp(0x02)), None);
     }
 
     #[test]

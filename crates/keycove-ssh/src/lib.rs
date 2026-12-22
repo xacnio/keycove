@@ -113,6 +113,9 @@ fn read(private_key: &str) -> Result<Read, KeyError> {
     }
     if text.contains("BEGIN OPENSSH PRIVATE KEY") {
         if let Ok(key) = PrivateKey::from_openssh(text) {
+            if !container::affordable(key.kdf()) {
+                return Err(KeyError::Unsupported);
+            }
             return Ok(Read::Classic(Box::new(key)));
         }
         let file = container::read(text).ok_or(KeyError::NotAKey)?;

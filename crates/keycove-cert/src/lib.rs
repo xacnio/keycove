@@ -370,12 +370,17 @@ pub fn check_key(cert: &CertInfo, key_pem: &str, password: &str) -> KeyCheck {
 }
 
 fn private_block(text: &str) -> Option<(String, zeroize::Zeroizing<Vec<u8>>)> {
-    let start = text.find("-----BEGIN ")?;
-    let label_end = start + text[start..].find("-----\n")?;
-    let label = text[start + "-----BEGIN ".len()..label_end].to_owned();
-    if !label.ends_with("PRIVATE KEY") {
-        return private_block(&text[label_end..]);
-    }
+    let mut from = 0;
+    let (start, label) = loop {
+        let start = from + text[from..].find("-----BEGIN ")?;
+        let label_start = start + "-----BEGIN ".len();
+        let label_end = label_start + text[label_start..].find("-----\n")?;
+        let label = &text[label_start..label_end];
+        if label.ends_with("PRIVATE KEY") {
+            break (start, label.to_owned());
+        }
+        from = label_end;
+    };
     let end_marker = format!("-----END {label}-----");
     let end = start + text[start..].find(&end_marker)? + end_marker.len();
     let block = &text[start..end];
@@ -385,6 +390,25 @@ fn private_block(text: &str) -> Option<(String, zeroize::Zeroizing<Vec<u8>>)> {
     }
     let (_, der) = der::pem::decode_vec(block.as_bytes()).ok()?;
     Some((label, zeroize::Zeroizing::new(der)))
+}
+
+/// The file sets its own cost, and it is paid in full before a wrong password shows.
+fn affordable(scheme: &pkcs8::pkcs5::EncryptionScheme<'_>) -> bool {
+    use pkcs8::pkcs5::{EncryptionScheme, pbes2::Kdf};
+    const MAX_ROUNDS: u32 = 10_000_000;
+    const MAX_SCRYPT_MEMORY: u128 = 256 * 1024 * 1024;
+    const MAX_SCRYPT_LANES: u16 = 16;
+    match scheme {
+        EncryptionScheme::Pbes2(parameters) => match &parameters.kdf {
+            Kdf::Pbkdf2(kdf) => kdf.iteration_count <= MAX_ROUNDS,
+            Kdf::Scrypt(kdf) => {
+                128 * u128::from(kdf.cost_parameter) * u128::from(kdf.block_size) <= MAX_SCRYPT_MEMORY
+                    && kdf.parallelization <= MAX_SCRYPT_LANES
+            }
+            _ => false,
+        },
+        _ => true,
+    }
 }
 
 fn public_key_of(key_pem: &str, password: &str) -> Result<SubjectPublicKeyInfoOwned, KeyCheck> {
@@ -397,6 +421,9 @@ fn public_key_of(key_pem: &str, password: &str) -> Result<SubjectPublicKeyInfoOw
                 return Err(KeyCheck::NeedsPassword);
             }
             let encrypted = pkcs8::EncryptedPrivateKeyInfo::try_from(der.as_slice()).map_err(|_| KeyCheck::Unreadable)?;
+            if !affordable(&encrypted.encryption_algorithm) {
+                return Err(KeyCheck::Unreadable);
+            }
             let document = encrypted.decrypt(password).map_err(|_| KeyCheck::WrongPassword)?;
             return public_key_of_pkcs8(document.as_bytes());
         }

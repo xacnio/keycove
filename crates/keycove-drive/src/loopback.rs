@@ -53,7 +53,7 @@ pub(crate) fn wait<T>(
             }
             Err(error) => return Err(AuthError::Failed(error.to_string())),
         };
-        let Some(query) = read_query(&mut stream, path) else {
+        let Some(query) = read_query(&mut stream, path, cancel) else {
             respond(&mut stream, "404 Not Found", "");
             continue;
         };
@@ -67,13 +67,25 @@ pub(crate) fn wait<T>(
     }
 }
 
-fn read_query(stream: &mut TcpStream, path: &str) -> Option<Zeroizing<String>> {
+/// The browser sends its request at once: a slow connection is another program's, and must not hold
+/// up the sign-in or its cancel.
+fn read_query(stream: &mut TcpStream, path: &str, cancel: &AtomicBool) -> Option<Zeroizing<String>> {
+    const REQUEST: Duration = Duration::from_secs(5);
     stream.set_nonblocking(false).ok()?;
-    stream.set_read_timeout(Some(Duration::from_secs(10))).ok()?;
+    stream.set_read_timeout(Some(Duration::from_millis(250))).ok()?;
+    stream.set_write_timeout(Some(REQUEST)).ok()?;
+    let deadline = Instant::now() + REQUEST;
     let mut buffer = Zeroizing::new(vec![0u8; 8192]);
     let mut filled = 0;
     while filled < buffer.len() {
-        let read = stream.read(&mut buffer[filled..]).ok()?;
+        if cancel.load(Ordering::Relaxed) || Instant::now() >= deadline {
+            return None;
+        }
+        let read = match stream.read(&mut buffer[filled..]) {
+            Ok(read) => read,
+            Err(error) if matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => continue,
+            Err(_) => return None,
+        };
         if read == 0 {
             break;
         }

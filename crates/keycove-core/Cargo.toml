@@ -13,7 +13,7 @@ keycove-crypto.workspace = true
 # detail rows describe them (see `editor`, `detail`).
 keycove-ssh.workspace = true
 keycove-cert.workspace = true
-rusqlite = { version = "0.44", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled", "limits"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # zeroize: keyed HMAC and hash states are wiped when dropped (the Kaspersky key is derived

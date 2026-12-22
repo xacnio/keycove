@@ -35,6 +35,7 @@ pub mod rollback;
 pub mod sample;
 pub mod settings;
 pub mod strength;
+pub mod throttle;
 mod secret_string;
 pub mod totp;
 pub mod unlock_cost;

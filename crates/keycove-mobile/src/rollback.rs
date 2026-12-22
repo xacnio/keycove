@@ -7,6 +7,7 @@
 use crate::{State, with_state};
 use keycove_core::rollback::{Verdict, encode, judge};
 use keycove_core::vault::StateSeal;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const MARK_FILE: &str = "vault.mark";
 /// A file, not memory: iOS AutoFill and share extensions unlock in their own processes.
@@ -31,6 +32,9 @@ pub(crate) fn check(state: &mut State) {
         // A pending notice keeps its count: that is how far back the file went.
         Verdict::Older { was, now } => Some((read_notice(state).map_or(was, |earlier| earlier.was.max(was)), now)),
         Verdict::Changed => Some((0, 0)),
+        // A mark that is there but unusable was tampered with. None at all is a first use, or cleared
+        // together with everything else in the sandbox.
+        Verdict::Unknown => mark.is_some().then_some((0, 0)),
         Verdict::Fine => None,
     };
     if let Some((was, now)) = notice {
@@ -40,11 +44,23 @@ pub(crate) fn check(state: &mut State) {
     remember(state);
 }
 
+/// The plain change count at the last [`remember`], to skip work while nothing changes.
+static REMEMBERED: AtomicU64 = AtomicU64::new(u64::MAX);
+
+/// [`remember`] when something changed since.
+pub(crate) fn remember_changes(state: &State) {
+    let writes = state.vault.as_ref().and_then(|vault| vault.writes().ok());
+    if writes.is_some_and(|writes| writes != REMEMBERED.load(Ordering::Relaxed)) {
+        remember(state);
+    }
+}
+
 /// On unlock and lock.
 pub(crate) fn remember(state: &State) {
     let Some(vault) = &state.vault else { return };
     let Ok(sequence) = vault.state_sequence() else { return };
     let _ = std::fs::write(state.dir.join(MARK_FILE), encode(vault.header().vault_id, sequence));
+    REMEMBERED.store(vault.writes().unwrap_or(u64::MAX), Ordering::Relaxed);
 }
 
 /// Resets the mark for a vault set up, replaced or removed on purpose.

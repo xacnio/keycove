@@ -13,6 +13,8 @@ const REQUEST_IDENTITIES: u8 = 11;
 const IDENTITIES_ANSWER: u8 = 12;
 const SIGN_REQUEST: u8 = 13;
 const SIGN_RESPONSE: u8 = 14;
+const EXTENSION: u8 = 27;
+const SUCCESS: u8 = 6;
 
 /// Requests RSA SHA-256 or SHA-512 instead of SHA-1.
 const RSA_SHA2_256: u32 = 2;
@@ -25,6 +27,9 @@ pub const MAX_MESSAGE: usize = 256 * 1024;
 pub enum Request {
     List,
     Sign { key: Vec<u8>, data: Vec<u8>, flags: u32 },
+    /// `session-bind@openssh.com`: ssh says the connection is for a session. `forwarded`: it passes on
+    /// requests of the server the user is on (`ssh -A`).
+    Bind { forwarded: bool },
     /// Answered with a failure.
     Other(u8),
 }
@@ -45,14 +50,28 @@ pub fn parse(message: &[u8]) -> Request {
             })();
             parsed.unwrap_or(Request::Other(kind))
         }
+        EXTENSION => {
+            // Name, host key, session id, signature, then whether it forwards.
+            let forwarded = (|| {
+                if take_string(&mut rest)? != b"session-bind@openssh.com" {
+                    return None;
+                }
+                for _ in 0..3 {
+                    take_string(&mut rest)?;
+                }
+                rest.first().map(|flag| *flag != 0)
+            })();
+            forwarded.map_or(Request::Other(kind), |forwarded| Request::Bind { forwarded })
+        }
         other => Request::Other(other),
     }
 }
 
 /// Shown in the approval prompt.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Purpose {
-    Login { user: String },
+    /// `host_key`: the server's, in the requests of OpenSSH 8.9 and newer.
+    Login { user: String, host_key: Option<Vec<u8>> },
     /// `ssh-keygen -Y sign` in `namespace` ("git", "file").
     Signature { namespace: String },
     Unknown,
@@ -75,10 +94,22 @@ pub fn purpose(data: &[u8]) -> Purpose {
             return None;
         }
         let user = text(take_string(&mut rest)?)?;
-        let service = take_string(&mut rest)?;
-        (service == b"ssh-connection").then_some(user)
+        if take_string(&mut rest)? != b"ssh-connection" {
+            return None;
+        }
+        let host_key = (|| {
+            if take_string(&mut rest)? != b"publickey-hostbound-v00@openssh.com" {
+                return None;
+            }
+            // "true", the algorithm and the user's key come first.
+            rest = rest.get(1..)?;
+            take_string(&mut rest)?;
+            take_string(&mut rest)?;
+            take_string(&mut rest)
+        })();
+        Some(Purpose::Login { user, host_key })
     })();
-    login.map_or(Purpose::Unknown, |user| Purpose::Login { user })
+    login.unwrap_or(Purpose::Unknown)
 }
 
 fn take_u32(input: &mut &[u8]) -> Option<u32> {
@@ -109,6 +140,10 @@ pub fn failure() -> Vec<u8> {
     framed(vec![FAILURE])
 }
 
+pub fn success() -> Vec<u8> {
+    framed(vec![SUCCESS])
+}
+
 /// Each public key's wire form and display name.
 pub fn identities(keys: &[(Vec<u8>, String)]) -> Vec<u8> {
     let mut body = vec![IDENTITIES_ANSWER];
@@ -129,12 +164,14 @@ pub fn sign(private_key: &str, passphrase: Option<&str>, data: &[u8], flags: u32
     };
     let signature = match key.key_data() {
         ssh_key::private::KeypairData::Rsa(rsa) => {
-            use rsa::signature::{SignatureEncoding, Signer};
+            // Blinded with random numbers, so how long it takes says nothing about the key.
+            use rsa::signature::{RandomizedSigner, SignatureEncoding};
+            let mut rng = rsa::rand_core::OsRng;
             let private = rsa_private(rsa).ok_or(KeyError::Unsupported)?;
             let (hash, bytes) = if flags & RSA_SHA2_512 != 0 {
-                (HashAlg::Sha512, rsa::pkcs1v15::SigningKey::<sha2::Sha512>::new(private).try_sign(data).map(|s| s.to_vec()))
+                (HashAlg::Sha512, rsa::pkcs1v15::SigningKey::<sha2::Sha512>::new(private).try_sign_with_rng(&mut rng, data).map(|s| s.to_vec()))
             } else if flags & RSA_SHA2_256 != 0 {
-                (HashAlg::Sha256, rsa::pkcs1v15::SigningKey::<sha2::Sha256>::new(private).try_sign(data).map(|s| s.to_vec()))
+                (HashAlg::Sha256, rsa::pkcs1v15::SigningKey::<sha2::Sha256>::new(private).try_sign_with_rng(&mut rng, data).map(|s| s.to_vec()))
             } else {
                 // Plain `ssh-rsa` means SHA-1, which no current client asks for.
                 return Err(KeyError::Unsupported);
@@ -261,6 +298,18 @@ mod tests {
         assert_eq!(parse(&[17]), Request::Other(17));
         assert_eq!(parse(&[SIGN_REQUEST, 0, 0]), Request::Other(SIGN_REQUEST));
         assert_eq!(parse(&[]), Request::Other(0));
+        let bind = |name: &[u8], forwarded: u8| {
+            let mut message = vec![EXTENSION];
+            put_string(&mut message, name);
+            for part in [b"host".as_slice(), b"session", b"signature"] {
+                put_string(&mut message, part);
+            }
+            message.push(forwarded);
+            parse(&message)
+        };
+        assert_eq!(bind(b"session-bind@openssh.com", 1), Request::Bind { forwarded: true });
+        assert_eq!(bind(b"session-bind@openssh.com", 0), Request::Bind { forwarded: false });
+        assert_eq!(bind(b"restrict-destination-v00@openssh.com", 1), Request::Other(EXTENSION));
         assert_eq!(unframe(&failure()), &[FAILURE]);
     }
 
@@ -271,8 +320,15 @@ mod tests {
         login.push(USERAUTH_REQUEST);
         put_string(&mut login, b"git");
         put_string(&mut login, b"ssh-connection");
+        let mut bound = login.clone();
         put_string(&mut login, b"publickey");
-        assert_eq!(purpose(&login), Purpose::Login { user: "git".into() });
+        assert_eq!(purpose(&login), Purpose::Login { user: "git".into(), host_key: None });
+        put_string(&mut bound, b"publickey-hostbound-v00@openssh.com");
+        bound.push(1);
+        put_string(&mut bound, b"ssh-ed25519");
+        put_string(&mut bound, b"user key");
+        put_string(&mut bound, b"server key");
+        assert_eq!(purpose(&bound), Purpose::Login { user: "git".into(), host_key: Some(b"server key".to_vec()) });
 
         let mut commit = b"SSHSIG".to_vec();
         put_string(&mut commit, b"git");

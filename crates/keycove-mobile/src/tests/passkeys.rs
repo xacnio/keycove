@@ -64,7 +64,7 @@ fn creates_lists_and_signs_in_with_a_passkey() {
     let key = VerifyingKey::from_public_key_der(&made.public_key_der).unwrap();
     let client_hash = Sha256::digest(b"{\"type\":\"webauthn.get\"}").to_vec();
     for (id, credential) in [(Some(made.id.clone()), None), (None, Some(made.credential_id.clone()))] {
-        let signed = passkey_assert(id, credential, "github.com".into(), client_hash.clone()).unwrap();
+        let signed = passkey_assert(id, credential, "github.com".into(), client_hash.clone(), true).unwrap();
         assert_eq!(signed.id, made.id);
         assert_eq!(signed.user_handle, b"user-1");
         assert_eq!(signed.credential_id, made.credential_id);
@@ -75,15 +75,15 @@ fn creates_lists_and_signs_in_with_a_passkey() {
         key.verify(&message, &Signature::from_der(&signed.signature).unwrap()).unwrap();
     }
     // Not for another site, not with a wrong hash, not without saying which.
-    assert!(passkey_assert(Some(made.id.clone()), None, "evil.example".into(), client_hash.clone()).is_err());
-    assert!(passkey_assert(Some(made.id.clone()), None, "github.com".into(), vec![1, 2, 3]).is_err());
-    assert!(passkey_assert(None, None, "github.com".into(), client_hash.clone()).is_err());
-    assert!(passkey_assert(None, Some(b"unknown".to_vec()), "github.com".into(), client_hash.clone()).is_err());
+    assert!(passkey_assert(Some(made.id.clone()), None, "evil.example".into(), client_hash.clone(), true).is_err());
+    assert!(passkey_assert(Some(made.id.clone()), None, "github.com".into(), vec![1, 2, 3], true).is_err());
+    assert!(passkey_assert(None, None, "github.com".into(), client_hash.clone(), true).is_err());
+    assert!(passkey_assert(None, Some(b"unknown".to_vec()), "github.com".into(), client_hash.clone(), true).is_err());
 
     // A trashed passkey is no longer offered.
     trash_item(made.id.clone()).unwrap();
     assert!(passkeys_for(None).unwrap().is_empty());
-    assert!(passkey_assert(Some(made.id), None, "github.com".into(), client_hash).is_err());
+    assert!(passkey_assert(Some(made.id), None, "github.com".into(), client_hash, true).is_err());
 
     lock();
     assert!(matches!(passkeys_for(None), Err(KeycoveError::Locked)));
@@ -153,6 +153,7 @@ fn registers_with_the_sites_rules_and_lists_only_allowed_credentials() {
         client_data_hash: hash.clone(),
         algorithms,
         excluded,
+        user_verified: true,
     };
     let refused = passkey_register(request("ada", vec![-257], Vec::new())).unwrap();
     assert_eq!(refused.outcome, "unsupported");
@@ -167,7 +168,7 @@ fn registers_with_the_sites_rules_and_lists_only_allowed_credentials() {
     assert_eq!(allowed[0].id, bob.id);
     // Item and credential id must name the same passkey.
     let get = Sha256::digest(b"get").to_vec();
-    assert!(passkey_assert(Some(ada.id.clone()), Some(bob.credential_id.clone()), "example.com".into(), get.clone()).is_err());
-    assert_eq!(passkey_assert(Some(bob.id.clone()), Some(bob.credential_id), "example.com".into(), get).unwrap().id, bob.id);
+    assert!(passkey_assert(Some(ada.id.clone()), Some(bob.credential_id.clone()), "example.com".into(), get.clone(), true).is_err());
+    assert_eq!(passkey_assert(Some(bob.id.clone()), Some(bob.credential_id), "example.com".into(), get, true).unwrap().id, bob.id);
     done(dir);
 }

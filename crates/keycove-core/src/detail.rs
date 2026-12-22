@@ -56,7 +56,8 @@ pub struct Row {
     pub mono: bool,
     pub copyable: bool,
     pub panel: Panel,
-    /// Masked, and cleared from the clipboard a while after a copy.
+    /// Cleared from the clipboard a while after a copy. [`Row::hidden`] decides the mask: notes are
+    /// shown but still copied as a secret.
     pub secret: bool,
     /// Link opened on tap: `https://`, `mailto:`, `tel:`, `ssh://`…
     pub action_uri: Option<String>,
@@ -111,7 +112,7 @@ impl Rows {
 fn action_uri(style: &str, value: &str) -> Option<String> {
     let value = value.trim();
     match style {
-        "url" => Some(with_scheme(value)),
+        "url" => web_address(value),
         "email" => Some(format!("mailto:{value}")),
         "phone" => {
             let number: String = value.chars().filter(|c| "+0123456789*#,;".contains(*c)).collect();
@@ -121,10 +122,19 @@ fn action_uri(style: &str, value: &str) -> Option<String> {
     }
 }
 
-/// Prefixes `https://` when there is no scheme.
-pub fn with_scheme(url: &str) -> String {
+/// A saved address to open: `https://` when it has no scheme, `None` for any scheme but http and
+/// https. An address may come from an import or another device, and `file:` or an app's own scheme
+/// would open more than a page.
+pub fn web_address(url: &str) -> Option<String> {
     let url = url.trim();
-    if url.contains("://") { url.to_owned() } else { format!("https://{url}") }
+    match url.split_once("://") {
+        _ if url.is_empty() || url.contains(char::is_control) => None,
+        Some((scheme, _)) if scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http") => Some(url.to_owned()),
+        // `://` later on, in a query: no scheme of its own.
+        Some((before, _)) if before.contains(['/', '?', '#']) => Some(format!("https://{url}")),
+        Some(_) => None,
+        None => Some(format!("https://{url}")),
+    }
 }
 
 /// Long one-line values (a PQ public key is 1.8 KB) as `first 96 … last 48  (1,8 KB)`.
@@ -232,16 +242,20 @@ pub fn rows(overview: &Overview, details: &Details) -> Vec<Row> {
     }
     rows.0[start..].iter_mut().for_each(|row| row.panel = Panel::Addresses);
     rows.plain("notes", t("Notes"), details.notes.as_ref(), false, "multiline");
-    rows.last("notes", |row| row.panel = Panel::Notes);
+    rows.last("notes", |row| {
+        row.panel = Panel::Notes;
+        row.secret = true;
+    });
     rows.0
 }
 
 fn value_rows(kind: ItemKind, details: &Details, rows: &mut Rows) {
     if kind == ItemKind::Server {
         let connection = connection(details);
-        if let Some(command) = connection.command() {
+        let link = connection.open_link();
+        // The link percent-encodes what a command can't carry.
+        if let Some(command) = connection.command().or_else(|| link.clone()) {
             rows.push("connection", t("Connection"), &command, None, "mono", false, true, true);
-            let link = connection.open_link();
             rows.last("connection", |row| row.action_uri = link);
         }
     }
@@ -362,6 +376,17 @@ fn value_row(kind: ItemKind, spec: &Spec, value: &str, rows: &mut Rows) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opens_only_web_addresses() {
+        assert_eq!(web_address(" example.com/a ").as_deref(), Some("https://example.com/a"));
+        assert_eq!(web_address("HTTP://example.com").as_deref(), Some("HTTP://example.com"));
+        assert_eq!(web_address("example.com/?next=https://b.com").as_deref(), Some("https://example.com/?next=https://b.com"));
+        assert_eq!(web_address("javascript:alert(1)").as_deref(), Some("https://javascript:alert(1)"));
+        for other in ["file:///C:/Windows/system32/calc.exe", "ms-msdt://x", "smb://host/share", ""] {
+            assert_eq!(web_address(other), None, "{other}");
+        }
+    }
     use crate::model::{CustomField, Identity};
 
     fn s(text: &str) -> Option<SecretString> {
