@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 
 //! Global quick search shortcut and the focused window's program and title. Windows uses
-//! `RegisterHotKey`, macOS Carbon (no Accessibility permission), Linux see `global_key/linux.rs`.
+//! `RegisterHotKey` (or, if the user gives Keycove priority, a keyboard hook that goes first when
+//! another program holds the keys); macOS Carbon (no Accessibility permission), Linux see `global_key/linux.rs`.
 
 use keycove_i18n::t;
 use futures::channel::mpsc::UnboundedSender;
@@ -100,16 +101,48 @@ pub fn connect(sender: UnboundedSender<Pressed>) {
     let _ = SENDER.set(sender);
 }
 
+/// Why the last `apply` failed, for Settings: at startup nothing else shows it.
+static LAST_ERROR: Mutex<Option<String>> = Mutex::new(None);
+
 /// Replaces the previous one; `None` turns it off. Errors say why (e.g. another program holds it).
 pub fn apply(shortcut: Option<&Shortcut>) -> Result<(), String> {
     let mut running = RUNNING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     // Free the keys before registering the new ones.
     running.take();
-    let (Some(shortcut), Some(sender)) = (shortcut, SENDER.get()) else {
-        return Ok(());
+    set_taken(false);
+    let result = match (shortcut, SENDER.get()) {
+        (Some(shortcut), Some(sender)) => imp::register(shortcut, sender.clone()).map(|handle| *running = Some(handle)),
+        _ => Ok(()),
     };
-    *running = Some(imp::register(shortcut, sender.clone())?);
-    Ok(())
+    *LAST_ERROR.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = result.as_ref().err().cloned();
+    result
+}
+
+pub fn last_error() -> Option<String> {
+    LAST_ERROR.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
+}
+
+/// Windows: when another program holds the keys, take them anyway (a keyboard hook that goes
+/// first). Off by default: the other program's shortcut then stops working while Keycove runs.
+static PRIORITY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Windows: the last registration found the keys held by another program.
+static TAKEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_priority(on: bool) {
+    PRIORITY.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn priority() -> bool {
+    PRIORITY.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Another program holds the shortcut (whether or not Keycove took priority over it).
+pub fn taken() -> bool {
+    TAKEN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn set_taken(on: bool) {
+    TAKEN.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// One per program and title, for linking a login.
@@ -136,18 +169,85 @@ mod imp {
         QueryFullProcessImageNameW,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        GetKeyboardLayoutList, HKL, HOT_KEY_MODIFIERS, MAPVK_VK_TO_VSC, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT,
-        MOD_WIN, MapVirtualKeyExW, RegisterHotKey, ToUnicodeEx, UnregisterHotKey,
+        GetAsyncKeyState, GetKeyboardLayoutList, HKL, HOT_KEY_MODIFIERS, MAPVK_VK_TO_VSC, MOD_ALT, MOD_CONTROL,
+        MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, MapVirtualKeyExW, RegisterHotKey, ToUnicodeEx, UnregisterHotKey, VK_CONTROL,
+        VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
     };
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::Foundation::{HINSTANCE, LRESULT};
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumChildWindows, EnumWindows, GA_ROOTOWNER, GW_OWNER, GWL_EXSTYLE, GetAncestor, GetClassNameW,
-        GetForegroundWindow, GetMessageW, GetWindow, GetWindowLongW, GetWindowTextLengthW, GetWindowTextW,
-        GetWindowThreadProcessId, IsWindowVisible, MSG, PostThreadMessageW, SetForegroundWindow, WM_HOTKEY, WM_QUIT,
-        WS_EX_TOOLWINDOW,
+        CallNextHookEx, EnumChildWindows, EnumWindows, GA_ROOTOWNER, GW_OWNER, GWL_EXSTYLE, GetAncestor,
+        GetClassNameW, GetForegroundWindow, GetMessageW, GetWindow, GetWindowLongW, GetWindowTextLengthW,
+        GetWindowTextW, GetWindowThreadProcessId, HHOOK, HC_ACTION, IsWindowVisible, KBDLLHOOKSTRUCT, LLKHF_INJECTED,
+        MSG, PostThreadMessageW, SetForegroundWindow, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL,
+        WM_HOTKEY, WM_KEYDOWN, WM_KEYUP, WM_QUIT, WM_SYSKEYDOWN, WM_SYSKEYUP, WS_EX_TOOLWINDOW,
     };
     use windows::core::PWSTR;
 
     const ID: i32 = 0x4b43;
+
+    /// What the keyboard hook looks for, on the thread that installed it.
+    struct Watch {
+        key: u32,
+        modifiers: HOT_KEY_MODIFIERS,
+        sender: UnboundedSender<Pressed>,
+        /// Held down: one press until the key comes up, like MOD_NOREPEAT.
+        held: bool,
+    }
+
+    thread_local! {
+        static WATCH: std::cell::RefCell<Option<Watch>> = const { std::cell::RefCell::new(None) };
+    }
+
+    fn down(key: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY) -> bool {
+        // SAFETY: a read-only query.
+        unsafe { GetAsyncKeyState(i32::from(key.0)) < 0 }
+    }
+
+    /// Runs before other programs' hot keys. Swallows the shortcut so that only Keycove acts on it;
+    /// lets everything else, and keys Keycove types itself, through.
+    unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        if code == HC_ACTION as i32 {
+            // SAFETY: for HC_ACTION, lparam points to the event's KBDLLHOOKSTRUCT.
+            let event = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
+            let message = wparam.0 as u32;
+            let pressed = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
+            let released = message == WM_KEYUP || message == WM_SYSKEYUP;
+            let injected = event.flags.0 & LLKHF_INJECTED.0 != 0;
+            let swallow = WATCH.with_borrow_mut(|watch| {
+                let Some(watch) = watch.as_mut() else { return false };
+                if event.vkCode != watch.key || injected {
+                    return false;
+                }
+                if released {
+                    let was = watch.held;
+                    watch.held = false;
+                    return was;
+                }
+                if !pressed {
+                    return false;
+                }
+                let wanted = |flag: HOT_KEY_MODIFIERS| watch.modifiers.0 & flag.0 != 0;
+                let exact = down(VK_CONTROL) == wanted(MOD_CONTROL)
+                    && down(VK_MENU) == wanted(MOD_ALT)
+                    && down(VK_SHIFT) == wanted(MOD_SHIFT)
+                    && (down(VK_LWIN) || down(VK_RWIN)) == wanted(MOD_WIN);
+                if !exact {
+                    return false;
+                }
+                if !watch.held {
+                    watch.held = true;
+                    let _ = watch.sender.unbounded_send(focused());
+                }
+                true
+            });
+            if swallow {
+                return LRESULT(1);
+            }
+        }
+        // SAFETY: passes the event on unchanged.
+        unsafe { CallNextHookEx(HHOOK::default(), code, wparam, lparam) }
+    }
 
     pub struct Handle {
         thread: u32,
@@ -226,9 +326,23 @@ mod imp {
         // SAFETY: the registration and the message loop stay on this thread; it is undone before
         // the thread ends.
         unsafe {
+            let mut hook = None;
             if RegisterHotKey(None, ID, modifiers, key).is_err() {
-                let _ = ready.send(Err(t("Another program uses this shortcut. Choose a different key.").into()));
-                return;
+                super::set_taken(true);
+                if !super::priority() {
+                    let _ = ready.send(Err(t("Another program uses this shortcut. Choose a different key.").into()));
+                    return;
+                }
+                // Priority asked for: go first with a keyboard hook instead.
+                WATCH.set(Some(Watch { key, modifiers, sender: sender.clone(), held: false }));
+                let module = GetModuleHandleW(None).map(|module| HINSTANCE(module.0)).unwrap_or_default();
+                match SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), module, 0) {
+                    Ok(installed) => hook = Some(installed),
+                    Err(_) => {
+                        let _ = ready.send(Err(t("Another program uses this shortcut. Choose a different key.").into()));
+                        return;
+                    }
+                }
             }
             let _ = ready.send(Ok(GetCurrentThreadId()));
             let mut message = MSG::default();
@@ -240,7 +354,15 @@ mod imp {
                     }
                 }
             }
-            let _ = UnregisterHotKey(None, ID);
+            match hook {
+                Some(hook) => {
+                    let _ = UnhookWindowsHookEx(hook);
+                    WATCH.set(None);
+                }
+                None => {
+                    let _ = UnregisterHotKey(None, ID);
+                }
+            }
         }
     }
 

@@ -43,6 +43,7 @@ impl Keycove {
         })
         .detach();
         let shortcut = self.settings.quick_search.then_some(&self.settings.quick_shortcut);
+        global_key::set_priority(self.settings.quick_priority);
         let _ = global_key::apply(shortcut);
     }
 

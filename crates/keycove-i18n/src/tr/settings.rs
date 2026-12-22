@@ -520,6 +520,8 @@ pub(crate) const ENTRIES: &[(&str, &str)] = &[
     ("Enter your master password to turn it off.", "Kapatmak için ana parolanı yaz."),
     ("Turn off", "Kapat"),
     ("Use Windows Hello", "Windows Hello'yu kullan"),
+    ("Give Keycove priority", "Keycove’a öncelik ver"),
+    ("Another program also uses this shortcut. On: the shortcut opens Keycove and stops working in that program while Keycove runs. Off: choose a different key.", "Başka bir program da bu kısayolu kullanıyor. Açıkken kısayol Keycove’u açar; Keycove çalıştığı sürece o programda çalışmaz. Kapalıyken farklı bir tuş seç."),
     ("Mac password", "Mac parolası"),
     ("This Mac has no Touch ID: unlock with your Mac’s login password instead of the master password.", "Bu Mac’te Touch ID yok: ana parola yerine Mac’in oturum parolasıyla açabilirsin."),
     ("Hide empty categories", "Boş türleri gizle"),

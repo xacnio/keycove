@@ -170,6 +170,8 @@ pub struct Settings {
     pub quick_position: crate::quick::Position,
     /// Press Enter after auto-type. Device-local.
     pub quick_type_enter: bool,
+    /// Windows: take the shortcut even when another program holds it (that program's stops working).
+    pub quick_priority: bool,
     /// Set once `move_old_shortcut` ran. False in older settings, true in new ones.
     #[serde(default)]
     pub quick_shortcut_moved: bool,
@@ -238,6 +240,7 @@ impl Default for Settings {
             quick_shortcut: crate::global_key::Shortcut::default(),
             quick_position: crate::quick::Position::default(),
             quick_type_enter: true,
+            quick_priority: false,
             quick_shortcut_moved: true,
             language: String::new(),
             accent: keycove_core::look::DEFAULT_ACCENT.to_owned(),

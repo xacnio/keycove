@@ -209,10 +209,20 @@ impl VaultView {
                 .children(warning)
                 .when(on, |column| column.child(self.render_quick_position(cx)))
                 .when(on && crate::autotype::SUPPORTED, |column| column.child(self.render_type_enter(cx)))
-                .children(page.shortcut_error.clone().or_else(|| match &system {
-                    Some(SystemKeys::Failed(error)) if on => Some(error.clone().into()),
-                    _ => None,
-                }).map(|error| note(DANGER, error)))
+                .children(
+                    page.shortcut_error
+                        .clone()
+                        // A failure at startup shows here too.
+                        .or_else(|| global_key::last_error().filter(|_| on && !page.recording).map(Into::into))
+                        .or_else(|| match &system {
+                            Some(SystemKeys::Failed(error)) if on => Some(error.clone().into()),
+                            _ => None,
+                        })
+                        .map(|error| note(DANGER, error)),
+                )
+                .when(on && cfg!(windows) && (global_key::taken() || self.settings.quick_priority), |column| {
+                    column.child(self.render_priority(cx))
+                })
                 .when(on && system.is_some(), |column| {
                     column.child(note(MUTE, t("Your desktop keeps this shortcut. You can also change it in your system’s keyboard settings.")))
                 })
@@ -242,6 +252,36 @@ impl VaultView {
 }
 
 impl VaultView {
+    /// Windows, when another program holds the shortcut: let Keycove go first, by choice only.
+    fn render_priority(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.settings.quick_priority;
+        theme::tabbable(div().id("quick-priority-toggle"))
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .py(px(4.))
+            .rounded(px(6.))
+            .cursor_pointer()
+            .child(toggle(on))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child(t("Give Keycove priority")))
+                    .child(div().text_size(px(11.)).text_color(rgb(MUTE)).child(t(
+                        "Another program also uses this shortcut. On: the shortcut opens Keycove and stops working in that program while Keycove runs. Off: choose a different key.",
+                    ))),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                crate::motion::flipped();
+                global_key::set_priority(!on);
+                let result = register(this.settings.quick_search.then_some(&this.settings.quick_shortcut));
+                this.settings_page.shortcut_error = result.err().map(Into::into);
+                this.set_setting(cx, |settings| settings.quick_priority = !on);
+            }))
+            .into_any_element()
+    }
+
     /// Enter after auto-type: on by default, per device.
     fn render_type_enter(&self, cx: &mut Context<Self>) -> AnyElement {
         let on = self.settings.quick_type_enter;
