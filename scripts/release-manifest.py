@@ -32,7 +32,7 @@ PATHS = {
     "android": ["android", "crates"],
     "extension": ["extension"],
 }
-TITLES = {"desktop": "Desktop", "android": "Android", "extension": "Browser extension"}
+NAMES = {"desktop": "Keycove for desktop", "android": "Keycove for Android", "extension": "the Keycove browser extension"}
 
 # Update keys the desktop app asks for: <os>-<arch>-<kind>.
 DESKTOP_FILES = [
@@ -107,7 +107,7 @@ def git(*args: str) -> str:
 def notes(platform: str, tag: str) -> str:
     tags = [t for t in git("tag", "--list", f"{platform}-v*", "--sort=-v:refname").splitlines() if t != tag]
     if not tags:
-        return f"The first release of Keycove for {TITLES[platform]}."
+        return f"The first release of {NAMES[platform]}."
     log = git("log", "--no-merges", "--pretty=format:%s", f"{tags[0]}..HEAD", "--", *PATHS[platform])
     lines = []
     for subject in log.splitlines():
