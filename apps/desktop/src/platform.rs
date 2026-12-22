@@ -655,7 +655,8 @@ pub fn request_close(window: &mut Window) {
     window.remove_window();
 }
 
-/// Sets the chosen app icon, small and large, at the window's DPI.
+/// Sets the chosen app icon: the window's on Windows (small and large, at its DPI), the launcher's on
+/// Linux.
 pub fn set_window_icon(window: &Window) {
     #[cfg(windows)]
     if let Some(hwnd) = hwnd(window) {
@@ -689,8 +690,110 @@ pub fn set_window_icon(window: &Window) {
             }
         }
     }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    if let Err(error) = launcher_icon() {
+        eprintln!("launcher icon: {error}");
+    }
     #[cfg(not(windows))]
     let _ = window;
+}
+
+/// Linux: docks, the app grid and the taskbar take the icon named in keycove.desktop (the window's
+/// app id), `keycove`, from the icon theme, not from the window. Puts the chosen picture under that
+/// name in the user's icon theme, which wins over a package's, then refreshes the theme cache: GNOME
+/// Shell then reloads every `keycove` icon it shows, the running window's included.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn launcher_icon() -> Result<(), String> {
+    use base64::Engine;
+    // Demo runs use a throwaway profile and must leave the real launcher alone.
+    #[cfg(debug_assertions)]
+    if crate::demo::enabled() {
+        return Ok(());
+    }
+    let icon = crate::app_icon::current();
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from).ok_or("home folder")?;
+    let data = std::env::var_os("XDG_DATA_HOME").map(std::path::PathBuf::from).filter(|dir| dir.is_absolute());
+    let data = data.unwrap_or_else(|| home.join(".local/share"));
+    let theme = data.join("icons/hicolor");
+    let png = theme.join("128x128/apps/keycove.png");
+    // A package also installs a scalable keycove.svg, which beats any PNG size: the user's copy has to
+    // be an SVG too. It wraps the PNG.
+    let svg = theme.join("scalable/apps/keycove.svg");
+    if std::fs::read(&png).is_ok_and(|bytes| bytes == icon.picture) && svg.exists() {
+        return Ok(());
+    }
+    let wrapped = format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"128\" height=\"128\" viewBox=\"0 0 128 128\"><image width=\"128\" height=\"128\" xlink:href=\"data:image/png;base64,{}\"/></svg>\n",
+        base64::engine::general_purpose::STANDARD.encode(icon.picture)
+    );
+    for (path, bytes) in [(&png, icon.picture.to_vec()), (&svg, wrapped.into_bytes())] {
+        let folder = path.parent().ok_or("icon folder")?;
+        std::fs::create_dir_all(folder).map_err(|error| error.to_string())?;
+        let temp = path.with_extension("tmp");
+        std::fs::write(&temp, bytes).map_err(|error| error.to_string())?;
+        std::fs::rename(&temp, path).map_err(|error| error.to_string())?;
+    }
+    // Other sizes would still show the old picture.
+    if let Ok(sizes) = std::fs::read_dir(&theme) {
+        for size in sizes.flatten() {
+            let old = size.path().join("apps/keycove.png");
+            if old != png && old.exists() {
+                let _ = std::fs::remove_file(old);
+            }
+        }
+    }
+    // Earlier builds pointed the entry at a file of their own.
+    let _ = std::fs::remove_dir_all(data.join("keycove/app-icons"));
+    // A stale cache hides the new files; without the tool, no cache is better than an old one.
+    let cached = std::process::Command::new("gtk-update-icon-cache")
+        .args(["--force", "--quiet", "--ignore-theme-index"])
+        .arg(&theme)
+        .status()
+        .is_ok_and(|status| status.success());
+    if !cached {
+        let _ = std::fs::remove_file(theme.join("icon-theme.cache"));
+    }
+    entry_named_keycove(&data)
+}
+
+/// The user's keycove.desktop with `Icon=keycove`, rewritten so the shell rereads it (and with it the
+/// icon theme) now rather than at the next login.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn entry_named_keycove(data: &std::path::Path) -> Result<(), String> {
+    let path = data.join("applications/keycove.desktop");
+    let entry = match std::fs::read_to_string(&path) {
+        Ok(entry) => entry,
+        // Installed by a package: its entry already says Icon=keycove; a copy would only go stale.
+        Err(_) if std::path::Path::new("/usr/share/applications/keycove.desktop").exists() => return Ok(()),
+        Err(_) => {
+            let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+            let exe = exe.to_str().ok_or("app path")?;
+            let quoted: String =
+                exe.chars().flat_map(|c| if matches!(c, '"' | '`' | '$' | '\\') { vec!['\\', c] } else { vec![c] }).collect();
+            format!(
+                "[Desktop Entry]\nType=Application\nName=Keycove\nComment=Password manager and authenticator\nExec=\"{quoted}\"\nIcon=keycove\nTerminal=false\nCategories=Utility;Security;\nStartupWMClass=keycove\n"
+            )
+        }
+    };
+    let mut done = false;
+    let mut lines: Vec<String> = Vec::new();
+    for line in entry.lines() {
+        // The first Icon= belongs to [Desktop Entry]; actions keep theirs.
+        if !done && line.starts_with("Icon=") {
+            lines.push("Icon=keycove".to_owned());
+            done = true;
+        } else {
+            lines.push(line.to_owned());
+        }
+    }
+    if !done {
+        let at = lines.iter().position(|line| line.trim() == "[Desktop Entry]").map_or(lines.len(), |at| at + 1);
+        lines.insert(at, "Icon=keycove".to_owned());
+    }
+    std::fs::create_dir_all(path.parent().ok_or("applications folder")?).map_err(|error| error.to_string())?;
+    let temp = path.with_extension("tmp");
+    std::fs::write(&temp, lines.join("\n") + "\n").map_err(|error| error.to_string())?;
+    std::fs::rename(&temp, &path).map_err(|error| error.to_string())
 }
 
 pub fn small_icon_size() -> u32 {
