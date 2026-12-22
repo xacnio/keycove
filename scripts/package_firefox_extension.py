@@ -24,7 +24,6 @@ SKIPPED = {"id.txt", "gecko-id.txt", "key.pem", "manifest.json", ".DS_Store", "T
 # storage.session, scripting and host access granted at install all predate it;
 # data_collection_permissions needs 140 (the ESR).
 MIN_FIREFOX = "140.0"
-MIN_FIREFOX_ANDROID = "142.0"
 
 
 def firefox_manifest() -> dict:
@@ -44,8 +43,8 @@ def firefox_manifest() -> dict:
             # Nothing leaves the computer: the extension only talks to the local app.
             "data_collection_permissions": {"required": ["none"]},
         },
-        # Firefox for Android only reads data_collection_permissions from 142.
-        "gecko_android": {"strict_min_version": MIN_FIREFOX_ANDROID},
+        # No gecko_android: Android Firefox has no native messaging, and the key makes AMO list the
+        # add-on for Android with no way to untick it.
     }
     return manifest
 
