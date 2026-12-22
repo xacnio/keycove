@@ -20,7 +20,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 EXTENSION = ROOT / "extension"
-SKIPPED = {"id.txt", "key.pem", ".DS_Store", "Thumbs.db"}
+SKIPPED = {"id.txt", "gecko-id.txt", "key.pem", ".DS_Store", "Thumbs.db"}
 
 
 def extension_id(public_key: str) -> str:

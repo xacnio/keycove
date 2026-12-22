@@ -304,5 +304,14 @@
   },
   "unlockAndRetry": {
     "message": "Unlock Keycove, then click this field again."
+  },
+  "siteAccess": {
+    "message": "Allow site access"
+  },
+  "siteAccessHint": {
+    "message": "Keycove needs access to websites to find login fields and fill them. Page details go only to the Keycove app on this computer."
+  },
+  "allowAccess": {
+    "message": "Allow"
   }
 }

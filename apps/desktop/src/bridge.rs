@@ -12,6 +12,8 @@ use sha2::{Digest, Sha256};
 
 /// Chromium derives this from the public key in `extension/manifest.json`.
 pub const EXTENSION_ID: &str = include_str!("../../../extension/id.txt");
+/// The Firefox build's `browser_specific_settings.gecko.id`.
+pub const GECKO_ID: &str = include_str!("../../../extension/gecko-id.txt");
 
 pub struct Incoming {
     pub envelope: Envelope,
@@ -220,6 +222,39 @@ pub fn register_native_host() -> Result<(), String> {
         std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
         std::fs::write(dir.join(format!("{HOST_NAME}.json")), serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?)
             .map_err(|error| error.to_string())?;
+    }
+    register_firefox_host(&host)?;
+    Ok(())
+}
+
+/// Firefox names the extension by ID (`allowed_extensions`) and has its own locations.
+fn register_firefox_host(host: &std::path::Path) -> Result<(), String> {
+    let manifest = serde_json::json!({
+        "name": HOST_NAME,
+        "description": "Keycove",
+        "path": host,
+        "type": "stdio",
+        "allowed_extensions": [GECKO_ID.trim()],
+    });
+    let bytes = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    {
+        let manifest_path = crate::store::app_dir().join("native-host-firefox.json");
+        std::fs::write(&manifest_path, &bytes).map_err(|error| error.to_string())?;
+        crate::platform::set_registry_default(
+            &format!(r"Software\Mozilla\NativeMessagingHosts\{HOST_NAME}"),
+            &manifest_path.to_string_lossy(),
+        )?;
+    }
+    #[cfg(unix)]
+    {
+        #[cfg(target_os = "macos")]
+        let dir = dirs::home_dir().unwrap_or_default().join("Library/Application Support/Mozilla/NativeMessagingHosts");
+        // Snap Firefox reads this one too, through the native messaging portal.
+        #[cfg(not(target_os = "macos"))]
+        let dir = dirs::home_dir().unwrap_or_default().join(".mozilla/native-messaging-hosts");
+        std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+        std::fs::write(dir.join(format!("{HOST_NAME}.json")), &bytes).map_err(|error| error.to_string())?;
     }
     Ok(())
 }

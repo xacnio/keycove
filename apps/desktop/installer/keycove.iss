@@ -111,7 +111,7 @@ var
   I: Integer;
 begin
   if CurUninstallStep <> usPostUninstall then Exit;
-  Browsers := ['Google\Chrome', 'Microsoft\Edge', 'BraveSoftware\Brave-Browser', 'Chromium'];
+  Browsers := ['Google\Chrome', 'Microsoft\Edge', 'BraveSoftware\Brave-Browser', 'Chromium', 'Mozilla'];
   for I := 0 to GetArrayLength(Browsers) - 1 do
     RegDeleteKeyIncludingSubkeys(HKEY_CURRENT_USER, 'Software\' + Browsers[I] + '\NativeMessagingHosts\com.keycove.host');
   RegDeleteKeyIncludingSubkeys(HKEY_CURRENT_USER, 'Software\Classes\cloudkit-icloud.dev.xacnio.keycove');

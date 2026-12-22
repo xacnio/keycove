@@ -134,6 +134,7 @@ tabs.addEventListener("click", (event) => {
 });
 
 let host = "";
+const ALL_SITES = ["<all_urls>"];
 
 async function render() {
   const [active] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -144,6 +145,13 @@ async function render() {
 
   const status = await send({ op: "state" });
   document.documentElement.classList.toggle("reduce-motion", status.reduceMotion === true);
+  // Firefox: site access is the user's to grant (and revoke); without it nothing can be filled.
+  if (chrome.runtime.getManifest().browser_specific_settings?.gecko && !(await chrome.permissions.contains({ origins: ALL_SITES }))) {
+    return stateView(chrome.i18n.getMessage("siteAccess"), chrome.i18n.getMessage("siteAccessHint"), chrome.i18n.getMessage("allowAccess"), async () => {
+      // The popup may close while Firefox asks; the background script picks up the grant.
+      if (await chrome.permissions.request({ origins: ALL_SITES })) render();
+    });
+  }
   if (status.error === "no_host") {
     return stateView(
       chrome.i18n.getMessage("notInstalled"),

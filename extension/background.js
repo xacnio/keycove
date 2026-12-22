@@ -28,10 +28,11 @@ function connect() {
       waiter(message);
     }
   });
-  port.onDisconnect.addListener(() => {
-    const reason = chrome.runtime.lastError?.message || "";
+  // Chromium reports why in `runtime.lastError`, Firefox on the port itself.
+  port.onDisconnect.addListener((closed) => {
+    const reason = chrome.runtime.lastError?.message || closed?.error?.message || "";
     port = null;
-    const code = /not found|forbidden/i.test(reason) ? "no_host" : "not_running";
+    const code = /not found|forbidden|no such native|does not have permission/i.test(reason) ? "no_host" : "not_running";
     for (const [id, waiter] of pending) {
       pending.delete(id);
       waiter({ type: "error", code, message: reason || chrome.i18n.getMessage("disconnected") });
@@ -49,6 +50,7 @@ async function identity() {
 }
 
 function browserName() {
+  if (/\bFirefox\//.test(navigator.userAgent)) return "Firefox";
   const brands = navigator.userAgentData?.brands?.map((brand) => brand.brand) || [];
   if (brands.some((brand) => /Edge/i.test(brand))) return "Microsoft Edge";
   if (navigator.brave) return "Brave";
@@ -151,6 +153,8 @@ async function fillTab(tabId, url, item, wide = false) {
 }
 
 // Site icons come from the browser's own favicon cache; nothing is fetched from the network.
+// Only Chromium has that cache (`favicon` permission); elsewhere the app finds icons itself.
+const BROWSER_FAVICONS = Boolean(chrome.runtime.getManifest().permissions?.includes("favicon"));
 
 const ICON_LIMIT = 48 * 1024;
 const iconCache = new Map();
@@ -176,7 +180,7 @@ function base64(bytes) {
 
 async function siteIcon(pageUrl) {
   try {
-    if (!isWeb(pageUrl)) return undefined;
+    if (!BROWSER_FAVICONS || !isWeb(pageUrl)) return undefined;
     const key = new URL(pageUrl).origin;
     if (iconCache.has(key)) return iconCache.get(key);
     blankIcon ??= await faviconBytes("https://keycove-no-icon.invalid/");
@@ -484,17 +488,26 @@ async function handle(message, sender) {
 }
 
 // Tabs opened before install or reload get a fresh page script.
-chrome.runtime.onInstalled.addListener(async ({ reason }) => {
-  if (reason === "install") {
-    const status = await state();
-    if (status.error === "no_host") chrome.tabs.create({ url: DOWNLOAD_URL });
-  }
+async function injectOpenTabs() {
   const tabs = await chrome.tabs.query({ url: ["http://*/*", "https://*/*"] });
   for (const tab of tabs) {
     chrome.scripting
       .executeScript({ target: { tabId: tab.id, allFrames: true }, files: ["content.js"] })
       .catch(() => {});
   }
+}
+
+chrome.runtime.onInstalled.addListener(async ({ reason }) => {
+  if (reason === "install") {
+    const status = await state();
+    if (status.error === "no_host") chrome.tabs.create({ url: DOWNLOAD_URL });
+  }
+  await injectOpenTabs();
+});
+
+// Firefox leaves site access to the user; once granted, open tabs get the page script too.
+chrome.permissions?.onAdded?.addListener((granted) => {
+  if (granted.origins?.length) injectOpenTabs().catch(() => {});
 });
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {

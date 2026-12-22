@@ -304,5 +304,14 @@
   },
   "unlockAndRetry": {
     "message": "Keycove'da kilidi aç, sonra bu alana yeniden tıkla."
+  },
+  "siteAccess": {
+    "message": "Site erişimine izin ver"
+  },
+  "siteAccessHint": {
+    "message": "Keycove'un giriş alanlarını bulup doldurabilmesi için sitelere erişmesi gerekir. Sayfa bilgileri yalnızca bu bilgisayardaki Keycove uygulamasına gider."
+  },
+  "allowAccess": {
+    "message": "İzin ver"
   }
 }
