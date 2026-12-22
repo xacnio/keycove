@@ -1,5 +1,6 @@
-# Builds and tests the iPhone app on a macOS runner. Nothing is signed or uploaded.
-name: ios
+# Builds and tests the iPhone app on a macOS runner. Nothing is signed or uploaded: iOS releases are the
+# release workflow (platform ios), and Xcode Cloud builds them for the App Store.
+name: ios check
 
 on:
   workflow_dispatch:
