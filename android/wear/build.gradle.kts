@@ -17,8 +17,9 @@ android {
         // Wear OS 3.
         minSdk = 30
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0"
+        // The phone's code + 1: both share the application id, and Play needs each apk's code unique.
+        versionCode = (rootProject.extra["keycoveVersionCode"] as Int) + 1
+        versionName = rootProject.extra["keycoveVersionName"] as String
     }
 
     // A release key from KEYCOVE_ANDROID_KEYSTORE (a .jks path) and its passwords, as CI sets them;

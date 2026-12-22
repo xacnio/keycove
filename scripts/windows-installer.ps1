@@ -6,8 +6,8 @@ $root = Split-Path $PSScriptRoot -Parent
 $source = Join-Path $root "target\dist\Keycove"
 if (-not (Test-Path "$source\keycove.exe")) { throw "No keycove.exe in $($source): run scripts/package.ps1 first." }
 
-$version = (Select-String -Path "$root\Cargo.toml" -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
-if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "The version in Cargo.toml is '$version', not three numbers." }
+$version = (Select-String -Path "$root\apps\desktop\Cargo.toml" -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "The version in apps\desktop\Cargo.toml is '$version', not three numbers." }
 
 $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
 if (-not $iscc) {

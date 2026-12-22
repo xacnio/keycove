@@ -4386,12 +4386,13 @@ dependencies = [
 
 [[package]]
 name = "keycove"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "base64 0.22.1",
  "block",
  "core-foundation 0.10.0",
  "dirs 6.0.0",
+ "ed25519-dalek",
  "embed-resource",
  "flate2",
  "futures",
@@ -4526,7 +4527,7 @@ dependencies = [
 
 [[package]]
 name = "keycove-host"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "keycove-bridge",
  "keycove-i18n",
