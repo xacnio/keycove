@@ -1,6 +1,13 @@
 // Copyright (C) 2026 Alperen Çetin (xacnio)
 // SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 
+// Markup parsed apart from the page (DOMParser runs no scripts) and moved in; every dynamic value in it
+// is escaped first, as with innerHTML before.
+const setHTML = (element, html) => {
+  const parsed = new DOMParser().parseFromString(`<body>${html}</body>`, "text/html");
+  element.replaceChildren(...parsed.body.childNodes);
+};
+
 const main = document.getElementById("main");
 const siteView = document.getElementById("site");
 const tabs = document.getElementById("tabs");
@@ -23,9 +30,9 @@ const escape = (text) =>
 
 function stateView(title, text, buttonLabel, onClick) {
   showTabs(false);
-  main.innerHTML = `<div class="state rise"><h2>${escape(title)}</h2><p>${escape(text)}</p>${
+  setHTML(main, `<div class="state rise"><h2>${escape(title)}</h2><p>${escape(text)}</p>${
     buttonLabel ? `<button id="act">${escape(buttonLabel)}</button>` : ""
-  }</div>`;
+  }</div>`);
   if (buttonLabel) document.getElementById("act").addEventListener("click", onClick);
 }
 
@@ -45,7 +52,7 @@ function pollUntil(predicate) {
 
 function unlockView(status) {
   showTabs(false);
-  main.innerHTML = `<form class="state unlock rise" id="unlock" autocomplete="off">
+  setHTML(main, `<form class="state unlock rise" id="unlock" autocomplete="off">
     <h2>${escape(chrome.i18n.getMessage("vaultLocked"))}</h2>
     <p>${status.passwordUnlock ? chrome.i18n.getMessage("passwordHint") : chrome.i18n.getMessage("helloHint")}</p>
     ${status.passwordUnlock ? `<input id="master" class="text secret" type="password" placeholder="${escape(chrome.i18n.getMessage("masterPassword"))}" aria-label="${escape(chrome.i18n.getMessage("masterPassword"))}" spellcheck="false" autocomplete="off">` : ""}
@@ -53,7 +60,7 @@ function unlockView(status) {
     ${status.passwordUnlock ? `<button id="unlock-go" class="primary wide" type="submit">${escape(chrome.i18n.getMessage("unlock"))}</button>` : ""}
     ${status.hello ? `<button id="unlock-hello" class="${status.passwordUnlock ? "ghost" : "primary"} wide" type="button">${escape(chrome.i18n.getMessage("unlockHello"))}</button>` : ""}
     <button id="unlock-app" class="link" type="button">${escape(chrome.i18n.getMessage("openInApp"))}</button>
-  </form>`;
+  </form>`);
   const form = document.getElementById("unlock");
   const input = document.getElementById("master");
   const error = document.getElementById("unlock-error");
@@ -175,7 +182,7 @@ async function render() {
       if (launched.error) {
         return stateView(chrome.i18n.getMessage("launchFailed"), launched.message || chrome.i18n.getMessage("launchHint"), chrome.i18n.getMessage("retry"), () => render());
       }
-      main.innerHTML = `<p class="note">${escape(chrome.i18n.getMessage("launching"))}</p>`;
+      setHTML(main, `<p class="note">${escape(chrome.i18n.getMessage("launching"))}</p>`);
       pollUntil((next) => !next.error);
     });
   }
@@ -200,7 +207,7 @@ async function render() {
     if (status.passwordUnlock || status.hello) return unlockView(status);
     return stateView(chrome.i18n.getMessage("vaultLocked"), chrome.i18n.getMessage("unlockHint"), chrome.i18n.getMessage("unlock"), async () => {
       await send({ op: "unlock" });
-      main.innerHTML = `<p class="note">${escape(chrome.i18n.getMessage("unlockInApp"))}</p>`;
+      setHTML(main, `<p class="note">${escape(chrome.i18n.getMessage("unlockInApp"))}</p>`);
       pollUntil((next) => next.state === "unlocked");
     });
   }
@@ -209,12 +216,12 @@ async function render() {
   addButton.hidden = !web;
   selectTab("logins");
   if (!web) {
-    main.innerHTML = `<p class="note">${escape(chrome.i18n.getMessage("siteHint"))}</p>`;
+    setHTML(main, `<p class="note">${escape(chrome.i18n.getMessage("siteHint"))}</p>`);
     return;
   }
   const list = await send({ op: "list", wide: true });
   if (list.error) {
-    main.innerHTML = `<p class="note">${escape(list.message || chrome.i18n.getMessage("listFailed"))}</p>`;
+    setHTML(main, `<p class="note">${escape(list.message || chrome.i18n.getMessage("listFailed"))}</p>`);
     return;
   }
   here = list.items.filter((item) => !item.nearby);
@@ -296,7 +303,7 @@ function showLogins(animate = "all") {
       html += `<div class="list">${nearby.map((item, index) => loginRow(item, animate === "none" ? -1 : index)).join("")}</div>`;
     }
   }
-  main.innerHTML = html;
+  setHTML(main, html);
 }
 
 main.addEventListener("click", async (event) => {
@@ -330,7 +337,7 @@ async function addInKeycove() {
     return;
   }
   selectTab("logins");
-  main.innerHTML = `<p class="note">${escape(reply.message || chrome.i18n.getMessage("openFailed"))}</p>`;
+  setHTML(main, `<p class="note">${escape(reply.message || chrome.i18n.getMessage("openFailed"))}</p>`);
 }
 addButton.addEventListener("click", addInKeycove);
 
@@ -427,7 +434,7 @@ const charSpan = (ch) =>
 function decode(text) {
   cancelAnimationFrame(animation);
   if (reduced()) {
-    passwordView.innerHTML = [...text].map(charSpan).join("");
+    setHTML(passwordView, [...text].map(charSpan).join(""));
     return;
   }
   const pool =
@@ -440,7 +447,7 @@ function decode(text) {
     for (let index = 0; index < text.length; index++) {
       html += index < settled ? charSpan(text[index]) : `<span class="r">${escape(pool[(Math.random() * pool.length) | 0])}</span>`;
     }
-    passwordView.innerHTML = html;
+    setHTML(passwordView, html);
     if (settled < text.length) animation = requestAnimationFrame(frame);
   };
   animation = requestAnimationFrame(frame);

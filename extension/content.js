@@ -11,6 +11,13 @@
   if (window.__keycove === run) return;
   window.__keycove = run;
 
+  // Markup parsed apart from the page (DOMParser runs no scripts) and moved in; every dynamic value in it
+  // is escaped first, as with innerHTML before.
+  const setHTML = (element, html) => {
+    const parsed = new DOMParser().parseFromString(`<body>${html}</body>`, "text/html");
+    element.replaceChildren(...parsed.body.childNodes);
+  };
+
   function originOf(url) {
     try {
       return new URL(url).origin;
@@ -293,36 +300,36 @@
     mount();
     place();
     menu.style.display = "block";
-    menu.innerHTML = `<div class="empty">${escape(chrome.i18n.getMessage("asking"))}</div>`;
+    setHTML(menu, `<div class="empty">${escape(chrome.i18n.getMessage("asking"))}</div>`);
     const status = await send({ op: "state" });
     if (status.error === "orphaned") return;
     if (status.error === "no_host") {
-      menu.innerHTML = `<div class="empty">${escape(chrome.i18n.getMessage("installApp"))}</div>`;
+      setHTML(menu, `<div class="empty">${escape(chrome.i18n.getMessage("installApp"))}</div>`);
       return;
     }
     if (status.error === "timeout") {
-      menu.innerHTML = `<div class="empty">${escape(chrome.i18n.getMessage("appBusy"))}</div>`;
+      setHTML(menu, `<div class="empty">${escape(chrome.i18n.getMessage("appBusy"))}</div>`);
       return;
     }
     if (status.error === "not_running") {
-      menu.innerHTML = `<div class="empty">${escape(chrome.i18n.getMessage("startApp"))}</div>`;
+      setHTML(menu, `<div class="empty">${escape(chrome.i18n.getMessage("startApp"))}</div>`);
       return;
     }
     if (status.error) {
-      menu.innerHTML = `<div class="empty">${escape(chrome.i18n.getMessage("connectionError", status.message || status.error))}</div>`;
+      setHTML(menu, `<div class="empty">${escape(chrome.i18n.getMessage("connectionError", status.message || status.error))}</div>`);
       return;
     }
     if (!status.paired) {
-      menu.innerHTML = `<div class="empty">${chrome.i18n.getMessage("connectHint", "<b>" + escape(chrome.i18n.getMessage("connect")) + "</b>")}</div>`;
+      setHTML(menu, `<div class="empty">${chrome.i18n.getMessage("connectHint", "<b>" + escape(chrome.i18n.getMessage("connect")) + "</b>")}</div>`);
       return;
     }
     if (status.state !== "unlocked") {
-      menu.innerHTML = `<div class="head"><b>${escape(chrome.i18n.getMessage("appLocked"))}</b></div><button class="action" data-act="unlock">${escape(chrome.i18n.getMessage("unlock"))}</button>`;
+      setHTML(menu, `<div class="head"><b>${escape(chrome.i18n.getMessage("appLocked"))}</b></div><button class="action" data-act="unlock">${escape(chrome.i18n.getMessage("unlock"))}</button>`);
       return;
     }
     const list = await send({ op: role === "otp" ? "codeList" : "list" });
     if (list.error) {
-      menu.innerHTML = `<div class="empty">${escape(list.message || chrome.i18n.getMessage("genericError"))}</div>`;
+      setHTML(menu, `<div class="empty">${escape(list.message || chrome.i18n.getMessage("genericError"))}</div>`);
       return;
     }
     const items = list.items;
@@ -335,7 +342,7 @@
     if (role === "new-password" || (role === "login" && field.type === "password" && !items.length)) {
       html += `<button class="action ghost" data-act="generate">${escape(chrome.i18n.getMessage("generateStrong"))}</button>`;
     }
-    menu.innerHTML = html;
+    setHTML(menu, html);
   }
 
   async function choose(id) {
@@ -356,8 +363,8 @@
     const reply = await send({ op: "generate" });
     if (!reply.password) return;
     const target = field;
-    menu.innerHTML = `<div class="head"><b>${escape(chrome.i18n.getMessage("newPassword"))}</b></div><div class="gen">${escape(reply.password)}</div>
-      <button class="action" data-act="use">${escape(chrome.i18n.getMessage("usePassword"))}</button>`;
+    setHTML(menu, `<div class="head"><b>${escape(chrome.i18n.getMessage("newPassword"))}</b></div><div class="gen">${escape(reply.password)}</div>
+      <button class="action" data-act="use">${escape(chrome.i18n.getMessage("usePassword"))}</button>`);
     menu.querySelector("[data-act=use]").addEventListener("click", (event) => {
       if (!event.isTrusted) return;
       const fields = passwordFields(target.form || document);
@@ -409,7 +416,7 @@
     const action = event.target.closest("[data-act]")?.dataset.act;
     if (action === "unlock") {
       send({ op: "unlock" });
-      menu.innerHTML = `<div class="empty">${escape(chrome.i18n.getMessage("unlockAndRetry"))}</div>`;
+      setHTML(menu, `<div class="empty">${escape(chrome.i18n.getMessage("unlockAndRetry"))}</div>`);
       return;
     }
     if (action === "generate") return generate();

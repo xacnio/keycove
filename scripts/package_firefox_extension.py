@@ -24,6 +24,7 @@ SKIPPED = {"id.txt", "gecko-id.txt", "key.pem", "manifest.json", ".DS_Store", "T
 # storage.session, scripting and host access granted at install all predate it;
 # data_collection_permissions needs 140 (the ESR).
 MIN_FIREFOX = "140.0"
+MIN_FIREFOX_ANDROID = "142.0"
 
 
 def firefox_manifest() -> dict:
@@ -42,7 +43,9 @@ def firefox_manifest() -> dict:
             "strict_min_version": MIN_FIREFOX,
             # Nothing leaves the computer: the extension only talks to the local app.
             "data_collection_permissions": {"required": ["none"]},
-        }
+        },
+        # Firefox for Android only reads data_collection_permissions from 142.
+        "gecko_android": {"strict_min_version": MIN_FIREFOX_ANDROID},
     }
     return manifest
 
