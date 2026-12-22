@@ -683,13 +683,14 @@ pub fn float_pane() -> Div {
         .shadow(popover_shadow())
 }
 
-/// Dropdown list: thicker than component menus so text underneath can't read through.
+/// Dropdown list: glass like the other floating panes, with a heavier blur so text underneath
+/// stays unreadable.
 pub fn menu_pane() -> Div {
     div()
-        .backdrop_blur(px(FLOAT_BLUR))
-        .bg(linear_gradient(180., linear_color_stop(alpha(RAISED, 0.9), 0.), linear_color_stop(alpha(RAISED, 0.82), 1.)))
+        .backdrop_blur(px(GLASS_BLUR + 8.))
+        .bg(linear_gradient(180., linear_color_stop(alpha(RAISED, 0.62), 0.), linear_color_stop(alpha(RAISED, 0.5), 1.)))
         .border_1()
-        .border_color(ink(0.12))
+        .border_color(ink(0.14))
         .shadow(popover_shadow())
 }
 

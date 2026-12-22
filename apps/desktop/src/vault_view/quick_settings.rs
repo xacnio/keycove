@@ -8,7 +8,7 @@ use super::VaultView;
 use super::settings_page::section;
 use crate::global_key::{self, Shortcut};
 use crate::quick::Position;
-use crate::theme::{self, accent_text, DANGER, DIM, LINE_STRONG, MUTE, RAISED, TEXT, WARN, px, toggle};
+use crate::theme::{self, accent_text, DANGER, DIM, MUTE, TEXT, WARN, px, toggle};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, KeyDownEvent, SharedString, Window, div};
 use crate::theme::rgb;
@@ -142,8 +142,8 @@ impl VaultView {
             .items_center()
             .gap(px(10.))
             .border_1()
-            .bg(rgb(RAISED))
-            .border_color(rgb(if page.recording { theme::accent() } else { theme::LINE }))
+            .bg(theme::field())
+            .border_color(if page.recording { rgb(theme::accent()).into() } else { theme::edge() })
             .when(page.recording, |field| {
                 field.child(div().flex_1().min_w_0().text_size(px(12.5)).text_color(rgb(accent_text())).child(t("Press a new shortcut… (Esc to cancel)")))
             })
@@ -285,8 +285,8 @@ impl VaultView {
                 .cursor_pointer()
                 .when(on, |cell| cell.bg(theme::accent_fill()).border_color(rgb(theme::accent())))
                 .when(!on, |cell| {
-                    cell.bg(theme::raised())
-                        .border_color(rgb(LINE_STRONG))
+                    cell.bg(theme::sheen(0.06))
+                        .border_color(theme::ink(0.16))
                         .hover(|style| style.bg(theme::hover()).border_color(rgb(theme::accent())))
                 })
                 .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(position.label()).build(window, cx))
@@ -301,8 +301,8 @@ impl VaultView {
             .p(px(5.))
             .rounded(px(9.))
             .border_1()
-            .border_color(rgb(LINE_STRONG))
-            .bg(theme::alpha(theme::PANEL, 0.6))
+            .border_color(theme::edge())
+            .bg(theme::field())
             .flex()
             .flex_col()
             .justify_between()
@@ -365,8 +365,8 @@ fn key_cap(text: &str) -> AnyElement {
         .items_center()
         .rounded(px(5.))
         .border_1()
-        .border_color(rgb(LINE_STRONG))
-        .bg(rgb(theme::PANEL))
+        .border_color(theme::ink(0.18))
+        .bg(theme::sheen(0.08))
         .text_size(px(11.5))
         .font_weight(FontWeight::MEDIUM)
         .text_color(rgb(TEXT))
