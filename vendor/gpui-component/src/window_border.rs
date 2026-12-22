@@ -1,9 +1,9 @@
 // From:
 // https://github.com/zed-industries/zed/blob/a8afc63a91f6b75528540dcffe73dc8ce0c92ad8/crates/gpui/examples/window_shadow.rs
 use gpui::{
-    canvas, div, point, prelude::FluentBuilder as _, px, AnyElement, App, Bounds, CursorStyle,
-    Decorations, Edges, HitboxBehavior, Hsla, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement, Pixels, Point, RenderOnce, ResizeEdge, Size, Styled as _, Window,
+    div, prelude::FluentBuilder as _, px, AnyElement, App, CursorStyle, Decorations, Edges,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement, Pixels, RenderOnce,
+    ResizeEdge, Styled as _, Window,
 };
 
 use crate::ActiveTheme;
@@ -11,9 +11,10 @@ use crate::ActiveTheme;
 #[cfg(not(target_os = "linux"))]
 const SHADOW_SIZE: Pixels = px(0.0);
 #[cfg(target_os = "linux")]
-const SHADOW_SIZE: Pixels = px(12.0);
+const SHADOW_SIZE: Pixels = px(0.0);
+/// Width of the resize strips inside the window edge.
+const GRIP: Pixels = px(5.0);
 const BORDER_SIZE: Pixels = px(1.0);
-pub(crate) const BORDER_RADIUS: Pixels = px(0.0);
 
 /// Create a new window border.
 pub fn window_border() -> WindowBorder {
@@ -66,134 +67,81 @@ impl ParentElement for WindowBorder {
 impl RenderOnce for WindowBorder {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let decorations = window.window_decorations();
+        // Keycove: no transparent shadow margin. GNOME draws no blur or shadow for client-decorated
+        // windows, so the margin only showed the windows behind. The window is opaque to its edge and
+        // resizes from thin strips just inside it.
         window.set_client_inset(SHADOW_SIZE);
+
+        let tiling = match decorations {
+            Decorations::Server => None,
+            Decorations::Client { tiling } => Some(tiling),
+        };
+        let border = cx.theme().window_border;
 
         div()
             .id("window-backdrop")
-            .bg(gpui::transparent_black())
-            .map(|div| match decorations {
-                Decorations::Server => div,
-                Decorations::Client { tiling, .. } => div
-                    .bg(gpui::transparent_black())
-                    .child(
-                        canvas(
-                            |_bounds, window, _| {
-                                window.insert_hitbox(
-                                    Bounds::new(
-                                        point(px(0.0), px(0.0)),
-                                        window.window_bounds().get_bounds().size,
-                                    ),
-                                    HitboxBehavior::Normal,
-                                )
-                            },
-                            move |_bounds, hitbox, window, _| {
-                                let mouse = window.mouse_position();
-                                let size = window.window_bounds().get_bounds().size;
-                                let Some(edge) = resize_edge(mouse, SHADOW_SIZE, size) else {
-                                    return;
-                                };
-                                window.set_cursor_style(
-                                    match edge {
-                                        ResizeEdge::Top | ResizeEdge::Bottom => {
-                                            CursorStyle::ResizeUpDown
-                                        }
-                                        ResizeEdge::Left | ResizeEdge::Right => {
-                                            CursorStyle::ResizeLeftRight
-                                        }
-                                        ResizeEdge::TopLeft | ResizeEdge::BottomRight => {
-                                            CursorStyle::ResizeUpLeftDownRight
-                                        }
-                                        ResizeEdge::TopRight | ResizeEdge::BottomLeft => {
-                                            CursorStyle::ResizeUpRightDownLeft
-                                        }
-                                    },
-                                    &hitbox,
-                                );
-                            },
-                        )
-                        .size_full()
-                        .absolute(),
-                    )
-                    .when(!(tiling.top || tiling.right), |div| {
-                        div.rounded_tr(BORDER_RADIUS)
-                    })
-                    .when(!(tiling.top || tiling.left), |div| {
-                        div.rounded_tl(BORDER_RADIUS)
-                    })
-                    .when(!tiling.top, |div| div.pt(SHADOW_SIZE))
-                    .when(!tiling.bottom, |div| div.pb(SHADOW_SIZE))
-                    .when(!tiling.left, |div| div.pl(SHADOW_SIZE))
-                    .when(!tiling.right, |div| div.pr(SHADOW_SIZE))
-                    .on_mouse_down(MouseButton::Left, move |_, window, _| {
-                        let size = window.window_bounds().get_bounds().size;
-                        let pos = window.mouse_position();
-
-                        match resize_edge(pos, SHADOW_SIZE, size) {
-                            Some(edge) => window.start_window_resize(edge),
-                            None => {}
-                        };
-                    }),
-            })
+            .relative()
             .size_full()
             .child(
                 div()
-                    .map(|div| match decorations {
-                        Decorations::Server => div,
-                        Decorations::Client { tiling } => div
-                            .when(!(tiling.top || tiling.right), |div| {
-                                div.rounded_tr(BORDER_RADIUS)
-                            })
-                            .when(!(tiling.top || tiling.left), |div| {
-                                div.rounded_tl(BORDER_RADIUS)
-                            })
-                            .border_color(cx.theme().window_border)
+                    .size_full()
+                    .when_some(tiling, |div, tiling| {
+                        div.border_color(border)
                             .when(!tiling.top, |div| div.border_t(BORDER_SIZE))
                             .when(!tiling.bottom, |div| div.border_b(BORDER_SIZE))
                             .when(!tiling.left, |div| div.border_l(BORDER_SIZE))
                             .when(!tiling.right, |div| div.border_r(BORDER_SIZE))
-                            .when(!tiling.is_tiled(), |div| {
-                                div.shadow(vec![gpui::BoxShadow {
-                                    color: Hsla {
-                                        h: 0.,
-                                        s: 0.,
-                                        l: 0.,
-                                        a: 0.3,
-                                    },
-                                    blur_radius: SHADOW_SIZE / 2.,
-                                    spread_radius: px(0.),
-                                    offset: point(px(0.0), px(0.0)),
-                                }])
-                            }),
                     })
-                    .on_mouse_move(|_e, _, cx| {
-                        cx.stop_propagation();
-                    })
-                    .bg(gpui::transparent_black())
-                    .size_full()
                     .children(self.children),
             )
+            .when_some(tiling, |div, tiling| {
+                use ResizeEdge::*;
+                let strips = [
+                    (Top, !tiling.top),
+                    (Bottom, !tiling.bottom),
+                    (Left, !tiling.left),
+                    (Right, !tiling.right),
+                    (TopLeft, !(tiling.top || tiling.left)),
+                    (TopRight, !(tiling.top || tiling.right)),
+                    (BottomLeft, !(tiling.bottom || tiling.left)),
+                    (BottomRight, !(tiling.bottom || tiling.right)),
+                ];
+                div.children(
+                    strips
+                        .into_iter()
+                        .filter(|(_, free)| *free)
+                        .map(|(edge, _)| grip(edge)),
+                )
+            })
     }
 }
 
-fn resize_edge(pos: Point<Pixels>, shadow_size: Pixels, size: Size<Pixels>) -> Option<ResizeEdge> {
-    let edge = if pos.y < shadow_size && pos.x < shadow_size {
-        ResizeEdge::TopLeft
-    } else if pos.y < shadow_size && pos.x > size.width - shadow_size {
-        ResizeEdge::TopRight
-    } else if pos.y < shadow_size {
-        ResizeEdge::Top
-    } else if pos.y > size.height - shadow_size && pos.x < shadow_size {
-        ResizeEdge::BottomLeft
-    } else if pos.y > size.height - shadow_size && pos.x > size.width - shadow_size {
-        ResizeEdge::BottomRight
-    } else if pos.y > size.height - shadow_size {
-        ResizeEdge::Bottom
-    } else if pos.x < shadow_size {
-        ResizeEdge::Left
-    } else if pos.x > size.width - shadow_size {
-        ResizeEdge::Right
-    } else {
-        return None;
+/// A thin strip (or corner square) along the window edge that resizes the window.
+fn grip(edge: ResizeEdge) -> AnyElement {
+    use ResizeEdge::*;
+    let corner = GRIP * 2.;
+    let strip = div().absolute().occlude();
+    let strip = match edge {
+        Top => strip.top_0().left_0().right_0().h(GRIP),
+        Bottom => strip.bottom_0().left_0().right_0().h(GRIP),
+        Left => strip.top_0().bottom_0().left_0().w(GRIP),
+        Right => strip.top_0().bottom_0().right_0().w(GRIP),
+        TopLeft => strip.top_0().left_0().size(corner),
+        TopRight => strip.top_0().right_0().size(corner),
+        BottomLeft => strip.bottom_0().left_0().size(corner),
+        BottomRight => strip.bottom_0().right_0().size(corner),
     };
-    Some(edge)
+    let cursor = match edge {
+        Top | Bottom => CursorStyle::ResizeUpDown,
+        Left | Right => CursorStyle::ResizeLeftRight,
+        TopLeft | BottomRight => CursorStyle::ResizeUpLeftDownRight,
+        TopRight | BottomLeft => CursorStyle::ResizeUpRightDownLeft,
+    };
+    strip
+        .cursor(cursor)
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            cx.stop_propagation();
+            window.start_window_resize(edge);
+        })
+        .into_any_element()
 }
