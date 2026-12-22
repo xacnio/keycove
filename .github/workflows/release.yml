@@ -43,7 +43,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: release
+  group: release-${{ inputs.platform }}
   cancel-in-progress: false
 
 env:
@@ -384,5 +384,7 @@ jobs:
           print("\n".join(id for id, key, _ in rows if id not in keep))
           PY
           while read -r id; do
-            [ -n "$id" ] && gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" && echo "dropped $id"
+            [ -z "$id" ] && continue
+            # Another platform's run may have dropped it already.
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" > /dev/null && echo "dropped $id" || echo "skipped $id"
           done < stale.txt
