@@ -96,6 +96,8 @@ pub struct Keycove {
     renewals_asked: bool,
     profile_switcher: crate::profile_switcher::Switcher,
     new_profile: Option<profiles::NewProfile>,
+    /// A vault was just created or joined: the open vault starts with the first-run steps.
+    onboarding: bool,
     _subscriptions: Vec<Subscription>,
     _keys: Subscription,
     /// Follows the system theme for "System default".
@@ -150,6 +152,7 @@ impl Keycove {
             renewals_asked: false,
             profile_switcher: Default::default(),
             new_profile: None,
+            onboarding: false,
             _subscriptions: Vec::new(),
             _keys: keys,
             _appearance: appearance,
@@ -232,6 +235,11 @@ impl Keycove {
                     }
                     if screen.starts_with("quick") {
                         app.demo_quick(&screen, cx);
+                    }
+                    if screen.starts_with("onboarding")
+                        && let Phase::Open(view) = &app.phase
+                    {
+                        view.update(cx, |view, cx| view.demo_onboarding(&screen, cx));
                     }
                     if screen == "switch-profile"
                         && let Some(next) = store::profiles().list.iter().find(|profile| profile.id != store::active_profile())
@@ -346,6 +354,9 @@ impl Keycove {
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.busy = false;
+                if created.is_ok() {
+                    this.onboarding = true;
+                }
                 match created {
                     Ok((vault, None)) => this.open(vault, window, cx),
                     Ok((vault, Some(secret_key))) => {
@@ -542,6 +553,9 @@ impl Keycove {
         self.watch_vault(&view, window, cx);
         if std::mem::take(&mut self.renewals_asked) {
             view.update(cx, |view, cx| view.show_renewals(cx));
+        }
+        if std::mem::take(&mut self.onboarding) {
+            view.update(cx, |view, cx| view.start_onboarding(cx));
         }
         view.update(cx, |view, _| view.sync_identities());
         self._subscriptions.push(cx.observe(&view, |_, view, cx| {
@@ -799,7 +813,7 @@ impl Keycove {
                 cx.notify();
             }))
         };
-        card(
+        step_card(
             t("Create your vault"),
             t("Only you know your master password. Keycove never sends it anywhere and can’t recover it."),
             div()
@@ -947,6 +961,7 @@ impl Keycove {
                 t("You need this Secret Key and your master password to open your vault on a new device or if this computer fails. Print it or write it down and keep it safe. No one can recover it if you lose it."),
             )
         };
+        let card = if renewed { card } else { step_card };
         card(
             title,
             about,
@@ -1037,6 +1052,24 @@ fn centered(content: impl IntoElement) -> AnyElement {
 
 fn card(title: &str, subtitle: &str, body: impl IntoElement) -> AnyElement {
     centered(card_column(title, subtitle, body))
+}
+
+/// First-run card under the step bar (`vault_view::onboarding`); scrolls on a short window.
+fn step_card(title: &str, subtitle: &str, body: impl IntoElement) -> AnyElement {
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .child(div().flex_shrink_0().pt(px(16.)).flex().justify_center().child(crate::vault_view::onboarding::progress(0)))
+        .child(
+            div()
+                .id("setup-scroll")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(div().min_h_full().py(px(16.)).flex().items_center().justify_center().child(card_column(title, subtitle, body))),
+        )
+        .into_any_element()
 }
 
 fn card_column(title: &str, subtitle: &str, body: impl IntoElement) -> gpui::Div {

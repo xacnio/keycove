@@ -8,7 +8,8 @@ mod app;
 mod crates;
 mod editor;
 mod notify;
+mod onboarding;
 mod settings;
 mod vault;
 
-pub(crate) const ALL: &[&[(&str, &str)]] = &[analysis::ENTRIES, app::ENTRIES, crates::ENTRIES, editor::ENTRIES, notify::ENTRIES, settings::ENTRIES, vault::ENTRIES];
+pub(crate) const ALL: &[&[(&str, &str)]] = &[analysis::ENTRIES, app::ENTRIES, crates::ENTRIES, editor::ENTRIES, notify::ENTRIES, onboarding::ENTRIES, settings::ENTRIES, vault::ENTRIES];

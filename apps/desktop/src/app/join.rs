@@ -4,7 +4,7 @@
 //! Sets up this device from an existing vault in the sync account or a backup file.
 
 use keycove_i18n::{t, tr};
-use super::{Keycove, Phase, card};
+use super::{Keycove, Phase, step_card};
 use crate::cloud;
 use crate::secure_input::SecureInput;
 use crate::store;
@@ -403,6 +403,7 @@ impl Keycove {
                         if let Some(key) = &key {
                             let _ = store::save_secret_key(key);
                         }
+                        this.onboarding = true;
                         if let Some(remote) = &remote
                             && let Err(error) = cloud::save(&store::profile_dir(), remote.as_ref())
                         {
@@ -456,7 +457,7 @@ impl Keycove {
                     .child(icon("File", DIM, 13.))
                     .child(t("Restore from a backup file"))
                     .on_click(cx.listener(|this, _, window, cx| this.restore_from_file(window, cx)));
-                card(
+                step_card(
                     t("Connect to your existing vault"),
                     t("If you turned on sync under Settings › Sync on your other device, an encrypted copy of your vault is in your Google Drive or iCloud. Sign in to it or choose your backup file. You’ll need your master password and Secret Key to open the vault here."),
                     div()
@@ -532,7 +533,7 @@ impl Keycove {
                 } else {
                     t("Enter your master password to open your vault on this device.")
                 };
-                card(
+                step_card(
                     t("Vault found"),
                     subtitle,
                     div()

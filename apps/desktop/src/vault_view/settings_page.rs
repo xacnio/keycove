@@ -1174,7 +1174,7 @@ impl VaultView {
         ))
     }
 
-    fn render_browsers(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_browsers(&self, cx: &mut Context<Self>) -> AnyElement {
         let browsers = crate::bridge::paired();
         let fill_on_load = self.settings.fill_on_load;
         let mut body = div().flex().flex_col().gap(px(10.)).child(

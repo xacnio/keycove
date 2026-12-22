@@ -67,6 +67,7 @@ mod rotate_keys;
 mod strength_page;
 mod select;
 mod start_screen;
+pub(crate) mod onboarding;
 mod settings_page;
 mod support;
 mod site_icons;
@@ -190,6 +191,8 @@ pub struct VaultView {
     profiles_page: profiles_page::State,
     /// Input of the last renewal notification plan.
     renewal_plan: Option<renewal_alerts::Plan>,
+    /// First-run steps after setup (`onboarding`); drawn instead of the vault until done or skipped.
+    onboarding: Option<onboarding::Step>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -275,6 +278,7 @@ impl VaultView {
             reorder: Default::default(),
             profiles_page: Default::default(),
             renewal_plan: None,
+            onboarding: None,
             _subscriptions: subscriptions,
         };
         // User-chosen start list (`start_screen`), All by default.
@@ -1139,6 +1143,9 @@ impl VaultView {
 impl Render for VaultView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.settle_reorder(cx);
+        if let Some(step) = self.onboarding {
+            return self.render_onboarding(step, cx);
+        }
         let page = |content: AnyElement| {
             div()
                 .flex_1()

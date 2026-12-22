@@ -152,6 +152,14 @@ pub fn pair(client: &str, browser: &str) -> Result<String, String> {
     Ok(token)
 }
 
+/// macOS AutoFill extension is in this build (team-signed builds only).
+pub fn system_autofill() -> bool {
+    #[cfg(target_os = "macos")]
+    return autofill::group().is_some();
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
 /// The extension's Chrome Web Store page; Edge and Brave install from it too.
 pub fn store_url() -> String {
     format!("https://chromewebstore.google.com/detail/{}", EXTENSION_ID.trim())
