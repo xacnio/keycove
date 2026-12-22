@@ -14,7 +14,7 @@ on:
       - "scripts/pages-build.mjs"
       - ".github/workflows/pages.yml"
   release:
-    types: [published, edited, deleted]
+    types: [published, released, prereleased, edited, deleted]
   workflow_dispatch:
 
 permissions:

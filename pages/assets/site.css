@@ -654,6 +654,7 @@ footer .fine { margin-top: 18px; font-size: 12.5px; max-width: 60em; }
 .release-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; margin-bottom: 12px; }
 .release-head h2 { margin: 0; font-size: 24px; font-weight: 600; letter-spacing: -.02em; }
 .release-head .latest { padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; color: #fff; background: rgba(169,159,255,.18); box-shadow: inset 0 0 0 1px rgba(169,159,255,.35); }
+.release-head .soon { color: var(--dim); background: rgba(255,255,255,.06); box-shadow: inset 0 0 0 1px rgba(255,255,255,.14); }
 .release-head time { color: var(--faint); font-size: 14px; }
 .release-head a { margin-left: auto; font-size: 14px; color: var(--accent); }
 .release-head a:hover { text-decoration: underline; text-underline-offset: 3px; }

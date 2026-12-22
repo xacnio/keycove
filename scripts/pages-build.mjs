@@ -40,7 +40,7 @@ async function releases() {
     console.warn(`no releases: ${error.message}`);
     return {};
   }
-  published = list.filter((r) => !r.draft && !r.prerelease);
+  published = list.filter((r) => !r.draft);
   const found = {};
   for (const platform of PLATFORMS) {
     const release = list.find((r) => !r.draft && !r.prerelease && r.tag_name.startsWith(`${platform}-v`));
@@ -97,26 +97,36 @@ function markdown(text) {
 
 /** A platform's releases for changelog/, newest first. */
 function changelog(platform) {
-  const releases = published.filter((r) => r.tag_name.startsWith(`${platform}-v`));
+  // An iOS pre-release is a build on its way to the App Store: listed as coming. Other platforms'
+  // pre-releases aren't listed.
+  const releases = published.filter(
+    (r) => r.tag_name.startsWith(`${platform}-v`) && (!r.prerelease || platform === "ios"),
+  );
+  const latest = releases.find((r) => !r.prerelease);
   if (!releases.length) {
     const empty = platform === "ios" ? "Coming soon to the App Store." : "No releases yet.";
     return `<p class="log-empty glass">${empty}</p>`;
   }
   return releases
-    .map((release, i) => {
+    .map((release) => {
       const version = release.tag_name.slice(`${platform}-v`.length);
       const date = new Date(release.published_at);
       const when = date.toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" });
       return `<article class="release glass" id="${escape(platform)}-${escape(version)}">
   <div class="release-head">
-    <h2>${escape(version)}</h2>${i === 0 ? '<span class="latest">Latest</span>' : ""}
+    <h2>${escape(version)}</h2>${badge(release, latest)}
     <time datetime="${date.toISOString().slice(0, 10)}">${when}</time>
-    <a href="${escape(release.html_url)}">Downloads</a>
+    ${platform === "ios" ? "" : `<a href="${escape(release.html_url)}">Downloads</a>`}
   </div>
   ${markdown(notesOf(release)) || "<p>Fixes and improvements.</p>"}
 </article>`;
     })
     .join("\n");
+}
+
+function badge(release, latest) {
+  if (release.prerelease) return '<span class="latest soon">Coming soon</span>';
+  return release === latest ? '<span class="latest">Latest</span>' : "";
 }
 
 function platformOf(file) {
