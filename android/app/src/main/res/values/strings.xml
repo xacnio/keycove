@@ -43,6 +43,7 @@
     <string name="create_again_intro">Type your master password once more, to be sure it is the one you meant.</string>
     <string name="restore_creds_intro">Enter the master password and Secret Key of this vault.</string>
     <string name="restore_creds_intro_simple">Enter this vault’s master password.</string>
+    <string name="restore_newest_change">The newest change in this copy is from %1$s. If another device has newer ones, open Keycove there and let it sync.</string>
     <string name="restore_found">Vault found</string>
     <string name="restore">Open vault</string>
 
@@ -54,7 +55,7 @@
     <string name="unlock_keycove">Unlock Keycove</string>
     <string name="use_password">Use master password</string>
     <string name="biometric_lockout">Too many tries. Unlock with your master password.</string>
-    <string name="biometric_changed">Fingerprints changed on this phone. Unlock with your master password once; fingerprint unlock comes back by itself.</string>
+    <string name="biometric_changed">Fingerprints changed on this phone. Unlock with your master password; Keycove then asks whether to use the new ones.</string>
     <string name="secret_key_missing">The Secret Key for this vault is missing on this phone. Remove the vault in Settings and bring it again.</string>
     <string name="unlock_to_fill">Unlock to fill %1$s</string>
     <string name="unlock_to_save">Unlock to save the login for %1$s</string>
@@ -125,6 +126,8 @@
     <string name="save_username_missing">Keycove couldn’t see a username on this page. Type it to complete the login, or leave it empty.</string>
     <string name="update_password_q">Update the password?</string>
     <string name="update_password_text">You signed in to %1$s with a new password. Keycove keeps the old one in its history.</string>
+    <string name="update_ask_why_app">This login isn’t linked to this app. Any app can choose a name like another’s. Update only if this app is where you use the login: the new password replaces the saved one, which stays in its history.</string>
+    <string name="save_claim_text">%1$s says this is for %2$s. It isn’t a browser Keycove knows, so check the app before you save.</string>
     <string name="not_now">Not now</string>
 
     <!-- Settings -->

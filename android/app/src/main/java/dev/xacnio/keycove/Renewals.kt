@@ -225,10 +225,7 @@ object Renewals {
     private fun post(context: Context, alert: Alert) {
         if (!allowed(context)) return
         createChannel(context)
-        val open = Intent(context, MainActivity::class.java)
-            .setAction(Shortcuts.ACTION)
-            .putExtra(Shortcuts.EXTRA, Shortcuts.RENEWALS)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val open = Shortcuts.intent(context, Shortcuts.RENEWALS)
         val tap = PendingIntent.getActivity(context, NOTIFICATION_ID, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         // Lock screen version: no details.
         val public = NotificationCompat.Builder(context, CHANNEL)

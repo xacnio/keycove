@@ -59,6 +59,7 @@ import dev.xacnio.keycove.ui.Palette
 import dev.xacnio.keycove.ui.QuietButton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import dev.xacnio.keycove.ui.SecretCopies
 import uniffi.keycove_mobile.FileInfo
 import uniffi.keycove_mobile.PdfChar
 import uniffi.keycove_mobile.PdfDocument
@@ -106,7 +107,7 @@ internal fun FilePreview(itemId: String, file: FileInfo) {
             modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp).padding(12.dp).clip(RoundedCornerShape(8.dp)),
         )
         is Shown.Text -> Column(Modifier.fillMaxWidth().padding(12.dp)) {
-            SelectionContainer {
+            SecretCopies { SelectionContainer {
                 Text(
                     current.text,
                     fontFamily = FontFamily.Monospace,
@@ -119,7 +120,7 @@ internal fun FilePreview(itemId: String, file: FileInfo) {
                         .horizontalScroll(rememberScrollState())
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                 )
-            }
+            } }
             if (current.cut) {
                 Text(stringResource(R.string.itm_text_cut), color = Palette.Mute, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 8.dp))
             }

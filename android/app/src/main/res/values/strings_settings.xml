@@ -93,7 +93,7 @@
     <string name="oss_group_vault">Vault engine (Rust)</string>
     <string name="oss_group_android">Android</string>
     <string name="oss_group_assets">Fonts and data</string>
-    <!-- Sync providers (docs/sync.md). -->
+    <!-- Sync providers. -->
     <string name="cloud_provider_google">Google Drive</string>
     <string name="cloud_provider_icloud">iCloud</string>
     <string name="cloud_choose_title">Where to sync</string>
@@ -108,6 +108,9 @@
     <string name="cloud_other_account_q">Another %1$s account</string>
     <string name="cloud_other_account_text">You signed in to a different %1$s account than the one this vault synced with before. If you didn’t mean to switch, someone may have sent you a sign-in link: don’t use it.</string>
     <string name="cloud_other_account_use">Use this account</string>
+    <string name="cloud_first_account_q">Did you just sign in to %1$s?</string>
+    <string name="cloud_first_account_text">%1$s answered the sign-in, but doesn’t say whose account it is. Go on only if you finished signing in yourself in the browser just now. If its page is still waiting for you, someone may have sent you a sign-in link: cancel.</string>
+    <string name="cloud_first_account_use">Yes, it was me</string>
     <string name="cloud_switch_text">This phone stops syncing with %1$s. Your other devices have to switch too to keep seeing this one.</string>
     <string name="cloud_switch">Switch</string>
     <string name="icloud_connect">Connect iCloud</string>
@@ -151,6 +154,7 @@
     <string name="settings_watch">Watch</string>
     <string name="settings_watch_codes">Show codes on the watch</string>
     <string name="settings_watch_note">With Keycove on a paired Wear OS watch, your one-time codes show there too. They go over the encrypted link between the phone and the watch each time the vault is unlocked here. Off removes them from the watch.</string>
+    <string name="settings_watch_removing">A watch hasn’t removed its codes yet. Bring it near the phone; Keycove removes them as soon as it connects.</string>
     <string name="theme">Theme</string>
     <string name="theme_dark">Dark</string>
     <string name="theme_light">Light</string>

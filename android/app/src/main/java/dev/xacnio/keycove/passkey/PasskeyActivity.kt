@@ -3,6 +3,20 @@
 
 package dev.xacnio.keycove.passkey
 
+import dev.xacnio.keycove.Biometric
+import dev.xacnio.keycove.Keys
+import dev.xacnio.keycove.autofill.TrustedBrowsers
+import dev.xacnio.keycove.ui.UpdateQuestion
+import dev.xacnio.keycove.ui.settings.MasterPasswordDialog
+import dev.xacnio.keycove.ui.Palette
+import android.os.SystemClock
+import androidx.compose.material3.Text
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import uniffi.keycove_mobile.FillDoubt
+import uniffi.keycove_mobile.fillDoubt
+import uniffi.keycove_mobile.checkMasterPassword
+import uniffi.keycove_mobile.KeycoveException
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -16,6 +30,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -39,11 +57,14 @@ import androidx.fragment.app.FragmentActivity
 import dev.xacnio.keycove.R
 import dev.xacnio.keycove.Session
 import dev.xacnio.keycove.autofill.Capture
+import dev.xacnio.keycove.autofill.FillCheck
 import dev.xacnio.keycove.autofill.appLabel
 import dev.xacnio.keycove.keycoveWindow
 import dev.xacnio.keycove.ui.BottomSheet
+import dev.xacnio.keycove.ui.FillQuestion
 import dev.xacnio.keycove.ui.KeycoveTheme
 import dev.xacnio.keycove.ui.UnlockedOr
+import uniffi.keycove_mobile.Item
 import uniffi.keycove_mobile.PasskeyRequest
 import uniffi.keycove_mobile.SaveResult
 import uniffi.keycove_mobile.credentials
@@ -55,10 +76,15 @@ import uniffi.keycove_mobile.passkeyRegister
 class PasskeyActivity : FragmentActivity() {
     private var answered = false
 
+    /** The user unlocked the vault, or confirmed, for this very request. */
+    private var verified = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         keycoveWindow()
         super.onCreate(savedInstanceState)
         val action = intent.getStringExtra(EXTRA_ACTION)
+        // Restored after a rotation: whoever turned the screen isn't checked again.
+        verified = savedInstanceState?.getBoolean(VERIFIED) ?: (!Session.open() || recentlyUnlocked())
         val site = intent.getStringExtra(EXTRA_SITE).orEmpty()
         val heading = when (action) {
             ACTION_GET, ACTION_PASSWORD_GET -> getString(R.string.passkey_unlock_to_sign_in, site)
@@ -70,6 +96,27 @@ class PasskeyActivity : FragmentActivity() {
             KeycoveTheme {
                 BottomSheet(onClosed = ::cancel) {
                     UnlockedOr(this, heading, compact = true) {
+                        // A password for an app it isn't linked to: ask first.
+                        var asking by remember { mutableStateOf(if (action == ACTION_PASSWORD_GET) question() else null) }
+                        asking?.let { (item, question) ->
+                            FillQuestion(question, item, onFill = { FillCheck.agreed(question); asking = null }, onCancel = ::cancel)
+                            return@UnlockedOr
+                        }
+                        // An open vault says nothing about who holds the phone now.
+                        var confirming by remember { mutableStateOf(!verified && wantsVerification(action)) }
+                        if (confirming) {
+                            Verify(getString(R.string.passkey_verify_title), site) {
+                                verified = true
+                                confirming = false
+                            }
+                            return@UnlockedOr
+                        }
+                        // A stored login that isn't linked to this app: name it before its password changes.
+                        var updating by remember { mutableStateOf(if (action == ACTION_PASSWORD_CREATE) update() else null) }
+                        updating?.let { update ->
+                            UpdateQuestion(update.title, update.appName, update.packageName, onUpdate = { updating = null }, onCancel = ::cancel)
+                            return@UnlockedOr
+                        }
                         LaunchedEffect(Unit) {
                             when (action) {
                                 ACTION_GET -> signIn()
@@ -88,11 +135,74 @@ class PasskeyActivity : FragmentActivity() {
         }
     }
 
+    private class Update(val title: String, val appName: String, val packageName: String)
+
+    /** Null when nothing stored would change, or it changes a login that belongs to this app or site. */
+    private fun update(): Update? {
+        val request = PendingIntentHandler.retrieveProviderCreateCredentialRequest(intent) ?: return null
+        val asked = request.callingRequest as? CreatePasswordRequest ?: return null
+        val caller = Passwords.caller(this, request.callingAppInfo) ?: return null
+        val name = appLabel(this, caller.packageName)
+        val offer = runCatching { Capture(caller.pages, caller.packageName, name).offer(asked.id, asked.password) }.getOrNull() ?: return null
+        val id = offer.id?.takeIf { offer.action == "update" } ?: return null
+        val doubt = runCatching {
+            fillDoubt(id, caller.pages, caller.packageName, TrustedBrowsers.signer(this, caller.packageName), false)
+        }.getOrDefault(FillDoubt.APP_NAME)
+        return if (doubt == null) null else Update(offer.existingTitle.orEmpty(), name, caller.packageName)
+    }
+
+    /** The site's `userVerification`: anything but "discouraged" is asked for, since many check it anyway. */
+    private fun wantsVerification(action: String?): Boolean = when (action) {
+        ACTION_GET -> PendingIntentHandler.retrieveProviderGetCredentialRequest(intent)
+            ?.credentialOptions?.filterIsInstance<GetPublicKeyCredentialOption>()?.firstOrNull()
+            ?.let { WebAuthn.getOptions(it.requestJson)?.verify } ?: false
+        ACTION_CREATE -> (PendingIntentHandler.retrieveProviderCreateCredentialRequest(intent)?.callingRequest as? CreatePublicKeyCredentialRequest)
+            ?.let { WebAuthn.createOptions(it.requestJson)?.verify } ?: false
+        else -> false
+    }
+
+    /** Fingerprint or face, else the master password. */
+    @Composable
+    private fun Verify(title: String, site: String, onDone: () -> Unit) {
+        var note by remember { mutableStateOf<String?>(null) }
+        var typing by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) {
+            Biometric.confirm(this@PasskeyActivity, title, onConfirmed = onDone, onPassword = { note = it; typing = true }, onCancel = ::cancel)
+        }
+        Box(Modifier.fillMaxWidth().height(160.dp))
+        if (typing) {
+            MasterPasswordDialog(
+                title = title,
+                text = getString(R.string.passkey_verify_text, site),
+                action = getString(R.string.passkey_verify_action),
+                onDismiss = ::cancel,
+                check = { password ->
+                    if (!checkMasterPassword(password, Keys.secretKey() ?: "")) throw KeycoveException.WrongCredentials("")
+                },
+                onDone = onDone,
+                above = note?.let { text -> @Composable { Text(text, color = Palette.Warn, style = MaterialTheme.typography.bodySmall) } },
+            )
+        }
+    }
+
+    private fun question(): Pair<Item, FillCheck.Question>? {
+        val request = PendingIntentHandler.retrieveProviderGetCredentialRequest(intent) ?: return null
+        val caller = Passwords.caller(this, request.callingAppInfo) ?: return null
+        val item = Passwords.logins(caller).firstOrNull { it.id == intent.getStringExtra(EXTRA_ITEM) } ?: return null
+        return FillCheck.question(this, item, caller.packageName, caller.page)?.let { item to it }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(VERIFIED, verified)
+    }
+
     private fun unlocked() {
         val request = PendingIntentHandler.retrieveBeginGetCredentialRequest(intent)
         val result = Intent()
         if (request != null) {
             Session.touch()
+            if (verified) unlockedAt = SystemClock.elapsedRealtime()
             PendingIntentHandler.setBeginGetCredentialResponse(result, Passkeys.entries(this, request))
             answer(result)
         } else {
@@ -106,8 +216,9 @@ class PasskeyActivity : FragmentActivity() {
             val request = PendingIntentHandler.retrieveProviderGetCredentialRequest(intent) ?: error("no request")
             val option = request.credentialOptions.filterIsInstance<GetPublicKeyCredentialOption>().firstOrNull() ?: error("no passkey request")
             val wanted = WebAuthn.getOptions(option.requestJson) ?: error("unreadable request")
-            val clientData = WebAuthn.clientData("webauthn.get", wanted.challenge, request.callingAppInfo, option.clientDataHash)
-            val signed = passkeyAssert(intent.getStringExtra(EXTRA_ITEM), null, wanted.rpId, clientData.hash)
+            val caller = Passwords.caller(this, request.callingAppInfo) ?: error("untrusted caller")
+            val clientData = WebAuthn.clientData("webauthn.get", wanted.challenge, request.callingAppInfo, caller.page != null, option.clientDataHash)
+            val signed = passkeyAssert(intent.getStringExtra(EXTRA_ITEM), null, wanted.rpId, clientData.hash, verified)
             Session.touch()
             val credential = PublicKeyCredential(WebAuthn.assertionJson(signed, clientData))
             PendingIntentHandler.setGetCredentialResponse(result, GetCredentialResponse(credential))
@@ -124,7 +235,8 @@ class PasskeyActivity : FragmentActivity() {
             val request = PendingIntentHandler.retrieveProviderCreateCredentialRequest(intent) ?: error("no request")
             val asked = request.callingRequest as? CreatePublicKeyCredentialRequest ?: error("not a passkey")
             val wanted = WebAuthn.createOptions(asked.requestJson) ?: error("unreadable request")
-            val clientData = WebAuthn.clientData("webauthn.create", wanted.challenge, request.callingAppInfo, asked.clientDataHash)
+            val caller = Passwords.caller(this, request.callingAppInfo) ?: error("untrusted caller")
+            val clientData = WebAuthn.clientData("webauthn.create", wanted.challenge, request.callingAppInfo, caller.page != null, asked.clientDataHash)
             // The core checks algorithms and excluded credentials, then creates and saves it.
             val outcome = passkeyRegister(
                 PasskeyRequest(
@@ -135,6 +247,7 @@ class PasskeyActivity : FragmentActivity() {
                     clientDataHash = clientData.hash,
                     algorithms = wanted.algorithms,
                     excluded = wanted.excluded,
+                    userVerified = verified,
                 ),
             )
             val made = outcome.registration
@@ -201,6 +314,7 @@ class PasskeyActivity : FragmentActivity() {
                 if (caller.page == null && saved.action == "added") dev.xacnio.keycove.LoginAppIcons.saved(this, caller.packageName)
                 Session.reload()
                 Session.touch()
+                capture.linked(this, saved)
                 PendingIntentHandler.setCreateCredentialResponse(result, CreatePasswordResponse())
                 savedMessage(saved)?.let { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() }
             }
@@ -247,7 +361,18 @@ class PasskeyActivity : FragmentActivity() {
     }
 
     companion object {
+        /** Unlocking to see the passkeys is part of the sign-in that follows: once, and only right after. */
+        private var unlockedAt: Long? = null
+        private const val SAME_SIGN_IN_MS = 60_000L
+
+        private fun recentlyUnlocked(): Boolean {
+            val at = unlockedAt ?: return false
+            unlockedAt = null
+            return SystemClock.elapsedRealtime() - at < SAME_SIGN_IN_MS
+        }
+
         private const val EXTRA_ACTION = "action"
+        private const val VERIFIED = "verified"
         private const val EXTRA_ITEM = "item"
         private const val EXTRA_SITE = "site"
         private const val ACTION_UNLOCK = "unlock"

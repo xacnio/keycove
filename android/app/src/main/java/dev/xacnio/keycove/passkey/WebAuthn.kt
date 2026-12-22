@@ -31,14 +31,30 @@ object WebAuthn {
     private fun ids(array: JSONArray?): List<ByteArray> =
         (0 until (array?.length() ?: 0)).mapNotNull { index -> decode(array?.optJSONObject(index)?.optString("id")) }
 
+    /**
+     * Strictly base64url. It goes into the signed client data as is, where a quote would let the
+     * caller add members of its own, such as another origin. Standard base64 is written again.
+     */
+    internal fun challenge(json: JSONObject): String? {
+        val given = json.optString("challenge")
+        if (given.isEmpty()) return null
+        return if (given.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '-' || it == '_' }) given else decode(given)?.let(::encode)
+    }
+
     /** `navigator.credentials.get`. */
-    class GetOptions(val rpId: String, val challenge: String, val allowed: List<ByteArray>)
+    class GetOptions(
+        val rpId: String,
+        val challenge: String,
+        val allowed: List<ByteArray>,
+        /** The site wants to know that the user was checked. */
+        val verify: Boolean = true,
+    )
 
     fun getOptions(requestJson: String): GetOptions? {
         val json = runCatching { JSONObject(requestJson) }.getOrNull() ?: return null
         val rpId = json.optString("rpId").trim().takeIf { it.isNotEmpty() } ?: return null
-        val challenge = json.optString("challenge").takeIf { it.isNotEmpty() } ?: return null
-        return GetOptions(rpId, challenge, ids(json.optJSONArray("allowCredentials")))
+        val challenge = challenge(json) ?: return null
+        return GetOptions(rpId, challenge, ids(json.optJSONArray("allowCredentials")), verify(json))
     }
 
     /** `navigator.credentials.create`. */
@@ -51,14 +67,18 @@ object WebAuthn {
         /** COSE algorithm ids; empty when unspecified (the core checks for ES256). */
         val algorithms: List<Long>,
         val excluded: List<ByteArray>,
+        val verify: Boolean = true,
     )
+
+    /** "preferred", the default, counts too: sites that send it often refuse the answer without it. */
+    private fun verify(json: JSONObject?): Boolean = json?.optString("userVerification") != "discouraged"
 
     fun createOptions(requestJson: String): CreateOptions? {
         val json = runCatching { JSONObject(requestJson) }.getOrNull() ?: return null
         val rpId = json.optJSONObject("rp")?.optString("id")?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         val user = json.optJSONObject("user") ?: return null
         val userId = decode(user.optString("id")) ?: return null
-        val challenge = json.optString("challenge").takeIf { it.isNotEmpty() } ?: return null
+        val challenge = challenge(json) ?: return null
         val params = json.optJSONArray("pubKeyCredParams")
         val algorithms = (0 until (params?.length() ?: 0)).mapNotNull { index ->
             params?.optJSONObject(index)?.takeIf { it.optString("type", "public-key") == "public-key" }?.optLong("alg")
@@ -71,6 +91,7 @@ object WebAuthn {
             displayName = user.optString("displayName"),
             algorithms = algorithms,
             excluded = ids(json.optJSONArray("excludeCredentials")),
+            verify = verify(json.optJSONObject("authenticatorSelection")),
         )
     }
 
@@ -86,9 +107,11 @@ object WebAuthn {
         val encoded: String get() = encode(json ?: "{}".toByteArray())
     }
 
+    /** [browser]: the caller speaks for a page, checked by [Passwords.caller]. Only then its hash is signed. */
     @RequiresApi(Build.VERSION_CODES.P)
-    fun clientData(type: String, challenge: String, caller: CallingAppInfo, givenHash: ByteArray?): ClientData {
-        if (givenHash != null && givenHash.size == 32 && caller.isOriginPopulated()) {
+    fun clientData(type: String, challenge: String, caller: CallingAppInfo, browser: Boolean, givenHash: ByteArray?): ClientData {
+        if (browser) {
+            require(givenHash != null && givenHash.size == 32) { "no client data hash from the browser" }
             return ClientData(null, givenHash)
         }
         // Hand-built: member order matters to some sites (WebAuthn §5.8.1.2); values are quote-free ASCII.

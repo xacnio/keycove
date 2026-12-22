@@ -122,7 +122,7 @@ fun SyncPanel(toast: (String) -> Unit) {
             context,
             onSignedIn = { account ->
                 cancelApple = null
-                if (CloudSync.isOtherAccount(account)) otherAccount = account else CloudSync.connect(account, done)
+                if (CloudSync.doubtAbout(account) != null) otherAccount = account else CloudSync.connect(account, done)
             },
             onError = { message ->
                 cancelApple = null
@@ -242,6 +242,8 @@ fun SyncPanel(toast: (String) -> Unit) {
     }
 
     otherAccount?.let { account ->
+        val first = CloudSync.doubtAbout(account) == CloudSync.AccountDoubt.First
+        val name = stringResource(account.provider.label)
         val refuse = {
             otherAccount = null
             connecting = null
@@ -249,10 +251,10 @@ fun SyncPanel(toast: (String) -> Unit) {
         AlertDialog(
             onDismissRequest = refuse,
             containerColor = Palette.Surface,
-            title = { Text(stringResource(R.string.cloud_other_account_q, stringResource(account.provider.label))) },
-            text = { Text(stringResource(R.string.cloud_other_account_text, stringResource(account.provider.label))) },
+            title = { Text(stringResource(if (first) R.string.cloud_first_account_q else R.string.cloud_other_account_q, name)) },
+            text = { Text(stringResource(if (first) R.string.cloud_first_account_text else R.string.cloud_other_account_text, name)) },
             confirmButton = {
-                QuietButton(stringResource(R.string.cloud_other_account_use), {
+                QuietButton(stringResource(if (first) R.string.cloud_first_account_use else R.string.cloud_other_account_use), {
                     otherAccount = null
                     CloudSync.connect(account, done)
                 })

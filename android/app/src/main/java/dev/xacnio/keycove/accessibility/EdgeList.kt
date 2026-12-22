@@ -213,7 +213,7 @@ class EdgeList(private val context: Context) {
         if (base64 in brokenIcons) return null
         val bitmap = try {
             val bytes = android.util.Base64.decode(base64.trim(), android.util.Base64.DEFAULT)
-            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            dev.xacnio.keycove.decodeIcon(bytes)
         } catch (_: IllegalArgumentException) {
             null
         }

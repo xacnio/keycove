@@ -14,6 +14,7 @@ import android.os.Looper
 import android.util.Base64
 import android.widget.Toast
 import androidx.browser.customtabs.CustomTabsIntent
+import dev.xacnio.keycove.Biometric
 import dev.xacnio.keycove.Keys
 import dev.xacnio.keycove.Look
 import dev.xacnio.keycove.Profiles
@@ -21,6 +22,7 @@ import dev.xacnio.keycove.R
 import dev.xacnio.keycove.Session
 import dev.xacnio.keycove.ui.item.GeneratorChoices
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -98,6 +100,7 @@ object CloudSync {
     /** How long the lock waits for the snapshot to be prepared (not sent). */
     private const val FLUSH_WAIT_MS = 1_500L
     private const val PROGRESS_EVERY_MS = 250L
+    private const val RIVAL_CHECK_MS = 2_000L
 
     // Prefs. Engine state is not secret (file ids, times); the session is sealed by Keys.
     private const val PROVIDER = "cloud_provider"
@@ -105,6 +108,8 @@ object CloudSync {
     private const val STATE = "cloud_state"
     /** `keycove_sync::account_pin` of the account last synced with; kept past an expired session. */
     private const val ACCOUNT_PIN = "cloud_account_pin"
+    /** There while the pin comes from the last sign-in alone; a pin a later sign-in matched is the user's. */
+    private const val ACCOUNT_PIN_NEW = "cloud_account_pin_new"
 
     /** Pre-engine keys, migrated once then removed. */
     private val LEGACY = listOf(
@@ -220,7 +225,9 @@ object CloudSync {
                 // Play services keeps handing out a dead token; iCloud's store survives, so re-sign-in resumes.
                 if (report.forgetSession && provider == Provider.Google) tokens?.forgetLast()
                 // Unsure which of two accounts was the user's.
-                if (report.forgetAccount) prefs().edit().remove(ACCOUNT_PIN).apply()
+                if (report.forgetAccount && prefs().getBoolean(ACCOUNT_PIN_NEW, false)) {
+                    prefs().edit().remove(ACCOUNT_PIN).remove(ACCOUNT_PIN_NEW).apply()
+                }
             }
             val error = if (report == null) failure else report.error
             handler.post {
@@ -406,9 +413,21 @@ object CloudSync {
             if (cancelled.get()) return@execute
             var account: Account? = null
             var error: String? = null
+            // One that turns the link on only once the page is open.
+            var late: String? = null
+            val watch = poller.launch(start = CoroutineStart.LAZY) {
+                while (isActive) {
+                    delay(RIVAL_CHECK_MS)
+                    val found = rivalForICloudLink() ?: continue
+                    late = found
+                    runCatching { running.get()?.cancel() }
+                    break
+                }
+            }
             try {
                 CloudKitSignIn().use { signIn ->
                     running.set(signIn)
+                    watch.start()
                     if (cancelled.get()) return@use
                     val page = signIn.page()
                     handler.post { if (!cancelled.get()) open(context, page) }
@@ -422,6 +441,11 @@ object CloudSync {
                 error = errorText(failed)
             } finally {
                 running.set(null)
+                runBlocking { watch.cancelAndJoin() }
+            }
+            (late ?: rivalForICloudLink())?.let {
+                account = null
+                error = app.getString(R.string.icloud_link_claimed, it)
             }
             handler.post {
                 if (cancelled.get()) return@post
@@ -441,14 +465,19 @@ object CloudSync {
 
     /** Another app that could be handed Apple's sign-in link instead of Keycove, by name. */
     private fun rivalForICloudLink(): String? {
-        val link = Intent(Intent.ACTION_VIEW, Uri.parse("cloudkit-icloud.dev.xacnio.keycove://cloudkit/"))
-            .addCategory(Intent.CATEGORY_BROWSABLE)
         val packages = app.packageManager
-        val handlers = if (Build.VERSION.SDK_INT >= 33) {
-            packages.queryIntentActivities(link, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL.toLong()))
-        } else {
-            @Suppress("DEPRECATION")
-            packages.queryIntentActivities(link, PackageManager.MATCH_ALL)
+        // Switched-off ones too: they can turn themselves on while the page is open.
+        val flags = PackageManager.MATCH_ALL or PackageManager.MATCH_DISABLED_COMPONENTS
+        // Plain, and shaped like Apple's real answer: a filter may match only one of them.
+        val handlers = listOf("", "?ckWebAuthToken=x", "?ckSession=x&ckWebAuthToken=x").flatMap { query ->
+            val link = Intent(Intent.ACTION_VIEW, Uri.parse("cloudkit-icloud.dev.xacnio.keycove://cloudkit/$query"))
+                .addCategory(Intent.CATEGORY_BROWSABLE)
+            if (Build.VERSION.SDK_INT >= 33) {
+                packages.queryIntentActivities(link, PackageManager.ResolveInfoFlags.of(flags.toLong()))
+            } else {
+                @Suppress("DEPRECATION")
+                packages.queryIntentActivities(link, flags)
+            }
         }
         val rival = handlers.map { it.activityInfo.applicationInfo }.firstOrNull { it.packageName != app.packageName } ?: return null
         return packages.getApplicationLabel(rival).toString().ifBlank { rival.packageName }
@@ -460,11 +489,20 @@ object CloudSync {
         intent.launchUrl(context, Uri.parse(url))
     }
 
-    /** True when [account] reaches another account than the one this vault last synced with. */
-    fun isOtherAccount(account: Account): Boolean {
-        val kept = prefs().getString(ACCOUNT_PIN, null) ?: return false
-        val now = pinOf(account) ?: return false
-        return kept != now
+    enum class AccountDoubt {
+        /** Not the account this vault last synced with. */
+        Other,
+        /** Nothing to compare with, and Apple's answer comes as a link anyone could have sent. */
+        First,
+    }
+
+    /** What to ask before [account] gets the vault; null when nothing. */
+    fun doubtAbout(account: Account): AccountDoubt? {
+        if (account.provider != Provider.ICloud) return null
+        val kept = prefs().getString(ACCOUNT_PIN, null)
+        val now = pinOf(account)
+        if (kept == null || now == null) return AccountDoubt.First
+        return if (kept == now) null else AccountDoubt.Other
     }
 
     private fun pinOf(account: Account): String? =
@@ -492,11 +530,15 @@ object CloudSync {
             engine.keepAlongside(Profiles.siblings())
             tokens = account.tokens
             val pin = pinOf(account)
+            val known = pin != null && prefs().getString(ACCOUNT_PIN, null) == pin
             prefs().edit()
                 .putString(PROVIDER, account.provider.id)
                 .putString(ACCOUNT, email)
                 .putString(STATE, Base64.encodeToString(engine.state(), Base64.NO_WRAP))
-                .apply { if (pin != null) putString(ACCOUNT_PIN, pin) else remove(ACCOUNT_PIN) }
+                .apply {
+                    if (pin != null) putString(ACCOUNT_PIN, pin) else remove(ACCOUNT_PIN)
+                    if (pin != null && !known) putBoolean(ACCOUNT_PIN_NEW, true) else remove(ACCOUNT_PIN_NEW)
+                }
                 .apply()
             // At once, so a round already queued uses the new provider.
             _status.value = Status(provider = account.provider, account = email)
@@ -525,7 +567,7 @@ object CloudSync {
     }
 
     private fun forget() {
-        prefs().edit().remove(PROVIDER).remove(ACCOUNT).remove(STATE).remove(ACCOUNT_PIN).apply()
+        prefs().edit().remove(PROVIDER).remove(ACCOUNT).remove(STATE).remove(ACCOUNT_PIN).remove(ACCOUNT_PIN_NEW).apply()
         Keys.clearSyncSession()
     }
 
@@ -663,6 +705,7 @@ object CloudSync {
                 // The fingerprint seal was for the old vault.
                 if (secretKey != null) Keys.saveSecretKey(secretKey) else Keys.clearSecretKey()
                 Keys.clearBiometric()
+                Biometric.passwordGiven(app, fresh = true)
                 _status.value = _status.value.copy(conflict = emptyList())
                 onDone(null)
                 Session.refresh()

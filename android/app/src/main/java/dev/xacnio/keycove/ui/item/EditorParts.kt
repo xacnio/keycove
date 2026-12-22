@@ -3,6 +3,7 @@
 
 package dev.xacnio.keycove.ui.item
 
+import dev.xacnio.keycove.ui.SecretCopies
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -98,7 +99,7 @@ internal fun EditField(
         keyboard == KeyboardType.Number -> KeyboardType.NumberPassword
         else -> KeyboardType.Password
     }
-    OutlinedTextField(
+    SecretCopies(secret) { OutlinedTextField(
         value = value,
         onValueChange = onChange,
         label = { Text(label) },
@@ -138,7 +139,7 @@ internal fun EditField(
                 actions()
             }
         },
-    )
+    ) }
 }
 
 @Composable

@@ -11,7 +11,9 @@ import androidx.wear.compose.material.ListHeader
 import androidx.wear.compose.material.SwipeToDismissBox
 import androidx.wear.compose.foundation.rememberSwipeToDismissBoxState
 
+import android.content.pm.ApplicationInfo
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Image
@@ -84,6 +86,10 @@ private object Palette {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Codes stay out of screenshots and recordings, except in debug builds.
+        if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) {
+            window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        }
         CodeStore.load(this)
         setContent { CodesApp() }
     }

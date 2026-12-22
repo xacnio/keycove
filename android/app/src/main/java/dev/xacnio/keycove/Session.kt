@@ -16,6 +16,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ProcessLifecycleOwner
 import dev.xacnio.keycove.autofill.ExcludedApps
+import dev.xacnio.keycove.autofill.FillCheck
 import dev.xacnio.keycove.autofill.LoginHints
 import dev.xacnio.keycove.autofill.NeverSave
 import dev.xacnio.keycove.sync.CloudSync
@@ -51,10 +52,20 @@ object Session {
     private val leaveCheck = Runnable { checkLeft() }
 
     /** [SystemClock.elapsedRealtime], so deep sleep counts. */
-    private var lastUse = SystemClock.elapsedRealtime()
-    private var leftAt: Long? = null
+    @Volatile private var lastUse = SystemClock.elapsedRealtime()
+    @Volatile private var leftAt: Long? = null
 
-    /** Set while a screen opened for a result (picker, sign-in) is up: that is not leaving the app. */
+    /** Extra time before leaving counts, while a screen opened for a result is up. */
+    @Volatile private var leaveGrace = 0L
+    private const val RESULT_GRACE_MS = 5 * 60_000L
+
+    /** Deep sleep so far. It only happens with the screen off, so it tells of a screen-off never delivered. */
+    @Volatile private var slept = asleep()
+    private const val SLEEP_SLACK_MS = 2_000L
+
+    private fun asleep() = SystemClock.elapsedRealtime() - SystemClock.uptimeMillis()
+
+    /** Set while a screen opened for a result (picker, sign-in) is up: that is not leaving the app yet. */
     @Volatile
     var awaitingResult = false
 
@@ -83,25 +94,49 @@ object Session {
 
     val defaults: SettingsDefaults by lazy { settingsDefaults() }
 
+    /** Each profile's own: whoever opens one vault doesn't loosen another's lock. */
+    private fun lockPrefs(): SharedPreferences = Profiles.vaultPrefs()
+
     /** 0 locks only with the screen or by hand. */
     var lockMinutes: Int
-        get() = prefs.getInt("lock_minutes", defaults.autoLockMinutes.toInt())
+        get() = lockPrefs().getInt(MINUTES_KEY, defaults.autoLockMinutes.toInt())
         set(value) {
-            prefs.edit().putInt("lock_minutes", value).apply()
+            lockPrefs().edit().putInt(MINUTES_KEY, value).apply()
             touch()
         }
 
     var lockWithScreen: Boolean
-        get() = prefs.getBoolean("lock_with_screen", true)
-        set(value) = prefs.edit().putBoolean("lock_with_screen", value).apply()
+        get() = lockPrefs().getBoolean(SCREEN_KEY, true)
+        set(value) = lockPrefs().edit().putBoolean(SCREEN_KEY, value).apply()
 
     /** 0 locks at once, [NEVER_ON_LEAVE] defers to the other rules. Same key as on iOS. */
     var lockOnLeaveSeconds: Int
-        get() = lockOnLeaveSecondsOf(if (prefs.contains(LEAVE_KEY)) prefs.getInt(LEAVE_KEY, 0) else null, null)
-        set(value) = prefs.edit().putInt(LEAVE_KEY, value).apply()
+        get() = lockPrefs().let { lockOnLeaveSecondsOf(if (it.contains(LEAVE_KEY)) it.getInt(LEAVE_KEY, 0) else null, null) }
+        set(value) = lockPrefs().edit().putInt(LEAVE_KEY, value).apply()
+
+    /** Once: the other profiles start from the rules they all shared before. */
+    private fun splitProfileRules() {
+        if (prefs.getBoolean(SPLIT, false)) return
+        for (profile in Profiles.list.value) {
+            if (profile.id == Profiles.FIRST) continue
+            val own = Profiles.vaultPrefs(profile.id)
+            val edit = own.edit()
+            for (key in listOf(MINUTES_KEY, LEAVE_KEY)) {
+                if (prefs.contains(key) && !own.contains(key)) edit.putInt(key, prefs.getInt(key, 0))
+            }
+            for (key in listOf(SCREEN_KEY, WatchSync.PREF)) {
+                if (prefs.contains(key) && !own.contains(key)) edit.putBoolean(key, prefs.getBoolean(key, true))
+            }
+            edit.apply()
+        }
+        prefs.edit().putBoolean(SPLIT, true).apply()
+    }
 
     const val NEVER_ON_LEAVE = -1
     private const val LEAVE_KEY = "lock_on_leave_seconds"
+    private const val MINUTES_KEY = "lock_minutes"
+    private const val SCREEN_KEY = "lock_with_screen"
+    private const val SPLIT = "profile_rules_split"
 
     private fun policy() = LockPolicy(lockMinutes.coerceAtLeast(0).toUInt(), lockOnLeaveSeconds, lockWithScreen)
 
@@ -134,6 +169,7 @@ object Session {
     fun init(context: Context) {
         app = context.applicationContext
         prefs = context.getSharedPreferences("keycove", Context.MODE_PRIVATE)
+        splitProfileRules()
         val screenOff = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 if (StoreDemo.active) return
@@ -165,6 +201,8 @@ object Session {
     }
 
     fun refresh() {
+        // Just opened: nothing counted before holds.
+        if (_state.value != VaultState.Unlocked && isUnlocked()) used()
         _state.value = when {
             isUnlocked() -> VaultState.Unlocked
             hasVault() -> VaultState.Locked
@@ -183,17 +221,18 @@ object Session {
             runCatching { Profiles.noteVault() }
             reload()
             touch()
-            Biometric.enroll(app)
             CloudSync.soon()
             ScreenCapture.refresh()
         } else {
             ScreenCapture.locked()
+            Biometric.locked()
             _items.value = emptyList()
             _revision.value++
             _renewals.value = emptyMap()
             if (_state.value == VaultState.None) {
                 WatchSync.clear()
                 LoginHints.clear()
+                FillCheck.clear()
                 ExcludedApps.clear()
             }
         }
@@ -203,6 +242,8 @@ object Session {
         Look.load()
         CloudSync.profileChanged()
         Renewals.profileChanged()
+        // The watch still has the other vault's codes.
+        WatchSync.clear()
         refresh()
     }
 
@@ -272,7 +313,41 @@ object Session {
         }
     }
 
+    private fun used() {
+        lastUse = SystemClock.elapsedRealtime()
+        slept = asleep()
+        leftAt = null
+    }
+
+    /**
+     * Whether a limit has passed without its timer or broadcast: they come late after deep sleep, or
+     * while Android holds back a process in the background.
+     */
+    private fun overdue(): Boolean {
+        if (StoreDemo.active) return false
+        val rules = policy()
+        val now = SystemClock.elapsedRealtime()
+        if (shouldLock(rules, LockEvent.Idle(((now - lastUse) / 1000).toULong()))) return true
+        if (asleep() - slept > SLEEP_SLACK_MS && shouldLock(rules, LockEvent.ScreenOff)) return true
+        return awayMs()?.let { it >= 0 && shouldLock(rules, LockEvent.Left((it / 1000).toULong())) } ?: false
+    }
+
+    /** Null while in front; negative within [leaveGrace]. */
+    private fun awayMs(): Long? = leftAt?.let { SystemClock.elapsedRealtime() - it - leaveGrace }
+
+    /** The vault is open and may stay so. Changes nothing; any thread. */
+    fun stillOpen(): Boolean = isUnlocked() && !overdue()
+
+    /** For services, which run without a screen of ours: locks first if a limit has passed. Main thread. */
+    fun open(): Boolean {
+        if (!isUnlocked()) return false
+        if (overdue()) lock(leaving = true)
+        return isUnlocked()
+    }
+
     fun touch() {
+        // Use after a limit passed doesn't start it over.
+        if (_state.value == VaultState.Unlocked && isUnlocked() && overdue()) return lock(leaving = true)
         lastUse = SystemClock.elapsedRealtime()
         handler.removeCallbacks(idleCheck)
         if (StoreDemo.active) return
@@ -294,19 +369,20 @@ object Session {
 
     private fun left() {
         handler.removeCallbacks(leaveCheck)
-        if (!isUnlocked() || awaitingResult || StoreDemo.active) return
+        if (!isUnlocked() || StoreDemo.active) return
         leftAt = SystemClock.elapsedRealtime()
+        leaveGrace = if (awaitingResult) RESULT_GRACE_MS else 0L
         checkLeft()
     }
 
     private fun checkLeft() {
         handler.removeCallbacks(leaveCheck)
-        val at = leftAt ?: return
+        val away = awayMs() ?: return
         if (!isUnlocked()) return
-        val away = SystemClock.elapsedRealtime() - at
-        if (shouldLock(policy(), LockEvent.Left((away / 1000).toULong()))) {
-            leftAt = null
-            lock()
+        if (away < 0) {
+            handler.postDelayed(leaveCheck, -away)
+        } else if (shouldLock(policy(), LockEvent.Left((away / 1000).toULong()))) {
+            lock(leaving = true)
         } else {
             val seconds = lockOnLeaveSeconds
             if (seconds > 0) handler.postDelayed(leaveCheck, (seconds * 1000L - away).coerceAtLeast(1_000L))
@@ -316,26 +392,28 @@ object Session {
     private fun returned() {
         awaitingResult = false
         handler.removeCallbacks(leaveCheck)
-        val at = leftAt
+        // Also a screen-off this process never heard of.
+        if (isUnlocked() && overdue()) return lock(leaving = true)
         leftAt = null
-        if (at != null && isUnlocked()) {
-            val away = SystemClock.elapsedRealtime() - at
-            if (shouldLock(policy(), LockEvent.Left((away / 1000).toULong()))) {
-                lock()
-                return
-            }
-        }
         checkIdle()
+        if (isUnlocked()) dev.xacnio.keycove.ui.tools.SectionLock.check()
     }
 
-    fun lock() {
+    /**
+     * [leaving]: locked for being away, not by hand or with the screen. A copied secret then stays
+     * until its own timer: it was likely copied to be pasted there.
+     */
+    fun lock(leaving: Boolean = false) {
         handler.removeCallbacks(idleCheck)
         handler.removeCallbacks(leaveCheck)
         leftAt = null
+        awaitingResult = false
+        if (!leaving) dev.xacnio.keycove.ui.Clipboard.clearPending(app)
         CloudSync.beforeLock()
         uniffi.keycove_mobile.lock()
         dev.xacnio.keycove.ui.home.SiteExpansion.clear()
         dev.xacnio.keycove.ui.home.Category.listSorts.clear()
+        dev.xacnio.keycove.ui.Overlays.vaultLocked()
         refresh()
     }
 

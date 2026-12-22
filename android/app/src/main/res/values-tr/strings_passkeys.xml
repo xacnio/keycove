@@ -10,6 +10,9 @@
     <string name="passkey_exists">Keycove’da bu hesap için zaten bir geçiş anahtarı var.</string>
     <string name="passkey_failed">Geçiş anahtarı kullanılamadı.</string>
     <string name="passkey_saved">%1$s için geçiş anahtarı kaydedildi</string>
+    <string name="passkey_verify_title">Sen olduğunu doğrula</string>
+    <string name="passkey_verify_text">%1$s geçiş anahtarı istiyor. Kullanmak için ana parolanı gir.</string>
+    <string name="passkey_verify_action">Devam</string>
     <string name="otp_fill_title">Tek kullanımlık kod doldur</string>
     <string name="otp_unlock_to_fill">%1$s için kod doldurmak üzere kilidi aç</string>
     <string name="otp_none">%1$s için henüz kayıtlı tek kullanımlık kod yok.</string>

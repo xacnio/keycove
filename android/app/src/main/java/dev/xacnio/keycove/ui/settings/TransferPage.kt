@@ -25,6 +25,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -89,6 +90,14 @@ internal fun ImportPage(toast: (String) -> Unit) {
         importCancel()
         cleanUp()
         ui = null
+    }
+
+    // Left half way, or the vault locked: neither the copy nor what was read of it stays.
+    DisposableEffect(Unit) {
+        onDispose {
+            importCancel()
+            clearImports(context)
+        }
     }
 
     fun open(password: ByteArray?) {
@@ -455,6 +464,21 @@ internal fun MasterPasswordDialog(
     )
 }
 
+/** Before a fingerprint or face may open the vault or its section. */
+@Composable
+internal fun BiometricPasswordDialog(onDismiss: () -> Unit, onDone: () -> Unit) {
+    MasterPasswordDialog(
+        title = stringResource(R.string.settings_fingerprint),
+        text = stringResource(R.string.biometric_on_text),
+        action = stringResource(R.string.export_next),
+        onDismiss = onDismiss,
+        check = { password ->
+            if (!checkMasterPassword(password, Keys.secretKey() ?: "")) throw KeycoveException.WrongCredentials("")
+        },
+        onDone = onDone,
+    )
+}
+
 @Composable
 internal fun BackupPasswordDialog(onDismiss: () -> Unit, onDone: () -> Unit) {
     MasterPasswordDialog(
@@ -484,12 +508,23 @@ private fun copyToCache(context: Context, uri: Uri): File {
         if (cursor.moveToFirst()) cursor.getString(0) else null
     }
     val extension = name?.substringAfterLast('.', "")?.takeIf { it.isNotEmpty() && it.length <= 8 }?.let { ".$it" } ?: ""
-    val dir = File(context.cacheDir, "import").apply { mkdirs() }
-    dir.listFiles()?.forEach { shred(it) }
-    val file = File(dir, "export$extension")
-    context.contentResolver.openInputStream(uri)?.use { input -> file.outputStream().use { input.copyTo(it) } }
-        ?: throw IllegalStateException(context.getString(R.string.import_cant_read))
+    clearImports(context)
+    val file = File(importDir(context).apply { mkdirs() }, "export$extension")
+    try {
+        context.contentResolver.openInputStream(uri)?.use { input -> file.outputStream().use { input.copyTo(it) } }
+            ?: throw IllegalStateException(context.getString(R.string.import_cant_read))
+    } catch (failed: Exception) {
+        shred(file)
+        throw failed
+    }
     return file
+}
+
+private fun importDir(context: Context) = File(context.cacheDir, "import")
+
+/** Plaintext copies of picked exports, whatever left them. */
+internal fun clearImports(context: Context) {
+    importDir(context).listFiles()?.forEach { shred(it) }
 }
 
 /** Overwrites the plaintext copy, then deletes it. */

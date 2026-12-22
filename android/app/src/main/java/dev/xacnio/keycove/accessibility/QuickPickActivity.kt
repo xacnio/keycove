@@ -8,6 +8,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -15,14 +16,14 @@ import androidx.fragment.app.FragmentActivity
 import dev.xacnio.keycove.R
 import dev.xacnio.keycove.Session
 import dev.xacnio.keycove.VaultState
-import dev.xacnio.keycove.autofill.appLabel
-import dev.xacnio.keycove.autofill.placeOf
+import dev.xacnio.keycove.autofill.placeName
 import dev.xacnio.keycove.keycoveWindow
 import dev.xacnio.keycove.ui.BottomSheet
 import dev.xacnio.keycove.ui.Clipboard
 import dev.xacnio.keycove.ui.KeycoveTheme
 import dev.xacnio.keycove.ui.PickerScreen
 import dev.xacnio.keycove.ui.UnlockedOr
+import uniffi.keycove_mobile.Item
 import uniffi.keycove_mobile.KeycoveException
 import uniffi.keycove_mobile.credentials
 import uniffi.keycove_mobile.findLogins
@@ -48,7 +49,7 @@ class QuickPickActivity : FragmentActivity() {
         // Read once: Keycove is in front from now on.
         val front = KeycoveAccessibilityService.inFront()
         val fills = KeycoveAccessibilityService.running && front != null
-        val place = front?.let { it.page?.let(::placeOf) ?: appLabel(this, it.packageName) }
+        val place = front?.let { placeName(this, it.packageName, it.place) }
         val title = getString(if (fills) R.string.fill_with_keycove else R.string.process_text_title)
         val subtitle = if (fills) place else getString(R.string.process_text_subtitle)
         setContent {
@@ -63,19 +64,25 @@ class QuickPickActivity : FragmentActivity() {
                                 runCatching { findLogins(front.page, front.packageName) }.getOrDefault(emptyList())
                             }
                         }
-                        PickerScreen(title, subtitle, matches, onPick = { item ->
-                            if (fills && front != null) {
-                                KeycoveAccessibilityService.fillWhenBack(front.packageName, front.page, item.id, copyUnfilled = true)
-                            } else {
+                        val picker: @Composable ((Item) -> Unit) -> Unit = { pick ->
+                            PickerScreen(title, subtitle, matches, onPick = pick, onClose = close, addLabel = place?.let { getString(R.string.edge_add_login, it) }, onAdd = front?.let { at ->
+                                {
+                                    startActivity(AddLoginActivity.intent(this, at, null))
+                                    finish()
+                                }
+                            })
+                        }
+                        if (fills && front != null) {
+                            AskThenFill(front, codes = false, direct = null, onFill = { item ->
+                                KeycoveAccessibilityService.fillWhenBack(front, item.id, copyUnfilled = true)
+                                finish()
+                            }, onCancel = {}, picker)
+                        } else {
+                            picker { item ->
                                 copyPassword(item.id)
-                            }
-                            finish()
-                        }, onClose = close, addLabel = place?.let { getString(R.string.edge_add_login, it) }, onAdd = front?.let { at ->
-                            {
-                                startActivity(AddLoginActivity.intent(this, at.packageName, at.page, null))
                                 finish()
                             }
-                        })
+                        }
                     }
                 }
             }

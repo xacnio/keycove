@@ -70,6 +70,9 @@ object LoginHints {
         }.getOrNull()
     }
 
+    /** [text] under the same key; null when the Keystore fails. */
+    fun digest(text: String): String? = runCatching { hex(mac(Profiles.activeId).doFinal(text.toByteArray())) }.getOrNull()
+
     /** The profile's key stays for the next vault. */
     fun clear() {
         Profiles.vaultPrefs().edit().remove(HINTS).remove(DIGEST).apply()

@@ -8,7 +8,6 @@ import android.os.Handler
 import android.os.Looper
 import android.service.autofill.FillEventHistory
 import dev.xacnio.keycove.LoginAppIcons
-import dev.xacnio.keycove.R
 import dev.xacnio.keycove.Session
 import dev.xacnio.keycove.accessibility.Browsers
 import java.util.concurrent.Executors
@@ -37,7 +36,7 @@ object AppLinking {
         worker.execute {
             if (!isUnlocked()) return@execute
             val name = appLabel(app, target).takeIf { it != target }.orEmpty()
-            val added = runCatching { linkApp(itemId, "android", target, name) }.getOrDefault(false)
+            val added = runCatching { linkApp(itemId, "android", target, name, TrustedBrowsers.signer(app, target)) }.getOrDefault(false)
             if (!added) return@execute
             // App icon for the login, as when saved there.
             LoginAppIcons.saved(app, target)
@@ -49,25 +48,14 @@ object AppLinking {
     fun linkable(context: Context, packageName: String, page: String?): Boolean =
         page.isNullOrBlank() && packageName.isNotBlank() && packageName != context.packageName && !isBrowser(context, packageName)
 
-    /** One the floating button reads, or one Credential Manager trusts for sites. */
+    /** By name alone, on purpose: a login is never linked to anything calling itself a browser. */
     private fun isBrowser(context: Context, packageName: String): Boolean =
-        Browsers.isBrowser(packageName) || packageName in privilegedBrowsers(context)
-
-    @Volatile
-    private var privileged: Set<String>? = null
-
-    /** Google's privileged browser list, bundled for Credential Manager. */
-    private fun privilegedBrowsers(context: Context): Set<String> = privileged ?: runCatching {
-        val json = context.resources.openRawResource(R.raw.privileged_browsers).bufferedReader().use { it.readText() }
-        val apps = org.json.JSONObject(json).getJSONArray("apps")
-        (0 until apps.length()).mapNotNull { index ->
-            apps.optJSONObject(index)?.optJSONObject("info")?.optString("package_name")?.takeIf { it.isNotBlank() }
-        }.toSet()
-    }.getOrDefault(emptySet()).also { privileged = it }
+        Browsers.isBrowser(packageName) || packageName in TrustedBrowsers.names(context)
 
     /** Encodes time, login and app so [fromHistory] can link it; null where nothing would be linked. */
     fun datasetId(context: Context, form: Form, item: Item): String? {
-        if (item.kind != "login" || !linkable(context, form.packageName, form.pages.firstOrNull())) return null
+        // A code is linked too, so it isn't offered by name elsewhere.
+        if ((item.kind != "login" && !item.hasTotp) || !linkable(context, form.packageName, form.pages.firstOrNull())) return null
         return listOf(PREFIX, System.currentTimeMillis().toString(), item.id, form.packageName).joinToString("|")
     }
 

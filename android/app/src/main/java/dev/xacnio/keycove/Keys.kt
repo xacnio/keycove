@@ -168,6 +168,10 @@ object Keys {
         null
     }
 
+    /** Sealed for [vaultId], and no finger or face was added since. */
+    fun biometricUsable(vaultId: String?): Boolean =
+        hasBiometric(vaultId) && runCatching { opener() != null }.getOrDefault(true)
+
     /** Null when the fingerprints changed since sealing. */
     fun biometricOpener(): Cipher? {
         if (!prefs().contains("biometric_sealed")) return null

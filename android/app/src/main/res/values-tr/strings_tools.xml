@@ -82,7 +82,7 @@
     <string name="tools_section_fingerprint_prompt">Korumalı bölümü aç</string>
     <string name="tools_section_use_password">Bölüm parolasını kullan</string>
     <string name="tools_section_fingerprint_lockout">Çok fazla deneme. Bölüm parolanla aç.</string>
-    <string name="tools_section_fingerprint_changed">Bu telefondaki parmak izleri değişmiş. Bölüm parolanla aç; parmak iziyle açma kendiliğinden geri gelir.</string>
+    <string name="tools_section_fingerprint_changed">Bu telefondaki parmak izleri değişmiş. Yeniden açana kadar bu bölümde parmak iziyle açma kapalı.</string>
     <string name="tools_section_unlocked_toast">Korumalı bölüm açıldı</string>
     <string name="tools_section_locked_toast">Korumalı bölüm kilitlendi</string>
     <string name="tools_section_open_title">Kilidi açık</string>
@@ -110,6 +110,7 @@
     <string name="tools_section_change">Parolayı değiştir</string>
     <string name="tools_section_saving">Kaydediliyor…</string>
     <string name="tools_section_changed">Bölüm parolası değiştirildi.</string>
+    <string name="tools_section_change_note">Eski parolayı başkası öğrendiyse bilgisayardaki Keycove’dan anahtarlarını da yenile: kasanın daha önce alınmış bir kopyası hâlâ onunla açılır.</string>
     <string name="tools_section_remove">Bölümü kaldır</string>
     <string name="tools_section_remove_title">Korumalı bölüm kaldırılsın mı?</string>
     <plurals name="tools_section_remove_text">

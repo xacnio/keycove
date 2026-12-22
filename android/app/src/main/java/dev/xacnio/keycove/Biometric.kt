@@ -15,8 +15,14 @@ import uniffi.keycove_mobile.unlockWithKey
 import uniffi.keycove_mobile.vaultId
 import uniffi.keycove_mobile.vaultKey
 import javax.crypto.Cipher
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
-/** Fingerprint/face unlock, per profile. On by default where a strong biometric exists. */
+/**
+ * Fingerprint/face unlock, per profile. On by default where a strong biometric exists. The vault key
+ * is sealed only right after the master password was given: anyone who knows the phone's PIN can add
+ * a finger, which must not be enough to open the vault.
+ */
 object Biometric {
     private const val ENABLED = "biometric_unlock_enabled"
 
@@ -25,27 +31,45 @@ object Biometric {
 
     val enabled: Boolean get() = Profiles.vaultPrefs().getBoolean(ENABLED, true)
 
-    /** Off deletes the sealed vault key and its Keystore pair; on seals now if the vault is open. */
+    private val _asking = MutableStateFlow(false)
+    /** Nothing sealed for the fingerprints and faces now on the phone: ask before accepting them. */
+    val asking: StateFlow<Boolean> = _asking
+
+    /** Off deletes the sealed vault key and its Keystore pair. On only after the master password. */
     fun setEnabled(context: Context, on: Boolean) {
         Profiles.vaultPrefs().edit().putBoolean(ENABLED, on).apply()
-        if (on) enroll(context) else Keys.clearBiometric()
+        _asking.value = false
+        if (on) seal(context) else Keys.clearBiometric()
+    }
+
+    /** The vault was just opened with its master password, or made ([fresh]). */
+    fun passwordGiven(context: Context, fresh: Boolean = false) {
+        if (StoreDemo.active || !enabled || !isUnlocked() || !available(context)) return
+        when {
+            Keys.biometricUsable(vaultId()) -> {}
+            fresh -> seal(context)
+            else -> _asking.value = true
+        }
+    }
+
+    fun locked() {
+        _asking.value = false
     }
 
     fun canUnlock(context: Context): Boolean = enabled && available(context) && Keys.hasBiometric(vaultId())
 
-    fun enroll(context: Context) {
+    private fun seal(context: Context) {
         if (!enabled || !isUnlocked() || !available(context)) return
         val id = vaultId() ?: return
-        if (Keys.hasBiometric(id)) return
         Thread {
             try {
-                if (enabled && isUnlocked() && !Keys.hasBiometric(id)) {
+                if (enabled && isUnlocked()) {
                     Keys.sealBiometric(vaultKey(), id)
                     // Switched off while sealing: nothing may stay behind.
                     if (!enabled) Keys.clearBiometric()
                 }
             } catch (_: Exception) {
-                // Next unlock retries.
+                // The next master password asks again.
             }
         }.start()
     }

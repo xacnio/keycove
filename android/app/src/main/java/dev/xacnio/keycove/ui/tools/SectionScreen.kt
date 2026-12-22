@@ -90,7 +90,7 @@ private fun Context.fragmentActivity(): FragmentActivity? {
     return null
 }
 
-/** Seals the section key for biometrics when wanted and supported. */
+/** Seals the section key for biometrics. Only after the master password, or for the same fingers. */
 private fun armFingerprint(context: Context) {
     if (!SectionLock.wanted || !Biometric.available(context)) return
     val id = vaultId() ?: return
@@ -131,15 +131,13 @@ fun SectionScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
     val lockedToast = stringResource(R.string.tools_section_locked_toast)
     val fingerprintChanged = stringResource(R.string.tools_section_fingerprint_changed)
 
-    suspend fun opened() {
-        try {
-            Session.work { armFingerprint(context) }
-        } catch (_: Exception) {
-            // Stays on the password; the next unlock retries.
-        }
-        SectionLock.touch()
+    fun opened() {
+        // Fingers or faces added since turn it off; it isn't sealed for them unasked.
+        val changed = SectionLock.wanted && SectionLock.opener() == null
+        if (changed) SectionLock.wanted = false
+        SectionLock.opened()
         Session.reload(quiet = true)
-        message = null
+        message = if (changed) fingerprintChanged to false else null
         toast(unlocked)
         refreshes++
     }
@@ -183,10 +181,10 @@ fun SectionScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
                     Session.work { unlockSectionWithKey(SectionLock.open(ready)) }
                     opened()
                 } catch (failed: KeycoveException) {
-                    SectionLock.clear()
+                    SectionLock.wanted = false
                     message = failed.message.orEmpty() to false
                 } catch (_: Exception) {
-                    SectionLock.clear()
+                    SectionLock.wanted = false
                     message = fingerprintChanged to false
                 } finally {
                     busy = false
@@ -217,7 +215,7 @@ fun SectionScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
                             createSection(password.toByteArray(), confirm.toByteArray(), Keys.secretKey().orEmpty()).toInt()
                         }
                         done()
-                        SectionLock.touch()
+                        SectionLock.opened()
                         Session.reload()
                         val text = context.resources.getQuantityString(R.plurals.tools_section_created, moved, moved)
                         message = text to true
@@ -283,11 +281,11 @@ fun SectionScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
                         try {
                             Session.work {
                                 changeSectionPassword(password.toByteArray(), confirm.toByteArray(), Keys.secretKey().orEmpty())
-                                // Forget the old sealed key; seal a new one if biometric unlock is on.
-                                SectionLock.clear()
+                                // Seal the new key for the same fingers.
                                 try {
-                                    armFingerprint(context)
+                                    if (SectionLock.wanted && SectionLock.opener() != null) armFingerprint(context) else SectionLock.wanted = false
                                 } catch (_: Exception) {
+                                    SectionLock.wanted = false
                                 }
                             }
                             done()
@@ -461,6 +459,14 @@ private fun OpenSection(
     var confirmRemove by remember { mutableStateOf(false) }
     var minutes by remember { mutableIntStateOf(SectionLock.minutes) }
     var fingerprint by remember { mutableStateOf(SectionLock.wanted) }
+    var askingPassword by remember { mutableStateOf(false) }
+    if (askingPassword) {
+        dev.xacnio.keycove.ui.settings.BiometricPasswordDialog(onDismiss = { askingPassword = false }) {
+            askingPassword = false
+            fingerprint = true
+            onFingerprint(true)
+        }
+    }
 
     if (confirmRemove) {
         AlertDialog(
@@ -547,8 +553,12 @@ private fun OpenSection(
                 stringResource(R.string.tools_section_fingerprint),
                 fingerprint,
                 { on ->
-                    fingerprint = on
-                    onFingerprint(on)
+                    if (on) {
+                        askingPassword = true
+                    } else {
+                        fingerprint = false
+                        onFingerprint(false)
+                    }
                 },
                 hint = stringResource(R.string.tools_section_fingerprint_hint),
                 enabled = !busy,
@@ -558,6 +568,7 @@ private fun OpenSection(
 
     SectionLabel(stringResource(R.string.tools_section_change_title))
     PasswordPair(busy, stringResource(R.string.tools_section_change), stringResource(R.string.tools_section_saving), onChange, onError)
+    Text(stringResource(R.string.tools_section_change_note), color = Palette.Mute, style = MaterialTheme.typography.bodySmall)
 
     Spacer(Modifier.height(4.dp))
     SecondaryButton(

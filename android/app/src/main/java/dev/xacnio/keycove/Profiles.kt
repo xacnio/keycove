@@ -15,6 +15,7 @@ import uniffi.keycove_mobile.activeProfile
 import uniffi.keycove_mobile.addProfile
 import uniffi.keycove_mobile.beginProfileSetup
 import uniffi.keycove_mobile.cancelProfileSetup
+import uniffi.keycove_mobile.isUnlocked
 import uniffi.keycove_mobile.noteProfileVault
 import uniffi.keycove_mobile.profileSetupBack
 import uniffi.keycove_mobile.removeProfile
@@ -114,6 +115,8 @@ object Profiles {
         Session.lock()
         CloudSync.afterPending {
             val error = try {
+                // Unlocked again while the sync thread finished?
+                if (isUnlocked()) Session.lock()
                 val next = switchProfile(root, id)
                 uniffi.keycove_mobile.start(next.folder, Locale.getDefault().language)
                 read()
@@ -147,6 +150,7 @@ object Profiles {
         Session.lock()
         CloudSync.afterPending {
             val error = try {
+                if (isUnlocked()) Session.lock()
                 val cancelled = cancelProfileSetup(root, hasVault)
                 uniffi.keycove_mobile.start(cancelled.open.folder, Locale.getDefault().language)
                 read()

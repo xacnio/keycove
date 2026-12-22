@@ -3,6 +3,7 @@
 
 package dev.xacnio.keycove
 
+import android.app.Activity
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -11,6 +12,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.drawable.Icon
 import android.os.Build
+import android.os.Bundle
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.widget.Toast
@@ -20,6 +22,19 @@ import androidx.core.graphics.drawable.IconCompat
 import dev.xacnio.keycove.ui.Toaster
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+
+/**
+ * Where shortcuts and our own notifications land. Not exported, unlike [MainActivity]: another app
+ * can't lock the vault, switch profiles or open a screen with it.
+ */
+class ShortcutActivity : Activity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        Shortcuts.handle(this, intent)
+        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+        finish()
+    }
+}
 
 /** Launcher shortcuts. A profile's shortcut switches and always shows its unlock screen. */
 object Shortcuts {
@@ -96,11 +111,11 @@ object Shortcuts {
             .setShortLabel(label)
             .setIcon(icon)
             .setIntent(
-                Intent(context, MainActivity::class.java)
-                    .setAction(ACTION)
-                    .putExtra(EXTRA, route)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                intent(context, route),
             )
+
+    fun intent(context: Context, route: String): Intent =
+        Intent(context, ShortcutActivity::class.java).setAction(ACTION).putExtra(EXTRA, route).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
     private fun dot(color: UInt, size: Int): Bitmap {
         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)

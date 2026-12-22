@@ -3,6 +3,8 @@
 
 package dev.xacnio.keycove.ui
 
+import uniffi.keycove_mobile.lastChangeAt
+import android.widget.Toast
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
@@ -78,6 +80,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.xacnio.keycove.Keys
 import dev.xacnio.keycove.AppIcons
+import dev.xacnio.keycove.Biometric
 import dev.xacnio.keycove.R
 import dev.xacnio.keycove.Session
 import kotlinx.coroutines.launch
@@ -259,6 +262,7 @@ private fun WelcomeScreen(onCreate: () -> Unit, onRestore: () -> Unit) {
 
 @Composable
 private fun CreateScreen(onBack: () -> Unit, onCreated: (String?) -> Unit) {
+    val context = LocalContext.current
     var password by remember { mutableStateOf("") }
     var again by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -280,10 +284,12 @@ private fun CreateScreen(onBack: () -> Unit, onCreated: (String?) -> Unit) {
                 try {
                     if (passwordOnly) {
                         Session.work { createVaultPasswordOnly(password.toByteArray()) }
+                        Biometric.passwordGiven(context, fresh = true)
                         onCreated(null)
                     } else {
                         val key = Session.work { createVault(password.toByteArray()) }
                         Keys.saveSecretKey(key)
+                        Biometric.passwordGiven(context, fresh = true)
                         onCreated(key)
                     }
                 } catch (failed: KeycoveException) {
@@ -665,7 +671,13 @@ private fun RestoreScreen(onBack: () -> Unit) {
                     return@launch
                 }
                 if (usedKey) key?.let { Keys.saveSecretKey(it) }
+                Biometric.passwordGiven(context, fresh = true)
                 source?.let { CloudSync.joined(it) }
+                // An old copy can't be told from the newest one here, so say how old it is.
+                lastChangeAt()?.let { at ->
+                    val date = java.text.DateFormat.getDateInstance().format(java.util.Date(at))
+                    Toast.makeText(context.applicationContext, context.getString(R.string.restore_newest_change, date), Toast.LENGTH_LONG).show()
+                }
                 Onboarding.setupFinished()
                 Session.refresh()
             } catch (failed: KeycoveException) {
@@ -864,6 +876,7 @@ fun UnlockScreen(
     /** Inside a [BottomSheet]: no backdrop or status bar inset. */
     compact: Boolean = false,
 ) {
+    val context = LocalContext.current
     var password by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -886,6 +899,7 @@ fun UnlockScreen(
                     else unlockPasswordOnly(password.toByteArray())
                 }
                 password = ""
+                Biometric.passwordGiven(context)
                 onUnlocked()
             } catch (failed: KeycoveException) {
                 error = failed.message

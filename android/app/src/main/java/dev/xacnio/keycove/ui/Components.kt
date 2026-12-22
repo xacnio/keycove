@@ -3,6 +3,10 @@
 
 package dev.xacnio.keycove.ui
 
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.runtime.CompositionLocalProvider
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -157,6 +161,7 @@ fun KcField(
     actions: @Composable (() -> Unit)? = null,
 ) {
     var shown by rememberSaveable { mutableStateOf(false) }
+    SecretCopies(secret) {
     // Glass pane behind the outline, below the floating label's room; the error sits outside the pane.
     Column(modifier.fillMaxWidth()) {
     Box(Modifier.fillMaxWidth()) {
@@ -203,6 +208,20 @@ fun KcField(
         Text(error, color = Palette.Danger, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 16.dp, top = 4.dp))
     }
     }
+    }
+}
+
+/** With [secret], what the text menu copies in [content] is marked and cleared like the copy buttons' text. */
+@Composable
+fun SecretCopies(secret: Boolean = true, content: @Composable () -> Unit) {
+    val system = LocalClipboardManager.current
+    val context = LocalContext.current
+    val marking = remember(system, context) {
+        object : androidx.compose.ui.platform.ClipboardManager by system {
+            override fun setText(annotatedString: AnnotatedString) = Clipboard.copy(context, "Text", annotatedString.text, secret = true)
+        }
+    }
+    CompositionLocalProvider(LocalClipboardManager provides if (secret) marking else system, content = content)
 }
 
 @Composable
@@ -330,6 +349,12 @@ object Clipboard {
     private val handler = Handler(Looper.getMainLooper())
     private var clear: Runnable? = null
 
+    /** A secret was copied and its history entry not pushed out yet; a later copy doesn't cancel that. */
+    private var historyOwed = false
+
+    /** What [clear] would do, for [clearPending]. */
+    private var pendingWipe: (() -> Unit)? = null
+
     private const val TOKEN = "dev.xacnio.keycove.clip_token"
     private const val EXTRA_TOKEN = "token"
     private const val EXTRA_STAMP = "stamp"
@@ -351,20 +376,35 @@ object Clipboard {
                 putString(TOKEN, token)
             }
         }
+        if (clear != null || flushing != null) historyOwed = true
         cancel(app)
         manager.setPrimaryClip(clip)
         val seconds = dev.xacnio.keycove.Session.clipboardSeconds
         if (token != null) {
             // 0 when it can't be read from here.
             val stamp = description(manager)?.timestamp ?: 0L
+            historyOwed = true
             val task = Runnable {
                 clear = null
+                pendingWipe = null
                 cancelAlarm(app)
                 wipe(app, token, stamp, label)
             }
             clear = task
+            pendingWipe = { wipe(app, token, stamp, label) }
             handler.postDelayed(task, seconds * 1000L)
             scheduleAlarm(app, token, stamp, label, seconds * 1000L + ALARM_SLACK_MS)
+        } else if (historyOwed) {
+            // Pushes the secret copied before out of the history, then puts this text back.
+            val stamp = description(manager)?.timestamp ?: 0L
+            val task = Runnable {
+                clear = null
+                val current = description(manager)
+                val entries = dev.xacnio.keycove.Session.clipboardHistoryEntries
+                if (entries > 0 && stamp != 0L && current?.timestamp == stamp) flush(app, manager, entries, putBack = clip) {}
+            }
+            clear = task
+            handler.postDelayed(task, seconds * 1000L)
         }
         // Android 13+ shows its own copy confirmation; the app only adds one for secrets in-app.
         when {
@@ -374,11 +414,22 @@ object Clipboard {
         }
     }
 
+    /** The vault locks: a copied secret goes now, not when its time is up. */
+    fun clearPending(context: Context) {
+        val wipe = pendingWipe ?: return
+        clear?.let(handler::removeCallbacks)
+        clear = null
+        pendingWipe = null
+        cancelAlarm(context.applicationContext)
+        wipe()
+    }
+
     /** May run in a new process. */
     internal fun alarm(context: Context, intent: Intent, done: () -> Unit = {}) {
         val token = intent.getStringExtra(EXTRA_TOKEN) ?: return done()
         clear?.let(handler::removeCallbacks)
         clear = null
+        pendingWipe = null
         wipe(context.applicationContext, token, intent.getLongExtra(EXTRA_STAMP, 0L), intent.getStringExtra(EXTRA_LABEL).orEmpty(), done)
     }
 
@@ -391,9 +442,10 @@ object Clipboard {
     /**
      * Evicts the secret from keyboard histories (Samsung keeps even sensitive copies, and apps can't
      * delete them) with [entries] slightly different blanks, then clears. The blanks are not marked
-     * sensitive, so they are kept. Stops if something else is copied meanwhile.
+     * sensitive, so they are kept. Stops if something else is copied meanwhile. [putBack]: a later
+     * copy of ours that stays on the clipboard.
      */
-    private fun flush(app: Context, manager: ClipboardManager, entries: Int, done: () -> Unit) {
+    private fun flush(app: Context, manager: ClipboardManager, entries: Int, putBack: ClipData? = null, done: () -> Unit) {
         var step = 0
         val task = object : Runnable {
             override fun run() {
@@ -417,7 +469,10 @@ object Clipboard {
                     flushing = null
                     flushDone = null
                 }
-                if (clear) {
+                if (clear) historyOwed = false
+                if (clear && putBack != null) {
+                    runCatching { manager.setPrimaryClip(putBack) }
+                } else if (clear) {
                     try {
                         if (Build.VERSION.SDK_INT >= 28) manager.clearPrimaryClip() else manager.setPrimaryClip(ClipData.newPlainText("", ""))
                     } catch (_: RuntimeException) {
@@ -443,7 +498,8 @@ object Clipboard {
         }
         if (!ours) return done()
         val entries = dev.xacnio.keycove.Session.clipboardHistoryEntries
-        if (entries > 0) return flush(app, manager, entries, done)
+        if (entries > 0) return flush(app, manager, entries, done = done)
+        historyOwed = false
         try {
             if (Build.VERSION.SDK_INT >= 28) manager.clearPrimaryClip() else manager.setPrimaryClip(ClipData.newPlainText("", ""))
         } catch (_: RuntimeException) {
@@ -462,6 +518,7 @@ object Clipboard {
     private fun cancel(app: Context) {
         clear?.let(handler::removeCallbacks)
         clear = null
+        pendingWipe = null
         flushing?.let(handler::removeCallbacks)
         flushing = null
         flushDone?.invoke()

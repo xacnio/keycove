@@ -40,7 +40,9 @@ import dev.xacnio.keycove.R
 import dev.xacnio.keycove.Session
 import dev.xacnio.keycove.autofill.AppLinking
 import dev.xacnio.keycove.autofill.ExcludedApps
+import dev.xacnio.keycove.autofill.FillCheck
 import dev.xacnio.keycove.autofill.pageOf
+import dev.xacnio.keycove.autofill.placeName
 import dev.xacnio.keycove.autofill.placeOf
 import dev.xacnio.keycove.ui.Clipboard
 import uniffi.keycove_mobile.Item
@@ -48,7 +50,6 @@ import uniffi.keycove_mobile.KeycoveException
 import uniffi.keycove_mobile.credentials
 import uniffi.keycove_mobile.findLogins
 import android.text.InputType
-import uniffi.keycove_mobile.isUnlocked
 import uniffi.keycove_mobile.items
 import java.util.Locale
 import kotlin.math.abs
@@ -66,6 +67,8 @@ class KeycoveAccessibilityService : AccessibilityService() {
     }
     /** Uptime of the pending [check]; 0 when none. */
     private var checkAt = 0L
+    /** When the waiting check was first asked for. */
+    private var checkSince = 0L
     private var bubble: View? = null
     private var bubbleParams: WindowManager.LayoutParams? = null
     /** Removed once fully out; if shown again meanwhile it slides back in. */
@@ -95,16 +98,45 @@ class KeycoveAccessibilityService : AccessibilityService() {
         val packageName: String,
         /** `scheme://host` when the URL bar shows the scheme ([pageOf]). */
         val page: String?,
+        /** A web page in an app: whose it is can't be read. */
+        val webPage: Boolean = false,
+        /** The field is in a page embedded in the one shown. */
+        val nested: Boolean = false,
     ) {
         val place: String? get() = page?.let { placeOf(it) }
+
+        /** Whether what was chosen for this place may go to [now]. */
+        fun still(now: Target): Boolean {
+            val samePage = now.page == page ||
+                (page != null && now.page?.startsWith("https://") == true && placeOf(now.page) == placeOf(page))
+            return now.packageName == packageName && samePage && (webPage || !now.webPage) && (nested || !now.nested)
+        }
+
+        fun into(intent: Intent): Intent = intent
+            .putExtra("package", packageName)
+            .putExtra("page", page)
+            .putExtra("web_page", webPage)
+            .putExtra("nested", nested)
+
+        companion object {
+            fun of(intent: Intent) = Target(
+                intent.getStringExtra("package").orEmpty(),
+                intent.getStringExtra("page"),
+                intent.getBooleanExtra("web_page", false),
+                intent.getBooleanExtra("nested", false),
+            )
+        }
     }
 
-    private enum class Want { Username, Password, Code }
+    enum class Want { Username, Password, Code }
 
     private class Pick(val target: Target, val itemId: String, val at: Long)
 
-    /** [copyUnfilled]: if no field can take it, the password goes to the clipboard. */
-    private class Pending(val target: Target, val itemId: String, val at: Long, val copyUnfilled: Boolean = false)
+    /**
+     * [copyUnfilled]: if no field can take it, the password goes to the clipboard. [want]: only this,
+     * into the focused field; null fills the form.
+     */
+    private class Pending(val target: Target, val itemId: String, val at: Long, val copyUnfilled: Boolean, val want: Want?)
 
     /** The vault was unlocked in [PickerActivity]: reopen the list by the form. */
     private class Reopen(val target: Target, val at: Long)
@@ -148,8 +180,10 @@ class KeycoveAccessibilityService : AccessibilityService() {
         val now = SystemClock.uptimeMillis()
         // A window change doesn't postpone a field's quick check (keyboard right after focus).
         if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED && checkAt > now) return
+        // Nor does a page that changes all the time hold the check off for good.
+        if (checkAt <= now) checkSince = now
         handler.removeCallbacks(check)
-        checkAt = now + delay
+        checkAt = minOf(now + delay, maxOf(checkSince + 1_000L, now))
         handler.postAtTime(check, checkAt)
     }
 
@@ -170,13 +204,11 @@ class KeycoveAccessibilityService : AccessibilityService() {
             return
         }
         pending?.let { waiting ->
-            if (SystemClock.elapsedRealtime() - waiting.at > 20_000) {
-                pending = null
-            } else if (waiting.target.packageName == app) {
-                pending = null
-                fill(root, waiting.target, waiting.itemId, waiting.copyUnfilled)
+            if (waiting.target.packageName == app) {
+                resume(root, app, waiting)
                 return
             }
+            if (SystemClock.elapsedRealtime() - waiting.at > 20_000) pending = null
         }
         if (!Features.bubble) {
             hideBubble()
@@ -197,29 +229,22 @@ class KeycoveAccessibilityService : AccessibilityService() {
             hideBubble()
             return
         }
-        val urlBarIds = Browsers.urlBars[app]
-        val urlBar = urlBarIds?.firstNotNullOfOrNull { id -> root.findAccessibilityNodeInfosByViewId("$app:id/$id").firstOrNull() }
-        if (urlBar != null && (urlBar == focused || focused.viewIdResourceName?.let { name -> urlBarIds.any { name.endsWith(":id/$it") } } == true)) {
+        val urlBar = addressBar(root, app)
+        if (urlBar != null && (urlBar == focused || focused.viewIdResourceName?.let { name -> Browsers.urlBars[app].orEmpty().any { name.endsWith(":id/$it") } } == true)) {
             // Typing an address, not a form.
             hideBubble()
             return
         }
-        var page = urlBar?.text?.toString()?.let(::pageOf)
-        if (Browsers.isBrowser(app) && page == null) {
+        val at = placeIn(root, app, focused)
+        if (Browsers.isBrowser(app) && at.page == null) {
             hideBubble()
             return
-        }
-        // In-app WebView: read the host from the app's toolbar, never the page (a link would be the wrong
-        // site). Autofill gets this through webDomain instead.
-        if (page == null && !Browsers.isBrowser(app) && inWebView(focused)) {
-            page = chromeHost(root)
         }
         if (Features.bubbleOnlyLogins && !isLoginField(root, focused)) {
             hideBubble()
             return
         }
-        debug { "show for $app $page" }
-        val at = Target(app, page)
+        debug { "show for $at" }
         if (target != at) {
             hideList()
             hideMenu()
@@ -265,7 +290,7 @@ class KeycoveAccessibilityService : AccessibilityService() {
 
     /** Codes only for a code field; null while locked. Cached until items change or a minute passes. */
     private fun countFor(at: Target, codes: Boolean): Int? {
-        if (!isUnlocked()) return null
+        if (!Session.open()) return null
         val revision = Session.revision.value
         val now = SystemClock.elapsedRealtime()
         counted?.let { if (it.target == at && it.codes == codes && it.revision == revision && now - it.at < 60_000) return it.count }
@@ -294,38 +319,41 @@ class KeycoveAccessibilityService : AccessibilityService() {
         return !multiLine && looksLikeUsername(focused)
     }
 
-    private fun inWebView(node: AccessibilityNodeInfo?): Boolean {
+    private fun addressBar(root: AccessibilityNodeInfo, app: String): AccessibilityNodeInfo? =
+        Browsers.urlBars[app]?.firstNotNullOfOrNull { id -> root.findAccessibilityNodeInfosByViewId("$app:id/$id").firstOrNull() }
+
+    /**
+     * The web documents around [node], innermost first. A web view and the page in it both say
+     * "WebView" and count as one; an embedded page has other nodes in between.
+     */
+    private fun documentsAround(node: AccessibilityNodeInfo?): List<AccessibilityNodeInfo> {
+        val found = mutableListOf<AccessibilityNodeInfo>()
         var current = node
+        var inside = false
         var depth = 0
-        while (current != null && depth < 50) {
-            if (current.className?.contains("WebView") == true) return true
+        while (current != null && depth < 200) {
+            val web = current.className?.contains("WebView") == true
+            if (web && !inside) found += current
+            inside = web
             current = current.parent
             depth++
         }
-        return false
+        return found
     }
 
     /**
-     * A non-editable bare-domain label in the app's chrome around a WebView. Titles with spaces fail
-     * [pageOf], so page headings and links aren't mistaken for it.
+     * Where [field] is. Only a browser's address bar names a page: a label in an app that looks like
+     * an address can say anything.
      */
-    private fun chromeHost(root: AccessibilityNodeInfo): String? {
-        val queue = ArrayDeque<AccessibilityNodeInfo>()
-        queue.add(root)
-        var visited = 0
-        while (queue.isNotEmpty() && visited < 1500) {
-            val node = queue.removeFirst()
-            visited++
-            if (node.className?.contains("WebView") == true) continue
-            if (!node.isEditable && node.isVisibleToUser) {
-                listOfNotNull(node.text?.toString(), node.contentDescription?.toString())
-                    .firstNotNullOfOrNull(::pageOf)
-                    ?.let { return it }
-            }
-            for (index in 0 until node.childCount) node.getChild(index)?.let(queue::add)
-        }
-        return null
+    private fun placeIn(root: AccessibilityNodeInfo, app: String, field: AccessibilityNodeInfo?): Target {
+        val page = addressBar(root, app)?.text?.toString()?.let(::pageOf)
+        val documents = documentsAround(field)
+        return Target(app, page, webPage = page == null && documents.isNotEmpty(), nested = documents.size > 1)
     }
+
+    /** The field a fill goes by. */
+    private fun mainField(root: AccessibilityNodeInfo): AccessibilityNodeInfo? =
+        focusedField(root) ?: editables(root).let { fields -> fields.firstOrNull { it.isPassword } ?: fields.firstOrNull() }
 
     /** By input type, or hint/id/label. */
     private fun looksLikeUsername(node: AccessibilityNodeInfo): Boolean {
@@ -363,15 +391,39 @@ class KeycoveAccessibilityService : AccessibilityService() {
             return
         }
         if (ignored(app)) return
-        val page = Browsers.urlBars[app]
-            ?.firstNotNullOfOrNull { id -> root.findAccessibilityNodeInfosByViewId("$app:id/$id").firstOrNull() }
-            ?.text?.toString()?.let(::pageOf)
-        // A browser whose address can't be read right now keeps the last site.
-        val kept = front?.takeIf { it.packageName == app && page == null && Browsers.isBrowser(app) }
-        front = kept ?: Target(app, page)
+        val now = placeIn(root, app, mainField(root))
+        // A browser whose address can't be read right now keeps the last site; it's read again to fill.
+        val kept = front?.takeIf { it.packageName == app && now.page == null && Browsers.isBrowser(app) }
+        front = kept ?: now
+    }
+
+    /** Back at the app: fills only if it still shows the place the login was chosen for. */
+    private fun resume(root: AccessibilityNodeInfo, app: String, waiting: Pending) {
+        val main = mainField(root)
+        val now = placeIn(root, app, main)
+        if (now.page == null && waiting.target.page != null) {
+            if (SystemClock.elapsedRealtime() - waiting.at < 10_000) {
+                handler.removeCallbacks(check)
+                checkAt = SystemClock.uptimeMillis() + 400
+                handler.postAtTime(check, checkAt)
+            } else {
+                pending = null
+                Toast.makeText(this, R.string.could_not_fill, Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
+        pending = null
+        if (SystemClock.elapsedRealtime() - waiting.at > 20_000) return
+        if (!waiting.target.still(now)) {
+            hideBubble()
+            Toast.makeText(this, R.string.fill_page_changed, Toast.LENGTH_LONG).show()
+            return
+        }
+        if (waiting.want != null) type(waiting.itemId, waiting.want, main, now) else fill(root, now, waiting.itemId, waiting.copyUnfilled)
     }
 
     private fun fill(root: AccessibilityNodeInfo, at: Target, itemId: String, copyUnfilled: Boolean = false) {
+        if (!Session.open()) return
         val login = try {
             credentials(itemId, true)
         } catch (failed: KeycoveException) {
@@ -379,8 +431,10 @@ class KeycoveAccessibilityService : AccessibilityService() {
             return
         }
         Session.touch()
-        val fields = editables(root)
         val focused = focusedField(root)
+        // Only the page the main field is in: a frame beside it may be someone else's.
+        val page = documentsAround(mainField(root)).firstOrNull()
+        val fields = editables(root).filter { documentsAround(it).firstOrNull() == page }
         val password = fields.firstOrNull { it.isPassword }
         val username = when {
             focused != null && !focused.isPassword -> focused
@@ -394,7 +448,7 @@ class KeycoveAccessibilityService : AccessibilityService() {
             // Unplaced field: password if it is one, else username.
             filled = setText(focused, if (focused.isPassword) login.password else login.username)
         }
-        if (filled) AppLinking.remember(this, itemId, at.packageName, at.page)
+        if (filled) link(itemId, at)
         login.totp?.let {
             Clipboard.copy(this, "Code", it, secret = true)
             Toast.makeText(this, R.string.code_copied, Toast.LENGTH_SHORT).show()
@@ -407,6 +461,11 @@ class KeycoveAccessibilityService : AccessibilityService() {
             Toast.makeText(this, R.string.could_not_fill, Toast.LENGTH_SHORT).show()
         }
         hideBubble()
+    }
+
+    /** Never from a web page in an app: it isn't the app that asked. */
+    private fun link(itemId: String, at: Target) {
+        if (!at.webPage) AppLinking.remember(this, itemId, at.packageName, at.page)
     }
 
     private fun setText(node: AccessibilityNodeInfo, text: String): Boolean {
@@ -469,6 +528,7 @@ class KeycoveAccessibilityService : AccessibilityService() {
             return
         }
         val view = LayoutInflater.from(this).inflate(R.layout.bubble, null)
+        view.filterTouchesWhenObscured = true
         view.background = tabBackground()
         val density = resources.displayMetrics.density
         // Set the size on the window: an inflated root without a parent loses it.
@@ -669,10 +729,10 @@ class KeycoveAccessibilityService : AccessibilityService() {
             openAdd()
             return
         }
-        if (!isUnlocked()) {
+        if (!Session.open()) {
             hideBubble()
             quiet()
-            startActivity(PickerActivity.intent(this, at.packageName, at.page, unlockOnly = true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            startActivity(PickerActivity.intent(this, at, unlockOnly = true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             return
         }
         showList()
@@ -710,6 +770,7 @@ class KeycoveAccessibilityService : AccessibilityService() {
                 setStroke(dp(1), 0x2EFFFFFF)
             }
             elevation = dp(6).toFloat()
+            filterTouchesWhenObscured = true
             addView(label)
         }
         val tabHeight = dp(TAB_HEIGHT)
@@ -752,10 +813,10 @@ class KeycoveAccessibilityService : AccessibilityService() {
     /** Locked, [PickerActivity] unlocks first and then excludes the app. */
     private fun hideForApp(at: Target) {
         hideMenu()
-        if (!isUnlocked()) {
+        if (!Session.open()) {
             hideBubble()
             quiet()
-            startActivity(PickerActivity.intent(this, at.packageName, at.page, excludeBubble = true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            startActivity(PickerActivity.intent(this, at, excludeBubble = true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             return
         }
         if (ExcludedApps.exclude(at.packageName, ExcludedApps.Part.Bubble)) {
@@ -772,7 +833,7 @@ class KeycoveAccessibilityService : AccessibilityService() {
         val at = target ?: return
         hideBubble()
         quiet()
-        startActivity(PickerActivity.intent(this, at.packageName, at.page).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        startActivity(PickerActivity.intent(this, at).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     private fun openAdd() {
@@ -780,7 +841,7 @@ class KeycoveAccessibilityService : AccessibilityService() {
         val username = typedUsername()
         hideBubble()
         quiet()
-        startActivity(AddLoginActivity.intent(this, at.packageName, at.page, username).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        startActivity(AddLoginActivity.intent(this, at, username).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     /** Focused username field, else the one before the password. Never a password, code or hint. */
@@ -816,7 +877,7 @@ class KeycoveAccessibilityService : AccessibilityService() {
         val at = target ?: return
         val tab = bubbleParams ?: return
         val node = field ?: return
-        if (!isUnlocked()) return
+        if (!Session.open()) return
         hideList()
         Session.touch()
         val want = wantOf(node)
@@ -852,7 +913,7 @@ class KeycoveAccessibilityService : AccessibilityService() {
                 else -> R.string.edge_username
             },
         )
-        val place = at.place ?: dev.xacnio.keycove.autofill.appLabel(this, at.packageName)
+        val place = placeName(this, at.packageName, at.place)
         val builder = EdgeList(this)
         val tabHeight = builder.dp(TAB_HEIGHT)
         val view = builder.build(
@@ -863,10 +924,15 @@ class KeycoveAccessibilityService : AccessibilityService() {
             addLabel = getString(R.string.edge_add_login, at.page?.let(::siteName) ?: place),
             onAdd = ::openAdd,
         )
+        view.filterTouchesWhenObscured = true
         view.measure(View.MeasureSpec.makeMeasureSpec(builder.width, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
         val height = view.measuredHeight
         val screen = screenHeight()
         val params = overlayParams(builder.width, WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH).apply {
+            // It names logins: kept out of screenshots like our screens. Not the tab, or no app could be captured.
+            if (!dev.xacnio.keycove.BuildConfig.DEBUG && !dev.xacnio.keycove.ScreenCapture.allowed) {
+                flags = flags or WindowManager.LayoutParams.FLAG_SECURE
+            }
             y = tab.y.coerceAtMost(screen - height - builder.dp(16)).coerceAtLeast(builder.dp(32))
         }
         view.setOnTouchListener { _, event ->
@@ -998,14 +1064,39 @@ class KeycoveAccessibilityService : AccessibilityService() {
     private fun pickItem(item: Item, want: Want) {
         val at = target ?: return
         hideList()
+        val question = FillCheck.question(this, item, at.packageName, at.page, want == Want.Code, at.webPage, at.nested)
+        // A page that can't be named asks each time, so a username alone goes without.
+        if (question != null && (want != Want.Username || (question.why != FillCheck.Why.WebPage && question.why != FillCheck.Why.Frame))) {
+            hideBubble()
+            quiet()
+            startActivity(PickerActivity.intent(this, at, itemId = item.id, want = want).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            return
+        }
+        // The page may have moved on while the list was open.
+        val root = rootInActiveWindow
+        // Only the kind of field the list was opened for: another one could show the password.
+        val node = (field?.takeIf { it.refresh() } ?: root?.let(::focusedField))?.takeIf { wantOf(it) == want }
+        if (root == null || node == null) {
+            Toast.makeText(this, R.string.could_not_fill, Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!at.still(placeIn(root, root.packageName?.toString().orEmpty(), node))) {
+            Toast.makeText(this, R.string.fill_page_changed, Toast.LENGTH_LONG).show()
+            return
+        }
+        type(item.id, want, node, at)
+    }
+
+    /** One value into one field. */
+    private fun type(itemId: String, want: Want, node: AccessibilityNodeInfo?, at: Target) {
+        if (!Session.open()) return
         val login = try {
-            credentials(item.id, true)
+            credentials(itemId, true)
         } catch (failed: KeycoveException) {
             Toast.makeText(this, failed.message, Toast.LENGTH_SHORT).show()
             return
         }
         Session.touch()
-        val node = field?.takeIf { it.refresh() } ?: rootInActiveWindow?.let(::focusedField)
         val value = when (want) {
             Want.Username -> login.username
             Want.Password -> login.password
@@ -1019,9 +1110,9 @@ class KeycoveAccessibilityService : AccessibilityService() {
             Toast.makeText(this, R.string.could_not_fill, Toast.LENGTH_SHORT).show()
             return
         }
-        val pick = Pick(at, item.id, SystemClock.elapsedRealtime())
+        val pick = Pick(at, itemId, SystemClock.elapsedRealtime())
         lastPick = pick
-        AppLinking.remember(this, item.id, at.packageName, at.page)
+        link(itemId, at)
         // Already offered for this field: the next password field gets it automatically.
         if (want != Want.Username) offered = pick
         if (want == Want.Password) {
@@ -1042,8 +1133,8 @@ class KeycoveAccessibilityService : AccessibilityService() {
         private const val TAB_WIDTH = 46
         private const val TAB_HEIGHT = 64
 
-        fun listWhenBack(packageName: String, page: String?) {
-            reopen = Reopen(Target(packageName, page), SystemClock.elapsedRealtime())
+        fun listWhenBack(target: Target) {
+            reopen = Reopen(target, SystemClock.elapsedRealtime())
         }
 
         fun loginAdded() {
@@ -1055,8 +1146,8 @@ class KeycoveAccessibilityService : AccessibilityService() {
         /** Null on the home screen or when the service is off. */
         fun inFront(): Target? = if (instance != null) front else null
 
-        fun fillWhenBack(packageName: String, page: String?, itemId: String, copyUnfilled: Boolean = false) {
-            pending = Pending(Target(packageName, page), itemId, SystemClock.elapsedRealtime(), copyUnfilled)
+        fun fillWhenBack(target: Target, itemId: String, copyUnfilled: Boolean = false, want: Want? = null) {
+            pending = Pending(target, itemId, SystemClock.elapsedRealtime(), copyUnfilled, want)
             instance?.let { service ->
                 service.handler.removeCallbacks(service.check)
                 service.checkAt = SystemClock.uptimeMillis() + 350

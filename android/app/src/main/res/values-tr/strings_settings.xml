@@ -93,7 +93,7 @@
     <string name="oss_group_vault">Kasa motoru (Rust)</string>
     <string name="oss_group_android">Android</string>
     <string name="oss_group_assets">Yazı tipleri ve veriler</string>
-    <!-- Sync providers (docs/sync.md). -->
+    <!-- Sync providers. -->
     <string name="cloud_provider_google">Google Drive</string>
     <string name="cloud_provider_icloud">iCloud</string>
     <string name="cloud_choose_title">Nerede eşitlensin</string>
@@ -108,6 +108,9 @@
     <string name="cloud_other_account_q">Başka bir %1$s hesabı</string>
     <string name="cloud_other_account_text">Bu kasanın daha önce eşitlendiği hesaptan farklı bir %1$s hesabına giriş yaptın. Hesap değiştirmek istemediysen biri sana bir giriş linki göndermiş olabilir: kullanma.</string>
     <string name="cloud_other_account_use">Bu hesabı kullan</string>
+    <string name="cloud_first_account_q">%1$s hesabına az önce sen mi girdin?</string>
+    <string name="cloud_first_account_text">%1$s girişe yanıt verdi ama hesabın kimin olduğunu söylemiyor. Yalnızca tarayıcıdaki girişi az önce kendin tamamladıysan devam et. Giriş sayfası hâlâ seni bekliyorsa biri sana bir giriş bağlantısı göndermiş olabilir: iptal et.</string>
+    <string name="cloud_first_account_use">Evet, bendim</string>
     <string name="cloud_switch_text">Bu telefon %1$s ile eşitlemeyi bırakır. Diğer cihazların da bunu görmeye devam etmesi için geçiş yapmalı.</string>
     <string name="cloud_switch">Geçiş yap</string>
     <string name="icloud_connect">iCloud’a bağlan</string>
@@ -149,7 +152,8 @@
     <!-- Watch (Wear OS) -->
     <string name="settings_watch">Saat</string>
     <string name="settings_watch_codes">Kodları saatte göster</string>
-    <string name="settings_watch_note">Eşlenmiş bir Wear OS saatte Keycove varsa tek kullanımlık kodlarınız orada da görünür. Kasa burada her açıldığında telefonla saat arasındaki şifreli bağlantı üzerinden gider. Kapatınca saatten silinir.</string>
+    <string name="settings_watch_note">Eşlenmiş bir Wear OS saatte Keycove varsa tek kullanımlık kodların orada da görünür. Kasa burada her açıldığında telefonla saat arasındaki şifreli bağlantı üzerinden gider. Kapatınca saatten silinir.</string>
+    <string name="settings_watch_removing">Bir saatteki kodlar henüz silinmedi. Saati telefona yaklaştır; bağlanır bağlanmaz Keycove onları siler.</string>
     <string name="theme">Tema</string>
     <string name="theme_dark">Koyu</string>
     <string name="theme_light">Açık</string>

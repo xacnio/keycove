@@ -67,11 +67,9 @@ class ShareActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         keycoveWindow()
         super.onCreate(savedInstanceState)
-        val text = listOfNotNull(
-            intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString(),
-            intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString(),
-        ).joinToString("\n")
-        val shared = SharedTarget.of(text)
+        // The subject is the page's own title: it can say anything, so it only counts without an address.
+        val shared = SharedTarget.of(intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty())
+            ?: SharedTarget.of(intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString().orEmpty())
         val place = shared?.page?.let(::placeOf) ?: shared?.packageName?.let { appLabel(this, it) }
         setContent {
             KeycoveTheme {
@@ -100,12 +98,7 @@ class ShareActivity : FragmentActivity() {
 
     /** Unlocks there first if the vault locked meanwhile. */
     private fun open(item: Item) {
-        startActivity(
-            Intent(this, MainActivity::class.java)
-                .setAction(Shortcuts.ACTION)
-                .putExtra(Shortcuts.EXTRA, "detail:${item.id}")
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
-        )
+        startActivity(Shortcuts.intent(this, "detail:${item.id}"))
         finish()
     }
 
@@ -196,7 +189,10 @@ class ShareActivity : FragmentActivity() {
     }
 }
 
-/** A Play Store link's package, else the first web address (bare hosts as https). */
+/**
+ * The shared web address (bare hosts as https), or the package when it is a Play Store link. With
+ * several addresses the last counts: browsers put the page's title first and the address after it.
+ */
 internal class SharedTarget private constructor(val page: String?, val packageName: String?) {
     companion object {
         private val PLAY_HOSTS = setOf("play.google.com", "market.android.com")
@@ -204,26 +200,26 @@ internal class SharedTarget private constructor(val page: String?, val packageNa
         fun of(text: String): SharedTarget? {
             if (text.isBlank()) return null
             val addresses = addresses(text)
-            // A store link names the app, not the store's site.
-            addresses.firstNotNullOfOrNull(::playPackage)?.let { return SharedTarget(null, it) }
             // Prefer an address written with a scheme over a word that looks like a domain.
-            val written = addresses.firstOrNull { it.contains("://") } ?: addresses.firstOrNull() ?: return null
+            val written = addresses.lastOrNull { it.contains("://") } ?: addresses.lastOrNull() ?: return null
+            // A store link names the app, not the store's site.
+            playPackage(written)?.let { return SharedTarget(null, it) }
             val page = pageOf(if (written.contains("://")) written else "https://$written") ?: return null
             return SharedTarget(page, null)
         }
 
         /** Only http and https keep their scheme. */
         private fun addresses(text: String): List<String> {
-            val found = mutableListOf<String>()
+            val found = mutableListOf<Pair<Int, String>>()
             // `market://` isn't a web address but still names an app.
-            Regex("""market://details\?\S+""").findAll(text).forEach { found += it.value }
+            Regex("""market://details\?\S+""").findAll(text).forEach { found += it.range.first to it.value }
             val matcher = Patterns.WEB_URL.matcher(text)
             while (matcher.find()) {
                 val address = matcher.group().trimEnd('.', ',', ';', ':', '!', '?', ')', ']', '"', '\'')
                 val scheme = address.substringBefore("://", "").lowercase()
-                if (scheme.isEmpty() || scheme == "http" || scheme == "https") found += address
+                if (scheme.isEmpty() || scheme == "http" || scheme == "https") found += matcher.start() to address
             }
-            return found
+            return found.sortedBy { it.first }.map { it.second }
         }
 
         /** `play.google.com/store/apps/details?id=…` or `market://details?id=…`. */

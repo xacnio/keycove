@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fill_ask_title">Fill it here?</string>
+    <string name="fill_ask_login">Login</string>
+    <string name="fill_ask_site">Site</string>
+    <string name="fill_ask_app">App</string>
+    <string name="fill_ask_why_app">This login isn’t linked to this app yet. Any app can choose a name like another’s. If this is the right app, Keycove links it and doesn’t ask again.</string>
+    <string name="fill_ask_why_claim">%1$s isn’t a browser Keycove knows, so the site above is only what the app says. Fill only if you trust this app with this login.</string>
+    <string name="fill_ask_why_web_page">This is a web page inside %1$s and Keycove can’t see its address. Fill only if you’re sure whose page it is.</string>
+    <string name="fill_ask_why_frame">The sign-in fields belong to another page shown inside this one, so they may not be the site’s own. Fill only if you expected this.</string>
+    <string name="fill_ask_why_code">This code has no address, only a name that looks like the site. If %1$s is the right site, Keycove saves it to the code and doesn’t ask again.</string>
+    <string name="fill_ask_why_scheme">The browser doesn’t show whether this page is encrypted (https). If the address bar warns that the page isn’t secure, don’t fill.</string>
+    <string name="fill_ask_yes">Yes, fill</string>
+    <string name="fill_page_changed">The page changed, so nothing was filled.</string>
+    <string name="touch_covered">Another app is covering Keycove, so the tap was ignored.</string>
+    <string name="biometric_ask_title">Keep using fingerprint unlock?</string>
+    <string name="biometric_ask_text">The fingerprints or faces on this phone changed. Everyone added can open your vault. If you didn’t add one, check your phone’s security settings first.</string>
+    <string name="biometric_ask_yes">Keep using it</string>
+    <string name="biometric_ask_no">Turn it off</string>
+    <string name="biometric_on_text">Everyone whose fingerprint or face is on this phone will be able to open the vault. Enter your master password to turn it on.</string>
+</resources>

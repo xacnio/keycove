@@ -5,11 +5,16 @@ package dev.xacnio.keycove
 
 import android.os.Bundle
 import android.view.WindowManager
+import android.os.Build
+import android.view.MotionEvent
+import android.view.Window
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -47,6 +52,7 @@ import dev.xacnio.keycove.ui.item.NewFilesScreen
 import dev.xacnio.keycove.ui.ItemDetailScreen
 import dev.xacnio.keycove.ui.KeycoveTheme
 import dev.xacnio.keycove.ui.NavTab
+import dev.xacnio.keycove.ui.BiometricQuestion
 import dev.xacnio.keycove.ui.OlderVaultDialog
 import dev.xacnio.keycove.ui.OnboardScreen
 import dev.xacnio.keycove.ui.Onboarding
@@ -74,6 +80,27 @@ fun FragmentActivity.keycoveWindow() {
     )
     if (!BuildConfig.DEBUG) window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
     ScreenCapture.attach(this)
+    refuseCoveredTouches()
+}
+
+/** Another app's window over ours could show something else than what the tap does. */
+private fun FragmentActivity.refuseCoveredTouches() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        window.setHideOverlayWindows(true)
+        return
+    }
+    val inner = window.callback ?: return
+    val covered = MotionEvent.FLAG_WINDOW_IS_OBSCURED or
+        (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED else 0)
+    window.callback = object : Window.Callback by inner {
+        override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+            if (event.flags and covered == 0) return inner.dispatchTouchEvent(event)
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                Toast.makeText(this@refuseCoveredTouches, R.string.touch_covered, Toast.LENGTH_LONG).show()
+            }
+            return true
+        }
+    }
 }
 
 class MainActivity : FragmentActivity() {
@@ -87,13 +114,12 @@ class MainActivity : FragmentActivity() {
         super.onCreate(if (storeLink != null) null else savedInstanceState)
         // Debug: `--es demo conflict` shows the vault conflict screen.
         if (BuildConfig.DEBUG && intent?.getStringExtra("demo") == "conflict") dev.xacnio.keycove.sync.CloudSync.demoConflict()
-        Shortcuts.handle(this, intent)
         setContent {
             KeycoveTheme {
                 dev.xacnio.keycove.ui.OverlayHost {
                     Root(this@MainActivity)
                     // Over every screen, the lock screen too: the permission and installer screens can lock the vault.
-                    dev.xacnio.keycove.ui.UpdateDialog()
+                    CompositionLocalProvider(dev.xacnio.keycove.ui.LocalOverLock provides true) { dev.xacnio.keycove.ui.UpdateDialog() }
                 }
             }
         }
@@ -105,9 +131,7 @@ class MainActivity : FragmentActivity() {
             setIntent(intent)
             StoreDemo.restart = true
             recreate()
-            return
         }
-        Shortcuts.handle(this, intent)
     }
 
     // A screen opened for a result (picker, sign-in) is not leaving the app.
@@ -133,6 +157,8 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onResume() {
+        // Whatever was opened for a result is over, also one that only paused this screen.
+        Session.awaitingResult = false
         super.onResume()
         Session.refresh()
     }
@@ -253,6 +279,7 @@ private fun Vault() {
     }
     VaultConflictDialog()
     OlderVaultDialog()
+    BiometricQuestion()
 }
 
 @Composable

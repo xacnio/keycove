@@ -101,9 +101,27 @@ private val glassEdge: Brush
  * a host (autofill, passkeys) get Material's own.
  */
 object Overlays {
-    internal val dialogs = mutableStateListOf<DialogEntry>()
-    internal val menus = mutableStateListOf<MenuEntry>()
+    /** One window's. A stopped screen's dialog must not show up in another. */
+    internal class Stack {
+        val dialogs = mutableStateListOf<DialogEntry>()
+        val menus = mutableStateListOf<MenuEntry>()
+    }
+
+    internal val stacks = mutableListOf<Stack>()
+
+    /** A stopped screen doesn't recompose, so what it shows of the vault goes from here. */
+    fun vaultLocked() {
+        stacks.forEach { stack ->
+            stack.dialogs.removeAll { !it.overLock }
+            stack.menus.clear()
+        }
+    }
 }
+
+/** For dialogs that don't show the vault and stay over the lock screen. */
+val LocalOverLock = staticCompositionLocalOf { false }
+
+private val LocalOverlays = staticCompositionLocalOf { Overlays.Stack() }
 
 /** Null outside an [OverlayHost]. */
 private val LocalOverlayView = staticCompositionLocalOf<View?> { null }
@@ -112,7 +130,7 @@ private val LocalOverlayView = staticCompositionLocalOf<View?> { null }
 @Composable
 private fun overlayHosted(): Boolean = LocalOverlayView.current.let { it != null && it === LocalView.current }
 
-internal class DialogEntry {
+internal class DialogEntry(val overLock: Boolean) {
     var onDismiss by mutableStateOf({})
     var properties by mutableStateOf(DialogProperties())
     var content by mutableStateOf<@Composable () -> Unit>({})
@@ -154,15 +172,17 @@ fun GlassAlertDialog(
         )
         return
     }
-    val entry = remember { DialogEntry() }
+    val overLock = LocalOverLock.current
+    val entry = remember { DialogEntry(overLock) }
+    val overlays = LocalOverlays.current
     SideEffect {
         entry.onDismiss = onDismissRequest
         entry.properties = properties
         entry.content = { DialogBody(icon, title, text, confirmButton, dismissButton) }
     }
     DisposableEffect(entry) {
-        Overlays.dialogs.add(entry)
-        onDispose { Overlays.dialogs.remove(entry) }
+        overlays.dialogs.add(entry)
+        onDispose { overlays.dialogs.remove(entry) }
     }
 }
 
@@ -233,6 +253,7 @@ fun GlassDropdownMenu(
         return
     }
     val entry = remember { MenuEntry() }
+    val overlays = LocalOverlays.current
     // Zero-size anchor layout, as Material's popup uses.
     Layout(
         content = {},
@@ -248,8 +269,8 @@ fun GlassDropdownMenu(
     }
     if (expanded) {
         DisposableEffect(entry) {
-            Overlays.menus.add(entry)
-            onDispose { Overlays.menus.remove(entry) }
+            overlays.menus.add(entry)
+            onDispose { overlays.menus.remove(entry) }
         }
     }
 }
@@ -415,6 +436,11 @@ fun OverlayHost(content: @Composable () -> Unit) {
         Toaster.hosts++
         onDispose { Toaster.hosts-- }
     }
+    val overlays = remember { Overlays.Stack() }
+    DisposableEffect(overlays) {
+        Overlays.stacks += overlays
+        onDispose { Overlays.stacks -= overlays }
+    }
     val haze = remember { HazeState() }
     val shown = Toaster.shown
     val visible = remember { MutableTransitionState(false) }
@@ -432,10 +458,10 @@ fun OverlayHost(content: @Composable () -> Unit) {
         if (Toaster.shown == shown) Toaster.shown = null
     }
     val live = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val floating = visible.currentState || visible.targetState || Overlays.dialogs.isNotEmpty() || Overlays.menus.isNotEmpty()
+    val floating = visible.currentState || visible.targetState || overlays.dialogs.isNotEmpty() || overlays.menus.isNotEmpty()
     val recording = live && floating
     val blur = if (live) haze else null
-    CompositionLocalProvider(LocalOverlayView provides LocalView.current) {
+    CompositionLocalProvider(LocalOverlayView provides LocalView.current, LocalOverlays provides overlays) {
         Box(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize().then(if (recording) Modifier.hazeSource(haze) else Modifier)) { content() }
             AnimatedVisibility(
@@ -458,8 +484,8 @@ fun OverlayHost(content: @Composable () -> Unit) {
                 GlassPill(text, blur)
             }
             // Only the topmost dialog is shown.
-            Overlays.dialogs.lastOrNull()?.let { entry -> key(entry) { DialogLayer(entry, blur) } }
-            Overlays.menus.lastOrNull()?.let { entry -> key(entry) { MenuLayer(entry, blur) } }
+            overlays.dialogs.lastOrNull()?.let { entry -> key(entry) { DialogLayer(entry, blur) } }
+            overlays.menus.lastOrNull()?.let { entry -> key(entry) { MenuLayer(entry, blur) } }
         }
     }
 }

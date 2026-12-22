@@ -11,6 +11,9 @@
     <string name="passkey_exists">Keycove already has a passkey for this account.</string>
     <string name="passkey_failed">Couldn’t use the passkey.</string>
     <string name="passkey_saved">Passkey saved for %1$s</string>
+    <string name="passkey_verify_title">Confirm it’s you</string>
+    <string name="passkey_verify_text">%1$s asks for a passkey. Enter your master password to use it.</string>
+    <string name="passkey_verify_action">Continue</string>
     <string name="otp_fill_title">Fill a one-time code</string>
     <string name="otp_unlock_to_fill">Unlock to fill a code for %1$s</string>
     <string name="otp_none">No one-time code saved for %1$s yet.</string>

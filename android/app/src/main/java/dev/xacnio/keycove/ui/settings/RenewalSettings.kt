@@ -61,7 +61,10 @@ internal fun openNotificationSettings(context: Context) {
 /** Android 13 notification permission request. The system prompt doesn't count as leaving the app. */
 @Composable
 fun rememberNotificationAsk(onAnswer: (Boolean) -> Unit = {}): () -> Unit {
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { onAnswer(it) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        Session.awaitingResult = false
+        onAnswer(it)
+    }
     return {
         Renewals.noteAsked()
         Session.awaitingResult = true

@@ -17,6 +17,7 @@ import uniffi.keycove_mobile.siteDomain
 
 class Form(
     val packageName: String,
+    /** Of the page or frame the fields are in, as the app says it ([TrustedBrowsers]). */
     val webDomain: String?,
     val usernameIds: List<AutofillId>,
     val passwordIds: List<AutofillId>,
@@ -26,14 +27,11 @@ class Form(
     val codeIds: List<AutofillId> = emptyList(),
     /** Android 9+. */
     val webScheme: String? = null,
-    /** Set when the fields are in a frame, not the top page. */
-    val framePage: String? = null,
 ) {
     /** `scheme://host` when known, so an http page isn't offered https logins. */
     val site: String? get() = pageOf(webScheme, webDomain)
 
-    /** Ranked together by the library (`find_logins_on`). */
-    val pages: List<String> get() = listOfNotNull(site, framePage).distinct()
+    val pages: List<String> get() = listOfNotNull(site)
 
     val allIds: List<AutofillId> get() = usernameIds + passwordIds + codeIds
     val isEmpty: Boolean get() = usernameIds.isEmpty() && passwordIds.isEmpty() && codeIds.isEmpty()
@@ -42,7 +40,7 @@ class Form(
     val isCodeOnly: Boolean get() = codeIds.isNotEmpty() && usernameIds.isEmpty() && passwordIds.isEmpty()
 
     fun withUsername(name: String): Form =
-        Form(packageName, webDomain, usernameIds, passwordIds, name, password, codeIds, webScheme, framePage)
+        Form(packageName, webDomain, usernameIds, passwordIds, name, password, codeIds, webScheme)
 
     /** First screen of a two-step sign-in; held for the password screen's save (`FLAG_DELAY_SAVE`). */
     val isUsernameOnly: Boolean get() = usernameIds.isNotEmpty() && passwordIds.isEmpty() && codeIds.isEmpty()
@@ -88,36 +86,42 @@ class Form(
 
 private enum class Kind { Username, Password, Code, Text }
 
-private class Field(val id: AutofillId, val kind: Kind, val value: String?, val frame: String? = null)
+/** A web document: the page, or a frame in it. */
+private class Page(val domain: String, val scheme: String?) {
+    val address = pageOf(scheme, domain)
+}
+
+private class Field(val id: AutofillId, val kind: Kind, val value: String?, val focused: Boolean, val page: Page?)
 
 private class Walker {
     var packageName = ""
-    private var webDomain: String? = null
-    private var webScheme: String? = null
-    private val fields = mutableListOf<Field>()
+    private val found = mutableListOf<Field>()
 
-    /** [frame]: page of the nearest web node above. */
-    fun visit(node: AssistStructure.ViewNode, frame: String? = null) {
-        var here = frame
+    /** [page]: of the nearest web node above. */
+    fun visit(node: AssistStructure.ViewNode, page: Page? = null) {
+        var here = page
         node.webDomain?.takeIf { it.isNotBlank() }?.let { domain ->
             val scheme = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) node.webScheme?.takeIf(String::isNotBlank) else null
-            if (webDomain == null) {
-                webDomain = domain
-                webScheme = scheme
-            }
-            here = pageOf(scheme, domain)
+            here = Page(domain, scheme)
         }
         val id = node.autofillId
         if (id != null && node.autofillType == View.AUTOFILL_TYPE_TEXT && node.visibility == View.VISIBLE && node.isEnabled) {
             kindOf(node)?.let { kind ->
                 val value = node.autofillValue?.takeIf { it.isText }?.textValue?.toString()
-                fields += Field(id, kind, value, here)
+                found += Field(id, kind, value, node.isFocused, here)
             }
         }
         for (index in 0 until node.childCount) visit(node.getChildAt(index), here)
     }
 
+    /**
+     * Only the fields of one page: a login belongs to one site, and a frame of another may sit right
+     * beside its form. The page of the focused field, else of the first password.
+     */
     fun form(): Form {
+        val main = found.firstOrNull { it.focused } ?: found.firstOrNull { it.kind == Kind.Password } ?: found.firstOrNull()
+        val page = main?.page
+        val fields = found.filter { it.page?.address == page?.address }
         val passwords = fields.filter { it.kind == Kind.Password }
         var usernames = fields.filter { it.kind == Kind.Username }
         if (usernames.isEmpty() && passwords.isNotEmpty()) {
@@ -127,15 +131,13 @@ private class Walker {
         }
         return Form(
             packageName = packageName,
-            webDomain = webDomain,
+            webDomain = page?.domain,
             usernameIds = usernames.map { it.id }.distinct(),
             passwordIds = passwords.map { it.id }.distinct(),
             username = usernames.firstNotNullOfOrNull { it.value?.takeIf(String::isNotBlank) },
             password = passwords.firstNotNullOfOrNull { it.value?.takeIf(String::isNotEmpty) },
             codeIds = fields.filter { it.kind == Kind.Code }.map { it.id }.distinct(),
-            webScheme = webScheme,
-            // Frame of the field filled first (password, else username, else code).
-            framePage = (passwords + usernames + fields.filter { it.kind == Kind.Code }).firstNotNullOfOrNull { it.frame },
+            webScheme = page?.scheme,
         )
     }
 

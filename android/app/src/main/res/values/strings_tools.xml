@@ -82,7 +82,7 @@
     <string name="tools_section_fingerprint_prompt">Unlock the protected section</string>
     <string name="tools_section_use_password">Use section password</string>
     <string name="tools_section_fingerprint_lockout">Too many tries. Unlock with your section password.</string>
-    <string name="tools_section_fingerprint_changed">Fingerprints changed on this phone. Unlock with your section password; fingerprint unlock comes back by itself.</string>
+    <string name="tools_section_fingerprint_changed">Fingerprints changed on this phone. Fingerprint unlock is off for this section until you turn it on again.</string>
     <string name="tools_section_unlocked_toast">Protected section unlocked</string>
     <string name="tools_section_locked_toast">Protected section locked</string>
     <string name="tools_section_open_title">Unlocked</string>
@@ -110,6 +110,7 @@
     <string name="tools_section_change">Change password</string>
     <string name="tools_section_saving">Saving…</string>
     <string name="tools_section_changed">Section password changed.</string>
+    <string name="tools_section_change_note">If someone else learned the old password, also renew your keys in Keycove on a computer: a copy of the vault made earlier still opens with it.</string>
     <string name="tools_section_remove">Remove section</string>
     <string name="tools_section_remove_title">Remove the protected section?</string>
     <plurals name="tools_section_remove_text">

@@ -4,6 +4,8 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- Keeps other apps' windows off Keycove's (Android 12+). -->
+    <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
     <!-- Renewal reminders, and re-arming their alarm after a reboot. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
@@ -17,7 +19,7 @@
         <!-- Other apps claiming the iCloud sign-in link (sync/CloudSync.kt). -->
         <intent>
             <action android:name="android.intent.action.VIEW" />
-            <data android:scheme="cloudkit-icloud.dev.xacnio.keycove" />
+            <data android:scheme="cloudkit-icloud.dev.xacnio.keycove" android:host="*" />
         </intent>
     </queries>
 
@@ -26,6 +28,7 @@
         android:localeConfig="@xml/locales_config"
         android:allowBackup="false"
         android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -36,7 +39,17 @@
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTask"
+            android:taskAffinity=""
             android:windowSoftInputMode="adjustResize" />
+
+        <!-- Launcher shortcuts and our own notifications. -->
+        <activity
+            android:name=".ShortcutActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay" />
 
         <!-- One launcher alias per app icon (AppIcons); only the chosen one is enabled. -->
         <activity-alias
@@ -257,7 +270,7 @@
             android:exported="false"
             android:excludeFromRecents="true"
             android:launchMode="singleInstance"
-            android:taskAffinity="dev.xacnio.keycove.picker"
+            android:taskAffinity=""
             android:theme="@style/Theme.Keycove.Overlay"
             android:windowSoftInputMode="adjustResize" />
 
@@ -265,7 +278,7 @@
             android:name=".accessibility.AddLoginActivity"
             android:exported="false"
             android:excludeFromRecents="true"
-            android:taskAffinity="dev.xacnio.keycove.addlogin"
+            android:taskAffinity=""
             android:theme="@style/Theme.Keycove.Overlay"
             android:windowSoftInputMode="adjustResize" />
 
@@ -275,7 +288,7 @@
             android:exported="false"
             android:excludeFromRecents="true"
             android:launchMode="singleInstance"
-            android:taskAffinity="dev.xacnio.keycove.picker"
+            android:taskAffinity=""
             android:theme="@style/Theme.Keycove.Overlay"
             android:windowSoftInputMode="adjustResize" />
 
@@ -286,7 +299,7 @@
             android:excludeFromRecents="true"
             android:label="@string/app_name"
             android:launchMode="singleInstance"
-            android:taskAffinity="dev.xacnio.keycove.picker"
+            android:taskAffinity=""
             android:theme="@style/Theme.Keycove.Overlay"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
@@ -301,7 +314,7 @@
             android:exported="true"
             android:excludeFromRecents="true"
             android:label="@string/app_name"
-            android:taskAffinity="dev.xacnio.keycove.share"
+            android:taskAffinity=""
             android:theme="@style/Theme.Keycove.Overlay"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
@@ -408,6 +421,14 @@
                 <data
                     android:host="*"
                     android:path="/keycove/request"
+                    android:scheme="wear" />
+            </intent-filter>
+            <!-- A watch in reach again: it may still have to remove its codes. -->
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.CAPABILITY_CHANGED" />
+                <data
+                    android:host="*"
+                    android:path="/keycove_codes"
                     android:scheme="wear" />
             </intent-filter>
         </service>

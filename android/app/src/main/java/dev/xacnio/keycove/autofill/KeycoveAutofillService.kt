@@ -37,9 +37,11 @@ class KeycoveAutofillService : AutofillService() {
                 return
             }
             val inlineRequest = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) request.inlineSuggestionsRequest else null
-            if (!isUnlocked()) {
+            // Any app can claim any site: what it gets back must not tell whether the vault knows the site.
+            val claimed = form.site != null && !TrustedBrowsers.isTrusted(this, form.packageName)
+            if (!Session.open()) {
                 // Nothing hinted here: save offer only, no "Unlock Keycove" on every web form.
-                if (noFill || LoginHints.hinted(form.pages, form.packageName) == false) {
+                if (noFill || (!claimed && LoginHints.hinted(form.pages, form.packageName) == false)) {
                     callback.onSuccess(saveOnly(form, Datasets.neverAsk(form)))
                     return
                 }
@@ -47,7 +49,7 @@ class KeycoveAutofillService : AutofillService() {
                 val response = FillResponse.Builder()
                     .addDataset(
                         Datasets.opener(
-                            this, form, getString(R.string.autofill_unlock), form.webDomain ?: appLabel(form.packageName),
+                            this, form, getString(R.string.autofill_unlock), placeName(this, form.packageName, form.webDomain),
                             Datasets.sender(this, form, autoFill = true), inline,
                         ),
                     )
@@ -67,7 +69,7 @@ class KeycoveAutofillService : AutofillService() {
             } else {
                 findLoginsOn(form.pages, form.packageName)
             }
-            callback.onSuccess(Datasets.response(this, form, matches, inlineRequest))
+            callback.onSuccess(Datasets.response(this, form, matches, inlineRequest, claimed))
         } catch (failed: Exception) {
             Log.w("Keycove", "fill request failed", failed)
             callback.onSuccess(null)
@@ -81,7 +83,7 @@ class KeycoveAutofillService : AutofillService() {
             callback.onSuccess()
             return
         }
-        if (isUnlocked()) {
+        if (Session.open()) {
             // The library decides; nothing to ask (same password, never-save site) skips the screen.
             val offer = runCatching {
                 Capture(form.pages, form.packageName, appLabel(form.packageName)).offer(form.username.orEmpty(), form.password.orEmpty())
@@ -150,6 +152,13 @@ class KeycoveAutofillService : AutofillService() {
             "com.android.keyguard", "com.samsung.android.app.settings",
         )
     }
+}
+
+/** The site when a known browser shows it. Another app is named too: the site is only its word. */
+fun placeName(context: android.content.Context, packageName: String, site: String?): String = when {
+    site.isNullOrBlank() -> appLabel(context, packageName)
+    TrustedBrowsers.isTrusted(context, packageName) -> site
+    else -> "$site · ${appLabel(context, packageName)}"
 }
 
 fun appLabel(context: android.content.Context, packageName: String): String = try {

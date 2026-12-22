@@ -30,7 +30,6 @@ import androidx.credentials.provider.ProviderClearCredentialStateRequest
 import androidx.credentials.provider.PublicKeyCredentialEntry
 import dev.xacnio.keycove.R
 import dev.xacnio.keycove.Session
-import uniffi.keycove_mobile.isUnlocked
 import uniffi.keycove_mobile.findPasskeys
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicInteger
@@ -50,10 +49,10 @@ class KeycoveCredentialService : CredentialProviderService() {
                 callback.onResult(BeginGetCredentialResponse.Builder().build())
                 return
             }
-            if (!isUnlocked()) {
+            if (!Session.open()) {
                 // Passkeys always offer to unlock; passwords only where the hints say unlocking may help.
                 val caller = Passwords.caller(this, request.callingAppInfo)
-                if (passkeys.isEmpty() && !Passwords.worthUnlocking(caller, passwords)) {
+                if (caller == null || (passkeys.isEmpty() && !Passwords.worthUnlocking(caller, passwords))) {
                     callback.onResult(BeginGetCredentialResponse.Builder().build())
                     return
                 }
@@ -89,6 +88,10 @@ class KeycoveCredentialService : CredentialProviderService() {
                 return
             }
             if (request !is BeginCreatePublicKeyCredentialRequest) {
+                callback.onResult(BeginCreateCredentialResponse.Builder().build())
+                return
+            }
+            if (Passwords.caller(this, request.callingAppInfo) == null) {
                 callback.onResult(BeginCreateCredentialResponse.Builder().build())
                 return
             }
@@ -130,10 +133,12 @@ object Passkeys {
     /** Vault open: passkeys first, then passwords. */
     fun entries(context: Context, request: BeginGetCredentialRequest): BeginGetCredentialResponse {
         val response = BeginGetCredentialResponse.Builder()
+        // An app sending an origin without being a known browser gets nothing.
+        val caller = Passwords.caller(context, request.callingAppInfo) ?: return response.build()
         addEntries(context, request.beginGetCredentialOptions.filterIsInstance<BeginGetPublicKeyCredentialOption>(), response)
         val passwords = request.beginGetCredentialOptions.filterIsInstance<BeginGetPasswordOption>()
         if (passwords.isNotEmpty()) {
-            Passwords.addEntries(context, Passwords.caller(context, request.callingAppInfo), passwords, response)
+            Passwords.addEntries(context, caller, passwords, response)
         }
         return response.build()
     }

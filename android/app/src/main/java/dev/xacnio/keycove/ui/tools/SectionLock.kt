@@ -56,7 +56,7 @@ internal object SectionLock {
 
     // ---- Fingerprint ----
 
-    /** User wants biometric unlock; survives an invalidated key. */
+    /** User wants biometric unlock. New fingerprints or faces turn it off ([opener]). */
     var wanted: Boolean
         get() = prefs().getBoolean(WANTED, false)
         set(value) {
@@ -109,12 +109,12 @@ internal object SectionLock {
         }
     }
 
-    /** Null, and the key is forgotten, when enrolments changed. */
+    /** Null, and biometric unlock is off, when enrolments changed. */
     fun opener(): Cipher? {
         if (!prefs().contains(SEALED)) return null
         return try {
             privateCipher() ?: run {
-                clear()
+                wanted = false
                 null
             }
         } catch (_: Exception) {
@@ -124,8 +124,7 @@ internal object SectionLock {
 
     fun open(cipher: Cipher): ByteArray = cipher.doFinal(Base64.decode(prefs().getString(SEALED, null), Base64.NO_WRAP))
 
-    /** Forgets the sealed key; the preference stays. */
-    fun clear() {
+    private fun clear() {
         prefs().edit().remove(SEALED).remove(VAULT).apply()
         try {
             keyStore().deleteEntry(alias)
@@ -192,7 +191,15 @@ internal object SectionLock {
             touch()
         }
 
+    /** Just opened or made. */
+    fun opened() {
+        lastUse = SystemClock.elapsedRealtime()
+        touch()
+    }
+
+    /** Use after the limit passed (a timer late from deep sleep) locks instead of starting it over. */
     fun touch() {
+        if (sectionLockDue(minutes.coerceAtLeast(0).toUInt(), ((SystemClock.elapsedRealtime() - lastUse) / 1000).toULong())) return lockNow()
         lastUse = SystemClock.elapsedRealtime()
         handler.removeCallbacks(lockLater)
         val minutes = minutes

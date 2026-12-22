@@ -41,6 +41,7 @@
     <string name="create_again_intro">Ana parolanı bir kez daha yaz; doğru yazdığından emin olalım.</string>
     <string name="restore_creds_intro">Bu kasanın ana parolasını ve Gizli Anahtar’ını gir.</string>
     <string name="restore_creds_intro_simple">Bu kasanın ana parolasını gir.</string>
+    <string name="restore_newest_change">Bu kopyadaki en yeni değişiklik %1$s tarihli. Başka bir cihazında daha yenisi varsa orada Keycove’u açıp eşitlenmesini bekle.</string>
     <string name="restore_found">Kasan bulundu</string>
     <string name="restore">Kasayı aç</string>
 
@@ -51,7 +52,7 @@
     <string name="unlock_keycove">Keycove kilidini aç</string>
     <string name="use_password">Ana parolayı kullan</string>
     <string name="biometric_lockout">Çok fazla deneme. Ana parolanla aç.</string>
-    <string name="biometric_changed">Bu telefondaki parmak izleri değişmiş. Bir kez ana parolanla aç; parmak iziyle açma kendiliğinden geri gelir.</string>
+    <string name="biometric_changed">Bu telefondaki parmak izleri değişmiş. Ana parolanla aç; Keycove yenilerini kullanıp kullanmayacağını sorar.</string>
     <string name="secret_key_missing">Bu kasanın Gizli Anahtar’ı bu telefonda yok. Kasayı Ayarlar’dan kaldırıp yeniden getir.</string>
     <string name="unlock_to_fill">%1$s için doldurmak üzere kilidi aç</string>
     <string name="unlock_to_save">%1$s girişini kaydetmek için kilidi aç</string>
@@ -120,6 +121,8 @@
     <string name="save_username_missing">Bu sayfada kullanıcı adı görülemedi. Girişi tamamlamak için yazabilir ya da boş bırakabilirsin.</string>
     <string name="update_password_q">Parola güncellensin mi?</string>
     <string name="update_password_text">%1$s sitesine yeni bir parolayla girdin. Keycove eskisini geçmişinde saklar.</string>
+    <string name="update_ask_why_app">Bu giriş bu uygulamaya bağlı değil. Her uygulama başkasınınkine benzer bir ad seçebilir. Bu girişi gerçekten bu uygulamada kullanıyorsan güncelle: yeni parola kayıtlı olanın yerine geçer, eskisi geçmişte kalır.</string>
+    <string name="save_claim_text">%1$s bunun %2$s için olduğunu söylüyor. Keycove’un tanıdığı bir tarayıcı değil; kaydetmeden önce uygulamadan emin ol.</string>
     <string name="not_now">Şimdi değil</string>
 
     <string name="section_security">Güvenlik</string>

@@ -42,6 +42,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.xacnio.keycove.R
+import dev.xacnio.keycove.autofill.TrustedBrowsers
 import dev.xacnio.keycove.ui.KcField
 import dev.xacnio.keycove.ui.Palette
 import dev.xacnio.keycove.ui.glass
@@ -61,10 +62,11 @@ import uniffi.keycove_mobile.PlatformInfo
 @Composable
 internal fun AddAppSheet(linked: List<AppLinkInput>, platforms: List<PlatformInfo>, onAdd: (AppLinkInput) -> Unit) {
     var manual by rememberSaveable { mutableStateOf(false) }
+    val context = LocalContext.current
     if (manual) {
         AddAppForm(platforms, onAdd)
     } else {
-        InstalledAppPicker(linked, onPick = { app -> onAdd(AppLinkInput("android", app.packageName, "", app.label)) }, onManual = { manual = true })
+        InstalledAppPicker(linked, onPick = { app -> onAdd(AppLinkInput("android", app.packageName, "", app.label, TrustedBrowsers.signer(context, app.packageName))) }, onManual = { manual = true })
     }
 }
 

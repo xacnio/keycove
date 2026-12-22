@@ -376,3 +376,12 @@ object Look {
         store(choice.copy(changedAt = at))
     }
 }
+
+/** A site's icon, never larger than it is drawn: a tiny file can unpack to hundreds of megabytes. */
+fun decodeIcon(bytes: ByteArray): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    var sample = 1
+    while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 256) sample *= 2
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+}

@@ -48,13 +48,12 @@ class SaveActivity : FragmentActivity() {
         keycoveWindow()
         super.onCreate(savedInstanceState)
         val domain = intent.getStringExtra(EXTRA_DOMAIN)
-        // Top page then frame, ranked together as filling does.
-        val pages = listOfNotNull(pageOf(intent.getStringExtra(EXTRA_SCHEME), domain), intent.getStringExtra(EXTRA_FRAME)).distinct()
+        val pages = listOfNotNull(pageOf(intent.getStringExtra(EXTRA_SCHEME), domain))
         val packageName = intent.getStringExtra(EXTRA_PACKAGE).orEmpty()
         val username = intent.getStringExtra(EXTRA_USERNAME).orEmpty()
         val password = intent.getStringExtra(EXTRA_PASSWORD).orEmpty()
         val appName = appLabel(this, packageName)
-        val place = domain ?: appName
+        val place = placeName(this, packageName, domain)
         setContent {
             KeycoveTheme {
                 UnlockedOr(this, getString(R.string.unlock_to_save, place)) {
@@ -119,6 +118,13 @@ class SaveActivity : FragmentActivity() {
                 color = Palette.Dim,
                 style = MaterialTheme.typography.bodyMedium,
             )
+            if (!same && capture.claimed(this@SaveActivity)) {
+                Text(
+                    stringResource(R.string.save_claim_text, capture.appName.orEmpty(), placeOf(capture.pages.first())),
+                    color = Palette.Warn,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
             if (!update && !same) {
                 KcField(title, { title = it; titleEdited = true }, stringResource(R.string.title))
                 offer.url?.let { Text(it, color = Palette.Mute, style = MaterialTheme.typography.bodySmall) }
@@ -153,6 +159,7 @@ class SaveActivity : FragmentActivity() {
                                 val saved = Session.work { capture.save(title, user, secret) }
                                 // App-only login gets the app's icon.
                                 if (capture.pages.isEmpty()) dev.xacnio.keycove.LoginAppIcons.saved(this@SaveActivity, capture.packageName)
+                                capture.linked(this@SaveActivity, saved)
                                 Session.reload()
                                 savedMessage(saved)?.let { Toast.makeText(this@SaveActivity, it, Toast.LENGTH_SHORT).show() }
                                 finish()
@@ -215,7 +222,6 @@ class SaveActivity : FragmentActivity() {
         private val SAVABLE = setOf("add", "update")
         private const val EXTRA_DOMAIN = "domain"
         private const val EXTRA_SCHEME = "scheme"
-        private const val EXTRA_FRAME = "frame"
         private const val EXTRA_PACKAGE = "package"
         private const val EXTRA_USERNAME = "username"
         private const val EXTRA_PASSWORD = "password"
@@ -224,15 +230,22 @@ class SaveActivity : FragmentActivity() {
             Intent(context, SaveActivity::class.java)
                 .putExtra(EXTRA_DOMAIN, form.webDomain)
                 .putExtra(EXTRA_SCHEME, form.webScheme)
-                .putExtra(EXTRA_FRAME, form.framePage)
                 .putExtra(EXTRA_PACKAGE, form.packageName)
                 .putExtra(EXTRA_USERNAME, form.username)
                 .putExtra(EXTRA_PASSWORD, form.password)
     }
 }
 
-/** Pages (top, then frame) or else the app; the library counts the app only without pages. */
-internal class Capture(val pages: List<String>, val packageName: String?, private val appName: String?) {
+/** The page or else the app; the library counts the app only without pages. */
+internal class Capture(val pages: List<String>, val packageName: String?, val appName: String?) {
+    /** The page is only the app's word ([TrustedBrowsers]). */
+    fun claimed(context: Context): Boolean = pages.isNotEmpty() && !TrustedBrowsers.isTrusted(context, packageName.orEmpty())
+
+    /** The login's link to the app also remembers who signed the app. */
+    fun linked(context: Context, saved: SaveResult) {
+        saved.id?.let { AppLinking.remember(context, it, packageName, pages.firstOrNull()) }
+    }
+
     fun offer(username: String, password: String): SaveOffer =
         saveOfferOn(pages, packageName, appName, username, password)
 

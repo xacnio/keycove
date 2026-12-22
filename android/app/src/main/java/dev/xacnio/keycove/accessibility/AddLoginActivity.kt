@@ -3,6 +3,7 @@
 
 package dev.xacnio.keycove.accessibility
 
+import dev.xacnio.keycove.autofill.TrustedBrowsers
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -45,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import dev.xacnio.keycove.LoginAppIcons
 import dev.xacnio.keycove.R
+import dev.xacnio.keycove.accessibility.KeycoveAccessibilityService.Target
 import dev.xacnio.keycove.Session
 import dev.xacnio.keycove.autofill.appLabel
 import dev.xacnio.keycove.keycoveWindow
@@ -81,16 +83,16 @@ class AddLoginActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         keycoveWindow()
         super.onCreate(savedInstanceState)
-        val packageName = intent.getStringExtra(EXTRA_PACKAGE).orEmpty()
-        // `scheme://host` or bare host; null in an app.
-        val page = intent.getStringExtra(EXTRA_PAGE)
+        val at = Target.of(intent)
+        val packageName = at.packageName
+        val page = at.page
         val username = intent.getStringExtra(EXTRA_USERNAME).orEmpty()
         val fills = intent.getBooleanExtra(EXTRA_FILL, true)
         val appName = appLabel(this, packageName)
         val site = page?.let(::siteName)
         val place = site ?: appName
         val prompt = getString(R.string.unlock_to_save, place)
-        val done = { saved: String? -> finishWith(saved, packageName, page, fills) }
+        val done = { saved: String? -> finishWith(saved, at, fills) }
         // Set by "More fields"; the editor opens once the sheet is gone.
         var handOff: ItemInput? = null
         setContent {
@@ -107,7 +109,7 @@ class AddLoginActivity : FragmentActivity() {
                 BottomSheet(onClosed = { handOff?.let { full = it } ?: finish() }) { close ->
                     UnlockedOr(this, prompt, compact = true) {
                         val preset = remember {
-                            runCatching { preset(packageName, page, site, appName, username).let { runCatching { tidyItem(it) }.getOrDefault(it) } }.getOrNull()
+                            runCatching { preset(at, site, appName, username).let { runCatching { tidyItem(it) }.getOrDefault(it) } }.getOrNull()
                         }
                         if (preset == null) {
                             // Should never happen.
@@ -131,12 +133,12 @@ class AddLoginActivity : FragmentActivity() {
     }
 
     /** [saved] null when the editor was left. */
-    private fun finishWith(saved: String?, packageName: String, page: String?, fills: Boolean) {
+    private fun finishWith(saved: String?, at: Target, fills: Boolean) {
         if (saved != null) {
-            if (page == null) LoginAppIcons.saved(this, packageName)
+            if (at.page == null && !at.webPage) LoginAppIcons.saved(this, at.packageName)
             KeycoveAccessibilityService.loginAdded()
             if (fills) {
-                KeycoveAccessibilityService.fillWhenBack(packageName, page, saved)
+                KeycoveAccessibilityService.fillWhenBack(at, saved)
             } else {
                 val title = Session.itemList.value.firstOrNull { it.id == saved }?.title
                 if (!title.isNullOrBlank()) {
@@ -292,34 +294,31 @@ class AddLoginActivity : FragmentActivity() {
         }
     }
 
-    private fun preset(packageName: String, page: String?, site: String?, appName: String, username: String): ItemInput {
+    private fun preset(at: Target, site: String?, appName: String, username: String): ItemInput {
         val start = newItem("login")
+        val page = at.page
         return if (page != null) {
             val url = if (page.contains("://")) page else "https://$page"
             start.copy(title = site ?: page, urls = listOf(url), username = username)
         } else {
-            // Same shape as the library's `capture`.
-            val apps = if (packageName.isBlank()) emptyList() else listOf(AppLinkInput("android", packageName, "", appName))
+            // Same shape as the library's `capture`. A web page in an app isn't the app's own login.
+            val apps = if (at.packageName.isBlank() || at.webPage) emptyList() else listOf(AppLinkInput("android", at.packageName, "", appName, TrustedBrowsers.signer(this, at.packageName)))
             start.copy(title = appName, apps = apps, username = username)
         }
     }
 
     companion object {
-        private const val EXTRA_PACKAGE = "package"
-        private const val EXTRA_PAGE = "page"
         private const val EXTRA_USERNAME = "username"
         private const val EXTRA_FILL = "fill"
 
         private val QUICK_FIELDS = setOf("title", "username", "password")
 
-        fun intent(context: Context, packageName: String, page: String?, username: String?): Intent =
-            Intent(context, AddLoginActivity::class.java)
-                .putExtra(EXTRA_PACKAGE, packageName)
-                .putExtra(EXTRA_PAGE, page)
+        fun intent(context: Context, at: Target, username: String?): Intent =
+            at.into(Intent(context, AddLoginActivity::class.java))
                 .putExtra(EXTRA_USERNAME, username)
 
         fun forShare(context: Context, packageName: String?, page: String?): Intent =
-            intent(context, packageName.orEmpty(), page, null).putExtra(EXTRA_FILL, false)
+            intent(context, Target(packageName.orEmpty(), page), null).putExtra(EXTRA_FILL, false)
     }
 }
 

@@ -299,6 +299,7 @@ internal fun SecurityPage() {
     var choosingReveal by remember { mutableStateOf(false) }
     val biometric = remember { Biometric.available(context) }
     var biometricOn by remember { mutableStateOf(Biometric.enabled) }
+    var askingBiometric by remember { mutableStateOf(false) }
 
     PageIntro(stringResource(R.string.settings_security_intro))
     SettingsGroup(stringResource(R.string.settings_locking)) {
@@ -355,7 +356,7 @@ internal fun SecurityPage() {
     }
     SettingsGroup(stringResource(R.string.settings_unlocking), note = stringResource(R.string.settings_master_note)) {
         if (biometric) {
-            // Off deletes the sealed key; on seals it again while the vault is open.
+            // Off deletes the sealed key; on needs the master password first.
             SwitchSettingRow(
                 stringResource(R.string.settings_fingerprint),
                 biometricOn,
@@ -363,8 +364,12 @@ internal fun SecurityPage() {
                 Hue.Security,
                 stringResource(if (biometricOn) R.string.settings_fingerprint_on_text else R.string.settings_fingerprint_switched_off_text),
             ) {
-                biometricOn = it
-                Biometric.setEnabled(context, it)
+                if (it) {
+                    askingBiometric = true
+                } else {
+                    biometricOn = false
+                    Biometric.setEnabled(context, false)
+                }
             }
         } else {
             // Greyed out when none is enrolled; a tap still opens Android's settings.
@@ -386,6 +391,13 @@ internal fun SecurityPage() {
         }
     }
     CaptureGroup()
+    if (askingBiometric) {
+        BiometricPasswordDialog(onDismiss = { askingBiometric = false }) {
+            askingBiometric = false
+            biometricOn = true
+            Biometric.setEnabled(context, true)
+        }
+    }
     if (choosingClipboard) {
         SecondsDialog(stringResource(R.string.settings_clipboard), stringResource(R.string.settings_clipboard_text), Session.defaults.clipboardChoices.map { it.toInt() }, clipboardSeconds, {
             clipboardSeconds = it
@@ -840,6 +852,8 @@ internal fun SyncPage(toast: (String) -> Unit) {
             watch = it
             WatchSync.enabled = it
         }
+        val removing by WatchSync.removing.collectAsState()
+        if (!watch && removing) Text(stringResource(R.string.settings_watch_removing), color = Palette.Warn, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(16.dp))
     }
 }
 

@@ -3,6 +3,8 @@
 
 package dev.xacnio.keycove.ui
 
+import dev.xacnio.keycove.Profiles
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -47,6 +49,12 @@ import uniffi.keycove_mobile.Item
 @Composable
 fun UnlockedOr(activity: FragmentActivity, subtitle: String?, compact: Boolean = false, content: @Composable () -> Unit) {
     val state by Session.state.collectAsState()
+    // The vault being left must not open again under the next profile.
+    val switching by Profiles.switching.collectAsState()
+    if (switching) {
+        Centered(Modifier.fillMaxSize()) { CircularProgressIndicator(color = Palette.Accent) }
+        return
+    }
     when (state) {
         VaultState.Unlocked -> content()
         VaultState.None -> Centered(Modifier.fillMaxSize()) {

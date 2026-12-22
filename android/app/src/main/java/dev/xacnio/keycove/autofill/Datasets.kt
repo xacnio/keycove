@@ -119,8 +119,15 @@ object Datasets {
         }
     }
 
+    /** A match that is only a guess opens Keycove to ask first; null when it may fill directly. */
+    private fun asks(context: Context, form: Form, item: Item, subtitle: String, inline: Inline): Dataset? {
+        FillCheck.question(context, item, form.packageName, form.site, codes = form.isCodeOnly) ?: return null
+        return opener(context, form, item.title, subtitle, sender(context, form, autoFill = false, itemId = item.id), inline, reserve = 1)
+    }
+
     @SuppressLint("NewApi")
     fun login(context: Context, form: Form, item: Item, inline: Inline): Dataset {
+        asks(context, form, item, item.subtitle, inline)?.let { return it }
         val filled = credentials(item.id, false)
         val subtitle = item.subtitle.ifBlank { filled.username }
         val presentation = presentation(context, item.title, subtitle, R.drawable.ic_inline)
@@ -135,8 +142,9 @@ object Datasets {
     /** Current code; the framework asks again when the field is refocused. */
     @SuppressLint("NewApi")
     fun code(context: Context, form: Form, item: Item, inline: Inline): Dataset? {
-        val code = totpCode(item.id)?.code ?: return null
         val subtitle = listOf(context.getString(R.string.one_time_code), item.subtitle).filter(String::isNotBlank).joinToString(" · ")
+        asks(context, form, item, subtitle, inline)?.let { return it }
+        val code = totpCode(item.id)?.code ?: return null
         val presentation = presentation(context, item.title, subtitle, R.drawable.ic_inline)
         val chip = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) inline.next(reserve = 1)?.let { inline(context, it, item.title, subtitle) } else null
         return Dataset.Builder().apply {
@@ -147,10 +155,10 @@ object Datasets {
 
     /** Opens Keycove (unlock or search), then fills the pick. */
     @SuppressLint("NewApi")
-    fun opener(context: Context, form: Form, title: String, subtitle: String?, sender: IntentSender, inline: Inline, pinned: Boolean = false): Dataset {
+    fun opener(context: Context, form: Form, title: String, subtitle: String?, sender: IntentSender, inline: Inline, pinned: Boolean = false, reserve: Int = 0): Dataset {
         val presentation = presentation(context, title, subtitle, R.drawable.ic_inline)
         val chip = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            inline.next()?.let { inline(context, it, title, subtitle, pinned, iconOnly = pinned) }
+            inline.next(reserve)?.let { inline(context, it, title, subtitle, pinned, iconOnly = pinned) }
         } else {
             null
         }
@@ -160,8 +168,8 @@ object Datasets {
         }.build()
     }
 
-    fun sender(context: Context, form: Form, autoFill: Boolean): IntentSender {
-        val intent = AutofillActivity.intent(context, form, autoFill)
+    fun sender(context: Context, form: Form, autoFill: Boolean, itemId: String? = null): IntentSender {
+        val intent = AutofillActivity.intent(context, form, autoFill, itemId)
         return activitySender(context, requestCodes.getAndIncrement(), intent, PendingIntent.FLAG_MUTABLE)
     }
 
@@ -217,11 +225,17 @@ object Datasets {
         }.build()
     }
 
-    fun response(context: Context, form: Form, matches: List<Item>, inlineRequest: InlineSuggestionsRequest?): FillResponse? {
+    /** [claimed]: the app only says it shows this site. It then always gets the search, and logins only once the user agreed to them there. */
+    fun response(context: Context, form: Form, found: List<Item>, inlineRequest: InlineSuggestionsRequest?, claimed: Boolean = false): FillResponse? {
         val inline = Inline(inlineRequest)
         val builder = FillResponse.Builder()
+        val matches = if (claimed) {
+            found.filter { FillCheck.question(context, it, form.packageName, form.site, codes = form.isCodeOnly) == null }
+        } else {
+            found
+        }
         // No match: no "Search Keycove" on every web form, only the save offer.
-        if (matches.isEmpty()) {
+        if (matches.isEmpty() && !claimed) {
             val neverAsk = neverAsk(form)
             if (saveInfo(form, neverAsk) == null) return null
             setSave(builder, form, neverAsk)
@@ -239,7 +253,7 @@ object Datasets {
                 sender(context, form, autoFill = false), inline, pinned = matches.isNotEmpty(),
             ),
         )
-        setSave(builder, form, neverAsk = matches.isEmpty() && neverAsk(form))
+        setSave(builder, form, neverAsk = found.isEmpty() && neverAsk(form))
         return builder.build()
     }
 }

@@ -3,7 +3,6 @@
 
 package dev.xacnio.keycove.ui.home
 
-import android.graphics.BitmapFactory
 import android.util.Base64
 import android.util.LruCache
 import androidx.compose.foundation.Image
@@ -162,7 +161,7 @@ private object SiteIcons {
         if (base64 in failed) return null
         val bitmap = try {
             val bytes = Base64.decode(base64.trim(), Base64.DEFAULT)
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            dev.xacnio.keycove.decodeIcon(bytes)
         } catch (_: IllegalArgumentException) {
             null
         }

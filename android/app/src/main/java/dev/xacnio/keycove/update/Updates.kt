@@ -47,6 +47,8 @@ object Updates {
     private const val PREFS = "keycove_updates"
     private const val AUTO = "auto"
     private const val LAST_CHECK = "last_check"
+    /** As on the desktop. */
+    private const val MAX_MANIFEST = 256 * 1024
     private const val SKIPPED = "skipped"
     // Set while Android's "install unknown apps" screen is open: changing it can restart the app.
     private const val RESUME = "resume"
@@ -166,7 +168,18 @@ object Updates {
             val code = connection.responseCode
             if (code == HttpURLConnection.HTTP_NOT_FOUND) return null
             if (code !in 200..299) throw IOException("HTTP $code")
-            return parse(connection.inputStream.bufferedReader().use { it.readText() })
+            val bytes = connection.inputStream.use { input ->
+                val kept = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(8192)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    if (kept.size() + read > MAX_MANIFEST) throw java.io.IOException("update manifest is too large")
+                    kept.write(buffer, 0, read)
+                }
+                kept.toByteArray()
+            }
+            return parse(String(bytes, Charsets.UTF_8))
         } finally {
             connection.disconnect()
         }
@@ -354,6 +367,7 @@ object Updates {
     /** From [UpdateReceiver]. */
     internal fun installResult(context: Context, status: Int, message: String?, confirm: Intent?) {
         Log.i(TAG, "install status $status $message")
+        if (status != PackageInstaller.STATUS_PENDING_USER_ACTION) Session.awaitingResult = false
         when (status) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 if (confirm == null) return fail(R.string.update_failed_install)

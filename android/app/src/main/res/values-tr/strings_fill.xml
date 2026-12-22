@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fill_ask_title">Buraya doldurulsun mu?</string>
+    <string name="fill_ask_login">Giriş</string>
+    <string name="fill_ask_site">Site</string>
+    <string name="fill_ask_app">Uygulama</string>
+    <string name="fill_ask_why_app">Bu giriş henüz bu uygulamaya bağlı değil. Her uygulama başkasınınkine benzer bir ad seçebilir. Doğru uygulama buysa Keycove onu bağlar ve bir daha sormaz.</string>
+    <string name="fill_ask_why_claim">%1$s, Keycove’un tanıdığı bir tarayıcı değil; yukarıdaki site yalnızca uygulamanın söylediği. Bu girişi bu uygulamaya emanet edebiliyorsan doldur.</string>
+    <string name="fill_ask_why_web_page">Bu, %1$s içinde açılmış bir web sayfası ve Keycove adresini göremiyor. Kimin sayfası olduğundan eminsen doldur.</string>
+    <string name="fill_ask_why_frame">Giriş alanları bu sayfanın içinde gösterilen başka bir sayfaya ait, yani sitenin kendisinin olmayabilir. Yalnızca bunu bekliyorsan doldur.</string>
+    <string name="fill_ask_why_code">Bu kodun adresi yok, yalnızca adı siteye benziyor. Doğru site %1$s ise Keycove onu koda kaydeder ve bir daha sormaz.</string>
+    <string name="fill_ask_why_scheme">Tarayıcı bu sayfanın şifreli (https) olup olmadığını göstermiyor. Adres çubuğu sayfanın güvenli olmadığını söylüyorsa doldurma.</string>
+    <string name="fill_ask_yes">Evet, doldur</string>
+    <string name="fill_page_changed">Sayfa değişti, bu yüzden bir şey doldurulmadı.</string>
+    <string name="touch_covered">Başka bir uygulama Keycove’un üstünü kaplıyor, dokunma yok sayıldı.</string>
+    <string name="biometric_ask_title">Parmak iziyle açma sürsün mü?</string>
+    <string name="biometric_ask_text">Bu telefondaki parmak izleri veya yüzler değişmiş. Eklenen herkes kasanı açabilir. Sen eklemediysen önce telefonun güvenlik ayarlarına bak.</string>
+    <string name="biometric_ask_yes">Sürsün</string>
+    <string name="biometric_ask_no">Kapat</string>
+    <string name="biometric_on_text">Bu telefonda parmak izi veya yüzü kayıtlı olan herkes kasayı açabilecek. Açmak için ana parolanı gir.</string>
+</resources>
