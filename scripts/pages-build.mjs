@@ -7,6 +7,7 @@
 // tagged <platform>-v<version>. The newest published one of each becomes <out>/updates/<platform>.json,
 // the file the apps check for updates (its <platform>-update.json asset plus the notes from the release's
 // body), and the site's download links point at its files. Without releases the links go to the list.
+// changelog/ lists every published release of each platform with its notes.
 
 import { cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { extname, join } from "node:path";
@@ -17,6 +18,8 @@ const source = "pages";
 const out = process.argv[2] ?? "_site";
 const repo = process.env.GITHUB_REPOSITORY ?? "xacnio/keycove";
 const PLATFORMS = ["desktop", "android", "extension"];
+/** Every published release, newest first. */
+let published = [];
 
 async function github(path, accept = "application/vnd.github+json") {
   const headers = { accept, "user-agent": "keycove-pages" };
@@ -35,16 +38,80 @@ async function releases() {
     console.warn(`no releases: ${error.message}`);
     return {};
   }
+  published = list.filter((r) => !r.draft && !r.prerelease);
   const found = {};
   for (const platform of PLATFORMS) {
     const release = list.find((r) => !r.draft && !r.prerelease && r.tag_name.startsWith(`${platform}-v`));
     if (!release) continue;
-    const notes = release.body?.match(/<!-- notes -->([\s\S]*?)<!-- \/notes -->/)?.[1].trim() ?? "";
+    const notes = notesOf(release);
     const asset = release.assets.find((a) => a.name === `${platform}-update.json`);
     const manifest = asset ? JSON.parse(await github(asset.url, "application/octet-stream")) : null;
     found[platform] = { release, notes, manifest };
   }
   return found;
+}
+
+function notesOf(release) {
+  return release.body?.match(/<!-- notes -->([\s\S]*?)<!-- \/notes -->/)?.[1].trim() ?? "";
+}
+
+const escape = (text) =>
+  text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+/** The little Markdown release notes use: paragraphs, "- " lists, `code`, **bold** and [links](https://…). */
+function markdown(text) {
+  const inline = (line) =>
+    escape(line)
+      .replace(/`([^`]+)`/g, "<code>$1</code>")
+      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+      .replace(/\[([^\]]+)\]\((https:\/\/[^)\s]+)\)/g, '<a href="$2">$1</a>');
+  const html = [];
+  let list = null;
+  let paragraph = [];
+  const flush = () => {
+    if (paragraph.length) html.push(`<p>${paragraph.map(inline).join(" ")}</p>`);
+    if (list) html.push(`<ul>${list.map((item) => `<li>${inline(item)}</li>`).join("")}</ul>`);
+    paragraph = [];
+    list = null;
+  };
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    const item = line.match(/^[-*]\s+(.*)$/);
+    if (item) {
+      if (paragraph.length) flush();
+      (list ??= []).push(item[1]);
+    } else if (!line || /^#+\s/.test(line)) {
+      flush();
+      if (line) html.push(`<h3>${inline(line.replace(/^#+\s+/, ""))}</h3>`);
+    } else if (list) {
+      list[list.length - 1] += ` ${line}`;
+    } else {
+      paragraph.push(line);
+    }
+  }
+  flush();
+  return html.join("");
+}
+
+/** A platform's releases for changelog/, newest first. */
+function changelog(platform) {
+  const releases = published.filter((r) => r.tag_name.startsWith(`${platform}-v`));
+  if (!releases.length) return '<p class="log-empty glass">No releases yet.</p>';
+  return releases
+    .map((release, i) => {
+      const version = release.tag_name.slice(`${platform}-v`.length);
+      const date = new Date(release.published_at);
+      const when = date.toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" });
+      return `<article class="release glass" id="${escape(platform)}-${escape(version)}">
+  <div class="release-head">
+    <h2>${escape(version)}</h2>${i === 0 ? '<span class="latest">Latest</span>' : ""}
+    <time datetime="${date.toISOString().slice(0, 10)}">${when}</time>
+    <a href="${escape(release.html_url)}">Downloads</a>
+  </div>
+  ${markdown(notesOf(release)) || "<p>Fixes and improvements.</p>"}
+</article>`;
+    })
+    .join("\n");
 }
 
 function platformOf(file) {
@@ -94,7 +161,8 @@ async function build(path, found) {
   const type = extname(path);
   const text = await readFile(path, "utf8");
   if (type === ".html") {
-    return minify(links(text, found), {
+    const filled = text.replace(/<!-- changelog:(\w+) -->/g, (_, platform) => changelog(platform));
+    return minify(links(filled, found), {
       collapseWhitespace: true,
       conservativeCollapse: true,
       removeComments: true,

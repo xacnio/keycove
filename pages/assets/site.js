@@ -739,3 +739,23 @@ if (toc) {
   addEventListener("scroll", mark, { passive: true });
   mark();
 }
+
+// Changelog: one app's releases at a time, picked by the tabs and the address.
+const logTabs = document.querySelectorAll(".log-tabs a");
+if (logTabs.length) {
+  const pick = () => {
+    const app = (/^#(desktop|android|extension)/.exec(location.hash) || [, "desktop"])[1];
+    document.documentElement.dataset.log = app;
+    logTabs.forEach((tab) => {
+      if (tab.hash === `#${app}`) tab.setAttribute("aria-current", "page");
+      else tab.removeAttribute("aria-current");
+    });
+  };
+  logTabs.forEach((tab) => tab.addEventListener("click", (event) => {
+    event.preventDefault();
+    history.replaceState(null, "", tab.hash);
+    pick();
+  }));
+  addEventListener("hashchange", pick);
+  pick();
+}

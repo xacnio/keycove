@@ -1,0 +1,126 @@
+<!doctype html>
+<!-- Copyright (C) 2026 Alperen Çetin (xacnio)
+     SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0 -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Keycove Changelog</title>
+  <meta name="description" content="What changed in each Keycove release, for the desktop app, Android and the browser extension.">
+  <meta name="theme-color" content="#0b0b10">
+  <link rel="canonical" href="https://keycove.xacnio.dev/changelog/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Keycove">
+  <meta property="og:url" content="https://keycove.xacnio.dev/changelog/">
+  <meta property="og:title" content="Keycove Changelog">
+  <meta property="og:description" content="What changed in each Keycove release, for the desktop app, Android and the browser extension.">
+  <meta property="og:image" content="https://keycove.xacnio.dev/assets/img/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="The Keycove logo">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Keycove Changelog">
+  <meta name="twitter:description" content="What changed in each Keycove release, for the desktop app, Android and the browser extension.">
+  <meta name="twitter:image" content="https://keycove.xacnio.dev/assets/img/og.png">
+  <link rel="icon" href="../favicon.ico" sizes="48x48">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <link rel="manifest" href="../site.webmanifest">
+  <link rel="preload" href="../fonts/sora-600.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="../assets/site.css">
+  <script src="../assets/site.js" defer></script>
+  <!-- The app whose releases show, from the address (#android, #android-1.2.0), before the first paint. -->
+  <script>document.documentElement.classList.add("js"); document.documentElement.dataset.log = (/^#(desktop|android|extension)/.exec(location.hash) || [, "desktop"])[1];</script>
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <clipPath id="tile"><rect width="512" height="512" rx="112"/></clipPath>
+      <linearGradient id="field" gradientUnits="userSpaceOnUse" x1="51" y1="52" x2="456" y2="490"><stop offset="0" stop-color="#20202D"/><stop offset="0.39" stop-color="#161621"/><stop offset="1" stop-color="#0D0D14"/></linearGradient>
+      <linearGradient id="current" gradientUnits="userSpaceOnUse" x1="10" y1="10" x2="54" y2="54"><stop offset="0" stop-color="#B4ACFF"/><stop offset="0.36" stop-color="#7262FF"/><stop offset="0.72" stop-color="#B462FF"/><stop offset="1" stop-color="#D7ACFF"/></linearGradient>
+      <linearGradient id="edge" gradientUnits="userSpaceOnUse" x1="23" y1="23" x2="485" y2="481"><stop offset="0" stop-color="#45405E"/><stop offset="0.54" stop-color="#282838"/><stop offset="1" stop-color="#1D1B29"/></linearGradient>
+      <symbol id="logo" viewBox="0 0 512 512">
+        <g clip-path="url(#tile)">
+          <rect width="512" height="512" fill="url(#field)"/>
+          <rect x="3" y="3" width="506" height="506" rx="109" fill="none" stroke="url(#edge)" stroke-width="6"/>
+          <g transform="translate(32 32) scale(7)"><path d="M21 10H42V20H34L24 30V40H10V21Z M43 54H22V44H30L40 34V24H54V43Z" fill="url(#current)"/></g>
+        </g>
+      </symbol>
+      <symbol id="github" viewBox="0 0 24 24"><path fill="currentColor" d="M12 .3a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2c-3.3.7-4-1.6-4-1.6-.6-1.4-1.4-1.8-1.4-1.8-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1.1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.8-1.6-2.7-.3-5.5-1.3-5.5-5.9 0-1.3.5-2.4 1.2-3.2-.1-.3-.5-1.5.1-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0C17.3 4.7 18.3 5 18.3 5c.6 1.7.2 2.9.1 3.2.8.8 1.2 1.9 1.2 3.2 0 4.6-2.8 5.6-5.5 5.9.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .3"/></symbol>
+      <symbol id="key" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M15.5 7.5a3 3 0 1 1 0 .01M21 2l-9.6 9.6M7.5 21a5.5 5.5 0 1 1 0-11 5.5 5.5 0 0 1 0 11zM15.5 7.5l3 3L22 7l-3-3"/></symbol>
+      <symbol id="person" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0"/></symbol>
+      <symbol id="apple" viewBox="0 0 24 24"><path d="M12.15 6.9c-.95 0-2.42-1.08-3.96-1.04-2.04.03-3.91 1.18-4.96 3.01-2.12 3.68-.55 9.1 1.52 12.09 1.01 1.45 2.2 3.09 3.79 3.04 1.52-.07 2.09-.99 3.94-.99 1.83 0 2.35.99 3.96.95 1.64-.03 2.68-1.48 3.68-2.95 1.16-1.69 1.64-3.33 1.66-3.42-.04-.01-3.18-1.22-3.22-4.86-.03-3.04 2.48-4.49 2.6-4.56-1.43-2.09-3.62-2.32-4.39-2.38-2-.16-3.68 1.09-4.62 1.09zm3.38-3.07c.84-1.01 1.4-2.43 1.25-3.83-1.21.05-2.66.8-3.53 1.82-.78.9-1.46 2.34-1.27 3.71 1.34.1 2.71-.69 3.55-1.7"/></symbol>
+      <symbol id="arrow" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 4v12m0 0-5-5m5 5 5-5M5 20h14"/></symbol>
+    </defs>
+  </svg>
+
+  <div class="backdrop" aria-hidden="true">
+    <div class="glow"><i></i><i></i><i></i></div>
+    <div class="grid"></div>
+    <div class="grain"></div>
+  </div>
+
+  <header>
+    <div class="wrap">
+      <div class="bar glass">
+        <a class="brand" href="../#top"><svg><use href="#logo"/></svg>Keycove</a>
+        <nav id="site-nav">
+          <a href="../#features">Features</a>
+          <a href="../#autofill">Autofill</a>
+          <a href="../#performance">Performance</a>
+          <a href="../#security">Security</a>
+          <a class="nav-dl" href="../#download">Download</a>
+        </nav>
+        <div class="actions">
+          <a class="btn btn-primary nav-cta" href="../#download"><svg><use href="#arrow"/></svg><span>Download</span></a>
+          <a class="btn btn-ghost" href="https://github.com/xacnio/keycove"><svg><use href="#github"/></svg><span>GitHub</span></a>
+          <button class="menu-btn" aria-label="Menu" aria-expanded="false" aria-controls="site-nav"><span></span><span></span></button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="legal">
+    <div class="wrap">
+      <div class="legal-head reveal">
+        <div class="eyebrow">Keycove</div>
+        <h1>Changelog</h1>
+        <p class="date">Each app has its own releases. iPhone, iPad and Apple Watch notes are in the App Store.</p>
+        <div class="tabs glass legal-tabs log-tabs" role="navigation" aria-label="Apps">
+          <a href="#desktop" aria-current="page">Desktop</a>
+          <a href="#android">Android</a>
+          <a href="#extension">Extension</a>
+        </div>
+      </div>
+      <div class="log" id="log-desktop" role="region" aria-label="Desktop">
+        <!-- changelog:desktop -->
+      </div>
+      <div class="log" id="log-android" role="region" aria-label="Android">
+        <!-- changelog:android -->
+      </div>
+      <div class="log" id="log-extension" role="region" aria-label="Browser extension">
+        <!-- changelog:extension -->
+      </div>
+    </div>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <div class="row">
+        <a class="brand" href="../"><svg width="26" height="26"><use href="#logo"/></svg>Keycove</a>
+        <div class="links">
+          <a href="https://github.com/xacnio/keycove">GitHub</a>
+          <a href="https://github.com/xacnio/keycove/blob/master/SECURITY.md">Report a vulnerability</a>
+          <a href="../privacy/">Privacy</a>
+          <a href="../terms/">Terms</a>
+          <a href="../changelog/">Changelog</a>
+          <a href="mailto:keycove@xacnio.dev">keycove@xacnio.dev</a>
+        </div>
+      </div>
+      <p class="fine">Keycove is early software, built by one developer with the help of AI tools, and has not had an
+        independent security audit yet. It is provided as is, without warranty; keep a backup of your vault.
+        © 2026 Alperen Çetin.</p>
+    </div>
+  </footer>
+</body>
+</html>
