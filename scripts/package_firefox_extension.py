@@ -22,8 +22,8 @@ ROOT = Path(__file__).resolve().parent.parent
 EXTENSION = ROOT / "extension"
 SKIPPED = {"id.txt", "gecko-id.txt", "key.pem", "manifest.json", ".DS_Store", "Thumbs.db"}
 # storage.session, scripting and host access granted at install all predate it;
-# data_collection_permissions needs 140 (the ESR).
-MIN_FIREFOX = "140.0"
+# data_collection_permissions needs 140; AMO checks it against Android, which has it from 142.
+MIN_FIREFOX = "142.0"
 
 
 def firefox_manifest() -> dict:
