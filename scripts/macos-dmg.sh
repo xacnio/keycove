@@ -79,7 +79,9 @@ fi
 codesign --verify --strict --deep "$app"
 # Without the hardened runtime other programs could load code into the app.
 for binary in "$app" "$app/Contents/MacOS/keycove-host"; do
-    if ! codesign -d --verbose=2 "$binary" 2>&1 | grep -q 'flags=.*runtime'; then
+    # Not `codesign | grep -q`: grep leaves at the first match and pipefail then sees codesign fail.
+    details="$(codesign -d --verbose=2 "$binary" 2>&1)"
+    if ! grep -q 'flags=.*runtime' <<< "$details"; then
         fail "$binary has no hardened runtime."
     fi
 done
