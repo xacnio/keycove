@@ -1241,7 +1241,10 @@ impl VaultView {
                     .items_center()
                     .gap(px(10.))
                     .py(px(7.))
-                    .child(icon("Globe", MUTE, 15.))
+                    .child(match crate::program_icon::of(&browser.program) {
+                        Some(logo) => gpui::img(logo).size(px(20.)).flex_none().into_any_element(),
+                        None => div().size(px(20.)).flex().items_center().justify_center().child(icon("Globe", MUTE, 15.)).into_any_element(),
+                    })
                     .child(
                         div()
                             .flex_1()
@@ -1274,7 +1277,7 @@ impl VaultView {
                         .min_w_0()
                         .text_size(px(11.5))
                         .text_color(rgb(DIM))
-                        .child(t("Add Keycove from the Chrome Web Store (Edge and Brave install it from there too) or from Firefox Add-ons. Then click the Keycove icon in the toolbar, choose Connect, and confirm the code shown here.")),
+                        .child(t("Add Keycove from the Chrome Web Store (other Chromium browsers install it from there too) or from Firefox Add-ons. Then click the Keycove icon in the toolbar, choose Connect, and approve it here.")),
                 )
                 .child(
                     div()
@@ -1296,7 +1299,7 @@ impl VaultView {
         section(
             "Globe",
             t("Browser extension"),
-            t("Fill logins and get prompts to save them in Chrome, Edge, Brave, and Firefox. Only browsers you approve can connect."),
+            t("Fill logins and get prompts to save them in Chrome, Edge, Brave, Opera and other Chromium browsers, and in Firefox. Only browsers you approve can connect."),
             body.into_any_element(),
         )
     }

@@ -543,6 +543,26 @@ impl VaultView {
                 })
                 .detach();
             }
+            "settings-browsers" => {
+                self.set_category(Category::Settings, cx);
+                self.settings_page.section = settings_page::Section::Browser;
+                // The ones installed here show their own icons, the last one is gone.
+                for (name, program) in [
+                    ("Google Chrome", r"C:\Program Files\Google\Chrome\Application\chrome.exe"),
+                    ("Microsoft Edge", r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"),
+                    ("Brave", r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe"),
+                    ("Vivaldi", ""),
+                ] {
+                    let browser = keycove_bridge::browser::Browser {
+                        name: name.into(),
+                        program: program.into(),
+                        signer: None,
+                        verified: true,
+                        key: name.into(),
+                    };
+                    let _ = crate::bridge::pair(name, &browser);
+                }
+            }
             "settings-look" => {
                 self.set_category(Category::Settings, cx);
                 self.settings_page.section = settings_page::Section::Appearance;

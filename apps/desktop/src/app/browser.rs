@@ -3,18 +3,16 @@
 
 //! Browser requests: pairing approval, unlock, and routing the rest to the open vault.
 
-use keycove_i18n::{t, tr};
-use super::{Keycove, Phase, centered};
+use keycove_i18n::t;
+use super::{Keycove, Phase};
 use crate::attempts::{self, Asked};
 use crate::bridge::{self, Incoming};
-use crate::theme::{self, accent_text, DIM, MONO, MUTE, icon, primary_button};
+use crate::corner::{Need, PairCard};
 use futures::StreamExt;
 use futures::channel::{mpsc, oneshot};
-use gpui::prelude::*;
-use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div};
-use crate::theme::rgb;
-use crate::theme::px;
+use gpui::{Context, SharedString, Window};
 use crate::store;
+use keycove_bridge::browser::Browser;
 use keycove_bridge::{ErrorCode, Request, Response, VaultState};
 use keycove_core::SecretString;
 use keycove_crypto::SecretBytes;
@@ -22,7 +20,8 @@ use std::time::Duration;
 
 pub(super) struct PendingPair {
     client: String,
-    browser: SharedString,
+    browser: Browser,
+    /// Empty from a known browser: its signature says more than a code.
     code: SharedString,
     reply: oneshot::Sender<Response>,
     serial: u64,
@@ -53,12 +52,23 @@ impl Keycove {
     }
 
     #[cfg(debug_assertions)]
-    pub(super) fn demo_pairing(&mut self) {
+    pub(super) fn demo_pairing(&mut self, verified: bool) {
         let (reply, _) = oneshot::channel();
+        let (name, program) = if verified {
+            ("Google Chrome", r"C:\Program Files\Google\Chrome\Application\chrome.exe")
+        } else {
+            ("thorium.exe", r"C:\Users\Ada\AppData\Local\Thorium\Application\thorium.exe")
+        };
         self.pending_pair = Some(PendingPair {
             client: "demo".into(),
-            browser: "Google Chrome".into(),
-            code: "969 658".into(),
+            browser: Browser {
+                name: name.into(),
+                program: program.into(),
+                signer: verified.then(|| "Google LLC".into()),
+                verified,
+                key: name.into(),
+            },
+            code: if verified { "" } else { "969 658" }.into(),
             reply,
             serial: 0,
         });
@@ -95,9 +105,13 @@ impl Keycove {
     }
 
     fn on_browser(&mut self, incoming: Incoming, window: &mut Window, cx: &mut Context<Self>) {
-        let Incoming { envelope, reply, system } = incoming;
+        let Incoming { envelope, reply, system, browser } = incoming;
         // System AutoFill only asks for the focused field, so it needs no pairing, and may ask nothing else.
-        let paired = system || bridge::is_paired(&envelope);
+        let paired = system || browser.as_ref().is_some_and(|browser| bridge::is_paired(&envelope, browser));
+        if !system && browser.is_none() {
+            let _ = reply.send(Response::error(ErrorCode::Denied, t("Keycove answers only web browsers")));
+            return;
+        }
         if system && !system_may_ask(&envelope.request) {
             let _ = reply.send(Response::error(ErrorCode::Denied, t("Not available to the system’s AutoFill")));
             return;
@@ -117,17 +131,22 @@ impl Keycove {
                     reduce_motion: crate::motion::reduced(),
                     password_unlock,
                     hello,
+                    known_browser: browser.is_some_and(|browser| browser.verified),
                 }
             }
             Request::Pair { .. } if system => Response::error(ErrorCode::BadRequest, t("Invalid pairing request")),
-            Request::Pair { browser, code } => {
+            // The browser's name comes from its program, not from what the request says.
+            Request::Pair { code, .. } => {
                 let client = envelope.client.unwrap_or_default();
-                if self.vault_state() != VaultState::Unlocked {
+                let Some(browser) = browser else { return };
+                // From a browser we know, the corner window asks for the master password first.
+                let can_unlock = matches!(&self.phase, Phase::Unlock { vault, secret_key: None, .. } if vault.is_some() || self.busy);
+                if self.vault_state() != VaultState::Unlocked && !(browser.verified && can_unlock) {
                     Response::error(ErrorCode::Locked, t("Unlock Keycove first to pair"))
-                } else if client.is_empty() || client.len() > 64 || code.len() > 16 || browser.len() > 40 {
+                } else if client.is_empty() || client.len() > 64 || code.len() > 16 || (code.is_empty() && !browser.verified) {
                     Response::error(ErrorCode::BadRequest, t("Invalid pairing request"))
                 } else {
-                    self.ask_to_pair(client, browser, code, reply, window, cx);
+                    self.ask_to_pair(client, browser, code, reply, cx);
                     return;
                 }
             }
@@ -243,10 +262,9 @@ impl Keycove {
     fn ask_to_pair(
         &mut self,
         client: String,
-        browser: String,
+        browser: Browser,
         code: String,
         reply: oneshot::Sender<Response>,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if let Some(previous) = self.pending_pair.take() {
@@ -256,12 +274,13 @@ impl Keycove {
         let serial = self.pair_serial;
         self.pending_pair = Some(PendingPair {
             client,
-            browser: browser.into(),
+            browser,
             code: code.into(),
             reply,
             serial,
         });
-        self.raise(window, cx);
+        // The corner window asks; the Keycove window stays as it is.
+        self.open_corner(cx);
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(PAIR_TIMEOUT).await;
             let _ = this.update(cx, |this, cx| {
@@ -290,6 +309,11 @@ impl Keycove {
         .detach();
     }
 
+    /// The corner window was closed without an answer.
+    pub(super) fn dismiss_pairing(&mut self, cx: &mut Context<Self>) {
+        self.answer_pair(false, cx);
+    }
+
     fn answer_pair(&mut self, approve: bool, cx: &mut Context<Self>) {
         let Some(pending) = self.pending_pair.take() else {
             return;
@@ -312,89 +336,23 @@ impl Keycove {
         }
     }
 
-    pub(super) fn render_pairing(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn waiting_browser(&self) -> Option<String> {
+        self.pending_pair.as_ref().map(|pending| pending.browser.name.clone())
+    }
+
+    pub(super) fn pair_need(&self) -> Option<Need> {
         let pending = self.pending_pair.as_ref()?;
-        let dialog = theme::float_pane()
-            .w(px(400.))
-            .rounded(px(12.))
-            .p(px(24.))
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(10.))
-            .child(
-                div()
-                    .size(px(44.))
-                    .rounded(px(10.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(rgb(theme::RAISED))
-                    .border_1()
-                    .border_color(rgb(theme::LINE))
-                    .child(icon("Globe", DIM, 20.)),
-            )
-            .child(div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).child(t("Connect browser")))
-            .child(
-                div()
-                    .text_center()
-                    .text_size(px(12.))
-                    .text_color(rgb(DIM))
-                    .child(tr!("The Keycove extension in {browser} wants to connect to your vault. Approve only if this code matches the one in the extension.", browser = pending.browser)),
-            )
-            .child(
-                div()
-                    .my(px(6.))
-                    .px(px(18.))
-                    .py(px(10.))
-                    .rounded(px(8.))
-                    .bg(theme::field())
-                    .border_1()
-                    .border_color(rgb(theme::LINE))
-                    .font_family(MONO)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(px(24.))
-                    .text_color(rgb(accent_text()))
-                    .child(pending.code.clone()),
-            )
-            .child(
-                div()
-                    .text_size(px(11.))
-                    .text_color(rgb(MUTE))
-                    .child(t("Decline if you didn’t make this request.")),
-            )
-            .child(
-                div()
-                    .mt(px(6.))
-                    .w_full()
-                    .flex()
-                    .gap(px(8.))
-                    .child(
-                        theme::secondary_button("pair-deny")
-                            .flex_1()
-                            .h(px(40.))
-                            .justify_center()
-                            .child(t("Decline"))
-                            .on_click(cx.listener(|this, _, _, cx| this.answer_pair(false, cx))),
-                    )
-                    .child(
-                        primary_button("pair-approve", t("Approve"))
-                            .flex_1()
-                            .on_click(cx.listener(|this, _, _, cx| this.answer_pair(true, cx))),
-                    ),
-            );
-        let serial = self.pair_serial;
-        let dialog = crate::motion::enter(dialog, SharedString::from(format!("pair-dialog-{serial}")), 12.);
-        Some(crate::motion::fade(
-            div()
-                .id("pairing")
-                .absolute()
-                .inset_0()
-                .occlude()
-                .child(theme::veil(false))
-                .child(centered(dialog)),
-            SharedString::from(format!("pair-backdrop-{serial}")),
-        ))
+        Some(Need::Pair(PairCard {
+            serial: pending.serial,
+            browser: pending.browser.clone(),
+            code: pending.code.clone(),
+        }))
+    }
+
+    pub(crate) fn corner_pair(&mut self, serial: u64, approve: bool, cx: &mut Context<Self>) {
+        if self.pending_pair.as_ref().is_some_and(|pending| pending.serial == serial) && matches!(self.phase, Phase::Open(_)) {
+            self.answer_pair(approve, cx);
+        }
     }
 }
 

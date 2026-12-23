@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 
 //! Corner window: a small card by the clock, like a notification. It asks for the master password
-//! when Keycove starts at sign-in, answers SSH requests and offers updates, without opening the
-//! Keycove window.
+//! when Keycove starts at sign-in, answers SSH requests, connects browsers and offers updates, without
+//! opening the Keycove window.
 
 use keycove_i18n::{t, tr};
 use crate::app::Keycove;
@@ -34,11 +34,12 @@ const DONE_FOR: Duration = Duration::from_millis(1250);
 /// What the card asks for, from the Keycove window's state.
 #[derive(Clone, PartialEq)]
 pub enum Need {
-    /// Master password. `app` is asking for SSH keys.
-    Vault { hello: bool, app: Option<String> },
+    /// Master password. `app` is asking for SSH keys, `browser` wants to connect.
+    Vault { hello: bool, app: Option<String>, browser: Option<String> },
     /// SSH keys wait in the locked protected section.
     Section { hello: bool, app: Option<String> },
     Sign(SignCard),
+    Pair(PairCard),
     Update(UpdateCard),
     /// Only the Keycove window can go on (no Secret Key on this device, a damaged vault…).
     Elsewhere,
@@ -58,6 +59,15 @@ pub struct SignCard {
     pub waiting: usize,
     /// `None`: this one is asked every time.
     pub remember: Option<bool>,
+}
+
+/// A browser that wants to connect.
+#[derive(Clone, PartialEq)]
+pub struct PairCard {
+    pub serial: u64,
+    pub browser: keycove_bridge::browser::Browser,
+    /// Empty from a known browser.
+    pub code: SharedString,
 }
 
 /// A newer Keycove, from `crate::update`'s state.
@@ -101,6 +111,7 @@ enum Kind {
     Password,
     Section,
     Sign,
+    Pair,
     Update,
     Elsewhere,
     Nothing,
@@ -112,6 +123,7 @@ impl Need {
             Self::Vault { .. } => Kind::Password,
             Self::Section { .. } => Kind::Section,
             Self::Sign(_) => Kind::Sign,
+            Self::Pair(_) => Kind::Pair,
             Self::Update(_) => Kind::Update,
             Self::Elsewhere => Kind::Elsewhere,
             Self::Nothing => Kind::Nothing,
@@ -125,7 +137,7 @@ impl Kind {
         match self {
             Self::Password | Self::Section | Self::Nothing => 180.,
             Self::Sign => 290.,
-            Self::Update => 230.,
+            Self::Update | Self::Pair => 230.,
             Self::Elsewhere => 120.,
         }
     }
@@ -267,6 +279,8 @@ impl CornerView {
     /// A new kind of card: fit the window to it and start the field over.
     fn switch_to(&mut self, kind: Kind, window: &mut Window, cx: &mut Context<Self>) {
         self.shown = kind;
+        // The answer is what counts then, not the unlock before it.
+        self.unlocked &= kind != Kind::Pair;
         self.error = None;
         self.wrong = 0;
         self.password.update(cx, |field, _| {
@@ -403,6 +417,15 @@ impl CornerView {
         }
     }
 
+    fn answer_pair(&mut self, serial: u64, approve: bool, cx: &mut Context<Self>) {
+        if approve && !self.settled.ready() {
+            return;
+        }
+        if let Some(root) = self.root.upgrade() {
+            root.update(cx, |root, cx| root.corner_pair(serial, approve, cx));
+        }
+    }
+
     fn update_now(&mut self, cx: &mut Context<Self>) {
         if let Some(root) = self.root.upgrade() {
             root.update(cx, |root, cx| root.corner_update_now(cx));
@@ -418,6 +441,11 @@ impl CornerView {
                 Kind::Sign => {
                     if let Need::Sign(card) = self.need(cx) {
                         self.answer(card.serial, false, cx);
+                    }
+                }
+                Kind::Pair => {
+                    if let Need::Pair(card) = self.need(cx) {
+                        self.answer_pair(card.serial, false, cx);
                     }
                 }
                 _ => self.dismiss(window, cx),
@@ -453,9 +481,10 @@ impl Render for CornerView {
             self.render_done()
         } else {
             match need {
-                Need::Vault { hello, app } => self.render_password(Kind::Password, hello, app, cx),
-                Need::Section { hello, app } => self.render_password(Kind::Section, hello, app, cx),
+                Need::Vault { hello, app, browser } => self.render_password(Kind::Password, hello, app, browser, cx),
+                Need::Section { hello, app } => self.render_password(Kind::Section, hello, app, None, cx),
                 Need::Sign(card) => self.render_sign(card, cx),
+                Need::Pair(card) => self.render_pair(card, cx),
                 Need::Update(card) => self.render_update(card, window, cx),
                 Need::Elsewhere => self.render_elsewhere(cx),
                 Need::Nothing => div().into_any_element(),
@@ -538,6 +567,10 @@ fn header(tile: AnyElement, title: impl Into<SharedString>, line: impl Into<Shar
 }
 
 fn glyph_tile(glyph: &str, color: u32) -> AnyElement {
+    glyph_tile_with(icon(glyph, color, 16.).into_any_element())
+}
+
+fn glyph_tile_with(picture: AnyElement) -> AnyElement {
     div()
         .size(px(34.))
         .flex_shrink_0()
@@ -548,17 +581,22 @@ fn glyph_tile(glyph: &str, color: u32) -> AnyElement {
         .bg(rgb(theme::RAISED))
         .border_1()
         .border_color(rgb(theme::LINE))
-        .child(icon(glyph, color, 16.))
+        .child(picture)
         .into_any_element()
 }
 
 impl CornerView {
-    fn render_password(&mut self, kind: Kind, hello: bool, app: Option<String>, cx: &mut Context<Self>) -> AnyElement {
+    fn render_password(&mut self, kind: Kind, hello: bool, app: Option<String>, browser: Option<String>, cx: &mut Context<Self>) -> AnyElement {
         let busy = self.busy;
         let (tile, title, line) = match (kind, app) {
             (Kind::Section, Some(app)) => (glyph_tile("Lock", accent_text()), t("Unlock SSH keys"), tr!("{app} is asking for your SSH keys. They’re in the protected section.", app)),
             (Kind::Section, None) => (glyph_tile("Lock", accent_text()), t("Unlock SSH keys"), t("Your SSH keys are in the protected section.").to_owned()),
             (_, Some(app)) => (theme::logo_tile(34.).into_any_element(), t("Unlock Keycove"), tr!("{app} is asking for your SSH keys.", app)),
+            (_, None) if browser.is_some() => (
+                theme::logo_tile(34.).into_any_element(),
+                t("Unlock Keycove"),
+                tr!("The Keycove extension in {browser} wants to connect to your vault.", browser = browser.unwrap_or_default()),
+            ),
             (_, None) => (theme::logo_tile(34.).into_any_element(), t("Unlock Keycove"), t("Keycove started with your computer. Unlock it to use your passwords.").to_owned()),
         };
         let field = div().w_full().child(self.password.clone());
@@ -684,6 +722,94 @@ impl CornerView {
                     .child(theme::primary_button("corner-allow", t("Allow")).flex_1().on_click(cx.listener(move |this, _, _, cx| this.answer(serial, true, cx)))),
             );
         crate::motion::fade(body, SharedString::from(format!("corner-sign-{}", card.serial)))
+    }
+
+    fn render_pair(&mut self, card: PairCard, cx: &mut Context<Self>) -> AnyElement {
+        let PairCard { serial, browser, code } = card;
+        // Apart from the SSH requests' numbers.
+        self.settled.drawn(serial | 1 << 63);
+        let tile = match crate::program_icon::of(&browser.program) {
+            Some(logo) => glyph_tile_with(gpui::img(logo).size(px(22.)).into_any_element()),
+            None => glyph_tile("Globe", DIM),
+        };
+        let line = if code.is_empty() {
+            tr!("The Keycove extension in {browser} wants to connect to your vault.", browser = browser.name)
+        } else {
+            tr!("The Keycove extension in {browser} wants to connect to your vault. Approve only if this code matches the one in the extension.", browser = browser.name)
+        };
+        let signer = browser.signer.as_ref().map(|signer| SharedString::from(tr!("Signed by {signer}", signer = signer)));
+        let origin = if browser.verified {
+            div()
+                .mt(px(12.))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .text_size(px(12.))
+                .text_color(rgb(SUCCESS))
+                .child(icon("ShieldCheck", SUCCESS, 13.))
+                .child(signer.unwrap_or_else(|| t("Installed by your system").into()))
+        } else {
+            div()
+                .mt(px(14.))
+                .px(px(12.))
+                .py(px(10.))
+                .rounded(px(10.))
+                .bg(theme::field())
+                .border_1()
+                .border_color(rgb(theme::LINE))
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .text_size(px(11.5))
+                .line_height(px(15.))
+                .child(div().text_color(rgb(theme::WARN)).child(t("Keycove doesn’t know this browser. Approve only if you installed it.")))
+                .child(div().text_color(rgb(MUTE)).child(browser.program.display().to_string()))
+                .child(div().text_color(rgb(MUTE)).child(signer.unwrap_or_else(|| t("Not signed").into())))
+        };
+        let body = div()
+            .flex()
+            .flex_col()
+            .child(header(tile, t("Connect browser"), line, cx))
+            .child(origin)
+            .when(!code.is_empty(), |body| {
+                body.child(
+                    div()
+                        .mt(px(10.))
+                        .py(px(8.))
+                        .rounded(px(10.))
+                        .bg(theme::field())
+                        .border_1()
+                        .border_color(rgb(theme::LINE))
+                        .flex()
+                        .justify_center()
+                        .font_family(MONO)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(px(22.))
+                        .text_color(rgb(accent_text()))
+                        .child(code),
+                )
+            })
+            .child(div().mt(px(10.)).text_size(px(11.)).text_color(rgb(MUTE)).child(t("Decline if you didn’t make this request.")))
+            .child(
+                div()
+                    .mt(px(14.))
+                    .flex()
+                    .gap(px(8.))
+                    .child(
+                        theme::secondary_button("corner-pair-deny")
+                            .flex_1()
+                            .h(px(36.))
+                            .justify_center()
+                            .child(t("Decline"))
+                            .on_click(cx.listener(move |this, _, _, cx| this.answer_pair(serial, false, cx))),
+                    )
+                    .child(
+                        theme::primary_button("corner-pair-allow", t("Approve"))
+                            .flex_1()
+                            .on_click(cx.listener(move |this, _, _, cx| this.answer_pair(serial, true, cx))),
+                    ),
+            );
+        crate::motion::fade(body, SharedString::from(format!("corner-pair-{serial}")))
     }
 
     fn render_update(&mut self, card: UpdateCard, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {

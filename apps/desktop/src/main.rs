@@ -33,6 +33,7 @@ mod secure_input;
 mod settled;
 mod shell;
 mod sign_in_link;
+mod program_icon;
 mod site_icon;
 mod slider;
 mod ssh_agent;

@@ -81,6 +81,7 @@ fn main() -> std::io::Result<()> {
     let mut input = std::io::stdin().lock();
     let mut output = std::io::stdout().lock();
     let mut connection: Option<pipe::Stream> = None;
+    let from_browser = keycove_bridge::browser::feeds_this_host();
     while let Some(frame) = read_frame(&mut input)? {
         let Ok(head) = serde_json::from_slice::<Head>(&frame) else {
             reply(&mut output, 0, Response::error(ErrorCode::BadRequest, t("Couldn’t read message")))?;
@@ -93,6 +94,10 @@ fn main() -> std::io::Result<()> {
                 Response::error(ErrorCode::Failed, t("Couldn’t start Keycove"))
             };
             reply(&mut output, head.id, response)?;
+            continue;
+        }
+        if !from_browser {
+            reply(&mut output, head.id, Response::error(ErrorCode::Denied, t("Keycove answers only web browsers")))?;
             continue;
         }
         match relay(&mut connection, &frame) {

@@ -5,6 +5,7 @@
 
 use keycove_i18n::{t, tr};
 use futures::channel::{mpsc, oneshot};
+use keycove_bridge::browser::{self, Browser};
 use keycove_bridge::pipe::{HOST_EXE, Server, sibling};
 use keycove_bridge::{Envelope, ErrorCode, HOST_NAME, Reply, Response, encode, read_frame, write_frame};
 use serde::{Deserialize, Serialize};
@@ -20,6 +21,8 @@ pub struct Incoming {
     pub reply: oneshot::Sender<Response>,
     /// macOS AutoFill (our bundled extension). No pairing: it only offers the focused field.
     pub system: bool,
+    /// The browser that started the host. `None`: another program did.
+    pub browser: Option<Browser>,
 }
 
 /// Requests are handed to the UI thread.
@@ -39,12 +42,12 @@ pub fn start(sender: mpsc::UnboundedSender<Incoming>) {
             let mut failures = 0u32;
             loop {
                 match server.accept() {
-                    Ok(connection) => {
+                    Ok((connection, host)) => {
                         failures = 0;
                         let sender = sender.clone();
                         let _ = std::thread::Builder::new()
                             .name("keycove-bridge-client".into())
-                            .spawn(move || serve(connection, sender, false));
+                            .spawn(move || serve(connection, sender, false, browser::behind(host)));
                     }
                     // Another Keycove owns the pipe.
                     Err(_) if !server.owns_name() => return,
@@ -61,7 +64,7 @@ pub fn start(sender: mpsc::UnboundedSender<Incoming>) {
         .ok();
 }
 
-fn serve(mut connection: keycove_bridge::pipe::Stream, sender: mpsc::UnboundedSender<Incoming>, system: bool) {
+fn serve(mut connection: keycove_bridge::pipe::Stream, sender: mpsc::UnboundedSender<Incoming>, system: bool, browser: Option<Browser>) {
     #[derive(Deserialize)]
     struct Head {
         #[serde(default)]
@@ -72,7 +75,7 @@ fn serve(mut connection: keycove_bridge::pipe::Stream, sender: mpsc::UnboundedSe
             Ok(envelope) => {
                 let id = envelope.id;
                 let (reply, answer) = oneshot::channel();
-                if sender.unbounded_send(Incoming { envelope, reply, system }).is_err() {
+                if sender.unbounded_send(Incoming { envelope, reply, system, browser: browser.clone() }).is_err() {
                     return;
                 }
                 let response = futures::executor::block_on(answer)
@@ -90,12 +93,19 @@ fn serve(mut connection: keycove_bridge::pipe::Stream, sender: mpsc::UnboundedSe
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PairedBrowser {
     pub client: String,
     pub browser: String,
     pub token_hash: String,
     pub paired_at: i64,
+    /// [`Browser::key`]: the token works only from the browser it was given to. Empty in pairings made
+    /// before this was kept.
+    #[serde(default)]
+    pub key: String,
+    /// For its icon.
+    #[serde(default)]
+    pub program: std::path::PathBuf,
 }
 
 /// Sealed with the device key, so a program can't pair itself by writing the file, and a copy is useless
@@ -151,16 +161,18 @@ fn hash(token: &str) -> String {
     keycove_bridge::to_hex(&Sha256::digest(token.as_bytes()))
 }
 
-pub fn pair(client: &str, browser: &str) -> Result<String, String> {
+pub fn pair(client: &str, browser: &Browser) -> Result<String, String> {
     let bytes: [u8; 32] = keycove_crypto::random_array().map_err(|error| error.to_string())?;
     let token = keycove_bridge::to_hex(&bytes);
     let mut list = paired();
     list.retain(|entry| entry.client != client);
     list.push(PairedBrowser {
         client: client.to_owned(),
-        browser: browser.to_owned(),
+        browser: browser.name.clone(),
         token_hash: hash(&token),
         paired_at: keycove_core::now_ms(),
+        key: browser.key.clone(),
+        program: browser.program.clone(),
     });
     save_paired(&list)?;
     Ok(token)
@@ -188,14 +200,39 @@ pub fn unpair(client: &str) {
     let _ = save_paired(&list);
 }
 
-pub fn is_paired(envelope: &Envelope) -> bool {
+/// The token must be right and come from the browser it was given to, so a copied one is of no use.
+pub fn is_paired(envelope: &Envelope, browser: &Browser) -> bool {
     let (Some(client), Some(token)) = (&envelope.client, &envelope.token) else {
         return false;
     };
-    let presented = hash(token);
-    paired().iter().any(|entry| {
-        entry.client == *client && constant_time_eq(entry.token_hash.as_bytes(), presented.as_bytes())
-    })
+    let mut list = paired();
+    let before = list.clone();
+    let admitted = admit(&mut list, client, &hash(token), browser);
+    if admitted && list != before {
+        let _ = save_paired(&list);
+    }
+    admitted
+}
+
+fn admit(list: &mut [PairedBrowser], client: &str, presented: &str, browser: &Browser) -> bool {
+    let Some(entry) = list
+        .iter_mut()
+        .find(|entry| entry.client == client && constant_time_eq(entry.token_hash.as_bytes(), presented.as_bytes()))
+    else {
+        return false;
+    };
+    // An older pairing gets tied to its browser now, if that is one we know for sure.
+    if entry.key.is_empty() && browser.verified {
+        entry.key.clone_from(&browser.key);
+        entry.browser.clone_from(&browser.name);
+    }
+    if entry.key != browser.key {
+        return false;
+    }
+    if entry.program != browser.program && !entry.program.exists() {
+        entry.program.clone_from(&browser.program);
+    }
+    true
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
@@ -279,14 +316,35 @@ fn browser_dirs() -> Vec<std::path::PathBuf> {
     #[cfg(target_os = "macos")]
     let (base, names) = (
         dirs::home_dir().unwrap_or_default().join("Library/Application Support"),
-        ["Google/Chrome", "Google/Chrome Beta", "Microsoft Edge", "BraveSoftware/Brave-Browser", "Chromium", "Vivaldi", "Arc/User Data"].as_slice(),
+        ["Google/Chrome", "Google/Chrome Beta", "Microsoft Edge", "BraveSoftware/Brave-Browser", "Chromium", "Vivaldi", "Arc/User Data"],
     );
     #[cfg(not(target_os = "macos"))]
     let (base, names) = (
         dirs::config_dir().unwrap_or_default(),
-        ["google-chrome", "google-chrome-beta", "microsoft-edge", "BraveSoftware/Brave-Browser", "chromium", "vivaldi"].as_slice(),
+        ["google-chrome", "google-chrome-beta", "microsoft-edge", "BraveSoftware/Brave-Browser", "chromium", "vivaldi"],
     );
-    names.iter().map(|name| base.join(name)).collect()
+    let mut dirs: Vec<_> = names.iter().map(|name| base.join(name)).collect();
+    for dir in chromium_profiles(&base) {
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
+    dirs
+}
+
+/// Profile folders of other Chromium browsers in use here. Electron apps have a `Local State` too, but
+/// no `Default` profile.
+#[cfg(unix)]
+fn chromium_profiles(base: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let inside = |dir: &std::path::Path| -> Vec<std::path::PathBuf> {
+        let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+        entries.filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir())).map(|entry| entry.path()).collect()
+    };
+    let first = inside(base);
+    let second: Vec<_> = first.iter().flat_map(|dir| inside(dir)).collect();
+    let mut found: Vec<_> = first.into_iter().chain(second).collect();
+    found.retain(|dir| dir.join("Local State").is_file() && dir.join("Default").is_dir());
+    found
 }
 
 /// macOS AutoFill extension socket. The sandboxed extension reaches it via the shared App Group
@@ -356,12 +414,68 @@ mod autofill {
                         let sender = sender.clone();
                         let _ = std::thread::Builder::new()
                             .name("keycove-autofill-client".into())
-                            .spawn(move || serve(connection, sender, true));
+                            .spawn(move || serve(connection, sender, true, None));
                     }
                     Err(_) if !server.owns_name() => return,
                     Err(_) => std::thread::sleep(std::time::Duration::from_millis(100)),
                 }
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn browser(name: &str, folder: &str, verified: bool) -> Browser {
+        Browser {
+            name: name.into(),
+            program: format!("{folder}/{name}").into(),
+            signer: None,
+            verified,
+            key: format!("{name}|{folder}"),
+        }
+    }
+
+    fn entry(key: &str) -> PairedBrowser {
+        PairedBrowser {
+            client: "c".into(),
+            browser: "Google Chrome".into(),
+            token_hash: hash("token"),
+            paired_at: 0,
+            key: key.into(),
+            program: Default::default(),
+        }
+    }
+
+    #[test]
+    fn a_copied_token_is_of_no_use_elsewhere() {
+        let chrome = browser("Google Chrome", "/apps/chrome", true);
+        let mut list = [entry(&chrome.key)];
+        assert!(admit(&mut list, "c", &hash("token"), &chrome));
+        assert!(!admit(&mut list, "c", &hash("wrong"), &chrome));
+        assert!(!admit(&mut list, "other", &hash("token"), &chrome));
+        assert!(!admit(&mut list, "c", &hash("token"), &browser("Brave", "/apps/brave", true)));
+        assert!(!admit(&mut list, "c", &hash("token"), &browser("Google Chrome", "/tmp/copy", true)));
+    }
+
+    #[test]
+    fn an_older_pairing_is_tied_to_a_known_browser_only() {
+        let mut list = [entry("")];
+        assert!(!admit(&mut list, "c", &hash("token"), &browser("odd", "/tmp", false)));
+        assert!(!admit(&mut list, "c", &hash("wrong"), &browser("Brave", "/apps/brave", true)));
+        assert!(list[0].key.is_empty());
+        let brave = browser("Brave", "/apps/brave", true);
+        assert!(admit(&mut list, "c", &hash("token"), &brave));
+        assert_eq!((list[0].key.as_str(), list[0].browser.as_str(), &list[0].program), (brave.key.as_str(), "Brave", &brave.program));
+        assert!(!admit(&mut list, "c", &hash("token"), &browser("Google Chrome", "/apps/chrome", true)));
+    }
+
+    #[test]
+    fn reads_pairings_saved_before_browsers_were_kept() {
+        let old = r#"[{"client":"c","browser":"Chromium","token_hash":"ab","paired_at":5}]"#;
+        let list: Vec<PairedBrowser> = serde_json::from_str(old).unwrap();
+        assert!(list[0].key.is_empty() && list[0].program.as_os_str().is_empty());
     }
 }

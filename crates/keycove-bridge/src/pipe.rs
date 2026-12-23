@@ -31,7 +31,7 @@ pub fn is_this_program(path: &Path) -> bool {
 }
 
 #[cfg_attr(not(any(windows, unix)), allow(dead_code))]
-fn same_path(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_path(a: &Path, b: &Path) -> bool {
     let normalize = |path: &Path| {
         let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         let text = canonical.to_string_lossy().into_owned();
@@ -100,7 +100,7 @@ mod imp {
         Ok(format!(r"\\.\pipe\keycove-bridge-{}", user_sid()?))
     }
 
-    fn process_path(pid: u32) -> std::io::Result<PathBuf> {
+    pub(crate) fn process_path(pid: u32) -> std::io::Result<PathBuf> {
         // SAFETY: the process handle is closed; the buffer length is passed in and updated.
         unsafe {
             let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).map_err(|e| error(e.message()))?;
@@ -158,17 +158,22 @@ mod imp {
             !self.first
         }
 
-        pub fn accept(&mut self) -> std::io::Result<File> {
-            let (file, client) = self.accept_any()?;
+        /// Only `keycove-host`; returns its process id too.
+        pub fn accept(&mut self) -> std::io::Result<(File, u32)> {
+            let (file, client, pid) = self.accept_client()?;
             let expected = sibling(HOST_EXE).ok_or_else(|| error(t("Couldn’t find the executable path")))?;
             if !same_path(&client, &expected) {
                 return Err(error(tr!("Client rejected: {path}", path = client.display())));
             }
-            Ok(file)
+            Ok((file, pid))
         }
 
         /// Any program of this user; returns its executable.
         pub fn accept_any(&mut self) -> std::io::Result<(File, PathBuf)> {
+            self.accept_client().map(|(file, client, _)| (file, client))
+        }
+
+        fn accept_client(&mut self) -> std::io::Result<(File, PathBuf, u32)> {
             let attributes = SECURITY_ATTRIBUTES {
                 nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
                 lpSecurityDescriptor: self.descriptor.0,
@@ -207,7 +212,7 @@ mod imp {
             // SAFETY: valid connected pipe handle.
             unsafe { GetNamedPipeClientProcessId(handle, &mut pid) }.map_err(|e| error(e.message()))?;
             let client = process_path(pid)?;
-            Ok((file, client))
+            Ok((file, client, pid))
         }
     }
 
@@ -263,6 +268,8 @@ mod imp {
 
 #[cfg(windows)]
 pub use imp::{Server, connect, connect_named, pipe_name};
+#[cfg(windows)]
+pub(crate) use imp::process_path;
 #[cfg(windows)]
 pub use imp::user_sid;
 
@@ -328,7 +335,7 @@ mod unix {
     }
 
     #[cfg(target_os = "macos")]
-    fn process_path(pid: i32) -> std::io::Result<PathBuf> {
+    pub(crate) fn process_path(pid: i32) -> std::io::Result<PathBuf> {
         use std::os::unix::ffi::OsStrExt;
         let mut buffer = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
         // SAFETY: the buffer is as large as the size passed.
@@ -340,18 +347,18 @@ mod unix {
     }
 
     #[cfg(not(target_os = "macos"))]
-    fn process_path(pid: i32) -> std::io::Result<PathBuf> {
+    pub(crate) fn process_path(pid: i32) -> std::io::Result<PathBuf> {
         std::fs::read_link(format!("/proc/{pid}/exe"))
     }
 
-    /// Rejects other users' peers; returns the peer's executable.
-    fn identify(stream: &UnixStream) -> std::io::Result<PathBuf> {
+    /// Rejects other users' peers; returns the peer's executable and process id.
+    fn identify(stream: &UnixStream) -> std::io::Result<(PathBuf, u32)> {
         let (uid, pid) = peer(stream)?;
         // SAFETY: geteuid has no preconditions.
         if uid != unsafe { libc::geteuid() } {
             return Err(error(t("Another user’s program was refused")));
         }
-        process_path(pid)
+        Ok((process_path(pid)?, pid as u32))
     }
 
     pub struct Server {
@@ -402,21 +409,26 @@ mod unix {
             self.listener.is_some()
         }
 
-        pub fn accept(&mut self) -> std::io::Result<UnixStream> {
-            let (stream, client) = self.accept_any()?;
+        /// Only `keycove-host`; returns its process id too.
+        pub fn accept(&mut self) -> std::io::Result<(UnixStream, u32)> {
+            let (stream, client, pid) = self.accept_client()?;
             let expected = sibling(HOST_EXE).ok_or_else(|| error(t("Couldn’t find the executable path")))?;
             if !same_path(&client, &expected) {
                 return Err(error(tr!("Client rejected: {path}", path = client.display())));
             }
-            Ok(stream)
+            Ok((stream, pid))
         }
 
         /// Any program of this user; returns its executable.
         pub fn accept_any(&mut self) -> std::io::Result<(UnixStream, PathBuf)> {
+            self.accept_client().map(|(stream, client, _)| (stream, client))
+        }
+
+        fn accept_client(&mut self) -> std::io::Result<(UnixStream, PathBuf, u32)> {
             let listener = self.listener.as_ref().ok_or_else(|| error(t("Keycove is already running")))?;
             let (stream, _) = listener.accept()?;
-            let client = identify(&stream)?;
-            Ok((stream, client))
+            let (client, pid) = identify(&stream)?;
+            Ok((stream, client, pid))
         }
     }
 
@@ -431,7 +443,7 @@ mod unix {
 
     fn connect_to(path: &Path) -> std::io::Result<UnixStream> {
         let stream = UnixStream::connect(path)?;
-        let server = identify(&stream)?;
+        let (server, _) = identify(&stream)?;
         let expected = sibling(APP_EXE).ok_or_else(|| error(t("Couldn’t find the executable path")))?;
         if !same_path(&server, &expected) {
             return Err(error(tr!("Server rejected: {path}", path = server.display())));
@@ -480,3 +492,5 @@ mod unix {
 
 #[cfg(unix)]
 pub use unix::{Server, connect, connect_named, socket_path};
+#[cfg(unix)]
+pub(crate) use unix::process_path;

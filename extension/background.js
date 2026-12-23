@@ -123,6 +123,7 @@ async function state() {
       reduceMotion: reply.reduce_motion === true,
       passwordUnlock: reply.password_unlock === true,
       hello: reply.hello === true,
+      knownBrowser: reply.known_browser === true,
     };
   }
   return { error: reply.code, message: reply.message };

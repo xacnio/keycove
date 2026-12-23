@@ -30,10 +30,10 @@ impl Keycove {
     }
 
     pub(crate) fn corner_need(&self, cx: &App) -> Need {
-        // An SSH request goes first; the update card comes back after it.
+        // Requests go first; the update card comes back after them.
         if self.corner_update {
             let ssh = self.ssh_asker().is_some() || (matches!(self.phase, Phase::Open(_)) && self.ssh_need(cx).is_some());
-            if !ssh {
+            if !ssh && self.pending_pair.is_none() {
                 return corner::UpdateCard::now().map_or(Need::Nothing, Need::Update);
             }
         }
@@ -42,8 +42,9 @@ impl Keycove {
             Phase::Unlock { vault, secret_key: None, .. } if vault.is_some() || self.busy => Need::Vault {
                 hello: self.hello_ready && crate::hello::is_ready(crate::hello::Slot::Vault),
                 app: self.ssh_asker(),
+                browser: self.waiting_browser(),
             },
-            Phase::Open(_) => self.ssh_need(cx).unwrap_or(Need::Nothing),
+            Phase::Open(_) => self.ssh_need(cx).or_else(|| self.pair_need()).unwrap_or(Need::Nothing),
             _ => Need::Elsewhere,
         }
     }
@@ -74,9 +75,10 @@ impl Keycove {
         self.toggle_ssh_remember(cx);
     }
 
-    /// Closed without an answer: SSH clients waiting on it are turned down.
+    /// Closed without an answer: SSH clients and a browser waiting on it are turned down.
     pub(crate) fn corner_closed(&mut self, cx: &mut Context<Self>) {
         self.corner_update = false;
         self.dismiss_ssh(cx);
+        self.dismiss_pairing(cx);
     }
 }

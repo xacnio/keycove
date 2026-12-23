@@ -30,7 +30,7 @@ Each platform has its own releases (`desktop-v…`, `android-v…`, `extension-v
 | **macOS** 13 or later | One dmg for Apple silicon and Intel: the newest [desktop release](https://github.com/xacnio/keycove/releases/latest) |
 | **Linux** | .deb, .rpm and .tar.gz, x86_64 and aarch64: the newest [desktop release](https://github.com/xacnio/keycove/releases/latest) |
 | **Android** 8 or later | Apks for phones (arm64-v8a), Chromebooks (x86_64) and Wear OS: the newest [android release](https://github.com/xacnio/keycove/releases?q=android-v&expanded=true) |
-| **Chrome, Edge, Brave** | [Chrome Web Store](https://chromewebstore.google.com/detail/gipdfhcecibdpdohkjchbhdhjnpcdppn) (needs the desktop app) |
+| **Chrome, Edge, Brave, Opera** and other Chromium browsers | [Chrome Web Store](https://chromewebstore.google.com/detail/gipdfhcecibdpdohkjchbhdhjnpcdppn) (needs the desktop app) |
 
 [keycove.xacnio.dev](https://keycove.xacnio.dev/#download) links the right file for your system directly.
 
@@ -109,7 +109,7 @@ The Microsoft Store, Google Play and the App Store (iPhone, iPad, Apple Watch) a
 | **macOS, Linux** | The same desktop app; Touch ID and the Mac AutoFill extension on macOS. Less tested than Windows |
 | **Android** | Autofill, passwords and passkeys through Credential Manager, a Quick Settings tile, share to Keycove, Wear OS codes |
 | **iPhone and iPad** | AutoFill for passwords, passkeys, codes and any text field, Share extension, widgets, Apple Watch codes |
-| **Chromium browsers** | Extension that fills from the desktop app (Chrome, Edge, Brave, Vivaldi, Arc, Chromium) |
+| **Chromium browsers** | Extension that fills from the desktop app (Chrome, Edge, Brave, Opera, Vivaldi, Yandex, Arc and others) |
 
 Imports: Bitwarden (JSON, encrypted JSON, CSV), 1Password (`.1pux`), KeePass (KDBX), Kaspersky Password
 Manager, `otpauth://` lists, Chrome and other CSV exports, and Credential Exchange from other apps on iOS 26.
@@ -326,9 +326,16 @@ sequenceDiagram
   and only for the page's own site; the extension worker uses the sending frame's real URL, so a page can
   never name another site. A URL hidden inside another URL (`https://evil.example/?u=https://bank.com`)
   counts as `evil.example`.
-* **Pairing.** The extension shows a code, the app shows the same code and you approve it in the app.
-  The extension then holds a random 256-bit token; the app keeps only its SHA-256, in a list sealed with
-  the device key, so a program can't pair itself by editing a file.
+* **Only browsers.** The app looks at the program that started the host. It knows Chrome, Edge, Brave, Firefox,
+  Opera and Vivaldi (and Yandex Browser on Windows, Arc on macOS) by their signature, on Linux by being installed
+  where only an administrator can write. Another Chromium or Firefox build is recognized by its files. Any other
+  program is refused, and on Windows also one that names a browser as its parent, since the messages must come from
+  that browser. This doesn't stop malware that takes over the browser itself.
+* **Pairing.** You approve each browser once, in Keycove's small window by the clock. For a known browser
+  the app shows its name and who signed it. For another one it shows the program's path and a warning, and a
+  code to compare with the extension's. The extension then holds a random 256-bit token; the app keeps only
+  its SHA-256, in a list sealed with the device key, so a program can't pair itself by editing a file. The
+  token works only from the browser it was given to.
 * **The channel.** A named pipe per Windows user (`\\.\pipe\keycove-bridge-<SID>`) whose ACL admits only
   that user and SYSTEM, rejects remote clients and cannot be squatted. The app accepts only its own
   `keycove-host`, and the host only its own app. On macOS and Linux, a 0600 socket in a 0700 folder with
@@ -577,7 +584,8 @@ scripts/linux-package.sh
 The [release workflow](.github/workflows/release.yml) builds all of them, and the Android apks, on GitHub
 Actions.
 
-The app tells Chrome, Edge, Brave, Chromium, Vivaldi and Arc where its host is when it starts.
+The app tells the Chromium browsers and Firefox where its host is when it starts. On macOS and Linux it also finds
+other Chromium browsers by their profile folders.
 
 With an Apple developer team (`DEVELOPMENT_TEAM` in `ios/Local.xcconfig`, shared with the iPhone app)
 the script also builds the AutoFill extension in `macos/` and puts it in the app. Turn it on in System

@@ -36,6 +36,15 @@ function stateView(title, text, buttonLabel, onClick) {
   if (buttonLabel) document.getElementById("act").addEventListener("click", onClick);
 }
 
+/** Keycove asks in its own window. That may close this popup; the worker keeps the answer either way. */
+async function pairHere() {
+  setHTML(main, `<p class="note">${escape(chrome.i18n.getMessage("waiting"))}</p>`);
+  const reply = await send({ op: "pair", code: "" });
+  if (reply.ok) return render();
+  const text = reply.error === "locked" ? chrome.i18n.getMessage("unlockFirst") : reply.message || chrome.i18n.getMessage("denied");
+  stateView(chrome.i18n.getMessage("pairBrowser"), text, chrome.i18n.getMessage("retry"), () => render());
+}
+
 let polling = null;
 function pollUntil(predicate) {
   clearInterval(polling);
@@ -191,7 +200,9 @@ async function render() {
       chrome.i18n.getMessage("pairBrowser"),
       chrome.i18n.getMessage("pairHint"),
       chrome.i18n.getMessage("connect"),
-      () => {
+      async () => {
+        // The app has checked this browser's signature, so there is no code to compare.
+        if (status.knownBrowser) return pairHere();
         chrome.windows.create({ url: "pair.html", type: "popup", width: 380, height: 440 });
         window.close();
       },

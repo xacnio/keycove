@@ -213,12 +213,15 @@ impl Keycove {
                     app.show_reset(window, cx);
                     return app;
                 }
-                if screen == "lock" || screen.starts_with("profile-") || screen == "ssh-wait" || screen == "corner-lock" || screen == "update" || screen == "quick-locked" || screen.starts_with("browser-unlock") {
+                if screen == "lock" || screen.starts_with("profile-") || screen == "ssh-wait" || screen == "corner-lock" || screen == "pair-locked" || screen == "update" || screen == "quick-locked" || screen.starts_with("browser-unlock") {
                     app.show_unlock(Some(vault.lock()), window, cx);
                     if screen == "ssh-wait" {
                         app.demo_ssh_wait();
                     }
-                    if screen == "ssh-wait" || screen == "corner-lock" {
+                    if screen == "pair-locked" {
+                        app.demo_pairing(true);
+                    }
+                    if screen == "ssh-wait" || screen == "corner-lock" || screen == "pair-locked" {
                         app.open_corner(cx);
                     }
                     if screen == "update" {
@@ -245,8 +248,9 @@ impl Keycove {
                     }
                 } else {
                     app.open(vault, window, cx);
-                    if screen == "pair" {
-                        app.demo_pairing();
+                    if screen == "pair" || screen == "pair-unknown" {
+                        app.demo_pairing(screen == "pair");
+                        app.open_corner(cx);
                     }
                     if screen == "ssh" {
                         app.demo_ssh(cx);
@@ -833,7 +837,6 @@ impl Render for Keycove {
             .children(floating_bar)
             .children(self.render_new_profile(cx))
             .children(self.render_ssh_waiting())
-            .children(self.render_pairing(cx))
     }
 }
 

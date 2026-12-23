@@ -5,6 +5,7 @@
 //! Requests need a pairing token; the app stores only its SHA-256.
 
 use keycove_i18n::t;
+pub mod browser;
 pub mod pipe;
 
 use keycove_core::SecretString;
@@ -61,7 +62,7 @@ impl PasskeyOptions {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Request {
-    /// `code` is shown in both places. No own `client`: the envelope's flattened field would win.
+    /// `code` is shown in both places; empty from a browser the app knows. No own `client`: the envelope's flattened field would win.
     Pair { browser: String, code: String },
     Status,
     Unlock,
@@ -197,6 +198,9 @@ pub enum Response {
         password_unlock: bool,
         #[serde(default)]
         hello: bool,
+        /// The app knows this browser, so pairing needs no code to compare.
+        #[serde(default)]
+        known_browser: bool,
     },
     Ok,
     Logins { items: Vec<LoginSummary> },
@@ -412,6 +416,7 @@ mod tests {
                 reduce_motion: false,
                 password_unlock: true,
                 hello: false,
+                known_browser: false,
             },
         };
         let text = String::from_utf8(encode(&status).to_vec()).unwrap();
