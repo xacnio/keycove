@@ -56,6 +56,14 @@ final class CodeStore: NSObject, ObservableObject {
 
     private override init() {
         super.init()
+        #if DEBUG
+        // Store screenshots: made-up codes; neither the Keychain nor the iPhone is touched.
+        if StoreDemo.active {
+            codes = StoreDemo.codes
+            icons = StoreDemo.icons
+            return
+        }
+        #endif
         load()
         if WCSession.isSupported() {
             WCSession.default.delegate = self
@@ -79,6 +87,7 @@ final class CodeStore: NSObject, ObservableObject {
     /// The app is on screen: a passcode may have been set or removed, and what came while the watch was
     /// locked couldn't be read or kept.
     func wake() {
+        guard !StoreDemo.active else { return }
         load()
         guard WCSession.isSupported(), WCSession.default.activationState == .activated else { return }
         activated(WCSession.default.receivedApplicationContext)

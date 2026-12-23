@@ -70,6 +70,14 @@ suite and Keychain service, wipes them, creates the sample vault (`createSampleV
 `keycove-store-demo`), skips onboarding, Face ID, site icons, sync, AutoFill and Spotlight updates, and opens the screen.
 Release builds don't contain it. The `Keycove` scheme (and so CI and Xcode Cloud) never builds the UI test target.
 
+### Apple Watch
+
+`bash scripts/store-screens/ios-watch.sh` (on a Mac with Xcode's watchOS platform) takes the watch app's screenshots, 416 × 496
+on the newest 46 mm Series simulator, into `design/store/raw/ios-watch/<lang>/`: `01-codes`, `02-code`, `03-list`, `04-code`.
+`LANGS`, `SCREENS`, `WATCH_SIM` and `WAIT` narrow or tune it. No UI test: the Debug app is started once per screen with
+`-KeycoveStoreDemo en|tr` and `-KeycoveOpen <id>` or `-KeycoveScroll <id>` (`KeycoveWatch/StoreDemo.swift`), shows made-up codes at a
+fixed moment and leaves the Keychain and the iPhone alone. `compose.py app-store-watch` makes the store images from them.
+
 ## CI
 
 `.github/workflows/ios.yml` runs on a macOS runner for pull requests and pushes that touch `ios/`, `crates/`, the iOS scripts or the

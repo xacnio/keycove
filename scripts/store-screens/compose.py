@@ -5,9 +5,11 @@
     pip install playwright pillow && python -m playwright install chromium
     python scripts/store-screens/compose.py [folder ...]    only these folders of out/; all without one
 
-Reads design/store/raw/<source>/<lang>/<screen>.png (made by desktop.py, android.py, ios.sh) and
+Reads design/store/raw/<source>/<lang>/<screen>.png (made by desktop.py, android.py, ios.sh, ios-watch.sh) and
 design/store/art/*.png, writes design/store/out/<store>/<lang>/<screen>.png at the store's size.
-A source with no screenshots yet is skipped. Also writes the Google Play feature graphic and icon.
+A source with no screenshots yet is skipped. Also writes the Google Play feature graphic and icon,
+and the watch sets, for Wear OS and Apple Watch: plain screenshots (Play allows no frame, text or
+transparency on them) and the watch on a phone-sized image; for Play also on a feature graphic.
 """
 
 import os
@@ -15,6 +17,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from PIL import Image
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -65,6 +68,24 @@ TARGETS = {
     "google-play-phone": ("android", 1080, 1920, "phone", ["bg-phone.png", "bg-phone-2.png", "bg-phone-3.png"]),
     "microsoft-store": ("windows", 1920, 1080, "window", ["bg-landscape.png"]),
     "mac-app-store": ("macos", 2880, 1800, "window", ["bg-landscape.png"]),
+}
+
+# The watch's image among the phone screenshots, by raw source.
+WATCH = {
+    "wear": {
+        "en": ("2FA codes\non your wrist", "On Wear OS, even with your phone locked."),
+        "tr": ("2FA kodlarınız\nbileğinizde", "Wear OS saatinizde, telefonunuz kilitliyken bile."),
+    },
+    "ios-watch": {
+        "en": ("2FA codes\non your wrist", "On Apple Watch, even with your iPhone locked."),
+        "tr": ("2FA kodlarınız\nbileğinizde", "Apple Watch'ta, iPhone'unuz kilitliyken bile."),
+    },
+}
+
+# Watch source: (folder for its plain screenshots, phone folders of TARGETS that also get its image)
+WATCH_TARGETS = {
+    "wear": ("google-play-wear", ["google-play-phone"]),
+    "ios-watch": ("app-store-watch", ["app-store-iphone", "app-store-iphone-medium"]),
 }
 
 LOGO = """<svg viewBox="0 0 512 512"><defs>
@@ -141,6 +162,37 @@ def feature_html(lang: str) -> str:
 <div style="font-size:64px;font-weight:600;letter-spacing:-0.02em">Keycove</div></div>
 <p style="margin:26px 0 0;font-size:27px;color:#cfcbe6;white-space:pre-line">{tagline}</p></div></body></html>"""
     return html
+
+
+def watch(shot: Path, size: int, style: str) -> str:
+    """A plain watch with the screenshot as its screen: round, `size` px across, for a square one, else a
+    rounded rectangle, `size` px wide."""
+    with Image.open(shot) as image:
+        shape = image.height / image.width
+    outer, middle, inner = ("50%",) * 3 if shape == 1 else (f"{size * part:.0f}px" for part in (.27, .25, .21))
+    height = size * (.88 * shape + .12)
+    edge = size * .06
+    strap = "position:absolute;left:19%;width:62%;height:62%;background:linear-gradient(90deg,#0e0e15,#262534 22%,#2b2a3a 50%,#262534 78%,#0e0e15)"
+    return f"""<div style="position:absolute;width:{size}px;height:{height:.0f}px;{style}">
+<div style="{strap};bottom:78%;-webkit-mask-image:linear-gradient(transparent,#000 70%)"></div><div style="{strap};top:78%;height:120%"></div>
+<div style="position:absolute;left:97.5%;top:43%;width:5%;height:14%;border-radius:0 30% 30% 0;background:linear-gradient(#5b5870,#2a2937 45%,#15141d)"></div>
+<div style="position:absolute;inset:0;border-radius:{outer};background:linear-gradient(145deg,#6d6a86,#2a2937 38%,#15141d 70%,#3d3b50);box-shadow:0 {size * .05:.0f}px {size * .16:.0f}px rgba(0,0,0,.7)"></div>
+<div style="position:absolute;inset:{size * .022:.0f}px;border-radius:{middle};background:#000"></div>
+<div style="position:absolute;inset:{edge:.0f}px;border-radius:{inner};overflow:hidden;background:#000"><img src="{url(shot)}" style="display:block;width:100%"></div></div>"""
+
+
+def watch_screen_html(source: str, lang: str, width: int, height: int) -> str:
+    title, line = WATCH[source][lang]
+    size = width * 0.082
+    html = head(width, height) + f'<div class="bg" style="background-image:url(\'{url(ART / "bg-phone-2.png")}\')"></div>'
+    html += watch(RAW / source / lang / "02-code.png", round(width * 0.74), f"left:{width * 0.13:.0f}px;top:{height * 0.42:.0f}px")
+    html += f'<div class="caption" style="top:{height * 0.055:.0f}px"><h1 style="font-size:{size:.0f}px">{title}</h1>'
+    html += f'<p style="font-size:{size * 0.44:.0f}px;margin-top:{size * 0.34:.0f}px;max-width:{width * 0.84:.0f}px">{line}</p></div></body></html>'
+    return html
+
+
+def watch_feature_html(lang: str) -> str:
+    return feature_html(lang).replace("</body>", watch(RAW / "wear" / lang / "02-code.png", 350, "left:610px;top:75px") + "</body>")
 
 
 # Apple's optional creative assets: (width, height, safe area width, height). The App Store crops the
@@ -222,6 +274,28 @@ def main() -> None:
             for lang in LANGS:
                 render(page, feature_html(lang), OUT / "google-play" / lang / "feature-graphic.png", 1024, 500)
             render(page, icon_html(), OUT / "google-play" / "icon-512.png", 512, 512)
+        for source, (plain, phones) in WATCH_TARGETS.items():
+            if only and not {plain, *phones} & set(only):
+                continue
+            for lang in LANGS:
+                shots = sorted((RAW / source / lang).glob("*.png"))
+                for shot in shots:
+                    out = OUT / plain / lang / shot.name
+                    out.parent.mkdir(parents=True, exist_ok=True)
+                    Image.open(shot).convert("RGB").save(out)
+                    made += 1
+                if not (RAW / source / lang / "02-code.png").exists():
+                    continue
+                for phone in phones:
+                    _, width, height, *_ = TARGETS[phone]
+                    render(page, watch_screen_html(source, lang, width, height), OUT / phone / lang / "08-watch.png", width, height)
+                    made += 1
+            if not any((RAW / source).glob("*/*.png")):
+                print(f"{plain}: no screenshots in {RAW / source} yet, skipped")
+        if not only or {"google-play", "google-play-wear"} & set(only):
+            for lang in LANGS:
+                if (RAW / "wear" / lang / "02-code.png").exists():
+                    render(page, watch_feature_html(lang), OUT / "google-play" / lang / "feature-graphic-watch.png", 1024, 500)
         if not only or "app-store-creative" in only:
             for lang in LANGS:
                 if not (RAW / "ios-iphone" / lang / "01-vault.png").exists():

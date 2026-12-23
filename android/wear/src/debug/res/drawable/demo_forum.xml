@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A made-up site's icon for the store screenshots (StoreDemoActivity). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:pathData="M0,0H24V24H0Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="5" android:startY="0" android:endX="19" android:endY="24"
+                android:startColor="#FFA53A" android:endColor="#E0701A" />
+        </aapt:attr>
+    </path>
+    <path android:fillColor="#FFFFFFFF" android:pathData="M7.5,7H16.5a1.5,1.5 0 0 1 1.5,1.5V13.5a1.5,1.5 0 0 1 -1.5,1.5H11L8.2,17.6V15H7.5a1.5,1.5 0 0 1 -1.5,-1.5V8.5a1.5,1.5 0 0 1 1.5,-1.5Z" />
+    <path android:fillColor="#E0701A" android:pathData="M8.450000000000001,11a0.85,0.85 0 1 1 1.7,0a0.85,0.85 0 1 1 -1.7,0ZM11.15,11a0.85,0.85 0 1 1 1.7,0a0.85,0.85 0 1 1 -1.7,0ZM13.85,11a0.85,0.85 0 1 1 1.7,0a0.85,0.85 0 1 1 -1.7,0Z" />
+</vector>

@@ -59,12 +59,13 @@ struct CodeList: View {
                         Section(header: Text("Keycove").font(.footnote).foregroundColor(store.accent)) {
                             ForEach(store.codes) { code in
                                 NavigationLink(value: code.id) {
-                                    CodeRow(code: code, now: context.date)
+                                    CodeRow(code: code, now: StoreDemo.shown(context.date))
                                 }
                             }
                         }
                     }
                 }
+                .modifier(StoreDemoScroll())
             }
         }
     }
@@ -132,8 +133,9 @@ struct CodeDetail: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
+            let now = StoreDemo.shown(context.date)
             let totp = code.totp
-            let remaining = totp?.remaining(at: context.date) ?? 0
+            let remaining = totp?.remaining(at: now) ?? 0
             let color = codeColor(remaining, store.accent)
             ZStack {
                 if let totp {
@@ -153,7 +155,7 @@ struct CodeDetail: View {
                             .lineLimit(1)
                     }
                     if let totp {
-                        Text(dimmed ? hiddenCode(totp.digits) : groupedCode(totp.code(at: context.date)))
+                        Text(dimmed ? hiddenCode(totp.digits) : groupedCode(totp.code(at: now)))
                             .font(.system(size: 34, weight: .semibold, design: .monospaced))
                             .foregroundColor(remaining <= 5 ? .red : .primary)
                             .lineLimit(1)
