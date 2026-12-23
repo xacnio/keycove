@@ -54,6 +54,7 @@ import dev.xacnio.keycove.ui.LocalBarRoom
 import dev.xacnio.keycove.ui.Palette
 import dev.xacnio.keycove.ui.Panel
 import dev.xacnio.keycove.ui.SectionLabel
+import dev.xacnio.keycove.ui.ShowBarAtTop
 
 object Hue {
     val Autofill = Color(0xFF2E9BFF)
@@ -88,10 +89,12 @@ internal fun SettingsPage(title: String, onBack: (() -> Unit)?, scroll: Boolean 
             )
             return@Column
         }
+        val scroll = rememberScrollState()
+        ShowBarAtTop(scroll)
         Column(
             Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scroll)
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {

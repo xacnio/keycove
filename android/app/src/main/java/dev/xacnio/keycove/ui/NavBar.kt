@@ -6,8 +6,8 @@ package dev.xacnio.keycove.ui
 import android.os.Build
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
@@ -46,6 +46,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,6 +60,8 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -85,8 +88,24 @@ internal val LocalBarRoom = staticCompositionLocalOf { 0.dp }
 @Composable
 internal fun listBottomRoom(): Dp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 96.dp
 
-/** Undo bar and floating bar. Hidden with the keyboard up; slides away when [showBar] is off. */
+/** Slides the bar off the bottom edge: with the keyboard up, [showBar] off, or [scroll] going down. */
 @OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BoxScope.FloatingBar(showBar: Boolean, scroll: BarScroll, content: @Composable () -> Unit) {
+    LaunchedEffect(showBar) { scroll.show() }
+    // Past the system bar and the shadow too.
+    val below = with(LocalDensity.current) { (navigationBarRoom() + 40.dp).roundToPx() }
+    AnimatedVisibility(
+        visible = showBar && scroll.shown && !WindowInsets.isImeVisible,
+        modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp),
+        enter = slideInVertically(tween(260)) { it + below },
+        exit = slideOutVertically(tween(260)) { it + below },
+    ) {
+        content()
+    }
+}
+
+/** Undo bar and floating bar. */
 @Composable
 internal fun BoxScope.ListOverlay(
     snackbar: SnackbarHostState,
@@ -96,11 +115,13 @@ internal fun BoxScope.ListOverlay(
     onSearch: () -> Unit,
     onAdd: () -> Unit,
     onNavigate: (String) -> Unit,
+    scroll: BarScroll,
     showBar: Boolean = true,
 ) {
+    val undoRoom by animateDpAsState(if (showBar && scroll.shown) 84.dp else 16.dp, tween(260), label = "undo bar")
     SnackbarHost(
         snackbar,
-        Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = if (showBar) 84.dp else 16.dp),
+        Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = undoRoom),
     ) { data ->
         GlassPill(data.visuals.message, if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) haze else null) {
             data.visuals.actionLabel?.let { label ->
@@ -110,32 +131,22 @@ internal fun BoxScope.ListOverlay(
             }
         }
     }
-    AnimatedVisibility(
-        visible = showBar && !WindowInsets.isImeVisible,
-        modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp),
-        enter = fadeIn() + slideInVertically { it / 2 },
-        exit = fadeOut() + slideOutVertically { it / 2 },
-    ) {
+    FloatingBar(showBar, scroll) {
         NavBar(haze, selected, onVault, onSearch, onAdd, onNavigate)
     }
 }
 
 /** Tab screen with the bar kept over it. `onNavigate` takes `tab:*` routes and `new:<kind>`. */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun TabScreen(tab: NavTab, onNavigate: (String) -> Unit, showBar: Boolean = true, content: @Composable () -> Unit) {
     var adding by rememberSaveable { mutableStateOf(false) }
     val haze = remember { HazeState() }
+    val scroll = rememberBarScroll()
     Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().hazeSource(haze)) {
-            CompositionLocalProvider(LocalBarRoom provides if (showBar) 88.dp else 0.dp) { content() }
+        Box(Modifier.fillMaxSize().hazeSource(haze).nestedScroll(scroll)) {
+            CompositionLocalProvider(LocalBarRoom provides if (showBar) 88.dp else 0.dp, LocalBarScroll provides scroll) { content() }
         }
-        AnimatedVisibility(
-            visible = showBar && !WindowInsets.isImeVisible,
-            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp),
-            enter = fadeIn() + slideInVertically { it / 2 },
-            exit = fadeOut() + slideOutVertically { it / 2 },
-        ) {
+        FloatingBar(showBar, scroll) {
             NavBar(haze, tab, { onNavigate("tab:home") }, { onNavigate("tab:search") }, { adding = true }, onNavigate)
         }
     }

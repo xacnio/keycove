@@ -79,6 +79,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import dev.xacnio.keycove.R
@@ -251,6 +252,8 @@ fun VaultHome(
     val siteGroups = rememberSiteGroups("search", query)
     val listState = rememberLazyListState()
     val haze = remember { HazeState() }
+    val barScroll = rememberBarScroll()
+    ShowBarAtTop(listState, barScroll)
     ScrollToTopOn("$searching|$sort", listState)
     val scope = rememberCoroutineScope()
     val searchFocus = remember { FocusRequester() }
@@ -309,7 +312,7 @@ fun VaultHome(
                 }
             }
             Box(Modifier.weight(1f)) {
-                Box(Modifier.fillMaxSize().hazeSource(haze)) {
+                Box(Modifier.fillMaxSize().hazeSource(haze).nestedScroll(barScroll)) {
                     LazyColumn(
                         Modifier.fillMaxSize(),
                         state = listState,
@@ -340,7 +343,7 @@ fun VaultHome(
                         }
                     }
                 }
-                FastScroller(listState, bottomPadding = listBottomRoom(), label = if (searching && sort == Category.SORT_NAME) letterOf(results) else null)
+                FastScroller(listState, bottomPadding = listBottomRoom(), bar = barScroll, label = if (searching && sort == Category.SORT_NAME) letterOf(results) else null)
                 ListOverlay(
                     snackbar,
                     haze,
@@ -356,6 +359,7 @@ fun VaultHome(
                     },
                     onAdd = { adding = true },
                     onNavigate = { route -> if (route == "settings") onSettings() else onNavigate(route) },
+                    scroll = barScroll,
                     showBar = !selection.active,
                 )
             }

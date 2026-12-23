@@ -144,6 +144,7 @@ fun LazyFormScreen(
                 Text(title, style = MaterialTheme.typography.titleLarge.copy(shadow = TextLift))
             }
             val room = LocalBarRoom.current
+            ShowBarAtTop(state)
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 androidx.compose.foundation.lazy.LazyColumn(
                     Modifier.fillMaxSize(),
@@ -180,10 +181,12 @@ fun FormScreen(title: String, onBack: (() -> Unit)?, scrollable: Boolean = true,
                 Text(title, style = MaterialTheme.typography.titleLarge.copy(shadow = TextLift))
             }
             if (scrollable) {
+                val scroll = rememberScrollState()
+                ShowBarAtTop(scroll)
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
+                        .verticalScroll(scroll)
                         .padding(horizontal = 20.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {

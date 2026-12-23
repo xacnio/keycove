@@ -45,6 +45,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -115,14 +116,15 @@ private fun gridModel(state: LazyGridState): ScrollModel {
 
 /** [LazyColumn][androidx.compose.foundation.lazy.LazyColumn] variant; see the grid one. */
 @Composable
-fun BoxScope.FastScroller(
+internal fun BoxScope.FastScroller(
     state: LazyListState,
     topPadding: Dp = 4.dp,
     bottomPadding: Dp = 0.dp,
+    bar: BarScroll? = LocalBarScroll.current,
     label: ((Any) -> String?)? = null,
 ) {
     val model = remember(state) { listModel(state) }
-    FastScroller(model, topPadding, bottomPadding, label)
+    FastScroller(model, topPadding, bottomPadding, bar, label)
 }
 
 /**
@@ -130,14 +132,15 @@ fun BoxScope.FastScroller(
  * about three screens. [label] maps the top item's key to the drag bubble text.
  */
 @Composable
-fun BoxScope.FastScroller(
+internal fun BoxScope.FastScroller(
     state: LazyGridState,
     topPadding: Dp = 4.dp,
     bottomPadding: Dp = 0.dp,
+    bar: BarScroll? = LocalBarScroll.current,
     label: ((Any) -> String?)? = null,
 ) {
     val model = remember(state) { gridModel(state) }
-    FastScroller(model, topPadding, bottomPadding, label)
+    FastScroller(model, topPadding, bottomPadding, bar, label)
 }
 
 private val TouchWidth = 32.dp
@@ -145,7 +148,7 @@ private val TouchHeight = 64.dp
 private val ThumbHeight = 48.dp
 
 @Composable
-private fun BoxScope.FastScroller(model: ScrollModel, topPadding: Dp, bottomPadding: Dp, label: ((Any) -> String?)?) {
+private fun BoxScope.FastScroller(model: ScrollModel, topPadding: Dp, bottomPadding: Dp, bar: BarScroll?, label: ((Any) -> String?)?) {
     val density = LocalDensity.current
     val touchHeight = with(density) { TouchHeight.toPx() }
     val long by remember(model) {
@@ -238,7 +241,7 @@ private fun BoxScope.FastScroller(model: ScrollModel, topPadding: Dp, bottomPadd
                 .size(TouchWidth, TouchHeight)
                 .then(
                     if (shown) {
-                        Modifier.pointerInput(model) {
+                        Modifier.pointerInput(model, bar) {
                             awaitEachGesture {
                                 val down = awaitFirstDown()
                                 down.consume()
@@ -249,6 +252,8 @@ private fun BoxScope.FastScroller(model: ScrollModel, topPadding: Dp, bottomPadd
                                     drag(down.id) { change ->
                                         val room = (track - touchHeight).coerceAtLeast(1f)
                                         dragFraction = ((placedTop[0] + change.position.y - grab) / room).coerceIn(0f, 1f)
+                                        // The thumb moves the list without a scroll gesture.
+                                        bar?.moved(change.positionChange().y)
                                         change.consume()
                                     }
                                 } finally {

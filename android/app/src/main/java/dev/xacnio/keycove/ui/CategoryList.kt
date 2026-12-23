@@ -60,6 +60,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import dev.xacnio.keycove.R
@@ -156,6 +157,8 @@ fun CategoryListScreen(
         if (gridKey != "$category|$sort") gridState.scrollToItem(0)
         gridKey = "$category|$sort"
     }
+    val barScroll = rememberBarScroll()
+    ShowBarAtTop(if (grid) gridState else listState, barScroll)
     val canReorder = orderable && query.isEmpty() && cardFilter == CardFilter.All && !grid && !isCards
     val reorder = rememberListReorder(listState, shown, if (selection.active) selection.ids else emptySet()) { order ->
         if (!orderable) return@rememberListReorder false
@@ -250,7 +253,7 @@ fun CategoryListScreen(
                 }
             }
             Box(Modifier.weight(1f)) {
-                Box(Modifier.fillMaxSize().hazeSource(haze)) {
+                Box(Modifier.fillMaxSize().hazeSource(haze).nestedScroll(barScroll)) {
                     if (grid) {
                         LazyVerticalGrid(
                             GridCells.Adaptive(158.dp),
@@ -297,9 +300,9 @@ fun CategoryListScreen(
                 }
                 val letters = if (sort == Category.SORT_NAME && !isCards) letterOf(shown) else null
                 if (grid) {
-                    FastScroller(gridState, bottomPadding = listBottomRoom(), label = letters)
+                    FastScroller(gridState, bottomPadding = listBottomRoom(), bar = barScroll, label = letters)
                 } else {
-                    FastScroller(listState, bottomPadding = listBottomRoom(), label = letters)
+                    FastScroller(listState, bottomPadding = listBottomRoom(), bar = barScroll, label = letters)
                 }
                 ListOverlay(
                     snackbar,
@@ -316,6 +319,7 @@ fun CategoryListScreen(
                         if (kind != null) onAdd(kind, null, false) else adding = true
                     },
                     onNavigate = onNavigate,
+                    scroll = barScroll,
                     showBar = !selection.active,
                 )
             }
