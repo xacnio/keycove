@@ -646,8 +646,7 @@ name, and a name other than Keycove (see [Trademark](#trademark)).
 ## Support
 
 Keycove is free and has no server to pay for, but it takes a lot of time to build. If it is useful to
-you, you can support it through [GitHub Sponsors](https://github.com/sponsors/xacnio) or
-[Buy Me a Coffee](https://buymeacoffee.com/xacnio).
+you, you can support it through [GitHub Sponsors](https://github.com/sponsors/xacnio).
 
 ## Contributing
 
