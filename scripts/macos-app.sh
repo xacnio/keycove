@@ -10,7 +10,8 @@ cd "$root"
 profile="${1:-release}"
 
 # Team: KEYCOVE_TEAM_ID or DEVELOPMENT_TEAM from ios/Local.xcconfig. Without one there is no App Group
-# or AutoFill extension (the browser extension still works).
+# or AutoFill extension (the browser extension still works). KEYCOVE_SIGN_LATER=1 builds the extension
+# unsigned, for macos-dmg.sh to sign.
 team="${KEYCOVE_TEAM_ID:-}"
 if [ -z "$team" ] && [ -f ios/Local.xcconfig ]; then
     team="$(sed -n 's/^[[:space:]]*DEVELOPMENT_TEAM[[:space:]]*=[[:space:]]*\([A-Z0-9]*\).*/\1/p' ios/Local.xcconfig | head -1)"
@@ -87,7 +88,19 @@ PLIST
 
 identity="${KEYCOVE_SIGN_IDENTITY:-}"
 entitlements=()
-if [ -n "$team" ]; then
+if [ -n "$team" ] && [ -n "${KEYCOVE_SIGN_LATER:-}" ]; then
+    # The release workflow: the extension is built here without the team's certificate or profiles, and
+    # scripts/macos-dmg.sh signs it. Until then ad hoc, so that the app around it can be.
+    xcodegen="${XCODEGEN:-xcodegen}"
+    (cd macos && "$xcodegen" generate --quiet)
+    xcodebuild -project macos/KeycoveMac.xcodeproj -scheme KeycoveAutofill -configuration Release \
+        -destination "generic/platform=macOS" -derivedDataPath target/macos-dd \
+        ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO MARKETING_VERSION="$version" CURRENT_PROJECT_VERSION="$version" \
+        DEVELOPMENT_TEAM="$team" CODE_SIGNING_ALLOWED=NO build -quiet
+    mkdir -p "$app/Contents/PlugIns"
+    cp -R target/macos-dd/Build/Products/Release/KeycoveAutofill.appex "$app/Contents/PlugIns/"
+    codesign --force --options runtime --sign - "$app/Contents/PlugIns/KeycoveAutofill.appex"
+elif [ -n "$team" ]; then
     # The AutoFill extension (macos/), signed by Xcode with the team's profile for its entitlements.
     xcodegen="${XCODEGEN:-$(command -v xcodegen || echo "$HOME/tools/xcodegen/bin/xcodegen")}"
     (cd macos && "$xcodegen" generate --quiet)
@@ -116,19 +129,7 @@ if [ -n "$team" ]; then
     # Identity and AutoFill entitlement from the profile (System Settings lists the extension only if the
     # app has it too), plus the App Group holding the AutoFill socket.
     plist="$(mktemp -d)/Keycove.entitlements"
-    cat > "$plist" <<ENTITLEMENTS
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>com.apple.application-identifier</key><string>${team}.dev.xacnio.keycove.desktop</string>
-    <key>com.apple.developer.team-identifier</key><string>${team}</string>
-    <key>com.apple.developer.authentication-services.autofill-credential-provider</key><true/>
-    <key>com.apple.security.application-groups</key>
-    <array><string>group.dev.xacnio.keycove</string></array>
-</dict>
-</plist>
-ENTITLEMENTS
+    bash scripts/macos-entitlements.sh app "$team" > "$plist"
     entitlements=(--entitlements "$plist")
 else
     echo "No Apple developer team (ios/Local.xcconfig): building without the AutoFill extension." >&2

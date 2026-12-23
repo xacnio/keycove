@@ -581,7 +581,8 @@ The app tells Chrome, Edge, Brave, Chromium, Vivaldi and Arc where its host is w
 
 With an Apple developer team (`DEVELOPMENT_TEAM` in `ios/Local.xcconfig`, shared with the iPhone app)
 the script also builds the AutoFill extension in `macos/` and puts it in the app. Turn it on in System
-Settings › General › AutoFill & Passwords.
+Settings › General › AutoFill & Passwords. The release workflow signs both with a Developer ID certificate
+and provisioning profiles from its secrets.
 
 ### Android
 

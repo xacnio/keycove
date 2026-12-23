@@ -4,6 +4,10 @@
 # With MACOS_CERTIFICATE_BASE64 (the Developer ID Application certificate and its key as a .p12) and
 # MACOS_CERTIFICATE_PASSWORD it signs both, and with APPLE_API_KEY_BASE64 (an App Store Connect key, .p8),
 # APPLE_API_KEY_ID and APPLE_API_ISSUER_ID Apple notarizes them. Without them the app stays signed ad hoc.
+#
+# An app with the AutoFill extension also needs the Developer ID provisioning profiles of both, as
+# MACOS_APP_PROFILE_BASE64 and MACOS_AUTOFILL_PROFILE_BASE64: macOS ends an app that claims an
+# entitlement no profile allows.
 set -euo pipefail
 app="$1"
 dmg="$2"
@@ -14,6 +18,29 @@ cleanup() {
     rm -rf "$work"
 }
 trap cleanup EXIT
+
+fail() { echo "::error::$1"; exit 1; }
+
+# profile <base64> <bundle id> <folder>: puts a checked profile into a bundle's Contents and sets `team`.
+profile() {
+    local file="$3/embedded.provisionprofile" plist="$work/profile.plist"
+    [ -n "$1" ] || fail "The app has the AutoFill extension, but $2 has no provisioning profile in the secrets."
+    printf '%s' "$1" | base64 -D > "$file"
+    security cms -D -i "$file" > "$plist" 2>/dev/null || fail "The profile of $2 can't be read."
+    team="$(plutil -extract TeamIdentifier.0 raw -o - "$plist")"
+    local entitlements; entitlements="$(plutil -extract Entitlements xml1 -o - "$plist")"
+    [ "$(plutil -extract ProvisionsAllDevices raw -o - "$plist" 2>/dev/null)" = true ] || fail "The profile of $2 isn't a Developer ID one."
+    grep -q "<string>$team\.$2</string>" <<< "$entitlements" || fail "The profile isn't for $2."
+    for needed in com.apple.developer.authentication-services.autofill-credential-provider group.dev.xacnio.keycove; do
+        grep -q "$needed" <<< "$entitlements" || fail "The profile of $2 doesn't allow $needed: turn it on for the App ID, then make the profile again."
+    done
+    local at=0 certificate found=""
+    while certificate="$(plutil -extract "DeveloperCertificates.$at" raw -o - "$plist" 2>/dev/null)"; do
+        if [ "$(printf '%s' "$certificate" | base64 -D | shasum | cut -d' ' -f1 | tr a-f A-F)" = "$identity" ]; then found=1; fi
+        at=$((at + 1))
+    done
+    [ -n "$found" ] || fail "The profile of $2 is for another certificate."
+}
 
 identity=""
 if [ -n "${MACOS_CERTIFICATE_BASE64:-}" ]; then
@@ -30,11 +57,22 @@ if [ -n "${MACOS_CERTIFICATE_BASE64:-}" ]; then
     security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
     identity="$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*) \([0-9A-F]\{40\}\) "Developer ID Application:.*/\1/p' | head -1)"
     if [ -z "$identity" ]; then
-        echo "::error::MACOS_CERTIFICATE_BASE64 has no valid Developer ID Application certificate."; exit 1
+        fail "MACOS_CERTIFICATE_BASE64 has no valid Developer ID Application certificate."
     fi
     sign=(codesign --force --timestamp --options runtime --keychain "$keychain" --sign "$identity")
+    # Inside out.
     "${sign[@]}" "$app/Contents/MacOS/keycove-host"
-    "${sign[@]}" "$app"
+    autofill="$app/Contents/PlugIns/KeycoveAutofill.appex"
+    if [ -d "$autofill" ]; then
+        profile "${MACOS_AUTOFILL_PROFILE_BASE64:-}" dev.xacnio.keycove.desktop.autofill "$autofill/Contents"
+        bash "$(dirname "$0")/macos-entitlements.sh" autofill "$team" > "$work/autofill.entitlements"
+        "${sign[@]}" --entitlements "$work/autofill.entitlements" "$autofill"
+        profile "${MACOS_APP_PROFILE_BASE64:-}" dev.xacnio.keycove.desktop "$app/Contents"
+        bash "$(dirname "$0")/macos-entitlements.sh" app "$team" > "$work/app.entitlements"
+        "${sign[@]}" --entitlements "$work/app.entitlements" "$app"
+    else
+        "${sign[@]}" "$app"
+    fi
 else
     echo "::warning::No Developer ID certificate in the secrets: the Mac app is signed ad hoc."
 fi
@@ -42,7 +80,7 @@ codesign --verify --strict --deep "$app"
 # Without the hardened runtime other programs could load code into the app.
 for binary in "$app" "$app/Contents/MacOS/keycove-host"; do
     if ! codesign -d --verbose=2 "$binary" 2>&1 | grep -q 'flags=.*runtime'; then
-        echo "::error::$binary has no hardened runtime."; exit 1
+        fail "$binary has no hardened runtime."
     fi
 done
 
@@ -59,7 +97,7 @@ if [ -n "$identity" ]; then
         xcrun notarytool submit "$dmg" --key "$work/key.p8" --key-id "$APPLE_API_KEY_ID" \
             --issuer "$APPLE_API_ISSUER_ID" --wait --timeout 30m | tee "$work/notary.txt"
         if ! grep -q 'status: Accepted' "$work/notary.txt"; then
-            echo "::error::Apple didn't notarize the app."; exit 1
+            fail "Apple didn't notarize the app."
         fi
         xcrun stapler staple "$dmg"
     else

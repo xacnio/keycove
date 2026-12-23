@@ -31,6 +31,8 @@ name: release
 #   MACOS_CERTIFICATE_BASE64, MACOS_CERTIFICATE_PASSWORD    optional: the Developer ID Application certificate
 #   APPLE_API_KEY_BASE64, APPLE_API_KEY_ID, APPLE_API_ISSUER_ID    (.p12) and the App Store Connect key that
 #     notarizes; without them the Mac app is signed ad hoc
+#   MACOS_APP_PROFILE_BASE64, MACOS_AUTOFILL_PROFILE_BASE64    optional: the Developer ID provisioning profiles
+#     of the Mac app and its AutoFill extension; without them the extension is left out
 #   KEYCOVE_GOOGLE_CLIENT_ID, KEYCOVE_GOOGLE_CLIENT_SECRET  Google Drive sync on the desktop
 #   KEYCOVE_CLOUDKIT_API_TOKEN                              iCloud sync on the desktop and Android
 
@@ -215,6 +217,9 @@ jobs:
     timeout-minutes: 90
     env:
       MACOSX_DEPLOYMENT_TARGET: "13.0"
+      # Builds the AutoFill extension, unsigned, once the certificate and the profiles are in the secrets.
+      KEYCOVE_TEAM_ID: ${{ secrets.MACOS_CERTIFICATE_BASE64 != '' && secrets.MACOS_APP_PROFILE_BASE64 != '' && 'C87M82R7J9' || '' }}
+      KEYCOVE_SIGN_LATER: "1"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -224,6 +229,10 @@ jobs:
         with:
           toolchain: stable
           targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: XcodeGen
+        if: env.KEYCOVE_TEAM_ID != ''
+        run: brew install xcodegen
 
       - name: Package
         run: |
@@ -236,8 +245,8 @@ jobs:
           path: target/dist/keycove-app.tar.gz
           if-no-files-found: error
 
-  # Signs and notarizes with the Developer ID certificate once it's in the secrets. No developer team in
-  # the build: the AutoFill extension is not in it.
+  # Signs the app and its AutoFill extension with the Developer ID certificate and has Apple notarize
+  # them, once the certificate, the profiles and the key are in the secrets.
   macos-dmg:
     needs: [prepare, macos]
     runs-on: macos-15
@@ -256,6 +265,8 @@ jobs:
         env:
           MACOS_CERTIFICATE_BASE64: ${{ secrets.MACOS_CERTIFICATE_BASE64 }}
           MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_APP_PROFILE_BASE64: ${{ secrets.MACOS_APP_PROFILE_BASE64 }}
+          MACOS_AUTOFILL_PROFILE_BASE64: ${{ secrets.MACOS_AUTOFILL_PROFILE_BASE64 }}
           APPLE_API_KEY_BASE64: ${{ secrets.APPLE_API_KEY_BASE64 }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
