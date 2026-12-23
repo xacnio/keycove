@@ -82,6 +82,7 @@ struct VaultHomeScreen: View {
             if !choice.active && !router.regular {
                 HomeNavBar(
                     selected: searchActive || searching ? .search : .vault,
+                    list: searching,
                     shortcuts: true,
                     onVault: {
                         query = ""

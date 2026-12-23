@@ -664,17 +664,23 @@ enum HomeNavTab: Hashable {
 }
 
 /// Phones only (an iPad has the sidebar). Liquid Glass on iOS 26, blurred material before.
+/// Slides away while the list scrolls down (`BarScroll`); `list` changes when that list is replaced.
 struct HomeNavBar: View {
     let selected: HomeNavTab
+    var list: AnyHashable = 0
     var shortcuts = false
     let onVault: () -> Void
     let onSearch: () -> Void
     let onAdd: () -> Void
     @EnvironmentObject private var router: Router
     @Environment(\.look) private var look
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var keyboard = false
+    @State private var away = false
     @State private var taps = 0
 
+    /// Past the home indicator and the shadow.
+    private static let below: CGFloat = 150
     static let inset: CGFloat = 96
 
     var body: some View {
@@ -685,6 +691,10 @@ struct HomeNavBar: View {
             .allowsHitTesting(!keyboard)
             .accessibilityHidden(keyboard)
             .animation(.easeOut(duration: 0.2), value: keyboard)
+            .offset(y: away ? Self.below : 0)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.26), value: away)
+            .accessibilityHidden(away)
+            .background { BarScroll(list: list, away: $away).frame(width: 1, height: 1) }
             // Stay put instead of riding on the keyboard.
             .ignoresSafeArea(.keyboard)
             .selectionFeedback(trigger: taps)

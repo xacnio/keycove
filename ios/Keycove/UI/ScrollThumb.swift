@@ -138,7 +138,7 @@ final class ScrollThumbView: UIView {
     }
 
     /// Largest vertical scroll view under the nearest ancestor that has one, up to the screen.
-    private static func scrollView(near view: UIView) -> UIScrollView? {
+    static func scrollView(near view: UIView) -> UIScrollView? {
         var skip: UIView = view
         var level = view.superview
         while let current = level {

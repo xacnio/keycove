@@ -159,6 +159,7 @@ struct CategoryListScreen: View {
             if !choice.active && !router.regular {
                 HomeNavBar(
                     selected: searchActive || searching ? .search : .vault,
+                    list: searching,
                     onVault: { router.popToRoot() },
                     onSearch: { searchRequest += 1 },
                     onAdd: { add() }
