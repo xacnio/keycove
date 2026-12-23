@@ -271,12 +271,57 @@ fn spot(area: [f32; 4], scale: f32, size: [f32; 2], anchor: (f32, f32), margin: 
     [along(x, width, window_width, anchor.0), along(y, height, window_height, anchor.1), window_width, window_height]
 }
 
+/// Where the pointer is, physical px. Windows only: elsewhere small windows keep to their corner.
+pub fn pointer() -> Option<[i32; 2]> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::POINT;
+        let mut at = POINT::default();
+        // SAFETY: a plain query into a local.
+        unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut at) }.ok()?;
+        Some([at.x, at.y])
+    }
+    #[cfg(not(windows))]
+    None
+}
+
+/// A `size` (logical px) window beside `at` (from `pointer`), inside that monitor's work area.
+pub fn spot_beside(at: [i32; 2], size: gpui::Size<gpui::Pixels>, gap: f32, margin: f32) -> Option<Spot> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::POINT;
+        use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromPoint};
+        // SAFETY: a plain query; the nearest monitor is always there.
+        let monitor = unsafe { MonitorFromPoint(POINT { x: at[0], y: at[1] }, MONITOR_DEFAULTTONEAREST) };
+        let (_, work, scale) = monitor_area(monitor)?;
+        let rect = beside(work.map(|value| value as f32), scale, [f32::from(size.width), f32::from(size.height)], at.map(|value| value as f32), gap, margin);
+        let [x, y, width, height] = rect.map(|value| gpui::px(value / scale));
+        Some(Spot { bounds: gpui::Bounds::new(gpui::point(x, y), gpui::size(width, height)), physical: Some(rect.map(|value| value.round() as i32)) })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (at, size, gap, margin);
+        None
+    }
+}
+
+/// Window rect to the right of `at`, or to its left when there is no room, as in `spot`.
+#[cfg(any(windows, test))]
+fn beside(area: [f32; 4], scale: f32, size: [f32; 2], at: [f32; 2], gap: f32, margin: f32) -> [f32; 4] {
+    let [x, y, width, height] = area;
+    let (window_width, window_height) = (size[0] * scale, size[1] * scale);
+    let (gap, margin) = (gap * scale, margin * scale);
+    let within = |wanted: f32, start: f32, room: f32, length: f32| wanted.min(start + room - length - margin).max(start + margin);
+    let right = at[0] + gap;
+    let left = if right + window_width + margin <= x + width { right } else { at[0] - gap - window_width };
+    [within(left, x, width, window_width), within(at[1] + gap, y, height, window_height), window_width, window_height]
+}
+
 /// Work area (physical px) and scale of the monitor whose origin / scale is `display`'s origin.
 #[cfg(windows)]
 fn work_area(display: gpui::Bounds<gpui::Pixels>) -> Option<([i32; 4], f32)> {
     use windows::Win32::Foundation::{BOOL, LPARAM, RECT};
-    use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO};
-    use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+    use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC, HMONITOR};
     unsafe extern "system" fn collect(monitor: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> BOOL {
         // SAFETY: `data` is the vector below, alive for the whole enumeration.
         unsafe { (*(data.0 as *mut Vec<HMONITOR>)).push(monitor) };
@@ -289,26 +334,32 @@ fn work_area(display: gpui::Bounds<gpui::Pixels>) -> Option<([i32; 4], f32)> {
     }
     let (x, y) = (f32::from(display.origin.x), f32::from(display.origin.y));
     monitors.into_iter().find_map(|monitor| {
-        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-        let (mut dpi_x, mut dpi_y) = (96u32, 96u32);
-        // SAFETY: plain queries; the struct is sized as Windows expects.
-        unsafe {
-            if !GetMonitorInfoW(monitor, &mut info).as_bool() {
-                return None;
-            }
-            let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y);
-        }
-        let scale = dpi_x.max(1) as f32 / 96.;
-        let full = info.rcMonitor;
+        let (full, work, scale) = monitor_area(monitor)?;
         let here = (full.left as f32 / scale - x).abs() < 2. && (full.top as f32 / scale - y).abs() < 2.;
-        here.then(|| {
-            let mut work = [info.rcWork.left, info.rcWork.top, info.rcWork.right, info.rcWork.bottom];
-            for (edge, thickness) in hidden_taskbars(full) {
-                work = keep_clear([full.left, full.top, full.right, full.bottom], work, edge, thickness);
-            }
-            ([work[0], work[1], work[2] - work[0], work[3] - work[1]], scale)
-        })
+        here.then_some((work, scale))
     })
+}
+
+/// A monitor's full rect, its work area as x, y, w, h (physical px) and its scale.
+#[cfg(windows)]
+fn monitor_area(monitor: windows::Win32::Graphics::Gdi::HMONITOR) -> Option<(windows::Win32::Foundation::RECT, [i32; 4], f32)> {
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITORINFO};
+    use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+    let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    let (mut dpi_x, mut dpi_y) = (96u32, 96u32);
+    // SAFETY: plain queries; the struct is sized as Windows expects.
+    unsafe {
+        if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+            return None;
+        }
+        let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y);
+    }
+    let full = info.rcMonitor;
+    let mut work = [info.rcWork.left, info.rcWork.top, info.rcWork.right, info.rcWork.bottom];
+    for (edge, thickness) in hidden_taskbars(full) {
+        work = keep_clear([full.left, full.top, full.right, full.bottom], work, edge, thickness);
+    }
+    Some((full, [work[0], work[1], work[2] - work[0], work[3] - work[1]], dpi_x.max(1) as f32 / 96.))
 }
 
 /// Taskbar edge, numbered like `ABE_LEFT`..`ABE_BOTTOM`.
@@ -2218,6 +2269,18 @@ mod tests {
         assert_eq!([x, y], [-3840. + 30., -400. + 2160. - 30. - 510.]);
         let [x, ..] = spot(area, scale, SIZE, (0.5, 0.), MARGIN);
         assert_eq!(x, -3840. + (3768. - 720.) / 2.);
+    }
+
+    #[test]
+    fn pop_ups_open_beside_the_pointer() {
+        let area = [0., 0., 1920., 1032.];
+        let at = |x, y| beside(area, 1., [388., 208.], [x, y], 2., -2.);
+        assert_eq!(at(400., 300.), [402., 302., 388., 208.]);
+        // No room on the right, then none below.
+        assert_eq!(at(1800., 300.)[..2], [1410., 302.]);
+        assert_eq!(at(400., 1000.)[..2], [402., 826.]);
+        // A second monitor to the left at 150%.
+        assert_eq!(beside([-2880., 0., 2880., 1560.], 1.5, [388., 208.], [-2000., 90.], 2., -2.), [-1997., 93., 582., 312.]);
     }
 
     #[test]

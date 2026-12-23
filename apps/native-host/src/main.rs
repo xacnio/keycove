@@ -42,7 +42,7 @@ fn relay(pipe: &mut Option<pipe::Stream>, frame: &[u8]) -> Option<zeroize::Zeroi
 }
 
 /// Starts Keycove hidden in the tray (`--background`, as the Windows startup entry passes); the
-/// extension asks for the master password itself. `show` opens or raises the window instead.
+/// extension asks for the master password itself (`--for-browser`: no unlock card at the start). `show` opens or raises the window instead.
 /// In a macOS bundle the host sits beside `keycove` in `Contents/MacOS`.
 fn launch_app(show: bool) -> bool {
     // macOS: launch via `open` so the app isn't the browser's child and gets its Dock and menu
@@ -55,14 +55,14 @@ fn launch_app(show: bool) -> bool {
         }
         command.arg("-a").arg(bundle);
         if !show {
-            command.args(["--args", "--background"]);
+            command.args(["--args", "--background", "--for-browser"]);
         }
         return command.status().is_ok_and(|status| status.success());
     }
     pipe::sibling(APP_EXE).is_some_and(|exe| {
         let mut command = std::process::Command::new(exe);
         if !show {
-            command.arg("--background");
+            command.args(["--background", "--for-browser"]);
         }
         command.spawn().is_ok()
     })

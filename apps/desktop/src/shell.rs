@@ -9,6 +9,13 @@ use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 /// Passed by the Windows startup entry: start hidden in the tray.
 pub const BACKGROUND_ARGUMENT: &str = "--background";
 
+/// Passed with `--background` by the browser's native host, which then asks for what it needs itself.
+const FOR_BROWSER_ARGUMENT: &str = "--for-browser";
+
+pub fn started_for_browser() -> bool {
+    std::env::args_os().any(|argument| argument == FOR_BROWSER_ARGUMENT)
+}
+
 /// Passed when a renewal notification is clicked: open the reminders list.
 pub const RENEWALS_ARGUMENT: &str = "--renewals";
 

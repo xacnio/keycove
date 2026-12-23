@@ -216,6 +216,7 @@ pub(crate) const ENTRIES: &[(&str, &str)] = &[
     ("Your SSH keys are in the protected section.", "SSH anahtarların korumalı bölümde."),
     ("Unlock Keycove", "Keycove'un kilidini aç"),
     ("{app} is asking for your SSH keys.", "{app} SSH anahtarlarını istiyor."),
+    ("Your logins will then appear in {browser}.", "Hesapların sonra {browser} içinde görünür."),
     ("Keycove started with your computer. Unlock it to use your passwords.", "Keycove bilgisayarınla birlikte açıldı. Parolalarını kullanmak için kilidini aç."),
     ("Open Keycove to continue", "Devam etmek için Keycove'u aç"),
     ("This vault can only be opened in the Keycove window.", "Bu kasa yalnızca Keycove penceresinde açılabilir."),

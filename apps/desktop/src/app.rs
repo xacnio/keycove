@@ -82,6 +82,10 @@ pub struct Keycove {
     quick_window: Option<gpui::AnyWindowHandle>,
     /// The small window by the clock (`crate::corner`).
     corner_window: Option<gpui::AnyWindowHandle>,
+    /// The browser that asked to unlock.
+    unlock_asked: Option<String>,
+    /// Where a browser's click was (`platform::pointer`): the corner window opens there, not by the clock.
+    corner_at: Option<[i32; 2]>,
     /// The corner window shows the update card (`updates.rs`).
     corner_update: bool,
     /// A new version was found: its card opens once the corner window is free.
@@ -161,6 +165,8 @@ impl Keycove {
             pair_serial: 0,
             quick_window: None,
             corner_window: None,
+            unlock_asked: None,
+            corner_at: None,
             corner_update: false,
             update_waiting: false,
             main_window: Some(window.window_handle()),
@@ -213,7 +219,7 @@ impl Keycove {
                     app.show_reset(window, cx);
                     return app;
                 }
-                if screen == "lock" || screen.starts_with("profile-") || screen == "ssh-wait" || screen == "corner-lock" || screen == "pair-locked" || screen == "update" || screen == "quick-locked" || screen.starts_with("browser-unlock") {
+                if screen == "lock" || screen.starts_with("profile-") || screen == "ssh-wait" || screen == "corner-lock" || screen == "corner-fill" || screen == "pair-locked" || screen == "update" || screen == "quick-locked" || screen.starts_with("browser-unlock") {
                     app.show_unlock(Some(vault.lock()), window, cx);
                     if screen == "ssh-wait" {
                         app.demo_ssh_wait();
@@ -223,6 +229,9 @@ impl Keycove {
                     }
                     if screen == "ssh-wait" || screen == "corner-lock" || screen == "pair-locked" {
                         app.open_corner(cx);
+                    }
+                    if screen == "corner-fill" {
+                        app.ask_unlock("Google Chrome".into(), cx);
                     }
                     if screen == "update" {
                         app.corner_update = true;
@@ -282,7 +291,7 @@ impl Keycove {
                     // Offer Hello at launch, but not after an idle lock or a hidden start.
                     if !hidden {
                         app.unlock_with_hello(window, cx);
-                    } else if app.settings.unlock_at_startup && app.tray.is_some() {
+                    } else if app.settings.unlock_at_startup && app.tray.is_some() && !crate::shell::started_for_browser() {
                         app.open_corner(cx);
                     }
                 }
@@ -677,6 +686,8 @@ impl Keycove {
                     {
                         this.corner_window = None;
                         this.corner_update = false;
+                        this.unlock_asked = None;
+                        this.corner_at = None;
                         if crate::platform::is_hidden(window) {
                             this.trim_soon(window, cx);
                         }

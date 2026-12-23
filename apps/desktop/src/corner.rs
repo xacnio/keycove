@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Alperen Çetin (xacnio)
 // SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 
-//! Corner window: a small card by the clock, like a notification. It asks for the master password
+//! Corner window: a small card by the clock, like a notification, or beside the pointer when a browser asks. It asks for the master password
 //! when Keycove starts at sign-in, answers SSH requests, connects browsers and offers updates, without
 //! opening the Keycove window.
 
@@ -25,6 +25,8 @@ use std::time::Duration;
 const WIDTH: f32 = 360.;
 /// Distance from the work area edges, logical px.
 const MARGIN: f32 = 12.;
+/// Distance from the pointer when opened beside it.
+const BESIDE: f32 = 16.;
 /// Transparent room for the shadow.
 const PAD: f32 = 14.;
 const RADIUS: f32 = 18.;
@@ -34,8 +36,8 @@ const DONE_FOR: Duration = Duration::from_millis(1250);
 /// What the card asks for, from the Keycove window's state.
 #[derive(Clone, PartialEq)]
 pub enum Need {
-    /// Master password. `app` is asking for SSH keys, `browser` wants to connect.
-    Vault { hello: bool, app: Option<String>, browser: Option<String> },
+    /// Master password. `app` is asking for SSH keys, `browser` wants to connect, `fill` wants logins.
+    Vault { hello: bool, app: Option<String>, browser: Option<String>, fill: Option<String> },
     /// SSH keys wait in the locked protected section.
     Section { hello: bool, app: Option<String> },
     Sign(SignCard),
@@ -143,12 +145,15 @@ impl Kind {
     }
 }
 
-/// Bottom right of the primary display's work area, above the clock.
-fn spot(height: f32, cx: &App) -> crate::platform::Spot {
+/// Beside `at` (a click in the browser), or bottom right of the primary display's work area, above the clock.
+fn spot(height: f32, at: Option<[i32; 2]>, cx: &App) -> crate::platform::Spot {
     let window_size = size(px(WIDTH + 2. * PAD), px(height + 2. * PAD));
     #[cfg(debug_assertions)]
     if crate::demo::quiet() {
         return crate::platform::Spot { bounds: Bounds::new(gpui::point(px(-3000.), px(80.)), window_size), physical: None };
+    }
+    if let Some(spot) = at.and_then(|at| crate::platform::spot_beside(at, window_size, BESIDE - PAD, MARGIN - PAD)) {
+        return spot;
     }
     match cx.primary_display() {
         Some(display) => crate::platform::spot_on(display.as_ref(), window_size, (1., 1.), MARGIN - PAD),
@@ -163,9 +168,9 @@ fn quiet() -> bool {
     false
 }
 
-pub fn open(root: WeakEntity<Keycove>, asks: UnboundedSender<QuickAsk>, need: &Need, cx: &mut App) -> Option<gpui::AnyWindowHandle> {
+pub fn open(root: WeakEntity<Keycove>, asks: UnboundedSender<QuickAsk>, need: &Need, at: Option<[i32; 2]>, cx: &mut App) -> Option<gpui::AnyWindowHandle> {
     let kind = need.kind();
-    let spot = spot(kind.height(), cx);
+    let spot = spot(kind.height(), at, cx);
     let handle = cx
         .open_window(
             WindowOptions {
@@ -191,7 +196,7 @@ pub fn open(root: WeakEntity<Keycove>, asks: UnboundedSender<QuickAsk>, need: &N
                 crate::platform::hide_window_buttons(window);
                 crate::platform::apply_capture_protection(window);
                 crate::platform::keep_on_top(window);
-                let view = cx.new(|cx| CornerView::new(root, asks, kind, window, cx));
+                let view = cx.new(|cx| CornerView::new(root, asks, kind, at, window, cx));
                 cx.new(|cx| gpui_component::Root::new(view, window, cx).see_through())
             },
         )
@@ -218,12 +223,14 @@ pub struct CornerView {
     shown: Kind,
     /// Card height the window was last sized for.
     fitted: f32,
+    /// Where it was placed for (`Keycove::corner_at`).
+    at: Option<[i32; 2]>,
     keys: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
 impl CornerView {
-    fn new(root: WeakEntity<Keycove>, asks: UnboundedSender<QuickAsk>, kind: Kind, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(root: WeakEntity<Keycove>, asks: UnboundedSender<QuickAsk>, kind: Kind, at: Option<[i32; 2]>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let password = cx.new(|cx| SecureInput::new(placeholder(kind), cx));
         let mut subscriptions = vec![cx.subscribe_in(&password, window, |this, _, event, window, cx| match event {
             SecureInputEvent::Submit => this.submit(window, cx),
@@ -258,6 +265,7 @@ impl CornerView {
             closing: false,
             shown: kind,
             fitted: kind.height(),
+            at,
             keys: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
@@ -291,13 +299,15 @@ impl CornerView {
         self.focus(kind, window, cx);
     }
 
-    /// Sizes the window to the card as drawn.
+    /// Sizes the window to the card as drawn, and moves it when a browser asks from elsewhere.
     fn fit(&mut self, height: f32, window: &mut Window, cx: &mut Context<Self>) {
-        if self.done || self.closing || (height - self.fitted).abs() < 1. {
+        let at = self.root.upgrade().and_then(|root| root.read(cx).corner_at());
+        if self.done || self.closing || ((height - self.fitted).abs() < 1. && at == self.at) {
             return;
         }
         self.fitted = height;
-        crate::quick::show_placed(window.window_handle(), spot(height, cx), false, cx);
+        self.at = at;
+        crate::quick::show_placed(window.window_handle(), spot(height, at, cx), false, cx);
     }
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -481,8 +491,17 @@ impl Render for CornerView {
             self.render_done()
         } else {
             match need {
-                Need::Vault { hello, app, browser } => self.render_password(Kind::Password, hello, app, browser, cx),
-                Need::Section { hello, app } => self.render_password(Kind::Section, hello, app, None, cx),
+                Need::Vault { hello, app, browser, fill } => {
+                    let line = match (browser, fill) {
+                        (Some(browser), _) => tr!("The Keycove extension in {browser} wants to connect to your vault.", browser),
+                        (_, Some(browser)) => tr!("Your logins will then appear in {browser}.", browser),
+                        _ => t("Keycove started with your computer. Unlock it to use your passwords.").to_owned(),
+                    };
+                    self.render_password(Kind::Password, hello, app, line, cx)
+                }
+                Need::Section { hello, app } => {
+                    self.render_password(Kind::Section, hello, app, t("Your SSH keys are in the protected section.").to_owned(), cx)
+                }
                 Need::Sign(card) => self.render_sign(card, cx),
                 Need::Pair(card) => self.render_pair(card, cx),
                 Need::Update(card) => self.render_update(card, window, cx),
@@ -586,18 +605,13 @@ fn glyph_tile_with(picture: AnyElement) -> AnyElement {
 }
 
 impl CornerView {
-    fn render_password(&mut self, kind: Kind, hello: bool, app: Option<String>, browser: Option<String>, cx: &mut Context<Self>) -> AnyElement {
+    fn render_password(&mut self, kind: Kind, hello: bool, app: Option<String>, line: String, cx: &mut Context<Self>) -> AnyElement {
         let busy = self.busy;
         let (tile, title, line) = match (kind, app) {
             (Kind::Section, Some(app)) => (glyph_tile("Lock", accent_text()), t("Unlock SSH keys"), tr!("{app} is asking for your SSH keys. They’re in the protected section.", app)),
-            (Kind::Section, None) => (glyph_tile("Lock", accent_text()), t("Unlock SSH keys"), t("Your SSH keys are in the protected section.").to_owned()),
+            (Kind::Section, None) => (glyph_tile("Lock", accent_text()), t("Unlock SSH keys"), line),
             (_, Some(app)) => (theme::logo_tile(34.).into_any_element(), t("Unlock Keycove"), tr!("{app} is asking for your SSH keys.", app)),
-            (_, None) if browser.is_some() => (
-                theme::logo_tile(34.).into_any_element(),
-                t("Unlock Keycove"),
-                tr!("The Keycove extension in {browser} wants to connect to your vault.", browser = browser.unwrap_or_default()),
-            ),
-            (_, None) => (theme::logo_tile(34.).into_any_element(), t("Unlock Keycove"), t("Keycove started with your computer. Unlock it to use your passwords.").to_owned()),
+            (_, None) => (theme::logo_tile(34.).into_any_element(), t("Unlock Keycove"), line),
         };
         let field = div().w_full().child(self.password.clone());
         let field = if self.wrong > 0 && !crate::motion::reduced() {

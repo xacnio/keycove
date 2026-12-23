@@ -140,8 +140,7 @@ impl Keycove {
                 let client = envelope.client.unwrap_or_default();
                 let Some(browser) = browser else { return };
                 // From a browser we know, the corner window asks for the master password first.
-                let can_unlock = matches!(&self.phase, Phase::Unlock { vault, secret_key: None, .. } if vault.is_some() || self.busy);
-                if self.vault_state() != VaultState::Unlocked && !(browser.verified && can_unlock) {
+                if self.vault_state() != VaultState::Unlocked && !(browser.verified && self.corner_unlocks()) {
                     Response::error(ErrorCode::Locked, t("Unlock Keycove first to pair"))
                 } else if client.is_empty() || client.len() > 64 || code.len() > 16 || (code.is_empty() && !browser.verified) {
                     Response::error(ErrorCode::BadRequest, t("Invalid pairing request"))
@@ -156,9 +155,16 @@ impl Keycove {
             }
             _ if !paired => Response::error(ErrorCode::NotPaired, t("This browser isn’t paired with Keycove")),
             Request::Unlock => {
-                self.raise(window, cx);
-                if matches!(self.phase, Phase::Unlock { .. }) {
-                    self.unlock_with_hello(window, cx);
+                match browser {
+                    Some(_) if self.vault_state() == VaultState::Unlocked => {}
+                    // Asked in the small window by the pointer; the Keycove window stays as it is.
+                    Some(browser) if self.corner_unlocks() => self.ask_unlock(browser.name, cx),
+                    _ => {
+                        self.raise(window, cx);
+                        if matches!(self.phase, Phase::Unlock { .. }) {
+                            self.unlock_with_hello(window, cx);
+                        }
+                    }
                 }
                 Response::Ok
             }
@@ -280,7 +286,7 @@ impl Keycove {
             serial,
         });
         // The corner window asks; the Keycove window stays as it is.
-        self.open_corner(cx);
+        self.open_corner_by_pointer(cx);
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(PAIR_TIMEOUT).await;
             let _ = this.update(cx, |this, cx| {
