@@ -278,9 +278,6 @@
   "connectHint": {
     "message": "This browser isn’t connected to Keycove yet. Click the Keycove toolbar icon and choose $1."
   },
-  "appLocked": {
-    "message": "Keycove is locked"
-  },
   "genericError": {
     "message": "Something went wrong"
   },
@@ -301,9 +298,6 @@
   },
   "usePassword": {
     "message": "Use this password"
-  },
-  "unlockAndRetry": {
-    "message": "Unlock Keycove, then click this field again."
   },
   "siteAccess": {
     "message": "Allow site access"

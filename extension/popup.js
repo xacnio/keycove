@@ -113,7 +113,7 @@ function unlockView(status) {
     failed(reply);
   });
   document.getElementById("unlock-app").addEventListener("click", async () => {
-    await send({ op: "unlock" });
+    await send({ op: "launch", show: true });
     window.close();
   });
 }

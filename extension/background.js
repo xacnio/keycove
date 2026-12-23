@@ -373,12 +373,17 @@ async function handle(message, sender) {
     case "state":
       return state();
     case "pair":
-      if (fromPage) return { error: "denied" };
+      if (fromPage) {
+        // From the page's menu: only where there is no code to compare. Keycove asks in its own window either way.
+        const { knownBrowser, paired } = await state();
+        return knownBrowser && !paired ? pair("") : { error: "denied" };
+      }
       return pair(String(message.code || ""));
     case "unlock":
       return call({ type: "unlock" });
     case "launch":
-      if (fromPage) return { error: "denied" };
+      // From a page only its menu asks, on a click there; Keycove starts in the background, locked.
+      if (fromPage) return call({ type: "launch" });
       return call({ type: "launch", ...(message.show === true ? { show: true } : {}) });
     case "unlockPassword": {
       // Popup only: pages never see or send the master password.

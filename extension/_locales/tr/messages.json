@@ -278,9 +278,6 @@
   "connectHint": {
     "message": "Bu tarayıcı henüz Keycove'a bağlı değil. Araç çubuğundaki Keycove simgesine tıklayıp $1'ı seç."
   },
-  "appLocked": {
-    "message": "Keycove kilitli"
-  },
   "genericError": {
     "message": "Bir sorun oldu"
   },
@@ -301,9 +298,6 @@
   },
   "usePassword": {
     "message": "Bu parolayı kullan"
-  },
-  "unlockAndRetry": {
-    "message": "Keycove'da kilidi aç, sonra bu alana yeniden tıkla."
   },
   "siteAccess": {
     "message": "Site erişimine izin ver"

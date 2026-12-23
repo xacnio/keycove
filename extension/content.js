@@ -166,6 +166,10 @@
       pointer-events: auto; display: none; place-items: center; background: #6d5efc; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
     .button:hover { background: #7d70fd; }
     .button svg { width: 14px; height: 14px; }
+    /* The drawing only: a see-through button would take no clicks (plainlyShown). */
+    .button.busy svg { animation: busy 1s ease-in-out infinite alternate; }
+    @keyframes busy { to { opacity: .25; } }
+    @media (prefers-reduced-motion: reduce) { .button.busy svg { animation: none; opacity: .5; } }
     .menu { position: fixed; width: 300px; max-height: 340px; overflow: auto; display: none; pointer-events: auto;
       background: #19191d; color: #ededf0; border: 1px solid #34343e; border-radius: 10px;
       box-shadow: 0 12px 32px rgba(0,0,0,.5); padding: 4px; font-size: 13px; }
@@ -239,7 +243,25 @@
     if (changed.includes(menu)) shownAt = now;
   }
 
+  // One opening of the menu, with the waits for Keycove in it. The next one, another field or a click elsewhere
+  // ends it.
+  let turn = 0;
+
+  function endTurn() {
+    turn += 1;
+    waiting = false;
+    button.classList.remove("busy");
+    return turn;
+  }
+
+  /** Waiting for Keycove's own window, with no menu up. */
+  let waiting = false;
+
   function fillMenu(html) {
+    if (menu.style.display !== "block") {
+      place();
+      menu.style.display = "block";
+    }
     setHTML(menu, html);
     restartSeen(menu);
   }
@@ -265,6 +287,7 @@
   }
 
   function hideAll() {
+    endTurn();
     cancelAnimationFrame(tracking);
     button.style.display = "none";
     menu.style.display = "none";
@@ -340,16 +363,20 @@
 
   const note = (text) => fillMenu(`<div class="empty">${escape(text)}</div>`);
 
+  const SLOW_MS = 400;
+
   async function openMenu(asked = false) {
     if (!field) return;
+    const mine = endTurn();
     askedAt = asked ? performance.now() : -Infinity;
-    shownAt = performance.now();
     mount();
-    place();
-    menu.style.display = "block";
-    fillMenu(`<div class="empty">${escape(chrome.i18n.getMessage("asking"))}</div>`);
+    // Not shown at once: a locked or closed Keycove opens its own window instead of the menu.
+    const slow = setTimeout(() => {
+      if (turn === mine && field) note(chrome.i18n.getMessage("asking"));
+    }, SLOW_MS);
     const status = await send({ op: "state" });
-    if (status.error === "orphaned") return;
+    clearTimeout(slow);
+    if (status.error === "orphaned" || turn !== mine || !field) return;
     if (status.error === "no_host") {
       fillMenu(`<div class="empty">${escape(chrome.i18n.getMessage("installApp"))}</div>`);
       return;
@@ -358,30 +385,28 @@
       fillMenu(`<div class="empty">${escape(chrome.i18n.getMessage("appBusy"))}</div>`);
       return;
     }
-    if (status.error === "not_running") {
-      fillMenu(`<div class="empty">${escape(chrome.i18n.getMessage("startApp"))}</div>`);
-      return;
-    }
+    if (status.error === "not_running") return startApp();
     if (status.error) {
       fillMenu(`<div class="empty">${escape(chrome.i18n.getMessage("connectionError", status.message || status.error))}</div>`);
       return;
     }
+    if (!status.paired && status.knownBrowser && status.state !== "setup") return connectHere();
     if (!status.paired) {
       fillMenu(`<div class="empty">${chrome.i18n.getMessage("connectHint", "<b>" + escape(chrome.i18n.getMessage("connect")) + "</b>")}</div>`);
       return;
     }
     if (status.state !== "unlocked") {
-      fillMenu(`<div class="head"><b>${escape(chrome.i18n.getMessage("appLocked"))}</b></div><button class="action" data-act="unlock">${escape(chrome.i18n.getMessage("unlock"))}</button>`);
-      return;
+      return askUnlock();
     }
     const list = await send({ op: role === "otp" ? "codeList" : "list" });
+    if (turn !== mine) return;
     if (list.error) {
       fillMenu(`<div class="empty">${escape(list.message || chrome.i18n.getMessage("genericError"))}</div>`);
       return;
     }
     const items = list.items;
     const icons = await decodeIcons(items);
-    if (!field) return;
+    if (turn !== mine || !field) return;
     let html = `<div class="head"><b>Keycove</b> · ${escape(location.hostname.replace(/^www\./, ""))}</div>`;
     if (items.length) {
       html += items.map((item) => row(item, role === "otp" ? `<span class="chip">${escape(chrome.i18n.getMessage("code"))}</span>` : item.has_totp ? `<span class="chip clock" title="${escape(chrome.i18n.getMessage("hasCode"))}"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>` : "")).join("");
@@ -394,6 +419,72 @@
     if (items.length && !mayFill()) html += `<div class="empty">${escape(await howToFill())}</div>`;
     fillMenu(html);
     showIcons(items, icons);
+  }
+
+  const POLL_MS = 700;
+  const START_WAIT_MS = 20_000;
+  const UNLOCK_WAIT_MS = 3 * 60_000;
+
+  /** Closes the menu and opens it again once Keycove's state is `ready`. False when it took too long. */
+  async function reopenWhen(ready, limit) {
+    const mine = turn;
+    const until = performance.now() + limit;
+    const over = () => retired || turn !== mine || !field;
+    while (performance.now() < until) {
+      await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+      if (over()) return true;
+      const status = await send({ op: "state" });
+      if (over()) return true;
+      if (!ready(status)) continue;
+      known.list.reply = known.codeList.reply = null;
+      openMenu(performance.now() - askedAt < ASKED_FOR_MS);
+      return true;
+    }
+    endTurn();
+    return false;
+  }
+
+  /** Starts a closed Keycove, then goes on as if it had been open. */
+  async function startApp() {
+    menu.style.display = "none";
+    waiting = true;
+    button.classList.add("busy");
+    const mine = turn;
+    const launched = await send({ op: "launch" });
+    if (turn !== mine) return;
+    if (!launched.error && launched.type !== "error" && (await reopenWhen((status) => !status.error, START_WAIT_MS))) return;
+    endTurn();
+    if (field) note(chrome.i18n.getMessage("startApp"));
+  }
+
+  /** Keycove asks for the approval in its own window, and for the master password first if locked. */
+  async function connectHere() {
+    menu.style.display = "none";
+    waiting = true;
+    const mine = turn;
+    const reply = await send({ op: "pair" });
+    if (turn !== mine || !field) return;
+    known.list.reply = known.codeList.reply = null;
+    if (reply.ok) return openMenu(performance.now() - askedAt < ASKED_FOR_MS);
+    endTurn();
+    note(reply.message || chrome.i18n.getMessage("connectFailed"));
+  }
+
+  /**
+   * Keycove asks for the master password in a window of its own, never here: a site can read the keys pressed in
+   * its page, and take the focus from a frame in it halfway through a password. The logins show once it is open.
+   */
+  async function askUnlock() {
+    menu.style.display = "none";
+    waiting = true;
+    const mine = turn;
+    const reply = await send({ op: "unlock" });
+    if (turn !== mine) return;
+    if (reply.error || reply.type === "error") {
+      endTurn();
+      return note(reply.message || chrome.i18n.getMessage("genericError"));
+    }
+    await reopenWhen((status) => status.state === "unlocked", UNLOCK_WAIT_MS);
   }
 
   async function choose(id) {
@@ -485,18 +576,15 @@
   button.addEventListener("mousedown", (event) => event.preventDefault());
   button.addEventListener("click", (event) => {
     if (!event.isTrusted || !plainlyShown(button)) return;
-    if (menu.style.display === "block") menu.style.display = "none";
-    else openMenu();
+    if (menu.style.display === "block") {
+      endTurn();
+      menu.style.display = "none";
+    } else openMenu();
   });
   menu.addEventListener("mousedown", (event) => event.preventDefault());
   menu.addEventListener("click", (event) => {
     if (!event.isTrusted || !plainlyShown(menu)) return;
     const action = event.target.closest("[data-act]")?.dataset.act;
-    if (action === "unlock") {
-      send({ op: "unlock" });
-      fillMenu(`<div class="empty">${escape(chrome.i18n.getMessage("unlockAndRetry"))}</div>`);
-      return;
-    }
     if (action === "generate") return generate();
     const id = event.target.closest(".row")?.dataset.id;
     if (id && mayFill()) choose(id);
@@ -527,7 +615,8 @@
   }
 
   function worthShowing(reply, kind) {
-    if (reply.error) return reply.error === "locked";
+    // Closed, locked or not connected yet: a click on the button sees to it.
+    if (reply.error) return ["locked", "not_running", "not_paired"].includes(reply.error);
     return reply.items.length > 0;
   }
 
@@ -539,6 +628,8 @@
       if (retired) return;
       if (!connected()) return retire();
       const el = event.composedPath?.()[0] || event.target;
+      // Back from Keycove's window to the same field: the menu, or the wait for it, stays.
+      if (el === field && (waiting || menu.style.display === "block")) return;
       const kind = roleOf(el);
       const token = ++focusToken;
       if (!kind || !roomy(el)) {
@@ -566,7 +657,10 @@
     "mousedown",
     (event) => {
       if (event.composedPath().includes(host)) return;
-      if (event.target !== field) menu.style.display = "none";
+      if (event.target !== field) {
+        endTurn();
+        menu.style.display = "none";
+      }
     },
     true,
   );
