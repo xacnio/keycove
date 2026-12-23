@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.wear.compose.foundation.lazy.AutoCenteringParams
-import androidx.wear.compose.material.ListHeader
 import androidx.wear.compose.material.SwipeToDismissBox
 import androidx.wear.compose.foundation.rememberSwipeToDismissBoxState
 
@@ -21,6 +20,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -48,8 +49,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -64,6 +67,8 @@ import androidx.wear.compose.material.PositionIndicator
 import androidx.wear.compose.material.Scaffold
 import androidx.wear.compose.material.Text
 import androidx.wear.compose.material.TimeText
+import androidx.wear.compose.material.LocalTextStyle
+import androidx.wear.compose.material.scrollAway
 import com.google.android.gms.wearable.Wearable
 import kotlinx.coroutines.delay
 
@@ -134,7 +139,8 @@ private fun CodesApp() {
                 BigCode(open, icons[open.id], looks[open.id], now) { openId = null }
             } else {
                 Scaffold(
-                    timeText = { TimeText() },
+                    // The clock leaves with the heading, so cards never run under it.
+                    timeText = { TimeText(if (codes.isEmpty()) Modifier else Modifier.scrollAway(listState, itemIndex = 1)) },
                     positionIndicator = { if (codes.isNotEmpty()) PositionIndicator(listState) },
                     modifier = Modifier.background(Color.Black),
                 ) {
@@ -148,7 +154,7 @@ private fun CodesApp() {
                             autoCentering = AutoCenteringParams(itemIndex = 0),
                         ) {
                             item(key = "heading") {
-                                ListHeader { Text("Keycove", color = Palette.AccentText, fontWeight = FontWeight.SemiBold) }
+                                Text("Keycove", color = Palette.AccentText, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 6.dp))
                             }
                             items(codes, key = { it.id }) { code -> CodeRow(code, icons[code.id], looks[code.id], now) { openId = code.id } }
                         }
@@ -211,13 +217,11 @@ private fun BigCode(code: WatchCode, icon: ImageBitmap?, sentLook: String?, now:
             if (code.account.isNotBlank()) {
                 Text(code.account, color = Palette.Dim, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
             }
-            Text(
+            CodeText(
                 totp?.let { grouped(it.code(now)) } ?: "—",
                 color = if (warn) Palette.Warn else Palette.Text,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 36.sp,
-                maxLines = 1,
+                weight = FontWeight.SemiBold,
+                largest = 36.sp,
                 modifier = Modifier.padding(vertical = 6.dp),
             )
             if (totp != null) Text("${left}s", color = if (warn) Palette.Warn else Palette.Dim, fontSize = 13.sp)
@@ -270,15 +274,7 @@ private fun CodeRow(code: WatchCode, icon: ImageBitmap?, sentLook: String?, now:
         val left = totp.secondsLeft(now)
         val color = if (left <= 5) Palette.Warn else Palette.AccentText
         Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                grouped(totp.code(now)),
-                color = color,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Medium,
-                fontSize = 22.sp,
-                maxLines = 1,
-                modifier = Modifier.weight(1f),
-            )
+            CodeText(grouped(totp.code(now)), color, FontWeight.Medium, largest = 22.sp, modifier = Modifier.weight(1f))
             CircularProgressIndicator(
                 progress = left.toFloat() / totp.period,
                 modifier = Modifier.size(20.dp),
@@ -287,6 +283,19 @@ private fun CodeRow(code: WatchCode, icon: ImageBitmap?, sentLook: String?, now:
                 strokeWidth = 2.5.dp,
             )
         }
+    }
+}
+
+/** A code on one line, shrunk to fit: small watches, large text and 8 digits must not cut it. */
+@Composable
+private fun CodeText(text: String, color: Color, weight: FontWeight, largest: TextUnit, modifier: Modifier = Modifier) {
+    val style = LocalTextStyle.current.merge(TextStyle(fontFamily = FontFamily.Monospace, fontWeight = weight, fontSize = largest))
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(modifier) {
+        // Every digit is as wide as the next, so only the length matters.
+        val width = remember(text.length, style, measurer) { measurer.measure(text, style, softWrap = false, maxLines = 1).size.width }
+        val fit = if (width > constraints.maxWidth) constraints.maxWidth * 0.98f / width else 1f
+        Text(text, color = color, style = style, fontSize = largest * fit, maxLines = 1, softWrap = false)
     }
 }
 
