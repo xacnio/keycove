@@ -37,7 +37,7 @@ object Features {
     }
 
     /** Bump when the a11y_disclosure_* text changes so it is asked again. */
-    const val A11Y_DISCLOSURE_VERSION = 1
+    const val A11Y_DISCLOSURE_VERSION = 2
     private const val A11Y_DISCLOSURE_KEY = "accessibility_disclosure_accepted"
 
     var accessibilityDisclosureAccepted: Boolean

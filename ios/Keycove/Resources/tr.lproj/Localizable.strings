@@ -1,7 +1,7 @@
 /* Written by scripts/ios_strings.py from the Android string resources. Do not edit. */
 
 "a11y_disclosure_agree" = "Kabul et ve devam et";
-"a11y_disclosure_text" = "Yüzen düğme Android’in erişilebilirlik hizmetini kullanır. Keycove bununla ekrandaki metin alanlarını ve kullandığın uygulamanın ya da web sitesinin adını yalnızca giriş alanlarını bulup parolalarını doldurmak için okur.\n\nOkuduğu hiçbir şey bu telefonun dışına gönderilmez; Keycove bunları toplamaz ve kimseyle paylaşmaz. Sen yüzen düğmeye dokunmadıkça hiçbir şey doldurmaz.\n\nBu izni istediğin zaman Android’in erişilebilirlik ayarlarından kapatabilirsin.";
+"a11y_disclosure_text" = "Yüzen düğme Android’in erişilebilirlik hizmetini kullanır. Keycove bununla ekrandaki metin alanlarını ve kullandığın uygulamanın ya da web sitesinin adını yalnızca giriş alanlarını bulup parolalarını doldurmak için okur.\n\nKeycove bunu telefonunda yapar ve okuduğu hiçbir şeyi bizimle ya da başkasıyla paylaşmaz. Düğmeyle bir giriş kaydettiğinde ya da doldurduğunda girişin uygulaması ya da sitesi, yeni girişte kullanıcı adı da şifreli kasanda saklanır. Eşitleme kullanıyorsan kasa kendi bulut alanına kopyalanır ve onu orada yalnızca sen açabilirsin.\n\nSen bir giriş seçmedikçe hiçbir şey doldurmaz. Bu izni istediğin zaman Android’in erişilebilirlik ayarlarından kapatabilirsin.";
 "a11y_disclosure_title" = "Yüzen düğme için erişilebilirlik izni";
 "about_app_info" = "Uygulama bilgisi";
 "about_build" = "Derleme";
@@ -24,7 +24,7 @@
 "accent_orange" = "Turuncu";
 "accent_pink" = "Pembe";
 "accent_red" = "Kırmızı";
-"accessibility_description" = "Herhangi bir uygulamada ya da tarayıcıda bir giriş alanına dokunduğunda ekranın üstünde bir Keycove düğmesi gösterir. Düğmeye dokunup bir giriş seç, Keycove onu forma yazsın. Keycove yalnızca odaktaki formu ve tarayıcının adres çubuğunu okur, yalnızca bu telefonda.";
+"accessibility_description" = "Herhangi bir uygulamada ya da tarayıcıda bir giriş alanına dokunduğunda ekranın üstünde bir Keycove düğmesi gösterir. Düğmeye dokunup bir giriş seç, Keycove onu forma yazsın. Keycove ekrandaki metin alanlarını ve uygulamanın ya da sitenin adını yalnızca giriş alanlarını bulmak için, yalnızca bu telefonda okur.";
 "accessibility_label" = "Keycove yüzen düğmesi";
 "add_login_more_fields" = "Tüm alanlar";
 "all_logins" = "Tüm girişler";

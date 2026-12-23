@@ -36,6 +36,6 @@
     <!-- Accessibility disclosure required by Google Play. Bump Features.A11Y_DISCLOSURE_VERSION
          whenever this text changes. "Not now" is onboard_not_now. -->
     <string name="a11y_disclosure_title">Accessibility access for the floating button</string>
-    <string name="a11y_disclosure_text">The floating button uses Android’s accessibility service. With it, Keycove reads the text fields on your screen and the name of the app or website you’re in, only to find sign-in fields and fill your passwords.\n\nNothing it reads is sent off this phone, and Keycove doesn’t collect or share it. It never fills anything unless you tap the floating button.\n\nYou can turn it off at any time in Android’s accessibility settings.</string>
+    <string name="a11y_disclosure_text">The floating button uses Android’s accessibility service. With it, Keycove reads the text fields on your screen and the name of the app or website you’re in, only to find sign-in fields and fill your passwords.\n\nKeycove does this on your phone and shares nothing it reads with us or anyone else. When you save or fill a login with the button, its app or website, and the username of a new login, are kept in your encrypted vault. If you use sync, the vault is copied to your own cloud storage, where only you can open it.\n\nIt never fills anything unless you pick a login. You can turn it off at any time in Android’s accessibility settings.</string>
     <string name="a11y_disclosure_agree">Agree and continue</string>
 </resources>

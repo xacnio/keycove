@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name" translatable="false">Keycove</string>
     <string name="accessibility_label">Keycove floating button</string>
-    <string name="accessibility_description">Shows a Keycove button at the top of the screen when you tap a sign-in field, in any app or browser. Tap it to pick a login, and Keycove types it into the form. Keycove reads only the focused form and the browser’s address bar, and only on this phone.</string>
+    <string name="accessibility_description">Shows a Keycove button at the top of the screen when you tap a sign-in field, in any app or browser. Tap it to pick a login, and Keycove types it into the form. Keycove reads the text fields on the screen and the name of the app or website only to find sign-in fields, and only on this phone.</string>
     <string name="bubble_description">Fill with Keycove</string>
 
     <!-- Setup -->

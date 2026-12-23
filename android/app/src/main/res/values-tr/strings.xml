@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="accessibility_label">Keycove yüzen düğmesi</string>
-    <string name="accessibility_description">Herhangi bir uygulamada ya da tarayıcıda bir giriş alanına dokunduğunda ekranın üstünde bir Keycove düğmesi gösterir. Düğmeye dokunup bir giriş seç, Keycove onu forma yazsın. Keycove yalnızca odaktaki formu ve tarayıcının adres çubuğunu okur, yalnızca bu telefonda.</string>
+    <string name="accessibility_description">Herhangi bir uygulamada ya da tarayıcıda bir giriş alanına dokunduğunda ekranın üstünde bir Keycove düğmesi gösterir. Düğmeye dokunup bir giriş seç, Keycove onu forma yazsın. Keycove ekrandaki metin alanlarını ve uygulamanın ya da sitenin adını yalnızca giriş alanlarını bulmak için, yalnızca bu telefonda okur.</string>
     <string name="bubble_description">Keycove ile doldur</string>
 
     <string name="welcome_tagline">Parolaların, kodların ve kartların bu telefonda şifreli. Keycove hesabı yok, Keycove sunucusu yok.</string>

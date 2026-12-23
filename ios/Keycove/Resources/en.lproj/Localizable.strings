@@ -1,7 +1,7 @@
 /* Written by scripts/ios_strings.py from the Android string resources. Do not edit. */
 
 "a11y_disclosure_agree" = "Agree and continue";
-"a11y_disclosure_text" = "The floating button uses Android’s accessibility service. With it, Keycove reads the text fields on your screen and the name of the app or website you’re in, only to find sign-in fields and fill your passwords.\n\nNothing it reads is sent off this phone, and Keycove doesn’t collect or share it. It never fills anything unless you tap the floating button.\n\nYou can turn it off at any time in Android’s accessibility settings.";
+"a11y_disclosure_text" = "The floating button uses Android’s accessibility service. With it, Keycove reads the text fields on your screen and the name of the app or website you’re in, only to find sign-in fields and fill your passwords.\n\nKeycove does this on your phone and shares nothing it reads with us or anyone else. When you save or fill a login with the button, its app or website, and the username of a new login, are kept in your encrypted vault. If you use sync, the vault is copied to your own cloud storage, where only you can open it.\n\nIt never fills anything unless you pick a login. You can turn it off at any time in Android’s accessibility settings.";
 "a11y_disclosure_title" = "Accessibility access for the floating button";
 "about_app_info" = "App info";
 "about_build" = "Build";
@@ -24,7 +24,7 @@
 "accent_orange" = "Orange";
 "accent_pink" = "Pink";
 "accent_red" = "Red";
-"accessibility_description" = "Shows a Keycove button at the top of the screen when you tap a sign-in field, in any app or browser. Tap it to pick a login, and Keycove types it into the form. Keycove reads only the focused form and the browser’s address bar, and only on this phone.";
+"accessibility_description" = "Shows a Keycove button at the top of the screen when you tap a sign-in field, in any app or browser. Tap it to pick a login, and Keycove types it into the form. Keycove reads the text fields on the screen and the name of the app or website only to find sign-in fields, and only on this phone.";
 "accessibility_label" = "Keycove floating button";
 "add_login_more_fields" = "More fields";
 "all_logins" = "All logins";
