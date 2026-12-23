@@ -182,6 +182,10 @@
     .row { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 7px; cursor: pointer; }
     .row:hover, .row:focus { background: #212128; outline: none; }
     .mono { width: 28px; height: 28px; border-radius: 7px; display: grid; place-items: center; font-weight: 600; font-size: 12px; flex: none; }
+    .mono.icon { background: #26262e; overflow: hidden; }
+    .mono.icon.light { background: #e4e4e7; }
+    .mono.icon canvas { width: 18px; height: 18px; object-fit: contain; }
+    .mono.icon.full canvas { width: 100%; height: 100%; object-fit: cover; }
     .text { min-width: 0; flex: 1; }
     .title { font-weight: 600; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .sub { color: #a1a1aa; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -298,6 +302,42 @@
       <div class="text"><div class="title">${escape(item.title)}</div><div class="sub">${escape(item.username)}</div></div>${extra}</div>`;
   }
 
+  /** Site icons by their base64, decoded. Drawn on a canvas: the page's CSP may refuse an `<img>`. */
+  async function decodeIcons(items) {
+    const icons = new Map();
+    await Promise.all(
+      [...new Set(items.map((item) => item.icon))].map(async (icon) => {
+        try {
+          if (typeof icon !== "string" || !icon) return;
+          const bytes = Uint8Array.from(atob(icon), (c) => c.charCodeAt(0));
+          icons.set(icon, await createImageBitmap(new Blob([bytes], { type: "image/png" })));
+        } catch {
+          // The letter stays.
+        }
+      }),
+    );
+    return icons;
+  }
+
+  /** Puts each login's site icon in place of its letter, as in the popup. */
+  function showIcons(items, icons) {
+    const tiles = menu.querySelectorAll(".row > .mono");
+    items.forEach((item, index) => {
+      const picture = icons.get(item.icon);
+      const tile = tiles[index];
+      if (!picture || !tile) return;
+      const canvas = document.createElement("canvas");
+      const scale = Math.min(1, 64 / Math.max(picture.width, picture.height));
+      canvas.width = Math.max(1, Math.round(picture.width * scale));
+      canvas.height = Math.max(1, Math.round(picture.height * scale));
+      canvas.getContext("2d").drawImage(picture, 0, 0, canvas.width, canvas.height);
+      tile.removeAttribute("style");
+      tile.classList.add("icon");
+      if (item.icon_style === "light" || item.icon_style === "full") tile.classList.add(item.icon_style);
+      tile.replaceChildren(canvas);
+    });
+  }
+
   const note = (text) => fillMenu(`<div class="empty">${escape(text)}</div>`);
 
   async function openMenu(asked = false) {
@@ -340,6 +380,8 @@
       return;
     }
     const items = list.items;
+    const icons = await decodeIcons(items);
+    if (!field) return;
     let html = `<div class="head"><b>Keycove</b> · ${escape(location.hostname.replace(/^www\./, ""))}</div>`;
     if (items.length) {
       html += items.map((item) => row(item, role === "otp" ? `<span class="chip">${escape(chrome.i18n.getMessage("code"))}</span>` : item.has_totp ? `<span class="chip clock" title="${escape(chrome.i18n.getMessage("hasCode"))}"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>` : "")).join("");
@@ -351,6 +393,7 @@
     }
     if (items.length && !mayFill()) html += `<div class="empty">${escape(await howToFill())}</div>`;
     fillMenu(html);
+    showIcons(items, icons);
   }
 
   async function choose(id) {

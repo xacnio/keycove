@@ -404,16 +404,14 @@ async function handle(message, sender) {
       const reply = await call({ type: "list", url, ...(wide ? { wide: true } : {}) });
       if (reply.type !== "logins") return { error: reply.code, message: reply.message };
       refreshIcons(url, reply.items);
-      const items = fromPage ? reply.items.map(({ icon, ...item }) => item) : reply.items;
-      return { items, url };
+      return { items: reply.items, url };
     }
     case "codeList": {
       const url = fromPage ? frameUrl : (await activeTab())?.url;
       if (!isWeb(url)) return { items: [], url: "" };
       const reply = await call({ type: "code_list", url });
       if (reply.type !== "logins") return { error: reply.code, message: reply.message };
-      const items = fromPage ? reply.items.map(({ icon, ...item }) => item) : reply.items;
-      return { items, url };
+      return { items: reply.items, url };
     }
     case "fill": {
       if (fromPage) {
