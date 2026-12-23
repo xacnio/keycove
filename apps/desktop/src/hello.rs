@@ -707,12 +707,12 @@ mod platform {
     fn login_session() -> Result<Vec<u8>, String> {
         #[link(name = "Security", kind = "framework")]
         unsafe extern "C" {
-            fn SecuritySessionGetInfo(session: u32, id: *mut u32, attributes: *mut u32) -> i32;
+            fn SessionGetInfo(session: u32, id: *mut u32, attributes: *mut u32) -> i32;
         }
         const CALLER: u32 = u32::MAX;
         let (mut id, mut attributes) = (0, 0);
         // SAFETY: both are written by the call.
-        if unsafe { SecuritySessionGetInfo(CALLER, &mut id, &mut attributes) } != 0 {
+        if unsafe { SessionGetInfo(CALLER, &mut id, &mut attributes) } != 0 {
             return Err(t("damaged").into());
         }
         let mut session = boot_session()?;
