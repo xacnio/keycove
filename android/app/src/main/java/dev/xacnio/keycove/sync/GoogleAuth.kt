@@ -18,6 +18,7 @@ import com.google.android.gms.auth.GoogleAuthUtil
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.common.api.CommonStatusCodes
 import com.google.android.gms.common.api.Scope
 import com.google.android.gms.tasks.Tasks
 import dev.xacnio.keycove.Problems
@@ -77,7 +78,18 @@ object GoogleAuth {
         else -> error.message ?: error.javaClass.simpleName
     }
 
-    /** `pick` shows the account list first, else re-asks the last one. [onError] null: backed out. */
+    /**
+     * The reason in a sheet Google closed, null if it gave none. It reports a cancel not only when the
+     * user backs out but also when it refuses the app, such as a signing key missing from the OAuth clients.
+     */
+    private fun refusal(context: Context, data: Intent?): ApiException? = try {
+        if (data != null) Identity.getAuthorizationClient(context).getAuthorizationResultFromIntent(data)
+        null
+    } catch (error: ApiException) {
+        error.takeIf { it.statusCode != CommonStatusCodes.CANCELED }
+    }
+
+    /** `pick` shows the account list first, else re-asks the last one. [onError] null: left the account list. */
     @Composable
     fun rememberSignIn(onToken: (String) -> Unit, onError: (String?) -> Unit): (pick: Boolean) -> Unit {
         val context = LocalContext.current
@@ -90,13 +102,15 @@ object GoogleAuth {
         }
         val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
             if (result.resultCode != Activity.RESULT_OK) {
-                errorCallback.value(null)
+                val refused = refusal(context, result.data)
+                if (refused != null) Problems.note("sync", "google-sign-in", refused)
+                errorCallback.value(refused?.let { describe(context, it) } ?: context.getString(R.string.drive_no_access))
                 return@rememberLauncherForActivityResult
             }
             try {
                 val answer = Identity.getAuthorizationClient(context).getAuthorizationResultFromIntent(result.data ?: Intent())
                 val token = answer.accessToken
-                if (token != null) granted(token) else errorCallback.value(null)
+                if (token != null) granted(token) else errorCallback.value(context.getString(R.string.drive_no_access))
             } catch (error: Exception) {
                 Problems.note("sync", "google-sign-in", error)
                 errorCallback.value(describe(context, error))
@@ -118,10 +132,13 @@ object GoogleAuth {
                                 android.os.Handler(android.os.Looper.getMainLooper()).post { self(true) }
                             }
                             token != null -> granted(token)
-                            else -> errorCallback.value(null)
+                            else -> errorCallback.value(context.getString(R.string.drive_no_access))
                         }
                     }
-                    .addOnFailureListener { error -> errorCallback.value(describe(context, error)) }
+                    .addOnFailureListener { error ->
+                        Problems.note("sync", "google-sign-in", error)
+                        errorCallback.value(describe(context, error))
+                    }
             }
             self
         }

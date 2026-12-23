@@ -179,6 +179,7 @@
     <string name="drive_last_sync">Son eşitleme: %1$s</string>
     <string name="drive_never">Henüz eşitlenmedi</string>
     <string name="drive_sign_in_failed">Google’a giriş yapılamadı (%1$s).</string>
+    <string name="drive_no_access">Google, Keycove’a Drive erişimi vermedi. Tekrar dene.</string>
     <string name="drive_no_vault">Bu Google hesabında Keycove kasası bulunamadı.</string>
     <string name="join_drive">Google Drive’dan</string>
     <string name="join_drive_hint">Diğer cihazının eşitlendiği yer</string>

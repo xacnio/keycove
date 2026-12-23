@@ -191,6 +191,7 @@
 "drive_disconnect" = "Disconnect";
 "drive_last_sync" = "Last synced %1$@";
 "drive_never" = "Not synced yet";
+"drive_no_access" = "Google didn’t give Keycove access to Drive. Try again.";
 "drive_no_vault" = "No Keycove vault was found in this Google account.";
 "drive_not_configured" = "Google sign-in isn’t set up in this build of Keycove.";
 "drive_sign_in_failed" = "Couldn’t sign in to Google (%1$@).";

@@ -191,6 +191,7 @@
 "drive_disconnect" = "Bağlantıyı kes";
 "drive_last_sync" = "Son eşitleme: %1$@";
 "drive_never" = "Henüz eşitlenmedi";
+"drive_no_access" = "Google, Keycove’a Drive erişimi vermedi. Tekrar dene.";
 "drive_no_vault" = "Bu Google hesabında Keycove kasası bulunamadı.";
 "drive_not_configured" = "Google ile giriş bu Keycove sürümünde kurulu değil.";
 "drive_sign_in_failed" = "Google’a giriş yapılamadı (%1$@).";

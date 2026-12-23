@@ -187,6 +187,7 @@
     <string name="drive_last_sync">Last synced %1$s</string>
     <string name="drive_never">Not synced yet</string>
     <string name="drive_sign_in_failed">Couldn’t sign in to Google (%1$s).</string>
+    <string name="drive_no_access">Google didn’t give Keycove access to Drive. Try again.</string>
     <string name="drive_no_vault">No Keycove vault was found in this Google account.</string>
     <string name="join_drive">From Google Drive</string>
     <string name="join_drive_hint">Where your other device syncs</string>
