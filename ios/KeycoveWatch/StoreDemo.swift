@@ -30,9 +30,10 @@ enum StoreDemo {
 
     static var active: Bool { language != nil }
 
-    /// In the demo always the same moment, 24 s before the codes change: every run gives the same image.
+    /// In the demo always the same moment, 29 s before the codes change (the ring nearly full): every run gives
+    /// the same image.
     static func shown(_ date: Date) -> Date {
-        active ? Date(timeIntervalSince1970: 1798020606) : date
+        active ? Date(timeIntervalSince1970: 1798020601) : date
     }
 }
 
