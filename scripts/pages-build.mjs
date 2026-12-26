@@ -20,6 +20,8 @@ const source = "pages";
 const out = process.argv[2] ?? "_site";
 const repo = process.env.GITHUB_REPOSITORY ?? "xacnio/keycove";
 const PLATFORMS = ["desktop", "android", "extension", "ios"];
+/** The ones people can get now; changelog/ says "Coming soon" for the rest (as the cards in pages/index.html do). */
+const AVAILABLE = ["ios"];
 /** Every published release, newest first. */
 let published = [];
 
@@ -40,10 +42,11 @@ async function releases() {
     console.warn(`no releases: ${error.message}`);
     return {};
   }
-  published = list.filter((r) => !r.draft);
+  // Editing a release can move it in GitHub's own order.
+  published = list.filter((r) => !r.draft).sort((a, b) => b.published_at.localeCompare(a.published_at));
   const found = {};
   for (const platform of PLATFORMS) {
-    const release = list.find((r) => !r.draft && !r.prerelease && r.tag_name.startsWith(`${platform}-v`));
+    const release = published.find((r) => !r.prerelease && r.tag_name.startsWith(`${platform}-v`));
     if (!release) continue;
     const notes = notesOf(release);
     const asset = release.assets.find((a) => a.name === `${platform}-update.json`);
@@ -97,6 +100,7 @@ function markdown(text) {
 
 /** A platform's releases for changelog/, newest first. */
 function changelog(platform) {
+  if (!AVAILABLE.includes(platform)) return '<p class="log-empty glass">Coming soon.</p>';
   // An iOS pre-release is a build on its way to the App Store: listed as coming. Other platforms'
   // pre-releases aren't listed.
   const releases = published.filter(
@@ -125,7 +129,11 @@ function changelog(platform) {
 }
 
 function badge(release, latest) {
-  if (release.prerelease) return '<span class="latest soon">Coming soon</span>';
+  // An older pre-release never reached the store: a later version did.
+  if (release.prerelease) {
+    const passed = latest && release.published_at < latest.published_at;
+    return passed ? "" : '<span class="latest soon">Coming soon</span>';
+  }
   return release === latest ? '<span class="latest">Latest</span>' : "";
 }
 

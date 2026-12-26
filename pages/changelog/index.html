@@ -30,7 +30,7 @@
   <link rel="stylesheet" href="../assets/site.css">
   <script src="../assets/site.js" defer></script>
   <!-- The app whose releases show, from the address (#android, #android-1.2.0), before the first paint. -->
-  <script>document.documentElement.classList.add("js"); document.documentElement.dataset.log = (/^#(desktop|android|extension|ios)/.exec(location.hash) || [, "desktop"])[1];</script>
+  <script>document.documentElement.classList.add("js"); document.documentElement.dataset.log = (/^#(desktop|android|extension|ios)/.exec(location.hash) || [, "ios"])[1];</script>
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -87,9 +87,9 @@
         <h1>Changelog</h1>
         <p class="date">Each app has its own releases.</p>
         <div class="tabs glass legal-tabs log-tabs" role="navigation" aria-label="Apps">
-          <a href="#desktop" aria-current="page">Desktop</a>
+          <a href="#ios" aria-current="page">iOS</a>
+          <a href="#desktop">Desktop</a>
           <a href="#android">Android</a>
-          <a href="#ios">iOS</a>
           <a href="#extension">Extension</a>
         </div>
       </div>
