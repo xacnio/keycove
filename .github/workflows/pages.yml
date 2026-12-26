@@ -5,6 +5,8 @@ name: pages
 # writes updates/<platform>.json, what the apps check for updates, and points the download links at it.
 # A release event runs on its tag, which the github-pages environment doesn't deploy from, so it only
 # starts this workflow again on master.
+#
+# The repository variable PAGES_RUNNER names another runner's label to run on; without it, GitHub's own.
 
 on:
   push:
@@ -26,7 +28,7 @@ concurrency:
 jobs:
   release:
     if: github.event_name == 'release'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.PAGES_RUNNER || 'ubuntu-latest' }}
     permissions:
       actions: write
     steps:
@@ -38,7 +40,7 @@ jobs:
   # npm packages run here, so this job can only read. scripts/package-lock.json fixes them by hash.
   build:
     if: github.event_name != 'release'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.PAGES_RUNNER || 'ubuntu-latest' }}
     permissions:
       contents: read
     steps:
@@ -63,7 +65,7 @@ jobs:
 
   deploy:
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.PAGES_RUNNER || 'ubuntu-latest' }}
     permissions:
       pages: write
       id-token: write
