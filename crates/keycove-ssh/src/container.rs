@@ -1,15 +1,15 @@
 // Copyright (C) 2026 Alperen Çetin (xacnio)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! OpenSSH private key file (`PROTOCOL.key`) for key types ssh-key 0.6 can't name (it requires
+//! OpenSSH private key file (`PROTOCOL.key`) for key types ssh-key can't name (it requires
 //! `name@domain` for unknown algorithms). Private section: two check ints, key type, key fields,
 //! comment, then padding 1, 2, 3… to the cipher block size.
 
-use crate::KeyError;
+use crate::{KeyError, random};
 use base64ct::{Base64, Encoding};
-use ssh_encoding::{Decode, Encode};
+use ssh_encoding::{Decode, Decoder, Encode};
 use ssh_key::{Cipher, Kdf, KdfAlg};
-use ssh_key::rand_core::{OsRng, RngCore};
+use ssh_key::rand_core::Rng;
 use zeroize::Zeroizing;
 
 const MAGIC: &[u8] = b"openssh-key-v1\0";
@@ -40,7 +40,11 @@ pub(crate) fn read(text: &str) -> Option<File> {
     let bytes = Base64::decode_vec(&base64).ok()?;
     let mut rest = bytes.strip_prefix(MAGIC)?;
     let cipher = Cipher::new(std::str::from_utf8(&take_string(&mut rest)?).ok()?).ok()?;
-    let kdf = Kdf::decode(&mut rest).ok()?;
+    // Its name, then its options.
+    let from_kdf = rest;
+    take_string(&mut rest)?;
+    take_string(&mut rest)?;
+    let kdf = Kdf::decode(&mut Decoder::from_bytes(&from_kdf[..from_kdf.len() - rest.len()]).ok()?).ok()?;
     if !affordable(&kdf) {
         return None;
     }
@@ -81,7 +85,7 @@ impl File {
         if self.encrypted() {
             let passphrase = passphrase.filter(|passphrase| !passphrase.is_empty()).ok_or(KeyError::NeedsPassphrase)?;
             let (key, iv) = self.kdf.derive_key_and_iv(self.cipher, passphrase).map_err(|_| KeyError::Unsupported)?;
-            self.cipher.decrypt(&key, &iv, &mut secret, self.tag).map_err(|_| KeyError::WrongPassphrase)?;
+            self.cipher.decrypt(&key, &iv, &mut secret, self.tag.map(Into::into)).map_err(|_| KeyError::WrongPassphrase)?;
         }
         let mut rest = secret.as_slice();
         let (first, second) = (take_u32(&mut rest), take_u32(&mut rest));
@@ -104,10 +108,10 @@ impl File {
 pub(crate) fn write(public: &[u8], kind: &str, fields: &[&[u8]], comment: &str, passphrase: Option<&str>) -> Result<Zeroizing<String>, KeyError> {
     let passphrase = passphrase.filter(|passphrase| !passphrase.is_empty());
     let (cipher, kdf) = match passphrase {
-        Some(_) => (Cipher::Aes256Ctr, Kdf::new(KdfAlg::Bcrypt, &mut OsRng).map_err(|_| KeyError::Unsupported)?),
+        Some(_) => (Cipher::Aes256Ctr, Kdf::new(KdfAlg::Bcrypt, &mut random()).map_err(|_| KeyError::Unsupported)?),
         None => (Cipher::None, Kdf::None),
     };
-    let check = OsRng.next_u32();
+    let check = random().next_u32();
     let mut secret = Zeroizing::new(Vec::new());
     secret.extend_from_slice(&check.to_be_bytes());
     secret.extend_from_slice(&check.to_be_bytes());

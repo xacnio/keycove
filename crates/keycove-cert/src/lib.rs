@@ -155,15 +155,15 @@ pub fn read(text: &str) -> Result<Vec<CertInfo>, CertError> {
 }
 
 fn info(cert: &Certificate) -> Result<CertInfo, CertError> {
-    let tbs = &cert.tbs_certificate;
+    let tbs = cert.tbs_certificate();
     let der = cert.to_der().map_err(|_| CertError::Damaged)?;
     let fingerprint = hex(&Sha256::digest(&der), ":");
-    let subject = attribute(&tbs.subject, COMMON_NAME).unwrap_or_else(|| tbs.subject.to_string());
-    let issuer = attribute(&tbs.issuer, COMMON_NAME)
-        .or_else(|| attribute(&tbs.issuer, ORGANIZATION))
-        .unwrap_or_else(|| tbs.issuer.to_string());
+    let subject = attribute(tbs.subject(), COMMON_NAME).unwrap_or_else(|| tbs.subject().to_string());
+    let issuer = attribute(tbs.issuer(), COMMON_NAME)
+        .or_else(|| attribute(tbs.issuer(), ORGANIZATION))
+        .unwrap_or_else(|| tbs.issuer().to_string());
     let mut domains = Vec::new();
-    for extension in tbs.extensions.iter().flatten() {
+    for extension in tbs.extensions().into_iter().flatten() {
         if extension.extn_id != SUBJECT_ALT_NAME {
             continue;
         }
@@ -182,18 +182,18 @@ fn info(cert: &Certificate) -> Result<CertInfo, CertError> {
         subject,
         issuer,
         domains,
-        not_before: tbs.validity.not_before.to_unix_duration().as_secs() as i64,
-        not_after: tbs.validity.not_after.to_unix_duration().as_secs() as i64,
+        not_before: tbs.validity().not_before.to_unix_duration().as_secs() as i64,
+        not_after: tbs.validity().not_after.to_unix_duration().as_secs() as i64,
         fingerprint,
-        serial: hex(tbs.serial_number.as_bytes(), ":"),
-        self_signed: tbs.subject == tbs.issuer,
-        key_type: key_type(&tbs.subject_public_key_info),
-        public_key: tbs.subject_public_key_info.clone(),
+        serial: hex(tbs.serial_number().as_bytes(), ":"),
+        self_signed: tbs.subject() == tbs.issuer(),
+        key_type: key_type(tbs.subject_public_key_info()),
+        public_key: tbs.subject_public_key_info().clone(),
     })
 }
 
 fn attribute(name: &Name, oid: ObjectIdentifier) -> Option<String> {
-    name.0.iter().flat_map(|rdn| rdn.0.iter()).find(|value| value.oid == oid).and_then(|value| {
+    name.iter().find(|value| value.oid == oid).and_then(|value| {
         let any = &value.value;
         any.decode_as::<Utf8StringRef<'_>>()
             .map(|text| text.as_str().to_owned())
@@ -222,7 +222,7 @@ fn key_type(spki: &SubjectPublicKeyInfoOwned) -> String {
         let bits = spki
             .to_der()
             .ok()
-            .and_then(|der| <rsa::RsaPublicKey as rsa::pkcs8::DecodePublicKey>::from_public_key_der(&der).ok())
+            .and_then(|der| <rsa::PublicKey as rsa::pkcs8::DecodePublicKey>::from_public_key_der(&der).ok())
             .map(|key| rsa::traits::PublicKeyParts::size(&key) * 8);
         match bits {
             Some(bits) => format!("RSA {bits}"),
@@ -393,7 +393,7 @@ fn private_block(text: &str) -> Option<(String, zeroize::Zeroizing<Vec<u8>>)> {
 }
 
 /// The file sets its own cost, and it is paid in full before a wrong password shows.
-fn affordable(scheme: &pkcs8::pkcs5::EncryptionScheme<'_>) -> bool {
+fn affordable(scheme: &pkcs8::pkcs5::EncryptionScheme) -> bool {
     use pkcs8::pkcs5::{EncryptionScheme, pbes2::Kdf};
     const MAX_ROUNDS: u32 = 10_000_000;
     const MAX_SCRYPT_MEMORY: u128 = 256 * 1024 * 1024;
@@ -420,7 +420,7 @@ fn public_key_of(key_pem: &str, password: &str) -> Result<SubjectPublicKeyInfoOw
             if password.is_empty() {
                 return Err(KeyCheck::NeedsPassword);
             }
-            let encrypted = pkcs8::EncryptedPrivateKeyInfo::try_from(der.as_slice()).map_err(|_| KeyCheck::Unreadable)?;
+            let encrypted = pkcs8::EncryptedPrivateKeyInfoRef::try_from(der.as_slice()).map_err(|_| KeyCheck::Unreadable)?;
             if !affordable(&encrypted.encryption_algorithm) {
                 return Err(KeyCheck::Unreadable);
             }
@@ -429,7 +429,7 @@ fn public_key_of(key_pem: &str, password: &str) -> Result<SubjectPublicKeyInfoOw
         }
         "PRIVATE KEY" => return public_key_of_pkcs8(&der),
         "RSA PRIVATE KEY" => {
-            let key = <rsa::RsaPrivateKey as rsa::pkcs1::DecodeRsaPrivateKey>::from_pkcs1_der(&der)
+            let key = <rsa::PrivateKey as rsa::pkcs1::DecodeRsaPrivateKey>::from_pkcs1_der(&der)
                 .map_err(|_| KeyCheck::Unreadable)?;
             key.to_public_key().to_public_key_der()
         }
@@ -451,10 +451,10 @@ fn public_key_of(key_pem: &str, password: &str) -> Result<SubjectPublicKeyInfoOw
 
 fn public_key_of_pkcs8(der: &[u8]) -> Result<SubjectPublicKeyInfoOwned, KeyCheck> {
     use pkcs8::{DecodePrivateKey, EncodePublicKey};
-    let info = pkcs8::PrivateKeyInfo::try_from(der).map_err(|_| KeyCheck::Unreadable)?;
+    let info = pkcs8::PrivateKeyInfoRef::try_from(der).map_err(|_| KeyCheck::Unreadable)?;
     let oid = info.algorithm.oid;
     let public_der = if oid == RSA {
-        rsa::RsaPrivateKey::from_pkcs8_der(der).map_err(|_| KeyCheck::Unreadable)?.to_public_key().to_public_key_der()
+        rsa::PrivateKey::from_pkcs8_der(der).map_err(|_| KeyCheck::Unreadable)?.to_public_key().to_public_key_der()
     } else if oid == EC {
         if let Ok(key) = p256::SecretKey::from_pkcs8_der(der) {
             key.public_key().to_public_key_der()

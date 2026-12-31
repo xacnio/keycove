@@ -14,6 +14,11 @@ use sha2::{Digest, Sha256};
 use ssh_key::{Algorithm, HashAlg, LineEnding, PrivateKey, PublicKey};
 use zeroize::Zeroizing;
 
+/// The system's random numbers. It panics rather than go on without them.
+pub(crate) fn random() -> impl ssh_key::rand_core::CryptoRng {
+    ssh_key::rand_core::UnwrapErr(getrandom::SysRng)
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum KeyError {
     NotAKey,
@@ -132,8 +137,8 @@ fn read(private_key: &str) -> Result<Read, KeyError> {
     if text.contains("BEGIN RSA PRIVATE KEY") || text.contains("BEGIN PRIVATE KEY") {
         use rsa::pkcs1::DecodeRsaPrivateKey;
         use rsa::pkcs8::DecodePrivateKey;
-        let rsa = rsa::RsaPrivateKey::from_pkcs1_pem(text)
-            .or_else(|_| rsa::RsaPrivateKey::from_pkcs8_pem(text))
+        let rsa = rsa::PrivateKey::from_pkcs1_pem(text)
+            .or_else(|_| rsa::PrivateKey::from_pkcs8_pem(text))
             .map_err(|_| KeyError::Unsupported)?;
         let keypair = ssh_key::private::RsaKeypair::try_from(rsa).map_err(|_| KeyError::Unsupported)?;
         return PrivateKey::new(ssh_key::private::KeypairData::Rsa(keypair), "").map(|key| Read::Classic(Box::new(key))).map_err(|_| KeyError::Unsupported);
@@ -161,7 +166,7 @@ fn info(key: &PrivateKey) -> Result<KeyInfo, KeyError> {
         kind: kind_name(public),
         fingerprint: public.fingerprint(HashAlg::Sha256).to_string(),
         public_key: public.to_openssh().map_err(|_| KeyError::Unsupported)?,
-        comment: key.comment().to_owned(),
+        comment: key.comment().as_str_lossy().to_owned(),
         encrypted: key.is_encrypted(),
     })
 }
@@ -170,7 +175,7 @@ fn kind_name(public: &PublicKey) -> String {
     match public.algorithm() {
         Algorithm::Ed25519 => "ED25519".into(),
         Algorithm::Rsa { .. } => match public.key_data().rsa() {
-            Some(rsa) => format!("RSA {}", rsa.n.as_positive_bytes().map_or(0, |bytes| bytes.len() * 8)),
+            Some(rsa) => format!("RSA {}", rsa.key_size()),
             None => "RSA".into(),
         },
         Algorithm::Ecdsa { curve } => format!("ECDSA {}", curve.as_str().trim_start_matches("nist").to_uppercase()),
@@ -206,7 +211,7 @@ pub fn generate(kind: NewKey, comment: &str, passphrase: Option<&str>) -> Result
         };
         return Ok((text, info));
     }
-    let mut rng = ssh_key::rand_core::OsRng;
+    let mut rng = random();
     let mut key = PrivateKey::random(&mut rng, Algorithm::Ed25519).map_err(|_| KeyError::Unsupported)?;
     key.set_comment(comment);
     let info = info(&key)?;
@@ -282,8 +287,7 @@ mod tests {
     #[test]
     fn reads_an_old_pem_rsa_key() {
         use rsa::pkcs1::EncodeRsaPrivateKey;
-        let mut rng = ssh_key::rand_core::OsRng;
-        let rsa = rsa::RsaPrivateKey::new(&mut rng, 2048).unwrap();
+        let rsa = rsa::PrivateKey::new(&mut random(), 2048).unwrap();
         let pem = rsa.to_pkcs1_pem(rsa::pkcs1::LineEnding::LF).unwrap();
         let read = inspect(&pem, None).unwrap();
         assert_eq!(read.kind, "RSA 2048");

@@ -6,11 +6,11 @@
 //! Signature: both sign `M' = Prefix || Label || 0 || SHA-512(M)` (ML-DSA with Label as context);
 //! ML-DSA (2420) || Ed25519 (64).
 
-use crate::KeyError;
+use crate::{KeyError, random};
 use crate::container::{self, put_string, take_string};
 use ml_dsa::{EncodedSignature, EncodedVerifyingKey, ExpandedSigningKey, MlDsa44, VerifyingKey, B32};
 use sha2::{Digest, Sha512};
-use ssh_key::rand_core::{OsRng, RngCore};
+use ssh_key::rand_core::Rng;
 use zeroize::Zeroizing;
 
 pub const NAME: &str = "ssh-mldsa44-ed25519";
@@ -39,7 +39,7 @@ impl std::fmt::Debug for Keypair {
 impl Keypair {
     pub fn random() -> Self {
         let mut seed = Zeroizing::new([0u8; 2 * SEED]);
-        OsRng.fill_bytes(seed.as_mut());
+        random().fill_bytes(seed.as_mut());
         Self::from_seed(seed)
     }
 
@@ -62,11 +62,11 @@ impl Keypair {
     pub fn sign(&self, data: &[u8]) -> Vec<u8> {
         let message = composite_message(data);
         // Hedged signing (FIPS 204): fresh randomness besides the key.
-        let mut random = Zeroizing::new([0u8; 32]);
-        OsRng.fill_bytes(random.as_mut());
-        let random = B32::from(*random);
+        let mut hedge = Zeroizing::new([0u8; 32]);
+        random().fill_bytes(hedge.as_mut());
+        let hedge = B32::from(*hedge);
         // ML-DSA.Sign with a context is Sign_internal over 0 || len(ctx) || ctx || M.
-        let mldsa = mldsa(&self.seed).sign_internal(&[&[0, LABEL.len() as u8], LABEL, &message], &random);
+        let mldsa = mldsa(&self.seed).sign_internal(&[&[0, LABEL.len() as u8], LABEL, &message], &hedge);
         use ed25519_dalek::Signer as _;
         let ed25519 = ed25519(&self.seed).sign(&message);
 

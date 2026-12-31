@@ -4,7 +4,7 @@
 //! SSH agent protocol (draft-miller-ssh-agent): list and sign only; add/remove/lock are refused.
 //! Framing: u32 big-endian length, type byte, contents.
 
-use crate::{KeyError, Unlocked, unlock};
+use crate::{KeyError, Unlocked, random, unlock};
 use ssh_encoding::Encode;
 use ssh_key::{Algorithm, HashAlg, Signature};
 
@@ -166,8 +166,8 @@ pub fn sign(private_key: &str, passphrase: Option<&str>, data: &[u8], flags: u32
         ssh_key::private::KeypairData::Rsa(rsa) => {
             // Blinded with random numbers, so how long it takes says nothing about the key.
             use rsa::signature::{RandomizedSigner, SignatureEncoding};
-            let mut rng = rsa::rand_core::OsRng;
-            let private = rsa_private(rsa).ok_or(KeyError::Unsupported)?;
+            let mut rng = random();
+            let private = rsa::PrivateKey::try_from(rsa).map_err(|_| KeyError::Unsupported)?;
             let (hash, bytes) = if flags & RSA_SHA2_512 != 0 {
                 (HashAlg::Sha512, rsa::pkcs1v15::SigningKey::<sha2::Sha512>::new(private).try_sign_with_rng(&mut rng, data).map(|s| s.to_vec()))
             } else if flags & RSA_SHA2_256 != 0 {
@@ -193,20 +193,6 @@ fn response(signature: &[u8]) -> Vec<u8> {
     let mut body = vec![SIGN_RESPONSE];
     put_string(&mut body, signature);
     framed(body)
-}
-
-/// Built by hand: ssh-key 0.6's conversion passes the first prime twice and rejects real keys.
-fn rsa_private(key: &ssh_key::private::RsaKeypair) -> Option<rsa::RsaPrivateKey> {
-    let number = |mpint: &ssh_key::Mpint| mpint.as_positive_bytes().map(rsa::BigUint::from_bytes_be);
-    let mut private = rsa::RsaPrivateKey::from_components(
-        number(&key.public.n)?,
-        number(&key.public.e)?,
-        number(&key.private.d)?,
-        vec![number(&key.private.p)?, number(&key.private.q)?],
-    )
-    .ok()?;
-    private.precompute().ok()?;
-    Some(private)
 }
 
 /// `None` at EOF or on a malformed length.
@@ -258,7 +244,7 @@ mod tests {
         assert_eq!(body[0], SIGN_RESPONSE);
         let mut rest = &body[1..];
         let encoded = take_string(&mut rest).unwrap();
-        let signature = Signature::decode(&mut encoded.as_slice()).unwrap();
+        let signature = Signature::decode(&mut ssh_encoding::Decoder::from_bytes(&encoded).unwrap()).unwrap();
         let public = ssh_key::PublicKey::from_openssh(&info.public_key).unwrap();
         use signature::Verifier;
         public.key_data().verify(b"session data", &signature).unwrap();
@@ -267,12 +253,12 @@ mod tests {
     #[test]
     fn signs_rsa_with_the_hash_asked_for() {
         use rsa::pkcs1::EncodeRsaPrivateKey;
-        let rsa = rsa::RsaPrivateKey::new(&mut ssh_key::rand_core::OsRng, 2048).unwrap();
+        let rsa = rsa::PrivateKey::new(&mut random(), 2048).unwrap();
         let pem = rsa.to_pkcs1_pem(rsa::pkcs1::LineEnding::LF).unwrap();
         let answer = sign(&pem, None, b"x", RSA_SHA2_256).unwrap();
         let mut rest = &unframe(&answer)[1..];
         let encoded = take_string(&mut rest).unwrap();
-        let signature = Signature::decode(&mut encoded.as_slice()).unwrap();
+        let signature = Signature::decode(&mut ssh_encoding::Decoder::from_bytes(&encoded).unwrap()).unwrap();
         assert_eq!(signature.algorithm(), Algorithm::Rsa { hash: Some(HashAlg::Sha256) });
         let public = ssh_key::PublicKey::from_openssh(&crate::inspect(&pem, None).unwrap().public_key).unwrap();
         use signature::Verifier;
