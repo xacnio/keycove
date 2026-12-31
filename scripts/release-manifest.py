@@ -43,8 +43,8 @@ NAMES = {
     "extension": "the Keycove browser extension",
     "ios": "Keycove for iPhone and iPad",
 }
-# The App Store page, once the app is there; until then iOS releases say it's coming.
-APP_STORE = ""
+# The App Store page.
+APP_STORE = "https://apps.apple.com/us/app/keycove/id6848908166"
 
 # Update keys the desktop app asks for: <os>-<arch>-<kind>.
 DESKTOP_FILES = [

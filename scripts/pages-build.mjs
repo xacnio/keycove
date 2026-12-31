@@ -22,6 +22,7 @@ const repo = process.env.GITHUB_REPOSITORY ?? "xacnio/keycove";
 const PLATFORMS = ["desktop", "android", "extension", "ios"];
 /** The ones people can get now; changelog/ says "Coming soon" for the rest (as the cards in pages/index.html do). */
 const AVAILABLE = ["ios"];
+const APP_STORE = "https://apps.apple.com/us/app/keycove/id6848908166";
 /** Every published release, newest first. */
 let published = [];
 
@@ -109,7 +110,7 @@ function changelog(platform) {
   );
   const latest = releases.find((r) => !r.prerelease);
   if (!releases.length) {
-    const empty = platform === "ios" ? "Coming soon to the App Store." : "No releases yet.";
+    const empty = platform === "ios" ? `Out now on the <a href="${APP_STORE}">App Store</a>.` : "No releases yet.";
     return `<p class="log-empty glass">${empty}</p>`;
   }
   return releases
