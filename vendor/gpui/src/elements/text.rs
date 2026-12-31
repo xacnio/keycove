@@ -1,3 +1,4 @@
+// Modified for Keycove in 2026. The original is part of gpui 0.2.2.
 use crate::{
     ActiveTooltip, AnyView, App, Bounds, DispatchPhase, Element, ElementId, GlobalElementId,
     HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,

@@ -1,3 +1,4 @@
+// Modified for Keycove in 2026. The original is part of gpui 0.2.2.
 #include "alpha_correction.hlsl"
 
 cbuffer GlobalParams: register(b0) {

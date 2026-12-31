@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Alperen Çetin (xacnio)
+# SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 """Builds crates/keycove-core/data/cards.bin: the offline card issuer table.
 
 usage: python scripts/build_card_data.py <binlist bins.csv> <turkey list.json> <out cards.bin>

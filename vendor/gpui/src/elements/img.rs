@@ -1,3 +1,4 @@
+// Modified for Keycove in 2026. The original is part of gpui 0.2.2.
 use crate::{
     AnyElement, AnyImageCache, App, Asset, AssetLogger, Bounds, DefiniteLength, Element, ElementId,
     Entity, GlobalElementId, Hitbox, Image, ImageCache, InspectorElementId, InteractiveElement,

@@ -1,3 +1,4 @@
+// Modified for Keycove in 2026. The original is part of gpui 0.2.2.
 use crate::{
     self as gpui, AbsoluteLength, AlignContent, AlignItems, BorderStyle, CursorStyle,
     DefiniteLength, Display, Fill, FlexDirection, FlexWrap, Font, FontStyle, FontWeight,

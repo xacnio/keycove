@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright (C) 2026 Alperen Çetin (xacnio)
+# SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 # Signs the apks and bundles in <in> with the release key into <out>: android-sign.sh <in> <out>
 #
 # KEYSTORE_BASE64, STORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD: the release key, as the release workflow has it.

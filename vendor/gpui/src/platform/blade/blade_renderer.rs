@@ -1,3 +1,4 @@
+// Modified for Keycove in 2026. The original is part of gpui 0.2.2.
 // Doing `if let` gives you nice scoping with passes/encoders
 #![allow(irrefutable_let_patterns)]
 

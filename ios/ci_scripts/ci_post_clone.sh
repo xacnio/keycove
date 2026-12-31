@@ -1,4 +1,6 @@
 #!/bin/sh
+# Copyright (C) 2026 Alperen Çetin (xacnio)
+# SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 # Xcode Cloud post-clone: generate the Xcode project (XcodeGen) and build the Rust vault.
 # Secret env vars (App Store Connect › Xcode Cloud):
 #   GOOGLE_IOS_CLIENT_ID_PREFIX (Google sign-in)

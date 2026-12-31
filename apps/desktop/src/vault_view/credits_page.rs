@@ -186,6 +186,7 @@ fn groups() -> Vec<(&'static str, Vec<Credit>)> {
                 "https://github.com/vercel/geist-font",
             )],
         ),
+        (t("Icons"), vec![credit("Lucide · Feather", t("Some of the icons"), "ISC, MIT", "https://lucide.dev")]),
         (
             t("Services"),
             vec![

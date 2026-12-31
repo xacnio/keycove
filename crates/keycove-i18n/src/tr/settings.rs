@@ -387,6 +387,8 @@ pub(crate) const ENTRIES: &[(&str, &str)] = &[
     ("Locks memory pages", "Bellek sayfalarını kilitler"),
     ("Compression", "Sıkıştırma"),
     ("Fonts", "Yazı tipleri"),
+    ("Icons", "Simgeler"),
+    ("Some of the icons", "Simgelerin bir kısmı"),
     ("Interface and monospace fonts", "Arayüz ve sabit aralıklı yazı tipleri"),
     ("Services", "Hizmetler"),
     ("Service", "Hizmet"),

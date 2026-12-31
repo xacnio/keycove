@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright (C) 2026 Alperen Çetin (xacnio)
+# SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 # Packs a built Keycove.app into a dmg: macos-dmg.sh <Keycove.app> <out.dmg>
 #
 # With MACOS_CERTIFICATE_BASE64 (the Developer ID Application certificate and its key as a .p12) and

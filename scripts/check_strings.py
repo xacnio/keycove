@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 Alperen Çetin (xacnio)
+# SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 """Finds the same English text translated differently in Keycove's two Turkish catalogs.
 
 The desktop (and the Rust core) keeps its Turkish in `crates/keycove-i18n/src/tr/*.rs`, keyed by

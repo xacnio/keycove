@@ -1,3 +1,4 @@
+// Modified for Keycove in 2026. The original is part of gpui-component 0.5.1.
 use crate::{
     ActiveTheme, Placement,
     dialog::Dialog,

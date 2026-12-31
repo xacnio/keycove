@@ -702,3 +702,6 @@ and data it uses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 Neither license covers the name. "Keycove" and the Keycove logo identify the official apps; see
 [TRADEMARK.md](TRADEMARK.md) for what you may and may not do with them in a fork.
+
+Other product names, such as Kaspersky, Bitwarden, 1Password and KeePass, belong to their owners. They are used only
+to say what Keycove works with. Keycove is not affiliated with, endorsed by or sponsored by them.

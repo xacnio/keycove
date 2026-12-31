@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Alperen Çetin (xacnio)
+# SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 # Release build into target\dist\Keycove (keycove.exe, keycove-host.exe), then zipped as
 # target\dist\Keycove-windows-<arch>.zip. -Arch arm64 cross-builds for Windows on Arm. The browser extension
 # comes from the Chrome Web Store.

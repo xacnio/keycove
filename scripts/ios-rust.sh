@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright (C) 2026 Alperen Çetin (xacnio)
+# SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 # Builds the Rust vault into the Swift package ios/KeycoveCore (UniFFI bindings + xcframework). Mac only.
 #   scripts/ios-rust.sh          release build (before archiving)
 #   scripts/ios-rust.sh debug    unoptimised app code; dependencies like Argon2 stay optimised

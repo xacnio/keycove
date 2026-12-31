@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 Alperen Çetin (xacnio)
+# SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 """Writes apps/desktop/assets/credits.json: every Rust package the desktop app and the browser host are built from,
 with its license and a link, for Settings > About > Credits.
 

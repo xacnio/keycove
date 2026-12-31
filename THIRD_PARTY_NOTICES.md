@@ -91,6 +91,18 @@ its license; all of them are under permissive or weak-copyleft licenses compatib
 - **Geist and Geist Mono** by Vercel — <https://github.com/vercel/geist-font>
   Licensed under the [SIL Open Font License 1.1](https://openfontlicense.org).
 
+## Icons
+
+- **Lucide** — <https://lucide.dev>, with icons from **Feather** by Cole Bemis — <https://feathericons.com>
+  Some icons in `apps/desktop/assets/icons` and on the website are from Lucide or based on it. Licensed under the
+  ISC License, the Feather icons under the MIT License: the full text is in
+  [`apps/desktop/assets/icons/LICENSE-LUCIDE.txt`](apps/desktop/assets/icons/LICENSE-LUCIDE.txt).
+
+## Trusted browser list (`android/app/src/main/res/raw/privileged_browsers.json`)
+
+A copy of the list Google publishes for passkey providers at
+<https://www.gstatic.com/gpm-passkeys-privileged-apps/apps.json>.
+
 ## Card data (`crates/keycove-core/data/cards.bin`)
 
 `cards.bin` is built by `scripts/build_card_data.py` from the sources below. Keycove reads it on the

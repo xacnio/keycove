@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 Alperen Çetin (xacnio)
+# SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 """Prints the build number for a build made on this machine, so that it sorts right next to Xcode Cloud's.
 
 Xcode Cloud numbers its builds with a counter (..0005, ..0006). App Store Connect compares build numbers

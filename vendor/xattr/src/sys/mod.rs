@@ -1,3 +1,4 @@
+// Modified for Keycove in 2026. The original is part of xattr 0.2.3.
 macro_rules! platforms {
     ($($($platform:expr);* => $module:ident),*) => {
         $(

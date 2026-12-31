@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright (C) 2026 Alperen Çetin (xacnio)
+# SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 # Builds target/dist/Keycove.app (app, native messaging host). `debug` for a debug build, `universal` for
 # Apple silicon and Intel together. The browser
 # extension comes from the Chrome Web Store. KEYCOVE_SIGN_IDENTITY="Developer ID Application: …" signs

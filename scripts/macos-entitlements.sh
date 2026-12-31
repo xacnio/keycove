@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright (C) 2026 Alperen Çetin (xacnio)
+# SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 # Prints the entitlements of a team-signed Mac build: macos-entitlements.sh <app|autofill> <team>
 # The App Group holds the AutoFill socket. macOS lists the extension only if the app has the AutoFill
 # entitlement too. Each needs a provisioning profile that allows it (Contents/embedded.provisionprofile).

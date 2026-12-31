@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 Alperen Çetin (xacnio)
+# SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 """Turns the Android string resources into the iPhone app's string tables.
 
 The two apps share their texts: `android/app/src/main/res/values*/strings*.xml` is the source, and this

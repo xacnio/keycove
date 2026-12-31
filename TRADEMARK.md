@@ -26,3 +26,8 @@ own Google OAuth client and CloudKit container. The alternative app icons in `de
 part of the Keycove look; replace them too.
 
 Not sure whether your use is fine? Open an issue and ask.
+
+## Other names
+
+Other product names, such as Kaspersky, Bitwarden, 1Password and KeePass, belong to their owners. They are used only
+to say what Keycove works with. Keycove is not affiliated with, endorsed by or sponsored by them.

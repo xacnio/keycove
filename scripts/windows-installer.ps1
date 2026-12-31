@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Alperen Çetin (xacnio)
+# SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 # Builds target\dist\Keycove-windows-<arch>-setup.exe (Inno Setup 6.6 or later) from the folder
 # scripts/package.ps1 laid out in target\dist\Keycove. Run package.ps1 with the same -Arch first.
 param([ValidateSet("x64", "arm64")][string]$Arch = "x64")
