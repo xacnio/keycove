@@ -44,7 +44,7 @@ async function releases() {
   }
   // Editing a release can move it in GitHub's own order. `created_at` is the date of the tagged commit:
   // `published_at` changes when a release is made again.
-  published = list.filter((r) => !r.draft).sort((a, b) => b.created_at.localeCompare(a.published_at));
+  published = list.filter((r) => !r.draft).sort((a, b) => b.created_at.localeCompare(a.created_at));
   const found = {};
   for (const platform of PLATFORMS) {
     const release = published.find((r) => !r.prerelease && r.tag_name.startsWith(`${platform}-v`));
