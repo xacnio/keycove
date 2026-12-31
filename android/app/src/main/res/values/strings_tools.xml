@@ -59,7 +59,7 @@
     <!-- Protected section -->
     <string name="tools_section_title">Protected section</string>
     <string name="tools_section_off_title">Lock technical items separately</string>
-    <string name="tools_section_off_text">Servers, SSH keys, SSL certificates, wallets, API keys, licenses, and Wi-Fi networks get a second layer of encryption with a separate password. This section stays locked when you unlock the vault.</string>
+    <string name="tools_section_off_text">Servers, SSH keys, SSL certificates, wallets, API keys, and licenses get a second layer of encryption with a separate password. This section stays locked when you unlock the vault.</string>
     <string name="tools_section_forget_warning">If you forget this password, you can’t recover the items in this section. Your master password and Secret Key alone can’t unlock them. Choose a different password from your master password.</string>
     <string name="tools_section_new_password">Section password (at least 8 characters)</string>
     <string name="tools_section_confirm_password">Confirm password</string>
@@ -92,7 +92,7 @@
         <item quantity="one">%1$d item in the section</item>
         <item quantity="other">%1$d items in the section</item>
     </plurals>
-    <string name="tools_section_empty">No technical items yet. Servers, SSH keys, certificates, wallets, API keys, licenses, and Wi-Fi networks you add land here.</string>
+    <string name="tools_section_empty">No technical items yet. Servers, SSH keys, certificates, wallets, API keys, and licenses you add land here.</string>
     <string name="tools_section_settings">Settings</string>
     <string name="tools_section_autolock">Auto-lock</string>
     <string name="tools_section_autolock_hint">The section locks again after this much time from when you last opened it here.</string>

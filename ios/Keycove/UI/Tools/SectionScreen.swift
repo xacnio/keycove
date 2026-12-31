@@ -42,12 +42,13 @@ struct SectionScreen: View {
     /// Stored on this device, or the typed one when none is.
     @State private var savedKey = Keys.secretKey()
     @State private var typedKey = ""
-    private let technical: [String: String]
+    /// Every kind the section holds: passkeys too, though the menus list them as everyday.
+    private let held: [String: String]
 
     init() {
         var names: [String: String] = [:]
-        for info in KeycoveCore.kinds() where info.technical { names[info.kind] = info.name }
-        technical = names
+        for info in KeycoveCore.kinds() where info.goesInSection { names[info.kind] = info.name }
+        held = names
     }
 
     private var needsKey: Bool { savedKey == nil }
@@ -264,7 +265,7 @@ struct SectionScreen: View {
     }
 
     private var openItems: [Item] {
-        session.all.filter { technical[$0.kind] != nil && !$0.trashed }
+        session.all.filter { held[$0.kind] != nil && !$0.trashed }
     }
 
     /// Only when no key is stored on this device.
@@ -341,7 +342,7 @@ struct SectionScreen: View {
             } else {
                 ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                     if index > 0 { ToolsRule() }
-                    SectionItemRow(item: item, kind: technical[item.kind] ?? "") {
+                    SectionItemRow(item: item, kind: held[item.kind] ?? "") {
                         lock.touch()
                         router.push(.detail(item.id))
                     }

@@ -1074,7 +1074,7 @@ impl VaultView {
                         "menu-technical",
                         technical_shown,
                         t("Technical items"),
-                        t("Servers, SSH keys, SSL certificates, crypto wallets, API keys, licenses, and Wi-Fi networks. Most people won’t need these."),
+                        t("Servers, SSH keys, SSL certificates, crypto wallets, API keys, and licenses. Most people won’t need these."),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| this.hide_technical(technical_shown, cx))),
                 )

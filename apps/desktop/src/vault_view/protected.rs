@@ -92,7 +92,12 @@ impl VaultView {
     }
 
     pub(super) fn section_locked_here(&self) -> bool {
-        matches!(self.category, Category::Kind(kind) if kind.has_values()) && self.section_state() == SectionState::Locked
+        // A Wi-Fi network that an older version put in stays there until the section is next opened.
+        let holds = |kind: ItemKind| {
+            kind.goes_in_section()
+                || self.vault.as_ref().is_some_and(|vault| vault.entries().iter().any(|entry| entry.locked && entry.overview.kind == kind))
+        };
+        matches!(self.category, Category::Kind(kind) if holds(kind)) && self.section_state() == SectionState::Locked
     }
 
     /// Items in the locked section, excluding the trash.
@@ -103,10 +108,10 @@ impl VaultView {
     }
 
     fn in_section(&self, cx: &gpui::App) -> bool {
-        if self.editor.as_ref().is_some_and(|editor| editor.read(cx).kind().has_values()) {
+        if self.editor.as_ref().is_some_and(|editor| editor.read(cx).kind().goes_in_section()) {
             return true;
         }
-        let technical = |kind: ItemKind| kind.has_values();
+        let technical = |kind: ItemKind| kind.goes_in_section();
         if matches!(self.category, Category::Generator | Category::Audit | Category::Emails | Category::Settings) {
             return false;
         }
@@ -792,7 +797,7 @@ impl VaultView {
         };
         let subtitle = match state {
             SectionState::Off => {
-                t("Servers, SSH keys, SSL certificates, wallets, API keys, licenses, and Wi-Fi networks get a second layer of encryption with a separate password. This section stays locked when you unlock the vault.")
+                t("Servers, SSH keys, SSL certificates, wallets, API keys, and licenses get a second layer of encryption with a separate password. This section stays locked when you unlock the vault.")
             }
             _ => t("Technical items have a second layer of encryption with a separate password. Your master password alone can’t unlock them."),
         };

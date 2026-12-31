@@ -38,9 +38,14 @@ fn spec_of(kind: ItemKind, key: &str) -> Option<&'static kinds::Spec> {
     kinds::specs(kind).iter().find(|spec| spec.key == key)
 }
 
+/// The kinds the editor asks named values of.
+fn with_values() -> impl Iterator<Item = ItemKind> {
+    crate::item_kinds::ADDABLE.into_iter().filter(|kind| kind.has_values())
+}
+
 fn value_keys() -> Vec<&'static str> {
     let mut keys: Vec<&'static str> = Vec::new();
-    for kind in crate::item_kinds::TECHNICAL {
+    for kind in with_values() {
         for spec in kinds::specs(kind) {
             if ![kinds::USERNAME, kinds::PASSWORD, kinds::URL].contains(&spec.key)
                 && !matches!(spec.style, kinds::Style::Choice(_))
@@ -55,9 +60,8 @@ fn value_keys() -> Vec<&'static str> {
 
 /// Same in every kind that has the value.
 fn value_style(key: &str) -> kinds::Style {
-    crate::item_kinds::TECHNICAL
-        .iter()
-        .find_map(|&kind| spec_of(kind, key))
+    with_values()
+        .find_map(|kind| spec_of(kind, key))
         .map_or(kinds::Style::Text, |spec| spec.style)
 }
 
@@ -101,9 +105,8 @@ impl FieldLook for Field {
             Field::Cvv => t("3 or 4 digits"),
             Field::Holder => t("As shown on the card"),
             Field::BackupCodes => t("Codes from the site, one per line"),
-            Field::Value(key) => crate::item_kinds::TECHNICAL
-                .iter()
-                .find_map(|&kind| spec_of(kind, key))
+            Field::Value(key) => with_values()
+                .find_map(|kind| spec_of(kind, key))
                 .map_or("", |spec| if spec.hint.is_empty() { t(spec.label) } else { t(spec.hint) }),
             other => other.label(),
         }
@@ -149,9 +152,8 @@ impl FieldLook for Field {
             Field::Country => t("Country"),
             Field::BirthDate => t("Date of birth"),
             Field::NationalId => t("ID number"),
-            Field::Value(key) => crate::item_kinds::TECHNICAL
-                .iter()
-                .find_map(|&kind| spec_of(kind, key))
+            Field::Value(key) => with_values()
+                .find_map(|kind| spec_of(kind, key))
                 .map_or(key, |spec| t(spec.label)),
         }
     }

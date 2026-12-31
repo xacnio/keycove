@@ -351,14 +351,17 @@ pub fn kind_of_id(id: &str) -> Option<ItemKind> {
     }
 }
 
-/// Used until set: technical kinds hidden.
+/// Used until set: technical kinds hidden. Versions that counted Wi-Fi among them (desktop 1.1.1,
+/// phones 1.0.3) need it in the list for their switch to show as hidden; here it changes nothing.
 pub fn default_hidden() -> Vec<String> {
-    crate::kinds::TECHNICAL.iter().map(|kind| kind_id(*kind).to_owned()).collect()
+    crate::kinds::TECHNICAL.iter().chain([&ItemKind::Wifi]).map(|kind| kind_id(*kind).to_owned()).collect()
 }
 
 /// Hidden from categories, sidebar and add menu. `None` (never set) hides the technical kinds.
+/// Never Wi-Fi: only the technical switch of older versions put it in a list.
 pub fn kind_hidden(hidden: Option<&[String]>, kind: ItemKind) -> bool {
     match hidden {
+        _ if kind == ItemKind::Wifi => false,
         Some(list) => list.iter().any(|id| kind_of_id(id) == Some(kind)),
         None => crate::kinds::TECHNICAL.contains(&kind),
     }
@@ -372,7 +375,7 @@ pub fn technical_hidden(hidden: Option<&[String]>) -> bool {
 /// Hides or shows every technical kind, keeping other entries. Starts from the default if unset.
 pub fn set_technical_hidden(hidden: Option<&[String]>, hide: bool) -> Vec<String> {
     let mut list: Vec<String> = hidden.map_or_else(default_hidden, <[String]>::to_vec);
-    list.retain(|id| !kind_of_id(id).is_some_and(|kind| crate::kinds::TECHNICAL.contains(&kind)));
+    list.retain(|id| !kind_of_id(id).is_some_and(|kind| kind == ItemKind::Wifi || crate::kinds::TECHNICAL.contains(&kind)));
     if hide {
         list.extend(default_hidden());
     }
@@ -516,7 +519,10 @@ mod tests {
         let hidden = set_technical_hidden(Some(&list(&["fav", "server", "otp", "future_kind"])), true);
         assert!(technical_hidden(Some(&hidden)));
         assert_eq!(&hidden[..3], &list(&["fav", "otp", "future_kind"])[..]);
-        assert_eq!(hidden.len(), 3 + crate::kinds::TECHNICAL.len());
+        assert_eq!(hidden.len(), 3 + default_hidden().len());
+        // Wi-Fi, which older versions counted as technical, shows whatever they saved.
+        assert!(hidden.iter().any(|id| id == "wifi"));
+        assert!(!kind_hidden(Some(&hidden), ItemKind::Wifi) && !kind_hidden(None, ItemKind::Wifi));
         let shown = set_technical_hidden(Some(&hidden), false);
         assert_eq!(shown, list(&["fav", "otp", "future_kind"]));
         assert!(!technical_hidden(Some(&shown)));

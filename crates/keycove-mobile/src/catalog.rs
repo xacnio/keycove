@@ -79,8 +79,10 @@ pub struct KindInfo {
     pub hue: f32,
     /// Offered in the "new item" picker.
     pub addable: bool,
-    /// Listed under "Technical"; kept in the protected section once there is one.
+    /// Listed under "Technical".
     pub technical: bool,
+    /// Kept in the protected section once there is one.
+    pub goes_in_section: bool,
     /// Stored as named values (`ItemInput.values`).
     pub has_values: bool,
     /// Editor fields in order. Custom fields go before the last one (notes).
@@ -233,6 +235,7 @@ pub(crate) fn info_of(kind: ItemKind) -> KindInfo {
         hue: kinds::hue(kind),
         addable: kinds::ADDABLE.contains(&kind),
         technical: kinds::TECHNICAL.contains(&kind),
+        goes_in_section: kind.goes_in_section(),
         has_values: kind.has_values(),
         fields: parts.iter().map(|&part| describe(kind, part)).collect(),
         uses_username: has(Part::Username),

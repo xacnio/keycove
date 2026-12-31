@@ -152,25 +152,24 @@ pub const ADDABLE: [ItemKind; 13] = [
     ItemKind::Card,
     ItemKind::Identity,
     ItemKind::Note,
+    ItemKind::Wifi,
     ItemKind::Other,
     ItemKind::Server,
     ItemKind::SshKey,
     ItemKind::Wallet,
     ItemKind::ApiKey,
     ItemKind::License,
-    ItemKind::Wifi,
     ItemKind::Certificate,
 ];
 
 /// In sidebar order. Kept in the protected section once there is one.
-pub const TECHNICAL: [ItemKind; 7] = [
+pub const TECHNICAL: [ItemKind; 6] = [
     ItemKind::Server,
     ItemKind::SshKey,
     ItemKind::Certificate,
     ItemKind::Wallet,
     ItemKind::ApiKey,
     ItemKind::License,
-    ItemKind::Wifi,
 ];
 
 pub fn name(kind: ItemKind) -> &'static str {

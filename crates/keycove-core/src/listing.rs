@@ -99,6 +99,7 @@ pub fn everyday_order() -> Vec<Category> {
         Category::Kind(ItemKind::Card),
         Category::Kind(ItemKind::Identity),
         Category::Kind(ItemKind::Note),
+        Category::Kind(ItemKind::Wifi),
         Category::Kind(ItemKind::Document),
         Category::Kind(ItemKind::Other),
     ]

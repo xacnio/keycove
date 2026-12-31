@@ -1145,7 +1145,7 @@
 "tools_section_confirm_password" = "Confirm password";
 "tools_section_create" = "Create protected section";
 "tools_section_creating" = "Setting up…";
-"tools_section_empty" = "No technical items yet. Servers, SSH keys, certificates, wallets, API keys, licenses, and Wi-Fi networks you add land here.";
+"tools_section_empty" = "No technical items yet. Servers, SSH keys, certificates, wallets, API keys, and licenses you add land here.";
 "tools_section_fingerprint" = "Unlock with Face ID or Touch ID";
 "tools_section_fingerprint_changed" = "Your Face ID or Touch ID changed. It is off for this section until you turn it on again.";
 "tools_section_fingerprint_failed" = "Couldn’t set up Face ID or Touch ID unlock for this section.";
@@ -1165,7 +1165,7 @@
 "tools_section_locked_toast" = "Protected section locked";
 "tools_section_mismatch" = "Passwords don’t match.";
 "tools_section_new_password" = "Section password (at least 8 characters)";
-"tools_section_off_text" = "Servers, SSH keys, SSL certificates, wallets, API keys, licenses, and Wi-Fi networks get a second layer of encryption with a separate password. This section stays locked when you unlock the vault.";
+"tools_section_off_text" = "Servers, SSH keys, SSL certificates, wallets, API keys, and licenses get a second layer of encryption with a separate password. This section stays locked when you unlock the vault.";
 "tools_section_off_title" = "Lock technical items separately";
 "tools_section_open_text" = "Technical items have a second layer of encryption with a separate password. Your master password alone can’t unlock them.";
 "tools_section_open_title" = "Unlocked";

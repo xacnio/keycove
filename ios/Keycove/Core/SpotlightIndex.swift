@@ -24,7 +24,7 @@ enum SpotlightIndex {
         guard enabled, CSSearchableIndex.isIndexingAvailable() else { return }
         // The section's kinds stay out while it is open too: the index outlives the lock.
         let sectioned = (try? KeycoveCore.sectionState()) != "off"
-        let kept = sectioned ? Set(HomeKinds.all.filter(\.hasValues).map(\.kind)) : []
+        let kept = sectioned ? Set(HomeKinds.all.filter(\.goesInSection).map(\.kind)) : []
         let entries = items.filter { !$0.trashed && !$0.archived && $0.kind != "authenticator" && !kept.contains($0.kind) }.map { item -> CSSearchableItem in
             let attributes = CSSearchableItemAttributeSet(contentType: .content)
             attributes.title = item.title

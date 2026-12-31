@@ -58,6 +58,12 @@ impl ItemKind {
         !crate::kinds::specs(self).is_empty()
     }
 
+    /// Kept in the protected section once there is one: every kind of named values but Wi-Fi, which
+    /// people look up daily.
+    pub fn goes_in_section(self) -> bool {
+        self.has_values() && self != ItemKind::Wifi
+    }
+
     /// Stored name, same as the serde form: `login`, `ssh_key`, `api_key`.
     pub fn key(self) -> &'static str {
         match self {

@@ -59,7 +59,7 @@
     <!-- Protected section -->
     <string name="tools_section_title">Korumalı bölüm</string>
     <string name="tools_section_off_title">Teknik öğeleri ayrıca kilitle</string>
-    <string name="tools_section_off_text">Sunucular, SSH anahtarları, SSL sertifikaları, cüzdanlar, API anahtarları, lisanslar ve Wi-Fi ayrı bir parolayla ikinci kez şifrelenir. Kasa açılınca bu bölüm kapalı kalır.</string>
+    <string name="tools_section_off_text">Sunucular, SSH anahtarları, SSL sertifikaları, cüzdanlar, API anahtarları ve lisanslar ayrı bir parolayla ikinci kez şifrelenir. Kasa açılınca bu bölüm kapalı kalır.</string>
     <string name="tools_section_forget_warning">Bu parolayı unutursan bölümdeki öğeler kurtarılamaz: ana parola ve Gizli Anahtar onları tek başına açmaz. Ana paroladan farklı olmalı.</string>
     <string name="tools_section_new_password">Bölüm parolası (en az 8 karakter)</string>
     <string name="tools_section_confirm_password">Parolayı tekrar yaz</string>
@@ -92,7 +92,7 @@
         <item quantity="one">Bölümde %1$d öğe</item>
         <item quantity="other">Bölümde %1$d öğe</item>
     </plurals>
-    <string name="tools_section_empty">Henüz teknik öğe yok. Eklediğin sunucular, SSH anahtarları, sertifikalar, cüzdanlar, API anahtarları, lisanslar ve Wi-Fi ağları buraya gelir.</string>
+    <string name="tools_section_empty">Henüz teknik öğe yok. Eklediğin sunucular, SSH anahtarları, sertifikalar, cüzdanlar, API anahtarları ve lisanslar buraya gelir.</string>
     <string name="tools_section_settings">Ayarlar</string>
     <string name="tools_section_autolock">Otomatik kilit</string>
     <string name="tools_section_autolock_hint">Bölümü burada son açtığından bu kadar süre sonra bölüm yeniden kilitlenir.</string>

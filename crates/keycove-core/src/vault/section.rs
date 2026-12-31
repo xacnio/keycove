@@ -13,7 +13,7 @@
 //! vault key, so the master password alone opens no section item.
 
 use keycove_i18n::t;
-use super::{UnlockedVault, context};
+use super::{Entry, UnlockedVault, context};
 use crate::encoding::{from_secret_json, to_secret_json};
 use crate::{Error, ItemId, Result, VaultId};
 use keycove_crypto::kdf::SALT_LEN;
@@ -237,6 +237,11 @@ pub(super) fn retire(conn: &Connection, header: &SectionHeader) -> Result<()> {
     Ok(())
 }
 
+/// Going in, an earlier section's items stay as they are; they are in already.
+fn belongs_in(entry: &Entry) -> bool {
+    entry.overview.kind.goes_in_section() && !entry.locked
+}
+
 impl UnlockedVault {
     pub fn section_state(&self) -> SectionState {
         match (&self.section, &self.section_key) {
@@ -262,12 +267,12 @@ impl UnlockedVault {
 
     /// Whether items of `kind` belong in the section, locked or not.
     pub fn section_holds(&self, kind: crate::model::ItemKind) -> bool {
-        kind.has_values() && self.section_state() != SectionState::Off
+        kind.goes_in_section() && self.section_state() != SectionState::Off
     }
 
     /// Every technical kind, once a section exists. Errors while locked.
     pub(super) fn protects(&self, kind: crate::model::ItemKind) -> Result<bool> {
-        if !kind.has_values() || (self.section.is_none() && !self.section_header_lost()) {
+        if !kind.goes_in_section() || (self.section.is_none() && !self.section_header_lost()) {
             Ok(false)
         } else if self.section_key.is_none() {
             Err(Error::SectionLocked)
@@ -307,7 +312,7 @@ impl UnlockedVault {
             return Err(Error::AlreadyExists);
         }
         // An item whose file is still on its way would keep the key the master password opens.
-        if self.entries.iter().any(|entry| entry.overview.kind.has_values() && self.awaits_files(entry.id)) {
+        if self.entries.iter().any(|entry| entry.overview.kind.goes_in_section() && self.awaits_files(entry.id)) {
             return Err(Error::FilesNotDownloaded);
         }
         let at = self.section_time()?;
@@ -316,7 +321,7 @@ impl UnlockedVault {
         self.section = Some(header);
         self.section_key = Some(section_key);
         // The header first: cut short, unlocking the section moves the rest in.
-        let saved = write(&self.conn, self.section.as_ref(), at).and_then(|()| self.move_items(true));
+        let saved = write(&self.conn, self.section.as_ref(), at).and_then(|()| self.move_items(true, belongs_in));
         if saved.is_err() {
             // `move_items` is all or none, so no item needs the header.
             let _ = write(&self.conn, None, at);
@@ -356,8 +361,19 @@ impl UnlockedVault {
         self.drop_retired(&key)?;
         self.section_key = Some(key);
         // Technical items added on a device that had not heard of the section yet go in now.
-        self.move_items(true)?;
-        self.reload_entries()
+        self.move_items(true, belongs_in)?;
+        self.reload_entries()?;
+        self.let_out()
+    }
+
+    /// Wi-Fi networks, which older versions kept in the section, come out. Only once the entries are
+    /// read with the section's key: before that they are stubs without a name.
+    fn let_out(&mut self) -> Result<()> {
+        let out = |entry: &Entry| !entry.locked && entry.overview.kind.has_values() && !entry.overview.kind.goes_in_section();
+        if self.move_items(false, out)? > 0 {
+            self.reload_entries()?;
+        }
+        Ok(())
     }
 
     /// A copy of the section key, for wrapping under Windows Hello.
@@ -388,7 +404,7 @@ impl UnlockedVault {
         if self.section_key.is_none() {
             return Err(Error::SectionLocked);
         }
-        let moved = self.move_items(false)?;
+        let moved = self.move_items(false, |entry| entry.overview.kind.has_values())?;
         // An item another device changed meanwhile may still arrive under this key.
         if let Some(header) = &self.section {
             retire(&self.conn, header)?;
@@ -401,19 +417,18 @@ impl UnlockedVault {
         Ok(moved)
     }
 
-    /// Re-wraps the technical items in or out as new revisions so they sync. All or none.
+    /// Re-wraps the `wanted` items in or out as new revisions so they sync. All or none.
     ///
     /// Going in, an item also gets a new key, and its files are sealed again under new file ids:
     /// an older copy of the vault holds the old key under the vault key alone, and must not open
     /// what the item holds from now on. An item whose files haven't all arrived keeps its key.
-    fn move_items(&mut self, into: bool) -> Result<usize> {
+    fn move_items(&mut self, into: bool, wanted: impl Fn(&Entry) -> bool) -> Result<usize> {
         let mut rows = Vec::new();
         let mut new_files: Vec<([u8; 16], ItemId, Vec<u8>)> = Vec::new();
         let mut old_files: Vec<[u8; 16]> = Vec::new();
         let mut secrets = Vec::new();
         for entry in &self.entries {
-            // Going in, an earlier section's items stay as they are; they are in already.
-            if !entry.overview.kind.has_values() || (into && entry.locked) {
+            if !wanted(entry) {
                 continue;
             }
             let (item_key, revision, sealed_details, protected) = self.load_item(entry.id)?;
@@ -501,6 +516,7 @@ impl UnlockedVault {
         if moved > 0 {
             self.seal_state()?;
             self.reload_entries()?;
+            self.let_out()?;
         }
         Ok(moved)
     }
@@ -616,7 +632,8 @@ impl UnlockedVault {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{ItemKind, Overview};
+    use crate::ItemKind;
+    use crate::model::Overview;
     use crate::vault::Vault;
     use crate::{Details, SecretString};
 
@@ -762,6 +779,81 @@ mod tests {
         assert_eq!(vault.entry(id).unwrap().overview.title, "DB (prod)");
         assert!(!vault.entry(id).unwrap().locked);
         assert_eq!(vault.details(id).unwrap().password.unwrap().expose(), "second");
+    }
+
+    /// Puts the Wi-Fi networks in the section, as versions up to desktop 1.1.1 did.
+    fn put_wifi_in(vault: &mut UnlockedVault) -> usize {
+        let moved = vault.move_items(true, |entry| entry.overview.kind == ItemKind::Wifi).unwrap();
+        vault.reload_entries().unwrap();
+        moved
+    }
+
+    fn wifi(title: &str, secret: &str) -> (Overview, Details) {
+        let mut overview = Overview::new(ItemKind::Wifi, title);
+        overview.favorite = true;
+        overview.tags = vec!["Ev".into()];
+        (overview, Details { password: Some(SecretString::new(secret)), ..Default::default() })
+    }
+
+    #[test]
+    fn wifi_stays_out_of_the_section() {
+        let (_dir, mut vault, secret_key) = setup();
+        let (overview, details) = wifi("Ev", "wifi-1");
+        let id = vault.add(overview, &details).unwrap();
+        let moved = vault.create_section(&SectionPassword::fast(&password("iki"), &secret_key).unwrap()).unwrap();
+        assert_eq!(moved, 0);
+        vault.lock_section().unwrap();
+        assert!(!vault.entry(id).unwrap().locked);
+        assert_eq!(vault.details(id).unwrap().password.unwrap().expose(), "wifi-1");
+        // One can be added while the section is locked, too.
+        let (overview, details) = wifi("Kafe", "wifi-2");
+        assert!(vault.add(overview, &details).is_ok());
+    }
+
+    #[test]
+    fn wifi_an_older_version_put_in_comes_out_whole() {
+        let (dir, mut vault, secret_key) = setup();
+        let (overview, details) = wifi("Ev", "wifi-1");
+        let id = vault.add(overview, &details).unwrap();
+        let file = vault.attach(id, "modem.txt", b"192.168.1.1").unwrap();
+        let (overview, details) = server("Prod", "srv");
+        let server_id = vault.add(overview, &details).unwrap();
+        vault.create_section(&SectionPassword::fast(&password("iki"), &secret_key).unwrap()).unwrap();
+        assert_eq!(put_wifi_in(&mut vault), 1);
+        drop(vault);
+
+        let path = dir.path().join("v.kcvault");
+        let mut vault = Vault::open(&path).unwrap().unlock(&password("master"), &secret_key).unwrap();
+        assert!(vault.entry(id).unwrap().locked && vault.entry(id).unwrap().overview.title.is_empty());
+        let params = vault.section_params().unwrap();
+        vault.unlock_section(&SectionPassword::derive(params, &password("iki"), &secret_key).unwrap()).unwrap();
+        vault.lock_section().unwrap();
+        drop(vault);
+
+        // From the file, with the master password alone.
+        let vault = Vault::open(&path).unwrap().unlock(&password("master"), &secret_key).unwrap();
+        let entry = vault.entry(id).unwrap();
+        assert!(!entry.locked && entry.overview.favorite);
+        assert_eq!((entry.overview.title.as_str(), entry.overview.tags.as_slice()), ("Ev", ["Ev".to_owned()].as_slice()));
+        let details = vault.details(id).unwrap();
+        assert_eq!(details.password.unwrap().expose(), "wifi-1");
+        assert_eq!((details.files.len(), details.files[0].name.as_str()), (1, file.name.as_str()));
+        assert_eq!(vault.file(id, &details.files[0].id).unwrap().expose(), b"192.168.1.1");
+        // The server stays in.
+        assert!(vault.entry(server_id).unwrap().locked);
+    }
+
+    #[test]
+    fn removing_the_section_takes_an_older_versions_wifi_out_too() {
+        let (_dir, mut vault, secret_key) = setup();
+        let (overview, details) = wifi("Ev", "wifi-1");
+        let id = vault.add(overview, &details).unwrap();
+        vault.create_section(&SectionPassword::fast(&password("iki"), &secret_key).unwrap()).unwrap();
+        put_wifi_in(&mut vault);
+        assert_eq!(vault.remove_section().unwrap(), 1);
+        assert_eq!(vault.section_state(), SectionState::Off);
+        assert_eq!(vault.entry(id).unwrap().overview.title, "Ev");
+        assert_eq!(vault.details(id).unwrap().password.unwrap().expose(), "wifi-1");
     }
 
     #[test]

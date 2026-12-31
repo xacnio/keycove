@@ -17,7 +17,9 @@ fn describes_every_kind_like_the_desktop_editor() {
     let all = kinds();
     assert_eq!(all.len(), 15);
     assert_eq!(all.iter().filter(|kind| kind.addable).count(), 13);
-    assert_eq!(all.iter().filter(|kind| kind.technical).count(), 7);
+    assert_eq!(all.iter().filter(|kind| kind.technical).count(), 6);
+    let section: Vec<&str> = all.iter().filter(|kind| kind.goes_in_section).map(|kind| kind.kind.as_str()).collect();
+    assert_eq!(section, ["server", "ssh_key", "wallet", "api_key", "license", "certificate", "passkey"]);
     for info in &all {
         assert_eq!(info.fields.last().map(|field| field.key.as_str()), Some("notes"), "{}", info.kind);
         assert!(info.fields.iter().any(|field| field.key == "title"), "{}", info.kind);

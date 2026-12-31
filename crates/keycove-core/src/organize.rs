@@ -587,7 +587,7 @@ pub fn renewal_schedule(vault: &UnlockedVault, now_ms: i64, tz_offset_minutes: i
         .filter(|(id, _)| {
             vault
                 .entry(*id)
-                .is_some_and(|entry| !entry.locked && !(sectioned && entry.overview.kind.has_values()))
+                .is_some_and(|entry| !entry.locked && !(sectioned && entry.overview.kind.goes_in_section()))
         })
         .map(|(_, renewal)| renewal)
         .collect();

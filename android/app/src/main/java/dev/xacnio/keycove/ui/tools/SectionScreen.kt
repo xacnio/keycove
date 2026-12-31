@@ -110,7 +110,8 @@ fun SectionScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
     var refreshes by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
-    val technical = remember { kinds().filter { it.technical }.associate { it.kind to it.name } }
+    // Passkeys too, though the menus list them as everyday.
+    val held = remember { kinds().filter { it.goesInSection }.associate { it.kind to it.name } }
 
     LaunchedEffect(items, lockChanges, refreshes) {
         state = try {
@@ -240,8 +241,8 @@ fun SectionScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
             )
 
             "open" -> OpenSection(
-                items = items.filter { it.kind in technical && !it.trashed },
-                kindNames = technical,
+                items = items.filter { it.kind in held && !it.trashed },
+                kindNames = held,
                 busy = busy,
                 message = message,
                 onOpen = { id ->

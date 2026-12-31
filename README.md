@@ -170,7 +170,7 @@ flowchart TD
   allows (`VirtualLock`/`mlock`), wiped on drop, never cloned implicitly and printed as `[REDACTED]`. On
   Windows keys are additionally encrypted in memory with `CryptProtectMemory` between uses. Locking drops
   the Vault Key, the Section Key and every decrypted value.
-* **The protected section** holds technical items (servers, SSH keys, API keys, wallets, licenses, Wi-Fi,
+* **The protected section** holds technical items (servers, SSH keys, API keys, wallets, licenses,
   certificates, passkeys). It has its own random key, wrapped by a key from its own password (plus the
   Secret Key). Its items' keys are wrapped by both the Vault Key and the Section Key, and their real
   overview is sealed by the Section Key: the master password alone shows only a locked stub. An item

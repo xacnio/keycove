@@ -1145,7 +1145,7 @@
 "tools_section_confirm_password" = "Parolayı tekrar yaz";
 "tools_section_create" = "Korumalı bölümü oluştur";
 "tools_section_creating" = "Hazırlanıyor…";
-"tools_section_empty" = "Henüz teknik öğe yok. Eklediğin sunucular, SSH anahtarları, sertifikalar, cüzdanlar, API anahtarları, lisanslar ve Wi-Fi ağları buraya gelir.";
+"tools_section_empty" = "Henüz teknik öğe yok. Eklediğin sunucular, SSH anahtarları, sertifikalar, cüzdanlar, API anahtarları ve lisanslar buraya gelir.";
 "tools_section_fingerprint" = "Face ID veya Touch ID ile aç";
 "tools_section_fingerprint_changed" = "Face ID veya Touch ID değişti. Yeniden açana kadar bu bölümde kapalı.";
 "tools_section_fingerprint_failed" = "Bu bölüm için Face ID veya Touch ID ile açma kurulamadı.";
@@ -1165,7 +1165,7 @@
 "tools_section_locked_toast" = "Korumalı bölüm kilitlendi";
 "tools_section_mismatch" = "Parolalar eşleşmiyor.";
 "tools_section_new_password" = "Bölüm parolası (en az 8 karakter)";
-"tools_section_off_text" = "Sunucular, SSH anahtarları, SSL sertifikaları, cüzdanlar, API anahtarları, lisanslar ve Wi-Fi ayrı bir parolayla ikinci kez şifrelenir. Kasa açılınca bu bölüm kapalı kalır.";
+"tools_section_off_text" = "Sunucular, SSH anahtarları, SSL sertifikaları, cüzdanlar, API anahtarları ve lisanslar ayrı bir parolayla ikinci kez şifrelenir. Kasa açılınca bu bölüm kapalı kalır.";
 "tools_section_off_title" = "Teknik öğeleri ayrıca kilitle";
 "tools_section_open_text" = "Teknik öğeler ayrı bir parolayla ikinci kez şifreli. Ana parola onları tek başına açmaz.";
 "tools_section_open_title" = "Kilidi açık";
